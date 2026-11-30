@@ -31,7 +31,7 @@
 //     in a function the frame-object audit keeps as one object, and in one it accepts object by
 //     object every device read and the device stores a later store in their block overwrites —
 //     under either policy save a read the compiler could not have made of a `volatile`
-//     (`volatileReadsExtendInRegister`).
+//     (`volatileReadsExtendInRegister`) — and in every other function those overwritten stores.
 //     That last reader makes the answer a correctness one — agbcc deletes or hoists a plain
 //     device access the machine made — so it may be approximate in ONE direction only: the
 //     window must cover every register a source reaches, and covering more costs a spelling,

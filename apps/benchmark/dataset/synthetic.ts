@@ -16813,6 +16813,69 @@ export const SYNTHETIC: SynthSpec[] = [
       g2: { params: 1, returnsVoid: true },
     },
   },
+  // sw_xjdma (kl2dct sub_0800BF80's DMA cases): sw_xjsib2's shape with each body two transfers armed
+  // back to back through one channel, one source and one control word. On agbcc the arms and case 7's
+  // paths share their transfer tails, and the lift copies them into each case. Every store a later
+  // store of its block overwrites is `volatile` in every copy (frontend/device-pins.ts
+  // `pinOverwrittenDeviceStores`): plain, cse drops the second transfer's source and control stores
+  // as storing what the cell already holds, and that transfer never starts. The other four
+  // toolchains declare no device-register window and are controls.
+  {
+    sym: 'sw_xjdma',
+    src:
+      'extern u8 gK[], gS[];\n' +
+      'extern s32 gN;\n' +
+      'extern u32 gA[], gB[];\n' +
+      'void g1(s32 x);\n' +
+      'void g2(s32 x);\n' +
+      'void sw_xjdma(void)\n' +
+      '{\n' +
+      '    s32 i;\n' +
+      '    volatile u32 *d;\n' +
+      '    for (i = 0; i < gN; i++) {\n' +
+      '        switch (gK[i]) {\n' +
+      '        case 1: case 2:\n' +
+      '            d = (volatile u32 *)0x40000d4;\n' +
+      '            d[0] = (u32)gA; d[1] = 0x6010000 + (i << 5); d[2] = 0x80000040; d[2];\n' +
+      '            d[0] = (u32)gA; d[1] = 0x6010000 + ((i + 1) << 5); d[2] = 0x80000040; d[2];\n' +
+      '            break;\n' +
+      '        case 3: case 5:\n' +
+      '            d = (volatile u32 *)0x40000d4;\n' +
+      '            d[0] = (u32)gB; d[1] = 0x6010000 + (i << 5); d[2] = 0x80000040; d[2];\n' +
+      '            d[0] = (u32)gB; d[1] = 0x6010000 + ((i + 1) << 5); d[2] = 0x80000040; d[2];\n' +
+      '            break;\n' +
+      '        case 7:\n' +
+      '            d = (volatile u32 *)0x40000d4;\n' +
+      '            if (gS[i] == 3) {\n' +
+      '                g1(i);\n' +
+      '                d[0] = (u32)gA; d[1] = 0x6010000 + (i << 5); d[2] = 0x80000040; d[2];\n' +
+      '                d[0] = (u32)gA; d[1] = 0x6010000 + ((i + 1) << 5); d[2] = 0x80000040; d[2];\n' +
+      '            } else {\n' +
+      '                g2(i);\n' +
+      '                d[0] = (u32)gB; d[1] = 0x6010000 + (i << 5); d[2] = 0x80000040; d[2];\n' +
+      '                d[0] = (u32)gB; d[1] = 0x6010000 + ((i + 1) << 5); d[2] = 0x80000040; d[2];\n' +
+      '            }\n' +
+      '            break;\n' +
+      '        case 11: g1(2); break;\n' +
+      '        case 12: g2(3); break;\n' +
+      '        }\n' +
+      '    }\n' +
+      '}',
+    features: ['dense', 'switch-arms', 'break', 'device-access'],
+    toolchains: [...ALL, 'gcc2.7.2'],
+    ctx:
+      'extern u8 gK[], gS[];\n' +
+      'extern s32 gN;\n' +
+      'extern u32 gA[], gB[];\n' +
+      'void g1(s32 x);\n' +
+      'void g2(s32 x);\n' +
+      'void sw_xjdma(void);',
+    proto: {
+      sw_xjdma: { returnsVoid: true },
+      g1: { params: 1, returnsVoid: true },
+      g2: { params: 1, returnsVoid: true },
+    },
+  },
   // sw_retsib (pokeemerald GetNewBerryIdByDifficulty): every case returns on its own, so the switch
   // has no merge, and agbcc's cross-jump sends cases 3 to 6 into the `return 1;` and `return 2;` of
   // cases 1 and 2. Each arm entering two of them takes a copy of each at the `stop` reading

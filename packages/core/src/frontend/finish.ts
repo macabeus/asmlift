@@ -1,7 +1,7 @@
 /** THE END OF ONE LIFT, shared by the Thumb, MIPS and PPC frontends: what runs on the finished SSA
  *  once each frontend's own refusals have been asked. The call objects are folded and named, the
  *  frame-object audit judges every `laddr` (and may ask for the relift, `liftWithRelift`), the
- *  device, poll-read and dead-read pins are stamped, and the entry parameters are put in ABI order.
+ *  device, overwritten-store, poll-read and dead-read pins are stamped, and the entry parameters are put in ABI order.
  *
  *  ONE SEQUENCE, ONE ORDER. The three `liftOnce`s ran these steps by hand, in this order, and had
  *  drifted: PPC skipped three of them (no-ops there, as its caller says), and each handed the audit and the dead-read pin its own
@@ -21,7 +21,7 @@ import type { SymbolMap } from '../symbols';
 import type { TargetDescription } from '../target';
 import { type CallDeclarations, foldByValueArgs } from './call-plan';
 import { type DeadReadFacts, pinDeadReads } from './dead-reads';
-import { pinDeviceAccesses } from './device-pins';
+import { pinDeviceAccesses, pinOverwrittenDeviceStores } from './device-pins';
 import {
   FRAME_OBJECT_AUDIT,
   type FrameObjectAudit,
@@ -123,6 +123,9 @@ export function finishLift(f: LiftFinish): Fn | FrameObjectRelift {
   if (f.memoryReturn) {
     refuseSretOutsideFrame(name, irBlocks, target);
   }
+  // A device store its block overwrites was `volatile` in the source, frame address or none
+  // (pinOverwrittenDeviceStores): plain, agbcc deletes one of the two stores.
+  pinOverwrittenDeviceStores(irBlocks, target, symbols);
   // A read a store-free, call-free loop makes each time round at an invariant address was
   // `volatile` in the source, wherever the frame audit pinned nothing (frontend/poll-reads.ts).
   pinPollReads(irBlocks, target);

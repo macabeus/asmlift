@@ -79,6 +79,55 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     expect(src.match(/^ +\(\(volatile s32 \*\)67109076\)\[2\];$/gm)).toHaveLength(3);
   });
 
+  // A DEVICE STORE ITS BLOCK OVERWRITES is `volatile` in every function, frame address or none.
+  // Verbatim agbcc: `if (gSel == 0) { d = REG_DMA3; s = gSrcA; } else { d = REG_DMA3; s = gSrcB; }`
+  // then three transfers armed back to back through `vu32 *d`, one source and one control word
+  // (kl2dct `sub_0800BF80`'s case 116). Spelled plain, agbcc's cse drops the second and third
+  // source and control stores as storing what the cell already holds, and those transfers never
+  // start (compiled: 9 stores in this target, 5 in the plain lift's recompile, 9 in this one's).
+  // The last transfer's stores stay plain: nothing overwrites them, and after a `volatile` store cse
+  // knows no value to call them redundant against.
+  test('a device store its block overwrites is volatile in a function with no frame object', () => {
+    const threeArms =
+      'f:\n\tpush\t{r4, r5, r6, lr}\n\tadd\tr5, r0, #0\n\tldr\tr0, .L5\n\tldrb\tr0, [r0]\n' +
+      '\tcmp\tr0, #0\n\tbne\t.L3\n\tldr\tr4, .L5+0x4\n\tldr\tr6, .L5+0x8\n\tb\t.L4\n.L6:\n' +
+      '\t.align\t2, 0\n.L5:\n\t.word\tgSel\n\t.word\t0x40000d4\n\t.word\tgSrcA\n.L3:\n' +
+      '\tldr\tr4, .L7\n\tldr\tr6, .L7+0x4\n.L4:\n\tstr\tr6, [r4]\n\tldr\tr3, .L7+0x8\n' +
+      '\tadd\tr0, r5, #0\n\tsub\tr0, r0, #0xd\n\tlsl\tr0, r0, #0x1\n\tadd\tr0, r0, r3\n' +
+      '\tldrh\tr0, [r0]\n\tlsl\tr0, r0, #0x5\n\tldr\tr2, .L7+0xc\n\tadd\tr0, r0, r2\n' +
+      '\tstr\tr0, [r4, #0x4]\n\tldr\tr1, .L7+0x10\n\tstr\tr1, [r4, #0x8]\n\tldr\tr0, [r4, #0x8]\n' +
+      '\tstr\tr6, [r4]\n\tadd\tr0, r5, #0\n\tsub\tr0, r0, #0xe\n\tlsl\tr0, r0, #0x1\n' +
+      '\tadd\tr0, r0, r3\n\tldrh\tr0, [r0]\n\tlsl\tr0, r0, #0x5\n\tadd\tr0, r0, r2\n' +
+      '\tstr\tr0, [r4, #0x4]\n\tstr\tr1, [r4, #0x8]\n\tldr\tr0, [r4, #0x8]\n\tstr\tr6, [r4]\n' +
+      '\tadd\tr0, r5, #0\n\tsub\tr0, r0, #0xf\n\tlsl\tr0, r0, #0x1\n\tadd\tr0, r0, r3\n' +
+      '\tldrh\tr0, [r0]\n\tlsl\tr0, r0, #0x5\n\tadd\tr0, r0, r2\n\tstr\tr0, [r4, #0x4]\n' +
+      '\tstr\tr1, [r4, #0x8]\n\tldr\tr0, [r4, #0x8]\n\tpop\t{r4, r5, r6}\n\tpop\t{r0}\n\tbx\tr0\n' +
+      '.L8:\n\t.align\t2, 0\n.L7:\n\t.word\t0x40000d4\n\t.word\tgSrcB\n\t.word\tgTbl\n' +
+      '\t.word\t0x6010000\n\t.word\t-0x7fffffc0\n';
+    const src = decompile('f', threeArms, ARMV4T_AGBCC).source;
+    expect(src.match(/^ +(\*\(volatile s32 \*\)v0|\(\(volatile s32 \*\)v0\)\[[12]\]) = /gm)).toHaveLength(6);
+    expect(src).toContain('    *v0 = v1;\n    v0[1] = (gTbl[a0 - 15] << 5) + 100728832;\n    v0[2] = -2147483584;\n');
+  });
+
+  // …and only with no call between: a call clears what agbcc knows of memory, so
+  // a store after it is kept plain, and so is the one before. Verbatim agbcc, `d[0] = gSrcA; d[1] =
+  // dst; d[2] = CNT; d[2]; g(); d[0] = gSrcA; d[1] = dst + 0x100; d[2] = CNT; d[2];` through `vu32
+  // *d` (compiled: 6 stores in this target and 6 in the plain lift's recompile), so its stores stay
+  // as main prints them.
+  test('a device cell stored on both sides of a call stays plain', () => {
+    const aroundCall =
+      'f:\n\tpush\t{r4, r5, r6, lr}\n\tmov\tr6, r8\n\tpush\t{r6}\n\tadd\tr5, r0, #0\n' +
+      '\tldr\tr4, .L3\n\tldr\tr6, .L3+0x4\n\tstr\tr6, [r4]\n\tstr\tr5, [r4, #0x4]\n' +
+      '\tldr\tr0, .L3+0x8\n\tmov\tr8, r0\n\tstr\tr0, [r4, #0x8]\n\tldr\tr0, [r4, #0x8]\n' +
+      '\tbl\tg\n\tstr\tr6, [r4]\n\tmov\tr0, #0x80\n\tlsl\tr0, r0, #0x1\n\tadd\tr5, r5, r0\n' +
+      '\tstr\tr5, [r4, #0x4]\n\tmov\tr0, r8\n\tstr\tr0, [r4, #0x8]\n\tldr\tr0, [r4, #0x8]\n' +
+      '\tpop\t{r3}\n\tmov\tr8, r3\n\tpop\t{r4, r5, r6}\n\tpop\t{r0}\n\tbx\tr0\n.L4:\n' +
+      '\t.align\t2, 0\n.L3:\n\t.word\t0x40000d4\n\t.word\tgSrcA\n\t.word\t-0x7fffffc0\n';
+    const src = decompile('f', aroundCall, ARMV4T_AGBCC).source;
+    expect(src.match(/^ +(\*v0|v0\[[12]\]) = /gm)).toHaveLength(6);
+    expect(src).not.toMatch(/volatile s32 \*\)v0\)?(\[[12]\])? = /);
+  });
+
   // …and every device access, however the lift names the register. Verbatim agbcc, `vu32 *d =
   // (vu32 *)(0x40000B0 + ch * 12)` armed twice with only a `u16` store to the fill's temporary
   // between: spelled plain, the first arm's three stores are deleted (compiled: 15 stores in this

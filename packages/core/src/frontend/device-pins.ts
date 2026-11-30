@@ -6,10 +6,12 @@
  *  The frame-object audit (frontend/frame-objects.ts) decides WHETHER a function is pinned and
  *  under which policy: it is the pass that sees a frame address handed to a device that reads
  *  through it, and that chooses the one-object or the per-object model. This module decides WHICH
- *  accesses, from the policy row the audit names. Nothing here decodes, but the pass pins only
- *  behind a sink that audit hands it — a `readOnlyAddressSinks` register a frame address was
- *  stored to — and pins nothing without one, whatever the target's `deviceRegisters` window
- *  says. thumb.ts is the one frontend that runs that audit.
+ *  accesses, from the policy row the audit names. Nothing here decodes, and that pin runs only
+ *  behind a sink the audit hands it — a `readOnlyAddressSinks` register a frame address was
+ *  stored to. thumb.ts is the one frontend that runs that audit. ONE RULE holds in every function,
+ *  sink or none, wherever the target declares a `deviceRegisters` window: a device store a later
+ *  store of its own block overwrites is pinned (`pinOverwrittenDeviceStores`), since plain, agbcc
+ *  deletes one of the two whatever the frame holds.
  *
  *  EVERY DEVICE ACCESS OF A FUNCTION KEPT AS ONE OBJECT IS PINNED, as the source's `REG_*` and
  *  `vu32 *dmaRegs` spell them — store and load alike, because agbcc drops or moves either when it
@@ -228,13 +230,58 @@ export function pinDeviceAccesses(
   if (sinks.length === 0) {
     return;
   }
-  const addresses = literalAddresses(irBlocks, symbols);
-  const { defOf, constOf, literalAddrOf } = addresses;
   const { stores } = DEVICE_PIN_POLICIES[policy];
   const reach = (target.capabilities.readSourceControl?.offset ?? 2) + 2;
   const window = target.capabilities.deviceRegisters;
   const isDevice = (a: number, w: number): boolean =>
     window !== undefined ? a >= window[0] && a + w <= window[1] : sinks.some((s) => a < s + reach && a + w > s);
+  // A read the compiler could not have made of a `volatile` was plain in the source.
+  stampDeviceAccesses(irBlocks, symbols, isDevice, (op, blk, at, addresses) =>
+    op.opcode === 'load'
+      ? readCouldBeVolatile(target.compilerBehaviors, op)
+      : stores === 'every' || overwritten(op, blk, at, addresses),
+  );
+}
+
+/** THE OVERWRITTEN-STORE PIN, in every function, frame address or none: a device store a later
+ *  store of its own block overwrites, with no call between (`overwritten`), is stamped `volatile`.
+ *  Plain, agbcc deletes one of the two: the earlier as dead (flow.c), or the later as storing what
+ *  the cell already holds — cse.c records a plain store's value for its MEM and drops a later store
+ *  of that value to it as a no-op, a `volatile` read of the cell between notwithstanding. The
+ *  machine made both, so the source qualified them. Stamping the earlier is enough: cse.c records
+ *  no value for a `volatile` MEM, so the later store, plain, is no longer one it can prove
+ *  redundant, and nothing after it in the block overwrites it — the per-object policy's rule, the
+ *  frame-address one asked of every function. So of three transfers armed back to back through
+ *  one channel with one source and one control word (kl2dct `sub_0800BF80`), plain, the second
+ *  and third would write only their destination and never start. Only inside the device-register
+ *  window the target declares (`deviceRegisters`): there a cell is no object a source declares,
+ *  and the device sees every write. Over-reach costs a spelling and never an access. */
+export function pinOverwrittenDeviceStores(
+  irBlocks: Block[],
+  target: TargetDescription,
+  symbols: SymbolMap | undefined,
+): void {
+  const window = target.capabilities.deviceRegisters;
+  if (window === undefined) {
+    return;
+  }
+  stampDeviceAccesses(
+    irBlocks,
+    symbols,
+    (a, w) => a >= window[0] && a + w <= window[1],
+    (op, blk, at, addresses) => overwritten(op, blk, at, addresses),
+  );
+}
+
+/** Stamp `volatile` on each load and store whose address `isDevice` places and `pins` admits. */
+function stampDeviceAccesses(
+  irBlocks: Block[],
+  symbols: SymbolMap | undefined,
+  isDevice: (a: number, w: number) => boolean,
+  pins: (op: Op, blk: Block, at: number, addresses: LiteralAddresses) => boolean,
+): void {
+  const addresses = literalAddresses(irBlocks, symbols);
+  const { defOf, constOf, literalAddrOf } = addresses;
   const incoming = new Map<Value, Value[]>();
   for (const blk of irBlocks) {
     for (const op of blk.ops) {
@@ -285,11 +332,6 @@ export function pinDeviceAccesses(
     }
     return each.find((a) => typeof a === 'number') ?? 'cycle';
   };
-  // A read the compiler could not have made of a `volatile` was plain in the source.
-  const pins = (op: Op, blk: Block, at: number): boolean =>
-    op.opcode === 'load'
-      ? readCouldBeVolatile(target.compilerBehaviors, op)
-      : stores === 'every' || overwritten(op, blk, at, addresses);
   for (const blk of irBlocks) {
     blk.ops.forEach((op, at) => {
       if (op.opcode !== 'store' && op.opcode !== 'load') {
@@ -299,7 +341,7 @@ export function pinDeviceAccesses(
       if (
         typeof base === 'number' &&
         isDevice(base + (op.attrs.off as number), op.attrs.width as number) &&
-        pins(op, blk, at)
+        pins(op, blk, at, addresses)
       ) {
         op.attrs = { ...op.attrs, volatile: true };
       }
