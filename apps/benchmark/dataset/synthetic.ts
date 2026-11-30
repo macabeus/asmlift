@@ -22433,6 +22433,61 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern u8 *gP;\nextern u8 *gQ;\nvoid g();\nvoid dmafill_two(void);',
     proto: { dmafill_two: { returnsVoid: true }, g: { returnsVoid: true } },
   },
+  // A global the CONTEXT declares a pointer to a struct, with no symbol map: an offset the target
+  // adds to its value in bytes must be spelled through a byte cast (`(u8 *)gF + 38 + i`), because C
+  // scales `gF + 38` by the struct's size. Before the context's pointers reached the pointer-value
+  // rules (structuring-options.ts `contextPointersOf`), the bare `gF + 38` lifted, which addresses
+  // 38 structs past the pointer: agbcc `*(u8 *)(gF + 38 + a0)`, ido7.1 `gP = gE + 6`, mwcc_242_81
+  // `(u8 *)(gB + 65536 + a0)`, agbcc `gE + ((a0 << 3) - 104)`. A member byte at 0x26, a pointer
+  // stored at a byte offset, an element address, and a member past mwcc's displacement range.
+  {
+    sym: 'ctxpbyte',
+    src:
+      'struct FSD { u8 pad0[0x26]; u8 arr[8]; u8 arr2[8]; };\n' +
+      'extern struct FSD *gF;\n' +
+      'extern void k(int);\n' +
+      'void ctxpbyte(u8 i){ k(gF->arr[i]); }',
+    features: ['global', 'pointer', 'struct', 'array'],
+    toolchains: FIVE,
+    ctx: 'struct FSD { u8 pad0[0x26]; u8 arr[8]; u8 arr2[8]; };\nextern struct FSD *gF;\nvoid k(int);\nvoid ctxpbyte(u8 i);',
+    proto: { ctxpbyte: { returnsVoid: true }, k: { params: 1, returnsVoid: true } },
+  },
+  {
+    sym: 'ctxpcast',
+    src:
+      'struct E { u8 a; u8 pad[3]; void *p; };\n' +
+      'extern struct E *gE;\n' +
+      'extern struct E *gP;\n' +
+      'void ctxpcast(void){ gP = (struct E *)((u8 *)gE + 6); }',
+    features: ['global', 'pointer', 'struct'],
+    toolchains: FIVE,
+    ctx: 'struct E { u8 a; u8 pad[3]; void *p; };\nextern struct E *gE;\nextern struct E *gP;\nvoid ctxpcast(void);',
+    proto: { ctxpcast: { returnsVoid: true } },
+  },
+  {
+    sym: 'ctxpelem',
+    src:
+      'struct E { u8 a; u8 pad[3]; void *p; };\n' +
+      'extern struct E *gE;\n' +
+      'extern struct E *gP;\n' +
+      'void ctxpelem(int i){ gP = &gE[i - 13]; }',
+    features: ['global', 'pointer', 'struct', 'array'],
+    toolchains: FIVE,
+    ctx: 'struct E { u8 a; u8 pad[3]; void *p; };\nextern struct E *gE;\nextern struct E *gP;\nvoid ctxpelem(int i);',
+    proto: { ctxpelem: { returnsVoid: true } },
+  },
+  {
+    sym: 'ctxpfar',
+    src:
+      'struct Big { u8 pad[0x12000]; u8 arr[8]; };\n' +
+      'extern struct Big *gB;\n' +
+      'extern void k(int);\n' +
+      'void ctxpfar(int i){ k(gB->arr[i]); }',
+    features: ['global', 'pointer', 'struct', 'array'],
+    toolchains: FIVE,
+    ctx: 'struct Big { u8 pad[0x12000]; u8 arr[8]; };\nextern struct Big *gB;\nvoid k(int);\nvoid ctxpfar(int i);',
+    proto: { ctxpfar: { returnsVoid: true }, k: { params: 1, returnsVoid: true } },
+  },
 ];
 
 // ── C++ (mwcc `.cp` frontend, PPC only) ───────────────────────────────────────────────────

@@ -74,6 +74,7 @@ export function structuringOptions(inputs: StructuringInputs): StructureOptions 
     ...(inputs.onGap !== undefined ? { onGap: inputs.onGap } : {}),
     ...(inputs.symbols ? { symbols: inputs.symbols } : {}),
     ...(inputs.contextGlobals ? { contextGlobals: inputs.contextGlobals } : {}),
+    ...contextPointersOf(inputs.contextGlobals, inputs.symbols),
     ...contextArrayElementsOf(inputs.contextGlobals, target),
     ...(inputs.inferredSymbols?.size ? { inferredSymbols: inputs.inferredSymbols } : {}),
     ...(inputs.orderLicensedGlobals?.size ? { orderLicensedGlobals: inputs.orderLicensedGlobals } : {}),
@@ -84,6 +85,25 @@ export function structuringOptions(inputs: StructuringInputs): StructureOptions 
       ? { declaredVoid: true }
       : {}),
   };
+}
+
+/** The pointers the context declares that the map does not (`StructureOptions.pointerGlobals`):
+ *  each is a pointer in what every candidate compiles against, so the byte-arithmetic rules spell
+ *  an offset added to its value through a byte cast, as they do for a map `shape:'pointer'`. A
+ *  name the map gives a shape keeps the map's, here and on rank.ts's `/raw-globals` setting, which
+ *  structures without the map; a map entry with no shape (a symtab-only name) declares none.
+ *  Empty spreads nothing. */
+function contextPointersOf(
+  context: ContextGlobals | undefined,
+  symbols: Map<string, SymbolInfo> | undefined,
+): Pick<StructureOptions, 'pointerGlobals'> {
+  const pointers = context?.pointers;
+  if (pointers === undefined || pointers.size === 0) {
+    return {};
+  }
+  const own =
+    symbols === undefined ? pointers : new Set([...pointers].filter((n) => symbols.get(n)?.shape === undefined));
+  return own.size > 0 ? { pointerGlobals: own } : {};
 }
 
 /** Each struct array the context declares, its element laid out on `target`

@@ -3,7 +3,11 @@
 // by its pointee, so a byte offset added to it must be spelled through a byte cast.
 import { describe, expect, test } from 'vitest';
 
+import { decompile } from '../src/pipeline';
 import { globalsFromContext } from '../src/proto-context';
+import { enumerateCandidates } from '../src/rank';
+import type { SymbolMap } from '../src/symbols';
+import { ARMV4T_AGBCC } from '../src/target';
 
 describe('pointer objects a declaration context declares', () => {
   const ctx = `
@@ -43,3 +47,74 @@ u8 *fnp(void);
   });
 });
 
+/** agbcc's `k(gF->arr[i])` with `arr` at 0x26 of a 72-byte struct: the pool loads `gF`'s value and
+ *  adds the member's offset in bytes. */
+const READ =
+  'q_r:\n\tpush\t{lr}\n\tlsl\tr0, r0, #0x18\n\tlsr\tr0, r0, #0x18\n\tldr\tr1, .L3\n\tldr\tr1, [r1]\n' +
+  '\tadd\tr1, r1, #0x26\n\tadd\tr1, r1, r0\n\tldrb\tr0, [r1]\n\tbl\tk\n\tpop\t{r0}\n\tbx\tr0\n' +
+  '.L3:\n\t.word\tgF\n';
+/** agbcc's `gP = &gE[i - 13]` over an 8-byte struct: the element offset is in bytes too. */
+const ELEM =
+  'q_s:\n\tldr\tr2, .L3\n\tldr\tr1, .L3+0x4\n\tlsl\tr0, r0, #0x3\n\tsub\tr0, r0, #0x68\n' +
+  '\tldr\tr1, [r1]\n\tadd\tr1, r1, r0\n\tstr\tr1, [r2]\n\tbx\tlr\n.L3:\n\t.word\tgP\n\t.word\tgE\n';
+const CTX = globalsFromContext(
+  'typedef unsigned char u8;\nstruct FSD { u8 pad0[0x26]; u8 arr[8]; u8 more[0x1a]; };\n' +
+    'struct E { u8 a; u8 pad[3]; void *p; };\nextern struct FSD *gF;\nextern struct E *gE, *gP;\n',
+  'c',
+);
+const PROTOS = {
+  q_r: { params: ['u8'], returnsVoid: true },
+  q_s: { params: ['int'], returnsVoid: true },
+  k: { params: 1, returnsVoid: true },
+};
+const POINTER_MAP: SymbolMap = new Map([
+  [0x3000000, [{ name: 'gF', kind: 'data', shape: 'pointer', size: 4 }]],
+  [0x3000004, [{ name: 'gE', kind: 'data', shape: 'pointer', size: 4 }]],
+  [0x3000008, [{ name: 'gP', kind: 'data', shape: 'pointer', size: 4 }]],
+]);
+
+describe('a pointer the context declares and the map does not describe', () => {
+  test('a byte offset added to its value is spelled through a byte cast, never on the bare name', () => {
+    // the bare `gF + 38` adds 38 structs; before the context's pointers reached the pointer-value
+    // rules this lifted `k(*(u8 *)(gF + 38 + a0))` and `gP = gE + ((a0 << 3) - 104)`
+    const r = decompile('q_r', READ, ARMV4T_AGBCC, { contextGlobals: CTX, prototypes: PROTOS }).source;
+    expect(r).toContain('(u8 *)gF + 38');
+    expect(r).not.toMatch(/[^)]gF \+/);
+    const e = decompile('q_s', ELEM, ARMV4T_AGBCC, { contextGlobals: CTX, prototypes: PROTOS }).source;
+    expect(e).toContain('(u8 *)gE + ');
+    expect(e).not.toMatch(/[^)]gE \+/);
+  });
+
+  test('it lifts as a map shape:pointer declaration of the same names does', () => {
+    for (const [name, asm] of [
+      ['q_r', READ],
+      ['q_s', ELEM],
+    ] as const) {
+      expect(decompile(name, asm, ARMV4T_AGBCC, { contextGlobals: CTX, prototypes: PROTOS }).source, name).toBe(
+        decompile(name, asm, ARMV4T_AGBCC, { symbols: POINTER_MAP, prototypes: PROTOS }).source,
+      );
+    }
+  });
+
+  test('every ranked candidate spells it in bytes beside a map entry with no shape', () => {
+    // a map entry with no shape (a symtab-only name) declares none: the context's pointer stands
+    const map: SymbolMap = new Map([[0x3000000, [{ name: 'gF', kind: 'data', size: 4 }]]]);
+    const cands = enumerateCandidates('q_r', READ, ARMV4T_AGBCC, {
+      symbols: map,
+      contextGlobals: CTX,
+      prototypes: PROTOS,
+    });
+    expect(cands.length).toBeGreaterThan(0);
+    for (const c of cands) {
+      expect(c.source, c.variations.join('/')).not.toMatch(/[^)]gF \+/);
+    }
+  });
+
+  test('a map shape wins over the context where the map gives one', () => {
+    // the map says scalar: the name is no pointer to the pointer-value rules, as before
+    const map: SymbolMap = new Map([[0x3000000, [{ name: 'gF', kind: 'data', shape: 'scalar', size: 4 }]]]);
+    expect(decompile('q_r', READ, ARMV4T_AGBCC, { symbols: map, contextGlobals: CTX, prototypes: PROTOS }).source).toBe(
+      decompile('q_r', READ, ARMV4T_AGBCC, { symbols: map, prototypes: PROTOS }).source,
+    );
+  });
+});
