@@ -142,6 +142,14 @@ export interface ContextGlobals {
    *  declaration leaves it unsized (`extern struct S gS[];`). Absent reads as empty: a context
    *  read by an older reader states no element. */
   arrayElements?: ReadonlyMap<string, DeclaredArrayElement>;
+  /** The objects declared as a pointer, directly or through a typedef (an attributed one too, as
+   *  `storage` reads it), a function pointer included. C scales arithmetic on such an object's
+   *  VALUE by its pointee, so a byte offset added to it is spelled through a byte cast
+   *  (`(u8 *)gP + 6`), never on the bare name: `gP + 6` over `extern struct E *gP;` adds six
+   *  elements. The structurer reads it where it would read the map's `shape:'pointer'`
+   *  (structuring-options.ts `pointerGlobals`). Absent reads as empty: a context read by an older
+   *  reader states no pointer. */
+  pointers?: ReadonlySet<string>;
 }
 
 /** The element of an array a context declares ({@link ContextGlobals.arrayElements}). */
@@ -200,6 +208,7 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
   const declared = new Set<string>();
   const objectTypes = new Map<string, string>();
   const storage = new Map<string, DeclaredStorage>();
+  const pointers = new Set<string>();
   for (const d of ctx.declarations) {
     if (d.specifiers.typedef || d.body !== undefined) {
       continue;
@@ -232,6 +241,9 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
         }
       } else if (t.derivations[0]?.kind !== 'function') {
         storage.set(x.name, declaredStorage(t, table, scope.typedefs, ctx.tokens));
+        if (declaresPointer(t, table, scope.typedefs, ctx.tokens)) {
+          pointers.add(x.name);
+        }
       }
       if (hasVolatileStorage(t, scope, 0)) {
         volatiles.add(x.name);
@@ -252,7 +264,17 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
       structTypes.set(name, named);
     }
   }
-  return { aggregates, volatiles, pointeeVolatiles, declared, objectTypes, structTypes, storage, arrayElements };
+  return {
+    aggregates,
+    volatiles,
+    pointeeVolatiles,
+    declared,
+    objectTypes,
+    structTypes,
+    storage,
+    arrayElements,
+    pointers,
+  };
 }
 
 /** The struct or union element of an object declared `t`, where its declarator makes it an array of
@@ -356,6 +378,25 @@ function declaredStorage(
   return behind !== undefined && isPointer(behind)
     ? { kind: 'integer', bytes: 4, signed: undefined }
     : { kind: 'unread' };
+}
+
+/** Whether an object of type `t`, no aggregate and no function, is a pointer
+ *  ({@link ContextGlobals.pointers}): its own outermost derivation, or the one its typedefs reach as
+ *  written, the derivation `declaredStorage` reads. A C++ pointer to member is none: it is no
+ *  address arithmetic adds to. */
+function declaresPointer(
+  t: DeclaredType,
+  table: TypeTable,
+  written: ReadonlyMap<string, DeclaredType>,
+  tokens: Tokens,
+): boolean {
+  const [first] = t.derivations;
+  if (first !== undefined) {
+    return isPointer(first);
+  }
+  const r = resolve(t, table.typedefs, tokens);
+  const behind = r.derivations[0] ?? writtenDerivation(r, written);
+  return behind !== undefined && isPointer(behind);
 }
 
 /** The first derivation a type with none of its own reaches through the typedefs as written
