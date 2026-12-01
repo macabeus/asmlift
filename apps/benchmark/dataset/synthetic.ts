@@ -9032,10 +9032,10 @@ export const SYNTHETIC: SynthSpec[] = [
   //
   // Ranked here (`pnpm bench run --only <sym>`, at authoring): every gained row and both corpus
   // FURTHER guards MATCH, the fan holding the cast sibling; freemonpal is 2 off. Of the controls,
-  // t_r2_rv, t_pk_rb, t_vo_ra and t_en_re are nonmatches. t_ma_rj was a NONCOMPILE: the inferred
-  // rank-2 shape spelled `g_ma[a0][a1]`, which the declared struct array refuses. A shape is now
-  // kept for a context-declared name only where the context declares that same array of integers
-  // (structure.ts, `contextShapeAgrees`), so it keeps the cast and MATCHES.
+  // t_r2_rv, t_pk_rb, t_vo_ra and t_en_re are nonmatches. t_ma_rj MATCHES through the cast: the
+  // inferred rank-2 shape would spell `g_ma[a0][a1]`, which the declared struct array refuses, and a
+  // shape is kept for a context-declared name only where the context declares that same array of
+  // integers (structure.ts, `contextShapeAgrees`).
   ...(
     [
       [
@@ -22436,9 +22436,8 @@ export const SYNTHETIC: SynthSpec[] = [
   },
   // A global the CONTEXT declares a pointer to a struct, with no symbol map: an offset the target
   // adds to its value in bytes must be spelled through a byte cast (`(u8 *)gF + 38 + i`), because C
-  // scales `gF + 38` by the struct's size. Before the context's pointers reached the pointer-value
-  // rules (structuring-options.ts `contextPointersOf`), the bare `gF + 38` lifted, which addresses
-  // 38 structs past the pointer: agbcc `*(u8 *)(gF + 38 + a0)`, ido7.1 `gP = gE + 6`, mwcc_242_81
+  // scales `gF + 38` by the struct's size (structuring-options.ts `contextPointersOf`). The bare
+  // spellings address 38 structs past the pointer: agbcc `*(u8 *)(gF + 38 + a0)`, ido7.1 `gP = gE + 6`, mwcc_242_81
   // `(u8 *)(gB + 65536 + a0)`, agbcc `gE + ((a0 << 3) - 104)`. A member byte at 0x26, a pointer
   // stored at a byte offset, an element address, and a member past mwcc's displacement range.
   {
@@ -22489,11 +22488,10 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'struct Big { u8 pad[0x12000]; u8 arr[8]; };\nextern struct Big *gB;\nvoid k(int);\nvoid ctxpfar(int i);',
     proto: { ctxpfar: { returnsVoid: true }, k: { params: 1, returnsVoid: true } },
   },
-  // The same pointer declared through GNU `__typeof__`, which the context reader once skipped
-  // whole: the name was left undeclared and spelled as the plain world spells it, agbcc
-  // `k(*(u8 *)(gF + 38 + a0))`, which C scales by the struct's 56 bytes. It is now an object of a
-  // type nothing reads (`unread` storage), so its value is read through a cast and the offset is
-  // added in integers. The GCC toolchains only: the others' compilers do not take `__typeof__`.
+  // The same pointer declared through GNU `__typeof__`. Skipped, the name is left undeclared and
+  // spelled as the plain world spells it, agbcc `k(*(u8 *)(gF + 38 + a0))`, which C scales by the
+  // struct's 56 bytes; read as an object of a type nothing reads (`unread` storage), its value is
+  // read through a cast and the offset is added in integers. The GCC toolchains only: the others' compilers do not take `__typeof__`.
   {
     sym: 'ctxptypeof',
     src:
@@ -22508,9 +22506,9 @@ export const SYNTHETIC: SynthSpec[] = [
       'extern __typeof__(gF0) gF;\nvoid k(int);\nvoid ctxptypeof(u8 i);',
     proto: { ctxptypeof: { returnsVoid: true }, k: { params: 1, returnsVoid: true } },
   },
-  // The same pointer declared with GNU's qualifier spelling after the star, `* __const`, which the
-  // context reader once stopped on: the declaration was lost and agbcc, gcc2.7.2 and kmc spelled
-  // the undeclared name's arithmetic bare, `k(*(u8 *)(gF + 48 + a0))`, which C scales by 60. The
+  // The same pointer declared with GNU's qualifier spelling after the star, `* __const`. A reader
+  // that stops on it loses the declaration, and agbcc, gcc2.7.2 and kmc spell the undeclared name's
+  // arithmetic bare, `k(*(u8 *)(gF + 48 + a0))`, which C scales by 60. The
   // compilers that take `__const`.
   {
     sym: 'ctxpqual',
@@ -22527,9 +22525,9 @@ export const SYNTHETIC: SynthSpec[] = [
     proto: { ctxpqual: { returnsVoid: true }, k: { params: 1, returnsVoid: true } },
   },
   // An ARRAY of pointers the context declares, one element of which takes a pointer's arithmetic.
-  // agbcc spelled the element by the shape its stride evidences, `s32 gArr[]`, and over the
-  // context's own declaration the bare `G(gArr[a0] + 8)` adds eight `struct E`s (`add r0, #0x40`);
-  // it now reads the element through a cast, `((s32 *)&gArr)[a0] + 8`. The other four spell the
+  // Spelled by the shape agbcc's stride evidences, `s32 gArr[]`, the bare `G(gArr[a0] + 8)` adds
+  // eight `struct E`s over the context's own declaration (`add r0, #0x40`); the element is read
+  // through a cast, `((s32 *)&gArr)[a0] + 8`. The other four spell the
   // cast already, and are control cells.
   {
     sym: 'ctxparrp',
@@ -22546,8 +22544,8 @@ export const SYNTHETIC: SynthSpec[] = [
   // The same array of pointers described by a MAP as DWARF describes it: shape `array` of 4-byte
   // elements with no sign, since the element is no base type. Read as an integer array, the bare
   // `G(gArr[a0] + 8)` compiled against the project's declaration adds eight `struct E`s (agbcc
-  // `add r0, #0x40`, the O32 compilers `addiu 64`); an element the map states no sign for now keeps
-  // the cast. The candidates compile against the real declaration (`candidateContext`): against
+  // `add r0, #0x40`, the O32 compilers `addiu 64`); an element the map states no sign for keeps the
+  // cast. The candidates compile against the real declaration (`candidateContext`): against
   // the `u32 gArr[]` a map-only candidate declares for itself the bare spelling adds 8, so the
   // self-declared world cannot see the defect, and the row states the context it compiles in.
   {
@@ -22581,9 +22579,8 @@ export const SYNTHETIC: SynthSpec[] = [
   },
   // A call nothing declares, whose c and d pass through a2/a3 unwritten, so the a0..a3 guess reads
   // fewer than four registers, with a word staged for it at 16(sp): that word is argument 5. On the
-  // three O32 compilers the guess returned before weighing the staged words below four registers
-  // and lifted `F(a1, a0)`, dropping the 7 (frontend/mips.ts, the guess `refuse` hook), and T119's
-  // `F(a1, a2, 5)` / `F(a1, *a0, 5)`; both now decline. mwcc_242_81 and agbcc are CONTROL cells:
+  // three O32 compilers `F(a1, a0)` drops the 7 and T119's `F(a1, a2, 5)` / `F(a1, *a0, 5)` drop
+  // its words; the guess `refuse` hook (frontend/mips.ts) declines both. mwcc_242_81 and agbcc are CONTROL cells:
   // they declined the same shapes already (an argument register left at its incoming value, and a
   // store to [sp,#0] never reloaded), and a cell of theirs that starts to lift is to be read first.
   {

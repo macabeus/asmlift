@@ -1060,12 +1060,12 @@ function structureRanked(
   // context's declaration is the one compiled instead: the bare `gArr[i]` then means what the
   // context says. So a shape is spelled for a name the context declares only where the context
   // says the same — an array of integers of its width, its sign where the access extends, and its
-  // inner extents. `gArr[a0] + 8` over `extern struct E *gArr[4];` added eight `struct E`s. A map
+  // inner extents. `gArr[a0] + 8` over `extern struct E *gArr[4];` adds eight `struct E`s. A map
   // array the context contradicts degrades to its name, as a map shape that contradicts a context
   // pointer does (structuring-options.ts `contextPointersOf`); the map is the project's, so it is
   // asked through the lookup rather than copied. Only a STATED contradiction: an array whose
   // element or extent the context does not read (`u16 gLastMoves[MAX_BATTLERS_COUNT];` in an
-  // unexpanded context) leaves the map the one witness, as it was.
+  // unexpanded context) leaves the map the one witness.
   const agrees = (n: string, si: SymbolInfo): boolean =>
     contextGlobals === undefined ||
     !contextGlobals.declared.has(n) ||

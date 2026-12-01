@@ -49,8 +49,8 @@ u8 *fnp(void);
   });
 
   test('an object typed by __typeof__ is declared with a type nothing reads, never left undeclared', () => {
-    // skipped, the declaration left the name to the plain world's bare spelling, `gT + 38` over a
-    // struct pointer; read as `unread`, every access to it is spelled through a cast
+    // left undeclared, the name takes the plain world's bare spelling, `gT + 38` over a struct
+    // pointer; read as `unread`, every access to it is spelled through a cast
     const g = globalsFromContext(ctx, 'c');
     for (const name of ['gT', 'gT2']) {
       expect(g.declared.has(name), name).toBe(true);
@@ -98,8 +98,8 @@ describe('a pointer the context declares and the map does not describe', () => {
   });
 
   test('a byte offset added to its value is spelled through a byte cast, never on the bare name', () => {
-    // the bare `gF + 38` adds 38 structs; before the context's pointers reached the pointer-value
-    // rules this lifted `k(*(u8 *)(gF + 38 + a0))` and `gP = gE + ((a0 << 3) - 104)`
+    // the bare `gF + 38` adds 38 structs, as `k(*(u8 *)(gF + 38 + a0))` and
+    // `gP = gE + ((a0 << 3) - 104)` would
     const r = decompile('q_r', READ, ARMV4T_AGBCC, { contextGlobals: CTX, prototypes: PROTOS }).source;
     expect(r).toContain('(u8 *)gF + 38');
     expect(r).not.toMatch(/[^)]gF \+/);
@@ -134,8 +134,9 @@ describe('a pointer the context declares and the map does not describe', () => {
   });
 
   test('a map shape that disagrees with the context degrades to the name, and the context pointer stands', () => {
-    // the output compiles against the context, so a map `shape:'scalar'` beside its struct pointer
-    // once printed `gF + 38`, which C scales by the struct; every ranked candidate spells it in bytes
+    // the output compiles against the context, so a map `shape:'scalar'` kept beside its struct
+    // pointer would spell `gF + 38`, which C scales by the struct; every ranked candidate spells it
+    // in bytes
     for (const shape of ['scalar', 'array', 'struct'] as const) {
       const map: SymbolMap = new Map([[0x3000000, [{ name: 'gF', kind: 'data', shape, size: 4 }]]]);
       const opts = { symbols: map, contextGlobals: CTX, prototypes: PROTOS };
@@ -187,7 +188,7 @@ describe('an array the context declares, spelled by an index the assembly eviden
 
   test('an element that is a pointer is read through a cast, its byte offset added in integers', () => {
     // spelled by the shape the assembly evidences (`s32 gArr[]`), the bare `gArr[a0] + 8` compiled
-    // against the context added eight `struct E`s: agbcc emits `add r0, #0x40`
+    // against the context adds eight `struct E`s: agbcc emits `add r0, #0x40`
     const r = lift(PTR_ELEMENT, 'q_arr', 'struct E { int a; int b; };\nextern struct E *gArr[4];\n');
     expect(r).toContain('((s32 *)&gArr)[a0] + 8');
     expect(r).not.toContain('G(gArr[');
@@ -221,8 +222,8 @@ describe('an array the context declares, spelled by an index the assembly eviden
   const ctxArr = 'struct E { int a; int b; };\nextern struct E *gArr[4];\n';
 
   test('a map array the context declares of pointers degrades to the name, and every candidate keeps the cast', () => {
-    // a map that states an integer element beside the context's pointer element once won, and the
-    // bare `gArr[a0] + 8` added eight `struct E`s against the declaration the output compiles with
+    // kept, a map that states an integer element beside the context's pointer element spells the
+    // bare `gArr[a0] + 8`, which adds eight `struct E`s against the declaration the output compiles with
     const opts = {
       symbols: mapOf(false),
       contextGlobals: globalsFromContext(ctxArr, 'c'),

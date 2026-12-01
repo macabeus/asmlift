@@ -216,9 +216,8 @@ describe('an undeclared call that fills a0..a3 past a frame word the function lo
 describe('an undeclared call that fills fewer than four argument registers', () => {
   test('a guess that leaves a2 and a3 unset still refuses a word staged at 16(sp)', () => {
     // `F(b, a, c, d, 7)` with nothing declaring F, at gcc2.7.2 (and kmc, ido alike): c and d pass
-    // through a2/a3 unwritten, so the guess reads a0..a1, and the `7` at 16(sp) is argument 5. The
-    // guess returned before weighing the staged words at fewer than four registers, and lifted
-    // `F(a1, a0)`, dropping the 7.
+    // through a2/a3 unwritten, so the guess reads a0..a1, and the `7` at 16(sp) is argument 5:
+    // `F(a1, a0)` would drop the 7.
     const body = [
       'addiu\tsp,sp,-32',
       'sw\tra,24(sp)',
@@ -252,8 +251,8 @@ describe('an undeclared call that fills fewer than four argument registers', () 
 
   test('on mwcc, a guess short of seven registers refuses a word staged in the parameter area', () => {
     // `F(b, a, c, d, e, f, g, h, 9)` with nothing declaring F: c..h pass through r5..r10 unwritten,
-    // so the guess reads r3..r4, and the `9` at 8(r1) is argument 9. The hook returned below seven
-    // registers; this lift declined only through the frame model's unread store
+    // so the guess reads r3..r4, and the `9` at 8(r1) is argument 9, which
+    // the guess's `refuse` hook names before the frame model's unread store does
     const text =
       '00000000 <f>:\n   0:\tstwu    r1,-16(r1)\n   4:\tmflr    r0\n   8:\tmr      r11,r3\n' +
       '   c:\tmr      r3,r4\n  10:\tstw     r0,20(r1)\n  14:\tli      r0,9\n  18:\tmr      r4,r11\n' +

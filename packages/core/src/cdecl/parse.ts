@@ -539,7 +539,7 @@ class Parser {
       } else if (typed === 'none' && TYPEOF.has(w) && this.t.match(k + 1) > k + 1 && this.t.match(k + 1) < to) {
         // read as a type name this cannot resolve, as written: what it declares is an object of a
         // type nothing here reads (`unread` storage), never one a reader guesses; skipping the
-        // declaration instead left the object undeclared, spelled as the plain world spells it
+        // declaration would leave the object undeclared, spelled as the plain world spells it
         this.i = this.t.match(k + 1) + 1;
         s.type = { kind: 'words', words: [this.spelled(k)] };
         written.push(s.type.words[0]);
