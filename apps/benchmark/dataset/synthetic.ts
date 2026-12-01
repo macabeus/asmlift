@@ -22488,6 +22488,25 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'struct Big { u8 pad[0x12000]; u8 arr[8]; };\nextern struct Big *gB;\nvoid k(int);\nvoid ctxpfar(int i);',
     proto: { ctxpfar: { returnsVoid: true }, k: { params: 1, returnsVoid: true } },
   },
+  // The same pointer declared through GNU `__typeof__`, which the context reader once skipped
+  // whole: the name was left undeclared and spelled as the plain world spells it, agbcc
+  // `k(*(u8 *)(gF + 38 + a0))`, which C scales by the struct's 56 bytes. It is now an object of a
+  // type nothing reads (`unread` storage), so its value is read through a cast and the offset is
+  // added in integers. The GCC toolchains only: the others' compilers do not take `__typeof__`.
+  {
+    sym: 'ctxptypeof',
+    src:
+      'struct FSD { u8 pad0[0x26]; u8 arr[8]; u8 arr2[8]; u8 pad66[2]; };\n' +
+      'extern struct FSD *gF;\n' +
+      'extern void k(int);\n' +
+      'void ctxptypeof(u8 i){ k(gF->arr[i]); }',
+    features: ['global', 'pointer', 'struct', 'array'],
+    toolchains: ['agbcc', 'gcc2.7.2kmc', 'gcc2.7.2'],
+    ctx:
+      'struct FSD { u8 pad0[0x26]; u8 arr[8]; u8 arr2[8]; u8 pad66[2]; };\nextern struct FSD *gF0;\n' +
+      'extern __typeof__(gF0) gF;\nvoid k(int);\nvoid ctxptypeof(u8 i);',
+    proto: { ctxptypeof: { returnsVoid: true }, k: { params: 1, returnsVoid: true } },
+  },
   // A call nothing declares, whose c and d pass through a2/a3 unwritten, so the a0..a3 guess reads
   // fewer than four registers, with a word staged for it at 16(sp): that word is argument 5. On the
   // three O32 compilers the guess returned before weighing the staged words below four registers
