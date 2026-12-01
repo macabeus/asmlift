@@ -22543,6 +22543,42 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'struct E { int a; int b; };\nextern struct E *gArr[4];\nvoid G(void *);\nvoid ctxparrp(int i);',
     proto: { ctxparrp: { returnsVoid: true }, G: { params: 1, returnsVoid: true } },
   },
+  // The same array of pointers described by a MAP as DWARF describes it: shape `array` of 4-byte
+  // elements with no sign, since the element is no base type. Read as an integer array, the bare
+  // `G(gArr[a0] + 8)` compiled against the project's declaration adds eight `struct E`s (agbcc
+  // `add r0, #0x40`, the O32 compilers `addiu 64`); an element the map states no sign for now keeps
+  // the cast. The candidates compile against the real declaration (`candidateContext`): against
+  // the `u32 gArr[]` a map-only candidate declares for itself the bare spelling adds 8, so the
+  // self-declared world cannot see the defect, and the row states the context it compiles in.
+  {
+    sym: 'maparrp',
+    src:
+      'struct E { int a; int b; };\n' +
+      'extern struct E *gArr[4];\n' +
+      'extern void G(int);\n' +
+      'void maparrp(int i){ G((int)(gArr[i] + 1)); }',
+    features: ['global', 'pointer', 'array'],
+    toolchains: FIVE,
+    ctx: 'struct E { int a; int b; };\nextern struct E *gArr[4];\nvoid G(int);\nvoid maparrp(int i);',
+    proto: { maparrp: { returnsVoid: true }, G: { params: 1, returnsVoid: true } },
+    symbols: new Map([
+      [
+        0x03000000,
+        [
+          {
+            name: 'gArr',
+            kind: 'data' as const,
+            declared: true,
+            size: 16,
+            shape: 'array' as const,
+            elemSize: 4,
+            dims: [4],
+          },
+        ],
+      ],
+    ]),
+    candidateContext: 'struct E { int a; int b; };\nextern struct E *gArr[4];\nvoid G(int);',
+  },
   // A call nothing declares, whose c and d pass through a2/a3 unwritten, so the a0..a3 guess reads
   // fewer than four registers, with a word staged for it at 16(sp): that word is argument 5. On the
   // three O32 compilers the guess returned before weighing the staged words below four registers
