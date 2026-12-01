@@ -177,11 +177,15 @@ describe('on O32 (gcc2.7.2kmc), a decided gap refuses where the call may take mo
   ];
   const lift = (prototypes: Prototypes) =>
     decompile('f', mips(ll6), MIPS_GCC, { asmData: jalTo(0x10, 'g'), prototypes }).source;
+  // The word staged at 16(sp) reaches the call, which the a0..a3 guess weighs at every arity
+  // (frontend/mips.ts, the guess `refuse` hook), so it refuses before the gap does: the 5 is
+  // argument 5, whatever a0 holds.
+  const staged = /fills a0\.\.a1, and the word stored to 16\(sp\) reaches it where an argument past/;
   test('an own parameter that may sit past the count refuses', () => {
-    expect(() => lift(own(['s32', 's32', 's32', 's32']))).toThrow(/a1 holds a value and a0 holds none/);
+    expect(() => lift(own(['s32', 's32', 's32', 's32']))).toThrow(staged);
   });
   test('an outgoing stack word that reaches the call refuses', () => {
-    expect(() => lift(own(['s32', 's32']))).toThrow(/a1 holds a value and a0 holds none/);
+    expect(() => lift(own(['s32', 's32']))).toThrow(staged);
   });
 });
 

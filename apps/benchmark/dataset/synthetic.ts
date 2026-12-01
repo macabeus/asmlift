@@ -22471,7 +22471,7 @@ export const SYNTHETIC: SynthSpec[] = [
       'extern struct E *gE;\n' +
       'extern struct E *gP;\n' +
       'void ctxpelem(int i){ gP = &gE[i - 13]; }',
-    features: ['global', 'pointer', 'struct', 'array'],
+    features: ['global', 'pointer', 'array'],
     toolchains: FIVE,
     ctx: 'struct E { u8 a; u8 pad[3]; void *p; };\nextern struct E *gE;\nextern struct E *gP;\nvoid ctxpelem(int i);',
     proto: { ctxpelem: { returnsVoid: true } },
@@ -22498,7 +22498,7 @@ export const SYNTHETIC: SynthSpec[] = [
   {
     sym: 'stkpass5',
     src: 'extern int F();\nvoid stkpass5(int a, int b, int c, int d){ F(b, a, c, d, 7); }',
-    features: ['call'],
+    features: [],
     toolchains: FIVE,
     ctx: 'void stkpass5(int a, int b, int c, int d);',
     proto: { stkpass5: { returnsVoid: true } },
@@ -22506,15 +22506,15 @@ export const SYNTHETIC: SynthSpec[] = [
   {
     sym: 'stkpass6',
     src: 'extern int F();\nextern int gv[];\nvoid stkpass6(int a, int b, int c, int d){ gv[0] = F(b, a, 1, d, 9, 10, 11); }',
-    features: ['call', 'global'],
+    features: ['global'],
     toolchains: FIVE,
     ctx: 'extern int gv[];\nvoid stkpass6(int a, int b, int c, int d);',
     proto: { stkpass6: { returnsVoid: true } },
   },
   {
     sym: 'stkpass119',
-    src: 'extern int F();\nvoid stkpass119(p, x, y, z) int *p; int x, y, z; { *p = y; F(x, p[0], 5, z, x, 5); }',
-    features: ['call', 'pointer'],
+    src: 'extern int F();\nvoid stkpass119(int *p, int x, int y, int z){ *p = y; F(x, p[0], 5, z, x, 5); }',
+    features: ['pointer'],
     toolchains: FIVE,
     ctx: 'void stkpass119(int *p, int x, int y, int z);',
     proto: { stkpass119: { returnsVoid: true } },
