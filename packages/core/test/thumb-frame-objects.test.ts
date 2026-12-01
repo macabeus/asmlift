@@ -228,6 +228,76 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     expect(src).toContain('        *p1 = (u32)&gA + 4;\n');
   });
 
+  // …and a narrow store's value is the stored mode's: cse compares a `strh`'s constant by its low
+  // halfword, so 0x18000 and 0x8000 are one value there. Verbatim agbcc, `u32 k = 0x18000; d[1] = k;
+  // h[0] = k; if (gS[0] == 1) h[0] = 0x8000;` through `vu16 *h = (vu16 *)0x4000200`: the arm builds
+  // 0x8000 by `mov`+`lsl`, and plain, the recompile folds the HImode subreg of 0x18000 to -32768 and
+  // drops the arm's `strh` (unicorn: 84 of 300 runs). Keyed by the whole word, neither was pinned.
+  test('a narrow device store a past-the-branch store of the same low bytes overwrites is volatile', () => {
+    const narrow =
+      'f:\n\tldr\tr1, .L4\n\tldr\tr2, .L4+0x4\n\tmov\tr0, #0xc0\n\tlsl\tr0, r0, #0x9\n' +
+      '\tstr\tr0, [r1, #0x4]\n\tstrh\tr0, [r2]\n\tldr\tr0, .L4+0x8\n\tldrb\tr0, [r0]\n' +
+      '\tcmp\tr0, #0x1\n\tbne\t.L3\t@cond_branch\n\tmov\tr1, #0x80\n\tlsl\tr1, r1, #0x8\n' +
+      '\tadd\tr0, r1, #0\n\tstrh\tr0, [r2]\n.L3:\n\tbx\tlr\n.L5:\n\t.align\t2, 0\n.L4:\n' +
+      '\t.word\t0x40000d4\n\t.word\t0x4000200\n\t.word\tgS\n';
+    const src = decompile('f', narrow, ARMV4T_AGBCC).source;
+    expect(src).toContain('    *(volatile u16 *)67109376 = 192 << 9;\n');
+    expect(src).toContain('        *(u16 *)67109376 = 128 << 8;\n');
+    // 0x4000 in the arm (`lsl #0x7`, hand-edited) is another halfword: nothing is pinned.
+    const other = decompile('f', narrow.replace('lsl\tr1, r1, #0x8', 'lsl\tr1, r1, #0x7'), ARMV4T_AGBCC).source;
+    expect(other).not.toContain('volatile');
+  });
+
+  // …and one load of one cell is one value: `d[0] = gA[0]; if (gS[0] == 1) { eight byte loads into v;
+  // d[0] = *(vu32 *)gA; d[1] = v; }`, verbatim agbcc, reloads `gA` in the arm because the source read
+  // is `volatile`. The C reads it plain, so the recompile's cse merges the two loads and drops the
+  // arm's device store (84 of 300 runs).
+  test('a device store a past-the-branch store of a reload of the same cell overwrites is volatile', () => {
+    const reloaded =
+      'f:\n\tpush\t{r4, r5, r6, r7, lr}\n\tmov\tr7, sl\n\tmov\tr6, r9\n\tmov\tr5, r8\n' +
+      '\tpush\t{r5, r6, r7}\n\tldr\tr7, .L4\n\tldr\tr1, .L4+0x4\n\tldr\tr0, [r1]\n' +
+      '\tstr\tr0, [r7]\n\tldr\tr1, .L4+0x8\n\tldrb\tr0, [r1]\n\tcmp\tr0, #0x1\n' +
+      '\tbne\t.L3\t@cond_branch\n\tldrb\tr3, [r1, #0x1]\n\tldrb\tr4, [r1, #0x2]\n' +
+      '\tldrb\tr5, [r1, #0x3]\n\tldrb\tr6, [r1, #0x4]\n\tldrb\tr2, [r1, #0x5]\n' +
+      '\tmov\tr8, r2\n\tldrb\tr0, [r1, #0x6]\n\tmov\tr9, r0\n\tldrb\tr2, [r1, #0x7]\n' +
+      '\tmov\tsl, r2\n\tldrb\tr1, [r1, #0x8]\n\tmov\tip, r1\n\tmov\tr1, r3\n' +
+      '\tmul\tr1, r1, r4\n\tadd\tr1, r1, r5\n\tmov\tr0, r8\n\tmul\tr0, r0, r6\n' +
+      '\tadd\tr0, r0, r9\n\tmul\tr1, r1, r0\n\tmov\tr0, ip\n\tmov\tr2, sl\n' +
+      '\tmul\tr2, r2, r0\n\tadd\tr2, r2, r3\n\tmov\tr0, r4\n\tmul\tr0, r0, r5\n' +
+      '\tadd\tr0, r0, r6\n\tmul\tr0, r0, r2\n\tadd\tr1, r1, r0\n\tmov\tr0, r9\n' +
+      '\tmov\tr2, r8\n\tmul\tr2, r2, r0\n\tadd\tr2, r2, sl\n\tmov\tr0, ip\n' +
+      '\tmul\tr0, r0, r3\n\tadd\tr0, r0, r4\n\tmul\tr0, r0, r2\n\tadd\tr1, r1, r0\n' +
+      '\tadd\tr1, r1, r3\n\tadd\tr1, r1, r4\n\tadd\tr1, r1, r5\n\tadd\tr1, r1, r6\n' +
+      '\tadd\tr1, r1, r8\n\tadd\tr1, r1, r9\n\tadd\tr1, r1, sl\n\tadd\tr1, r1, ip\n' +
+      '\tldr\tr2, .L4+0x4\n\tldr\tr0, [r2]\n\tstr\tr0, [r7]\n\tstr\tr1, [r7, #0x4]\n.L3:\n' +
+      '\tpop\t{r3, r4, r5}\n\tmov\tr8, r3\n\tmov\tr9, r4\n\tmov\tsl, r5\n' +
+      '\tpop\t{r4, r5, r6, r7}\n\tpop\t{r0}\n\tbx\tr0\n.L5:\n\t.align\t2, 0\n.L4:\n' +
+      '\t.word\t0x40000d4\n\t.word\tgA\n\t.word\tgS\n';
+    const src = decompile('f', reloaded, ARMV4T_AGBCC).source;
+    expect(src).toContain('    *(volatile s32 *)p1 = gA;\n');
+    // The arm loading the next word of `gA` (hand-edited) stores another value: nothing is pinned.
+    const other = decompile('f', reloaded.replace('ldr\tr0, [r2]\n', 'ldr\tr0, [r2, #0x4]\n'), ARMV4T_AGBCC).source;
+    expect(other).not.toContain('volatile');
+  });
+
+  // …and a value an `==` branch proves is that constant in the arm: `b[0] = 1; if (gS[0] == 1)
+  // b[0] = 1;`, verbatim agbcc, stores the compared register in the arm, and cse, recording the
+  // jump's equivalence, drops that store plain (84 of 300 runs).
+  test('a device store a past-the-branch store of the value the branch proves equal overwrites is volatile', () => {
+    const proven =
+      'f:\n\tldr\tr1, .L4\n\tldr\tr2, .L4+0x4\n\tldr\tr0, .L4+0x8\n\tstr\tr0, [r1, #0x4]\n' +
+      '\tmov\tr0, #0x1\n\tstrb\tr0, [r2]\n\tldr\tr0, .L4+0xc\n\tldrb\tr0, [r0]\n' +
+      '\tcmp\tr0, #0x1\n\tbne\t.L3\t@cond_branch\n\tstrb\tr0, [r2]\n.L3:\n\tbx\tlr\n.L5:\n' +
+      '\t.align\t2, 0\n.L4:\n\t.word\t0x40000d4\n\t.word\t0x4000208\n\t.word\t0x10001\n' +
+      '\t.word\tgS\n';
+    const src = decompile('f', proven, ARMV4T_AGBCC).source;
+    expect(src).toContain('    *(volatile u8 *)67109384 = 1;\n');
+    expect(src).toContain('    if (v0 == 1) *(u8 *)67109384 = v0;\n');
+    // Compared to 2 (hand-edited), the arm stores another value: nothing is pinned.
+    const other = decompile('f', proven.replace('cmp\tr0, #0x1', 'cmp\tr0, #0x2'), ARMV4T_AGBCC).source;
+    expect(other).not.toContain('volatile');
+  });
+
   // …and only with no call between: a call clears what agbcc knows of memory, so
   // a store after it is kept plain, and so is the one before. Verbatim agbcc, `d[0] = gSrcA; d[1] =
   // dst; d[2] = CNT; d[2]; g(); d[0] = gSrcA; d[1] = dst + 0x100; d[2] = CNT; d[2];` through `vu32

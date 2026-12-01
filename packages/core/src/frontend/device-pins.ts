@@ -58,7 +58,7 @@
  *  (target.ts `readCouldBeVolatile`): on a compiler that sign-extends a qualified narrow read in a
  *  register, a sign-extending load is a plain read in the source, and qualified it recompiles to
  *  another instruction sequence. */
-import { type RangeCtx, type StridedRange, constWord, edgeFacts, stridedRange } from '../ir/bits';
+import { type EdgeTest, type RangeCtx, type StridedRange, constWord, edgeFacts, stridedRange } from '../ir/bits';
 import { type Block, type Op, type Value, dominators, successorsOf } from '../ir/core';
 import type { SymbolMap } from '../symbols';
 import { type TargetDescription, readCouldBeVolatile } from '../target';
@@ -78,6 +78,36 @@ export interface LiteralAddresses {
    *  narrower (`lo` then below 0: IDO folds `+ 32` into the frame base, and its `i % 32` index is
    *  [-32, 31] from there, where the words are every word) */
   addressRangeOf(v: Value, at?: Block, window?: 'word' | 'narrowest'): StridedRange | undefined;
+  /** the compares the branches above `b` prove whenever control is in it (ir/bits.ts `edgeFacts`) */
+  holdsAt(b: Block): readonly EdgeTest[];
+}
+
+/** `v` as a root plus the constants added to or subtracted from it, on either side of an `add`,
+ *  `constOf` naming what is a constant: the one base+displacement walk `literalAddrOf` names an
+ *  address through (the root a literal or a placed name) and `cseKey` a value (the root a symbol,
+ *  or for a load's address any value). Undefined past eight steps. */
+function rootAndAddend(
+  defOf: ReadonlyMap<Value, Op>,
+  constOf: (v: Value) => number | undefined,
+  v: Value,
+  depth = 0,
+): { root: Value; addend: number } | undefined {
+  if (depth > 8) {
+    return undefined;
+  }
+  const d = defOf.get(v);
+  if ((d?.opcode === 'add' || d?.opcode === 'sub') && d.operands.length === 2) {
+    const [x, y] = d.operands;
+    const cy = constOf(y);
+    const cx = d.opcode === 'add' ? constOf(x) : undefined;
+    const [base, k] =
+      cy !== undefined ? [x, d.opcode === 'add' ? cy : -cy] : cx !== undefined ? [y, cx] : [undefined, 0];
+    if (base !== undefined) {
+      const inner = rootAndAddend(defOf, constOf, base, depth + 1);
+      return inner === undefined ? undefined : { root: inner.root, addend: inner.addend + k };
+    }
+  }
+  return { root: v, addend: 0 };
 }
 
 /** `literalAddrOf`: `const` is the bare pool word, `gaddr` is the same word after the symbol map
@@ -111,36 +141,25 @@ export function literalAddresses(irBlocks: readonly Block[], symbols: SymbolMap 
     const d = defOf.get(v);
     return d?.opcode === 'const' ? (d.attrs.value as number) : undefined;
   };
-  const literalAddrOf = (v: Value, depth = 0): number | undefined => {
-    const d = defOf.get(v);
-    if (d === undefined || depth > 8) {
-      return undefined;
-    }
-    if (d.opcode === 'const') {
-      return d.attrs.value as number;
-    }
-    if (d.opcode === 'gaddr') {
-      return addrOfName.get(d.attrs.sym as string) ?? undefined;
-    }
-    if (d.opcode === 'shl') {
-      const shifted = constOf(d.operands[0]);
-      const by = d.operands.length === 1 ? (d.attrs.imm as number | undefined) : constOf(d.operands[1]);
-      return shifted === undefined || by === undefined || by < 0 || by > 31 ? undefined : (shifted << by) >>> 0;
-    }
-    if ((d.opcode === 'add' || d.opcode === 'sub') && d.operands.length === 2) {
-      const [x, y] = d.operands;
-      const cy = constOf(y);
-      if (cy !== undefined) {
-        const base = literalAddrOf(x, depth + 1);
-        return base === undefined ? undefined : d.opcode === 'add' ? base + cy : base - cy;
-      }
-      const cx = d.opcode === 'add' ? constOf(x) : undefined;
-      if (cx !== undefined) {
-        const base = literalAddrOf(y, depth + 1);
-        return base === undefined ? undefined : base + cx;
-      }
-    }
-    return undefined;
+  const shiftedConst = (d: Op): number | undefined => {
+    const shifted = constOf(d.operands[0]);
+    const by = d.operands.length === 1 ? (d.attrs.imm as number | undefined) : constOf(d.operands[1]);
+    return shifted === undefined || by === undefined || by < 0 || by > 31 ? undefined : (shifted << by) >>> 0;
+  };
+  const literalAddrOf = (v: Value): number | undefined => {
+    const at = rootAndAddend(defOf, constOf, v);
+    const d = at === undefined ? undefined : defOf.get(at.root);
+    const root =
+      d === undefined
+        ? undefined
+        : d.opcode === 'const'
+          ? (d.attrs.value as number)
+          : d.opcode === 'gaddr'
+            ? (addrOfName.get(d.attrs.sym as string) ?? undefined)
+            : d.opcode === 'shl'
+              ? shiftedConst(d)
+              : undefined;
+    return root === undefined ? undefined : root + at!.addend;
   };
   // `addressRangeOf`: where `literalAddrOf` names one address, this names every value a word may
   // hold (ir/bits.ts `stridedRange`), an address or not, a placed name being the one leaf only this
@@ -159,8 +178,9 @@ export function literalAddresses(irBlocks: readonly Block[], symbols: SymbolMap 
   return {
     defOf,
     constOf,
-    literalAddrOf: (v) => literalAddrOf(v),
+    literalAddrOf,
     addressRangeOf: (v, at, window) => stridedRange(rangeCtx, v, at, window),
+    holdsAt: edges.holdsAt,
   };
 }
 
@@ -196,45 +216,60 @@ interface StoreFlow {
   forward(b: Block, joined: boolean): readonly Block[];
   /** does `b` have more than one predecessor? */
   joins(b: Block): boolean;
-  /** the value a store writes, as agbcc's cse tells values apart (`cseKey`) */
-  valueKey(v: Value): Value | string;
+  /** the value a store of `width` bytes in `at` writes, as agbcc's cse tells values apart
+   *  (`cseKey`): there, also the constant a branch above `at` proves it equal to */
+  valueKey(v: Value, width: number, at: Block): Value | string;
 }
 
-/** THE VALUE A STORE WRITES, AS AGBCC'S CSE TELLS VALUES APART: one compile-time constant is one
- *  value however the machine built it — a pool word, `mov`+`lsl` (0x80000000), `mov`+`neg` (-1) —
- *  and so is one symbol plus one constant, however many pool loads named it (`.word gA` reloaded in
- *  an arm, `.word gA+4`, or `gA` plus an `add`). cse hashes either as the constant rtx it is
- *  (`const_int`, `symbol_ref` in a `const (plus …)`), so a later store of the same one to a cell it
- *  recorded is the no-op it deletes (cse.c:6677, 6690-6714). Anything else is one SSA value or none:
- *  a register copy is already one value, and a reload of memory is a value cse does not merge here
- *  (compiled probes keep both stores). A symbol is no number here: a `gaddr` and the literal its map
- *  names are two rtxes to cse. */
-function cseKey(defOf: ReadonlyMap<Value, Op>, v: Value): Value | string {
+/** THE VALUE A STORE OF `width` BYTES WRITES, AS AGBCC'S CSE TELLS VALUES APART: one compile-time
+ *  constant is one value however the machine built it — a pool word, `mov`+`lsl` (0x80000000),
+ *  `mov`+`neg` (-1) — and so is one symbol plus one constant, however many pool loads named it
+ *  (`.word gA` reloaded in an arm, `.word gA+4`, or `gA` plus an `add`). cse hashes either as the
+ *  constant rtx it is (`const_int`, `symbol_ref` in a `const (plus …)`), so a later store of the same
+ *  one to a cell it recorded is the no-op it deletes (cse.c:6677, 6690-6714). A narrow store's
+ *  constant is the stored mode's: its low `width` bytes, sign-extended, as cse folds the subreg
+ *  (0x18000 and 0x8000 are one `strh` value, -32768). A symbol is no number here: a `gaddr` and the
+ *  literal its map names are two rtxes to cse.
+ *
+ *  A LOAD is the MEM it reads: two loads of one address, in one width and extension, are one value
+ *  to cse, which merges the second into the first when nothing between may alias the cell. The
+ *  machine reloading such a cell in one extended block is a source read the C reads plain (a
+ *  `volatile` RAM read, a device read this pin leaves unqualified), so plain, cse merges them and
+ *  drops the later store as a no-op. Where a store between did change the cell, the two are two
+ *  values and agbcc keeps both stores: the key over-reaches there, which costs a qualifier, never a
+ *  store. Anything else is one SSA value: a register copy already is one. */
+function cseKey(defOf: ReadonlyMap<Value, Op>, v: Value, width: number, idOf: (x: Value) => number): Value | string {
   const words = { defs: defOf };
   const word = constWord(words, v);
   if (word !== null) {
-    return `#${word | 0}`;
+    const s = 32 - 8 * Math.min(width, 4);
+    return `#${(word << s) >> s}`;
   }
-  const symbolic = (x: Value, depth: number): { sym: string; addend: number } | undefined => {
-    const d = defOf.get(x);
-    if (d === undefined || depth > 8) {
-      return undefined;
+  const constOf = (x: Value): number | undefined => constWord(words, x) ?? undefined;
+  const at = rootAndAddend(defOf, constOf, v);
+  const d = at === undefined ? undefined : defOf.get(at.root);
+  if (d?.opcode === 'gaddr') {
+    return `${d.attrs.sym as string}+${at!.addend | 0}`;
+  }
+  const ld = defOf.get(v);
+  if (ld?.opcode === 'load') {
+    const base = ld.operands[0];
+    const off = (ld.attrs.off as number | undefined) ?? 0;
+    const lit = base === undefined ? null : constWord(words, base);
+    const cell =
+      base === undefined
+        ? undefined
+        : lit !== null
+          ? { root: undefined, addend: lit }
+          : rootAndAddend(defOf, constOf, base);
+    if (cell !== undefined) {
+      const r = cell.root === undefined ? undefined : defOf.get(cell.root);
+      const root =
+        cell.root === undefined ? '#' : r?.opcode === 'gaddr' ? (r.attrs.sym as string) : `%${idOf(cell.root)}`;
+      return `[${root}+${(cell.addend + off) | 0}]:${String(ld.attrs.width)}${ld.attrs.signed === true ? 's' : 'u'}`;
     }
-    if (d.opcode === 'gaddr') {
-      return { sym: d.attrs.sym as string, addend: 0 };
-    }
-    if ((d.opcode === 'add' || d.opcode === 'sub') && d.operands.length === 2) {
-      const [a, b] = d.operands;
-      const cb = constWord(words, b);
-      const ca = d.opcode === 'add' ? constWord(words, a) : null;
-      const [base, k] = cb !== null ? [a, d.opcode === 'add' ? cb : -cb] : ca !== null ? [b, ca] : [undefined, 0];
-      const inner = base === undefined ? undefined : symbolic(base, depth + 1);
-      return inner === undefined ? undefined : { sym: inner.sym, addend: (inner.addend + k) | 0 };
-    }
-    return undefined;
-  };
-  const s = symbolic(v, 0);
-  return s === undefined ? v : `${s.sym}+${s.addend}`;
+  }
+  return v;
 }
 
 /** The stores pinned as `overwritten` are those a later store overwrites with no call between to
@@ -246,10 +281,10 @@ function cseKey(defOf: ReadonlyMap<Value, Op>, v: Value): Value | string {
  *   • while every block the path leaves has one successor, any overwriting store: the structurer
  *     copies a tail several paths share into each of them (structure.ts's `copies` rungs,
  *     switch-recover.ts's closed siblings), and the copy continues the earlier store's C block;
- *   • past a branch, one storing the same value (`cseKey`: one constant however it was built, one
- *     symbol plus one constant however often it was reloaded): there the two are one extended
- *     block at most — an arm cse follows from its one predecessor, a latch's fall-through out of
- *     its loop;
+ *   • past a branch, one storing the same value (`cseKey`: one constant however it was built, in
+ *     the stored width; one symbol plus one constant however often it was reloaded; one load of one
+ *     cell however often it was made): there the two are one extended block at most — an arm cse
+ *     follows from its one predecessor, a latch's fall-through out of its loop;
  *   • into no loop header, whose label the back edge also uses, so neither pass carries a store past
  *     it, and out of a loop only on a path that entered no join: a store in an arm the latch joins
  *     does not reach past the latch's label (`synthetic:dmascope` keeps its arms plain).
@@ -277,25 +312,27 @@ function overwritten(op: Op, blk: Block, at: number, flow: StoreFlow): boolean {
     return from !== undefined && by !== undefined && by <= from && by + (later.attrs.width as number) >= from + width;
   };
   // The value a store writes, as cse compares it (`cseKey`).
-  const sameValue = (later: Op): boolean => {
+  const sameValue = (later: Op, at: Block): boolean => {
     const [a, b] = [op.operands[1], later.operands[1]];
-    return a === b || (a !== undefined && b !== undefined && flow.valueKey(a) === flow.valueKey(b));
+    return (
+      a === b || (a !== undefined && b !== undefined && flow.valueKey(a, width, blk) === flow.valueKey(b, width, at))
+    );
   };
   // Along `ops`: 'hit' at a store that overwrites `op` — in one C block with it (`straight`), any; in
   // one extended block, one storing the same value — 'stop' at a call or at a store that writes the
   // cell another value past its block, else 'open': the path goes on past the block.
-  const scan = (ops: readonly Op[], straight: boolean): 'hit' | 'stop' | 'open' => {
+  const scan = (ops: readonly Op[], straight: boolean, at: Block): 'hit' | 'stop' | 'open' => {
     for (const later of ops) {
       if (later.opcode === 'call') {
         return 'stop';
       }
       if (later.opcode === 'store' && covers(later)) {
-        return straight || (sameValue(later) && later.attrs.width === width) ? 'hit' : 'stop';
+        return straight || (sameValue(later, at) && later.attrs.width === width) ? 'hit' : 'stop';
       }
     }
     return 'open';
   };
-  const first = scan(blk.ops.slice(at + 1), true);
+  const first = scan(blk.ops.slice(at + 1), true, blk);
   if (first !== 'open') {
     return first === 'hit';
   }
@@ -317,7 +354,7 @@ function overwritten(op: Op, blk: Block, at: number, flow: StoreFlow): boolean {
       continue;
     }
     seen.add(key);
-    const r = scan(b.ops, straight);
+    const r = scan(b.ops, straight, b);
     if (r === 'hit') {
       return true;
     }
@@ -393,7 +430,7 @@ function stampDeviceAccesses(
   phis: 'every' | 'any' = 'every',
 ): void {
   const addresses = literalAddresses(irBlocks, symbols);
-  const { defOf, constOf, literalAddrOf } = addresses;
+  const { defOf, constOf, literalAddrOf, holdsAt } = addresses;
   const incoming = new Map<Value, Value[]>();
   for (const blk of irBlocks) {
     for (const op of blk.ops) {
@@ -504,7 +541,9 @@ function stampDeviceAccesses(
     }
     return loopsOf;
   };
-  const keys = new Map<Value, Value | string>();
+  const keys = new Map<string, Map<Value, Value | string>>();
+  const ids = new Map<Value, number>();
+  const idOf = (x: Value): number => ids.get(x) ?? ids.set(x, ids.size).get(x)!;
   const flow: StoreFlow = {
     addressOf: (v) => exact(v, new Set()),
     // Into no loop header, and out of a loop only on a path that entered no join.
@@ -517,7 +556,24 @@ function stampDeviceAccesses(
       });
     },
     joins: (b) => (predCount ??= countPreds()).get(b)! > 1,
-    valueKey: (v) => keys.get(v) ?? keys.set(v, cseKey(defOf, v)).get(v)!,
+    // A value an `==` branch above `at` compares to a constant is that constant there: cse records
+    // the jump's equivalence for the arm it follows (cse.c record_jump_equiv), so `if (x == 1)
+    // b[0] = x;` stores the 1 the cell holds.
+    valueKey: (v, width, at) => {
+      const of = keys.get(`${width}`) ?? keys.set(`${width}`, new Map()).get(`${width}`)!;
+      const key = of.get(v) ?? of.set(v, cseKey(defOf, v, width, idOf)).get(v)!;
+      if (typeof key === 'string' && key.startsWith('#')) {
+        return key;
+      }
+      for (const t of holdsAt(at)) {
+        const other = t.opcode !== 'icmp_eq' ? undefined : t.lhs === v ? t.rhs : t.rhs === v ? t.lhs : undefined;
+        const k = other === undefined ? undefined : cseKey(defOf, other, width, idOf);
+        if (typeof k === 'string' && k.startsWith('#')) {
+          return k;
+        }
+      }
+      return key;
+    },
   };
   for (const blk of irBlocks) {
     blk.ops.forEach((op, at) => {
