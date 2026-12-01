@@ -146,3 +146,56 @@ describe('a pointer the context declares and the map does not describe', () => {
     }
   });
 });
+
+/** agbcc's `G(gArr[i] + 1)` over `extern struct E *gArr[4];` (an 8-byte E): the element is loaded
+ *  by index and its value takes the pointer arithmetic, in bytes. */
+const PTR_ELEMENT =
+  'q_arr:\n\tpush\t{lr}\n\tldr\tr1, .L9\n\tlsl\tr0, r0, #0x2\n\tadd\tr0, r0, r1\n\tldr\tr0, [r0]\n' +
+  '\tadd\tr0, r0, #0x8\n\tbl\tG\n\tpop\t{r0}\n\tbx\tr0\n.L9:\n\t.word\tgArr\n';
+/** agbcc's `G(gH[i])` over a halfword array, read zero-extended. */
+const HALF_ELEMENT =
+  'q_h:\n\tpush\t{lr}\n\tldr\tr1, .L9\n\tlsl\tr0, r0, #0x1\n\tadd\tr0, r0, r1\n\tldrh\tr0, [r0]\n' +
+  '\tbl\tG\n\tpop\t{r0}\n\tbx\tr0\n.L9:\n\t.word\tgH\n';
+
+describe('an array the context declares, spelled by an index the assembly evidences', () => {
+  const protos = {
+    q_arr: { params: ['int'], returnsVoid: true },
+    q_h: { params: ['int'], returnsVoid: true },
+    G: { params: 1, returnsVoid: true },
+  };
+  const lift = (asm: string, name: string, ctx: string) =>
+    decompile(name, asm, ARMV4T_AGBCC, {
+      contextGlobals: globalsFromContext(`typedef unsigned short u16;\ntypedef short s16;\n${ctx}`, 'c'),
+      prototypes: protos,
+    }).source;
+
+  test('reads one element of each array as its storage, a pointer or a struct element as unread', () => {
+    const g = globalsFromContext(
+      'typedef unsigned short u16;\nstruct E { int a; int b; };\ntypedef struct E *EP;\n' +
+        'extern u16 gT[][8];\nextern struct E *gP[4];\nextern EP gQ[2];\nextern struct E gS[2];\nextern u16 gN;\n',
+      'c',
+    );
+    expect(g.arrayElementStorage?.get('gT')).toEqual({
+      storage: { kind: 'integer', bytes: 2, signed: false },
+      dims: [null, 8],
+    });
+    for (const name of ['gP', 'gQ', 'gS']) {
+      expect(g.arrayElementStorage?.get(name)?.storage, name).toEqual({ kind: 'unread' });
+    }
+    expect(g.arrayElementStorage?.has('gN')).toBe(false);
+  });
+
+  test('an element that is a pointer is read through a cast, its byte offset added in integers', () => {
+    // spelled by the shape the assembly evidences (`s32 gArr[]`), the bare `gArr[a0] + 8` compiled
+    // against the context added eight `struct E`s: agbcc emits `add r0, #0x40`
+    const r = lift(PTR_ELEMENT, 'q_arr', 'struct E { int a; int b; };\nextern struct E *gArr[4];\n');
+    expect(r).toContain('((s32 *)&gArr)[a0] + 8');
+    expect(r).not.toContain('G(gArr[');
+  });
+
+  test('an integer element keeps the bare spelling where the context agrees, and the cast where its sign does not', () => {
+    expect(lift(HALF_ELEMENT, 'q_h', 'extern u16 gH[8];\n')).toContain('G(gH[a0])');
+    // over `s16`, the bare `gH[a0]` reads with `ldrsh`
+    expect(lift(HALF_ELEMENT, 'q_h', 'extern s16 gH[8];\n')).toContain('((u16 *)&gH)[a0]');
+  });
+});

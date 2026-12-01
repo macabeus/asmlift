@@ -101,3 +101,27 @@ export function extensionImmaterial(
     (demandedBits(fn, v, false, index()) & ~(2 ** (8 * width) - 1)) >>> 0 === 0
   );
 }
+
+/** Whether the array a context declares (proto-context.ts `ContextGlobals.arrayElementStorage`) is the shape
+ *  the assembly evidences (raise/globalshape.ts): an element of the shape's width, of its sign where
+ *  the element is narrower than a register, and the same inner extents — only then does the bare
+ *  `gT[i]` compiled against the context read what the shape says. A shape's sign is its pick
+ *  (`elemSigned`, unsigned where absent), so a context of the other sign keeps the cast; an
+ *  element this reads no integer of (a pointer, a struct) agrees with no shape, and nothing
+ *  declared agrees with nothing. */
+export function contextShapeAgrees(
+  declared: { storage: DeclaredStorage; dims: (number | null)[] } | undefined,
+  shape: SymbolInfo,
+  facts: { enumBytes: number | undefined; plainCharSigned: boolean | undefined },
+): boolean {
+  if (declared === undefined || shape.shape !== 'array' || shape.elemSize === undefined) {
+    return false;
+  }
+  const rank = shape.dims?.length ?? 1;
+  const inner = (shape.dims ?? [null]).slice(1);
+  return (
+    declared.dims.length === rank &&
+    declared.dims.slice(1).every((n, k) => n === inner[k]) &&
+    !storageDisagrees(declared.storage, { width: shape.elemSize, signed: shape.elemSigned ?? false }, facts)
+  );
+}

@@ -150,6 +150,16 @@ export interface ContextGlobals {
    *  (structuring-options.ts `pointerGlobals`). Absent reads as empty: a context read by an older
    *  reader states no pointer. */
   pointers?: ReadonlySet<string>;
+  /** The objects declared as an array of an integer, by their own declarator: the storage of ONE
+   *  element, read as `storage` reads an object, and the extents outermost first, `null` where one
+   *  is unsized (`extern u16 gT[][8];` is a two-byte unsigned integer over `[null, 8]`). The bare
+   *  `gT[i]` means what this says, so the structurer spells an array shape the assembly evidences
+   *  (raise/globalshape.ts) by the bare name only where it says the same (structure.ts). An element
+   *  that is a pointer is `unread`, which agrees with no shape: `gArr[i] + 8` over
+   *  `extern struct E *gArr[4];` adds eight elements of the pointee. So is a struct element (its
+   *  members are `arrayElements`), and an extent that is no constant leaves the array out. Absent
+   *  reads as empty: a context read by an older reader states no element. */
+  arrayElementStorage?: ReadonlyMap<string, { storage: DeclaredStorage; dims: (number | null)[] }>;
 }
 
 /** The element of an array a context declares ({@link ContextGlobals.arrayElements}). */
@@ -209,6 +219,7 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
   const objectTypes = new Map<string, string>();
   const storage = new Map<string, DeclaredStorage>();
   const pointers = new Set<string>();
+  const arrayElementStorage = new Map<string, { storage: DeclaredStorage; dims: (number | null)[] }>();
   for (const d of ctx.declarations) {
     if (d.specifiers.typedef || d.body !== undefined) {
       continue;
@@ -238,6 +249,10 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
         const element = arrayElement(t, table, layoutOf, ctx.tokens);
         if (element !== undefined) {
           arrayElements.set(x.name, element);
+        }
+        const scalar = arrayScalarElement(t, table, scope.typedefs, ctx.tokens);
+        if (scalar !== undefined) {
+          arrayElementStorage.set(x.name, scalar);
         }
       } else if (t.derivations[0]?.kind !== 'function') {
         storage.set(x.name, declaredStorage(t, table, scope.typedefs, ctx.tokens));
@@ -274,7 +289,38 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
     storage,
     arrayElements,
     pointers,
+    arrayElementStorage,
   };
+}
+
+/** One element of an object its own declarator makes an array ({@link
+ *  ContextGlobals.arrayElementStorage}): its storage, `unread` for a pointer, a struct or anything
+ *  else no integer shape reads, and the extents. Undefined where an extent is no constant. */
+function arrayScalarElement(
+  t: DeclaredType,
+  table: TypeTable,
+  written: ReadonlyMap<string, DeclaredType>,
+  tokens: Tokens,
+): { storage: DeclaredStorage; dims: (number | null)[] } | undefined {
+  const dims: (number | null)[] = [];
+  let k = 0;
+  for (; t.derivations[k]?.kind === 'array'; k++) {
+    const d = t.derivations[k];
+    const n = d.kind === 'array' && d.size !== undefined ? constantValue(tokens, d.size) : undefined;
+    if ((n === undefined && !(k === 0 && d.kind === 'array' && d.size === undefined)) || (n !== undefined && n <= 0)) {
+      return undefined;
+    }
+    dims.push(n ?? null);
+  }
+  if (k === 0) {
+    return undefined;
+  }
+  const element: DeclaredType = { ...t, derivations: t.derivations.slice(k) };
+  const plain =
+    element.derivations.length === 0 &&
+    !isAggregate(element, table, written) &&
+    !declaresPointer(element, table, written, tokens);
+  return { storage: plain ? declaredStorage(element, table, written, tokens) : { kind: 'unread' }, dims };
 }
 
 /** The struct or union element of an object declared `t`, where its declarator makes it an array of

@@ -173,7 +173,7 @@ import {
   reachesAvoiding,
   successorTo,
 } from './cfg';
-import { extensionImmaterial, mappedStorage, storageDisagrees } from './declared-storage';
+import { contextShapeAgrees, extensionImmaterial, mappedStorage, storageDisagrees } from './declared-storage';
 import { DefaultAcceptsMemo } from './default-accepts-memo';
 import { NO_RECORD, NO_WRITTEN_DESTINATIONS, copySetIsCyclic, sequentialize } from './edge-copies';
 import { type ArmCopies, NO_COPIES, codeBreakArm, earlyReturnArm } from './exit-arms';
@@ -1056,11 +1056,26 @@ function structureRanked(
     );
   }
   const staticInfo = localStatics.infos;
+  // An evidenced shape is a declaration the lift states beside its source, and under a context the
+  // context's declaration is the one compiled instead: the bare `gArr[i]` then means what the
+  // context says. So a shape is spelled for a name the context declares only where the context
+  // says the same — an array of integers of its width, its sign where the access extends, and its
+  // inner extents. `gArr[a0] + 8` over `extern struct E *gArr[4];` added eight `struct E`s.
+  const inferred =
+    inferredSymbols === undefined || contextGlobals === undefined
+      ? inferredSymbols
+      : new Map(
+          [...inferredSymbols].filter(
+            ([n, si]) =>
+              !contextGlobals.declared.has(n) ||
+              contextShapeAgrees(contextGlobals.arrayElementStorage?.get(n), si, { enumBytes, plainCharSigned }),
+          ),
+        );
   const symbols: SymbolLookup | undefined =
-    mapSymbols !== undefined || (inferredSymbols !== undefined && inferredSymbols.size > 0) || staticInfo.size > 0
+    mapSymbols !== undefined || (inferred !== undefined && inferred.size > 0) || staticInfo.size > 0
       ? {
-          get: (n) => staticInfo.get(n) ?? mapSymbols?.get(n) ?? inferredSymbols?.get(n),
-          has: (n) => staticInfo.has(n) || mapSymbols?.has(n) === true || inferredSymbols?.has(n) === true,
+          get: (n) => staticInfo.get(n) ?? mapSymbols?.get(n) ?? inferred?.get(n),
+          has: (n) => staticInfo.has(n) || mapSymbols?.has(n) === true || inferred?.has(n) === true,
         }
       : undefined;
   // Only the MAP makes the named bitfield spelling available, so with no map this is not a question.
