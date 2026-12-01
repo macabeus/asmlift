@@ -10,8 +10,8 @@
  *  behind a sink the audit hands it — a `readOnlyAddressSinks` register a frame address was
  *  stored to. thumb.ts is the one frontend that runs that audit. ONE RULE holds in every function,
  *  sink or none, wherever the target declares a `deviceRegisters` window: a device store a later
- *  store of its own block overwrites is pinned (`pinOverwrittenDeviceStores`), since plain, agbcc
- *  deletes one of the two whatever the frame holds.
+ *  store overwrites with no call between is pinned (`pinOverwrittenDeviceStores`), since plain,
+ *  agbcc deletes one of the two whatever the frame holds.
  *
  *  EVERY DEVICE ACCESS OF A FUNCTION KEPT AS ONE OBJECT IS PINNED, as the source's `REG_*` and
  *  `vu32 *dmaRegs` spell them — store and load alike, because agbcc drops or moves either when it
@@ -59,7 +59,7 @@
  *  register, a sign-extending load is a plain read in the source, and qualified it recompiles to
  *  another instruction sequence. */
 import { type RangeCtx, type StridedRange, edgeFacts, stridedRange } from '../ir/bits';
-import type { Block, Op, Value } from '../ir/core';
+import { type Block, type Op, type Value, dominators, successorsOf } from '../ir/core';
 import type { SymbolMap } from '../symbols';
 import { type TargetDescription, readCouldBeVolatile } from '../target';
 
@@ -168,7 +168,7 @@ export function literalAddresses(irBlocks: readonly Block[], symbols: SymbolMap 
 type StorePin =
   /** every one */
   | 'every'
-  /** those a later store in their own block overwrites (`overwritten`) */
+  /** those a later store overwrites, with no call between (`overwritten`) */
   | 'overwritten';
 
 /** The model the frame-object audit accepted a function under. */
@@ -186,35 +186,105 @@ export interface DevicePins {
   readonly sinks: readonly number[];
 }
 
-/** The stores pinned as `overwritten` are those a later store in their own block overwrites, with
- *  no call between to clear flow.c's list of pending stores (flow.c:1962). A plain read of its
- *  bytes between does not always keep it: one agbcc forwards the stored value to (cse.c) leaves the
- *  store dead, and one of another type does not alias. A read it does not forward — a `char` read,
- *  or one it extends — keeps it, and pinning a store agbcc keeps costs a spelling. Two fills through
- *  one channel back to back is the shape, and plain, the first transfer is gone. */
-function overwritten(op: Op, blk: Block, at: number, { literalAddrOf }: LiteralAddresses): boolean {
+/** What `overwritten` reads of a function: the literal address a store's base names — a phi too,
+ *  when every value it is passed is that one address — and the successors of a block a path past
+ *  the store may go on to: no loop header (a back edge's target, a block dominating the edge's
+ *  source), and out of a loop only on a path that entered no join. */
+interface StoreFlow {
+  addressOf(base: Value): number | undefined;
+  /** the successors of `b` a path may go on to, `joined` when it entered a join on the way */
+  forward(b: Block, joined: boolean): readonly Block[];
+  /** does `b` have more than one predecessor? */
+  joins(b: Block): boolean;
+  /** the value of a `const`, else undefined */
+  constOf(v: Value): number | undefined;
+}
+
+/** The stores pinned as `overwritten` are those a later store overwrites with no call between to
+ *  clear what agbcc knows of memory. Plain, agbcc deletes one of the two: the earlier as dead when
+ *  both are in one basic block (flow.c:1962), or the later as storing what the cell already holds
+ *  when both are in one extended block (cse.c records a plain store's value for its MEM and drops a
+ *  later store of that value to it as a no-op, a `volatile` read of the cell between
+ *  notwithstanding). So the later store is looked for in the store's own block, and past it:
+ *   • while every block the path leaves has one successor, any overwriting store: the structurer
+ *     copies a tail several paths share into each of them (structure.ts's `copies` rungs,
+ *     switch-recover.ts's closed siblings), and the copy continues the earlier store's C block;
+ *   • past a branch, one storing the same value: there the two are one extended block at most —
+ *     an arm cse follows from its one predecessor, a latch's fall-through out of its loop;
+ *   • into no loop header, whose label the back edge also uses, so neither pass carries a store past
+ *     it, and out of a loop only on a path that entered no join: a store in an arm the latch joins
+ *     does not reach past the latch's label (`synthetic:dmascope` keeps its arms plain).
+ *  A plain read of its bytes between does not always keep it: one agbcc forwards the stored value to
+ *  (cse.c) leaves the store dead, and one of another type does not alias. A read it does not forward
+ *  — a `char` read, or one it extends — keeps it, and pinning a store agbcc keeps costs a spelling,
+ *  as does pinning one whose later store stays past a join in C. Two fills through one channel back
+ *  to back is the shape, and plain, the first transfer is gone. Pinning the earlier store is enough:
+ *  cse.c records no value for a `volatile` MEM, so the later one, plain, is no store it can prove
+ *  redundant. */
+function overwritten(op: Op, blk: Block, at: number, flow: StoreFlow): boolean {
   if (op.opcode !== 'store') {
     return false;
   }
   const addressOf = (x: Op): number | undefined => {
-    const lit = literalAddrOf(x.operands[0]);
+    const lit = flow.addressOf(x.operands[0]);
     return lit === undefined ? undefined : lit + (x.attrs.off as number);
   };
-  // Where `x` starts relative to `op`, when both name their bytes the same way.
-  const startOf = (x: Op): { from: number; by: number } | undefined => {
-    const sameBase = x.operands[0] === op.operands[0];
-    const from = sameBase ? (op.attrs.off as number) : addressOf(op);
-    const by = sameBase ? (x.attrs.off as number) : addressOf(x);
-    return from === undefined || by === undefined ? undefined : { from, by };
-  };
   const width = op.attrs.width as number;
-  for (const later of blk.ops.slice(at + 1)) {
-    if (later.opcode === 'call') {
-      return false;
+  // Does `later` write every byte `op` does, both naming their bytes the same way?
+  const covers = (later: Op): boolean => {
+    const sameBase = later.operands[0] === op.operands[0];
+    const from = sameBase ? (op.attrs.off as number) : addressOf(op);
+    const by = sameBase ? (later.attrs.off as number) : addressOf(later);
+    return from !== undefined && by !== undefined && by <= from && by + (later.attrs.width as number) >= from + width;
+  };
+  // The value a store writes, as cse compares it: one SSA value, or one constant.
+  const sameValue = (later: Op): boolean => {
+    const [a, b] = [op.operands[1], later.operands[1]];
+    const ca = a === undefined ? undefined : flow.constOf(a);
+    return a === b || (ca !== undefined && ca === flow.constOf(b));
+  };
+  // Along `ops`: 'hit' at a store that overwrites `op` — in one C block with it (`straight`), any; in
+  // one extended block, one storing the same value — 'stop' at a call or at a store that writes the
+  // cell another value past its block, else 'open': the path goes on past the block.
+  const scan = (ops: readonly Op[], straight: boolean): 'hit' | 'stop' | 'open' => {
+    for (const later of ops) {
+      if (later.opcode === 'call') {
+        return 'stop';
+      }
+      if (later.opcode === 'store' && covers(later)) {
+        return straight || (sameValue(later) && later.attrs.width === width) ? 'hit' : 'stop';
+      }
     }
-    const s = later.opcode === 'store' ? startOf(later) : undefined;
-    if (s !== undefined && s.by <= s.from && s.by + (later.attrs.width as number) >= s.from + width) {
+    return 'open';
+  };
+  const first = scan(blk.ops.slice(at + 1), true);
+  if (first !== 'open') {
+    return first === 'hit';
+  }
+  // A path stays `straight` while every block it leaves has one successor: a copy of the block it
+  // goes on to then continues the C block. Past a branch the blocks are one extended block at most.
+  // Each block is walked once per (joined, straight) state.
+  const seen = new Set<string>();
+  const ids = new Map<Block, number>();
+  const step = (b: Block, joined: boolean, straight: boolean) => {
+    const next = flow.forward(b, joined);
+    const one = successorsOf(b).length === 1;
+    return next.map((n) => ({ b: n, joined: joined || flow.joins(n), straight: straight && one }));
+  };
+  const work = step(blk, false, true);
+  while (work.length > 0) {
+    const { b, joined, straight } = work.pop()!;
+    const key = `${ids.get(b) ?? ids.set(b, ids.size).get(b)}:${joined}:${straight}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    const r = scan(b.ops, straight);
+    if (r === 'hit') {
       return true;
+    }
+    if (r === 'open') {
+      work.push(...step(b, joined, straight));
     }
   }
   return false;
@@ -236,26 +306,21 @@ export function pinDeviceAccesses(
   const isDevice = (a: number, w: number): boolean =>
     window !== undefined ? a >= window[0] && a + w <= window[1] : sinks.some((s) => a < s + reach && a + w > s);
   // A read the compiler could not have made of a `volatile` was plain in the source.
-  stampDeviceAccesses(irBlocks, symbols, isDevice, (op, blk, at, addresses) =>
+  stampDeviceAccesses(irBlocks, symbols, isDevice, (op, blk, at, flow) =>
     op.opcode === 'load'
       ? readCouldBeVolatile(target.compilerBehaviors, op)
-      : stores === 'every' || overwritten(op, blk, at, addresses),
+      : stores === 'every' || overwritten(op, blk, at, flow),
   );
 }
 
 /** THE OVERWRITTEN-STORE PIN, in every function, frame address or none: a device store a later
- *  store of its own block overwrites, with no call between (`overwritten`), is stamped `volatile`.
- *  Plain, agbcc deletes one of the two: the earlier as dead (flow.c), or the later as storing what
- *  the cell already holds — cse.c records a plain store's value for its MEM and drops a later store
- *  of that value to it as a no-op, a `volatile` read of the cell between notwithstanding. The
- *  machine made both, so the source qualified them. Stamping the earlier is enough: cse.c records
- *  no value for a `volatile` MEM, so the later store, plain, is no longer one it can prove
- *  redundant, and nothing after it in the block overwrites it — the per-object policy's rule, the
- *  frame-address one asked of every function. So of three transfers armed back to back through
- *  one channel with one source and one control word (kl2dct `sub_0800BF80`), plain, the second
- *  and third would write only their destination and never start. Only inside the device-register
- *  window the target declares (`deviceRegisters`): there a cell is no object a source declares,
- *  and the device sees every write. Over-reach costs a spelling and never an access. */
+ *  store overwrites with no call between, in its block or on a path past it (`overwritten`), is stamped `volatile` — the per-object policy's rule, the frame-address one,
+ *  asked of every function. The machine made both stores, and plain, agbcc deletes one of them, so
+ *  the source qualified them: of three transfers armed back to back through one channel with one
+ *  source and one control word (kl2dct `sub_0800BF80`), the second and third would write only their
+ *  destination and never start. Only inside the device-register window the target declares
+ *  (`deviceRegisters`): there a cell is no object a source declares, and the device sees every
+ *  write. Over-reach costs a spelling and never an access. */
 export function pinOverwrittenDeviceStores(
   irBlocks: Block[],
   target: TargetDescription,
@@ -269,7 +334,7 @@ export function pinOverwrittenDeviceStores(
     irBlocks,
     symbols,
     (a, w) => a >= window[0] && a + w <= window[1],
-    (op, blk, at, addresses) => overwritten(op, blk, at, addresses),
+    (op, blk, at, flow) => overwritten(op, blk, at, flow),
   );
 }
 
@@ -278,7 +343,7 @@ function stampDeviceAccesses(
   irBlocks: Block[],
   symbols: SymbolMap | undefined,
   isDevice: (a: number, w: number) => boolean,
-  pins: (op: Op, blk: Block, at: number, addresses: LiteralAddresses) => boolean,
+  pins: (op: Op, blk: Block, at: number, flow: StoreFlow) => boolean,
 ): void {
   const addresses = literalAddresses(irBlocks, symbols);
   const { defOf, constOf, literalAddrOf } = addresses;
@@ -332,6 +397,74 @@ function stampDeviceAccesses(
     }
     return each.find((a) => typeof a === 'number') ?? 'cycle';
   };
+  // One address a phi names when each value it is passed names that address.
+  const exact = (v: Value, onWalk: Set<Value>): number | undefined => {
+    const lit = literalAddrOf(v);
+    const ins = lit === undefined && !onWalk.has(v) ? incoming.get(v) : undefined;
+    if (ins === undefined) {
+      return lit;
+    }
+    onWalk.add(v);
+    const each = ins.map((a) => exact(a, onWalk));
+    onWalk.delete(v);
+    return each.every((a) => a !== undefined && a === each[0]) ? each[0] : undefined;
+  };
+  // The loops each block lies in, by header: a back edge's target, and every block that reaches
+  // the edge's source without passing it.
+  let loopsOf: Map<Block, Set<Block>> | undefined;
+  let predCount: Map<Block, number> | undefined;
+  const countPreds = (): Map<Block, number> => {
+    const n = new Map(irBlocks.map((x) => [x, 0]));
+    for (const x of irBlocks) {
+      for (const y of successorsOf(x)) {
+        n.set(y, (n.get(y) ?? 0) + 1);
+      }
+    }
+    return n;
+  };
+  const loops = (): Map<Block, Set<Block>> => {
+    if (loopsOf !== undefined) {
+      return loopsOf;
+    }
+    const d = dominators({ blocks: irBlocks });
+    const preds = new Map<Block, Block[]>();
+    for (const x of irBlocks) {
+      for (const n of successorsOf(x)) {
+        (preds.get(n) ?? preds.set(n, []).get(n)!).push(x);
+      }
+    }
+    loopsOf = new Map(irBlocks.map((x) => [x, new Set<Block>()]));
+    for (const x of irBlocks) {
+      for (const h of successorsOf(x).filter((n) => d.get(x)?.has(n) === true)) {
+        const work = [x];
+        loopsOf.get(h)?.add(h);
+        while (work.length > 0) {
+          const y = work.pop()!;
+          const of = loopsOf.get(y);
+          if (of === undefined || of.has(h)) {
+            continue;
+          }
+          of.add(h);
+          work.push(...(preds.get(y) ?? []));
+        }
+      }
+    }
+    return loopsOf;
+  };
+  const flow: StoreFlow = {
+    addressOf: (v) => exact(v, new Set()),
+    // Into no loop header, and out of a loop only on a path that entered no join.
+    forward: (b, joined) => {
+      const of = loops();
+      const mine = of.get(b) ?? new Set<Block>();
+      return successorsOf(b).filter((n) => {
+        const theirs = of.get(n);
+        return theirs !== undefined && !theirs.has(n) && (!joined || [...mine].every((h) => theirs.has(h)));
+      });
+    },
+    joins: (b) => (predCount ??= countPreds()).get(b)! > 1,
+    constOf,
+  };
   for (const blk of irBlocks) {
     blk.ops.forEach((op, at) => {
       if (op.opcode !== 'store' && op.opcode !== 'load') {
@@ -341,7 +474,7 @@ function stampDeviceAccesses(
       if (
         typeof base === 'number' &&
         isDevice(base + (op.attrs.off as number), op.attrs.width as number) &&
-        pins(op, blk, at, addresses)
+        pins(op, blk, at, flow)
       ) {
         op.attrs = { ...op.attrs, volatile: true };
       }

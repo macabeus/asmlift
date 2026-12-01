@@ -29,7 +29,7 @@
 //     READ inline where the spelling it replaces would have qualified it (l3/homesplit.ts), and the
 //     device pin (frontend/device-pins.ts), which spells every access in the window `volatile`
 //     in a function the frame-object audit keeps as one object, and in one it accepts object by
-//     object every device read and the device stores a later store in their block overwrites —
+//     object every device read and the device stores a later store overwrites (no call between) —
 //     under either policy save a read the compiler could not have made of a `volatile`
 //     (`volatileReadsExtendInRegister`) — and in every other function those overwritten stores.
 //     That last reader makes the answer a correctness one — agbcc deletes or hoists a plain

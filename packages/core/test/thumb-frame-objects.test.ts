@@ -109,6 +109,62 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     expect(src).toContain('    *v0 = v1;\n    v0[1] = (gTbl[a0 - 15] << 5) + 100728832;\n    v0[2] = -2147483584;\n');
   });
 
+  // …and past its block, on a path that enters no loop header: agbcc's cross-jump sends
+  // case 1 and case 2 into one copy of their second transfer, which the structurer copies back into
+  // each case, so the two transfers share a C block again. Verbatim agbcc, `switch (gK[i]) { case 1:
+  // DMA(gA, i); DMA(gB, i + 1); break; case 2: DMA(gB, i); DMA(gB, i + 1); break; case 3: g1(0);
+  // break; }` in a loop: plain, the recompile drops the first transfer's destination and control
+  // stores (compiled: 8 stores in this target, 6 in the plain lift's recompile, 8 in this one's).
+  test('a device store a later block overwrites is volatile in each copy of that block', () => {
+    const sharedTail =
+      'f:\n\tpush\t{r4, r5, r6, r7, lr}\n\tadd\tsp, sp, #-0x4\n\tldr\tr4, .L16\n' +
+      '\tmov\tr5, #0x0\n\tldr\tr0, .L16+0x4\n\tldr\tr0, [r0]\n\tcmp\tr5, r0\n' +
+      '\tbge\t.L4\t@cond_branch\n\tldr\tr7, .L16+0x8\n\tldr\tr6, .L16+0xc\n' +
+      '\tldr\tr2, .L16+0x10\n.L6:\n\tldr\tr0, .L16+0x14\n\tadd\tr0, r5, r0\n\tldrb\tr0, [r0]\n' +
+      '\tcmp\tr0, #0x2\n\tbeq\t.L9\t@cond_branch\n\tcmp\tr0, #0x2\n\tbgt\t.L13\t@cond_branch\n' +
+      '\tcmp\tr0, #0x1\n\tbeq\t.L8\t@cond_branch\n\tadd\tr1, r5, #0x1\n\tb\t.L5\n.L17:\n' +
+      '\t.align\t2, 0\n.L16:\n\t.word\t0x40000d4\n\t.word\tgN\n\t.word\t0x6010000\n' +
+      '\t.word\t-0x7fffffc0\n\t.word\tgB\n\t.word\tgK\n.L13:\n\tcmp\tr0, #0x3\n' +
+      '\tbeq\t.L10\t@cond_branch\n\tadd\tr1, r5, #0x1\n\tb\t.L5\n.L8:\n\tldr\tr0, .L18\n' +
+      '\tstr\tr0, [r4]\n\tb\t.L15\n.L19:\n\t.align\t2, 0\n.L18:\n\t.word\tgA\n.L9:\n' +
+      '\tstr\tr2, [r4]\n.L15:\n\tlsl\tr0, r5, #0x5\n\tadd\tr0, r0, r7\n\tstr\tr0, [r4, #0x4]\n' +
+      '\tstr\tr6, [r4, #0x8]\n\tldr\tr0, [r4, #0x8]\n\tstr\tr2, [r4]\n\tadd\tr1, r5, #0x1\n' +
+      '\tlsl\tr0, r1, #0x5\n\tadd\tr0, r0, r7\n\tstr\tr0, [r4, #0x4]\n\tstr\tr6, [r4, #0x8]\n' +
+      '\tldr\tr0, [r4, #0x8]\n\tb\t.L5\n.L10:\n\tmov\tr0, #0x0\n\tstr\tr2, [sp]\n\tbl\tg1\n' +
+      '\tadd\tr1, r5, #0x1\n\tldr\tr2, [sp]\n.L5:\n\tadd\tr5, r1, #0\n\tldr\tr0, .L20\n' +
+      '\tldr\tr0, [r0]\n\tcmp\tr5, r0\n\tblt\t.L6\t@cond_branch\n.L4:\n\tadd\tsp, sp, #0x4\n' +
+      '\tpop\t{r4, r5, r6, r7}\n\tpop\t{r0}\n\tbx\tr0\n.L21:\n\t.align\t2, 0\n.L20:\n' +
+      '\t.word\tgN\n';
+    const src = decompile('f', sharedTail, ARMV4T_AGBCC).source;
+    expect(src.match(/^ +(\*\(volatile s32 \*\)67109076|\(\(volatile s32 \*\)67109076\)\[[12]\]) = /gm)).toHaveLength(
+      6,
+    );
+    expect(src.match(/^ +\*\(s32 \*\)67109076 = &gB;$/gm)).toHaveLength(2);
+  });
+
+  // …and past a branch, a later store of the same value: a latch's fall-through out of its loop is
+  // one extended block with the loop's last block to agbcc's cse. Verbatim agbcc, `do { g1(i);
+  // DMA(gA, i); i++; } while (i < gN); DMA(gB, i + 7);` with one control word: plain, the recompile
+  // drops the last transfer's control store as storing what the cell already holds (compiled: 6
+  // stores in this target, 5 in the plain lift's recompile, 6 in this one's). Only the loop's control
+  // store is pinned: its source and destination are overwritten by other values past the branch.
+  test('a device store a same-value store past its loop overwrites is volatile', () => {
+    const latchExit =
+      'f:\n\tpush\t{r4, r5, r6, lr}\n\tldr\tr5, .L8\n\tmov\tr4, #0x0\n\tldr\tr6, .L8+0x4\n' +
+      '.L3:\n\tadd\tr0, r4, #0\n\tbl\tg1\n\tldr\tr0, .L8+0x8\n\tstr\tr0, [r5]\n' +
+      '\tstr\tr6, [r5, #0x4]\n\tldr\tr1, .L8+0xc\n\tstr\tr1, [r5, #0x8]\n' +
+      '\tldr\tr0, [r5, #0x8]\n\tadd\tr6, r6, #0x20\n\tadd\tr4, r4, #0x1\n\tldr\tr0, .L8+0x10\n' +
+      '\tldr\tr0, [r0]\n\tcmp\tr4, r0\n\tblt\t.L3\t@cond_branch\n\tldr\tr0, .L8+0x14\n' +
+      '\tstr\tr0, [r5]\n\tlsl\tr0, r4, #0x5\n\tldr\tr2, .L8+0x18\n\tadd\tr0, r0, r2\n' +
+      '\tstr\tr0, [r5, #0x4]\n\tstr\tr1, [r5, #0x8]\n\tldr\tr0, [r5, #0x8]\n' +
+      '\tpop\t{r4, r5, r6}\n\tpop\t{r0}\n\tbx\tr0\n.L9:\n\t.align\t2, 0\n.L8:\n' +
+      '\t.word\t0x40000d4\n\t.word\t0x6010000\n\t.word\tgA\n\t.word\t-0x7fffffc0\n\t.word\tgN\n' +
+      '\t.word\tgB\n\t.word\t0x60100e0\n';
+    const src = decompile('f', latchExit, ARMV4T_AGBCC).source;
+    expect(src.match(/^ +\(\(volatile s32 \*\)v0\)\[2\] = /gm)).toHaveLength(1);
+    expect(src.match(/^ +(\*v0|v0\[1\]) = /gm)).toHaveLength(4);
+  });
+
   // …and only with no call between: a call clears what agbcc knows of memory, so
   // a store after it is kept plain, and so is the one before. Verbatim agbcc, `d[0] = gSrcA; d[1] =
   // dst; d[2] = CNT; d[2]; g(); d[0] = gSrcA; d[1] = dst + 0x100; d[2] = CNT; d[2];` through `vu32
@@ -358,8 +414,7 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     );
   });
 
-  // A function accepted object by object pins the device stores a later store in their block
-  // overwrites, which plain agbcc deletes. Verbatim agbcc, `REG_IME = 0; DmaFill16(3, 0x1111, a,
+  // A function accepted object by object pins the device stores a later store overwrites, which plain agbcc deletes. Verbatim agbcc, `REG_IME = 0; DmaFill16(3, 0x1111, a,
   // 0x40); DmaFill16(3, 0x2222, b, 0x40); REG_IME = 1;`: the first fill and `REG_IME = 0` are
   // pinned, and the recompile keeps the target's 10 stores (7 plain). The other stores stay plain;
   // each fill's closing read of the control is a read, and pinned.

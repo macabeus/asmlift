@@ -16816,7 +16816,7 @@ export const SYNTHETIC: SynthSpec[] = [
   // sw_xjdma (kl2dct sub_0800BF80's DMA cases): sw_xjsib2's shape with each body two transfers armed
   // back to back through one channel, one source and one control word. On agbcc the arms and case 7's
   // paths share their transfer tails, and the lift copies them into each case. Every store a later
-  // store of its block overwrites is `volatile` in every copy (frontend/device-pins.ts
+  // store overwrites, in its block or the tail it runs into, is `volatile` in every copy (frontend/device-pins.ts
   // `pinOverwrittenDeviceStores`): plain, cse drops the second transfer's source and control stores
   // as storing what the cell already holds, and that transfer never starts. The other four
   // toolchains declare no device-register window and are controls.
