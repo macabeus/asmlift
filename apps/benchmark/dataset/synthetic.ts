@@ -17133,6 +17133,47 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern u8 gK[];\nextern u32 gA[];\nvoid dmaorrread(void);',
     proto: { dmaorrread: { returnsVoid: true } },
   },
+  // ramvolarm: a RAM object written through a `volatile` cast, `gN` on entry, then `gN` again two arms
+  // down. Outside the device window, the store is still in the first one's extended block, and
+  // plain, cse drops it as storing what the cell holds (frontend/device-pins.ts
+  // `pinOverwrittenStores`: cse's rule at any address). The other toolchains are controls.
+  {
+    sym: 'ramvolarm',
+    src:
+      'extern u8 gS[];\n' +
+      'extern s32 gN;\n' +
+      'extern u32 gV[];\n' +
+      'void ramvolarm(void)\n' +
+      '{\n' +
+      '    volatile u32 *p = (volatile u32 *)gV;\n' +
+      '    p[0] = gN;\n' +
+      '    if (gS[0] == 2) { p[1] = gN; if (gS[1] == 3) p[0] = gN; }\n' +
+      '}',
+    features: ['branch', 'device-access'],
+    toolchains: [...ALL, 'gcc2.7.2'],
+    ctx: 'extern u8 gS[];\nextern s32 gN;\nextern u32 gV[];\nvoid ramvolarm(void);',
+    proto: { ramvolarm: { returnsVoid: true } },
+  },
+  // dmahcopy: a halfword register built by `orr`, written `gN`, read back and written with what it
+  // read. Printed `*p = *p;` in its own mode, plain, cse deletes both the read and the write
+  // (frontend/device-pins.ts `pinKeptCellCopies`, which a narrow copy reaches too). The other
+  // toolchains are controls.
+  {
+    sym: 'dmahcopy',
+    src:
+      'extern u8 gK[];\n' +
+      'extern s32 gN;\n' +
+      'void dmahcopy(void)\n' +
+      '{\n' +
+      '    volatile u16 *p = (volatile u16 *)(0x4000000 | ((gK[0] & 0x3f) << 2));\n' +
+      '    u16 y;\n' +
+      '    p[0] = gN; y = p[0]; p[0] = y;\n' +
+      '}',
+    features: ['device-access'],
+    toolchains: [...ALL, 'gcc2.7.2'],
+    ctx: 'extern u8 gK[];\nextern s32 gN;\nvoid dmahcopy(void);',
+    proto: { dmahcopy: { returnsVoid: true } },
+  },
   // sw_retsib (pokeemerald GetNewBerryIdByDifficulty): every case returns on its own, so the switch
   // has no merge, and agbcc's cross-jump sends cases 3 to 6 into the `return 1;` and `return 2;` of
   // cases 1 and 2. Each arm entering two of them takes a copy of each at the `stop` reading
