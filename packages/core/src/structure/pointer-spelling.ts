@@ -40,8 +40,8 @@ export interface PointerSpellingSymCtx extends MemberLookup {
 export interface PointerSpellingDeps {
   /** absent ⇒ no map. */
   sym: PointerSpellingSymCtx | undefined;
-  /** the globals the map declares pointers, for a structuring that does not spell from the map
-   *  (the `pointerGlobals` structure option). */
+  /** the globals declared pointers where the map in hand does not say so (the `pointerGlobals`
+   *  structure option). */
   pointerGlobals: ReadonlySet<string> | undefined;
   /** the scalar globals the IR loads as a pointer at least once (structure.ts). */
   pointerLoadedGlobals: ReadonlySet<string>;
@@ -461,7 +461,8 @@ export function makePointerSpelling(deps: PointerSpellingDeps): PointerSpelling 
   const ctype = (e0: Expr): IrType | undefined => exprCType(e0, (n) => varType.get(n));
 
   /** The declared shape of a global as the pointer-value rules read it: the map's, or a pointer
-   *  the map declares to a structuring that does not spell from it (`pointerGlobals`). The
+   *  the map in hand does not state (`pointerGlobals`: the context's, or the map's own handed to a
+   *  structuring that does not spell from it). The
    *  operand-order rules read `mapUndeclared` instead: a declared pointer keeps `x + (u8 *)p` for
    *  the element and field spellings to read, and a `pointerGlobals` name has no pointee for them,
    *  so its sum is spelled in the asm's order like any other undeclared global's. */
