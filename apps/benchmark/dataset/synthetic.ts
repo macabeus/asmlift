@@ -16992,6 +16992,65 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern u8 gS[];\nextern u32 gA[];\nvoid dmareread(void);',
     proto: { dmareread: { returnsVoid: true } },
   },
+  // dmaeqreload: a DMA source written `gN`, then in the arm of `t == 2` the reload `t` of `gN` the
+  // branch compares. That store is both the cell's value and the constant 2, and plain, the
+  // recompile's cse merges the loads and drops it (frontend/device-pins.ts `valueKeys`: the proven
+  // constant is a key beside the value's own). The other toolchains are controls.
+  {
+    sym: 'dmaeqreload',
+    src:
+      'extern s32 gN;\n' +
+      'void dmaeqreload(void)\n' +
+      '{\n' +
+      '    volatile u32 *d = (volatile u32 *)0x40000d4;\n' +
+      '    d[0] = gN;\n' +
+      '    { s32 t = *(volatile s32 *)&gN; if (t == 2) d[0] = t; }\n' +
+      '}',
+    features: ['branch', 'device-access'],
+    toolchains: [...ALL, 'gcc2.7.2'],
+    ctx: 'extern s32 gN;\nvoid dmaeqreload(void);',
+    proto: { dmaeqreload: { returnsVoid: true } },
+  },
+  // dmaexpr: a DMA source written `gA[0] + 1`, then in an arm `+ 1` over a volatile reread of `gA`.
+  // Plain, cse hashes the two sums as one value and the recompile drops the arm's store
+  // (frontend/device-pins.ts `cseKey`: an expression is its operation over its operands' keys). The
+  // other toolchains are controls.
+  {
+    sym: 'dmaexpr',
+    src:
+      'extern u8 gS[];\n' +
+      'extern u32 gA[];\n' +
+      'void dmaexpr(void)\n' +
+      '{\n' +
+      '    volatile u32 *d = (volatile u32 *)0x40000d4;\n' +
+      '    d[0] = gA[0] + 1;\n' +
+      '    if (gS[0] == 1) d[0] = *(volatile u32 *)gA + 1;\n' +
+      '}',
+    features: ['branch', 'device-access'],
+    toolchains: [...ALL, 'gcc2.7.2'],
+    ctx: 'extern u8 gS[];\nextern u32 gA[];\nvoid dmaexpr(void);',
+    proto: { dmaexpr: { returnsVoid: true } },
+  },
+  // dmaorrch: a DMA channel built by `orr` from a runtime index, armed twice in one block. No base
+  // the `orr` builds is placed in the device window, and plain, flow deletes the first transfer's
+  // stores; two stores to one cell the machine kept in one block prove them `volatile` whatever the
+  // address (frontend/device-pins.ts `pinKeptDeadStores`). The other toolchains are controls.
+  {
+    sym: 'dmaorrch',
+    src:
+      'extern u8 gK[];\n' +
+      'extern u32 gA[], gB[];\n' +
+      'void dmaorrch(void)\n' +
+      '{\n' +
+      '    volatile u32 *p = (volatile u32 *)(((u32)gK[0] << 2) | 0x40000B0);\n' +
+      '    p[0] = (u32)gA; p[2] = 0x80000040;\n' +
+      '    p[0] = (u32)gB; p[2] = 0x80000040;\n' +
+      '}',
+    features: ['device-access'],
+    toolchains: [...ALL, 'gcc2.7.2'],
+    ctx: 'extern u8 gK[];\nextern u32 gA[], gB[];\nvoid dmaorrch(void);',
+    proto: { dmaorrch: { returnsVoid: true } },
+  },
   // sw_retsib (pokeemerald GetNewBerryIdByDifficulty): every case returns on its own, so the switch
   // has no merge, and agbcc's cross-jump sends cases 3 to 6 into the `return 1;` and `return 2;` of
   // cases 1 and 2. Each arm entering two of them takes a copy of each at the `stop` reading
