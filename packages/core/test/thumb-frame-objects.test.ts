@@ -298,6 +298,42 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     expect(other).not.toContain('volatile');
   });
 
+  // …and that constant is a value beside the stored one, not in its place: `d[0] = gN; { s32 t =
+  // *(vs32 *)&gN; if (t == 2) d[0] = t; }`, verbatim agbcc, stores in the arm the reload the `==`
+  // compares, which is also the cell the first store wrote. Plain, cse merges the loads and drops the
+  // arm's store (43 of 300 runs).
+  test('a device store a past-the-branch store of a compared reload of the same cell overwrites is volatile', () => {
+    const compared =
+      'f:\n\tldr\tr2, .L4\n\tldr\tr1, .L4+0x4\n\tldr\tr0, [r1]\n\tstr\tr0, [r2]\n\tldr\tr1, [r1]\n' +
+      '\tcmp\tr1, #0x2\n\tbne\t.L3\t@cond_branch\n\tstr\tr1, [r2]\n.L3:\n\tbx\tlr\n.L5:\n\t.align\t2, 0\n.L4:\n' +
+      '\t.word\t0x40000d4\n\t.word\tgN\n';
+    const src = decompile('f', compared, ARMV4T_AGBCC).source;
+    expect(src).toContain('    *(volatile s32 *)67109076 = v0;\n');
+    // The arm reloading the next word (hand-edited) stores another cell's value: nothing is pinned.
+    const other = decompile('f', compared.replace('ldr\tr1, [r1]\n', 'ldr\tr1, [r1, #0x4]\n'), ARMV4T_AGBCC).source;
+    expect(other).not.toContain('volatile');
+  });
+
+  // …and an expression is its operation over its operands' values: `d[0] = gA[0] + 1; if (gS[0] ==
+  // 1) d[0] = *(vu32 *)gA + 1;`, verbatim agbcc, adds 1 to a reload in the arm, and plain, cse hashes
+  // both sums as one value and drops the arm's store (84 of 300 runs).
+  test('a device store a past-the-branch store of the same expression over a reload overwrites is volatile', () => {
+    const summed =
+      'f:\n\tldr\tr2, .L4\n\tldr\tr1, .L4+0x4\n\tldr\tr0, [r1]\n\tadd\tr0, r0, #0x1\n\tstr\tr0, [r2]\n' +
+      '\tldr\tr0, .L4+0x8\n\tldrb\tr0, [r0]\n\tcmp\tr0, #0x1\n\tbne\t.L3\t@cond_branch\n\tldr\tr0, [r1]\n' +
+      '\tadd\tr0, r0, #0x1\n\tstr\tr0, [r2]\n.L3:\n\tbx\tlr\n.L5:\n\t.align\t2, 0\n.L4:\n' +
+      '\t.word\t0x40000d4\n\t.word\tgA\n\t.word\tgS\n';
+    const src = decompile('f', summed, ARMV4T_AGBCC).source;
+    expect(src).toContain('    *(volatile s32 *)67109076 = gA + 1;\n');
+    // Adding 2 in the arm (hand-edited) stores another value: nothing is pinned.
+    const other = decompile(
+      'f',
+      summed.replace('add\tr0, r0, #0x1\n\tstr\tr0, [r2]\n.L3', 'add\tr0, r0, #0x2\n\tstr\tr0, [r2]\n.L3'),
+      ARMV4T_AGBCC,
+    ).source;
+    expect(other).not.toContain('volatile');
+  });
+
   // …and only with no call between: a call clears what agbcc knows of memory, so
   // a store after it is kept plain, and so is the one before. Verbatim agbcc, `d[0] = gSrcA; d[1] =
   // dst; d[2] = CNT; d[2]; g(); d[0] = gSrcA; d[1] = dst + 0x100; d[2] = CNT; d[2];` through `vu32

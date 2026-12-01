@@ -60,6 +60,7 @@
  *  another instruction sequence. */
 import { type EdgeTest, type RangeCtx, type StridedRange, constWord, edgeFacts, stridedRange } from '../ir/bits';
 import { type Block, type Op, type Value, dominators, successorsOf } from '../ir/core';
+import { OPCODES, type OpSig } from '../ir/opcodes';
 import type { SymbolMap } from '../symbols';
 import { type TargetDescription, readCouldBeVolatile } from '../target';
 
@@ -216,9 +217,9 @@ interface StoreFlow {
   forward(b: Block, joined: boolean): readonly Block[];
   /** does `b` have more than one predecessor? */
   joins(b: Block): boolean;
-  /** the value a store of `width` bytes in `at` writes, as agbcc's cse tells values apart
-   *  (`cseKey`): there, also the constant a branch above `at` proves it equal to */
-  valueKey(v: Value, width: number, at: Block): Value | string;
+  /** the values a store of `width` bytes in `at` writes, as agbcc's cse tells values apart
+   *  (`cseKey`): its own, and the constant a branch above `at` proves it equal to */
+  valueKeys(v: Value, width: number, at: Block): readonly string[];
 }
 
 /** THE VALUE A STORE OF `width` BYTES WRITES, AS AGBCC'S CSE TELLS VALUES APART: one compile-time
@@ -237,8 +238,14 @@ interface StoreFlow {
  *  `volatile` RAM read, a device read this pin leaves unqualified), so plain, cse merges them and
  *  drops the later store as a no-op. Where a store between did change the cell, the two are two
  *  values and agbcc keeps both stores: the key over-reaches there, which costs a qualifier, never a
- *  store. Anything else is one SSA value: a register copy already is one. */
-function cseKey(defOf: ReadonlyMap<Value, Op>, v: Value, width: number, idOf: (x: Value) => number): Value | string {
+ *  store.
+ *
+ *  AN EXPRESSION is its operation over its operands' keys (`gA[0] + 1`, `~gA[0]`, `gA[0] + gA[1]`):
+ *  cse hashes an rtx by its code and operands, a commutative one in either order (cse.c
+ *  `canon_hash`, `exp_equiv_p`), so two computations of one expression over one reloaded cell are
+ *  one value, and a constant added on either side is one displacement. Anything else — a block
+ *  parameter, a call's result — is its SSA value: a register copy already is one. */
+function cseKey(defOf: ReadonlyMap<Value, Op>, v: Value, width: number, idOf: (x: Value) => number, depth = 0): string {
   const words = { defs: defOf };
   const word = constWord(words, v);
   if (word !== null) {
@@ -251,10 +258,16 @@ function cseKey(defOf: ReadonlyMap<Value, Op>, v: Value, width: number, idOf: (x
   if (d?.opcode === 'gaddr') {
     return `${d.attrs.sym as string}+${at!.addend | 0}`;
   }
-  const ld = defOf.get(v);
-  if (ld?.opcode === 'load') {
-    const base = ld.operands[0];
-    const off = (ld.attrs.off as number | undefined) ?? 0;
+  if (depth > 8) {
+    return `%${idOf(v)}`;
+  }
+  if (at !== undefined && at.addend !== 0) {
+    return `(${cseKey(defOf, at.root, 4, idOf, depth + 1)})+${at.addend | 0}`;
+  }
+  const op = defOf.get(v);
+  if (op?.opcode === 'load') {
+    const base = op.operands[0];
+    const off = (op.attrs.off as number | undefined) ?? 0;
     const lit = base === undefined ? null : constWord(words, base);
     const cell =
       base === undefined
@@ -266,11 +279,35 @@ function cseKey(defOf: ReadonlyMap<Value, Op>, v: Value, width: number, idOf: (x
       const r = cell.root === undefined ? undefined : defOf.get(cell.root);
       const root =
         cell.root === undefined ? '#' : r?.opcode === 'gaddr' ? (r.attrs.sym as string) : `%${idOf(cell.root)}`;
-      return `[${root}+${(cell.addend + off) | 0}]:${String(ld.attrs.width)}${ld.attrs.signed === true ? 's' : 'u'}`;
+      return `[${root}+${(cell.addend + off) | 0}]:${String(op.attrs.width)}${op.attrs.signed === true ? 's' : 'u'}`;
     }
   }
-  return v;
+  const sig: OpSig | undefined =
+    op === undefined ? undefined : (OPCODES[op.opcode as keyof typeof OPCODES] as OpSig | undefined);
+  if (op !== undefined && sig !== undefined && sig.results === 1 && !sig.effects && !sig.reads && !sig.traps) {
+    const args = op.operands.map((o) => cseKey(defOf, o, 4, idOf, depth + 1));
+    if (COMMUTATIVE.has(op.opcode)) {
+      args.sort();
+    }
+    return `${op.opcode}${JSON.stringify(op.attrs)}(${args.join(',')})`;
+  }
+  return `%${idOf(v)}`;
 }
+
+/** The operations cse hashes with their operands in either order. */
+const COMMUTATIVE: ReadonlySet<string> = new Set([
+  'add',
+  'mul',
+  'mulh',
+  'mulhu',
+  'or',
+  'and',
+  'xor',
+  'icmp_eq',
+  'icmp_ne',
+  'fadd',
+  'fmul',
+]);
 
 /** The stores pinned as `overwritten` are those a later store overwrites with no call between to
  *  clear what agbcc knows of memory. Plain, agbcc deletes one of the two: the earlier as dead when
@@ -311,12 +348,17 @@ function overwritten(op: Op, blk: Block, at: number, flow: StoreFlow): boolean {
     const by = sameBase ? (later.attrs.off as number) : addressOf(later);
     return from !== undefined && by !== undefined && by <= from && by + (later.attrs.width as number) >= from + width;
   };
-  // The value a store writes, as cse compares it (`cseKey`).
+  // The value a store writes, as cse compares it (`cseKey`): one key the two share.
   const sameValue = (later: Op, at: Block): boolean => {
     const [a, b] = [op.operands[1], later.operands[1]];
-    return (
-      a === b || (a !== undefined && b !== undefined && flow.valueKey(a, width, blk) === flow.valueKey(b, width, at))
-    );
+    if (a === b) {
+      return true;
+    }
+    if (a === undefined || b === undefined) {
+      return false;
+    }
+    const mine = flow.valueKeys(a, width, blk);
+    return flow.valueKeys(b, width, at).some((k) => mine.includes(k));
   };
   // Along `ops`: 'hit' at a store that overwrites `op` — in one C block with it (`straight`), any; in
   // one extended block, one storing the same value — 'stop' at a call or at a store that writes the
@@ -541,7 +583,7 @@ function stampDeviceAccesses(
     }
     return loopsOf;
   };
-  const keys = new Map<string, Map<Value, Value | string>>();
+  const keys = new Map<number, Map<Value, string>>();
   const ids = new Map<Value, number>();
   const idOf = (x: Value): number => ids.get(x) ?? ids.set(x, ids.size).get(x)!;
   const flow: StoreFlow = {
@@ -556,23 +598,18 @@ function stampDeviceAccesses(
       });
     },
     joins: (b) => (predCount ??= countPreds()).get(b)! > 1,
-    // A value an `==` branch above `at` compares to a constant is that constant there: cse records
-    // the jump's equivalence for the arm it follows (cse.c record_jump_equiv), so `if (x == 1)
-    // b[0] = x;` stores the 1 the cell holds.
-    valueKey: (v, width, at) => {
-      const of = keys.get(`${width}`) ?? keys.set(`${width}`, new Map()).get(`${width}`)!;
+    // A value an `==` branch above `at` compares to a constant is also that constant there: cse
+    // records the jump's equivalence for the arm it follows (cse.c record_jump_equiv), so `if (x ==
+    // 1) b[0] = x;` stores the 1 the cell holds — and the reload `x` still is, beside it.
+    valueKeys: (v, width, at) => {
+      const of = keys.get(width) ?? keys.set(width, new Map()).get(width)!;
       const key = of.get(v) ?? of.set(v, cseKey(defOf, v, width, idOf)).get(v)!;
-      if (typeof key === 'string' && key.startsWith('#')) {
-        return key;
-      }
-      for (const t of holdsAt(at)) {
+      const proven = holdsAt(at).flatMap((t) => {
         const other = t.opcode !== 'icmp_eq' ? undefined : t.lhs === v ? t.rhs : t.rhs === v ? t.lhs : undefined;
         const k = other === undefined ? undefined : cseKey(defOf, other, width, idOf);
-        if (typeof k === 'string' && k.startsWith('#')) {
-          return k;
-        }
-      }
-      return key;
+        return k !== undefined && k.startsWith('#') ? [k] : [];
+      });
+      return [key, ...proven];
     },
   };
   for (const blk of irBlocks) {
