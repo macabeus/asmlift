@@ -3199,9 +3199,15 @@ function liftOnce(
               )
               .sort((x, y) => x - y)[0];
             if (passed !== undefined) {
+              const filled =
+                argc === 0
+                  ? 'no argument register'
+                  : argc === 1
+                    ? 'a0'
+                    : `a0..${ARG_REGS[Math.min(argc, ARG_REGS.length) - 1]}`;
               throw new FrontendUnsupportedError(
                 `cannot lift '${name}': outgoing stack arguments not modelled — the undeclared call to '${callee}' ` +
-                  `at ${at} fills ${argc >= ARG_REGS.length ? 'a0..a3' : argc === 0 ? 'no argument register' : `a0..${ARG_REGS[argc - 1]}`}, ` +
+                  `at ${at} fills ${filled}, ` +
                   `and the word stored to ${passed}(sp) reaches it where an argument past the registers travels`,
               );
             }
