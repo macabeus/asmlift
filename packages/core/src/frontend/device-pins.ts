@@ -411,9 +411,11 @@ function cellsIn(key: string): Cell[] {
  *  `cseOnly` asks cse's rule alone, for a store outside the device window: a later store of the
  *  same value in the store's extended block — its own block and the ones past it each with one
  *  predecessor — and no other. The structurer's copied tails and the past-a-join reach are no
- *  reason there: of a RAM pointer's store an arm's tail overwrites, both passes keep both plain; nor
- *  is a switch's case, as cse follows no jump table (kl2dct `sub_0804E690` writes `gSoundVolume`
- *  again in a case, kept plain). Nor
+ *  reason there: of a RAM pointer's store an arm's tail overwrites, both passes keep both plain. Nor
+ *  is a block control reaches by a jump: cse's path follows a taken branch only where the label's
+ *  layout lets it, which the lift cannot see, and kl2dct's matched `sub_0804E558` keeps
+ *  `gSoundVolume = gSoundVolume;` plain in a case its compare tree jumps to. So the walk follows
+ *  fall-throughs alone, the arm an `if` without `else` puts after its branch. Nor
  *  is a store between that may alias the cell, which clears cse's record of it (cse.c `invalidate`,
  *  `mayAlias`), and a value read from a cell the store may alias is reloaded past it. */
 function overwritten(
@@ -496,10 +498,20 @@ function overwritten(
   // Each block is walked once per (joined, straight) state.
   const seen = new Set<string>();
   const ids = new Map<Block, number>();
+  // The block control falls into from `b`, without a jump: a `cond_br`'s last successor, as the
+  // frontends build it, or a `br` that only marks a fall-through.
+  const fallsInto = (b: Block): Block | undefined => {
+    const term = b.ops[b.ops.length - 1];
+    return term?.opcode === 'cond_br'
+      ? term.successors?.[1]?.block
+      : term?.opcode === 'br' && term.attrs.fallthrough === true
+        ? term.successors?.[0]?.block
+        : undefined;
+  };
   const step = (b: Block, joined: boolean, straight: boolean) => {
-    const next = extendedOnly && successorsOf(b).length > 2 ? [] : flow.forward(b, joined);
-    return next
-      .filter((n) => !extendedOnly || !flow.joins(n))
+    return flow
+      .forward(b, joined)
+      .filter((n) => !extendedOnly || (fallsInto(b) === n && !flow.joins(n)))
       .map((n) => ({ b: n, joined: joined || flow.joins(n), straight: straight && successorsOf(b).length === 1 }));
   };
   const work = step(blk, false, !extendedOnly);

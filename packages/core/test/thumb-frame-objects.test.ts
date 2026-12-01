@@ -403,6 +403,13 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     // The arm storing the byte it compared (hand-edited) is another value: nothing is pinned.
     const other = decompile('f', orr.replace('\tstr\tr2, [r1]\n.L3', '\tstr\tr0, [r1]\n.L3'), ARMV4T_AGBCC).source;
     expect(other).not.toContain('volatile');
+    // The arm placed behind a taken branch (hand-edited) is past a jump cse may not follow: kl2dct's
+    // matched `sub_0804E558` keeps such a store plain. Nothing is pinned.
+    const jumped = orr.replace(
+      '\tbeq\t.L3\t@cond_branch\n\tstr\tr2, [r1]\n.L3:\n\tbx\tlr\n',
+      '\tbne\t.L6\t@cond_branch\n.L3:\n\tbx\tlr\n.L6:\n\tstr\tr2, [r1]\n\tb\t.L3\n',
+    );
+    expect(decompile('f', jumped, ARMV4T_AGBCC).source).not.toContain('volatile');
     // A word store through another pointer between (hand-edited) may alias the cell, and cse keeps
     // the arm's store: nothing is pinned.
     const aliased = orr.replace('\tldrb\tr0, [r0]\n', '\tstr\tr2, [r0, #0x4]\n\tldrb\tr0, [r0]\n');
