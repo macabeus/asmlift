@@ -403,6 +403,10 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     // The arm storing the byte it compared (hand-edited) is another value: nothing is pinned.
     const other = decompile('f', orr.replace('\tstr\tr2, [r1]\n.L3', '\tstr\tr0, [r1]\n.L3'), ARMV4T_AGBCC).source;
     expect(other).not.toContain('volatile');
+    // A word store through another pointer between (hand-edited) may alias the cell, and cse keeps
+    // the arm's store: nothing is pinned.
+    const aliased = orr.replace('\tldrb\tr0, [r0]\n', '\tstr\tr2, [r0, #0x4]\n\tldrb\tr0, [r0]\n');
+    expect(decompile('f', aliased, ARMV4T_AGBCC).source).not.toContain('volatile');
   });
 
   // …and a word load of the cell between two stores keeps nothing: `p[0] = (u32)gA; y = p[0]; p[0] =
@@ -419,6 +423,40 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     // A halfword read (hand-edited) is an extension cse does not serve, and keeps the store plain.
     const other = decompile('f', reread.replace('\tldr\tr0, [r1]\n', '\tldrh\tr0, [r1]\n'), ARMV4T_AGBCC).source;
     expect(other).not.toContain('volatile');
+  });
+
+  // …and cse's rule holds outside the device window too, through a RAM object written by a
+  // `volatile` cast: `p = (vu32 *)gV; p[0] = gN; if (gS[0] == 2) { p[1] = gN; if (gS[1] == 3) p[0] =
+  // gN; }`, verbatim agbcc. The innermost arm is in the first store's extended block, and plain,
+  // cse drops its store of the value the cell holds (12 of 300 runs).
+  test('a RAM store a later store of its value overwrites in its extended block is volatile', () => {
+    const ram =
+      'f:\n\tldr\tr2, .L5\n\tldr\tr0, .L5+0x4\n\tldr\tr1, [r0]\n\tstr\tr1, [r2]\n\tldr\tr3, .L5+0x8\n' +
+      '\tldrb\tr0, [r3]\n\tcmp\tr0, #0x2\n\tbne\t.L3\t@cond_branch\n\tstr\tr1, [r2, #0x4]\n' +
+      '\tldrb\tr0, [r3, #0x1]\n\tcmp\tr0, #0x3\n\tbne\t.L3\t@cond_branch\n\tstr\tr1, [r2]\n.L3:\n' +
+      '\tbx\tlr\n.L6:\n\t.align\t2, 0\n.L5:\n\t.word\tgV\n\t.word\tgN\n\t.word\tgS\n';
+    expect(decompile('f', ram, ARMV4T_AGBCC).source).toContain('volatile');
+    // The innermost arm storing the byte it compared (hand-edited) is another value: nothing is pinned.
+    const other = decompile('f', ram.replace('\tstr\tr1, [r2]\n.L3', '\tstr\tr0, [r2]\n.L3'), ARMV4T_AGBCC).source;
+    expect(other).not.toContain('volatile');
+  });
+
+  // …and a narrow cell written back with what was read from it is a no-op as the lift may spell it:
+  // `p[0] = gN; y = q[0]; p[0] = y;` through one `orr`-built `vu16 *`, verbatim agbcc, prints `*p =
+  // *p;` in its own mode, and plain, cse deletes both the `ldrh` and the `strh` (300 of 300 runs).
+  test('a narrow store of what its own cell was just read to hold is volatile', () => {
+    const copy =
+      'f:\n\tldr\tr0, .L3\n\tldrb\tr1, [r0]\n\tmov\tr0, #0x3f\n\tand\tr0, r0, r1\n\tlsl\tr0, r0, #0x2\n' +
+      '\tmov\tr1, #0x80\n\tlsl\tr1, r1, #0x13\n\torr\tr0, r0, r1\n\tldr\tr1, .L3+0x4\n\tldr\tr1, [r1]\n' +
+      '\tstrh\tr1, [r0]\n\tldrh\tr1, [r0]\n\tstrh\tr1, [r0]\n\tbx\tlr\n.L4:\n\t.align\t2, 0\n.L3:\n' +
+      '\t.word\tgK\n\t.word\tgN\n';
+    expect(decompile('f', copy, ARMV4T_AGBCC).source).toContain('*(volatile u16 *)');
+    // Reading the next halfword into a third (hand-edited) copies another cell: nothing is pinned.
+    const other = copy.replace(
+      '\tstrh\tr1, [r0]\n\tldrh\tr1, [r0]\n',
+      '\tstrh\tr1, [r0, #0x4]\n\tldrh\tr1, [r0, #0x2]\n',
+    );
+    expect(decompile('f', other, ARMV4T_AGBCC).source).not.toContain('volatile');
   });
 
   // …and only with no call between: a call clears what agbcc knows of memory, so

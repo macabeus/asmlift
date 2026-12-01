@@ -15,8 +15,8 @@
  *  nothing it can see (`deletesRedundantStores`), a store the machine kept anyway is pinned at any
  *  address — not a device placement by its address but by what the compiler would have done to it
  *  plain: one its own block overwrites with nothing between that may alias it
- *  (`pinKeptDeadStores`), one of the word its cell was just read to hold (`pinKeptCellCopies`), and
- *  through a base nothing places, one a later store of its value overwrites in its extended block.
+ *  (`pinKeptDeadStores`), one of what its cell was just read to hold (`pinKeptCellCopies`), and
+ *  outside the window, one a later store of its value overwrites in its extended block.
  *
  *  EVERY DEVICE ACCESS OF A FUNCTION KEPT AS ONE OBJECT IS PINNED, as the source's `REG_*` and
  *  `vu32 *dmaRegs` spell them — store and load alike, because agbcc drops or moves either when it
@@ -227,6 +227,8 @@ interface StoreFlow {
   valueKeys(v: Value, width: number, at: Block): readonly string[];
   /** the cell a store writes, keyed as a load of it (`cellKey`) */
   cellOf(store: Op): string | undefined;
+  /** the cell an access names, by root, offset and width (`cellParts`) */
+  partsOf(access: Op): Cell | undefined;
 }
 
 /** A register's width: a load this wide is unextended, the one load cse serves from a store it
@@ -317,13 +319,29 @@ function cseKey(defOf: ReadonlyMap<Value, Op>, v: Value, width: number, idOf: (x
   return `%${idOf(v)}`;
 }
 
-/** The MEM a load or store `op` names: its root — `#` for a literal, a symbol, or any value as an
- *  SSA id — the byte offset from that root, and the access's width. Undefined without an address. */
-function cellParts(
-  defOf: ReadonlyMap<Value, Op>,
-  op: Op,
-  idOf: (x: Value) => number,
-): { root: string; at: number; width: number } | undefined {
+/** A MEM: its root — `#` for a literal, a symbol, or `%` and an SSA id for any other value — the
+ *  byte offset from that root, and a width. */
+interface Cell {
+  readonly root: string;
+  readonly at: number;
+  readonly width: number;
+}
+
+/** May cse take a store to `a` for one that changes `b` (cse.c `invalidate`)? Through one root, where
+ *  their bytes overlap. Through two, never where both name an object — two symbols, or a symbol and a
+ *  literal — and otherwise unless alias sets tell them apart: two widths, neither a `char`. */
+function mayAlias(a: Cell, b: Cell, aliasSets: boolean): boolean {
+  if (a.root === b.root) {
+    return a.at < b.at + b.width && b.at < a.at + a.width;
+  }
+  if (!a.root.startsWith('%') && !b.root.startsWith('%')) {
+    return false;
+  }
+  return a.width === 1 || b.width === 1 || !aliasSets || a.width === b.width;
+}
+
+/** The MEM a load or store `op` names (`Cell`). Undefined without an address. */
+function cellParts(defOf: ReadonlyMap<Value, Op>, op: Op, idOf: (x: Value) => number): Cell | undefined {
   const base = op.operands[0];
   if (base === undefined) {
     return undefined;
@@ -352,6 +370,15 @@ function cellKey(defOf: ReadonlyMap<Value, Op>, op: Op, idOf: (x: Value) => numb
   return `[${cell.root}+${cell.at}]:${cell.width}${extension}`;
 }
 
+/** Every cell a `cseKey` reads, parsed back from its `[root+at]:width` spellings. */
+function cellsIn(key: string): Cell[] {
+  return [...key.matchAll(/\[([^\]+]+)\+(-?\d+)\]:(\d+)/g)].map((m) => ({
+    root: m[1]!,
+    at: Number(m[2]),
+    width: Number(m[3]),
+  }));
+}
+
 /** The stores pinned as `overwritten` are those a later store overwrites with no call between to
  *  clear what agbcc knows of memory. Plain, agbcc deletes one of the two: the earlier as dead when
  *  both are in one basic block (flow.c:1962), or the later as storing what the cell already holds
@@ -376,11 +403,20 @@ function cellKey(defOf: ReadonlyMap<Value, Op>, op: Op, idOf: (x: Value) => numb
  *  cse.c records no value for a `volatile` MEM, so the later one, plain, is no store it can prove
  *  redundant.
  *
- *  `extendedOnly` asks cse's rule alone, for a base nothing places: a later store of the same value
- *  in the store's extended block — its own block and the ones past it each with one predecessor —
- *  and no other. The structurer's copied tails and the past-a-join reach are no reason there: of a
- *  RAM pointer's store an arm's tail overwrites, both passes keep both plain. */
-function overwritten(op: Op, blk: Block, at: number, flow: StoreFlow, extendedOnly = false): boolean {
+ *  `cseOnly` asks cse's rule alone, for a store outside the device window: a later store of the
+ *  same value in the store's extended block — its own block and the ones past it each with one
+ *  predecessor — and no other. The structurer's copied tails and the past-a-join reach are no
+ *  reason there: of a RAM pointer's store an arm's tail overwrites, both passes keep both plain. Nor
+ *  is a store between that may alias the cell, which clears cse's record of it (cse.c `invalidate`,
+ *  `mayAlias`), and a value read from a cell the store may alias is reloaded past it. */
+function overwritten(
+  op: Op,
+  blk: Block,
+  at: number,
+  flow: StoreFlow,
+  cseOnly?: { readonly aliasSets: boolean },
+): boolean {
+  const extendedOnly = cseOnly !== undefined;
   if (op.opcode !== 'store') {
     return false;
   }
@@ -399,9 +435,13 @@ function overwritten(op: Op, blk: Block, at: number, flow: StoreFlow, extendedOn
   // The value a store writes, as cse compares it (`cseKey`): one key the two share. `op`'s cell
   // holds `op`'s value, so a word load of it after `op` is that value too: cse records the store's
   // value for its MEM and serves such a load from it (a narrow one it extends, and does not), so
-  // `d[0] = d[0];` in an arm past `d[0] = x;` stores what the cell holds. Through a base nothing
-  // places (`extendedOnly`), `op` may alias any cell, so cse reloads past it whatever it read before:
-  // there a key over a load (`[…]`) is not `op`'s value past `op`, save its own cell's.
+  // `d[0] = d[0];` in an arm past `d[0] = x;` stores what the cell holds. Under `cseOnly` that load
+  // has to be one the walk met after `op`, and a key over a load `op` may alias (`[…]`) is not
+  // `op`'s value past `op`: cse reloads it there.
+  const mine = cseOnly === undefined ? undefined : flow.partsOf(op);
+  const keeps = (k: string): boolean =>
+    mine !== undefined && cellsIn(k).every((c) => !mayAlias(c, mine, cseOnly!.aliasSets));
+  const loadsAfter = new Set<Value>();
   const sameValue = (later: Op, at: Block): boolean => {
     const [a, b] = [op.operands[1], later.operands[1]];
     if (a === b) {
@@ -410,10 +450,15 @@ function overwritten(op: Op, blk: Block, at: number, flow: StoreFlow, extendedOn
     if (a === undefined || b === undefined) {
       return false;
     }
-    const cell = width === WORD ? flow.cellOf(op) : undefined;
-    const own = flow.valueKeys(a, width, blk).filter((k) => !extendedOnly || !k.includes('['));
-    const mine = [...own, ...(cell === undefined ? [] : [cell])];
-    return flow.valueKeys(b, width, at).some((k) => mine.includes(k));
+    const cell = width === WORD && (!extendedOnly || loadsAfter.has(b)) ? flow.cellOf(op) : undefined;
+    const own = flow.valueKeys(a, width, blk).filter((k) => !extendedOnly || !k.includes('[') || keeps(k));
+    const keys = [...own, ...(cell === undefined ? [] : [cell])];
+    return flow.valueKeys(b, width, at).some((k) => keys.includes(k));
+  };
+  // Under `cseOnly`, may `later` (a store that does not cover `op`) change the cell `op` wrote?
+  const clobbers = (later: Op): boolean => {
+    const theirs = later.opcode === 'store' ? flow.partsOf(later) : undefined;
+    return mine === undefined || theirs === undefined || mayAlias(theirs, mine, cseOnly!.aliasSets);
   };
   // Along `ops`: 'hit' at a store that overwrites `op` — in one C block with it (`straight`), any; in
   // one extended block, one storing the same value — 'stop' at a call or at a store that writes the
@@ -423,8 +468,14 @@ function overwritten(op: Op, blk: Block, at: number, flow: StoreFlow, extendedOn
       if (later.opcode === 'call') {
         return 'stop';
       }
+      if (later.opcode === 'load' && later.results[0] !== undefined) {
+        loadsAfter.add(later.results[0]);
+      }
       if (later.opcode === 'store' && covers(later)) {
         return straight || (sameValue(later, at) && later.attrs.width === width) ? 'hit' : 'stop';
+      }
+      if (cseOnly !== undefined && (later.opcode === 'store' || later.opcode === 'astore') && clobbers(later)) {
+        return 'stop';
       }
     }
     return 'open';
@@ -501,13 +552,13 @@ export function pinDeviceAccesses(
  *  for what it pins beyond this — loads, and under the one-object policy every store — where
  *  over-reach costs matches; its per-object store rule is this one, asked of fewer bases.
  *
- *  WHERE THE COMPILER DELETES A REDUNDANT STORE (`deletesRedundantStores`), window or none, a store
- *  through a base nothing places is pinned by what the machine kept: a later store of its value in
- *  its extended block (`overwritten`, `extendedOnly`), and a later store its own block makes with
- *  nothing between that may alias it (`pinKeptDeadStores`); and at any address, a store of the word
- *  its own cell was just read to hold (`pinKeptCellCopies`). A channel built by `orr`, loaded from a
- *  table or passed in names no address the window can judge, and plain, the compiler deletes either
- *  store there as anywhere; a base a literal or a symbol names is judged by the window alone. */
+ *  WHERE THE COMPILER DELETES A REDUNDANT STORE (`deletesRedundantStores`), window or none, any other
+ *  store but the frame's is pinned by what the machine kept: a later store of its value in its
+ *  extended block (`overwritten` under `cseOnly`), a later store its own block makes with nothing
+ *  between that may alias it (`pinKeptDeadStores`), and a store of what its own cell was just read to
+ *  hold (`pinKeptCellCopies`). A channel built by `orr`, loaded from a table or passed in names no
+ *  address the window can judge, and a RAM object written through a `volatile` cast is outside it;
+ *  plain, the compiler deletes either store there as anywhere. */
 export function pinOverwrittenStores(
   irBlocks: Block[],
   target: TargetDescription,
@@ -515,19 +566,11 @@ export function pinOverwrittenStores(
 ): void {
   const window = target.capabilities.deviceRegisters;
   const redundant = target.compilerBehaviors.deletesRedundantStores === true;
+  const aliasSets = target.compilerBehaviors.strictAliasing === true;
   if (window === undefined && !redundant) {
     return;
   }
   const defOf = redundant ? defsOf(irBlocks) : new Map<Value, Op>();
-  const constOf = (x: Value): number | undefined => constWord({ defs: defOf }, x) ?? undefined;
-  // A base that names no object: no literal, no symbol, no frame address.
-  const unnamed = (base: Value | undefined): boolean => {
-    if (base === undefined || constOf(base) !== undefined || framed(defOf, base)) {
-      return false;
-    }
-    const r = rootAndAddend(defOf, constOf, base);
-    return r !== undefined && defOf.get(r.root)?.opcode !== 'gaddr';
-  };
   stampDeviceAccesses(
     irBlocks,
     symbols,
@@ -535,11 +578,15 @@ export function pinOverwrittenStores(
     (op, blk, at, flow) => overwritten(op, blk, at, flow),
     'any',
     redundant
-      ? (op, blk, at, flow) => op.opcode === 'store' && unnamed(op.operands[0]) && overwritten(op, blk, at, flow, true)
+      ? (op, blk, at, flow) =>
+          op.opcode === 'store' &&
+          op.operands[0] !== undefined &&
+          !framed(defOf, op.operands[0]) &&
+          overwritten(op, blk, at, flow, { aliasSets })
       : undefined,
   );
   if (redundant) {
-    pinKeptDeadStores(irBlocks, target.compilerBehaviors.strictAliasing === true);
+    pinKeptDeadStores(irBlocks, aliasSets);
     pinKeptCellCopies(irBlocks);
   }
 }
@@ -621,13 +668,14 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
   }
 }
 
-/** A STORE OF THE WORD ITS OWN CELL HOLDS THE MACHINE KEPT, whatever its address: `y = p[0]; p[0] =
+/** A STORE OF WHAT ITS OWN CELL HOLDS THE MACHINE KEPT, whatever its address: `y = p[0]; p[0] =
  *  y;`, or `d[0] = d[0];`. cse records a plain load's MEM as the register it loaded (cse.c), and a
  *  later store of that register to that MEM, in one extended block with nothing between to clear
  *  the record, is the no-op it deletes (cse.c:6690-6714). So the machine keeping it proves it
- *  `volatile`. Only a word load is that register: a narrow one is an extension of its MEM, and its
- *  store back stays (`WORD`); and only a plain one, as cse records no `volatile` MEM (cse.c:7138-7149).
- *  Between the two, a call clears every record and a store through the
+ *  `volatile`. A narrow one too, though only as the C spells it: through an `int` temporary the
+ *  load is an extension and its store a truncation, which cse keeps, but `h[0] = h[0];` in its own
+ *  mode is the no-op (compiled, both `ldrh` and `strh` go), and the lift may print either. Only a
+ *  plain load, as cse records no `volatile` MEM (cse.c:7138-7149). Between the two, a call clears every record and a store through the
  *  cell's root that overlaps it changes the cell, so either keeps the store plain; a store through
  *  another root that may alias the cell clears it as well, and pinning there costs a qualifier,
  *  never a store. Not through the frame, as `pinKeptDeadStores`. */
@@ -662,17 +710,17 @@ function pinKeptCellCopies(irBlocks: readonly Block[]): void {
       if (
         op.opcode !== 'store' ||
         op.attrs.volatile === true ||
-        op.attrs.width !== WORD ||
         base === undefined ||
         framed(defOf, base) ||
         load?.opcode !== 'load' ||
-        load.attrs.width !== WORD ||
+        load.attrs.width !== op.attrs.width ||
         load.attrs.volatile === true
       ) {
         return;
       }
       const cell = cellParts(defOf, op, idOf);
-      if (cell === undefined || cellKey(defOf, load, idOf) !== cellKey(defOf, op, idOf)) {
+      const from = cellParts(defOf, load, idOf);
+      if (cell === undefined || from === undefined || from.root !== cell.root || from.at !== cell.at) {
         return;
       }
       // Back from the store to the load, through blocks of one predecessor: one extended block.
@@ -694,7 +742,7 @@ function pinKeptCellCopies(irBlocks: readonly Block[]): void {
 }
 
 /** Stamp `volatile` on each load and store whose address `isDevice` places and `pins` admits, and
- *  on each whose base names no address that `unplaced` admits. A phi base is placed when every
+ *  on each other one `elsewhere` admits. A phi base is placed when every
  *  value it is passed is a device register or the phi itself (`phis: 'every'`), or when any one is
  *  (`'any'`), and then by that register. */
 function stampDeviceAccesses(
@@ -703,7 +751,7 @@ function stampDeviceAccesses(
   isDevice: (a: number, w: number) => boolean,
   pins: (op: Op, blk: Block, at: number, flow: StoreFlow) => boolean,
   phis: 'every' | 'any' = 'every',
-  unplaced?: (op: Op, blk: Block, at: number, flow: StoreFlow) => boolean,
+  elsewhere?: (op: Op, blk: Block, at: number, flow: StoreFlow) => boolean,
 ): void {
   const addresses = literalAddresses(irBlocks, symbols);
   const { defOf, constOf, literalAddrOf, holdsAt } = addresses;
@@ -848,6 +896,7 @@ function stampDeviceAccesses(
       return [key, ...proven];
     },
     cellOf: (store) => cellKey(defOf, store, idOf),
+    partsOf: (access) => cellParts(defOf, access, idOf),
   };
   for (const blk of irBlocks) {
     blk.ops.forEach((op, at) => {
@@ -856,9 +905,9 @@ function stampDeviceAccesses(
       }
       const base = placed(op.operands[0], new Set());
       if (
-        typeof base === 'number'
-          ? isDevice(base + (op.attrs.off as number), op.attrs.width as number) && pins(op, blk, at, flow)
-          : unplaced?.(op, blk, at, flow) === true
+        typeof base === 'number' && isDevice(base + (op.attrs.off as number), op.attrs.width as number)
+          ? pins(op, blk, at, flow)
+          : elsewhere?.(op, blk, at, flow) === true
       ) {
         op.attrs = { ...op.attrs, volatile: true };
       }
