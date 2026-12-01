@@ -16928,6 +16928,70 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern u8 gK[];\nextern u32 gA[];\nvoid dmamixch(void);',
     proto: { dmamixch: { returnsVoid: true } },
   },
+  // dmahalf: a halfword device register written 0x18000, then 0x8000 in an arm. A `strh` stores the
+  // low halfword, and agbcc's cse compares the stored mode's constant (-32768 both times), so plain,
+  // the recompile drops the arm's store; keyed by the whole register word the two were two values
+  // (frontend/device-pins.ts `cseKey`). The other toolchains are controls.
+  {
+    sym: 'dmahalf',
+    src:
+      'extern u8 gS[];\n' +
+      'void dmahalf(void)\n' +
+      '{\n' +
+      '    volatile u32 *d = (volatile u32 *)0x40000d4;\n' +
+      '    volatile u16 *h = (volatile u16 *)0x4000200;\n' +
+      '    u32 k = 0x18000;\n' +
+      '    d[1] = k; h[0] = k;\n' +
+      '    if (gS[0] == 1) h[0] = 0x8000;\n' +
+      '}',
+    features: ['branch', 'device-access'],
+    toolchains: [...ALL, 'gcc2.7.2'],
+    ctx: 'extern u8 gS[];\nvoid dmahalf(void);',
+    proto: { dmahalf: { returnsVoid: true } },
+  },
+  // dmaeqarm: a byte device register written 1, then 1 again in the arm of `gS[0] == 1`, where agbcc
+  // stores the compared register. cse records the jump's equivalence, so plain, the recompile drops
+  // the arm's store (frontend/device-pins.ts `valueKey`). The other toolchains are controls.
+  {
+    sym: 'dmaeqarm',
+    src:
+      'extern u8 gS[];\n' +
+      'void dmaeqarm(void)\n' +
+      '{\n' +
+      '    volatile u8 *b = (volatile u8 *)0x4000208;\n' +
+      '    b[0] = 1;\n' +
+      '    if (gS[0] == 1) b[0] = 1;\n' +
+      '}',
+    features: ['branch', 'device-access'],
+    toolchains: [...ALL, 'gcc2.7.2'],
+    ctx: 'extern u8 gS[];\nvoid dmaeqarm(void);',
+    proto: { dmaeqarm: { returnsVoid: true } },
+  },
+  // dmareread: a DMA source written from a `volatile` read of `gA`, then again in an arm short of
+  // registers, which reads `gA` again. The lift reads both plain, so the recompile's cse merges the
+  // two loads and drops the arm's device store unless the first is pinned (frontend/device-pins.ts
+  // `cseKey`: one load of one cell is one value). The other toolchains are controls.
+  {
+    sym: 'dmareread',
+    src:
+      'extern u8 gS[];\n' +
+      'extern u32 gA[];\n' +
+      'void dmareread(void)\n' +
+      '{\n' +
+      '    volatile u32 *d = (volatile u32 *)0x40000d4;\n' +
+      '    d[0] = *(volatile u32 *)gA;\n' +
+      '    if (gS[0] == 1) {\n' +
+      '        s32 a = gS[1], b = gS[2], c = gS[3], e = gS[4], f = gS[5], g = gS[6], h = gS[7], j = gS[8];\n' +
+      '        s32 v = (a * b + c) * (e * f + g) + (h * j + a) * (b * c + e) + (f * g + h) * (j * a + b)\n' +
+      '            + a + b + c + e + f + g + h + j;\n' +
+      '        d[0] = *(volatile u32 *)gA; d[1] = v;\n' +
+      '    }\n' +
+      '}',
+    features: ['branch', 'device-access'],
+    toolchains: [...ALL, 'gcc2.7.2'],
+    ctx: 'extern u8 gS[];\nextern u32 gA[];\nvoid dmareread(void);',
+    proto: { dmareread: { returnsVoid: true } },
+  },
   // sw_retsib (pokeemerald GetNewBerryIdByDifficulty): every case returns on its own, so the switch
   // has no merge, and agbcc's cross-jump sends cases 3 to 6 into the `return 1;` and `return 2;` of
   // cases 1 and 2. Each arm entering two of them takes a copy of each at the `stop` reading
