@@ -403,6 +403,11 @@ function cellsIn(key: string): Cell[] {
  *  cse.c records no value for a `volatile` MEM, so the later one, plain, is no store it can prove
  *  redundant.
  *
+ *  In the store's own block this is the device window's coarse reading of flow.c:2041-2052: any
+ *  covering store, wider or through another spelling of the address, loads between ignored, since
+ *  inside the window over-reach costs a qualifier. `pinKeptDeadStores` is the precise one, which
+ *  stops at a read or a store that may alias the cell, for every address.
+ *
  *  `cseOnly` asks cse's rule alone, for a store outside the device window: a later store of the
  *  same value in the store's extended block — its own block and the ones past it each with one
  *  predecessor — and no other. The structurer's copied tails and the past-a-join reach are no
