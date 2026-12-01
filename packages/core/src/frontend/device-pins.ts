@@ -358,7 +358,12 @@ export function pinDeviceAccesses(
  *  source and one control word (kl2dct `sub_0800BF80`), the second and third would write only their
  *  destination and never start. Only inside the device-register window the target declares
  *  (`deviceRegisters`): there a cell is no object a source declares, and the device sees every
- *  write. Over-reach costs a spelling and never an access. */
+ *  write. Over-reach costs a spelling and never an access — so here a phi base is placed when ANY
+ *  value it is passed is a device register (`phis: 'any'`), whatever the others are: a RAM
+ *  address, a pointer nothing places. A channel a switch picks among two registers and a RAM
+ *  buffer is a device channel on the paths that pick a register, and plain, agbcc deletes the
+ *  overwritten store on those paths too. The device-access pin above keeps the every-value rule:
+ *  it pins loads and every store, where over-reach costs matches. */
 export function pinOverwrittenDeviceStores(
   irBlocks: Block[],
   target: TargetDescription,
@@ -373,15 +378,19 @@ export function pinOverwrittenDeviceStores(
     symbols,
     (a, w) => a >= window[0] && a + w <= window[1],
     (op, blk, at, flow) => overwritten(op, blk, at, flow),
+    'any',
   );
 }
 
-/** Stamp `volatile` on each load and store whose address `isDevice` places and `pins` admits. */
+/** Stamp `volatile` on each load and store whose address `isDevice` places and `pins` admits. A
+ *  phi base is placed when every value it is passed is a device register or the phi itself
+ *  (`phis: 'every'`), or when any one is (`'any'`), and then by that register. */
 function stampDeviceAccesses(
   irBlocks: Block[],
   symbols: SymbolMap | undefined,
   isDevice: (a: number, w: number) => boolean,
   pins: (op: Op, blk: Block, at: number, flow: StoreFlow) => boolean,
+  phis: 'every' | 'any' = 'every',
 ): void {
   const addresses = literalAddresses(irBlocks, symbols);
   const { defOf, constOf, literalAddrOf } = addresses;
@@ -430,6 +439,12 @@ function stampDeviceAccesses(
     onWalk.add(v);
     const each = ins.map((a) => placed(a, onWalk, depth + 1));
     onWalk.delete(v);
+    if (phis === 'any') {
+      const device = each.find((a) => typeof a === 'number' && isDevice(a, 1));
+      if (device !== undefined) {
+        return device;
+      }
+    }
     if (each.some((a) => a === undefined || (typeof a === 'number' && !isDevice(a, 1)))) {
       return undefined;
     }

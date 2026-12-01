@@ -336,6 +336,32 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     expect(one.match(/\(volatile s32 \*\)v0/g)).toHaveLength(6);
   });
 
+  // …and for the overwritten-store pin, a channel the device registers share with RAM: a phi base
+  // is placed by ANY device register it is passed. Verbatim agbcc, `switch (gK[0]) { case 1: p =
+  // 0x40000D4; case 2: p = 0x40000E0; default: p = 0x2000500; } p[0] = gA; p[1] = 1; p[0] = gA;
+  // p[1] = 2;` through `vu32 *p`: plain, the recompile keeps two of the four stores, and cases 1 and
+  // 2 lose a device write (unicorn: 37 of 300 runs). With every incoming value in RAM
+  // (hand-edited), nothing is pinned.
+  test('a phi base any of whose values is a device register pins its overwritten stores', () => {
+    const mixed = (a: string, b: string) =>
+      'f:\n\tldr\tr0, .L8\n\tldrb\tr0, [r0]\n\tcmp\tr0, #0x1\n' +
+      '\tbeq\t.L4\t@cond_branch\n\tcmp\tr0, #0x2\n\tbeq\t.L5\t@cond_branch\n' +
+      '\tldr\tr2, .L8+0x4\n\tb\t.L3\n.L9:\n\t.align\t2, 0\n.L8:\n\t.word\tgK\n' +
+      '\t.word\t0x2000500\n.L4:\n\tldr\tr2, .L10\n\tb\t.L3\n.L11:\n\t.align\t2, 0\n.L10:\n' +
+      '\t.word\t' +
+      a +
+      '\n.L5:\n\tldr\tr2, .L12\n.L3:\n\tldr\tr0, .L12+0x4\n\tstr\tr0, [r2]\n' +
+      '\tmov\tr1, #0x1\n\tstr\tr1, [r2, #0x4]\n\tstr\tr0, [r2]\n\tmov\tr0, #0x2\n' +
+      '\tstr\tr0, [r2, #0x4]\n\tbx\tlr\n.L13:\n\t.align\t2, 0\n.L12:\n\t.word\t' +
+      b +
+      '\n' +
+      '\t.word\tgA\n';
+    const src = decompile('f', mixed('0x40000d4', '0x40000e0'), ARMV4T_AGBCC).source;
+    expect(src).toContain('    *(volatile s32 *)v0 = &gA;\n    ((volatile s32 *)v0)[1] = 1;\n    *v0 = &gA;\n');
+    const ram = decompile('f', mixed('0x2000600', '0x2000700'), ARMV4T_AGBCC).source;
+    expect(ram).not.toContain('volatile');
+  });
+
   // …and a pointer stepped through the channels by a constant is placed by the register it starts
   // at, not by its step. Verbatim agbcc, a fill from a frame temporary and then `vu32 *d = (vu32
   // *)0x40000B0; for (i = 0; i < 4; i++) { d[2] = 0; d[2]; d += 3; }`: the loop's pointer is a phi
