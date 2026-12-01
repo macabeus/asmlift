@@ -1063,7 +1063,9 @@ function structureRanked(
   // inner extents. `gArr[a0] + 8` over `extern struct E *gArr[4];` added eight `struct E`s. A map
   // array the context contradicts degrades to its name, as a map shape that contradicts a context
   // pointer does (structuring-options.ts `contextPointersOf`); the map is the project's, so it is
-  // asked through the lookup rather than copied.
+  // asked through the lookup rather than copied. Only a STATED contradiction: an array whose
+  // element or extent the context does not read (`u16 gLastMoves[MAX_BATTLERS_COUNT];` in an
+  // unexpanded context) leaves the map the one witness, as it was.
   const agrees = (n: string, si: SymbolInfo): boolean =>
     contextGlobals === undefined ||
     !contextGlobals.declared.has(n) ||
@@ -1075,7 +1077,7 @@ function structureRanked(
   const nameOnly = new Map<string, SymbolInfo>();
   const mapped = (n: string): SymbolInfo | undefined => {
     const si = mapSymbols?.get(n);
-    if (si?.shape !== 'array' || agrees(n, si)) {
+    if (si?.shape !== 'array' || contextGlobals?.arrayElementStorage?.has(n) !== true || agrees(n, si)) {
       return si;
     }
     let named = nameOnly.get(n);

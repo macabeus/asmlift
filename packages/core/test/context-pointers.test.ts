@@ -234,6 +234,22 @@ describe('an array the context declares, spelled by an index the assembly eviden
     }
   });
 
+  test('a map array the context declares with an extent it cannot read stays the witness', () => {
+    // an unexpanded `extern u16 gH[COUNT];` states no element storage, so nothing contradicts the map
+    const map: SymbolMap = new Map([
+      [
+        0x3000000,
+        [{ name: 'gH', kind: 'data', declared: true, shape: 'array', elemSize: 2, elemSigned: false, dims: [4] }],
+      ],
+    ]);
+    const contextGlobals = globalsFromContext('typedef unsigned short u16;\nextern u16 gH[COUNT];\n', 'c');
+    expect(contextGlobals.declared.has('gH')).toBe(true);
+    expect(contextGlobals.arrayElementStorage?.has('gH')).toBe(false);
+    expect(
+      decompile('q_h', HALF_ELEMENT, ARMV4T_AGBCC, { symbols: map, contextGlobals, prototypes: protos }).source,
+    ).toContain('G(gH[a0])');
+  });
+
   test('a map array whose element is no base type is never spelled bare, with or without a context', () => {
     // DWARF states no sign for a pointer element (gba-kit `variableShape`), and `struct E *gArr[4]`
     // is a 4-byte element like a u32's: read as one, `gArr[a0] + 8` scaled by the pointee
