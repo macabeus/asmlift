@@ -1138,6 +1138,7 @@ describe('a class may not outlive the message it classifies', () => {
       'packages/core/src/frontend/dead-reads.ts',
     ],
     ['poll-store', 'a loop that polls a device register writes memory plain', 'packages/core/src/contracts.ts'],
+    ['device-access-count', 'the machine made it and the source does not', 'packages/core/src/contracts.ts'],
     ['far-jump', 'would drop the lr write a', 'packages/core/src/frontend/thumb.ts'],
     ['far-jump', 'does not target a code label of this function', 'packages/core/src/frontend/thumb.ts'],
     ['indirect-call', 'an indirect call', 'packages/core/src/frontend/ppc.ts'],
@@ -1261,6 +1262,7 @@ describe('the classifier is measured against the messages core can throw, not on
     // The effect contract refuses through a `ContractError`, which is not one of the harvest's
     // constructors (`DECLINE_CTORS`). Pinned in `SPELT_BY` against contracts.ts.
     'poll-store': "contracts.ts throws a ContractError, which the harvest's constructors leave out",
+    'device-access-count': "contracts.ts throws a ContractError, which the harvest's constructors leave out",
   };
 
   test('every class matches a message core can throw', () => {

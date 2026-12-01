@@ -682,7 +682,9 @@ test('a jump-table arm that FALLS THROUGH is chained, like a comparison tree\u20
   expect(armOrder(out)).toEqual([3, 0, 4, 1, 2]);
   expect(out).toMatch(/case 3:[\s\S]*?\n\s*case 0:/);
   expect(out).not.toMatch(/case 3:[\s\S]*?break;[\s\S]*?case 0:/);
-  expect(out).toContain('*(s32 *)(128 << 19) = a1;'); // the falling arm's own effect, emitted once
+  // the falling arm's own effect, emitted once — `volatile`, as the merge's store to the same
+  // register overwrites it (frontend/device-pins.ts `pinOverwrittenDeviceStores`)
+  expect(out).toContain('*(volatile s32 *)(128 << 19) = a1;');
 });
 
 test('\u2026and on a compiler with no layout rule the CHAIN re-threads the table order', () => {
@@ -711,8 +713,8 @@ test('TWO jump-table arms entering ONE closed arm: the arm above it falls, the o
   // case 4 gets case 0's body written out under its own label (`copySharedFallTargets`).
   const out = of(twoIntoOne);
   expect(armOrder(out)).toEqual([3, 0, 4, 1, 2]);
-  expect(out).toMatch(/case 3:\s+\*\(s32 \*\)\(128 << 19\) = a1;\s+case 0:\s+v0 = a1 \+ 1;\s+break;/);
-  expect(out).toMatch(/case 4:\s+\*\(s32 \*\)\(128 << 19\) = a1;\s+v0 = a1 \+ 1;\s+break;/);
+  expect(out).toMatch(/case 3:\s+\*\(volatile s32 \*\)\(128 << 19\) = a1;\s+case 0:\s+v0 = a1 \+ 1;\s+break;/);
+  expect(out).toMatch(/case 4:\s+\*\(volatile s32 \*\)\(128 << 19\) = a1;\s+v0 = a1 \+ 1;\s+break;/);
 });
 
 test('…and on a compiler with no layout rule the arm above is the TABLE order’s', () => {
@@ -736,9 +738,9 @@ test('TWO jump-table arms falling into an arm that itself FALLS ON: the arm abov
   const out = of(fallsOn);
   expect(armOrder(out)).toEqual([3, 0, 1, 4, 2]);
   expect(out).toMatch(
-    /case 3:\s+\*\(s32 \*\)\(128 << 19\) = a1;\s+case 0:\s+case_0:\s+case 1:\s+v0 = a1 \+ 2;\s+break;/,
+    /case 3:\s+\*\(volatile s32 \*\)\(128 << 19\) = a1;\s+case 0:\s+case_0:\s+case 1:\s+v0 = a1 \+ 2;\s+break;/,
   );
-  expect(out).toMatch(/case 4:\s+\*\(s32 \*\)\(128 << 19\) = a1;\s+goto case_0;\s+case 2:/);
+  expect(out).toMatch(/case 4:\s+\*\(volatile s32 \*\)\(128 << 19\) = a1;\s+goto case_0;\s+case 2:/);
 });
 
 // ── a sibling that LEAVES SIDEWAYS, copied all the same (switch-recover.ts `copySharedFallTargets`) ──
