@@ -16877,6 +16877,57 @@ export const SYNTHETIC: SynthSpec[] = [
       g2: { params: 1, returnsVoid: true },
     },
   },
+  // dmarearm: a DMA armed, then re-armed in an arm short of registers, which loads `gA`'s pool word
+  // again and builds the control word again by `mov`+`lsl`. To agbcc's cse those are the values the
+  // cells hold (one symbol, one constant however built), so plain, the recompile drops the arm's
+  // stores of them (frontend/device-pins.ts `cseKey`). The other toolchains declare no
+  // device-register window and are controls.
+  {
+    sym: 'dmarearm',
+    src:
+      'extern u8 gS[];\n' +
+      'extern u32 gA[];\n' +
+      'void dmarearm(void)\n' +
+      '{\n' +
+      '    volatile u32 *d = (volatile u32 *)0x40000d4;\n' +
+      '    d[0] = (u32)gA; d[1] = 0x6010000; d[2] = 0x84000000;\n' +
+      '    if (gS[0] == 1) {\n' +
+      '        s32 a = gS[1], b = gS[2], c = gS[3], e = gS[4], f = gS[5], g = gS[6], h = gS[7], j = gS[8];\n' +
+      '        s32 v = (a * b + c) * (e * f + g) + (h * j + a) * (b * c + e) + (f * g + h) * (j * a + b)\n' +
+      '            + a + b + c + e + f + g + h + j;\n' +
+      '        d[2] = 0x84000000; d[0] = (u32)gA; d[1] = v;\n' +
+      '    }\n' +
+      '}',
+    features: ['branch', 'device-access'],
+    toolchains: [...ALL, 'gcc2.7.2'],
+    ctx: 'extern u8 gS[];\nextern u32 gA[];\nvoid dmarearm(void);',
+    proto: { dmarearm: { returnsVoid: true } },
+  },
+  // dmamixch: a channel a switch picks among two DMA channels and a RAM buffer, armed twice. The
+  // overwritten-store pin places the phi base by any device register it is passed
+  // (frontend/device-pins.ts `pinOverwrittenDeviceStores`): plain, the recompile keeps two of the
+  // four stores, and the paths that pick a channel lose a device write. The other toolchains are
+  // controls.
+  {
+    sym: 'dmamixch',
+    src:
+      'extern u8 gK[];\n' +
+      'extern u32 gA[];\n' +
+      'void dmamixch(void)\n' +
+      '{\n' +
+      '    volatile u32 *p;\n' +
+      '    switch (gK[0]) {\n' +
+      '    case 1: p = (volatile u32 *)0x40000d4; break;\n' +
+      '    case 2: p = (volatile u32 *)0x40000e0; break;\n' +
+      '    default: p = (volatile u32 *)0x2000500; break;\n' +
+      '    }\n' +
+      '    p[0] = (u32)gA; p[1] = 1; p[0] = (u32)gA; p[1] = 2;\n' +
+      '}',
+    features: ['switch-arms', 'device-access'],
+    toolchains: [...ALL, 'gcc2.7.2'],
+    ctx: 'extern u8 gK[];\nextern u32 gA[];\nvoid dmamixch(void);',
+    proto: { dmamixch: { returnsVoid: true } },
+  },
   // sw_retsib (pokeemerald GetNewBerryIdByDifficulty): every case returns on its own, so the switch
   // has no merge, and agbcc's cross-jump sends cases 3 to 6 into the `return 1;` and `return 2;` of
   // cases 1 and 2. Each arm entering two of them takes a copy of each at the `stop` reading
