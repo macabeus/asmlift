@@ -9032,9 +9032,10 @@ export const SYNTHETIC: SynthSpec[] = [
   //
   // Ranked here (`pnpm bench run --only <sym>`, at authoring): every gained row and both corpus
   // FURTHER guards MATCH, the fan holding the cast sibling; freemonpal is 2 off. Of the controls,
-  // t_r2_rv, t_pk_rb, t_vo_ra and t_en_re are nonmatches, and t_ma_rj is a NONCOMPILE: the inferred
-  // rank-2 shape spells `g_ma[a0][a1]`, which the declared struct array refuses. That is the shape
-  // inference, not the declared element, and the row stands as found.
+  // t_r2_rv, t_pk_rb, t_vo_ra and t_en_re are nonmatches. t_ma_rj was a NONCOMPILE: the inferred
+  // rank-2 shape spelled `g_ma[a0][a1]`, which the declared struct array refuses. A shape is now
+  // kept for a context-declared name only where the context declares that same array of integers
+  // (structure.ts, `contextShapeAgrees`), so it keeps the cast and MATCHES.
   ...(
     [
       [
