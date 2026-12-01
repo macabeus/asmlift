@@ -926,12 +926,18 @@ describe('PPC-WIDEN frontend (calls, frame transparency, rlwinm extract, CTR loo
     // The class phrase leads, because the benchmark publishes a reason cut at 200 characters and a
     // long C++ name alone can push a later phrase past the cut (apps/web declines.ts).
     // With a call after it: in a function that makes none it is a dead local (ppc-frame-objects.test.ts).
+    // The call is declared: an undeclared one is refused first, for the word reaching its parameter
+    // area (the guess's `refuse` hook).
     const asm =
       pro(16) +
       'c:\taddi    r0,r3,1\n10:\tstw     r0,8(r1)\n14:\tbl      14 <livespill+0x14>\n\t\t\t14: R_PPC_REL24\te0\n' +
       epi(0x18, 16);
-    expect(() => dis('livespill', asm)).toThrow(
+    const e0 = { prototypes: { e0: { params: 0, returnsVoid: true } } };
+    expect(() => decompile('livespill', `0 <livespill>:\n${asm}`, PPC_MWCC, e0)).toThrow(
       /^cannot lift 'livespill': local stack frames not supported — '8\(r1\)' is stored at 0x10 and never read back/,
+    );
+    expect(() => dis('livespill', asm)).toThrow(
+      /^cannot lift 'livespill': outgoing stack arguments not modelled — the undeclared call to 'e0' at 0x14 fills 1 argument registers, and the value stored to '8\(r1\)' at 0x10 reaches it/,
     );
   });
   test('…save one above a frame word the function loads, which is a dead local', () => {
