@@ -469,7 +469,8 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
   // 0x40000D4; case 2: p = 0x40000E0; default: p = 0x2000500; } p[0] = gA; p[1] = 1; p[0] = gA;
   // p[1] = 2;` through `vu32 *p`: plain, the recompile keeps two of the four stores, and cases 1 and
   // 2 lose a device write (unicorn: 37 of 300 runs). With every incoming value in RAM
-  // (hand-edited), nothing is pinned.
+  // (hand-edited), the pair the block keeps still proves the first stores `volatile`, since plain,
+  // flow deletes them whatever the address (`pinKeptDeadStores`).
   test('a phi base any of whose values is a device register pins its overwritten stores', () => {
     const mixed = (a: string, b: string) =>
       'f:\n\tldr\tr0, .L8\n\tldrb\tr0, [r0]\n\tcmp\tr0, #0x1\n' +
@@ -487,7 +488,7 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     const src = decompile('f', mixed('0x40000d4', '0x40000e0'), ARMV4T_AGBCC).source;
     expect(src).toContain('    *(volatile s32 *)v0 = &gA;\n    ((volatile s32 *)v0)[1] = 1;\n    *v0 = &gA;\n');
     const ram = decompile('f', mixed('0x2000600', '0x2000700'), ARMV4T_AGBCC).source;
-    expect(ram).not.toContain('volatile');
+    expect(ram).toContain('    *(volatile s32 *)v0 = &gA;\n    ((volatile s32 *)v0)[1] = 1;\n    *v0 = &gA;\n');
   });
 
   // …and a pointer stepped through the channels by a constant is placed by the register it starts
