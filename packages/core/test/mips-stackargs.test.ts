@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { decompile } from '../src/pipeline';
-import { MIPS_GCC, MIPS_IDO } from '../src/target';
+import { MIPS_GCC, MIPS_IDO, PPC_MWCC } from '../src/target';
 import { obj, relocs } from './helpers';
 
 const src = (lines: string[], rs: [number, string, string][] = [], target = MIPS_IDO) =>
@@ -239,5 +239,28 @@ describe('an undeclared call that fills fewer than four argument registers', () 
         /fills a0\.\.a1, and the word stored to 16\(sp\) reaches it where an argument past/,
       );
     }
+  });
+
+  test('a guess of one register names a0 alone', () => {
+    // a0 the one register written, and a word staged at 16(sp): the refusal names a0, not a0..a0
+    const body = ['addiu\tsp,sp,-32', 'sw\tra,24(sp)', 'li\tv0,5', 'sw\tv0,16(sp)', 'li\ta0,1', 'jal\t0 <f>', 'nop'];
+    body.push('lw\tra,24(sp)', 'jr\tra', 'addiu\tsp,sp,32');
+    const lines = body.map((l, i) => `${(i * 4).toString(16)}:\t${l}`);
+    const rs: [number, string, string][] = [[body.indexOf('jal\t0 <f>') * 4, 'R_MIPS_26', 'F']];
+    expect(lift(lines, rs, MIPS_IDO)).toThrow(/fills a0, and the word stored to 16\(sp\)/);
+  });
+
+  test('on mwcc, a guess short of seven registers refuses a word staged in the parameter area', () => {
+    // `F(b, a, c, d, e, f, g, h, 9)` with nothing declaring F: c..h pass through r5..r10 unwritten,
+    // so the guess reads r3..r4, and the `9` at 8(r1) is argument 9. The hook returned below seven
+    // registers; this lift declined only through the frame model's unread store
+    const text =
+      '00000000 <f>:\n   0:\tstwu    r1,-16(r1)\n   4:\tmflr    r0\n   8:\tmr      r11,r3\n' +
+      '   c:\tmr      r3,r4\n  10:\tstw     r0,20(r1)\n  14:\tli      r0,9\n  18:\tmr      r4,r11\n' +
+      '  1c:\tstw     r0,8(r1)\n  20:\tbl      20 <f+0x20>\n\t\t\t20: R_PPC_REL24\tF\n' +
+      '  24:\tlwz     r0,20(r1)\n  28:\tmtlr    r0\n  2c:\taddi    r1,r1,16\n  30:\tblr\n';
+    expect(() => decompile('f', text, PPC_MWCC, { prototypes: { f: { returnsVoid: true } } })).toThrow(
+      /fills 2 argument registers, and the value stored to '8\(r1\)' at 0x1c reaches it in the callee's parameter area/,
+    );
   });
 });
