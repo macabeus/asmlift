@@ -58,7 +58,7 @@
  *  (target.ts `readCouldBeVolatile`): on a compiler that sign-extends a qualified narrow read in a
  *  register, a sign-extending load is a plain read in the source, and qualified it recompiles to
  *  another instruction sequence. */
-import { type RangeCtx, type StridedRange, edgeFacts, stridedRange } from '../ir/bits';
+import { type RangeCtx, type StridedRange, constWord, edgeFacts, stridedRange } from '../ir/bits';
 import { type Block, type Op, type Value, dominators, successorsOf } from '../ir/core';
 import type { SymbolMap } from '../symbols';
 import { type TargetDescription, readCouldBeVolatile } from '../target';
@@ -196,8 +196,45 @@ interface StoreFlow {
   forward(b: Block, joined: boolean): readonly Block[];
   /** does `b` have more than one predecessor? */
   joins(b: Block): boolean;
-  /** the value of a `const`, else undefined */
-  constOf(v: Value): number | undefined;
+  /** the value a store writes, as agbcc's cse tells values apart (`cseKey`) */
+  valueKey(v: Value): Value | string;
+}
+
+/** THE VALUE A STORE WRITES, AS AGBCC'S CSE TELLS VALUES APART: one compile-time constant is one
+ *  value however the machine built it — a pool word, `mov`+`lsl` (0x80000000), `mov`+`neg` (-1) —
+ *  and so is one symbol plus one constant, however many pool loads named it (`.word gA` reloaded in
+ *  an arm, `.word gA+4`, or `gA` plus an `add`). cse hashes either as the constant rtx it is
+ *  (`const_int`, `symbol_ref` in a `const (plus …)`), so a later store of the same one to a cell it
+ *  recorded is the no-op it deletes (cse.c:6677, 6690-6714). Anything else is one SSA value or none:
+ *  a register copy is already one value, and a reload of memory is a value cse does not merge here
+ *  (compiled probes keep both stores). A symbol is no number here: a `gaddr` and the literal its map
+ *  names are two rtxes to cse. */
+function cseKey(defOf: ReadonlyMap<Value, Op>, v: Value): Value | string {
+  const words = { defs: defOf };
+  const word = constWord(words, v);
+  if (word !== null) {
+    return `#${word | 0}`;
+  }
+  const symbolic = (x: Value, depth: number): { sym: string; addend: number } | undefined => {
+    const d = defOf.get(x);
+    if (d === undefined || depth > 8) {
+      return undefined;
+    }
+    if (d.opcode === 'gaddr') {
+      return { sym: d.attrs.sym as string, addend: 0 };
+    }
+    if ((d.opcode === 'add' || d.opcode === 'sub') && d.operands.length === 2) {
+      const [a, b] = d.operands;
+      const cb = constWord(words, b);
+      const ca = d.opcode === 'add' ? constWord(words, a) : null;
+      const [base, k] = cb !== null ? [a, d.opcode === 'add' ? cb : -cb] : ca !== null ? [b, ca] : [undefined, 0];
+      const inner = base === undefined ? undefined : symbolic(base, depth + 1);
+      return inner === undefined ? undefined : { sym: inner.sym, addend: (inner.addend + k) | 0 };
+    }
+    return undefined;
+  };
+  const s = symbolic(v, 0);
+  return s === undefined ? v : `${s.sym}+${s.addend}`;
 }
 
 /** The stores pinned as `overwritten` are those a later store overwrites with no call between to
@@ -209,8 +246,10 @@ interface StoreFlow {
  *   • while every block the path leaves has one successor, any overwriting store: the structurer
  *     copies a tail several paths share into each of them (structure.ts's `copies` rungs,
  *     switch-recover.ts's closed siblings), and the copy continues the earlier store's C block;
- *   • past a branch, one storing the same value: there the two are one extended block at most —
- *     an arm cse follows from its one predecessor, a latch's fall-through out of its loop;
+ *   • past a branch, one storing the same value (`cseKey`: one constant however it was built, one
+ *     symbol plus one constant however often it was reloaded): there the two are one extended
+ *     block at most — an arm cse follows from its one predecessor, a latch's fall-through out of
+ *     its loop;
  *   • into no loop header, whose label the back edge also uses, so neither pass carries a store past
  *     it, and out of a loop only on a path that entered no join: a store in an arm the latch joins
  *     does not reach past the latch's label (`synthetic:dmascope` keeps its arms plain).
@@ -237,11 +276,10 @@ function overwritten(op: Op, blk: Block, at: number, flow: StoreFlow): boolean {
     const by = sameBase ? (later.attrs.off as number) : addressOf(later);
     return from !== undefined && by !== undefined && by <= from && by + (later.attrs.width as number) >= from + width;
   };
-  // The value a store writes, as cse compares it: one SSA value, or one constant.
+  // The value a store writes, as cse compares it (`cseKey`).
   const sameValue = (later: Op): boolean => {
     const [a, b] = [op.operands[1], later.operands[1]];
-    const ca = a === undefined ? undefined : flow.constOf(a);
-    return a === b || (ca !== undefined && ca === flow.constOf(b));
+    return a === b || (a !== undefined && b !== undefined && flow.valueKey(a) === flow.valueKey(b));
   };
   // Along `ops`: 'hit' at a store that overwrites `op` — in one C block with it (`straight`), any; in
   // one extended block, one storing the same value — 'stop' at a call or at a store that writes the
@@ -451,6 +489,7 @@ function stampDeviceAccesses(
     }
     return loopsOf;
   };
+  const keys = new Map<Value, Value | string>();
   const flow: StoreFlow = {
     addressOf: (v) => exact(v, new Set()),
     // Into no loop header, and out of a loop only on a path that entered no join.
@@ -463,7 +502,7 @@ function stampDeviceAccesses(
       });
     },
     joins: (b) => (predCount ??= countPreds()).get(b)! > 1,
-    constOf,
+    valueKey: (v) => keys.get(v) ?? keys.set(v, cseKey(defOf, v)).get(v)!,
   };
   for (const blk of irBlocks) {
     blk.ops.forEach((op, at) => {

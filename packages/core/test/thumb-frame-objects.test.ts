@@ -165,6 +165,69 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     expect(src.match(/^ +(\*v0|v0\[1\]) = /gm)).toHaveLength(4);
   });
 
+  // …and the same value is the same to cse however the machine named it: one constant however
+  // agbcc built it, one symbol plus one constant however often it was reloaded. Verbatim agbcc,
+  // `d[2] = 0x80000000; if (gS[0] == 1) { eight byte loads into one long sum v; d[2] = 0x80000000;
+  // d[0] = v; }` through `vu32 *d = (vu32 *)0x40000D4`: the arm, short of registers, builds the
+  // constant again by `mov`+`lsl`, a value of its own, and plain, the recompile's cse drops the arm's
+  // control store as storing what the cell holds (unicorn: 84 of 300 runs write the device
+  // differently). With another constant in the arm (`#0x17`, hand-edited) nothing is pinned.
+  test('a device store a past-the-branch store of the same rebuilt constant overwrites is volatile', () => {
+    const rebuilt = (shift: string) =>
+      'f:\n\tpush\t{r4, r5, r6, r7, lr}\n\tmov\tr7, sl\n\tmov\tr6, r9\n' +
+      '\tmov\tr5, r8\n\tpush\t{r5, r6, r7}\n\tldr\tr7, .L4\n\tmov\tr0, #0x80\n' +
+      '\tlsl\tr0, r0, #0x18\n\tstr\tr0, [r7, #0x8]\n\tldr\tr1, .L4+0x4\n\tldrb\tr0, [r1]\n' +
+      '\tcmp\tr0, #0x1\n\tbne\t.L3\t@cond_branch\n\tldrb\tr3, [r1, #0x1]\n' +
+      '\tldrb\tr4, [r1, #0x2]\n\tldrb\tr5, [r1, #0x3]\n\tldrb\tr6, [r1, #0x4]\n' +
+      '\tldrb\tr0, [r1, #0x5]\n\tmov\tr8, r0\n\tldrb\tr0, [r1, #0x6]\n\tmov\tr9, r0\n' +
+      '\tldrb\tr0, [r1, #0x7]\n\tmov\tsl, r0\n\tldrb\tr1, [r1, #0x8]\n\tmov\tip, r1\n' +
+      '\tmov\tr1, r3\n\tmul\tr1, r1, r4\n\tadd\tr1, r1, r5\n\tmov\tr0, r8\n\tmul\tr0, r0, r6\n' +
+      '\tadd\tr0, r0, r9\n\tmul\tr0, r0, r1\n\tmov\tr1, ip\n\tmov\tr2, sl\n\tmul\tr2, r2, r1\n' +
+      '\tadd\tr2, r2, r3\n\tmov\tr1, r4\n\tmul\tr1, r1, r5\n\tadd\tr1, r1, r6\n' +
+      '\tmul\tr1, r1, r2\n\tadd\tr0, r0, r1\n\tmov\tr1, r9\n\tmov\tr2, r8\n\tmul\tr2, r2, r1\n' +
+      '\tadd\tr2, r2, sl\n\tmov\tr1, ip\n\tmul\tr1, r1, r3\n\tadd\tr1, r1, r4\n' +
+      '\tmul\tr1, r1, r2\n\tadd\tr0, r0, r1\n\tadd\tr0, r0, r3\n\tadd\tr0, r0, r4\n' +
+      '\tadd\tr0, r0, r5\n\tadd\tr0, r0, r6\n\tadd\tr0, r0, r8\n\tadd\tr0, r0, r9\n' +
+      '\tadd\tr0, r0, sl\n\tadd\tr0, r0, ip\n\tmov\tr1, #0x80\n\tlsl\tr1, r1, #' +
+      shift +
+      '\n' +
+      '\tstr\tr1, [r7, #0x8]\n\tstr\tr0, [r7]\n.L3:\n\tpop\t{r3, r4, r5}\n\tmov\tr8, r3\n' +
+      '\tmov\tr9, r4\n\tmov\tsl, r5\n\tpop\t{r4, r5, r6, r7}\n\tpop\t{r0}\n\tbx\tr0\n.L5:\n' +
+      '\t.align\t2, 0\n.L4:\n\t.word\t0x40000d4\n\t.word\tgS\n';
+    const same = decompile('f', rebuilt('0x18'), ARMV4T_AGBCC).source;
+    expect(same).toContain('    ((volatile s32 *)p1)[2] = 128 << 24;\n');
+    expect(same).toContain('        p1[2] = 128 << 24;\n');
+    const other = decompile('f', rebuilt('0x17'), ARMV4T_AGBCC).source;
+    expect(other).not.toContain('volatile');
+  });
+
+  // …and `d[0] = (u32)gA + 4;` on both sides, the same shape: the arm loads the pool word
+  // `gA+0x4` again, and plain, the recompile drops the arm's store (84 of 300 runs).
+  test('a device store a past-the-branch store of the same reloaded symbol overwrites is volatile', () => {
+    const reloaded =
+      'f:\n\tpush\t{r4, r5, r6, r7, lr}\n\tmov\tr7, sl\n\tmov\tr6, r9\n' +
+      '\tmov\tr5, r8\n\tpush\t{r5, r6, r7}\n\tldr\tr7, .L4\n\tldr\tr0, .L4+0x4\n' +
+      '\tstr\tr0, [r7]\n\tldr\tr1, .L4+0x8\n\tldrb\tr0, [r1]\n\tcmp\tr0, #0x1\n' +
+      '\tbne\t.L3\t@cond_branch\n\tldrb\tr3, [r1, #0x1]\n\tldrb\tr4, [r1, #0x2]\n' +
+      '\tldrb\tr5, [r1, #0x3]\n\tldrb\tr6, [r1, #0x4]\n\tldrb\tr0, [r1, #0x5]\n\tmov\tr8, r0\n' +
+      '\tldrb\tr0, [r1, #0x6]\n\tmov\tr9, r0\n\tldrb\tr0, [r1, #0x7]\n\tmov\tsl, r0\n' +
+      '\tldrb\tr1, [r1, #0x8]\n\tmov\tip, r1\n\tmov\tr1, r3\n\tmul\tr1, r1, r4\n' +
+      '\tadd\tr1, r1, r5\n\tmov\tr0, r8\n\tmul\tr0, r0, r6\n\tadd\tr0, r0, r9\n' +
+      '\tmul\tr0, r0, r1\n\tmov\tr1, ip\n\tmov\tr2, sl\n\tmul\tr2, r2, r1\n\tadd\tr2, r2, r3\n' +
+      '\tmov\tr1, r4\n\tmul\tr1, r1, r5\n\tadd\tr1, r1, r6\n\tmul\tr1, r1, r2\n' +
+      '\tadd\tr0, r0, r1\n\tmov\tr1, r9\n\tmov\tr2, r8\n\tmul\tr2, r2, r1\n\tadd\tr2, r2, sl\n' +
+      '\tmov\tr1, ip\n\tmul\tr1, r1, r3\n\tadd\tr1, r1, r4\n\tmul\tr1, r1, r2\n' +
+      '\tadd\tr0, r0, r1\n\tadd\tr0, r0, r3\n\tadd\tr0, r0, r4\n\tadd\tr0, r0, r5\n' +
+      '\tadd\tr0, r0, r6\n\tadd\tr0, r0, r8\n\tadd\tr0, r0, r9\n\tadd\tr0, r0, sl\n' +
+      '\tadd\tr0, r0, ip\n\tldr\tr1, .L4+0x4\n\tstr\tr1, [r7]\n\tstr\tr0, [r7, #0x8]\n.L3:\n' +
+      '\tpop\t{r3, r4, r5}\n\tmov\tr8, r3\n\tmov\tr9, r4\n\tmov\tsl, r5\n' +
+      '\tpop\t{r4, r5, r6, r7}\n\tpop\t{r0}\n\tbx\tr0\n.L5:\n\t.align\t2, 0\n.L4:\n' +
+      '\t.word\t0x40000d4\n\t.word\tgA+0x4\n\t.word\tgS\n';
+    const src = decompile('f', reloaded, ARMV4T_AGBCC).source;
+    expect(src).toContain('    *(volatile s32 *)p1 = (u32)&gA + 4;\n');
+    expect(src).toContain('        *p1 = (u32)&gA + 4;\n');
+  });
+
   // …and only with no call between: a call clears what agbcc knows of memory, so
   // a store after it is kept plain, and so is the one before. Verbatim agbcc, `d[0] = gSrcA; d[1] =
   // dst; d[2] = CNT; d[2]; g(); d[0] = gSrcA; d[1] = dst + 0x100; d[2] = CNT; d[2];` through `vu32
