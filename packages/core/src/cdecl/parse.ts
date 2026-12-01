@@ -224,10 +224,21 @@ const LESS = 60;
 const GREATER = 62;
 const CARET = 94;
 
+/** a qualifier as C spells it and as GNU's alternate keywords do: a reader that stops on
+ *  `* __const` loses the whole declaration, and the name it declares is then spelled as if
+ *  undeclared — bare arithmetic, which C scales by the pointee */
 const QUALIFIERS: ReadonlyMap<string, Qualifier> = new Map([
   ['const', 'const'],
   ['volatile', 'volatile'],
+  ['__const', 'const'],
+  ['__const__', 'const'],
+  ['__volatile', 'volatile'],
+  ['__volatile__', 'volatile'],
 ]);
+/** `restrict` and its GNU spellings, after a pointer's `*`: they change nothing this reads. The
+ *  bare word is an identifier before C99, so it is a qualifier only ahead of the rest of a
+ *  declarator (`* restrict gP`), and the name itself otherwise (`int *restrict;`). */
+const RESTRICT = new Set(['__restrict', '__restrict__']);
 const C_STORAGE = [
   'extern',
   'static',
@@ -790,9 +801,16 @@ class Parser {
   pointerQualifiers(attributes: Attribute[]): Qualifier[] {
     const qualifiers: Qualifier[] = [];
     for (;;) {
-      const q = QUALIFIERS.get(this.t.text(this.i));
+      const w = this.t.text(this.i);
+      const q = QUALIFIERS.get(w);
       if (this.t.kind(this.i) === 'identifier' && q !== undefined) {
         qualifiers.push(q);
+        this.i++;
+      } else if (
+        this.t.kind(this.i) === 'identifier' &&
+        (RESTRICT.has(w) ||
+          (w === 'restrict' && (this.t.kind(this.i + 1) === 'identifier' || this.t.char(this.i + 1) === STAR)))
+      ) {
         this.i++;
       } else if (this.isAttribute(this.i)) {
         attributes.push(this.attribute('declarator'));
