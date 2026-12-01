@@ -136,7 +136,9 @@ describe('a declared scalar whose storage disagrees with its one access', () => 
     // `gQ = *(s32 *)&gP;` over `extern u8 *gQ;` is an illegal implicit conversion
     const p8 = 'typedef u8 *P8 __attribute__((aligned(4)));';
     expect(ppc('lwz', `${p8} extern P8 gN;`)).toContain('return gN;');
-    expect(ppc('stw', `${p8} extern P8 gN;`)).toContain('gN = a0;');
+    // an integer stored to it converts through a cast, as to a map `shape:'pointer'` (the context's
+    // pointers are `pointerGlobals`, structuring-options.ts `contextPointersOf`)
+    expect(ppc('stw', `${p8} extern P8 gN;`)).toContain('gN = (void *)a0;');
     expect(ppc('lwz', `${p8} typedef P8 P8b; extern P8b gN;`)).toContain('return gN;');
     expect(agbcc('ldr', 'typedef u8 *PP; typedef PP PA __attribute__((aligned(8))); extern PA gN;')).toContain(
       'return gN;',
