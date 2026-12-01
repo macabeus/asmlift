@@ -212,3 +212,32 @@ describe('an undeclared call that fills a0..a3 past a frame word the function lo
     expect(lift(home.lines, home.rs)).toThrow(/the word stored to 16\(sp\) reaches it where an argument past/);
   });
 });
+
+describe('an undeclared call that fills fewer than four argument registers', () => {
+  test('a guess that leaves a2 and a3 unset still refuses a word staged at 16(sp)', () => {
+    // `F(b, a, c, d, 7)` with nothing declaring F, at gcc2.7.2 (and kmc, ido alike): c and d pass
+    // through a2/a3 unwritten, so the guess reads a0..a1, and the `7` at 16(sp) is argument 5. The
+    // guess returned before weighing the staged words at fewer than four registers, and lifted
+    // `F(a1, a0)`, dropping the 7.
+    const body = [
+      'addiu\tsp,sp,-32',
+      'sw\tra,24(sp)',
+      'move\tv1,a0',
+      'li\tv0,7',
+      'sw\tv0,16(sp)',
+      'move\ta0,a1',
+      'jal\t0 <f>',
+      'move\ta1,v1',
+      'lw\tra,24(sp)',
+      'jr\tra',
+      'addiu\tsp,sp,32',
+    ];
+    const lines = body.map((l, i) => `${(i * 4).toString(16)}:\t${l}`);
+    const rs: [number, string, string][] = [[body.indexOf('jal\t0 <f>') * 4, 'R_MIPS_26', 'F']];
+    for (const target of [MIPS_IDO, MIPS_GCC]) {
+      expect(lift(lines, rs, target)).toThrow(
+        /fills a0\.\.a1, and the word stored to 16\(sp\) reaches it where an argument past/,
+      );
+    }
+  });
+});

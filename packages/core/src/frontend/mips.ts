@@ -3184,10 +3184,11 @@ function liftOnce(
                 );
               }
             }
-            if (argc < ARG_REGS.length) {
-              return;
-            }
-            // …save a word at or above the loaded-word bound, which is a local's
+            // WHATEVER argc IS: a guess that leaves a3 (or more) unset says nothing of the stack
+            // either, since an argument it cannot see (one passed through a register this function
+            // never writes, `F(b, a, c, d, 7)`, or an 8-aligned one that skips a3) puts the words
+            // after it there. So every staged word that reaches the call refuses, save one at or
+            // above the loaded-word bound, which is a local's
             const passed = [...valueSlots]
               .filter(
                 (off) =>
@@ -3200,8 +3201,8 @@ function liftOnce(
             if (passed !== undefined) {
               throw new FrontendUnsupportedError(
                 `cannot lift '${name}': outgoing stack arguments not modelled — the undeclared call to '${callee}' ` +
-                  `at ${at} fills a0..a3, and the word stored to ${passed}(sp) reaches it where an argument past ` +
-                  'the registers travels',
+                  `at ${at} fills ${argc >= ARG_REGS.length ? 'a0..a3' : argc === 0 ? 'no argument register' : `a0..${ARG_REGS[argc - 1]}`}, ` +
+                  `and the word stored to ${passed}(sp) reaches it where an argument past the registers travels`,
               );
             }
           },

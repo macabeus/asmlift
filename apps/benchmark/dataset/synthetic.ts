@@ -22488,6 +22488,37 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'struct Big { u8 pad[0x12000]; u8 arr[8]; };\nextern struct Big *gB;\nvoid k(int);\nvoid ctxpfar(int i);',
     proto: { ctxpfar: { returnsVoid: true }, k: { params: 1, returnsVoid: true } },
   },
+  // A call nothing declares, whose c and d pass through a2/a3 unwritten, so the a0..a3 guess reads
+  // fewer than four registers, with a word staged for it at 16(sp): that word is argument 5. On the
+  // three O32 compilers the guess returned before weighing the staged words below four registers
+  // and lifted `F(a1, a0)`, dropping the 7 (frontend/mips.ts, the guess `refuse` hook), and T119's
+  // `F(a1, a2, 5)` / `F(a1, *a0, 5)`; both now decline. mwcc_242_81 and agbcc are CONTROL cells:
+  // they declined the same shapes already (an argument register left at its incoming value, and a
+  // store to [sp,#0] never reloaded), and a cell of theirs that starts to lift is to be read first.
+  {
+    sym: 'stkpass5',
+    src: 'extern int F();\nvoid stkpass5(int a, int b, int c, int d){ F(b, a, c, d, 7); }',
+    features: ['call'],
+    toolchains: FIVE,
+    ctx: 'void stkpass5(int a, int b, int c, int d);',
+    proto: { stkpass5: { returnsVoid: true } },
+  },
+  {
+    sym: 'stkpass6',
+    src: 'extern int F();\nextern int gv[];\nvoid stkpass6(int a, int b, int c, int d){ gv[0] = F(b, a, 1, d, 9, 10, 11); }',
+    features: ['call', 'global'],
+    toolchains: FIVE,
+    ctx: 'extern int gv[];\nvoid stkpass6(int a, int b, int c, int d);',
+    proto: { stkpass6: { returnsVoid: true } },
+  },
+  {
+    sym: 'stkpass119',
+    src: 'extern int F();\nvoid stkpass119(p, x, y, z) int *p; int x, y, z; { *p = y; F(x, p[0], 5, z, x, 5); }',
+    features: ['call', 'pointer'],
+    toolchains: FIVE,
+    ctx: 'void stkpass119(int *p, int x, int y, int z);',
+    proto: { stkpass119: { returnsVoid: true } },
+  },
 ];
 
 // ── C++ (mwcc `.cp` frontend, PPC only) ───────────────────────────────────────────────────
