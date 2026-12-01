@@ -31,6 +31,8 @@ extern u32 n;
 extern struct S s;
 extern u8 arr[8];
 extern UNEXPANDED_MACRO gMacro;
+extern __typeof__(g) gT;
+extern __typeof__(struct S *) gT2;
 void fn(void);
 u8 *fnp(void);
 `;
@@ -43,6 +45,16 @@ u8 *fnp(void);
   test('a scalar, a struct, an array of pointers, an array typedef, a function and an unread type are not', () => {
     for (const name of ['n', 's', 'arr', 'gPtrs', 'gRowT', 'gMacro', 'fn', 'fnp']) {
       expect(pointers?.has(name), name).toBe(false);
+    }
+  });
+
+  test('an object typed by __typeof__ is declared with a type nothing reads, never left undeclared', () => {
+    // skipped, the declaration left the name to the plain world's bare spelling, `gT + 38` over a
+    // struct pointer; read as `unread`, every access to it is spelled through a cast
+    const g = globalsFromContext(ctx, 'c');
+    for (const name of ['gT', 'gT2']) {
+      expect(g.declared.has(name), name).toBe(true);
+      expect(g.storage.get(name), name).toEqual({ kind: 'unread' });
     }
   });
 });
@@ -74,6 +86,17 @@ const POINTER_MAP: SymbolMap = new Map([
 ]);
 
 describe('a pointer the context declares and the map does not describe', () => {
+  test('one declared through __typeof__ reads as an unread object, its arithmetic in integers', () => {
+    const typed = globalsFromContext(
+      'typedef unsigned char u8;\nstruct FSD { u8 pad0[0x26]; u8 arr[8]; u8 more[0x1a]; };\n' +
+        'extern struct FSD *gF0;\nextern __typeof__(gF0) gF;\n',
+      'c',
+    );
+    const r = decompile('q_r', READ, ARMV4T_AGBCC, { contextGlobals: typed, prototypes: PROTOS }).source;
+    expect(r).toContain('*(s32 *)&gF + 38');
+    expect(r).not.toMatch(/[^&]gF \+/);
+  });
+
   test('a byte offset added to its value is spelled through a byte cast, never on the bare name', () => {
     // the bare `gF + 38` adds 38 structs; before the context's pointers reached the pointer-value
     // rules this lifted `k(*(u8 *)(gF + 38 + a0))` and `gP = gE + ((a0 << 3) - 104)`
@@ -110,11 +133,16 @@ describe('a pointer the context declares and the map does not describe', () => {
     }
   });
 
-  test('a map shape wins over the context where the map gives one', () => {
-    // the map says scalar: the name is no pointer to the pointer-value rules, as before
-    const map: SymbolMap = new Map([[0x3000000, [{ name: 'gF', kind: 'data', shape: 'scalar', size: 4 }]]]);
-    expect(decompile('q_r', READ, ARMV4T_AGBCC, { symbols: map, contextGlobals: CTX, prototypes: PROTOS }).source).toBe(
-      decompile('q_r', READ, ARMV4T_AGBCC, { symbols: map, prototypes: PROTOS }).source,
-    );
+  test('a map shape that disagrees with the context degrades to the name, and the context pointer stands', () => {
+    // the output compiles against the context, so a map `shape:'scalar'` beside its struct pointer
+    // once printed `gF + 38`, which C scales by the struct; every ranked candidate spells it in bytes
+    for (const shape of ['scalar', 'array', 'struct'] as const) {
+      const map: SymbolMap = new Map([[0x3000000, [{ name: 'gF', kind: 'data', shape, size: 4 }]]]);
+      const opts = { symbols: map, contextGlobals: CTX, prototypes: PROTOS };
+      expect(decompile('q_r', READ, ARMV4T_AGBCC, opts).source, shape).toContain('(u8 *)gF + 38');
+      for (const c of enumerateCandidates('q_r', READ, ARMV4T_AGBCC, opts)) {
+        expect(c.source, `${shape} ${c.variations.join('/')}`).not.toMatch(/[^)]gF \+/);
+      }
+    }
   });
 });
