@@ -198,4 +198,41 @@ describe('an array the context declares, spelled by an index the assembly eviden
     // over `s16`, the bare `gH[a0]` reads with `ldrsh`
     expect(lift(HALF_ELEMENT, 'q_h', 'extern s16 gH[8];\n')).toContain('((u16 *)&gH)[a0]');
   });
+
+  /** gArr as a map states it: shape `array` of 4-byte elements, the sign as given. */
+  const mapOf = (elemSigned?: boolean): SymbolMap =>
+    new Map([
+      [
+        0x3000000,
+        [
+          {
+            name: 'gArr',
+            kind: 'data',
+            declared: true,
+            size: 16,
+            shape: 'array',
+            elemSize: 4,
+            ...(elemSigned === undefined ? {} : { elemSigned }),
+            dims: [4],
+          },
+        ],
+      ],
+    ]);
+  const ctxArr = 'struct E { int a; int b; };\nextern struct E *gArr[4];\n';
+
+  test('a map array whose element is no base type is never spelled bare, with or without a context', () => {
+    // DWARF states no sign for a pointer element (gba-kit `variableShape`), and `struct E *gArr[4]`
+    // is a 4-byte element like a u32's: read as one, `gArr[a0] + 8` scaled by the pointee
+    for (const contextGlobals of [undefined, globalsFromContext(ctxArr, 'c')]) {
+      const opts = { symbols: mapOf(undefined), prototypes: protos, ...(contextGlobals ? { contextGlobals } : {}) };
+      expect(decompile('q_arr', PTR_ELEMENT, ARMV4T_AGBCC, opts).source).toContain('((s32 *)&gArr)[a0] + 8');
+      for (const c of enumerateCandidates('q_arr', PTR_ELEMENT, ARMV4T_AGBCC, opts)) {
+        expect(c.source, c.variations.join('/')).not.toMatch(/[^&(]gArr\[/);
+      }
+    }
+    // …and one that states its integer element is, where no context says otherwise
+    expect(
+      decompile('q_arr', PTR_ELEMENT, ARMV4T_AGBCC, { symbols: mapOf(false), prototypes: protos }).source,
+    ).toContain('G(gArr[a0] + 8)');
+  });
 });

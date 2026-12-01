@@ -183,9 +183,10 @@ describe('a struct-array member spelled through the declared array', () => {
     expect(src).toContain('&g3)[a0]');
   });
 
-  test('a word copy of the same array spelled bare does not hide the declared element from the member', () => {
-    // the bare copy notes `gCells` as a pointer to u32 (memory-access.ts `bareArrayIndex`); the
-    // member read must still type `gCells[a0]` as the declared struct, or the lift throws ill-typed
+  test('a word copy of the same array keeps the cast, and the member still spells through the declared array', () => {
+    // a DWARF map states no `elemSigned` for a struct element, so the word copy is no bare
+    // `gCells[i]` (globalaccess.ts `bareArrayElement`) and notes no `u32 *` for the name; the
+    // member read types `gCells[a0]` as the declared struct, or the lift throws ill-typed
     const cells: SymbolMap = new Map([
       ...MAP,
       [0x3000100, [{ name: 'gCells', kind: 'data', shape: 'array', elemSize: 4, dims: [32] }]],
@@ -198,7 +199,8 @@ describe('a struct-array member spelled through the declared array', () => {
       ),
       prototypes: { cp2: { params: ['u32', 'u32', 'u32'], returns: 'u32' } },
     }).source;
-    expect(src).toMatch(/\bgCells\[a2\] = gCells\[a1\];/);
+    expect(src).not.toMatch(/\bgCells\[a[12]\] =|= gCells\[a[12]\]/);
+    expect(src).toContain('(s32 *)&gCells');
     expect(src).toMatch(/\bgCells\[a0\]\.tile\b/);
   });
 

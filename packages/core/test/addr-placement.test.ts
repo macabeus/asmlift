@@ -48,7 +48,10 @@ const numbered = (symbols?: Map<string, SymbolInfo>): SFn => {
 
 /** gTable as the project's own headers declare it: `u16 gTable[4][0x400]`. */
 const RANK_2 = new Map<string, SymbolInfo>([
-  ['gTable', { name: 'gTable', kind: 'data', shape: 'array', elemSize: 2, dims: [4, 1024], declared: true }],
+  [
+    'gTable',
+    { name: 'gTable', kind: 'data', shape: 'array', elemSize: 2, elemSigned: false, dims: [4, 1024], declared: true },
+  ],
 ]);
 
 describe('gvn hoists to the ENTRY block, which is only free if nothing gives it a home', () => {

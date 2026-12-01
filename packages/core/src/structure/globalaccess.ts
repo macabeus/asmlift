@@ -153,6 +153,14 @@ export function bareArrayElement(si: SymbolInfo, width: number, signed: boolean)
   if (si.shape !== 'array' || si.elemSize !== width) {
     return false;
   }
+  // …and the element must be an INTEGER, `elemSigned` being the witness, as it is for a struct's
+  // array member (symbols.ts `symbolFieldType`): DWARF states no signedness for an element that is no
+  // base type, and the one such element of an integer's width that compiles bare is a POINTER.
+  // `gArr[i] + 8` over `struct E *gArr[4]` adds eight `struct E`s where the asm adds eight bytes,
+  // so an element whose kind is unknown keeps the cast, which reads it as the integer it was.
+  if (si.elemSigned === undefined) {
+    return false;
+  }
   // …and the element must EXTEND the way the access does, for the same reason the width must
   // match: the bare spelling carries no cast, so the declared element type is the only thing in
   // the emitted C that says whether a sub-word read sign- or zero-fills. Against the DECLARED

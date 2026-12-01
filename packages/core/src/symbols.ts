@@ -153,7 +153,10 @@ export interface SymbolInfo {
   signed?: boolean;
   /** element byte width for `shape:'array'` — enables the bare `gSym[i]` spelling */
   elemSize?: number;
-  /** element signedness for `shape:'array'` (default unsigned) — types the env entry */
+  /** element signedness for `shape:'array'` — types the env entry. ABSENT is an element that is
+   *  no base type (DWARF's pointer, struct or enum element), which the bare `gSym[i]` spelling
+   *  never reads as an integer (structure/globalaccess.ts `bareArrayElement`); a synthesized
+   *  declaration still reads it unsigned */
   elemSigned?: boolean;
   /** ARRAY RANK for `shape:'array'` — the per-dimension extents, outermost first (`u16
    *  g[4][0x400]` → `[4, 1024]`), `null` for an unbounded one. It is NOT `size`/`elemSize`
