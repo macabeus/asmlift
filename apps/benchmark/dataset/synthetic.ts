@@ -16818,7 +16818,7 @@ export const SYNTHETIC: SynthSpec[] = [
   // back to back through one channel, one source and one control word. On agbcc the arms and case 7's
   // paths share their transfer tails, and the lift copies them into each case. Every store a later
   // store overwrites, in its block or the tail it runs into, is `volatile` in every copy (frontend/device-pins.ts
-  // `pinOverwrittenDeviceStores`): plain, cse drops the second transfer's source and control stores
+  // `pinOverwrittenStores`): plain, cse drops the second transfer's source and control stores
   // as storing what the cell already holds, and that transfer never starts. The other four
   // toolchains declare no device-register window and are controls.
   {
@@ -16905,7 +16905,7 @@ export const SYNTHETIC: SynthSpec[] = [
   },
   // dmamixch: a channel a switch picks among two DMA channels and a RAM buffer, armed twice. The
   // overwritten-store pin places the phi base by any device register it is passed
-  // (frontend/device-pins.ts `pinOverwrittenDeviceStores`): plain, the recompile keeps two of the
+  // (frontend/device-pins.ts `pinOverwrittenStores`): plain, the recompile keeps two of the
   // four stores, and the paths that pick a channel lose a device write. The other toolchains are
   // controls.
   {
@@ -17050,6 +17050,88 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: [...ALL, 'gcc2.7.2'],
     ctx: 'extern u8 gK[];\nextern u32 gA[], gB[];\nvoid dmaorrch(void);',
     proto: { dmaorrch: { returnsVoid: true } },
+  },
+  // dmasymeq: a DMA source written `gA`, then in the arm of `x == (u32)gA` the compared `x`. cse
+  // records the jump's equivalence to the symbol's address as to any constant, so plain, the
+  // recompile drops the arm's store (frontend/device-pins.ts `valueKeys`: a proven symbol is a key
+  // too). The other toolchains are controls.
+  {
+    sym: 'dmasymeq',
+    src:
+      'extern u8 gS[];\n' +
+      'extern u32 gA[];\n' +
+      'void dmasymeq(void)\n' +
+      '{\n' +
+      '    volatile u32 *d = (volatile u32 *)0x40000d4;\n' +
+      '    u32 x = gS[0] + 0x2000300;\n' +
+      '    d[0] = (u32)gA;\n' +
+      '    if (x == (u32)gA) d[0] = x;\n' +
+      '}',
+    features: ['branch', 'device-access'],
+    toolchains: [...ALL, 'gcc2.7.2'],
+    ctx: 'extern u8 gS[];\nextern u32 gA[];\nvoid dmasymeq(void);',
+    proto: { dmasymeq: { returnsVoid: true } },
+  },
+  // dmacopy: a DMA source written `gA`, then in an arm written back with what it reads. Plain, cse
+  // serves that read from the first store, and stores back what the cell holds, a no-op it deletes
+  // (frontend/device-pins.ts `pinKeptCellCopies`, and the first store's cell is its value). The
+  // other toolchains are controls.
+  {
+    sym: 'dmacopy',
+    src:
+      'extern u8 gS[];\n' +
+      'extern u32 gA[];\n' +
+      'void dmacopy(void)\n' +
+      '{\n' +
+      '    volatile u32 *d = (volatile u32 *)0x40000d4;\n' +
+      '    d[0] = (u32)gA;\n' +
+      '    if (gS[0] == 1) d[0] = d[0];\n' +
+      '}',
+    features: ['branch', 'device-access'],
+    toolchains: [...ALL, 'gcc2.7.2'],
+    ctx: 'extern u8 gS[];\nextern u32 gA[];\nvoid dmacopy(void);',
+    proto: { dmacopy: { returnsVoid: true } },
+  },
+  // dmaorrarm: a device register built by `orr` from a runtime index, written `gA`, then `gA` again
+  // in an arm. No base the `orr` builds is placed in the device window, and plain, cse drops the
+  // arm's store of the value the cell holds (frontend/device-pins.ts `pinOverwrittenStores`:
+  // through a base nothing places, cse's rule in the store's extended block). The other toolchains
+  // are controls.
+  {
+    sym: 'dmaorrarm',
+    src:
+      'extern u8 gK[], gS[];\n' +
+      'extern u32 gA[];\n' +
+      'void dmaorrarm(void)\n' +
+      '{\n' +
+      '    volatile u32 *p = (volatile u32 *)(0x4000000 | ((gK[0] & 0x3f) << 2));\n' +
+      '    p[0] = (u32)gA;\n' +
+      '    if (gS[0] != 1) p[0] = (u32)gA;\n' +
+      '}',
+    features: ['branch', 'device-access'],
+    toolchains: [...ALL, 'gcc2.7.2'],
+    ctx: 'extern u8 gK[], gS[];\nextern u32 gA[];\nvoid dmaorrarm(void);',
+    proto: { dmaorrarm: { returnsVoid: true } },
+  },
+  // dmaorrread: that register written `gA`, read back, and written the read plus one, in one block.
+  // Plain, cse serves the read from the first store and flow deletes that store as dead
+  // (frontend/device-pins.ts `pinKeptDeadStores`: a word read of the cell keeps nothing). The other
+  // toolchains are controls.
+  {
+    sym: 'dmaorrread',
+    src:
+      'extern u8 gK[];\n' +
+      'extern u32 gA[];\n' +
+      'void dmaorrread(void)\n' +
+      '{\n' +
+      '    volatile u32 *p = (volatile u32 *)(0x4000000 | ((gK[0] & 0x3f) << 2));\n' +
+      '    u32 y;\n' +
+      '    p[0] = (u32)gA; y = p[0]; p[0] = y + 1;\n' +
+      '}',
+    features: ['device-access'],
+    toolchains: [...ALL, 'gcc2.7.2'],
+    ctx: 'extern u8 gK[];\nextern u32 gA[];\nvoid dmaorrread(void);',
+    proto: { dmaorrread: { returnsVoid: true } },
   },
   // sw_retsib (pokeemerald GetNewBerryIdByDifficulty): every case returns on its own, so the switch
   // has no merge, and agbcc's cross-jump sends cases 3 to 6 into the `return 1;` and `return 2;` of
