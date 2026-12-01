@@ -2131,10 +2131,13 @@ export function enumerateCandidates(
       ]
     : [{ variations: [] }];
   // The map's POINTER declarations go to the raw setting all the same: a raw name is still a
-  // pointer in the project's file, so arithmetic on its value scales unless spelled in bytes.
-  const pointerGlobals = new Set(
-    [...(baseOpts.symbols?.entries() ?? [])].filter(([, info]) => info.shape === 'pointer').map(([n]) => n),
-  );
+  // pointer in the project's file, so arithmetic on its value scales unless spelled in bytes. So
+  // do the context's pointers the map gives no shape (structuring-options.ts `contextPointersOf`),
+  // which the base options already carry.
+  const pointerGlobals = new Set([
+    ...(baseOpts.pointerGlobals ?? []),
+    ...[...(baseOpts.symbols?.entries() ?? [])].filter(([, info]) => info.shape === 'pointer').map(([n]) => n),
+  ]);
   for (const [symbolIndex, symbolSetting] of symbolSettings.entries()) {
     const symbolSettingOpts = symbolSetting.symbols ? baseOpts : { ...baseOpts, symbols: undefined, pointerGlobals };
     // `/no-bitfield` names a spelling the MAP makes available, so it has no inhabitant on the

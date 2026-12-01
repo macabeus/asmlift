@@ -135,6 +135,22 @@ describe('a declarator, read from its name outward', () => {
     ]);
   });
 
+  test("GNU's qualifier spellings after a star, restrict among them, and restrict as a C89 name", () => {
+    expect(
+      declarations(
+        'struct E * __const a; struct E * __volatile__ b; struct E * __restrict c; struct E * restrict d; int *restrict; __volatile int e;',
+        'c',
+      ),
+    ).toEqual([
+      'a: * const → struct E',
+      'b: * volatile → struct E',
+      'c: * → struct E',
+      'd: * → struct E',
+      'restrict: * → int',
+      'e: volatile int',
+    ]);
+  });
+
   test('a multi-dimensional array parameter, and one of unstated extent', () => {
     expect(declarations('void GXSetIndTexMtx(GXIndTexMtxID id, f32 offset[2][3], f32 mtx[][4]);', 'c')).toEqual([
       'GXSetIndTexMtx: (id: GXIndTexMtxID, offset: [2] → [3] → f32, mtx: [] → [4] → f32) → void',

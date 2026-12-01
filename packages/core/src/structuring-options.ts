@@ -72,8 +72,8 @@ export function structuringOptions(inputs: StructuringInputs): StructureOptions 
     ...(inputs.copyReturnTails ? { copyReturnTails: true } : {}),
     ...(inputs.joinPastReturns ? { joinPastReturns: true } : {}),
     ...(inputs.onGap !== undefined ? { onGap: inputs.onGap } : {}),
-    ...(inputs.symbols ? { symbols: inputs.symbols } : {}),
     ...(inputs.contextGlobals ? { contextGlobals: inputs.contextGlobals } : {}),
+    ...contextPointersOf(inputs.contextGlobals, inputs.symbols),
     ...contextArrayElementsOf(inputs.contextGlobals, target),
     ...(inputs.inferredSymbols?.size ? { inferredSymbols: inputs.inferredSymbols } : {}),
     ...(inputs.orderLicensedGlobals?.size ? { orderLicensedGlobals: inputs.orderLicensedGlobals } : {}),
@@ -83,6 +83,39 @@ export function structuringOptions(inputs: StructuringInputs): StructureOptions 
     ...(declaresVoidReturn(stated) || stated?.declaredVoid === true || declaresVoidReturn(ownContextProto)
       ? { declaredVoid: true }
       : {}),
+  };
+}
+
+/** The pointers the context declares (`StructureOptions.pointerGlobals`), with the map they are
+ *  read beside: each is a pointer in what every candidate compiles against, so the byte-arithmetic
+ *  rules spell an offset added to its value through a byte cast, as they do for a map
+ *  `shape:'pointer'`. A name the map declares a pointer too is the map's already. One the map
+ *  gives ANOTHER shape (a `scalar` of the pointer's size, an array, a struct) is a map that
+ *  disagrees with what the output compiles against, and its map entry degrades to NAME-ONLY, as
+ *  two map entries that disagree do (symbols.ts `symbolsByName`): kept, the map's shape would win
+ *  and spell `gF + 38` over `extern struct FSD *gF;`, which C scales by the struct. A context names
+ *  none and the map stays as given. */
+function contextPointersOf(
+  context: ContextGlobals | undefined,
+  symbols: Map<string, SymbolInfo> | undefined,
+): Pick<StructureOptions, 'pointerGlobals' | 'symbols'> {
+  const kept = symbols !== undefined ? { symbols } : {};
+  const pointers = context?.pointers;
+  if (pointers === undefined || pointers.size === 0) {
+    return kept;
+  }
+  const own = new Set([...pointers].filter((n) => symbols?.get(n)?.shape !== 'pointer'));
+  const disagree = [...own].filter((n) => symbols?.get(n)?.shape !== undefined);
+  let read = symbols;
+  if (symbols !== undefined && disagree.length > 0) {
+    read = new Map(symbols);
+    for (const n of disagree) {
+      read.set(n, { name: n, kind: symbols.get(n)!.kind });
+    }
+  }
+  return {
+    ...(read !== undefined ? { symbols: read } : {}),
+    ...(own.size > 0 ? { pointerGlobals: own } : {}),
   };
 }
 

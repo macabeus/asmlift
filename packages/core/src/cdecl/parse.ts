@@ -224,10 +224,21 @@ const LESS = 60;
 const GREATER = 62;
 const CARET = 94;
 
+/** a qualifier as C spells it and as GNU's alternate keywords do: a reader that stops on
+ *  `* __const` loses the whole declaration, and the name it declares is then spelled as if
+ *  undeclared — bare arithmetic, which C scales by the pointee */
 const QUALIFIERS: ReadonlyMap<string, Qualifier> = new Map([
   ['const', 'const'],
   ['volatile', 'volatile'],
+  ['__const', 'const'],
+  ['__const__', 'const'],
+  ['__volatile', 'volatile'],
+  ['__volatile__', 'volatile'],
 ]);
+/** `restrict` and its GNU spellings, after a pointer's `*`: they change nothing this reads. The
+ *  bare word is an identifier before C99, so it is a qualifier only ahead of the rest of a
+ *  declarator (`* restrict gP`), and the name itself otherwise (`int *restrict;`). */
+const RESTRICT = new Set(['__restrict', '__restrict__']);
 const C_STORAGE = [
   'extern',
   'static',
@@ -253,6 +264,8 @@ const TAGS: Record<Language, ReadonlySet<string>> = {
   'c++': new Set<TagKeyword>(['struct', 'union', 'enum', 'class']),
 };
 const ATTRIBUTES = new Set(['__attribute__', '__attribute', '__declspec']);
+/** GNU's type of an expression or a type name, `__typeof__(gP)` */
+const TYPEOF = new Set(['typeof', '__typeof__', '__typeof']);
 const ASM = new Set(['asm', '__asm', '__asm__']);
 const ACCESS = new Set(['public', 'private', 'protected']);
 /** what may follow a function declarator's `)`: a member function's qualifiers and specifiers */
@@ -523,6 +536,14 @@ class Parser {
         }
       } else if (this.cxx && w === 'operator') {
         break;
+      } else if (typed === 'none' && TYPEOF.has(w) && this.t.match(k + 1) > k + 1 && this.t.match(k + 1) < to) {
+        // read as a type name this cannot resolve, as written: what it declares is an object of a
+        // type nothing here reads (`unread` storage), never one a reader guesses; skipping the
+        // declaration would leave the object undeclared, spelled as the plain world spells it
+        this.i = this.t.match(k + 1) + 1;
+        s.type = { kind: 'words', words: [this.spelled(k)] };
+        written.push(s.type.words[0]);
+        typed = 'name';
       } else if (typed === 'none') {
         if (context !== 'parameter' && this.namesDeclarator(k)) {
           break;
@@ -582,6 +603,11 @@ class Parser {
     while (this.isAttribute(this.i)) {
       s.attributes.push(this.attribute('before-body'));
     }
+  }
+
+  /** The tokens from `from` to `i`, as written. */
+  spelled(from: number): string {
+    return written(this.t, { from, to: this.i });
   }
 
   /** A type's name at `i`: `Vec`, `::Vec`, `A::B`, `TVec3<f32>`, `A<B>::C`. */
@@ -775,9 +801,16 @@ class Parser {
   pointerQualifiers(attributes: Attribute[]): Qualifier[] {
     const qualifiers: Qualifier[] = [];
     for (;;) {
-      const q = QUALIFIERS.get(this.t.text(this.i));
+      const w = this.t.text(this.i);
+      const q = QUALIFIERS.get(w);
       if (this.t.kind(this.i) === 'identifier' && q !== undefined) {
         qualifiers.push(q);
+        this.i++;
+      } else if (
+        this.t.kind(this.i) === 'identifier' &&
+        (RESTRICT.has(w) ||
+          (w === 'restrict' && (this.t.kind(this.i + 1) === 'identifier' || this.t.char(this.i + 1) === STAR)))
+      ) {
         this.i++;
       } else if (this.isAttribute(this.i)) {
         attributes.push(this.attribute('declarator'));

@@ -826,7 +826,10 @@ describe('a name the project map describes is never claimed by the derivation', 
   // row's whole fan shifted and its published score moved 66 → 45 on candidates carrying that
   // disagreement; with the filter it stays at 66, which is the correct answer.
   const map: SymbolMap = new Map([
-    [0x03000000, [{ name: 'gTbl', kind: 'data' as const, shape: 'array' as const, elemSize: 2, dims: [4, 64] }]],
+    [
+      0x03000000,
+      [{ name: 'gTbl', kind: 'data' as const, shape: 'array' as const, elemSize: 2, elemSigned: false, dims: [4, 64] }],
+    ],
   ]);
 
   test('every candidate spells the MAP rank, never a derived one', () => {
@@ -1459,7 +1462,7 @@ describe('one bare-array gate for a map global and a proven frame part', () => {
   const lift = (body: string, symbols?: Map<string, SymbolInfo>): string =>
     cBackend.emit(structureChecked(parse(`fn f {\n^bb0(%0: s32):\n${body}}\n`), symbols ? { symbols } : {}));
   const MAP = new Map<string, SymbolInfo>([
-    ['gB', { name: 'gB', kind: 'data', shape: 'array', elemSize: 1, dims: [4], declared: true }],
+    ['gB', { name: 'gB', kind: 'data', shape: 'array', elemSize: 1, elemSigned: false, dims: [4], declared: true }],
   ]);
   test('a constant subscript inside the declared extent is the element; one past it keeps the cast', () => {
     const at = (off: number) =>

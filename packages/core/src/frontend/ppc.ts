@@ -2815,15 +2815,24 @@ function liftOnce(
               // Thumb and O32 frontends ask it (frontend/callee-body.ts `CalleeStackWords`): this
               // frontend passes no stack word to any call, and `measurePpcFrame` refuses even a
               // declared one that takes some, so a body would have nothing to license here.
+              //
+              // A STAGED WORD REFUSES WHATEVER argc IS, as on O32 (mips.ts): a guess short of seven
+              // says nothing of the parameter area either, since an argument it cannot see (one passed
+              // through a register this function never writes, `F(b, a, c, d, e, f, g, h, 9)`) puts
+              // the words after it there. The end-of-lift check for a store nothing reloads covers no
+              // such word on a compiler that may load its outgoing area, so this hook refuses it at
+              // every arity. Where no word is staged the call takes none, and the local area's start
+              // below is asked only of a guess that fills r3..r9.
               refuse: (argc) => {
-                if (argc < ARG_REGS.length - 1) {
-                  return;
-                }
                 // The same question decides where the local area starts: past the widest call's
                 // stack words, so a guess that cannot say whether this call takes any cannot draw it
                 // — save where the loaded-word bound reaches the area's start, so that no word of the
                 // area is any call's stack argument (`measurePpcFrame`'s `outgoingEnd`).
-                if (frame !== null && (r1At.get(ins) !== -frame.size || frame.outgoingEnd > frame.area.from)) {
+                if (
+                  argc >= ARG_REGS.length - 1 &&
+                  frame !== null &&
+                  (r1At.get(ins) !== -frame.size || frame.outgoingEnd > frame.area.from)
+                ) {
                   fail(
                     `cannot lift '${name}': outgoing stack arguments not modelled — nothing declares '${sym}', called at ` +
                       `0x${ins.addr.toString(16)} with ${argc} argument registers filled, so whether it takes stack words ` +
@@ -2839,7 +2848,7 @@ function liftOnce(
                   (off >= depth + PARAM_AREA_AT && off < 0 && off + 4 <= loadedWordBound(depth));
                 const word = [...valueSlots.keys()].find((off) => inParamArea(off) && reaching(off));
                 const passed =
-                  argc === ARG_REGS.length || typeof depth !== 'number'
+                  argc !== ARG_REGS.length - 1 || typeof depth !== 'number'
                     ? word
                     : reaching(depth + PARAM_AREA_AT) &&
                         reaching(depth + PARAM_AREA_AT + 4) &&

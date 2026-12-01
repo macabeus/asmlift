@@ -315,7 +315,9 @@ describe("mwcc: the struct's frame home is the local the call assigns", () => {
       decompile('c_w1', mwcc('c_w1', later), target, {
         prototypes: { ...own('c_w1'), mk: mk([{ name: 'a', type: 'u32' }]) },
       }),
-    ).toThrow(/'8\(r1\)' is stored at 0x14 and never read back/);
+    ).toThrow(
+      /the undeclared call to 'other' at 0x18 fills \d argument registers, and the value stored to '8\(r1\)' at 0x14 reaches it/,
+    );
   });
 });
 

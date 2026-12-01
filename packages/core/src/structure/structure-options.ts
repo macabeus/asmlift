@@ -442,11 +442,13 @@ export interface StructureOptions extends ArithCompilerFacts {
    *  A SUPERSET of `inferredSymbols`' names, and its own field for exactly that reason: a struct
    *  element is licensed here and has no shape there. */
   orderLicensedGlobals?: ReadonlySet<string>;
-  /** The globals the project map declares POINTERS, handed to a structuring that runs without the
-   *  map (rank.ts `/raw-globals`). Spelling a global raw does not make it an integer: C still scales
-   *  arithmetic on its value by the declared pointee, so the byte-arithmetic rules read this where
-   *  they would read the map's `shape:'pointer'`. The operand-order rules do not read it: no element
-   *  or field spelling folds from a name with no pointee. */
+  /** The globals declared POINTERS where the map in hand does not say so: the declaration
+   *  context's, on every setting (structuring-options.ts `contextPointersOf`), and the map's own,
+   *  handed to a structuring that runs without the map (rank.ts `/raw-globals`). Spelling a global
+   *  raw does not make it an integer: C still scales arithmetic on its value by the declared
+   *  pointee, so the byte-arithmetic rules read this where they would read the map's
+   *  `shape:'pointer'`. The operand-order rules do not read it: no element or field spelling folds
+   *  from a name with no pointee. */
   pointerGlobals?: ReadonlySet<string>;
   /** What the declaration context states about its globals (proto-context.ts `globalsFromContext`):
    *  which are structs, unions or arrays, and which are volatile, read by the stamp this structuring
