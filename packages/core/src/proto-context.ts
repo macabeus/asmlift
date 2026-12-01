@@ -150,16 +150,26 @@ export interface ContextGlobals {
    *  (structuring-options.ts `pointerGlobals`). Absent reads as empty: a context read by an older
    *  reader states no pointer. */
   pointers?: ReadonlySet<string>;
-  /** The objects declared as an array of an integer, by their own declarator: the storage of ONE
-   *  element, read as `storage` reads an object, and the extents outermost first, `null` where one
-   *  is unsized (`extern u16 gT[][8];` is a two-byte unsigned integer over `[null, 8]`). The bare
-   *  `gT[i]` means what this says, so the structurer spells an array shape the assembly evidences
-   *  (raise/globalshape.ts) by the bare name only where it says the same (structure.ts). An element
-   *  that is a pointer is `unread`, which agrees with no shape: `gArr[i] + 8` over
-   *  `extern struct E *gArr[4];` adds eight elements of the pointee. So is a struct element (its
-   *  members are `arrayElements`), and an extent that is no constant leaves the array out. Absent
+  /** The objects declared as an array, by their own declarator or an array typedef it names: the
+   *  storage of ONE element, read as `storage` reads an object, and the extents outermost first,
+   *  `null` where one is unsized (`extern u16 gT[][8];` is a two-byte unsigned integer over
+   *  `[null, 8]`) and `undefined` where one is no constant this reads (`gT[N]` over an enum
+   *  constant, `gT[sizeof(int)]`, an unexpanded macro). The bare `gT[i]` means what this says, so
+   *  the structurer spells an array shape the assembly evidences (raise/globalshape.ts) by the bare
+   *  name only where it says the same, and keeps a map's array shape only where this does not
+   *  contradict it (structure.ts). An element that is a pointer is `unread`, which agrees with no
+   *  shape: `gArr[i] + 8` over `extern struct E *gArr[4];` adds eight elements of the pointee. So
+   *  is a struct element (its members are `arrayElements`). An extent it cannot read leaves the
+   *  element stated: `extern struct E *gArr[N];` contradicts an integer element as plainly. Absent
    *  reads as empty: a context read by an older reader states no element. */
-  arrayElementStorage?: ReadonlyMap<string, { storage: DeclaredStorage; dims: (number | null)[] }>;
+  arrayElementStorage?: ReadonlyMap<string, DeclaredArrayStorage>;
+}
+
+/** One element of an array a context declares, and its extents ({@link ContextGlobals.arrayElementStorage}). */
+export interface DeclaredArrayStorage {
+  storage: DeclaredStorage;
+  /** outermost first: `null` where unsized, `undefined` where no constant this reads */
+  dims: (number | null | undefined)[];
 }
 
 /** The element of an array a context declares ({@link ContextGlobals.arrayElements}). */
@@ -219,7 +229,7 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
   const objectTypes = new Map<string, string>();
   const storage = new Map<string, DeclaredStorage>();
   const pointers = new Set<string>();
-  const arrayElementStorage = new Map<string, { storage: DeclaredStorage; dims: (number | null)[] }>();
+  const arrayElementStorage = new Map<string, DeclaredArrayStorage>();
   for (const d of ctx.declarations) {
     if (d.specifiers.typedef || d.body !== undefined) {
       continue;
@@ -293,29 +303,51 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
   };
 }
 
-/** One element of an object its own declarator makes an array ({@link
- *  ContextGlobals.arrayElementStorage}): its storage, `unread` for a pointer, a struct or anything
- *  else no integer shape reads, and the extents. Undefined where an extent is no constant. */
+/** One element of an object declared as an array ({@link ContextGlobals.arrayElementStorage}): its
+ *  storage, `unread` for a pointer, a struct or anything else no integer shape reads, and the
+ *  extents, `undefined` for one that is no constant. The extents are the declarator's own and then
+ *  those of the array typedefs its element names, followed as written as `isAggregate` follows
+ *  them: `extern EArr gArr;` over `typedef struct E *EArr[4];` is four pointers. Undefined where
+ *  neither makes it an array, or an extent is a constant no array can have. */
 function arrayScalarElement(
   t: DeclaredType,
   table: TypeTable,
   written: ReadonlyMap<string, DeclaredType>,
   tokens: Tokens,
-): { storage: DeclaredStorage; dims: (number | null)[] } | undefined {
-  const dims: (number | null)[] = [];
-  let k = 0;
-  for (; t.derivations[k]?.kind === 'array'; k++) {
-    const d = t.derivations[k];
-    const n = d.kind === 'array' && d.size !== undefined ? constantValue(tokens, d.size) : undefined;
-    if ((n === undefined && !(k === 0 && d.kind === 'array' && d.size === undefined)) || (n !== undefined && n <= 0)) {
-      return undefined;
+): DeclaredArrayStorage | undefined {
+  const dims: (number | null | undefined)[] = [];
+  let cur = t;
+  for (let hops = 0; hops < 16; hops++) {
+    let k = 0;
+    for (; cur.derivations[k]?.kind === 'array'; k++) {
+      const d = cur.derivations[k];
+      const n = d.kind === 'array' && d.size !== undefined ? constantValue(tokens, d.size) : undefined;
+      if (n !== undefined && n <= 0) {
+        return undefined;
+      }
+      dims.push(n ?? (dims.length === 0 && d.kind === 'array' && d.size === undefined ? null : undefined));
     }
-    dims.push(n ?? null);
+    if (k < cur.derivations.length) {
+      cur = { ...cur, derivations: cur.derivations.slice(k) };
+      break;
+    }
+    // no derivation left: the element is the base type, which may name an array typedef
+    const name = nameOf(cur);
+    const next = name === undefined ? undefined : (table.typedefs.get(name) ?? written.get(name));
+    if (
+      next === undefined ||
+      nameOf(next) === name ||
+      (next.derivations.length > 0 && next.derivations[0].kind !== 'array')
+    ) {
+      cur = { ...cur, derivations: [] };
+      break;
+    }
+    cur = next;
   }
-  if (k === 0) {
+  if (dims.length === 0) {
     return undefined;
   }
-  const element: DeclaredType = { ...t, derivations: t.derivations.slice(k) };
+  const element = cur;
   const plain =
     element.derivations.length === 0 &&
     !isAggregate(element, table, written) &&

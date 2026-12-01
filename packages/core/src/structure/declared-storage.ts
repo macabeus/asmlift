@@ -5,7 +5,7 @@
 // bare global name would read or write something other than what the assembly does.
 import { type DemandedBitsIndex, demandedBits } from '../ir/bits';
 import { Fn, Op, Value } from '../ir/core';
-import type { DeclaredStorage } from '../proto-context';
+import type { DeclaredArrayStorage, DeclaredStorage } from '../proto-context';
 import type { SymbolInfo } from '../symbols';
 import type { UseSite } from './analysis';
 
@@ -107,21 +107,38 @@ export function extensionImmaterial(
  *  the element is narrower than a register, and the same inner extents — only then does the bare
  *  `gT[i]` compiled against the context read what the shape says. A shape's sign is its pick
  *  (`elemSigned`, unsigned where absent), so a context of the other sign keeps the cast; an
- *  element this reads no integer of (a pointer, a struct) agrees with no shape, and nothing
- *  declared agrees with nothing. */
+ *  element this reads no integer of (a pointer, a struct) agrees with no shape, an extent this
+ *  does not read agrees with none, and nothing declared agrees with nothing. */
 export function contextShapeAgrees(
-  declared: { storage: DeclaredStorage; dims: (number | null)[] } | undefined,
+  declared: DeclaredArrayStorage | undefined,
   shape: SymbolInfo,
   facts: { enumBytes: number | undefined; plainCharSigned: boolean | undefined },
 ): boolean {
-  if (declared === undefined || shape.shape !== 'array' || shape.elemSize === undefined) {
-    return false;
+  return (
+    declared !== undefined &&
+    declared.dims.every((n) => n !== undefined) &&
+    !contextShapeContradicts(declared, shape, facts)
+  );
+}
+
+/** Whether the array a context declares states something a map's array shape does not: another
+ *  rank, an inner extent this reads that differs, or an element of another storage (a pointer, a
+ *  struct, another width or sign). An extent this does not read states nothing, so
+ *  `extern u16 gLastMoves[MAX_BATTLERS_COUNT];` leaves a map's `u16` array standing while
+ *  `extern struct E *gArr[N];` contradicts its integer element. */
+export function contextShapeContradicts(
+  declared: DeclaredArrayStorage,
+  shape: SymbolInfo,
+  facts: { enumBytes: number | undefined; plainCharSigned: boolean | undefined },
+): boolean {
+  if (shape.shape !== 'array' || shape.elemSize === undefined) {
+    return true;
   }
   const rank = shape.dims?.length ?? 1;
   const inner = (shape.dims ?? [null]).slice(1);
   return (
-    declared.dims.length === rank &&
-    declared.dims.slice(1).every((n, k) => n === inner[k]) &&
-    !storageDisagrees(declared.storage, { width: shape.elemSize, signed: shape.elemSigned ?? false }, facts)
+    declared.dims.length !== rank ||
+    declared.dims.slice(1).some((n, k) => n !== undefined && n !== inner[k]) ||
+    storageDisagrees(declared.storage, { width: shape.elemSize, signed: shape.elemSigned ?? false }, facts)
   );
 }

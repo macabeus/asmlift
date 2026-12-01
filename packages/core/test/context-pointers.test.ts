@@ -236,7 +236,7 @@ describe('an array the context declares, spelled by an index the assembly eviden
   });
 
   test('a map array the context declares with an extent it cannot read stays the witness', () => {
-    // an unexpanded `extern u16 gH[COUNT];` states no element storage, so nothing contradicts the map
+    // an unexpanded `extern u16 gH[COUNT];` states the map's element and no extent, so nothing contradicts it
     const map: SymbolMap = new Map([
       [
         0x3000000,
@@ -245,10 +245,51 @@ describe('an array the context declares, spelled by an index the assembly eviden
     ]);
     const contextGlobals = globalsFromContext('typedef unsigned short u16;\nextern u16 gH[COUNT];\n', 'c');
     expect(contextGlobals.declared.has('gH')).toBe(true);
-    expect(contextGlobals.arrayElementStorage?.has('gH')).toBe(false);
+    expect(contextGlobals.arrayElementStorage?.get('gH')).toEqual({
+      storage: { kind: 'integer', bytes: 2, signed: false },
+      dims: [undefined],
+    });
     expect(
       decompile('q_h', HALF_ELEMENT, ARMV4T_AGBCC, { symbols: map, contextGlobals, prototypes: protos }).source,
     ).toContain('G(gH[a0])');
+  });
+
+  test('a map array the context declares of pointers degrades however the extent or the array is written', () => {
+    // an extent this reads no constant of still states the element, and so does an array typedef:
+    // kept, the map's bare `gArr[a0] + 8` adds eight `struct E`s (agbcc `add r0, #0x40`)
+    const S = 'struct E { int a; int b; };\n';
+    for (const ctx of [
+      `${S}enum { N = 4 };\nextern struct E *gArr[N];\n`,
+      `${S}extern struct E *gArr[sizeof(int)];\n`,
+      `${S}typedef struct E *EArr[4];\nextern EArr gArr;\n`,
+      `${S}typedef struct E *EArr[];\nextern EArr gArr;\n`,
+    ]) {
+      const contextGlobals = globalsFromContext(ctx, 'c');
+      expect(contextGlobals.arrayElementStorage?.get('gArr')?.storage, ctx).toEqual({ kind: 'unread' });
+      const opts = { symbols: mapOf(false), contextGlobals, prototypes: protos };
+      expect(decompile('q_arr', PTR_ELEMENT, ARMV4T_AGBCC, opts).source, ctx).toContain('((s32 *)&gArr)[a0] + 8');
+      for (const c of enumerateCandidates('q_arr', PTR_ELEMENT, ARMV4T_AGBCC, opts)) {
+        expect(c.source, c.variations.join('/')).not.toMatch(/[^&(]gArr\[/);
+      }
+    }
+    // the integer array a typedef states agrees with the map, and another rank contradicts it
+    const u32 = 'typedef unsigned int u32;\n';
+    const agreeing = globalsFromContext(`${u32}typedef u32 W4[4];\nextern W4 gArr;\n`, 'c');
+    expect(
+      decompile('q_arr', PTR_ELEMENT, ARMV4T_AGBCC, {
+        symbols: mapOf(false),
+        contextGlobals: agreeing,
+        prototypes: protos,
+      }).source,
+    ).toContain('G(gArr[a0] + 8)');
+    const ranked = globalsFromContext(`${u32}extern u32 gArr[4][COUNT];\n`, 'c');
+    expect(
+      decompile('q_arr', PTR_ELEMENT, ARMV4T_AGBCC, {
+        symbols: mapOf(false),
+        contextGlobals: ranked,
+        prototypes: protos,
+      }).source,
+    ).toContain('((s32 *)&gArr)[a0] + 8');
   });
 
   test('a map array whose element is no base type is never spelled bare, with or without a context', () => {
