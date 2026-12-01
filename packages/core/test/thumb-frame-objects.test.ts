@@ -334,6 +334,28 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     expect(other).not.toContain('volatile');
   });
 
+  // …and two stores to one cell kept in one block prove the first `volatile` whatever the address,
+  // since plain, flow deletes it as dead: `p = (vu32 *)((gK[0] << 2) | 0x40000B0); p[0] = gA; p[2] =
+  // CNT; p[0] = gB; p[2] = CNT;`, verbatim agbcc. No base the `orr` builds is placed in the device
+  // window, and plain, the recompile keeps 2 of the 4 stores (300 of 300 runs).
+  test('a store its block overwrites through a base nothing places is volatile', () => {
+    const orr =
+      'f:\n\tldr\tr0, .L3\n\tldrb\tr0, [r0]\n\tlsl\tr0, r0, #0x2\n\tldr\tr1, .L3+0x4\n\torr\tr0, r0, r1\n' +
+      '\tldr\tr1, .L3+0x8\n\tstr\tr1, [r0]\n\tldr\tr2, .L3+0xc\n\tstr\tr2, [r0, #0x8]\n\tldr\tr1, .L3+0x10\n' +
+      '\tstr\tr1, [r0]\n\tstr\tr2, [r0, #0x8]\n\tbx\tlr\n.L4:\n\t.align\t2, 0\n.L3:\n' +
+      '\t.word\tgK\n\t.word\t0x40000b0\n\t.word\tgA\n\t.word\t-0x7fffffc0\n\t.word\tgB\n';
+    const src = decompile('f', orr, ARMV4T_AGBCC).source;
+    expect(src).toContain('    *(volatile s32 *)(v0 << 2 | 67109040) = &gA;\n');
+    expect(src).toContain('    ((volatile s32 *)(v0 << 2 | 67109040))[2] = -2147483584;\n');
+    // A `char` read of the cell between (hand-edited) may alias it, and so does the halfword the
+    // second store writes in its place: flow keeps the first store plain in either.
+    const read = orr.replace('\tldr\tr1, .L3+0x10\n', '\tldrb\tr3, [r0, #0x1]\n\tldr\tr1, .L3+0x10\n');
+    const first = '    ((struct Struct0 *)(v0 << 2 | 67109040))->field_0.word = &gA;\n';
+    expect(decompile('f', read, ARMV4T_AGBCC).source).toContain(first);
+    const half = orr.replace('\tldr\tr1, .L3+0x10\n\tstr\tr1, [r0]\n', '\tldr\tr1, .L3+0x10\n\tstrh\tr1, [r0]\n');
+    expect(decompile('f', half, ARMV4T_AGBCC).source).toContain(first);
+  });
+
   // …and only with no call between: a call clears what agbcc knows of memory, so
   // a store after it is kept plain, and so is the one before. Verbatim agbcc, `d[0] = gSrcA; d[1] =
   // dst; d[2] = CNT; d[2]; g(); d[0] = gSrcA; d[1] = dst + 0x100; d[2] = CNT; d[2];` through `vu32

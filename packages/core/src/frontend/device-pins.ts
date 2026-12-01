@@ -11,7 +11,8 @@
  *  stored to. thumb.ts is the one frontend that runs that audit. ONE RULE holds in every function,
  *  sink or none, wherever the target declares a `deviceRegisters` window: a device store a later
  *  store overwrites with no call between is pinned (`pinOverwrittenDeviceStores`), since plain,
- *  agbcc deletes one of the two whatever the frame holds.
+ *  agbcc deletes one of the two whatever the frame holds; so is any store, device or not, its own
+ *  block overwrites with nothing between that may alias it (`pinKeptDeadStores`).
  *
  *  EVERY DEVICE ACCESS OF A FUNCTION KEPT AS ONE OBJECT IS PINNED, as the source's `REG_*` and
  *  `vu32 *dmaRegs` spell them — store and load alike, because agbcc drops or moves either when it
@@ -431,8 +432,9 @@ export function pinDeviceAccesses(
 }
 
 /** THE OVERWRITTEN-STORE PIN, in every function, frame address or none: a device store a later
- *  store overwrites with no call between, in its block or on a path past it (`overwritten`), is stamped `volatile` — the per-object policy's rule, the frame-address one,
- *  asked of every function. The machine made both stores, and plain, agbcc deletes one of them, so
+ *  store overwrites with no call between, in its block or on a path past it (`overwritten`), is
+ *  stamped `volatile` — the per-object policy's rule, the frame-address one, asked of every
+ *  function. The machine made both stores, and plain, agbcc deletes one of them, so
  *  the source qualified them: of three transfers armed back to back through one channel with one
  *  source and one control word (kl2dct `sub_0800BF80`), the second and third would write only their
  *  destination and never start. Only inside the device-register window the target declares
@@ -441,8 +443,10 @@ export function pinDeviceAccesses(
  *  value it is passed is a device register (`phis: 'any'`), whatever the others are: a RAM
  *  address, a pointer nothing places. A channel a switch picks among two registers and a RAM
  *  buffer is a device channel on the paths that pick a register, and plain, agbcc deletes the
- *  overwritten store on those paths too. The device-access pin above keeps the every-value rule:
- *  it pins loads and every store, where over-reach costs matches. */
+ *  overwritten store on those paths too. The device-access pin above keeps the every-value rule
+ *  for what it pins beyond this — loads, and under the one-object policy every store — where
+ *  over-reach costs matches; its per-object store rule is this one, asked of fewer bases. A store
+ *  through a base nothing places is pinned here only by its own block (`pinKeptDeadStores`). */
 export function pinOverwrittenDeviceStores(
   irBlocks: Block[],
   target: TargetDescription,
@@ -459,6 +463,96 @@ export function pinOverwrittenDeviceStores(
     (op, blk, at, flow) => overwritten(op, blk, at, flow),
     'any',
   );
+  if (target.compilerBehaviors.deletesDeadLibcalls === true) {
+    pinKeptDeadStores(irBlocks, target.compilerBehaviors.strictAliasing === true);
+  }
+}
+
+/** A STORE THE MACHINE KEPT THAT FLOW DELETES, whatever its address. Of two stores to one MEM in one
+ *  basic block — one base, offset and width — with no call between and no access between that may
+ *  alias it, agbcc's flow deletes the earlier as dead (flow.c:2041-2052 finds the later one on
+ *  `mem_set_list`), wherever its dead-code pass runs (`deletesDeadLibcalls`: from -O1). So the
+ *  machine keeping both proves the earlier one `volatile`, through a base nothing places too: a
+ *  channel pointer built by `orr`, loaded from a table or read from a global, which the window above
+ *  never reaches. Not through the frame: flow records no store through `sp` (flow.c:2362-2368), and
+ *  a frame address is a `laddr` plus anything. Two bases are one where cse makes them one register
+ *  (`cseKey`). An access between may alias the cell (flow.c:2335-2350, 2760-2771): through that
+ *  base when its bytes overlap; through another, unless the two are two symbols, a `char` one
+ *  always (alias set 0) and any one without alias sets (`strictAliasing`). Of another type under
+ *  alias sets it may not, and plain, the store is gone; one of the same type that did alias kept
+ *  both stores plain, and pinning there costs a qualifier, never a store. */
+function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void {
+  const defOf = new Map<Value, Op>();
+  for (const blk of irBlocks) {
+    for (const op of blk.ops) {
+      for (const res of op.results) {
+        defOf.set(res, op);
+      }
+    }
+  }
+  const ids = new Map<Value, number>();
+  const idOf = (x: Value): number => ids.get(x) ?? ids.set(x, ids.size).get(x)!;
+  const keys = new Map<Value, string>();
+  const keyOf = (x: Value): string => keys.get(x) ?? keys.set(x, cseKey(defOf, x, 4, idOf)).get(x)!;
+  const constOf = (x: Value): number | undefined => constWord({ defs: defOf }, x) ?? undefined;
+  // The cell an access names: its root — a literal, a symbol, or any value as cse keys it — and the
+  // constant offset from that root.
+  const cellOf = (x: Value, off: number): [string, number] => {
+    const lit = constOf(x);
+    const r = lit !== undefined ? undefined : rootAndAddend(defOf, constOf, x);
+    const d = r === undefined ? undefined : defOf.get(r.root);
+    return lit !== undefined
+      ? ['#', lit + off]
+      : d?.opcode === 'gaddr'
+        ? [`@${d.attrs.sym as string}`, r!.addend + off]
+        : [r === undefined ? keyOf(x) : keyOf(r.root), (r?.addend ?? 0) + off];
+  };
+  // A frame address: a `laddr`, or a sum with one, a runtime index included.
+  const framed = (x: Value, depth = 0): boolean => {
+    const d = defOf.get(x);
+    return (
+      d?.opcode === 'laddr' ||
+      (depth < 8 && (d?.opcode === 'add' || d?.opcode === 'sub') && d.operands.some((o) => framed(o, depth + 1)))
+    );
+  };
+  for (const blk of irBlocks) {
+    blk.ops.forEach((op, at) => {
+      const base = op.operands[0];
+      if (op.opcode !== 'store' || op.attrs.volatile === true || base === undefined || framed(base)) {
+        return;
+      }
+      const width = op.attrs.width as number;
+      const [root, from] = cellOf(base, op.attrs.off as number);
+      for (const later of blk.ops.slice(at + 1)) {
+        const through = later.operands[0];
+        const sized = later.opcode === 'store' || later.opcode === 'load';
+        if (!sized && later.opcode !== 'aload' && later.opcode !== 'astore') {
+          if ((OPCODES[later.opcode as keyof typeof OPCODES] as OpSig | undefined)?.effects === true) {
+            return;
+          }
+          continue;
+        }
+        const [theirs, by] = cellOf(through!, sized ? (later.attrs.off as number) : 0);
+        if (theirs !== root) {
+          // Another root may alias the cell — a `char` access always, any one without alias sets —
+          // unless the two are two symbols.
+          const char = later.attrs.width === 1 || later.attrs.elemSize === 1;
+          if ((char || !aliasSets) && !(root.startsWith('@') && theirs.startsWith('@'))) {
+            return;
+          }
+          continue;
+        }
+        const w = later.attrs.width as number | undefined;
+        if (later.opcode === 'store' && by === from && w === width) {
+          op.attrs = { ...op.attrs, volatile: true };
+          return;
+        }
+        if (!sized || w === undefined || (by < from + width && by + w > from)) {
+          return;
+        }
+      }
+    });
+  }
 }
 
 /** Stamp `volatile` on each load and store whose address `isDevice` places and `pins` admits. A
