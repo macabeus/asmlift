@@ -22577,6 +22577,41 @@ export const SYNTHETIC: SynthSpec[] = [
     ]),
     candidateContext: 'struct E { int a; int b; };\nextern struct E *gArr[4];\nvoid G(int);',
   },
+  // The same array of pointers, described by a map that states an unsigned integer element and
+  // declared over an enum constant extent, which the context reader reads no constant of. The
+  // element is stated all the same: kept, the map's bare `G(gArr[a0] + 8)` adds eight `struct E`s
+  // against the declaration the candidates compile with, so the map degrades to the name.
+  {
+    sym: 'maparrpn',
+    src:
+      'struct E { int a; int b; };\n' +
+      'enum { NARR = 4 };\n' +
+      'extern struct E *gArr[NARR];\n' +
+      'extern void G(int);\n' +
+      'void maparrpn(int i){ G((int)(gArr[i] + 1)); }',
+    features: ['global', 'pointer', 'array'],
+    toolchains: FIVE,
+    ctx: 'struct E { int a; int b; };\nenum { NARR = 4 };\nextern struct E *gArr[NARR];\nvoid G(int);\nvoid maparrpn(int i);',
+    proto: { maparrpn: { returnsVoid: true }, G: { params: 1, returnsVoid: true } },
+    symbols: new Map([
+      [
+        0x03000000,
+        [
+          {
+            name: 'gArr',
+            kind: 'data' as const,
+            declared: true,
+            size: 16,
+            shape: 'array' as const,
+            elemSize: 4,
+            elemSigned: false,
+            dims: [4],
+          },
+        ],
+      ],
+    ]),
+    candidateContext: 'struct E { int a; int b; };\nenum { NARR = 4 };\nextern struct E *gArr[NARR];\nvoid G(int);',
+  },
   // A call nothing declares, whose c and d pass through a2/a3 unwritten, so the a0..a3 guess reads
   // fewer than four registers, with a word staged for it at 16(sp): that word is argument 5. On the
   // three O32 compilers `F(a1, a0)` drops the 7 and T119's `F(a1, a2, 5)` / `F(a1, *a0, 5)` drop
