@@ -22510,20 +22510,20 @@ export const SYNTHETIC: SynthSpec[] = [
   },
   // The same pointer declared with GNU's qualifier spelling after the star, `* __const`, which the
   // context reader once stopped on: the declaration was lost and agbcc, gcc2.7.2 and kmc spelled
-  // the undeclared name's arithmetic bare, `k(*(u8 *)(gF + 38 + a0))`, which C scales by 56. The
+  // the undeclared name's arithmetic bare, `k(*(u8 *)(gF + 48 + a0))`, which C scales by 60. The
   // compilers that take `__const`.
   {
     sym: 'ctxpqual',
     src:
-      'struct FSD { u8 pad0[0x26]; u8 arr[8]; u8 arr2[8]; u8 pad66[2]; };\n' +
-      'extern struct FSD *gF;\n' +
+      'struct FSQ { u8 pad0[0x30]; u8 arr[8]; u8 tail[4]; };\n' +
+      'extern struct FSQ *gF;\n' +
       'extern void k(int);\n' +
       'void ctxpqual(u8 i){ k(gF->arr[i]); }',
     features: ['global', 'pointer', 'struct', 'array'],
     toolchains: ['agbcc', 'gcc2.7.2kmc', 'gcc2.7.2'],
     ctx:
-      'struct FSD { u8 pad0[0x26]; u8 arr[8]; u8 arr2[8]; u8 pad66[2]; };\n' +
-      'extern struct FSD * __const gF;\nvoid k(int);\nvoid ctxpqual(u8 i);',
+      'struct FSQ { u8 pad0[0x30]; u8 arr[8]; u8 tail[4]; };\n' +
+      'extern struct FSQ * __const gF;\nvoid k(int);\nvoid ctxpqual(u8 i);',
     proto: { ctxpqual: { returnsVoid: true }, k: { params: 1, returnsVoid: true } },
   },
   // An ARRAY of pointers the context declares, one element of which takes a pointer's arithmetic.
