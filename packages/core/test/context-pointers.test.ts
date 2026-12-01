@@ -220,6 +220,20 @@ describe('an array the context declares, spelled by an index the assembly eviden
     ]);
   const ctxArr = 'struct E { int a; int b; };\nextern struct E *gArr[4];\n';
 
+  test('a map array the context declares of pointers degrades to the name, and every candidate keeps the cast', () => {
+    // a map that states an integer element beside the context's pointer element once won, and the
+    // bare `gArr[a0] + 8` added eight `struct E`s against the declaration the output compiles with
+    const opts = {
+      symbols: mapOf(false),
+      contextGlobals: globalsFromContext(ctxArr, 'c'),
+      prototypes: protos,
+    };
+    expect(decompile('q_arr', PTR_ELEMENT, ARMV4T_AGBCC, opts).source).toContain('((s32 *)&gArr)[a0] + 8');
+    for (const c of enumerateCandidates('q_arr', PTR_ELEMENT, ARMV4T_AGBCC, opts)) {
+      expect(c.source, c.variations.join('/')).not.toMatch(/[^&(]gArr\[/);
+    }
+  });
+
   test('a map array whose element is no base type is never spelled bare, with or without a context', () => {
     // DWARF states no sign for a pointer element (gba-kit `variableShape`), and `struct E *gArr[4]`
     // is a 4-byte element like a u32's: read as one, `gArr[a0] + 8` scaled by the pointee

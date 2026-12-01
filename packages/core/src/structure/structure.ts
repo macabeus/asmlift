@@ -1056,25 +1056,39 @@ function structureRanked(
     );
   }
   const staticInfo = localStatics.infos;
-  // An evidenced shape is a declaration the lift states beside its source, and under a context the
+  // An array shape, evidenced or the map's, is a declaration of the name, and under a context the
   // context's declaration is the one compiled instead: the bare `gArr[i]` then means what the
   // context says. So a shape is spelled for a name the context declares only where the context
   // says the same — an array of integers of its width, its sign where the access extends, and its
-  // inner extents. `gArr[a0] + 8` over `extern struct E *gArr[4];` added eight `struct E`s.
+  // inner extents. `gArr[a0] + 8` over `extern struct E *gArr[4];` added eight `struct E`s. A map
+  // array the context contradicts degrades to its name, as a map shape that contradicts a context
+  // pointer does (structuring-options.ts `contextPointersOf`); the map is the project's, so it is
+  // asked through the lookup rather than copied.
+  const agrees = (n: string, si: SymbolInfo): boolean =>
+    contextGlobals === undefined ||
+    !contextGlobals.declared.has(n) ||
+    contextShapeAgrees(contextGlobals.arrayElementStorage?.get(n), si, { enumBytes, plainCharSigned });
   const inferred =
     inferredSymbols === undefined || contextGlobals === undefined
       ? inferredSymbols
-      : new Map(
-          [...inferredSymbols].filter(
-            ([n, si]) =>
-              !contextGlobals.declared.has(n) ||
-              contextShapeAgrees(contextGlobals.arrayElementStorage?.get(n), si, { enumBytes, plainCharSigned }),
-          ),
-        );
+      : new Map([...inferredSymbols].filter(([n, si]) => agrees(n, si)));
+  const nameOnly = new Map<string, SymbolInfo>();
+  const mapped = (n: string): SymbolInfo | undefined => {
+    const si = mapSymbols?.get(n);
+    if (si?.shape !== 'array' || agrees(n, si)) {
+      return si;
+    }
+    let named = nameOnly.get(n);
+    if (named === undefined) {
+      named = { name: n, kind: si.kind };
+      nameOnly.set(n, named);
+    }
+    return named;
+  };
   const symbols: SymbolLookup | undefined =
     mapSymbols !== undefined || (inferred !== undefined && inferred.size > 0) || staticInfo.size > 0
       ? {
-          get: (n) => staticInfo.get(n) ?? mapSymbols?.get(n) ?? inferred?.get(n),
+          get: (n) => staticInfo.get(n) ?? mapped(n) ?? inferred?.get(n),
           has: (n) => staticInfo.has(n) || mapSymbols?.has(n) === true || inferred?.has(n) === true,
         }
       : undefined;
