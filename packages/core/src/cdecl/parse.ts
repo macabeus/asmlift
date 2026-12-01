@@ -253,6 +253,8 @@ const TAGS: Record<Language, ReadonlySet<string>> = {
   'c++': new Set<TagKeyword>(['struct', 'union', 'enum', 'class']),
 };
 const ATTRIBUTES = new Set(['__attribute__', '__attribute', '__declspec']);
+/** GNU's type of an expression or a type name, `__typeof__(gP)` */
+const TYPEOF = new Set(['typeof', '__typeof__', '__typeof']);
 const ASM = new Set(['asm', '__asm', '__asm__']);
 const ACCESS = new Set(['public', 'private', 'protected']);
 /** what may follow a function declarator's `)`: a member function's qualifiers and specifiers */
@@ -523,6 +525,14 @@ class Parser {
         }
       } else if (this.cxx && w === 'operator') {
         break;
+      } else if (typed === 'none' && TYPEOF.has(w) && this.t.match(k + 1) > k + 1 && this.t.match(k + 1) < to) {
+        // read as a type name this cannot resolve, as written: what it declares is an object of a
+        // type nothing here reads (`unread` storage), never one a reader guesses; skipping the
+        // declaration instead left the object undeclared, spelled as the plain world spells it
+        this.i = this.t.match(k + 1) + 1;
+        s.type = { kind: 'words', words: [this.spelled(k)] };
+        written.push(s.type.words[0]);
+        typed = 'name';
       } else if (typed === 'none') {
         if (context !== 'parameter' && this.namesDeclarator(k)) {
           break;
@@ -582,6 +592,11 @@ class Parser {
     while (this.isAttribute(this.i)) {
       s.attributes.push(this.attribute('before-body'));
     }
+  }
+
+  /** The tokens from `from` to `i`, as written. */
+  spelled(from: number): string {
+    return written(this.t, { from, to: this.i });
   }
 
   /** A type's name at `i`: `Vec`, `::Vec`, `A::B`, `TVec3<f32>`, `A<B>::C`. */
