@@ -411,7 +411,9 @@ function cellsIn(key: string): Cell[] {
  *  `cseOnly` asks cse's rule alone, for a store outside the device window: a later store of the
  *  same value in the store's extended block — its own block and the ones past it each with one
  *  predecessor — and no other. The structurer's copied tails and the past-a-join reach are no
- *  reason there: of a RAM pointer's store an arm's tail overwrites, both passes keep both plain. Nor
+ *  reason there: of a RAM pointer's store an arm's tail overwrites, both passes keep both plain; nor
+ *  is a switch's case, as cse follows no jump table (kl2dct `sub_0804E690` writes `gSoundVolume`
+ *  again in a case, kept plain). Nor
  *  is a store between that may alias the cell, which clears cse's record of it (cse.c `invalidate`,
  *  `mayAlias`), and a value read from a cell the store may alias is reloaded past it. */
 function overwritten(
@@ -495,9 +497,10 @@ function overwritten(
   const seen = new Set<string>();
   const ids = new Map<Block, number>();
   const step = (b: Block, joined: boolean, straight: boolean) => {
-    const next = flow.forward(b, joined).filter((n) => !extendedOnly || !flow.joins(n));
-    const one = successorsOf(b).length === 1;
-    return next.map((n) => ({ b: n, joined: joined || flow.joins(n), straight: straight && one }));
+    const next = extendedOnly && successorsOf(b).length > 2 ? [] : flow.forward(b, joined);
+    return next
+      .filter((n) => !extendedOnly || !flow.joins(n))
+      .map((n) => ({ b: n, joined: joined || flow.joins(n), straight: straight && successorsOf(b).length === 1 }));
   };
   const work = step(blk, false, !extendedOnly);
   while (work.length > 0) {
@@ -602,8 +605,8 @@ export function pinOverwrittenStores(
  *  `mem_set_list`), wherever its dead-code pass runs (`deletesRedundantStores`: from -O1). So the
  *  machine keeping both proves the earlier one `volatile`, through a base nothing places too: a
  *  channel pointer built by `orr`, loaded from a table or read from a global, which the window above
- *  never reaches. A word load of the cell between keeps nothing: cse serves it the stored value
- *  (`WORD`), and no read is left (`p[0] = x; y = p[0]; p[0] = y + 1;` loses its first store). Not
+ *  never reaches. A word load of the cell between with no store before it keeps nothing: cse serves
+ *  it the stored value (`WORD`), and no read is left (`p[0] = x; y = p[0]; p[0] = y + 1;` loses its first store). Not
  *  through the frame: flow records no store through `sp` (flow.c:2362-2368), and a frame address is
  *  a `laddr` plus anything. Two bases are one where cse makes them one register
  *  (`cseKey`). An access between may alias the cell (flow.c:2335-2350, 2760-2771): through that
@@ -638,6 +641,10 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
       }
       const width = op.attrs.width as number;
       const [root, from] = cellOf(base, op.attrs.off as number);
+      // Has a store gone by since `op`? cse forwards a load of the cell only where none has: one
+      // through a separately computed address may clear its record even where the offsets show
+      // none overlaps (compiled: sa3 `Player_HitWithoutRings` reloads after `strb` through `r6 + 0x2b`).
+      let stored = false;
       for (const later of blk.ops.slice(at + 1)) {
         const through = later.operands[0];
         const sized = later.opcode === 'store' || later.opcode === 'load';
@@ -655,6 +662,7 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
           if ((char || !aliasSets) && !(root.startsWith('@') && theirs.startsWith('@'))) {
             return;
           }
+          stored ||= later.opcode !== 'load';
           continue;
         }
         const w = later.attrs.width as number | undefined;
@@ -662,12 +670,20 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
           op.attrs = { ...op.attrs, volatile: true };
           return;
         }
-        if (later.opcode === 'load' && later.attrs.volatile !== true && by === from && w === width && width === WORD) {
+        if (
+          later.opcode === 'load' &&
+          !stored &&
+          later.attrs.volatile !== true &&
+          by === from &&
+          w === width &&
+          width === WORD
+        ) {
           continue;
         }
         if (!sized || w === undefined || (by < from + width && by + w > from)) {
           return;
         }
+        stored ||= later.opcode !== 'load';
       }
     });
   }
