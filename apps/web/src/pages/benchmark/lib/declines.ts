@@ -475,6 +475,15 @@ export const DECLINE_CLASSES: DeclineClass[] = [
     pattern: /a loop that polls a device register writes memory plain/,
   },
   {
+    // The effect contract's count of device-register accesses (contracts.ts, the `device` placement):
+    // the structured tree makes fewer reads or writes of a register's address than the machine made,
+    // so a recompile would read or write that register fewer times. The thing to build is the
+    // reading that keeps each access where the machine made it. Its row is `sw_xjdma` on mwcc.
+    key: 'device-access-count',
+    label: 'A device register the structured C reads or writes fewer times than the machine',
+    pattern: /the machine made (?:it|them) and the source does not/,
+  },
+  {
     // Keyed on the three producers rather than on the bare words `fall-through` and `jump-table`,
     // which are English before they are a switch: `fall-through` alone claimed `frontend/ppc.ts`'s
     // generic tail-branch refusal ("a target/fall-through that is not a block boundary"), which has

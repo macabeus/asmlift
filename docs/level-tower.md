@@ -2205,10 +2205,15 @@ pointer stepped from one by a constant, or a phi of those: agbcc deletes a plain
 a later store overwrites, so of two transfers armed back to back through one channel the first
 would never start, and it hoists a plain load out of a loop that stores nothing it may alias, so a
 poll of `REG_VCOUNT` would never see the register change. A function accepted object by object
-pins every device read, and of its stores only the first kind, a device store a later store in its
-own block overwrites; its other device stores are left to the `/vol-store` candidate, because a
+pins every device read, and of its stores only the first kind, a device store a later store
+overwrites with no call between — in its block, on a straight path past it (the structurer copies
+a tail several paths share into each, which continues the C block), or, past a branch, one storing
+the same value in what can be one extended block; its other device stores are left to the `/vol-store` candidate, because a
 qualified base in the structured tree refuses the variations that home it. The two policies are two
-rows of one table, `DEVICE_PIN_POLICIES`. Under either, a narrow read the machine sign-extended in
+rows of one table, `DEVICE_PIN_POLICIES`. That first kind is pinned in every function, frame object
+or none (`pinOverwrittenDeviceStores`): plain, agbcc deletes the earlier store as dead or the later
+as storing what the cell already holds, so of three transfers armed back to back with one source
+and one control word only the first would start (kl2dct `sub_0800BF80`). Under either, a narrow read the machine sign-extended in
 the load (`ldrsh`, `ldrsb`) stays plain: agbcc loads a `volatile` narrow read zero-extended and
 shifts it, so such a read was plain in the source (`volatileReadsExtendInRegister`).
 

@@ -23,6 +23,7 @@ import { structure as structureJoined } from '../src/structure/structure';
 import type { StructureOptions } from '../src/structure/structure';
 import {
   type ArmExit,
+  copyClosedSiblings,
   copySharedFallTargets,
   makeSwitchRecovery,
   __testing as switchRangesForTest,
@@ -681,7 +682,9 @@ test('a jump-table arm that FALLS THROUGH is chained, like a comparison tree\u20
   expect(armOrder(out)).toEqual([3, 0, 4, 1, 2]);
   expect(out).toMatch(/case 3:[\s\S]*?\n\s*case 0:/);
   expect(out).not.toMatch(/case 3:[\s\S]*?break;[\s\S]*?case 0:/);
-  expect(out).toContain('*(s32 *)(128 << 19) = a1;'); // the falling arm's own effect, emitted once
+  // the falling arm's own effect, emitted once — `volatile`, as the merge's store to the same
+  // register overwrites it (frontend/device-pins.ts `pinOverwrittenDeviceStores`)
+  expect(out).toContain('*(volatile s32 *)(128 << 19) = a1;');
 });
 
 test('\u2026and on a compiler with no layout rule the CHAIN re-threads the table order', () => {
@@ -710,8 +713,8 @@ test('TWO jump-table arms entering ONE closed arm: the arm above it falls, the o
   // case 4 gets case 0's body written out under its own label (`copySharedFallTargets`).
   const out = of(twoIntoOne);
   expect(armOrder(out)).toEqual([3, 0, 4, 1, 2]);
-  expect(out).toMatch(/case 3:\s+\*\(s32 \*\)\(128 << 19\) = a1;\s+case 0:\s+v0 = a1 \+ 1;\s+break;/);
-  expect(out).toMatch(/case 4:\s+\*\(s32 \*\)\(128 << 19\) = a1;\s+v0 = a1 \+ 1;\s+break;/);
+  expect(out).toMatch(/case 3:\s+\*\(volatile s32 \*\)\(128 << 19\) = a1;\s+case 0:\s+v0 = a1 \+ 1;\s+break;/);
+  expect(out).toMatch(/case 4:\s+\*\(volatile s32 \*\)\(128 << 19\) = a1;\s+v0 = a1 \+ 1;\s+break;/);
 });
 
 test('…and on a compiler with no layout rule the arm above is the TABLE order’s', () => {
@@ -735,9 +738,9 @@ test('TWO jump-table arms falling into an arm that itself FALLS ON: the arm abov
   const out = of(fallsOn);
   expect(armOrder(out)).toEqual([3, 0, 1, 4, 2]);
   expect(out).toMatch(
-    /case 3:\s+\*\(s32 \*\)\(128 << 19\) = a1;\s+case 0:\s+case_0:\s+case 1:\s+v0 = a1 \+ 2;\s+break;/,
+    /case 3:\s+\*\(volatile s32 \*\)\(128 << 19\) = a1;\s+case 0:\s+case_0:\s+case 1:\s+v0 = a1 \+ 2;\s+break;/,
   );
-  expect(out).toMatch(/case 4:\s+\*\(s32 \*\)\(128 << 19\) = a1;\s+goto case_0;\s+case 2:/);
+  expect(out).toMatch(/case 4:\s+\*\(volatile s32 \*\)\(128 << 19\) = a1;\s+goto case_0;\s+case 2:/);
 });
 
 // ── a sibling that LEAVES SIDEWAYS, copied all the same (switch-recover.ts `copySharedFallTargets`) ──
@@ -825,6 +828,51 @@ test('copySharedFallTargets copies a region-less sibling only where `sidewaysEnd
   expect(one.get(e2)).toBe(exits.get(e2));
   expect(one.get(e1)).toEqual({ kind: 'break', escapedTo: new Set([s]) });
   expect(kept).toBe(1);
+});
+
+test('copyClosedSiblings copies closed siblings only, and the arm laid out above one keeps it', () => {
+  const blk = (): Block => ({ params: [], ops: [mkOp('br')] });
+  const [e, s1, s2, x, f] = [blk(), blk(), blk(), blk(), blk()];
+  const layout = [e, s1, s2, x, f];
+  const layoutIndex = (b: Block) => layout.indexOf(b);
+  const asked = { asked: true, onMet: () => {} };
+  const entrant: ArmExit = {
+    kind: 'unstructurable',
+    why: 'w',
+    reaches: { siblings: new Set([s1, s2]), region: new Set([e]) },
+  };
+  const closed = new Map<Block, ArmExit>([
+    [e, entrant],
+    [s1, { kind: 'break', region: new Set([s1]) }],
+    [s2, { kind: 'break', region: new Set([s2]) }],
+  ]);
+  // every sibling copied where no fall-through is kept (`/tail-copies`)…
+  const reading = { faller: false, layoutIndex };
+  expect(copyClosedSiblings(closed, asked, reading).get(e)).toEqual({
+    kind: 'break',
+    region: new Set([e, s1, s2]),
+  });
+  // …and by default the arm laid out right above `s1` falls into it and copies `s2` alone
+  let kept = 0;
+  expect(copyClosedSiblings(closed, asked, { ...reading, faller: true, onFallerKept: () => kept++ }).get(e)).toEqual({
+    kind: 'fallthrough',
+    to: s1,
+    breaks: true,
+    region: new Set([e, s2]),
+  });
+  expect(kept).toBe(1);
+  // not where another arm falls into `s1` already
+  const fallen = new Map(closed).set(f, { kind: 'fallthrough', to: s1, breaks: false, region: new Set([f]) });
+  expect(copyClosedSiblings(fallen, asked, { ...reading, faller: true }).get(e)?.kind).toBe('break');
+  // nor where the sibling below the arm is not one it reaches
+  const apart = (b: Block) => [e, x, s1, s2].indexOf(b);
+  expect(copyClosedSiblings(closed, asked, { faller: true, layoutIndex: apart }).get(e)?.kind).toBe('break');
+  // A sibling that leaves sideways is never copied here, although `copySharedFallTargets` copies
+  // one: the entrant stays, kept fall-through or not.
+  const sideways = new Map(closed).set(s2, { kind: 'break', escapedTo: new Set([x]) });
+  for (const faller of [false, true]) {
+    expect(copyClosedSiblings(sideways, asked, { ...reading, faller }).get(e)).toBe(entrant);
+  }
 });
 
 // The same copies with NO PRE: IDO 7.1 has no gcse, and the tail cases 2, 3 and the default share
