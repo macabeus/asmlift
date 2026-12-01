@@ -1179,6 +1179,19 @@ export interface CallBehaviors {
   // ABSENT ⇒ a helper's unread result says nothing about the call after it, which the trim reads
   // as the call's own leftover (frontend/call-arity.ts `trimClobberedCallArgs`).
   deletesDeadLibcalls?: boolean;
+  // DOES THIS COMPILER, AT THESE FLAGS, DELETE A STORE THAT CHANGES NOTHING IT CAN SEE, at any
+  // address? agbcc from `-O1`, in two passes `optimize` turns on: flow deletes a store its own basic
+  // block overwrites with nothing between that may alias it (flow.c:2041-2052), and cse deletes a
+  // later store of the value the cell already holds in one extended block (cse.c:6690-6714; a
+  // `volatile` MEM records no value, cse.c:7138-7149). COMPILED, `p[0] = x; p[0] = y;` and `p[0] = x;
+  // if (c) p[0] = x;` through an `orr`-built pointer each keep one store plain and both qualified.
+  // So the machine keeping both is the source's qualifier, wherever the address: frontend/
+  // device-pins.ts `pinOverwrittenStores` stamps it. A FLAG fact on a description: `targetFor`
+  // clears it at `-O0` (`deletesRedundantStoresAt`).
+  //
+  // ABSENT ⇒ a kept store says nothing of a qualifier; only a device register's, inside the
+  // `deviceRegisters` window, is pinned.
+  deletesRedundantStores?: boolean;
 }
 
 /** What the compiler does with NARROW VALUES and MEMORY READS: how a narrow parameter or store constant shows in the
@@ -1735,6 +1748,8 @@ export const ARMV4T_AGBCC: TargetDescription = {
     strictAliasing: true,
     // at `-O1` and `-O2`; cleared at `-O0` (`deletesDeadLibcallsAt`)
     deletesDeadLibcalls: true,
+    // at `-O1` and `-O2`; cleared at `-O0` (`deletesRedundantStoresAt`)
+    deletesRedundantStores: true,
     coalesceLoopInit: false,
     preserveDivergentBranchSense: true,
     orderArgCopiesByWriteOrder: true,
@@ -2519,6 +2534,13 @@ export function deletesDeadLibcallsAt(level: string | undefined): boolean {
   return level !== undefined && (level === 's' || Number(/^\d+/.exec(level)?.[0] ?? 0) >= 1);
 }
 
+/** Does agbcc at optimisation level `level` (the profile's `O` slot) delete a store that changes
+ *  nothing it can see (`compilerBehaviors.deletesRedundantStores`)? Wherever flow and cse run, which
+ *  is wherever `optimize` is set: the levels `deletesDeadLibcallsAt` answers for its own pass. */
+export function deletesRedundantStoresAt(level: string | undefined): boolean {
+  return deletesDeadLibcallsAt(level);
+}
+
 /** Does agbcc at optimisation level `level` (the profile's `O` slot) keep alias sets
  *  (`compilerBehaviors.strictAliasing`)? From `-O2`, and at `-Os`, which forces `optimize` to 2
  *  (toplev.c:3576-3577, :3616); not at `-O0` or `-O1`. `flag` is the `-fstrict-aliasing` slot, which
@@ -2560,6 +2582,10 @@ export function targetFor(toolchain: ToolchainId, cflags: readonly string[]): Re
   }
   if (target.compilerBehaviors.deletesDeadLibcalls === true && !deletesDeadLibcallsAt(profile.slots.O)) {
     const { deletesDeadLibcalls: _set, ...behaviors } = target.compilerBehaviors;
+    target = { ...target, compilerBehaviors: behaviors };
+  }
+  if (target.compilerBehaviors.deletesRedundantStores === true && !deletesRedundantStoresAt(profile.slots.O)) {
+    const { deletesRedundantStores: _set, ...behaviors } = target.compilerBehaviors;
     target = { ...target, compilerBehaviors: behaviors };
   }
   if (profile.slots['-fshort-enums'] === 'on') {

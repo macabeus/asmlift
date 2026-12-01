@@ -15,6 +15,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     pollStoreMotion: 'sinks',
     strictAliasing: true,
     deletesDeadLibcalls: true,
+    deletesRedundantStores: true,
     // ControlFlowBehaviors
     coalesceLoopInit: false,
     preserveDivergentBranchSense: true,

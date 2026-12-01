@@ -356,6 +356,71 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     expect(decompile('f', half, ARMV4T_AGBCC).source).toContain(first);
   });
 
+  // …and a symbol is a constant an `==` branch proves as well: `u32 x = gS[0] + 0x2000300; d[0] =
+  // (u32)gA; if (x == (u32)gA) d[0] = x;`, verbatim agbcc, stores the compared register in the arm,
+  // and plain, cse records the jump's equivalence to the `symbol_ref` and drops that store (59 of 300
+  // runs).
+  test('a device store a past-the-branch store of a value the branch proves is the same symbol overwrites is volatile', () => {
+    const proven =
+      'f:\n\tldr\tr2, .L4\n\tldr\tr0, .L4+0x4\n\tldrb\tr1, [r0]\n\tldr\tr0, .L4+0x8\n\tadd\tr1, r1, r0\n' +
+      '\tldr\tr0, .L4+0xc\n\tstr\tr0, [r2]\n\tcmp\tr1, r0\n\tbne\t.L3\t@cond_branch\n\tstr\tr1, [r2]\n.L3:\n' +
+      '\tbx\tlr\n.L5:\n\t.align\t2, 0\n.L4:\n\t.word\t0x40000d4\n\t.word\tgS\n\t.word\t0x2000300\n\t.word\tgA\n';
+    const src = decompile('f', proven, ARMV4T_AGBCC).source;
+    expect(src).toContain('    *(volatile s32 *)67109076 = &gA;\n');
+    // On the `!=` arm (hand-edited) nothing is proven: nothing is pinned.
+    const other = decompile('f', proven.replace('bne\t.L3', 'beq\t.L3'), ARMV4T_AGBCC).source;
+    expect(other).not.toContain('volatile');
+  });
+
+  // …and a word read back from the cell a store just wrote is that store's value, and storing it
+  // back is a no-op: `d[0] = (u32)gA; if (gS[0] == 1) d[0] = d[0];`, verbatim agbcc. Plain, cse
+  // serves the arm's load from the first store and deletes the arm's store, and with the first
+  // store alone qualified, it still deletes the store of what the load recorded (84 of 300 runs).
+  test('a device cell stored again with what was read back from it past a branch is volatile both times', () => {
+    const copied =
+      'f:\n\tldr\tr1, .L4\n\tldr\tr0, .L4+0x4\n\tstr\tr0, [r1]\n\tldr\tr0, .L4+0x8\n\tldrb\tr0, [r0]\n' +
+      '\tcmp\tr0, #0x1\n\tbne\t.L3\t@cond_branch\n\tldr\tr0, [r1]\n\tstr\tr0, [r1]\n.L3:\n\tbx\tlr\n.L5:\n' +
+      '\t.align\t2, 0\n.L4:\n\t.word\t0x40000d4\n\t.word\tgA\n\t.word\tgS\n';
+    const src = decompile('f', copied, ARMV4T_AGBCC).source;
+    expect(src).toContain('    *(volatile s32 *)67109076 = &gA;\n');
+    expect(src).toContain('        *(volatile s32 *)67109076 = v0;\n');
+    // Reading the next word (hand-edited) stores another cell's value: nothing is pinned.
+    const other = decompile('f', copied.replace('\tldr\tr0, [r1]\n', '\tldr\tr0, [r1, #0x4]\n'), ARMV4T_AGBCC).source;
+    expect(other).not.toContain('volatile');
+  });
+
+  // …and through a base nothing places, cse's rule holds at any address: `p = (vu32 *)(0x4000000 |
+  // ((gK[0] & 0x3f) << 2)); p[0] = (u32)gA; if (gS[0] != 1) p[0] = (u32)gA;`, verbatim agbcc. Plain,
+  // cse drops the arm's store of the value the cell holds (216 of 300 runs).
+  test('a store a past-the-branch store of the same value overwrites through a base nothing places is volatile', () => {
+    const orr =
+      'f:\n\tldr\tr0, .L4\n\tldrb\tr1, [r0]\n\tmov\tr0, #0x3f\n\tand\tr0, r0, r1\n\tlsl\tr1, r0, #0x2\n' +
+      '\tmov\tr0, #0x80\n\tlsl\tr0, r0, #0x13\n\torr\tr1, r1, r0\n\tldr\tr2, .L4+0x4\n\tstr\tr2, [r1]\n' +
+      '\tldr\tr0, .L4+0x8\n\tldrb\tr0, [r0]\n\tcmp\tr0, #0x1\n\tbeq\t.L3\t@cond_branch\n\tstr\tr2, [r1]\n.L3:\n' +
+      '\tbx\tlr\n.L5:\n\t.align\t2, 0\n.L4:\n\t.word\tgK\n\t.word\tgA\n\t.word\tgS\n';
+    const src = decompile('f', orr, ARMV4T_AGBCC).source;
+    expect(src).toContain('    *(volatile s32 *)((63 & v0) << 2 | 128 << 19) = &gA;\n');
+    // The arm storing the byte it compared (hand-edited) is another value: nothing is pinned.
+    const other = decompile('f', orr.replace('\tstr\tr2, [r1]\n.L3', '\tstr\tr0, [r1]\n.L3'), ARMV4T_AGBCC).source;
+    expect(other).not.toContain('volatile');
+  });
+
+  // …and a word load of the cell between two stores keeps nothing: `p[0] = (u32)gA; y = p[0]; p[0] =
+  // y + 1;` through that base, verbatim agbcc. Plain, cse serves the load from the first store and
+  // flow deletes that store as dead (300 of 300 runs).
+  test('a store its block overwrites past a word read of its cell through a base nothing places is volatile', () => {
+    const reread =
+      'f:\n\tldr\tr0, .L3\n\tldrb\tr0, [r0]\n\tmov\tr1, #0x3f\n\tand\tr1, r1, r0\n\tlsl\tr1, r1, #0x2\n' +
+      '\tmov\tr0, #0x80\n\tlsl\tr0, r0, #0x13\n\torr\tr1, r1, r0\n\tldr\tr0, .L3+0x4\n\tstr\tr0, [r1]\n' +
+      '\tldr\tr0, [r1]\n\tadd\tr0, r0, #0x1\n\tstr\tr0, [r1]\n\tbx\tlr\n.L4:\n\t.align\t2, 0\n.L3:\n' +
+      '\t.word\tgK\n\t.word\tgA\n';
+    const src = decompile('f', reread, ARMV4T_AGBCC).source;
+    expect(src).toContain('    *(volatile s32 *)((63 & v0) << 2 | 128 << 19) = &gA;\n');
+    // A halfword read (hand-edited) is an extension cse does not serve, and keeps the store plain.
+    const other = decompile('f', reread.replace('\tldr\tr0, [r1]\n', '\tldrh\tr0, [r1]\n'), ARMV4T_AGBCC).source;
+    expect(other).not.toContain('volatile');
+  });
+
   // …and only with no call between: a call clears what agbcc knows of memory, so
   // a store after it is kept plain, and so is the one before. Verbatim agbcc, `d[0] = gSrcA; d[1] =
   // dst; d[2] = CNT; d[2]; g(); d[0] = gSrcA; d[1] = dst + 0x100; d[2] = CNT; d[2];` through `vu32

@@ -1504,9 +1504,12 @@ as often as, the asm ran it is a fact about the OP, and
 the one pass that knew it: `call` is its own opcode; `helper` is the stamp
 [`runtime-helpers.ts`](../packages/core/src/runtime-helpers.ts) `helperOp` puts on a value the asm
 computed by calling a runtime routine; `device` is the `volatile` a frontend puts on a memory
-access, decided by three pins: the device pin
+access, decided by four pins: the device pin
 ([`frontend/device-pins.ts`](../packages/core/src/frontend/device-pins.ts)), for an access of a
-device register; the poll-read pin
+device register; the kept-store pin beside it (`pinOverwrittenStores`), for a store at any address
+the machine kept where its compiler deletes a redundant one (`deletesRedundantStores`: a store its
+block overwrites, one of the value its cell holds in one extended block, one of the word its cell
+was just read to hold), through a base nothing places too; the poll-read pin
 ([`frontend/poll-reads.ts`](../packages/core/src/frontend/poll-reads.ts)), for a read a call-free
 loop makes each time round at an address it never changes, which a level that moves loop-invariant
 code would load once ahead of the loop were it plain — read off the target's
@@ -2211,7 +2214,7 @@ a tail several paths share into each, which continues the C block), or, past a b
 the same value in what can be one extended block; its other device stores are left to the `/vol-store` candidate, because a
 qualified base in the structured tree refuses the variations that home it. The two policies are two
 rows of one table, `DEVICE_PIN_POLICIES`. That first kind is pinned in every function, frame object
-or none (`pinOverwrittenDeviceStores`): plain, agbcc deletes the earlier store as dead or the later
+or none (`pinOverwrittenStores`): plain, agbcc deletes the earlier store as dead or the later
 as storing what the cell already holds, so of three transfers armed back to back with one source
 and one control word only the first would start (kl2dct `sub_0800BF80`). Under either, a narrow read the machine sign-extended in
 the load (`ldrsh`, `ldrsb`) stays plain: agbcc loads a `volatile` narrow read zero-extended and

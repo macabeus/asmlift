@@ -8,11 +8,15 @@
  *  through it, and that chooses the one-object or the per-object model. This module decides WHICH
  *  accesses, from the policy row the audit names. Nothing here decodes, and that pin runs only
  *  behind a sink the audit hands it — a `readOnlyAddressSinks` register a frame address was
- *  stored to. thumb.ts is the one frontend that runs that audit. ONE RULE holds in every function,
- *  sink or none, wherever the target declares a `deviceRegisters` window: a device store a later
- *  store overwrites with no call between is pinned (`pinOverwrittenDeviceStores`), since plain,
- *  agbcc deletes one of the two whatever the frame holds; so is any store, device or not, its own
- *  block overwrites with nothing between that may alias it (`pinKeptDeadStores`).
+ *  stored to. thumb.ts is the one frontend that runs that audit. TWO RULES hold in every function,
+ *  sink or none (`pinOverwrittenStores`). Wherever the target declares a `deviceRegisters` window, a
+ *  device store a later store overwrites with no call between is pinned, since plain, agbcc deletes
+ *  one of the two whatever the frame holds. And wherever the compiler deletes a store that changes
+ *  nothing it can see (`deletesRedundantStores`), a store the machine kept anyway is pinned at any
+ *  address — not a device placement by its address but by what the compiler would have done to it
+ *  plain: one its own block overwrites with nothing between that may alias it
+ *  (`pinKeptDeadStores`), one of the word its cell was just read to hold (`pinKeptCellCopies`), and
+ *  through a base nothing places, one a later store of its value overwrites in its extended block.
  *
  *  EVERY DEVICE ACCESS OF A FUNCTION KEPT AS ONE OBJECT IS PINNED, as the source's `REG_*` and
  *  `vu32 *dmaRegs` spell them — store and load alike, because agbcc drops or moves either when it
@@ -60,7 +64,7 @@
  *  register, a sign-extending load is a plain read in the source, and qualified it recompiles to
  *  another instruction sequence. */
 import { type EdgeTest, type RangeCtx, type StridedRange, constWord, edgeFacts, stridedRange } from '../ir/bits';
-import { type Block, type Op, type Value, dominators, successorsOf } from '../ir/core';
+import { type Block, type Op, type Value, attrsKey, dominators, successorsOf } from '../ir/core';
 import { OPCODES, type OpSig } from '../ir/opcodes';
 import type { SymbolMap } from '../symbols';
 import { type TargetDescription, readCouldBeVolatile } from '../target';
@@ -221,6 +225,34 @@ interface StoreFlow {
   /** the values a store of `width` bytes in `at` writes, as agbcc's cse tells values apart
    *  (`cseKey`): its own, and the constant a branch above `at` proves it equal to */
   valueKeys(v: Value, width: number, at: Block): readonly string[];
+  /** the cell a store writes, keyed as a load of it (`cellKey`) */
+  cellOf(store: Op): string | undefined;
+}
+
+/** A register's width: a load this wide is unextended, the one load cse serves from a store it
+ *  recorded (a narrow load is an extension of its MEM, which it reloads). */
+const WORD = 4;
+
+/** Each value's defining op. */
+function defsOf(irBlocks: readonly Block[]): Map<Value, Op> {
+  const defOf = new Map<Value, Op>();
+  for (const blk of irBlocks) {
+    for (const op of blk.ops) {
+      for (const res of op.results) {
+        defOf.set(res, op);
+      }
+    }
+  }
+  return defOf;
+}
+
+/** A frame address: a `laddr`, or a sum with one, a runtime index included. */
+function framed(defOf: ReadonlyMap<Value, Op>, x: Value, depth = 0): boolean {
+  const d = defOf.get(x);
+  return (
+    d?.opcode === 'laddr' ||
+    (depth < 8 && (d?.opcode === 'add' || d?.opcode === 'sub') && d.operands.some((o) => framed(defOf, o, depth + 1)))
+  );
 }
 
 /** THE VALUE A STORE OF `width` BYTES WRITES, AS AGBCC'S CSE TELLS VALUES APART: one compile-time
@@ -245,7 +277,10 @@ interface StoreFlow {
  *  cse hashes an rtx by its code and operands, a commutative one in either order (cse.c
  *  `canon_hash`, `exp_equiv_p`), so two computations of one expression over one reloaded cell are
  *  one value, and a constant added on either side is one displacement. Anything else — a block
- *  parameter, a call's result — is its SSA value: a register copy already is one. */
+ *  parameter, a call's result — is its SSA value: a register copy already is one.
+ *
+ *  A key naming a compile-time constant — `#` a number, `@` a symbol plus a constant — is one cse
+ *  can also learn from an `==` branch (`StoreFlow.valueKeys`). */
 function cseKey(defOf: ReadonlyMap<Value, Op>, v: Value, width: number, idOf: (x: Value) => number, depth = 0): string {
   const words = { defs: defOf };
   const word = constWord(words, v);
@@ -257,7 +292,7 @@ function cseKey(defOf: ReadonlyMap<Value, Op>, v: Value, width: number, idOf: (x
   const at = rootAndAddend(defOf, constOf, v);
   const d = at === undefined ? undefined : defOf.get(at.root);
   if (d?.opcode === 'gaddr') {
-    return `${d.attrs.sym as string}+${at!.addend | 0}`;
+    return `@${d.attrs.sym as string}+${at!.addend | 0}`;
   }
   if (depth > 8) {
     return `%${idOf(v)}`;
@@ -266,49 +301,56 @@ function cseKey(defOf: ReadonlyMap<Value, Op>, v: Value, width: number, idOf: (x
     return `(${cseKey(defOf, at.root, 4, idOf, depth + 1)})+${at.addend | 0}`;
   }
   const op = defOf.get(v);
-  if (op?.opcode === 'load') {
-    const base = op.operands[0];
-    const off = (op.attrs.off as number | undefined) ?? 0;
-    const lit = base === undefined ? null : constWord(words, base);
-    const cell =
-      base === undefined
-        ? undefined
-        : lit !== null
-          ? { root: undefined, addend: lit }
-          : rootAndAddend(defOf, constOf, base);
-    if (cell !== undefined) {
-      const r = cell.root === undefined ? undefined : defOf.get(cell.root);
-      const root =
-        cell.root === undefined ? '#' : r?.opcode === 'gaddr' ? (r.attrs.sym as string) : `%${idOf(cell.root)}`;
-      return `[${root}+${(cell.addend + off) | 0}]:${String(op.attrs.width)}${op.attrs.signed === true ? 's' : 'u'}`;
-    }
+  const cell = op?.opcode === 'load' ? cellKey(defOf, op, idOf) : undefined;
+  if (cell !== undefined) {
+    return cell;
   }
   const sig: OpSig | undefined =
     op === undefined ? undefined : (OPCODES[op.opcode as keyof typeof OPCODES] as OpSig | undefined);
   if (op !== undefined && sig !== undefined && sig.results === 1 && !sig.effects && !sig.reads && !sig.traps) {
     const args = op.operands.map((o) => cseKey(defOf, o, 4, idOf, depth + 1));
-    if (COMMUTATIVE.has(op.opcode)) {
+    if (sig.commutative === true) {
       args.sort();
     }
-    return `${op.opcode}${JSON.stringify(op.attrs)}(${args.join(',')})`;
+    return `${op.opcode}${attrsKey(op)}(${args.join(',')})`;
   }
   return `%${idOf(v)}`;
 }
 
-/** The operations cse hashes with their operands in either order. */
-const COMMUTATIVE: ReadonlySet<string> = new Set([
-  'add',
-  'mul',
-  'mulh',
-  'mulhu',
-  'or',
-  'and',
-  'xor',
-  'icmp_eq',
-  'icmp_ne',
-  'fadd',
-  'fmul',
-]);
+/** The MEM a load or store `op` names: its root — `#` for a literal, a symbol, or any value as an
+ *  SSA id — the byte offset from that root, and the access's width. Undefined without an address. */
+function cellParts(
+  defOf: ReadonlyMap<Value, Op>,
+  op: Op,
+  idOf: (x: Value) => number,
+): { root: string; at: number; width: number } | undefined {
+  const base = op.operands[0];
+  if (base === undefined) {
+    return undefined;
+  }
+  const words = { defs: defOf };
+  const constOf = (x: Value): number | undefined => constWord(words, x) ?? undefined;
+  const off = (op.attrs.off as number | undefined) ?? 0;
+  const lit = constWord(words, base);
+  const cell = lit !== null ? { root: undefined, addend: lit } : rootAndAddend(defOf, constOf, base);
+  if (cell === undefined) {
+    return undefined;
+  }
+  const r = cell.root === undefined ? undefined : defOf.get(cell.root);
+  const root = cell.root === undefined ? '#' : r?.opcode === 'gaddr' ? (r.attrs.sym as string) : `%${idOf(cell.root)}`;
+  return { root, at: (cell.addend + off) | 0, width: op.attrs.width as number };
+}
+
+/** The MEM a load or store `op` names, as `cseKey` keys a load of it (`cellParts`) with, narrower
+ *  than a word, its extension. A store names the cell a load of its width reads back. */
+function cellKey(defOf: ReadonlyMap<Value, Op>, op: Op, idOf: (x: Value) => number): string | undefined {
+  const cell = cellParts(defOf, op, idOf);
+  if (cell === undefined) {
+    return undefined;
+  }
+  const extension = cell.width >= WORD ? '' : op.attrs.signed === true ? 's' : 'u';
+  return `[${cell.root}+${cell.at}]:${cell.width}${extension}`;
+}
 
 /** The stores pinned as `overwritten` are those a later store overwrites with no call between to
  *  clear what agbcc knows of memory. Plain, agbcc deletes one of the two: the earlier as dead when
@@ -332,8 +374,13 @@ const COMMUTATIVE: ReadonlySet<string> = new Set([
  *  as does pinning one whose later store stays past a join in C. Two fills through one channel back
  *  to back is the shape, and plain, the first transfer is gone. Pinning the earlier store is enough:
  *  cse.c records no value for a `volatile` MEM, so the later one, plain, is no store it can prove
- *  redundant. */
-function overwritten(op: Op, blk: Block, at: number, flow: StoreFlow): boolean {
+ *  redundant.
+ *
+ *  `extendedOnly` asks cse's rule alone, for a base nothing places: a later store of the same value
+ *  in the store's extended block — its own block and the ones past it each with one predecessor —
+ *  and no other. The structurer's copied tails and the past-a-join reach are no reason there: of a
+ *  RAM pointer's store an arm's tail overwrites, both passes keep both plain. */
+function overwritten(op: Op, blk: Block, at: number, flow: StoreFlow, extendedOnly = false): boolean {
   if (op.opcode !== 'store') {
     return false;
   }
@@ -349,7 +396,12 @@ function overwritten(op: Op, blk: Block, at: number, flow: StoreFlow): boolean {
     const by = sameBase ? (later.attrs.off as number) : addressOf(later);
     return from !== undefined && by !== undefined && by <= from && by + (later.attrs.width as number) >= from + width;
   };
-  // The value a store writes, as cse compares it (`cseKey`): one key the two share.
+  // The value a store writes, as cse compares it (`cseKey`): one key the two share. `op`'s cell
+  // holds `op`'s value, so a word load of it after `op` is that value too: cse records the store's
+  // value for its MEM and serves such a load from it (a narrow one it extends, and does not), so
+  // `d[0] = d[0];` in an arm past `d[0] = x;` stores what the cell holds. Through a base nothing
+  // places (`extendedOnly`), `op` may alias any cell, so cse reloads past it whatever it read before:
+  // there a key over a load (`[…]`) is not `op`'s value past `op`, save its own cell's.
   const sameValue = (later: Op, at: Block): boolean => {
     const [a, b] = [op.operands[1], later.operands[1]];
     if (a === b) {
@@ -358,7 +410,9 @@ function overwritten(op: Op, blk: Block, at: number, flow: StoreFlow): boolean {
     if (a === undefined || b === undefined) {
       return false;
     }
-    const mine = flow.valueKeys(a, width, blk);
+    const cell = width === WORD ? flow.cellOf(op) : undefined;
+    const own = flow.valueKeys(a, width, blk).filter((k) => !extendedOnly || !k.includes('['));
+    const mine = [...own, ...(cell === undefined ? [] : [cell])];
     return flow.valueKeys(b, width, at).some((k) => mine.includes(k));
   };
   // Along `ops`: 'hit' at a store that overwrites `op` — in one C block with it (`straight`), any; in
@@ -375,7 +429,7 @@ function overwritten(op: Op, blk: Block, at: number, flow: StoreFlow): boolean {
     }
     return 'open';
   };
-  const first = scan(blk.ops.slice(at + 1), true, blk);
+  const first = scan(blk.ops.slice(at + 1), !extendedOnly, blk);
   if (first !== 'open') {
     return first === 'hit';
   }
@@ -385,11 +439,11 @@ function overwritten(op: Op, blk: Block, at: number, flow: StoreFlow): boolean {
   const seen = new Set<string>();
   const ids = new Map<Block, number>();
   const step = (b: Block, joined: boolean, straight: boolean) => {
-    const next = flow.forward(b, joined);
+    const next = flow.forward(b, joined).filter((n) => !extendedOnly || !flow.joins(n));
     const one = successorsOf(b).length === 1;
     return next.map((n) => ({ b: n, joined: joined || flow.joins(n), straight: straight && one }));
   };
-  const work = step(blk, false, true);
+  const work = step(blk, false, !extendedOnly);
   while (work.length > 0) {
     const { b, joined, straight } = work.pop()!;
     const key = `${ids.get(b) ?? ids.set(b, ids.size).get(b)}:${joined}:${straight}`;
@@ -445,51 +499,68 @@ export function pinDeviceAccesses(
  *  buffer is a device channel on the paths that pick a register, and plain, agbcc deletes the
  *  overwritten store on those paths too. The device-access pin above keeps the every-value rule
  *  for what it pins beyond this — loads, and under the one-object policy every store — where
- *  over-reach costs matches; its per-object store rule is this one, asked of fewer bases. A store
- *  through a base nothing places is pinned here only by its own block (`pinKeptDeadStores`). */
-export function pinOverwrittenDeviceStores(
+ *  over-reach costs matches; its per-object store rule is this one, asked of fewer bases.
+ *
+ *  WHERE THE COMPILER DELETES A REDUNDANT STORE (`deletesRedundantStores`), window or none, a store
+ *  through a base nothing places is pinned by what the machine kept: a later store of its value in
+ *  its extended block (`overwritten`, `extendedOnly`), and a later store its own block makes with
+ *  nothing between that may alias it (`pinKeptDeadStores`); and at any address, a store of the word
+ *  its own cell was just read to hold (`pinKeptCellCopies`). A channel built by `orr`, loaded from a
+ *  table or passed in names no address the window can judge, and plain, the compiler deletes either
+ *  store there as anywhere; a base a literal or a symbol names is judged by the window alone. */
+export function pinOverwrittenStores(
   irBlocks: Block[],
   target: TargetDescription,
   symbols: SymbolMap | undefined,
 ): void {
   const window = target.capabilities.deviceRegisters;
-  if (window === undefined) {
+  const redundant = target.compilerBehaviors.deletesRedundantStores === true;
+  if (window === undefined && !redundant) {
     return;
   }
+  const defOf = redundant ? defsOf(irBlocks) : new Map<Value, Op>();
+  const constOf = (x: Value): number | undefined => constWord({ defs: defOf }, x) ?? undefined;
+  // A base that names no object: no literal, no symbol, no frame address.
+  const unnamed = (base: Value | undefined): boolean => {
+    if (base === undefined || constOf(base) !== undefined || framed(defOf, base)) {
+      return false;
+    }
+    const r = rootAndAddend(defOf, constOf, base);
+    return r !== undefined && defOf.get(r.root)?.opcode !== 'gaddr';
+  };
   stampDeviceAccesses(
     irBlocks,
     symbols,
-    (a, w) => a >= window[0] && a + w <= window[1],
+    (a, w) => window !== undefined && a >= window[0] && a + w <= window[1],
     (op, blk, at, flow) => overwritten(op, blk, at, flow),
     'any',
+    redundant
+      ? (op, blk, at, flow) => op.opcode === 'store' && unnamed(op.operands[0]) && overwritten(op, blk, at, flow, true)
+      : undefined,
   );
-  if (target.compilerBehaviors.deletesDeadLibcalls === true) {
+  if (redundant) {
     pinKeptDeadStores(irBlocks, target.compilerBehaviors.strictAliasing === true);
+    pinKeptCellCopies(irBlocks);
   }
 }
 
 /** A STORE THE MACHINE KEPT THAT FLOW DELETES, whatever its address. Of two stores to one MEM in one
  *  basic block — one base, offset and width — with no call between and no access between that may
  *  alias it, agbcc's flow deletes the earlier as dead (flow.c:2041-2052 finds the later one on
- *  `mem_set_list`), wherever its dead-code pass runs (`deletesDeadLibcalls`: from -O1). So the
+ *  `mem_set_list`), wherever its dead-code pass runs (`deletesRedundantStores`: from -O1). So the
  *  machine keeping both proves the earlier one `volatile`, through a base nothing places too: a
  *  channel pointer built by `orr`, loaded from a table or read from a global, which the window above
- *  never reaches. Not through the frame: flow records no store through `sp` (flow.c:2362-2368), and
- *  a frame address is a `laddr` plus anything. Two bases are one where cse makes them one register
+ *  never reaches. A word load of the cell between keeps nothing: cse serves it the stored value
+ *  (`WORD`), and no read is left (`p[0] = x; y = p[0]; p[0] = y + 1;` loses its first store). Not
+ *  through the frame: flow records no store through `sp` (flow.c:2362-2368), and a frame address is
+ *  a `laddr` plus anything. Two bases are one where cse makes them one register
  *  (`cseKey`). An access between may alias the cell (flow.c:2335-2350, 2760-2771): through that
  *  base when its bytes overlap; through another, unless the two are two symbols, a `char` one
  *  always (alias set 0) and any one without alias sets (`strictAliasing`). Of another type under
  *  alias sets it may not, and plain, the store is gone; one of the same type that did alias kept
  *  both stores plain, and pinning there costs a qualifier, never a store. */
 function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void {
-  const defOf = new Map<Value, Op>();
-  for (const blk of irBlocks) {
-    for (const op of blk.ops) {
-      for (const res of op.results) {
-        defOf.set(res, op);
-      }
-    }
-  }
+  const defOf = defsOf(irBlocks);
   const ids = new Map<Value, number>();
   const idOf = (x: Value): number => ids.get(x) ?? ids.set(x, ids.size).get(x)!;
   const keys = new Map<Value, string>();
@@ -507,18 +578,10 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
         ? [`@${d.attrs.sym as string}`, r!.addend + off]
         : [r === undefined ? keyOf(x) : keyOf(r.root), (r?.addend ?? 0) + off];
   };
-  // A frame address: a `laddr`, or a sum with one, a runtime index included.
-  const framed = (x: Value, depth = 0): boolean => {
-    const d = defOf.get(x);
-    return (
-      d?.opcode === 'laddr' ||
-      (depth < 8 && (d?.opcode === 'add' || d?.opcode === 'sub') && d.operands.some((o) => framed(o, depth + 1)))
-    );
-  };
   for (const blk of irBlocks) {
     blk.ops.forEach((op, at) => {
       const base = op.operands[0];
-      if (op.opcode !== 'store' || op.attrs.volatile === true || base === undefined || framed(base)) {
+      if (op.opcode !== 'store' || op.attrs.volatile === true || base === undefined || framed(defOf, base)) {
         return;
       }
       const width = op.attrs.width as number;
@@ -547,6 +610,9 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
           op.attrs = { ...op.attrs, volatile: true };
           return;
         }
+        if (later.opcode === 'load' && later.attrs.volatile !== true && by === from && w === width && width === WORD) {
+          continue;
+        }
         if (!sized || w === undefined || (by < from + width && by + w > from)) {
           return;
         }
@@ -555,15 +621,89 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
   }
 }
 
-/** Stamp `volatile` on each load and store whose address `isDevice` places and `pins` admits. A
- *  phi base is placed when every value it is passed is a device register or the phi itself
- *  (`phis: 'every'`), or when any one is (`'any'`), and then by that register. */
+/** A STORE OF THE WORD ITS OWN CELL HOLDS THE MACHINE KEPT, whatever its address: `y = p[0]; p[0] =
+ *  y;`, or `d[0] = d[0];`. cse records a plain load's MEM as the register it loaded (cse.c), and a
+ *  later store of that register to that MEM, in one extended block with nothing between to clear
+ *  the record, is the no-op it deletes (cse.c:6690-6714). So the machine keeping it proves it
+ *  `volatile`. Only a word load is that register: a narrow one is an extension of its MEM, and its
+ *  store back stays (`WORD`); and only a plain one, as cse records no `volatile` MEM (cse.c:7138-7149).
+ *  Between the two, a call clears every record and a store through the
+ *  cell's root that overlaps it changes the cell, so either keeps the store plain; a store through
+ *  another root that may alias the cell clears it as well, and pinning there costs a qualifier,
+ *  never a store. Not through the frame, as `pinKeptDeadStores`. */
+function pinKeptCellCopies(irBlocks: readonly Block[]): void {
+  const defOf = defsOf(irBlocks);
+  const blockOf = new Map<Op, Block>();
+  const preds = new Map<Block, Block[]>(irBlocks.map((b) => [b, []]));
+  for (const blk of irBlocks) {
+    for (const op of blk.ops) {
+      blockOf.set(op, blk);
+    }
+    for (const n of successorsOf(blk)) {
+      preds.get(n)?.push(blk);
+    }
+  }
+  const ids = new Map<Value, number>();
+  const idOf = (x: Value): number => ids.get(x) ?? ids.set(x, ids.size).get(x)!;
+  // Does `between` leave cse's record of `cell` standing: no call, no store of its bytes through
+  // its root?
+  const clear = (between: readonly Op[], cell: { root: string; at: number; width: number }): boolean =>
+    between.every((o) => {
+      if (o.opcode === 'store') {
+        const c = cellParts(defOf, o, idOf);
+        return c !== undefined && (c.root !== cell.root || c.at >= cell.at + cell.width || c.at + c.width <= cell.at);
+      }
+      return o.opcode === 'load' || !(OPCODES[o.opcode as keyof typeof OPCODES] as OpSig | undefined)?.effects;
+    });
+  for (const blk of irBlocks) {
+    blk.ops.forEach((op, at) => {
+      const [base, value] = op.operands;
+      const load = value === undefined ? undefined : defOf.get(value);
+      if (
+        op.opcode !== 'store' ||
+        op.attrs.volatile === true ||
+        op.attrs.width !== WORD ||
+        base === undefined ||
+        framed(defOf, base) ||
+        load?.opcode !== 'load' ||
+        load.attrs.width !== WORD ||
+        load.attrs.volatile === true
+      ) {
+        return;
+      }
+      const cell = cellParts(defOf, op, idOf);
+      if (cell === undefined || cellKey(defOf, load, idOf) !== cellKey(defOf, op, idOf)) {
+        return;
+      }
+      // Back from the store to the load, through blocks of one predecessor: one extended block.
+      let b: Block | undefined = blk;
+      let upTo = at;
+      while (b !== undefined && b !== blockOf.get(load)) {
+        const one: Block[] = preds.get(b) ?? [];
+        if (!clear(b.ops.slice(0, upTo), cell) || one.length !== 1) {
+          return;
+        }
+        b = one[0];
+        upTo = b.ops.length;
+      }
+      if (b !== undefined && clear(b.ops.slice(b.ops.indexOf(load) + 1, upTo), cell)) {
+        op.attrs = { ...op.attrs, volatile: true };
+      }
+    });
+  }
+}
+
+/** Stamp `volatile` on each load and store whose address `isDevice` places and `pins` admits, and
+ *  on each whose base names no address that `unplaced` admits. A phi base is placed when every
+ *  value it is passed is a device register or the phi itself (`phis: 'every'`), or when any one is
+ *  (`'any'`), and then by that register. */
 function stampDeviceAccesses(
   irBlocks: Block[],
   symbols: SymbolMap | undefined,
   isDevice: (a: number, w: number) => boolean,
   pins: (op: Op, blk: Block, at: number, flow: StoreFlow) => boolean,
   phis: 'every' | 'any' = 'every',
+  unplaced?: (op: Op, blk: Block, at: number, flow: StoreFlow) => boolean,
 ): void {
   const addresses = literalAddresses(irBlocks, symbols);
   const { defOf, constOf, literalAddrOf, holdsAt } = addresses;
@@ -694,17 +834,20 @@ function stampDeviceAccesses(
     joins: (b) => (predCount ??= countPreds()).get(b)! > 1,
     // A value an `==` branch above `at` compares to a constant is also that constant there: cse
     // records the jump's equivalence for the arm it follows (cse.c record_jump_equiv), so `if (x ==
-    // 1) b[0] = x;` stores the 1 the cell holds — and the reload `x` still is, beside it.
+    // 1) b[0] = x;` stores the 1 the cell holds — and the reload `x` still is, beside it. A symbol's
+    // address is such a constant too (`symbol_ref`, `const (plus symbol_ref k)`): `if (x == (u32)gA)
+    // d[0] = x;` past `d[0] = (u32)gA;`.
     valueKeys: (v, width, at) => {
       const of = keys.get(width) ?? keys.set(width, new Map()).get(width)!;
       const key = of.get(v) ?? of.set(v, cseKey(defOf, v, width, idOf)).get(v)!;
       const proven = holdsAt(at).flatMap((t) => {
         const other = t.opcode !== 'icmp_eq' ? undefined : t.lhs === v ? t.rhs : t.rhs === v ? t.lhs : undefined;
         const k = other === undefined ? undefined : cseKey(defOf, other, width, idOf);
-        return k !== undefined && k.startsWith('#') ? [k] : [];
+        return k !== undefined && (k.startsWith('#') || k.startsWith('@')) ? [k] : [];
       });
       return [key, ...proven];
     },
+    cellOf: (store) => cellKey(defOf, store, idOf),
   };
   for (const blk of irBlocks) {
     blk.ops.forEach((op, at) => {
@@ -713,9 +856,9 @@ function stampDeviceAccesses(
       }
       const base = placed(op.operands[0], new Set());
       if (
-        typeof base === 'number' &&
-        isDevice(base + (op.attrs.off as number), op.attrs.width as number) &&
-        pins(op, blk, at, flow)
+        typeof base === 'number'
+          ? isDevice(base + (op.attrs.off as number), op.attrs.width as number) && pins(op, blk, at, flow)
+          : unplaced?.(op, blk, at, flow) === true
       ) {
         op.attrs = { ...op.attrs, volatile: true };
       }
