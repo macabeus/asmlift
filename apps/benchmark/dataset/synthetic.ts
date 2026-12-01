@@ -22507,6 +22507,41 @@ export const SYNTHETIC: SynthSpec[] = [
       'extern __typeof__(gF0) gF;\nvoid k(int);\nvoid ctxptypeof(u8 i);',
     proto: { ctxptypeof: { returnsVoid: true }, k: { params: 1, returnsVoid: true } },
   },
+  // The same pointer declared with GNU's qualifier spelling after the star, `* __const`, which the
+  // context reader once stopped on: the declaration was lost and agbcc, gcc2.7.2 and kmc spelled
+  // the undeclared name's arithmetic bare, `k(*(u8 *)(gF + 38 + a0))`, which C scales by 56. The
+  // compilers that take `__const`.
+  {
+    sym: 'ctxpqual',
+    src:
+      'struct FSD { u8 pad0[0x26]; u8 arr[8]; u8 arr2[8]; u8 pad66[2]; };\n' +
+      'extern struct FSD *gF;\n' +
+      'extern void k(int);\n' +
+      'void ctxpqual(u8 i){ k(gF->arr[i]); }',
+    features: ['global', 'pointer', 'struct', 'array'],
+    toolchains: ['agbcc', 'gcc2.7.2kmc', 'gcc2.7.2'],
+    ctx:
+      'struct FSD { u8 pad0[0x26]; u8 arr[8]; u8 arr2[8]; u8 pad66[2]; };\n' +
+      'extern struct FSD * __const gF;\nvoid k(int);\nvoid ctxpqual(u8 i);',
+    proto: { ctxpqual: { returnsVoid: true }, k: { params: 1, returnsVoid: true } },
+  },
+  // An ARRAY of pointers the context declares, one element of which takes a pointer's arithmetic.
+  // agbcc spelled the element by the shape its stride evidences, `s32 gArr[]`, and over the
+  // context's own declaration the bare `G(gArr[a0] + 8)` adds eight `struct E`s (`add r0, #0x40`);
+  // it now reads the element through a cast, `((s32 *)&gArr)[a0] + 8`. The other four spell the
+  // cast already, and are control cells.
+  {
+    sym: 'ctxparrp',
+    src:
+      'struct E { int a; int b; };\n' +
+      'extern struct E *gArr[4];\n' +
+      'extern void G(void *);\n' +
+      'void ctxparrp(int i){ G(gArr[i] + 1); }',
+    features: ['global', 'pointer', 'array'],
+    toolchains: FIVE,
+    ctx: 'struct E { int a; int b; };\nextern struct E *gArr[4];\nvoid G(void *);\nvoid ctxparrp(int i);',
+    proto: { ctxparrp: { returnsVoid: true }, G: { params: 1, returnsVoid: true } },
+  },
   // A call nothing declares, whose c and d pass through a2/a3 unwritten, so the a0..a3 guess reads
   // fewer than four registers, with a word staged for it at 16(sp): that word is argument 5. On the
   // three O32 compilers the guess returned before weighing the staged words below four registers
