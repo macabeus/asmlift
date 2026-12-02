@@ -104,6 +104,10 @@ export interface CarrierName {
   readonly widthDiffers: boolean;
   /** …or, at a sub-word width, about signedness — which at that width is part of the width */
   readonly signDiffers: boolean;
+  /** the name is a sub-word UNSIGNED integer, the parameter a full-word one, and every in-edge
+   *  argument provably fits the name (`provableBits`), so the copies truncate nothing and reading
+   *  the name zero-extends to the word the parameter holds */
+  readonly fitsName: boolean;
   /** another parameter of the SAME block already holds the name */
   readonly siblingHolds: boolean;
   /** a value under the name is still live where the parameter's in-edge copies land */
@@ -134,14 +138,14 @@ export const CARRIER_NAME_GATES: readonly Gate<CarrierName>[] = [
     why: 'the copies into the name are assignments through its declaration, which would truncate',
     sound: true,
     guardedBy: 'fresh-merge.test.ts: a merge WIDER than its parameter carrier takes a fresh home',
-    rejects: (c) => c.widthDiffers,
+    rejects: (c) => c.widthDiffers && !c.fitsName,
   },
   {
     id: 'carrier-sign',
     why: 'a narrow declaration IS the extension it replaced, and u8 re-applies a different one',
     sound: true,
     guardedBy: 'carrier-name.test.ts: ablating carrier-sign reads an s8 carrier through a u8 name',
-    rejects: (c) => c.signDiffers,
+    rejects: (c) => c.signDiffers && !c.fitsName,
   },
   {
     id: 'sibling-param',

@@ -24,6 +24,9 @@ export interface BitsCtx {
    *  on the container it came out of: a SIGNED narrow read carries all 32 bits however few the
    *  declaration allots it. */
   bound?: (d: Op) => number | null;
+  /** The same for a value with no def (a block or entry parameter), whose bound can only be a
+   *  declaration's; returning null leaves it at 32. */
+  leaf?: (v: Value) => number | null;
 }
 
 /** A def's value as a compile-time CONSTANT, or null. A thumb `bic` lifts as `and` with `neg`/
@@ -704,7 +707,7 @@ export function edgeFacts(blocks: readonly Block[]): EdgeFacts {
 export function provableBits(ctx: BitsCtx, v: Value): number {
   const d = ctx.defs.get(v);
   if (!d) {
-    return 32;
+    return ctx.leaf?.(v) ?? 32;
   }
   const given = ctx.bound?.(d);
   if (given !== null && given !== undefined) {

@@ -71,6 +71,7 @@ import {
   incomingArgs,
   mayAlwaysHold,
   overwrittenReads,
+  provableBits,
   storeForwards,
 } from '../ir/bits';
 import {
@@ -2520,6 +2521,37 @@ function structureRanked(
     }
     return { carrierLive, carrierWritten };
   };
+  // EXCEPT A NARROWER UNSIGNED NAME EVERY ARGUMENT FITS. Both directions above lose a value only
+  // when one exists outside the name's range: a full-word parameter whose every in-edge argument
+  // provably has at most the bits of an unsigned name is the word the copy stores and the word a
+  // read of the name zero-extends back. agbcc keeps a `u8` parameter's `arg >>= 2;` (`lsr r4, r4,
+  // #2`) in the arm that falls into the next case, whose register the switch edge hands the
+  // parameter itself (`synthetic:sw_fallshift`): the shift fits a `u8`, so the case takes the
+  // parameter's name and the switch-edge copy, which the fall path would re-run, never exists. A
+  // value with no def is bounded only by its declaration — a SIGNED narrow one, or a def a signed
+  // narrow type reads, sign-extends and is bounded by nothing.
+  const fitsNarrowName = (p: Value, B: Block, name: string): boolean => {
+    const t = varType.get(name);
+    if (t?.kind !== 'int' || t.signed || t.width >= 32 || p.type.kind !== 'int' || p.type.width !== 32) {
+      return false;
+    }
+    const declared = (v: Value): IrType => {
+      const n = varName.get(v);
+      return (n === undefined ? undefined : varType.get(n)) ?? v.type;
+    };
+    const narrowSigned = (x: IrType) => x.kind === 'int' && x.width < 32 && x.signed;
+    const ctx = {
+      defs,
+      materialize,
+      bound: (d: Op) => (narrowSigned(declared(d.results[0])) ? 32 : null),
+      leaf: (v: Value) => {
+        const x = declared(v);
+        return x.kind === 'int' && x.width < 32 && !x.signed ? x.width : null;
+      },
+    };
+    const slot = B.params.indexOf(p);
+    return [...inEdgeRecords(preds, B)].every(({ succ }) => provableBits(ctx, succ.args[slot]) <= t.width);
+  };
   const canTakeName = (p: Value, B: Block, name: string, pureAlias = false, ownName = true): boolean => {
     const lin = liveIn.get(B)!;
     let scan: ReturnType<typeof carrierScan> | undefined;
@@ -2596,6 +2628,9 @@ function structureRanked(
         ownName,
         widthDiffers: carrierWidth(varType.get(name)) !== carrierWidth(p.type),
         signDiffers: carrierSign(varType.get(name)) !== carrierSign(p.type),
+        get fitsName() {
+          return fitsNarrowName(p, B, name);
+        },
         siblingHolds: B.params.some((q) => q !== p && varName.get(q) === name),
         get carrierLive() {
           return scanned().carrierLive;

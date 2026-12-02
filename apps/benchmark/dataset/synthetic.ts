@@ -15546,6 +15546,44 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'],
     proto: { sw_fallpre_m2a: { returnsVoid: true } },
   },
+  // sw_fallshift (EntityCreate's case 86): a narrow parameter reassigned in the arm that falls into
+  // the next case. agbcc keeps `arg4 >>= 2;` as `lsr r4, r4, #2` in the parameter's own register, and
+  // the switch edge hands the case fallen into that register untouched, so the case takes a full-word
+  // block parameter both edges feed. Its natural name is the `u8` parameter, which carrier-width and
+  // carrier-sign refused: both values fit a `u8`, and structure.ts `fitsNarrowName` now says so.
+  // With `s32 arg4` the same source lifted already. agbcc declined it ('the case fallen into takes a
+  // value from the switch edge'); ido7.1 declines too, for its own reason: it re-truncates the
+  // promoted `u8` (`andi a1, a1, 0xff`), so the switch edge hands the unnamed `a1 & 255` and the name
+  // is never offered. gcc2.7.2kmc (MATCH), gcc2.7.2 and mwcc_242_81 lift it already.
+  {
+    sym: 'sw_fallshift',
+    src:
+      'struct E { u8 b[40]; };\n' +
+      'extern struct E gE[];\n' +
+      'extern u16 gMask;\n' +
+      'extern u8 gA, gB, gC;\n' +
+      'void sw_fallshift(s32 slot, u8 arg4, u8 arg7, u8 id)\n' +
+      '{\n' +
+      '    switch (id) {\n' +
+      '    case 1:\n' +
+      '        gE[slot].b[29] = arg4 & 3;\n' +
+      '        arg4 >>= 2;\n' +
+      '        /* fallthrough */\n' +
+      '    case 2:\n' +
+      '        if (arg7 == 0 && ((gMask >> arg4) & 1))\n' +
+      '            gE[slot].b[20] = 31;\n' +
+      '        break;\n' +
+      '    case 3: gA = arg4; break;\n' +
+      '    case 4: gB = arg7; break;\n' +
+      '    case 5: gC = slot; break;\n' +
+      '    case 6: gA = slot + 1; break;\n' +
+      '    case 7: gB = arg4 + 2; break;\n' +
+      '    }\n' +
+      '}',
+    features: ['fallthrough', 'break', 'dense'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'],
+    proto: { sw_fallshift: { returnsVoid: true } },
+  },
   {
     sym: 'spillu8max',
     src:

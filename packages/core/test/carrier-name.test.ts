@@ -168,3 +168,42 @@ test('ablating alias-under-its-own-name makes that merge disagree with its IR', 
   );
   expect(irAgreement(ALIAS_THROUGH_A_LATER_LOOP, sfn, SEEDS).disagree).toBeGreaterThan(0);
 });
+
+// ── carrier-width / carrier-sign, waived for a name every argument fits ───────────────────────
+// `case 0:` reads the `u8` parameter, shifts it right by two (`arg >>= 2;`, agbcc's `lsr r4, r4,
+// #2`) and falls into `case 1:`, whose block parameter the switch edge hands the parameter itself
+// (`synthetic:sw_fallshift`). The parameter is a full word and the name a `u8`, but both edges hand
+// a value that fits the `u8`, so the case takes the name and no switch-edge copy exists for the
+// fall path to re-run. `fall` is what `case 0:` hands, and `param` the parameter's declaration.
+const fallShiftIr = (fall: string, param = 'u8') => `fn fallshift {
+^bb0(%0: ${param}, %1: s32):
+  switch_br %1, ^bb1(), ^bb2(%0), ^bb4(), ^bb3() {cases=[0;1;2]}
+^bb1():
+  %2: s32 = call %0 {target="side1"}
+  %3: s32 = const {value=1}
+  ${fall}
+  br ^bb2(%4)
+^bb2(%5: s32):
+  %6: s32 = call %5 {target="side2"}
+  ret
+^bb3():
+  ret
+^bb4():
+  %7: s32 = call %0 {target="side3"}
+  br ^bb3()
+}
+`;
+
+test('a u8 name every in-edge value fits carries the fallen-into case: the shift is spelled on the name', () => {
+  expect(emit(fallShiftIr('%4: s32 = shr_u %0 {imm=2}'))).toMatch(
+    /case 0:\s*side1\(a0\);\s*a0 = \(u32\)a0 >> 2;\s*case 1:\s*side2\(a0\);\s*return;/,
+  );
+});
+
+test('a value past the u8 (`a0 + 1`) is refused the name, and the switch-edge copy declines', () => {
+  expect(() => emit(fallShiftIr('%4: s32 = add %0, %3'))).toThrow(/takes a value from the switch edge/);
+});
+
+test('a SIGNED narrow parameter bounds nothing: the shift of an s8 is refused its name', () => {
+  expect(() => emit(fallShiftIr('%4: s32 = shr_u %0 {imm=2}', 's8'))).toThrow(/takes a value from the switch edge/);
+});
