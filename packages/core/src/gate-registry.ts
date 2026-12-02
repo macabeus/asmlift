@@ -18,7 +18,7 @@
 // `census.table` is the label its report line prints. A table with no `census` has no caller-side
 // seam that code outside core can swap. `run/gate-census.ts`'s header says what a seam is.
 import { DEAD_READ_GATES } from './frontend/dead-reads';
-import { FRAME_ESCAPE_GATES, RELIFT_HAND_BACK_GATES } from './frontend/frame-objects';
+import { FRAME_ESCAPE_GATES, RELIFT_HAND_BACK_GATES, SELF_HELD_SLOT_GATES } from './frontend/frame-objects';
 import { ADVANCE_HEAD_GATES, ADVANCE_MEMBER_GATES } from './l3/advance';
 import { ARGCOPY_GATES, ARGCOPY_REGION_GATES } from './l3/argcopy';
 import {
@@ -276,6 +276,11 @@ export const GATE_TABLES: readonly GateTableEntry[] = [
   entry('RELIFT_HAND_BACK_GATES', 'frontend/frame-objects', RELIFT_HAND_BACK_GATES as readonly Gate<never>[], {
     pass: 'frame-objects',
     table: 'relift',
+  }),
+  // frontend/frame-objects.ts: what reads a word of the one object as a capture's own spill slot
+  entry('SELF_HELD_SLOT_GATES', 'frontend/frame-objects', SELF_HELD_SLOT_GATES as readonly Gate<never>[], {
+    pass: 'frame-objects',
+    table: 'spill',
   }),
   // frontend/dead-reads.ts: the dead reads the lift must not stamp `volatile`
   entry('DEAD_READ_GATES', 'frontend/dead-reads', DEAD_READ_GATES as readonly Gate<never>[]),
