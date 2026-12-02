@@ -1039,7 +1039,11 @@ describe('a capture spilled into the one object', () => {
     const reload = blk.ops.find((op) => op.opcode === 'load' && op.attrs.width === 4)!;
     const half = blk.ops.find((op) => op.opcode === 'store' && op.attrs.width === 2)!;
     expect(half.operands[0]).toBe(reload.results[0]);
-    expect(blk.ops.filter((op) => op.opcode === 'store').every((op) => op.attrs.volatile === true)).toBe(true);
+    // the slot's own store and reload stay qualified, as the published reading had them; the
+    // access through the reload, which that reading never saw, is left plain
+    expect(reload.attrs.volatile).toBe(true);
+    expect(blk.ops.find((op) => op.opcode === 'store' && op.attrs.width === 4)!.attrs.volatile).toBe(true);
+    expect(half.attrs.volatile).toBeUndefined();
   });
 
   test('reads the reload as the capture under a writer that may reach the slot where only bytes go through it', () => {
