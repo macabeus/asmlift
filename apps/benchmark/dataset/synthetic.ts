@@ -17106,6 +17106,25 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern s32 gN;\nextern u32 gB[], gV[];\nvoid keptlitsym(void);',
     proto: { keptlitsym: { returnsVoid: true } },
   },
+  // keptsymsym: keptlitsym with a symbol's word in place of the literal one. alias.c tells two
+  // symbols apart as it does a literal and a symbol, though the link may place the one on the
+  // other, so plain, cse forwards the stored value to the reload (frontend/device-pins.ts
+  // `pinKeptDeadStores`, `punned` past two known roots). The other toolchains are controls.
+  {
+    sym: 'keptsymsym',
+    src:
+      'extern s32 gN;\n' +
+      'extern u32 gA[], gW;\n' +
+      'void g1(s32 x);\n' +
+      'void keptsymsym(void)\n' +
+      '{\n' +
+      '    *(volatile u32 *)&gA[1] = gN; gW = 5; g1(gA[1]);\n' +
+      '}',
+    features: [],
+    toolchains: FIVE,
+    ctx: 'extern s32 gN;\nextern u32 gA[], gW;\nvoid g1(s32 x);\nvoid keptsymsym(void);',
+    proto: { keptsymsym: { returnsVoid: true }, g1: { params: 1, returnsVoid: true } },
+  },
   // dmahalf: a halfword device register written 0x18000, then 0x8000 in an arm. A `strh` stores the
   // low halfword, and agbcc's cse compares the stored mode's constant (-32768 both times), so plain,
   // the recompile drops the arm's store (frontend/device-pins.ts `cseKey`). The other toolchains
