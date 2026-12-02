@@ -15454,6 +15454,98 @@ export const SYNTHETIC: SynthSpec[] = [
       m: { params: 1, returnsVoid: true },
     },
   },
+  // sw_fallpre_m2a (EntityCreate's cases 111, 121 and 135): item 19's PRE values, spelled two ways.
+  // agbcc's gcse PRE inserts the later switches' `x - 21`, `x - 8`, ... at the end of the first
+  // switch's dispatch and of the arms that lack them, and reload's `reload_cse_move2add`
+  // (reload1.c:9535) builds each from the register already holding the one before (`subs r3, #0x2d;
+  // adds r3, #0x18`), while the arm falling into `case 3:` computes its own as `x - 21`. One word on
+  // both edges, so raise/unpre.ts reads the two as one linear form. Six later switches, because the
+  // same source with the first five alone lifted already. agbcc declined it ('the case fallen into
+  // takes a value from the switch edge'); ido7.1, gcc2.7.2kmc, gcc2.7.2 and mwcc_242_81 have no
+  // gcse+move2add pair and lift it already.
+  {
+    sym: 'sw_fallpre_m2a',
+    src:
+      'extern s32 gOut[16]; extern u8 gA[128]; extern volatile s32 gReg; extern s32 gV[32];\n' +
+      'void sw_fallpre_m2a(s32 x, s32 c)\n' +
+      '{\n' +
+      '    s32 v0 = gV[0], v1 = gV[1];\n' +
+      '    if (c) {\n' +
+      '        gOut[0] = x - 45;\n' +
+      '        gOut[1] = x - 21;\n' +
+      '        gOut[2] = x - 8;\n' +
+      '        gOut[3] = x - 64;\n' +
+      '        gOut[4] = x - 7;\n' +
+      '        gOut[5] = x - 90;\n' +
+      '    } else {\n' +
+      '        switch (x) {\n' +
+      '        case 1: break;\n' +
+      '        case 2:\n' +
+      '            gA[2] = v0;\n' +
+      '            while (gReg < 0) ;\n' +
+      '            /* fallthrough */\n' +
+      '        case 3: gA[3] = v1; break;\n' +
+      '        case 4: gA[4] = v0; break;\n' +
+      '        case 5: gA[5] = v1; break;\n' +
+      '        case 6: gA[6] = v0; break;\n' +
+      '        case 7: gA[7] = v1; break;\n' +
+      '        case 8: gA[8] = v0; break;\n' +
+      '        }\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 45: gA[20] = v0; break;\n' +
+      '    case 46: gA[21] = v1; break;\n' +
+      '    case 47: gA[22] = v0; break;\n' +
+      '    case 48: gA[23] = v1; break;\n' +
+      '    case 49: gA[24] = v0; break;\n' +
+      '    case 50: gA[25] = v1; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 21: gA[28] = v1; break;\n' +
+      '    case 22: gA[29] = v0; break;\n' +
+      '    case 23: gA[30] = v1; break;\n' +
+      '    case 24: gA[31] = v0; break;\n' +
+      '    case 25: gA[32] = v1; break;\n' +
+      '    case 26: gA[33] = v0; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 8: gA[36] = v0; break;\n' +
+      '    case 9: gA[37] = v1; break;\n' +
+      '    case 10: gA[38] = v0; break;\n' +
+      '    case 11: gA[39] = v1; break;\n' +
+      '    case 12: gA[40] = v0; break;\n' +
+      '    case 13: gA[41] = v1; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 64: gA[44] = v1; break;\n' +
+      '    case 65: gA[45] = v0; break;\n' +
+      '    case 66: gA[46] = v1; break;\n' +
+      '    case 67: gA[47] = v0; break;\n' +
+      '    case 68: gA[48] = v1; break;\n' +
+      '    case 69: gA[49] = v0; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 7: gA[52] = v0; break;\n' +
+      '    case 8: gA[53] = v1; break;\n' +
+      '    case 9: gA[54] = v0; break;\n' +
+      '    case 10: gA[55] = v1; break;\n' +
+      '    case 11: gA[56] = v0; break;\n' +
+      '    case 12: gA[57] = v1; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 90: gA[60] = v1; break;\n' +
+      '    case 91: gA[61] = v0; break;\n' +
+      '    case 92: gA[62] = v1; break;\n' +
+      '    case 93: gA[63] = v0; break;\n' +
+      '    case 94: gA[64] = v1; break;\n' +
+      '    case 95: gA[65] = v0; break;\n' +
+      '    }\n' +
+      '    gOut[15] = v0 + v1;\n' +
+      '}',
+    features: ['fallthrough', 'break', 'dense'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'],
+    proto: { sw_fallpre_m2a: { returnsVoid: true } },
+  },
   {
     sym: 'spillu8max',
     src:
