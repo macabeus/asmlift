@@ -16928,6 +16928,65 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern u8 gK[];\nextern u32 gA[];\nvoid dmamixch(void);',
     proto: { dmamixch: { returnsVoid: true } },
   },
+  // keptknown: a RAM word written through a `volatile` cast, then reloaded and written again, with
+  // an access to another known address between — a symbol past a literal cell, a byte literal past
+  // a symbol cell. agbcc's alias.c tells two constant addresses apart by the addresses alone, so cse
+  // forwards the stored value across them and flow deletes the first store plain
+  // (frontend/device-pins.ts `knownApart`). The other toolchains keep every store and are controls.
+  {
+    sym: 'keptknown',
+    src:
+      'extern s32 gN;\n' +
+      'extern u32 gA[], gB[];\n' +
+      'void keptknown(void)\n' +
+      '{\n' +
+      '    u32 y;\n' +
+      '    *(volatile u32 *)0x2000600 = gN; gB[0] = 5; y = *(u32 *)0x2000600; *(u32 *)0x2000600 = y + 1;\n' +
+      '    *(volatile u32 *)gA = 9; *(u8 *)0x2000700 = 6; y = gA[0]; gA[0] = y + 1;\n' +
+      '}',
+    features: ['device-access'],
+    toolchains: FIVE,
+    ctx: 'extern s32 gN;\nextern u32 gA[], gB[];\nvoid keptknown(void);',
+    proto: { keptknown: { returnsVoid: true } },
+  },
+  // keptalias: a RAM word written through a `volatile` cast, then its upper halfword read and the
+  // word written again. agbcc's flow asks alias sets before addresses, so a `u16` read of a word's
+  // bytes does not keep the first store, and plain, the recompile deletes it
+  // (frontend/device-pins.ts `oneAliasSet`). The other toolchains are controls.
+  {
+    sym: 'keptalias',
+    src:
+      'extern s32 gN;\n' +
+      'extern u32 gV[];\n' +
+      'void keptalias(void)\n' +
+      '{\n' +
+      '    u32 x;\n' +
+      '    *(volatile u32 *)gV = gN; x = ((u16 *)gV)[1]; gV[0] = x + 7;\n' +
+      '}',
+    features: ['device-access'],
+    toolchains: FIVE,
+    ctx: 'extern s32 gN;\nextern u32 gV[];\nvoid keptalias(void);',
+    proto: { keptalias: { returnsVoid: true } },
+  },
+  // deadbyte: a RAM word declared plain, stored, read through a `volatile` byte cast nothing uses,
+  // and stored again. The read is what keeps the first store on every compiler; left plain under
+  // the plain declaration, it is dropped and the recompile deletes that store as dead
+  // (frontend/dead-reads.ts `readsStoredCell`). KMC hoists the read above both stores, and drops
+  // the first store all the same.
+  {
+    sym: 'deadbyte',
+    src:
+      'extern s32 gN;\n' +
+      'extern u32 gV[];\n' +
+      'void deadbyte(void)\n' +
+      '{\n' +
+      '    gV[0] = gN; *(volatile u8 *)((u8 *)gV + 1); gV[0] = 7;\n' +
+      '}',
+    features: ['device-access'],
+    toolchains: FIVE,
+    ctx: 'extern s32 gN;\nextern u32 gV[];\nvoid deadbyte(void);',
+    proto: { deadbyte: { returnsVoid: true } },
+  },
   // dmahalf: a halfword device register written 0x18000, then 0x8000 in an arm. A `strh` stores the
   // low halfword, and agbcc's cse compares the stored mode's constant (-32768 both times), so plain,
   // the recompile drops the arm's store (frontend/device-pins.ts `cseKey`). The other toolchains
