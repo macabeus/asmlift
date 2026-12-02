@@ -23541,7 +23541,9 @@ export const SYNTHETIC: SynthSpec[] = [
       'extern u16 gH[64];\n' +
       'void use(u32 a, u32 b, u32 c, u32 d);\n' +
       'void frspill_inl(u16 x, u16 y);',
-    proto: { use: { params: 4, returnsVoid: true }, frspill_inl: { returnsVoid: true } },
+    // `use` typed in full: a bare count is a lower bound, under which the `*(u32 *)res = 0` store at
+    // [sp,#0] may be a fifth word for it, and the row declines on that instead
+    proto: { use: { params: ['u32', 'u32', 'u32', 'u32'], returnsVoid: true }, frspill_inl: { returnsVoid: true } },
   },
   {
     sym: 'frspill_idx',
