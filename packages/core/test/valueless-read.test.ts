@@ -182,8 +182,8 @@ test('the SAME global without the map’s `volatile` is no dead read: the declar
   const src = lift(lone, true, new Map([[0x03000100, [gInfo(false)]]]));
   expect(src).not.toMatch(/gStatus;/);
   expect(src).not.toMatch(/volatile/);
-  // …save a read of the word the store before it wrote: cse forwards a plain one the stored value,
-  // so the machine reading it back was a `volatile` cast's (frontend/dead-reads.ts `readsStore`)
+  // …save a read of the word the store before it wrote: dropped, it may take that store with it, so
+  // it is stamped (frontend/dead-reads.ts `readsStore`)
   expect(lift(NAMED, true, new Map([[0x03000100, [gInfo(false)]]]))).toMatch(/volatile/);
 });
 

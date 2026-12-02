@@ -430,7 +430,7 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     expect(src).toContain('    *(volatile s32 *)((63 & v0) << 2 | 128 << 19) = &gA;\n');
     // A byte read (hand-edited) is an extension cse does not serve, in alias set 0, and keeps the
     // store plain. A halfword one is in another alias set than the word, which flow tells apart from
-    // the cell, so the store it is read past is pinned (below).
+    // the cell, so the store it is read past is pinned (the 'another alias set' test).
     const other = decompile('f', reread.replace('\tldr\tr0, [r1]\n', '\tldrb\tr0, [r1]\n'), ARMV4T_AGBCC).source;
     expect(other).not.toContain('volatile');
   });

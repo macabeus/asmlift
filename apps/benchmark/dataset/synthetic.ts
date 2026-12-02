@@ -17049,8 +17049,7 @@ export const SYNTHETIC: SynthSpec[] = [
   // The store is through another root than the cell's, and still in another alias set as a cast
   // (frontend/device-pins.ts `pinKeptDeadStores`, `punned`). ido 7.1 and mwcc match. gcc 2.7.2
   // and KMC lift it wrong, an open gap no pin covers there: compiled, the cast spelling's
-  // recompile passes `gN` to `g1` without the reload (as for the fixed-scalar-against-indexed-store
-  // spelling, likely MEM_IN_STRUCT_P; their source is not at hand to prove it).
+  // recompile passes `gN` to `g1` without the reload.
   {
     sym: 'punreloadptr',
     src:

@@ -350,7 +350,7 @@ function oneAliasSet(a: number, b: number, aliasSets: boolean): boolean {
 /** Are `a` and `b` two MEMs at addresses known at compile time — a literal, a symbol plus a constant
  *  — whose bytes do not overlap? agbcc's cse and flow canonicalize an address register set once to
  *  the constant its note names (alias.c `canon_rtx`), and `memrefs_conflict_p` decides two constant
- *  addresses by the addresses alone (alias.c:1042-1068), before any alias-set or `char` rule: a
+ *  addresses by the addresses alone (alias.c:1042-1070), before any alias-set or `char` rule: a
  *  literal and a symbol never conflict, two literals or one symbol only where their bytes overlap.
  *  This is `mayAlias`'s rule for two known roots. A register set twice is no constant to alias.c, and
  *  reading it as one costs a qualifier where the asking pass only adds pins. */
@@ -635,23 +635,24 @@ export function pinOverwrittenStores(
  *  The second is no deleted store: a word reload the machine kept past a store of the cell's bytes
  *  in another alias set, through the cell's own base or another, in its block or past it on a
  *  path cse's extended block follows, was written through a `union` (alias set 0); printed as a
- *  cast, cse serves the reload the stored value (`punned`, below).
+ *  cast, cse serves the reload the stored value (`punned`).
  *  Of two stores to one MEM in one basic block — one base, offset and width — with no call between
- *  and no access between that may
- *  alias it, agbcc's flow deletes the earlier as dead (flow.c:2041-2052 finds the later one on
- *  `mem_set_list`), wherever its dead-code pass runs (`deletesRedundantStores`: from -O1). So the
- *  machine keeping both proves the earlier one `volatile`, through a base nothing places too: a
- *  channel pointer built by `orr`, loaded from a table or read from a global, which the window above
- *  never reaches. A word load of the cell between, with no store before it that clears cse's record
- *  of the cell, keeps nothing: cse serves it the stored value (`WORD`), and no read is left (`p[0] =
- *  x; y = p[0]; p[0] = y + 1;` loses its first store). Not through the frame: flow records no store
- *  through `sp` (flow.c:2362-2368), and a frame address is a `laddr` plus anything. Two bases are one where cse makes them one register
+ *  and no access between that may alias it, agbcc's flow deletes the earlier as dead (flow.c:2041-2052
+ *  finds the later one on `mem_set_list`), wherever its dead-code pass runs
+ *  (`deletesRedundantStores`: from -O1). So the machine keeping both proves the earlier one
+ *  `volatile`, through a base nothing places too: a channel pointer built by `orr`, loaded from a
+ *  table or read from a global, which the window above never reaches. A word load of the cell
+ *  between, with no store before it that clears cse's record of the cell, keeps nothing: cse serves
+ *  it the stored value (`WORD`), and no read is left (`p[0] = x; y = p[0]; p[0] = y + 1;` loses its
+ *  first store). Not through the frame: flow records no store through `sp` (flow.c:2362-2368), and a
+ *  frame address is a `laddr` plus anything. Two bases are one where cse makes them one register
  *  (`cseKey`). An access between may alias the cell (flow.c:2335-2350, 2760-2771): through that
- *  base when its bytes overlap in one alias set (`oneAliasSet`); through another, unless the two are two known addresses (a literal,
- *  a symbol plus a constant: alias.c tells them apart by the addresses, `knownApart`), a `char` one
- *  always (alias set 0) and any one without alias sets (`strictAliasing`). Of another type under
- *  alias sets it may not, and plain, the store is gone; one of the same type that did alias kept
- *  both stores plain, and pinning there costs a qualifier, never a store. */
+ *  base when its bytes overlap in one alias set (`oneAliasSet`); through another, unless the two are
+ *  two known addresses (a literal, a symbol plus a constant: alias.c tells them apart by the
+ *  addresses, `knownApart`), a `char` one always (alias set 0) and any one without alias sets
+ *  (`strictAliasing`). Of another type under alias sets it may not, and plain, the store is gone;
+ *  one of the same type that did alias kept both stores plain, and pinning there costs a qualifier,
+ *  never a store. */
 function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void {
   const defOf = defsOf(irBlocks);
   const ids = new Map<Value, number>();
@@ -708,8 +709,9 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
       // separately computed address the offsets show disjoint (compiled: sa3 `Player_HitWithoutRings`
       // reloads after `strb` through `r6 + 0x2b`) — in alias set 0 (`char`), in the cell's own
       // alias set (its width), or in any without alias sets, unless the two are two known addresses
-      // (`knownApart`). One cse can tell apart forwards across it: a `u16` store to another object, or `p[4] = 7` and
-      // `((u16 *)p)[4] = 7` through the cell's own base (compiled, each loses the first store).
+      // (`knownApart`). One cse can tell apart forwards across it: a `u16` store to another object,
+      // or `p[4] = 7` and `((u16 *)p)[4] = 7` through the cell's own base (compiled, each loses the
+      // first store).
       // Read as forwarding where it did not, a store the machine kept is pinned, at a qualifier's
       // cost. A join is no exception: the arms' stores cross-jumped into one after cse ran (sa3
       // `sub_80322D8`: `if (c) p->x |= 1; else p->x &= ~1; p->x &= ~0x20;` is `.L147: str r0,
