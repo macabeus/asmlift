@@ -232,7 +232,7 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
   // halfword, so 0x18000 and 0x8000 are one value there. Verbatim agbcc, `u32 k = 0x18000; d[1] = k;
   // h[0] = k; if (gS[0] == 1) h[0] = 0x8000;` through `vu16 *h = (vu16 *)0x4000200`: the arm builds
   // 0x8000 by `mov`+`lsl`, and plain, the recompile folds the HImode subreg of 0x18000 to -32768 and
-  // drops the arm's `strh` (unicorn: 84 of 300 runs). Keyed by the whole word, neither was pinned.
+  // drops the arm's `strh` (unicorn: 84 of 300 runs).
   test('a narrow device store a past-the-branch store of the same low bytes overwrites is volatile', () => {
     const narrow =
       'f:\n\tldr\tr1, .L4\n\tldr\tr2, .L4+0x4\n\tmov\tr0, #0xc0\n\tlsl\tr0, r0, #0x9\n' +

@@ -443,7 +443,7 @@ function overwritten(
   };
   // The value a store writes, as cse compares it (`cseKey`): one key the two share. `op`'s cell
   // holds `op`'s value, so a word load of it after `op` is that value too: cse records the store's
-  // value for its MEM and serves such a load from it (a narrow one it extends, and does not), so
+  // value for its MEM and serves such a load from it (not a narrow one, which it extends), so
   // `d[0] = d[0];` in an arm past `d[0] = x;` stores what the cell holds. Under `cseOnly` that load
   // has to be one the walk met after `op`, and a key over a load `op` may alias (`[…]`) is not
   // `op`'s value past `op`: cse reloads it there.
@@ -470,8 +470,9 @@ function overwritten(
     return mine === undefined || theirs === undefined || mayAlias(theirs, mine, cseOnly!.aliasSets);
   };
   // Along `ops`: 'hit' at a store that overwrites `op` — in one C block with it (`straight`), any; in
-  // one extended block, one storing the same value — 'stop' at a call or at a store that writes the
-  // cell another value past its block, else 'open': the path goes on past the block.
+  // one extended block, one storing the same value — 'stop' at a call, at any other store that
+  // overwrites it, and under `cseOnly` at a store that may alias its cell; else 'open': the path
+  // goes on past the block.
   const scan = (ops: readonly Op[], straight: boolean, at: Block): 'hit' | 'stop' | 'open' => {
     for (const later of ops) {
       if (later.opcode === 'call') {
@@ -618,8 +619,8 @@ export function pinOverwrittenStores(
  *  machine keeping both proves the earlier one `volatile`, through a base nothing places too: a
  *  channel pointer built by `orr`, loaded from a table or read from a global, which the window above
  *  never reaches. A word load of the cell between with no store before it keeps nothing: cse serves
- *  it the stored value (`WORD`), and no read is left (`p[0] = x; y = p[0]; p[0] = y + 1;` loses its first store). Not
- *  through the frame: flow records no store through `sp` (flow.c:2362-2368), and a frame address is
+ *  it the stored value (`WORD`), and no read is left (`p[0] = x; y = p[0]; p[0] = y + 1;` loses its
+ *  first store). Not through the frame: flow records no store through `sp` (flow.c:2362-2368), and a frame address is
  *  a `laddr` plus anything. Two bases are one where cse makes them one register
  *  (`cseKey`). An access between may alias the cell (flow.c:2335-2350, 2760-2771): through that
  *  base when its bytes overlap; through another, unless the two are two symbols, a `char` one
@@ -717,10 +718,10 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
  *  `volatile`. A narrow one too, though only as the C spells it: through an `int` temporary the
  *  load is an extension and its store a truncation, which cse keeps, but `h[0] = h[0];` in its own
  *  mode is the no-op (compiled, both `ldrh` and `strh` go), and the lift may print either. Only a
- *  plain load, as cse records no `volatile` MEM (cse.c:7138-7149). Between the two, a call clears every record and a store through the
- *  cell's root that overlaps it changes the cell, so either keeps the store plain; a store through
- *  another root that may alias the cell clears it as well, and pinning there costs a qualifier,
- *  never a store. Not through the frame, as `pinKeptDeadStores`. */
+ *  plain load, as cse records no `volatile` MEM (cse.c:7138-7149). Between the two, a call clears
+ *  every record and a store through the cell's root that overlaps it changes the cell, so either
+ *  keeps the store plain; a store through another root that may alias the cell clears it as well,
+ *  and pinning there costs a qualifier, never a store. Not through the frame, as `pinKeptDeadStores`. */
 function pinKeptCellCopies(irBlocks: readonly Block[]): void {
   const defOf = defsOf(irBlocks);
   const blockOf = new Map<Op, Block>();

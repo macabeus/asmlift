@@ -16930,8 +16930,8 @@ export const SYNTHETIC: SynthSpec[] = [
   },
   // dmahalf: a halfword device register written 0x18000, then 0x8000 in an arm. A `strh` stores the
   // low halfword, and agbcc's cse compares the stored mode's constant (-32768 both times), so plain,
-  // the recompile drops the arm's store; keyed by the whole register word the two were two values
-  // (frontend/device-pins.ts `cseKey`). The other toolchains are controls.
+  // the recompile drops the arm's store (frontend/device-pins.ts `cseKey`). The other toolchains
+  // are controls.
   {
     sym: 'dmahalf',
     src:
@@ -16951,7 +16951,7 @@ export const SYNTHETIC: SynthSpec[] = [
   },
   // dmaeqarm: a byte device register written 1, then 1 again in the arm of `gS[0] == 1`, where agbcc
   // stores the compared register. cse records the jump's equivalence, so plain, the recompile drops
-  // the arm's store (frontend/device-pins.ts `valueKey`). The other toolchains are controls.
+  // the arm's store (frontend/device-pins.ts `valueKeys`). The other toolchains are controls.
   {
     sym: 'dmaeqarm',
     src:
