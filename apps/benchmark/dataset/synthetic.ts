@@ -17045,6 +17045,28 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'union U { u32 w; u16 h[2]; };\nextern s32 gN;\nextern union U gV;\nvoid g1(s32 x);\nvoid punreload(void);',
     proto: { punreload: { returnsVoid: true }, g1: { params: 1, returnsVoid: true } },
   },
+  // punreloadptr: punreload with the halfword stored through a pointer to the union, `gQ == &gA`.
+  // The store is through another root than the cell's, and still in another alias set as a cast
+  // (frontend/device-pins.ts `pinKeptDeadStores`, `punned`). ido 7.1 and mwcc match. gcc 2.7.2
+  // and KMC lift it wrong, an open gap no pin covers there: the cast spelling is a scalar at a
+  // fixed address against an indexed store through a pointer, which their alias.c reads as
+  // apart (MEM_IN_STRUCT_P), so the recompile passes `gN` to `g1` without the reload.
+  {
+    sym: 'punreloadptr',
+    src:
+      'union U { u32 w; u16 h[2]; };\n' +
+      'extern s32 gN;\n' +
+      'extern union U gA, *gQ;\n' +
+      'void g1(s32 x);\n' +
+      'void punreloadptr(void)\n' +
+      '{\n' +
+      '    gA.w = gN; gQ->h[1] = 5; g1(gA.w);\n' +
+      '}',
+    features: [],
+    toolchains: FIVE,
+    ctx: 'union U { u32 w; u16 h[2]; };\nextern s32 gN;\nextern union U gA, *gQ;\nvoid g1(s32 x);\nvoid punreloadptr(void);',
+    proto: { punreloadptr: { returnsVoid: true }, g1: { params: 1, returnsVoid: true } },
+  },
   // dmahalf: a halfword device register written 0x18000, then 0x8000 in an arm. A `strh` stores the
   // low halfword, and agbcc's cse compares the stored mode's constant (-32768 both times), so plain,
   // the recompile drops the arm's store (frontend/device-pins.ts `cseKey`). The other toolchains
