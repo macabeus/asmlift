@@ -379,6 +379,17 @@ function cellsIn(key: string): Cell[] {
   }));
 }
 
+/** The block control falls into from `b`, without a jump: a `cond_br`'s last successor, as the
+ *  frontends build it, or a `br` that only marks a fall-through. */
+function fallsInto(b: Block): Block | undefined {
+  const term = b.ops[b.ops.length - 1];
+  return term?.opcode === 'cond_br'
+    ? term.successors?.[1]?.block
+    : term?.opcode === 'br' && term.attrs.fallthrough === true
+      ? term.successors?.[0]?.block
+      : undefined;
+}
+
 /** The stores pinned as `overwritten` are those a later store overwrites with no call between to
  *  clear what agbcc knows of memory. Plain, agbcc deletes one of the two: the earlier as dead when
  *  both are in one basic block (flow.c:1962), or the later as storing what the cell already holds
@@ -499,16 +510,6 @@ function overwritten(
   // Each block is walked once per (joined, straight) state.
   const seen = new Set<string>();
   const ids = new Map<Block, number>();
-  // The block control falls into from `b`, without a jump: a `cond_br`'s last successor, as the
-  // frontends build it, or a `br` that only marks a fall-through.
-  const fallsInto = (b: Block): Block | undefined => {
-    const term = b.ops[b.ops.length - 1];
-    return term?.opcode === 'cond_br'
-      ? term.successors?.[1]?.block
-      : term?.opcode === 'br' && term.attrs.fallthrough === true
-        ? term.successors?.[0]?.block
-        : undefined;
-  };
   const step = (b: Block, joined: boolean, straight: boolean) => {
     return flow
       .forward(b, joined)
@@ -618,10 +619,10 @@ export function pinOverwrittenStores(
  *  `mem_set_list`), wherever its dead-code pass runs (`deletesRedundantStores`: from -O1). So the
  *  machine keeping both proves the earlier one `volatile`, through a base nothing places too: a
  *  channel pointer built by `orr`, loaded from a table or read from a global, which the window above
- *  never reaches. A word load of the cell between with no store before it keeps nothing: cse serves
- *  it the stored value (`WORD`), and no read is left (`p[0] = x; y = p[0]; p[0] = y + 1;` loses its
- *  first store). Not through the frame: flow records no store through `sp` (flow.c:2362-2368), and a frame address is
- *  a `laddr` plus anything. Two bases are one where cse makes them one register
+ *  never reaches. A word load of the cell between, with no store before it that clears cse's record
+ *  of the cell, keeps nothing: cse serves it the stored value (`WORD`), and no read is left (`p[0] =
+ *  x; y = p[0]; p[0] = y + 1;` loses its first store). Not through the frame: flow records no store
+ *  through `sp` (flow.c:2362-2368), and a frame address is a `laddr` plus anything. Two bases are one where cse makes them one register
  *  (`cseKey`). An access between may alias the cell (flow.c:2335-2350, 2760-2771): through that
  *  base when its bytes overlap; through another, unless the two are two symbols, a `char` one
  *  always (alias set 0) and any one without alias sets (`strictAliasing`). Of another type under
@@ -629,12 +630,6 @@ export function pinOverwrittenStores(
  *  both stores plain, and pinning there costs a qualifier, never a store. */
 function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void {
   const defOf = defsOf(irBlocks);
-  const preds = new Map<Block, number>();
-  for (const blk of irBlocks) {
-    for (const n of successorsOf(blk)) {
-      preds.set(n, (preds.get(n) ?? 0) + 1);
-    }
-  }
   const ids = new Map<Value, number>();
   const idOf = (x: Value): number => ids.get(x) ?? ids.set(x, ids.size).get(x)!;
   const keys = new Map<Value, string>();
@@ -660,13 +655,30 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
       }
       const width = op.attrs.width as number;
       const [root, from] = cellOf(base, op.attrs.off as number);
-      // Has a store gone by since `op`? cse forwards a load of the cell only where none has: one
-      // through a separately computed address may clear its record even where the offsets show
-      // none overlaps (compiled: sa3 `Player_HitWithoutRings` reloads after `strb` through `r6 + 0x2b`).
-      // Nor in a join: there `op` may be the arms' stores cross-jumped into it after cse ran, when
-      // the load was another block's (sa3 `sub_80322D8`: `if (c) p->x |= 1; else p->x &= ~1;
-      // p->x &= ~0x20;` is `.L147: str r0, [r7, #4]; ldr r0, [r7, #4]`).
-      let stored = (preds.get(blk) ?? 0) > 1;
+      // Has a store gone by since `op` that clears cse's record of its cell (cse.c `invalidate`)? Then
+      // cse reloads the cell and forwards nothing. One that may alias it does: a store not to the
+      // cell's own base register at a displacement — so through another root, or through a
+      // separately computed address the offsets show disjoint (compiled: sa3 `Player_HitWithoutRings`
+      // reloads after `strb` through `r6 + 0x2b`) — in alias set 0 (`char`), in the cell's own
+      // alias set (its width), or in any without alias sets, unless the two are two symbols. One
+      // cse can tell apart forwards across it: a `u16` store to another object, or `p[4] = 7` and
+      // `((u16 *)p)[4] = 7` through the cell's own base (compiled, each loses the first store).
+      // Read as forwarding where it did not, a store the machine kept is pinned, at a qualifier's
+      // cost. A join is no exception: the arms' stores cross-jumped into one after cse ran (sa3
+      // `sub_80322D8`: `if (c) p->x |= 1; else p->x &= ~1; p->x &= ~0x20;` is `.L147: str r0,
+      // [r7, #4]; ldr r0, [r7, #4]`) are the machine of a store in the join the C wrote
+      // `volatile`, and printed plain there, cse forwards and the store is gone.
+      let stored = false;
+      const clears = (later: Op, theirs: string, w: number | undefined): boolean => {
+        const char = later.attrs.width === 1 || later.attrs.elemSize === 1;
+        const twoSymbols = root.startsWith('@') && theirs.startsWith('@');
+        return (
+          (later.opcode === 'store' || later.opcode === 'astore') &&
+          !twoSymbols &&
+          (theirs !== root || later.operands[0] !== base) &&
+          (char || !aliasSets || w === undefined || w === width)
+        );
+      };
       for (const later of blk.ops.slice(at + 1)) {
         const through = later.operands[0];
         const sized = later.opcode === 'store' || later.opcode === 'load';
@@ -684,7 +696,7 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
           if ((char || !aliasSets) && !(root.startsWith('@') && theirs.startsWith('@'))) {
             return;
           }
-          stored ||= later.opcode !== 'load';
+          stored ||= clears(later, theirs, (later.attrs.width ?? later.attrs.elemSize) as number | undefined);
           continue;
         }
         const w = later.attrs.width as number | undefined;
@@ -705,7 +717,7 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
         if (!sized || w === undefined || (by < from + width && by + w > from)) {
           return;
         }
-        stored ||= later.opcode !== 'load';
+        stored ||= clears(later, theirs, w);
       }
     });
   }
@@ -766,12 +778,13 @@ function pinKeptCellCopies(irBlocks: readonly Block[]): void {
       if (cell === undefined || from === undefined || from.root !== cell.root || from.at !== cell.at) {
         return;
       }
-      // Back from the store to the load, through blocks of one predecessor: one extended block.
+      // Back from the store to the load, through blocks of one predecessor that falls into them: the
+      // extended block as `overwritten` walks it under `cseOnly`, not an arm behind a taken branch.
       let b: Block | undefined = blk;
       let upTo = at;
       while (b !== undefined && b !== blockOf.get(load)) {
         const one: Block[] = preds.get(b) ?? [];
-        if (!clear(b.ops.slice(0, upTo), cell) || one.length !== 1) {
+        if (!clear(b.ops.slice(0, upTo), cell) || one.length !== 1 || fallsInto(one[0]!) !== b) {
           return;
         }
         b = one[0];

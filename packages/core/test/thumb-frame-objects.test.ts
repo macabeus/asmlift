@@ -432,6 +432,55 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     expect(other).not.toContain('volatile');
   });
 
+  // …in a join too, and across a store cse tells apart from the cell. Verbatim agbcc, `u32 *p =
+  // (u32 *)(0x2000600 | ((gK[0] & 0xf) << 2)); if (gK[1]) g1(1); *(vu32 *)p = gN; y = p[0]; p[0] =
+  // y + 1;`: the join's `str; ldr; str` is the source's, and plain, cse forwards and the first store
+  // is gone (300 of 300 runs). So is it with `p[4] = 7;` between, through the cell's own base at a
+  // displacement: cse proves the two disjoint.
+  test('a store its block overwrites past a word read of its cell is volatile in a join and across a disjoint store', () => {
+    const tail =
+      '\tldr\tr0, [r4]\n\tadd\tr0, r0, #0x1\n\tstr\tr0, [r4]\n\tpop\t{r4}\n\tpop\t{r0}\n\tbx\tr0\n.L5:\n' +
+      '\t.align\t2, 0\n.L4:\n\t.word\tgK\n\t.word\t0x2000600\n\t.word\tgN\n';
+    const joined =
+      'f:\n\tpush\t{r4, lr}\n\tldr\tr2, .L4\n\tldrb\tr1, [r2]\n\tmov\tr0, #0xf\n\tand\tr0, r0, r1\n' +
+      '\tlsl\tr4, r0, #0x2\n\tldr\tr0, .L4+0x4\n\torr\tr4, r4, r0\n\tldrb\tr0, [r2, #0x1]\n\tcmp\tr0, #0\n' +
+      '\tbeq\t.L3\t@cond_branch\n\tmov\tr0, #0x1\n\tbl\tg1\n.L3:\n\tldr\tr0, .L4+0x8\n\tldr\tr0, [r0]\n' +
+      '\tstr\tr0, [r4]\n' +
+      tail;
+    expect(decompile('f', joined, ARMV4T_AGBCC).source).toContain('*(volatile s32 *)');
+    const disjoint =
+      'f:\n\tldr\tr0, .L3\n\tldrb\tr0, [r0]\n\tmov\tr1, #0xf\n\tand\tr1, r1, r0\n\tlsl\tr1, r1, #0x2\n' +
+      '\tldr\tr0, .L3+0x4\n\torr\tr1, r1, r0\n\tldr\tr0, .L3+0x8\n\tldr\tr0, [r0]\n\tstr\tr0, [r1]\n' +
+      '\tmov\tr0, #0x7\n\tstr\tr0, [r1, #0x10]\n\tldr\tr0, [r1]\n\tadd\tr0, r0, #0x1\n\tstr\tr0, [r1]\n' +
+      '\tbx\tlr\n.L4:\n\t.align\t2, 0\n.L3:\n\t.word\tgK\n\t.word\t0x2000600\n\t.word\tgN\n';
+    expect(decompile('f', disjoint, ARMV4T_AGBCC).source).toContain('*(volatile s32 *)');
+    // A `char` store through a separately computed address (verbatim agbcc, `((u8 *)p)[0x2b] = 7;`)
+    // clears cse's record: it reloads the cell, and the machine keeps the store plain.
+    const computed = disjoint.replace(
+      '\tmov\tr0, #0x7\n\tstr\tr0, [r1, #0x10]\n',
+      '\tadd\tr2, r1, #0\n\tadd\tr2, r2, #0x2b\n\tmov\tr0, #0x7\n\tstrb\tr0, [r2]\n',
+    );
+    expect(decompile('f', computed, ARMV4T_AGBCC).source).not.toContain('volatile');
+  });
+
+  // …and a store of what its cell was read to hold is cse's no-op only in the arm it falls into:
+  // `y = gA[0]; if (gK[1] == 0) g1(gK[2]); else gA[0] = y;`, agbcc's code (its cell moved to `gA`'s
+  // second word by hand, as a bare `gA` prints by its declaration's qualifier alone), keeps the else
+  // arm's store behind the taken branch plain: nothing is pinned.
+  test('a store of what its cell was read to hold behind a taken branch stays plain', () => {
+    const jumped =
+      'f:\n\tpush\t{lr}\n\tldr\tr3, .L5\n\tldr\tr1, [r3, #0x4]\n\tldr\tr2, .L5+0x4\n\tldrb\tr0, [r2, #0x1]\n' +
+      '\tcmp\tr0, #0\n\tbne\t.L3\t@cond_branch\n\tldrb\tr0, [r2, #0x2]\n\tbl\tg1\n\tb\t.L4\n.L6:\n' +
+      '\t.align\t2, 0\n.L5:\n\t.word\tgA\n\t.word\tgK\n.L3:\n\tstr\tr1, [r3, #0x4]\n.L4:\n\tpop\t{r0}\n\tbx\tr0\n';
+    expect(decompile('f', jumped, ARMV4T_AGBCC).source).not.toContain('volatile');
+    // With the arm the fall-through (hand-edited), it is pinned.
+    const fallen =
+      'f:\n\tpush\t{lr}\n\tldr\tr3, .L5\n\tldr\tr1, [r3, #0x4]\n\tldr\tr2, .L5+0x4\n\tldrb\tr0, [r2, #0x1]\n' +
+      '\tcmp\tr0, #0\n\tbeq\t.L3\t@cond_branch\n\tstr\tr1, [r3, #0x4]\n\tb\t.L4\n.L3:\n\tldrb\tr0, [r2, #0x2]\n' +
+      '\tbl\tg1\n.L4:\n\tpop\t{r0}\n\tbx\tr0\n.L6:\n\t.align\t2, 0\n.L5:\n\t.word\tgA\n\t.word\tgK\n';
+    expect(decompile('f', fallen, ARMV4T_AGBCC).source).toContain('volatile');
+  });
+
   // …and cse's rule holds outside the device window too, through a RAM object written by a
   // `volatile` cast: `p = (vu32 *)gV; p[0] = gN; if (gS[0] == 2) { p[1] = gN; if (gS[1] == 3) p[0] =
   // gN; }`, verbatim agbcc. The innermost arm is in the first store's extended block, and plain,
