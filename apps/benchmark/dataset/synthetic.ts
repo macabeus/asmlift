@@ -23200,10 +23200,51 @@ export const SYNTHETIC: SynthSpec[] = [
   },
   // A FRAME ADDRESS RELOAD SPILLED INTO ITS OWN FRAME (frontend/frame-objects.ts `SelfHeldSlot`).
   // A pointer set to a frame address and live across a loop that needs every register gets no hard
-  // register, and reload spills it into a word of the frame the one object keeps: KMC gcc 2.7.2
-  // spills `&b[0]` (`addiu a2,sp,24 / sw a2,68(sp)` … `lw a2,68(sp) / addu v0,a2,v0 / sb s0,0(v0)`)
-  // beside `a[i]`, whose index may reach the slot, so only byte accesses go through the reload. The
-  // kl2dct function sub_08031438 is this shape on agbcc.
+  // register, and reload spills it into a word of the frame the one object keeps: agbcc inlines
+  // `step(&x, &y)` and spills both addresses (`mov r1, sp / add r1, #4 / str r1, [sp,#8]` …
+  // `ldr r1, [sp,#8] / strh r2, [r1]`), and spills `x` and `y` themselves as words read back with
+  // `mov r1, sp / ldrh r2, [r1,#0x10]` (`narrowReadsOfWords`); KMC gcc 2.7.2 spills `&b[0]`
+  // (`addiu a2,sp,24 / sw a2,68(sp)` … `lw a2,68(sp) / addu v0,a2,v0 / sb s0,0(v0)`) beside
+  // `a[i]`, whose index may reach the slot, so only byte accesses go through the reload. The
+  // kl2dct functions sub_0800E8A0 and sub_08031438 are these shapes.
+  {
+    sym: 'frspill_inl',
+    src:
+      'extern u32 gA[16];\n' +
+      'extern u8 gK[64];\n' +
+      'extern u8 gN;\n' +
+      'extern u16 gH[64];\n' +
+      'void use(u32 a, u32 b, u32 c, u32 d);\n' +
+      'static inline void step(u16 *px, u16 *py)\n' +
+      '{\n' +
+      '    u16 x = *px, y = *py; u32 j;\n' +
+      '    u32 v0 = gA[0], v1 = gA[1], v2 = gA[2], v3 = gA[3], v4 = gA[4], v5 = gA[5], v6 = gA[6], v7 = gA[7];\n' +
+      '    for (j = 0; j < gN; j++) {\n' +
+      '        use(v0, v1, v2, v3); use(v4, v5, v6, v7);\n' +
+      '        use(v0 + v4, v1 + v5, v2 + v6, v3 + v7);\n' +
+      '        if (gH[j] == 7) x = y + 1;\n' +
+      '    }\n' +
+      '    *px = x; *py = y;\n' +
+      '}\n' +
+      'void frspill_inl(u16 x, u16 y)\n' +
+      '{\n' +
+      '    u8 res[4]; u8 i;\n' +
+      '    *(u32 *)res = 0;\n' +
+      '    for (i = 0; i < 3; i++) res[i] = gK[i + x];\n' +
+      '    step(&x, &y);\n' +
+      '    use(x, y, res[0], res[gN & 3]);\n' +
+      '}',
+    features: ['array', 'variable-index', 'multi-arg', 'narrow'],
+    toolchains: ['agbcc'],
+    ctx:
+      'extern u32 gA[16];\n' +
+      'extern u8 gK[64];\n' +
+      'extern u8 gN;\n' +
+      'extern u16 gH[64];\n' +
+      'void use(u32 a, u32 b, u32 c, u32 d);\n' +
+      'void frspill_inl(u16 x, u16 y);',
+    proto: { use: { params: 4, returnsVoid: true }, frspill_inl: { returnsVoid: true } },
+  },
   {
     sym: 'frspill_idx',
     src:
