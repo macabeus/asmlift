@@ -542,6 +542,7 @@ function auditFrame({
       arrayOrder: target.compilerBehaviors.addressTakenArrayOrder,
       arrayAlignment: target.compilerBehaviors.addressTakenArrayAlignment,
       bigEndian: target.capabilities.endianness === 'big',
+      reloads: flow.reloads,
       fail,
     });
     return { policy: 'one-object', sinks };
@@ -1529,6 +1530,8 @@ interface AddressFlow {
    *  values `steppedPointers` finds over two (`twoObjects`). Where one is `stepped` every use of it
    *  but an access refuses as the merge; otherwise every use refuses */
   readonly merged: ReadonlySet<Value>;
+  /** the reloads of self-held slots read as their captures (`selfHeldSlots`) */
+  readonly reloads: ReadonlySet<Value>;
 }
 
 function addressFlow(
@@ -1641,6 +1644,7 @@ function addressFlow(
     floor: stepped.floor,
     merges: merges ?? stepped.merges,
     merged,
+    reloads: new Set(reloads.keys()),
   };
 }
 
@@ -3216,6 +3220,7 @@ function keepAsOneObject({
   arrayOrder,
   arrayAlignment,
   bigEndian,
+  reloads,
   fail,
 }: {
   oneObject: FrameRange;
@@ -3231,6 +3236,8 @@ function keepAsOneObject({
   arrayAlignment: TargetDescription['compilerBehaviors']['addressTakenArrayAlignment'];
   /** the target reads a word's low-order bytes at its highest address (`capabilities.endianness`) */
   bigEndian: boolean;
+  /** the reloads of self-held slots (`AddressFlow.reloads`) */
+  reloads: ReadonlySet<Value>;
   fail: Refuse;
 }): void {
   const kept = `the bytes [sp,#${from}) to [sp,#${to}) kept as one object`;
@@ -3330,11 +3337,15 @@ function keepAsOneObject({
   // nothing here sees, so a spin on such a byte compiles unqualified; the per-object stamp has the
   // same gap (`stampObjects`: not on an ordinary `&local` argument).
   //
-  // …and on every access where a capture is spilled into a self-held slot (`spilledInto`): the
-  // published reading it replaces qualified them, and a reload spill is a frame store the machine
-  // makes each time round a loop, which plain the recompile's loop pass may keep in a register
-  // through a poll and write once (contracts.ts `sunkStore` refuses that spelling).
-  const reread = uses.publishedToWriter.size > 0 || uses.spilledInto.size > 0;
+  // …and where a capture is spilled into a self-held slot (`spilledInto`), on every access the
+  // published reading it replaces qualified: those through the object, not those through a reload
+  // of the slot, which that reading never saw as accesses. A reload spill is a frame store the
+  // machine makes each time round a loop, which plain the recompile's loop pass may keep in a
+  // register through a poll and write once (contracts.ts `sunkStore` refuses that spelling); an
+  // access through a reload is at an address read from memory, which that pass does not move.
+  const reread = (access: FrameAccessOp | undefined): boolean =>
+    access !== undefined &&
+    (uses.publishedToWriter.size > 0 || (uses.spilledInto.size > 0 && !reloads.has(access.through)));
   // …and declared as SEVERAL objects where the accesses prove the bytes are several
   // (`provenParts`), each rewritten on its own: an access through a member at `k` lands on the
   // part that holds `k`, at `k` less the part's start. Only on a compiler that places address-
@@ -3375,7 +3386,7 @@ function keepAsOneObject({
     for (const op of blk.ops) {
       const at = memberAt.get(op.operands[0]);
       const access = op.opcode === 'load' || op.opcode === 'store';
-      if (reread && uses.accessOps.has(op)) {
+      if (reread(uses.accessOps.get(op))) {
         op.attrs = { ...op.attrs, volatile: true };
       }
       if (access && at !== undefined) {
