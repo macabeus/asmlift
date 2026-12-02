@@ -13,7 +13,7 @@ import {
 import { type Block, type Op, type Value, mkOp, mkValue } from '../src/ir/core';
 import { T } from '../src/ir/types';
 import { without } from '../src/l3/gates';
-import { ARMV4T_AGBCC, PPC_MWCC, type TargetDescription } from '../src/target';
+import { ARMV4T_AGBCC, MIPS_GCC, PPC_MWCC, type TargetDescription } from '../src/target';
 
 const {
   addressFlow,
@@ -1093,5 +1093,70 @@ describe('a capture spilled into the one object', () => {
       return [...halfThrough(r, i, v), s, c, store(s.results[0], c.results[0], 0, 4)];
     };
     expect(() => kept(spilled(other))).toThrow('the address is published rather than passed as an argument');
+  });
+});
+
+// agbcc spills a `u16` with `str` and, Thumb having no sp-relative halfword load, reads it back
+// with `mov rX, sp / ldrh rY, [rX,#k]`: two widths at one byte of the one object, beside a runtime
+// index, which no union view is spelled for (frame-objects.ts `narrowReadsOfWords`).
+describe('a narrow read of a word in the one object', () => {
+  const kept = (blk: Block, target: TargetDescription = ARMV4T_AGBCC) =>
+    auditFrameObjects({
+      name: 'f',
+      irBlocks: [blk],
+      ownedLocals: { from: 0, to: 8 },
+      declaredLocals: { from: 0, to: 8 },
+      usedSlotOffsets: new Set(),
+      capturedObjectIsTheWholeFrame: false,
+      movedCaptures: new Set(),
+      returnsWithoutHiddenPointer: declaresNoHiddenPointer,
+      symbols: undefined,
+      target,
+      oneObject: { from: 0, to: 8 },
+    });
+  // `u8 a[4]` read at a runtime index, and the word at 4 accessed as `word` then as `narrow`, each
+  // an `[op, width, displacement]`
+  const spill = (word: ['load' | 'store', number], narrow: ['load' | 'store', number, number]): Block => {
+    const [i, v] = [value(), value()];
+    const [a, w1, w2] = [laddr(0), laddr(4), laddr(4)];
+    const at = mkOp('add', { operands: [a.results[0], i], results: [value()] });
+    const access = (to: Value, [kind, width, off]: ['load' | 'store', number, number]): Op =>
+      kind === 'load' ? load(to, off, width) : store(to, v, off, width);
+    const ops = [a, w1, w2, at, load(at.results[0], 0, 1), store(w1.results[0], v, 0, 4)];
+    ops.push(access(w1.results[0], [word[0], 4, word[1]]), access(w2.results[0], narrow), ret());
+    return { params: [i, v], ops };
+  };
+  const twoWidths = 'is accessed 4 and 2 bytes wide';
+
+  test('reads a halfword load of a word low half as the word, narrowed', () => {
+    const blk = spill(['load', 0], ['load', 2, 0]);
+    expect(kept(blk)).toEqual({ policy: 'one-object', sinks: [] });
+    const loads = blk.ops.filter((op) => op.opcode === 'load');
+    expect(loads.map((op) => [op.attrs.off, op.attrs.width])).toEqual([
+      [0, 1],
+      [4, 4],
+      [4, 4],
+    ]);
+    const narrowed = blk.ops[blk.ops.indexOf(loads[2]) + 1];
+    expect(narrowed.opcode).toBe('zext');
+    expect(narrowed.operands[0]).toBe(loads[2].results[0]);
+    expect(narrowed.attrs.width).toBe(16);
+  });
+
+  test('keeps the refusal for the high half, a narrow store, and the other end of a big-endian word', () => {
+    expect(() => kept(spill(['load', 0], ['load', 2, 2]))).toThrow(twoWidths);
+    expect(() => kept(spill(['load', 0], ['store', 2, 0]))).toThrow(twoWidths);
+    expect(() => kept(spill(['load', 0], ['load', 2, 0]), MIPS_GCC)).toThrow(twoWidths);
+  });
+
+  test('reads the low half of a big-endian word at its highest address', () => {
+    const blk = spill(['load', 0], ['load', 2, 2]);
+    expect(kept(blk, MIPS_GCC)).toEqual({ policy: 'one-object', sinks: [] });
+    const loads = blk.ops.filter((op) => op.opcode === 'load');
+    expect(loads.map((op) => [op.attrs.off, op.attrs.width])).toEqual([
+      [0, 1],
+      [4, 4],
+      [4, 4],
+    ]);
   });
 });

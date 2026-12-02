@@ -541,6 +541,7 @@ function auditFrame({
       returnsWithoutHiddenPointer,
       arrayOrder: target.compilerBehaviors.addressTakenArrayOrder,
       arrayAlignment: target.compilerBehaviors.addressTakenArrayAlignment,
+      bigEndian: target.capabilities.endianness === 'big',
       fail,
     });
     return { policy: 'one-object', sinks };
@@ -3214,6 +3215,7 @@ function keepAsOneObject({
   returnsWithoutHiddenPointer,
   arrayOrder,
   arrayAlignment,
+  bigEndian,
   fail,
 }: {
   oneObject: FrameRange;
@@ -3227,6 +3229,8 @@ function keepAsOneObject({
   returnsWithoutHiddenPointer: (callee: string) => boolean;
   arrayOrder: TargetDescription['compilerBehaviors']['addressTakenArrayOrder'];
   arrayAlignment: TargetDescription['compilerBehaviors']['addressTakenArrayAlignment'];
+  /** the target reads a word's low-order bytes at its highest address (`capabilities.endianness`) */
+  bigEndian: boolean;
   fail: Refuse;
 }): void {
   const kept = `the bytes [sp,#${from}) to [sp,#${to}) kept as one object`;
@@ -3277,33 +3281,30 @@ function keepAsOneObject({
   // is stamped with the views its accesses use (`unionViews`) and declared as that union
   // (structure/memory-access.ts `laddrType`), where every access to it is a fixed offset on the object itself,
   // aligned to its own width — the cases `unionRefusal` names refuse as before.
-  const widthAt = new Map<number, number>();
-  let twoWidths: { b: number; had: number; width: number } | undefined;
   for (const m of uses.members) {
     if (m.at < from || m.at + m.width > to) {
       fail(`an access of ${m.width} bytes at [sp,#${m.at}) reaches past ${kept}`);
     }
-    if (m.width === 1) {
-      continue;
-    }
-    for (let b = m.at; b < m.at + m.width; b++) {
-      const had = widthAt.get(b);
-      if (had !== undefined && had !== m.width) {
-        twoWidths ??= { b, had, width: m.width };
-      }
-      widthAt.set(b, m.width);
-    }
   }
+  let { widthAt, twoWidths } = memberWidths(uses.members);
   if (twoWidths !== undefined) {
     // any runtime index, a byte one too, and wherever its reach lies: `indexedWidth` leaves width
     // 1 out because a char access agrees with every width, but a union view is spelled for fixed
     // offsets on the object alone, and an indexed access is not one (the rewrite below refuses it)
     const why = unionRefusal({ from, to, uses, indexed: uses.indexed.size > 0 });
-    if (why !== null) {
+    // …and where no union is spelled, a narrow read of a word is read as that word, narrowed
+    // (`narrowReadsOfWords`), wherever that leaves one width at every byte
+    const narrowed = why === null ? undefined : narrowReadsOfWords(uses.fixed, bigEndian);
+    const after = narrowed === undefined ? undefined : memberWidths(narrowed.members);
+    if (why !== null && (after === undefined || after.twoWidths !== undefined)) {
       fail(
         `the byte at [sp,#${twoWidths.b}] of ${kept} is accessed ${twoWidths.had} and ${twoWidths.width} bytes ` +
           `wide, ${STALE_ACROSS_TYPES}, and ${why}`,
       );
+    }
+    if (narrowed !== undefined && after !== undefined) {
+      narrowed.rewrite(irBlocks);
+      ({ widthAt, twoWidths } = after);
     }
   }
   for (const [b, had] of widthAt) {
@@ -3426,6 +3427,87 @@ function keepAsOneObject({
     stampPartElements(irBlocks, laddrs, uses.accessOps);
   }
   irBlocks[0].ops.unshift(...(arrayOrder === 'descending' ? [...laddrs].reverse() : laddrs));
+}
+
+/** The width every byte of the one object is accessed at, past bytes, and the first byte two
+ *  widths meet at (`b`, the width it `had` and the `width` that met it), if any. */
+function memberWidths(members: readonly { readonly at: number; readonly width: number }[]): {
+  widthAt: Map<number, number>;
+  twoWidths: { b: number; had: number; width: number } | undefined;
+} {
+  const widthAt = new Map<number, number>();
+  let twoWidths: { b: number; had: number; width: number } | undefined;
+  for (const m of members) {
+    if (m.width === 1) {
+      continue;
+    }
+    for (let b = m.at; b < m.at + m.width; b++) {
+      const had = widthAt.get(b);
+      if (had !== undefined && had !== m.width) {
+        twoWidths ??= { b, had, width: m.width };
+      }
+      widthAt.set(b, m.width);
+    }
+  }
+  return { widthAt, twoWidths };
+}
+
+/** A NARROW READ OF A WORD, READ AS THE WORD AND NARROWED. agbcc spills a `u16` with `str` and,
+ *  Thumb having no sp-relative halfword load, reads it back through `mov rX, sp / ldrh rY, [rX,#k]`
+ *  — the low half of the word it stored, at the word's own address on a little-endian target (at
+ *  `k + 2` on a big-endian one). In the one object those are two widths at one byte, which only a
+ *  union spells, and a union is spelled for no runtime index (`unionRefusal`). But the halfword read
+ *  IS the word's low half: `(u16)((s32 *)sp0)[k / 4]` reads the bytes the machine read, at the type
+ *  every other access there makes, so type-based alias analysis has no second type to reorder
+ *  across. A word qualifies where every fixed access wider than a byte that touches it is a
+ *  whole-word access at it or a narrow LOAD of its low-order bytes, and at least one is the
+ *  former; a narrow store would write half a word the word read must see, and is not rewritten. A
+ *  byte access anywhere in it shares alias set 0 with every type, so it is left as it is. The
+ *  narrowed loads, with the members as they read once narrowed, or undefined where none qualify. */
+function narrowReadsOfWords(
+  fixed: FrameUses['fixed'],
+  bigEndian: boolean,
+): { members: { readonly at: number; readonly width: number }[]; rewrite: (irBlocks: Block[]) => void } | undefined {
+  const lowAt = (word: number, width: number) => (bigEndian ? word + 4 - width : word);
+  const words = new Set(fixed.filter((f) => f.width === 4).map((f) => f.at));
+  const qualifies = (word: number): boolean => {
+    const wide = fixed.filter((f) => f.width > 1 && overlaps(f.at, f.width, word, 4));
+    return wide.every((f) => (f.width === 4 && f.at === word) || (f.isLoad && f.at === lowAt(word, f.width)));
+  };
+  const narrowed = fixed.filter(
+    (f) =>
+      f.isLoad &&
+      f.width > 1 &&
+      f.width < 4 &&
+      f.op.opcode === 'load' &&
+      [...words].some((w) => f.at === lowAt(w, f.width) && qualifies(w)),
+  );
+  if (narrowed.length === 0) {
+    return undefined;
+  }
+  const toWord = (width: number): number => (bigEndian ? 4 - width : 0);
+  const loads = new Set(narrowed.map((f) => f.op));
+  return {
+    members: fixed
+      .filter((f) => f.op.opcode === 'load' || f.op.opcode === 'store')
+      .map((f) => (loads.has(f.op) ? { at: f.at - toWord(f.width), width: 4 } : f)),
+    rewrite: (irBlocks) => {
+      for (const blk of irBlocks) {
+        blk.ops = blk.ops.flatMap((op) => {
+          if (!loads.has(op)) {
+            return [op];
+          }
+          const width = op.attrs.width as number;
+          const extend = op.attrs.signed === true ? 'sext' : 'zext';
+          const narrow = op.results[0];
+          const word = mkValue(T.unk(32));
+          op.attrs = { ...op.attrs, width: 4, signed: false, off: (op.attrs.off as number) - toWord(width) };
+          op.results = [word];
+          return [op, mkOp(extend, { operands: [word], results: [narrow], attrs: { width: width * 8 } })];
+        });
+      }
+    },
+  };
 }
 
 /** THE PARTS THE ACCESSES PROVE `[from, to)` IS MADE OF, lowest first — or the whole range, one
