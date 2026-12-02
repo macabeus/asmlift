@@ -16987,6 +16987,64 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern s32 gN;\nextern u32 gV[];\nvoid deadbyte(void);',
     proto: { deadbyte: { returnsVoid: true } },
   },
+  // deadarm: a RAM word declared plain, stored, then a byte of another object read through a
+  // `volatile` cast in a conditional arm, and the word stored again. The read alone makes the arm;
+  // left plain under the plain declaration, it is dropped, the branch goes, both stores fall in one
+  // block, and the recompile deletes the first (frontend/dead-reads.ts `keepsStore`).
+  {
+    sym: 'deadarm',
+    src:
+      'extern s32 gN;\n' +
+      'extern u8 gK[], gS[];\n' +
+      'extern u32 gV[];\n' +
+      'void deadarm(void)\n' +
+      '{\n' +
+      '    gV[0] = gN; if (gS[0]) *(volatile u8 *)gK; gV[0] = 7;\n' +
+      '}',
+    features: ['branch', 'device-access'],
+    toolchains: FIVE,
+    ctx: 'extern s32 gN;\nextern u8 gK[], gS[];\nextern u32 gV[];\nvoid deadarm(void);',
+    proto: { deadarm: { returnsVoid: true } },
+  },
+  // deadalias: a word stored through a pointer read from a global, a byte of a plain-declared array
+  // read through a `volatile` cast nothing uses, and the word stored again. The byte read may read
+  // the store, which is why the machine keeps it; left plain, it is dropped and the recompile
+  // deletes the first store (frontend/dead-reads.ts `keepsStore`).
+  {
+    sym: 'deadalias',
+    src:
+      'extern s32 gN;\n' +
+      'extern u32 gA[];\n' +
+      'extern u32 *gQ;\n' +
+      'void deadalias(void)\n' +
+      '{\n' +
+      '    u32 *q = gQ; *q = gN; *(volatile u8 *)gA; *q = 7;\n' +
+      '}',
+    features: ['device-access'],
+    toolchains: FIVE,
+    ctx: 'extern s32 gN;\nextern u32 gA[];\nextern u32 *gQ;\nvoid deadalias(void);',
+    proto: { deadalias: { returnsVoid: true } },
+  },
+  // punreload: a union's word stored, its upper halfword stored, and the word reloaded for a call.
+  // A union is alias set 0, so agbcc reloads; the lift prints the two accesses as casts, in two
+  // alias sets, and plain, cse forwards the stored word past the halfword store
+  // (frontend/device-pins.ts `pinKeptDeadStores`). The other toolchains are controls.
+  {
+    sym: 'punreload',
+    src:
+      'union U { u32 w; u16 h[2]; };\n' +
+      'extern s32 gN;\n' +
+      'extern union U gV;\n' +
+      'void g1(s32 x);\n' +
+      'void punreload(void)\n' +
+      '{\n' +
+      '    gV.w = gN; gV.h[1] = 5; g1(gV.w);\n' +
+      '}',
+    features: [],
+    toolchains: FIVE,
+    ctx: 'union U { u32 w; u16 h[2]; };\nextern s32 gN;\nextern union U gV;\nvoid g1(s32 x);\nvoid punreload(void);',
+    proto: { punreload: { returnsVoid: true }, g1: { params: 1, returnsVoid: true } },
+  },
   // dmahalf: a halfword device register written 0x18000, then 0x8000 in an arm. A `strh` stores the
   // low halfword, and agbcc's cse compares the stored mode's constant (-32768 both times), so plain,
   // the recompile drops the arm's store (frontend/device-pins.ts `cseKey`). The other toolchains
