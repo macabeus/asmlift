@@ -628,6 +628,12 @@ export function pinOverwrittenStores(
  *  both stores plain, and pinning there costs a qualifier, never a store. */
 function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void {
   const defOf = defsOf(irBlocks);
+  const preds = new Map<Block, number>();
+  for (const blk of irBlocks) {
+    for (const n of successorsOf(blk)) {
+      preds.set(n, (preds.get(n) ?? 0) + 1);
+    }
+  }
   const ids = new Map<Value, number>();
   const idOf = (x: Value): number => ids.get(x) ?? ids.set(x, ids.size).get(x)!;
   const keys = new Map<Value, string>();
@@ -656,7 +662,10 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
       // Has a store gone by since `op`? cse forwards a load of the cell only where none has: one
       // through a separately computed address may clear its record even where the offsets show
       // none overlaps (compiled: sa3 `Player_HitWithoutRings` reloads after `strb` through `r6 + 0x2b`).
-      let stored = false;
+      // Nor in a join: there `op` may be the arms' stores cross-jumped into it after cse ran, when
+      // the load was another block's (sa3 `sub_80322D8`: `if (c) p->x |= 1; else p->x &= ~1;
+      // p->x &= ~0x20;` is `.L147: str r0, [r7, #4]; ldr r0, [r7, #4]`).
+      let stored = (preds.get(blk) ?? 0) > 1;
       for (const later of blk.ops.slice(at + 1)) {
         const through = later.operands[0];
         const sized = later.opcode === 'store' || later.opcode === 'load';
