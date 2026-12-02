@@ -340,6 +340,17 @@ function mayAlias(a: Cell, b: Cell, aliasSets: boolean): boolean {
   return a.width === 1 || b.width === 1 || !aliasSets || a.width === b.width;
 }
 
+/** Are `a` and `b` two MEMs at addresses known at compile time — a literal, a symbol plus a constant
+ *  — whose bytes do not overlap? agbcc's cse and flow canonicalize an address register set once to
+ *  the constant its note names (alias.c `canon_rtx`), and `memrefs_conflict_p` decides two constant
+ *  addresses by the addresses alone (alias.c:1042-1068), before any alias-set or `char` rule: a
+ *  literal and a symbol never conflict, two literals or one symbol only where their bytes overlap.
+ *  This is `mayAlias`'s rule for two known roots. A register set twice is no constant to alias.c, and
+ *  reading it as one costs a qualifier where the asking pass only adds pins. */
+function knownApart(a: Cell, b: Cell): boolean {
+  return !a.root.startsWith('%') && !b.root.startsWith('%') && !mayAlias(a, b, true);
+}
+
 /** The MEM a load or store `op` names (`Cell`). Undefined without an address. */
 function cellParts(defOf: ReadonlyMap<Value, Op>, op: Op, idOf: (x: Value) => number): Cell | undefined {
   const base = op.operands[0];
@@ -624,7 +635,8 @@ export function pinOverwrittenStores(
  *  x; y = p[0]; p[0] = y + 1;` loses its first store). Not through the frame: flow records no store
  *  through `sp` (flow.c:2362-2368), and a frame address is a `laddr` plus anything. Two bases are one where cse makes them one register
  *  (`cseKey`). An access between may alias the cell (flow.c:2335-2350, 2760-2771): through that
- *  base when its bytes overlap; through another, unless the two are two symbols, a `char` one
+ *  base when its bytes overlap; through another, unless the two are two known addresses (a literal,
+ *  a symbol plus a constant: alias.c tells them apart by the addresses, `knownApart`), a `char` one
  *  always (alias set 0) and any one without alias sets (`strictAliasing`). Of another type under
  *  alias sets it may not, and plain, the store is gone; one of the same type that did alias kept
  *  both stores plain, and pinning there costs a qualifier, never a store. */
@@ -635,8 +647,8 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
   const keys = new Map<Value, string>();
   const keyOf = (x: Value): string => keys.get(x) ?? keys.set(x, cseKey(defOf, x, 4, idOf)).get(x)!;
   const constOf = (x: Value): number | undefined => constWord({ defs: defOf }, x) ?? undefined;
-  // The cell an access names: its root — a literal, a symbol, or any value as cse keys it — and the
-  // constant offset from that root.
+  // The cell an access names: its root — `#` a literal, `@` a symbol, or `%` and any value as cse
+  // keys it, so a known root is one `Cell` reads as known — and the constant offset from that root.
   const cellOf = (x: Value, off: number): [string, number] => {
     const lit = constOf(x);
     const r = lit !== undefined ? undefined : rootAndAddend(defOf, constOf, x);
@@ -645,7 +657,7 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
       ? ['#', lit + off]
       : d?.opcode === 'gaddr'
         ? [`@${d.attrs.sym as string}`, r!.addend + off]
-        : [r === undefined ? keyOf(x) : keyOf(r.root), (r?.addend ?? 0) + off];
+        : [`%${r === undefined ? keyOf(x) : keyOf(r.root)}`, (r?.addend ?? 0) + off];
   };
   for (const blk of irBlocks) {
     blk.ops.forEach((op, at) => {
@@ -660,8 +672,8 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
       // cell's own base register at a displacement — so through another root, or through a
       // separately computed address the offsets show disjoint (compiled: sa3 `Player_HitWithoutRings`
       // reloads after `strb` through `r6 + 0x2b`) — in alias set 0 (`char`), in the cell's own
-      // alias set (its width), or in any without alias sets, unless the two are two symbols. One
-      // cse can tell apart forwards across it: a `u16` store to another object, or `p[4] = 7` and
+      // alias set (its width), or in any without alias sets, unless the two are two known addresses
+      // (`knownApart`). One cse can tell apart forwards across it: a `u16` store to another object, or `p[4] = 7` and
       // `((u16 *)p)[4] = 7` through the cell's own base (compiled, each loses the first store).
       // Read as forwarding where it did not, a store the machine kept is pinned, at a qualifier's
       // cost. A join is no exception: the arms' stores cross-jumped into one after cse ran (sa3
@@ -689,9 +701,19 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
           continue;
         }
         const [theirs, by] = cellOf(through!, sized ? (later.attrs.off as number) : 0);
+        // Two known addresses whose bytes do not overlap neither alias nor clear (`knownApart`): a
+        // store or a `char` read of `gB` between `*(u32 *)0x2000600 = gN;` and its forwarded reload
+        // leaves that store dead, as does a store to the word at 0x2000604 (compiled, each loses the
+        // first store plain). Not through an `aload` or `astore`, whose index leaves no constant.
+        if (
+          sized &&
+          knownApart({ root, at: from, width }, { root: theirs, at: by, width: later.attrs.width as number })
+        ) {
+          continue;
+        }
         if (theirs !== root) {
           // Another root may alias the cell — a `char` access always, any one without alias sets —
-          // unless the two are two symbols.
+          // unless the two are two symbols (an indexed access through one, here).
           const char = later.attrs.width === 1 || later.attrs.elemSize === 1;
           if ((char || !aliasSets) && !(root.startsWith('@') && theirs.startsWith('@'))) {
             return;

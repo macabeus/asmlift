@@ -6,6 +6,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { decompile } from '../src/pipeline';
+import { globalsFromContext } from '../src/proto-context';
 import type { SymbolMap } from '../src/symbols';
 import { ARMV4T_AGBCC } from '../src/target';
 import { dc } from './helpers';
@@ -461,6 +462,43 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
       '\tadd\tr2, r1, #0\n\tadd\tr2, r2, #0x2b\n\tmov\tr0, #0x7\n\tstrb\tr0, [r2]\n',
     );
     expect(decompile('f', computed, ARMV4T_AGBCC).source).not.toContain('volatile');
+  });
+
+  // …and across an access to another known address, whatever its width: alias.c decides two constant
+  // addresses by the addresses alone. Verbatim agbcc, `*(vu32 *)0x2000600 = gN; gB[0] = 5; y =
+  // *(u32 *)0x2000600; *(u32 *)0x2000600 = y + 1;`, and the same with the store to `gA` and the
+  // literal between, to the word at 0x2000700 or 0x2000604, or a byte to 0x2000700: plain, cse
+  // forwards across it and the first store is gone (300 of 300 runs each).
+  test('a store its block overwrites past a word read of its cell is volatile across an access to another known address', () => {
+    const across = (cell: string, other: string, between = '\tmov\tr0, #0x5\n\tstr\tr0, [r1]\n') =>
+      'f:\n\tldr\tr2, .L3\n\tldr\tr0, .L3+0x4\n\tldr\tr0, [r0]\n\tstr\tr0, [r2]\n\tldr\tr1, .L3+0x8\n' +
+      between +
+      '\tldr\tr0, [r2]\n\tadd\tr0, r0, #0x1\n\tstr\tr0, [r2]\n\tbx\tlr\n.L4:\n\t.align\t2, 0\n.L3:\n' +
+      `\t.word\t${cell}\n\t.word\tgN\n\t.word\t${other}\n`;
+    const byte = '\tmov\tr0, #0x5\n\tstrb\tr0, [r1]\n';
+    // `gA` declared, as a bare one prints by its declaration's qualifier alone
+    const arrays = globalsFromContext('extern u32 gA[], gB[];', 'c');
+    for (const [cell, other, between] of [
+      ['0x2000600', 'gB', undefined],
+      ['gA', '0x2000600', undefined],
+      ['0x2000600', '0x2000700', undefined],
+      ['0x2000600', '0x2000604', undefined],
+      ['0x2000600', '0x2000700', byte],
+      ['gA', '0x2000700', byte],
+    ] as const) {
+      const src = decompile('f', across(cell, other, between), ARMV4T_AGBCC, { contextGlobals: arrays }).source;
+      expect(src, `${cell} past ${other}`).toMatch(/\*\(volatile s32 \*\)(33555968|&gA) = gN;/);
+    }
+    // …and a byte READ of another known address between: verbatim agbcc, `x = gS[3]; y = *(u32
+    // *)0x2000600; *(u32 *)0x2000600 = y + x;`.
+    const read =
+      'f:\n\tldr\tr1, .L3\n\tldr\tr0, .L3+0x4\n\tldr\tr0, [r0]\n\tstr\tr0, [r1]\n\tldr\tr0, .L3+0x8\n' +
+      '\tldrb\tr2, [r0, #0x3]\n\tldr\tr0, [r1]\n\tadd\tr0, r0, r2\n\tstr\tr0, [r1]\n\tbx\tlr\n.L4:\n' +
+      '\t.align\t2, 0\n.L3:\n\t.word\t0x2000600\n\t.word\tgN\n\t.word\tgS\n';
+    expect(decompile('f', read, ARMV4T_AGBCC).source).toMatch(/\*\(volatile s32 \*\)33555968 = gN;/);
+    // A byte of the cell itself (verbatim agbcc, `*(u8 *)0x2000601 = 5;`) clears cse's record: it
+    // reloads the cell, and the machine keeps the store plain.
+    expect(decompile('f', across('0x2000600', '0x2000601', byte), ARMV4T_AGBCC).source).not.toContain('volatile');
   });
 
   // …and a store of what its cell was read to hold is cse's no-op only in the arm it falls into:
