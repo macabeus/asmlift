@@ -675,6 +675,18 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
   // for cse to forward.
   const reloaded = new Set<string>();
   const order = new Map<Block, number>(irBlocks.map((b, i) => [b, i]));
+  const preds = new Map<Block, Block[]>(irBlocks.map((b) => [b, []]));
+  for (const blk of irBlocks) {
+    for (const n of successorsOf(blk)) {
+      preds.get(n)?.push(blk);
+    }
+  }
+  // Does cse's extended block run on from `b` into `n`? Where nothing else reaches `n` — the arm `b`
+  // falls into, or one a taken branch reaches at a label nothing else jumps to — or where `n` is the
+  // join past an arm only `b` reaches, which `-fcse-skip-blocks` jumps around. Not into a loop's
+  // head, nor a join other paths reach: their label ends the block.
+  const continues = (b: Block, n: Block): boolean =>
+    (preds.get(n) ?? []).every((p) => p === b || (preds.get(p)?.length === 1 && preds.get(p)![0] === b));
   for (const blk of irBlocks) {
     for (const o of blk.ops) {
       if (o.opcode === 'load' && o.attrs.volatile !== true && o.attrs.width === WORD && o.operands[0] !== undefined) {
@@ -818,9 +830,13 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
       // branch falls into, along a taken branch to a label nothing else jumps to, and around an arm
       // into the join (`-fcse-follow-jumps`, `-fcse-skip-blocks`, both at -O2). So a reload there is
       // forwarded past a pun all the same: `gV.w = gN; gV.h[1] = 5; if (c) g1(gV.w);` passes `gN`
-      // (compiled). Every path is walked, each to its end; one cse never takes costs a qualifier.
+      // (compiled). Every such path is walked, each to its end.
       const seen = new Set<number>();
-      const work: [Block, { stored: boolean; punned: boolean }][] = successorsOf(blk).map((n) => [n, { ...path }]);
+      const next = (b: Block, state: { stored: boolean; punned: boolean }) =>
+        successorsOf(b)
+          .filter((n) => continues(b, n))
+          .map((n): [Block, { stored: boolean; punned: boolean }] => [n, { ...state }]);
+      const work = next(blk, path);
       while (work.length > 0) {
         const [b, state] = work.pop()!;
         const key = order.get(b)! * 2 + (state.punned ? 1 : 0);
@@ -836,7 +852,7 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
           continue;
         }
         if (!state.stored) {
-          work.push(...successorsOf(b).map((n): [Block, { stored: boolean; punned: boolean }] => [n, { ...state }]));
+          work.push(...next(b, state));
         }
       }
     });

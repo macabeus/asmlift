@@ -586,6 +586,15 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     expect(lift(asm)).toMatch(/\*\(volatile s32 \*\)&gV = gN;/);
     // A byte store (hand-edited) is in alias set 0, which clears cse's record: it reloads.
     expect(lift(asm.replace('strh', 'strb'))).not.toContain('volatile');
+    // With the store and the pun in the arm and the reload past the join (hand-edited), the arm
+    // falls into a label the branch also reaches, which ends cse's block: it reloads, and nothing
+    // is pinned.
+    const joined =
+      'f:\n\tpush\t{lr}\n\tldr\tr1, .L4\n\tldr\tr0, .L4+0x8\n\tldrb\tr0, [r0, #0x2]\n\tcmp\tr0, #0\n' +
+      '\tbeq\t.L3\t@cond_branch\n\tldr\tr0, .L4+0x4\n\tldr\tr0, [r0]\n\tstr\tr0, [r1]\n\tmov\tr0, #0x5\n' +
+      '\tstrh\tr0, [r1, #0x2]\n.L3:\n\tldr\tr0, [r1]\n\tbl\tg1\n\tpop\t{r0}\n\tbx\tr0\n' +
+      '.L5:\n\t.align\t2, 0\n.L4:\n\t.word\tgV\n\t.word\tgN\n\t.word\tgS\n';
+    expect(lift(joined)).not.toContain('volatile');
   });
 
   // …and a store of what its cell was read to hold is cse's no-op only in the arm it falls into:
