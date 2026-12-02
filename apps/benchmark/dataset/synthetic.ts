@@ -17174,6 +17174,68 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern u8 gK[];\nextern s32 gN;\nvoid dmahcopy(void);',
     proto: { dmahcopy: { returnsVoid: true } },
   },
+  // keptjoin: a cell written through a `volatile` cast after an `if`, read back and written again, all
+  // in the join. Plain, cse serves the word read from the first store and flow deletes that store
+  // (frontend/device-pins.ts `pinKeptDeadStores`, a join no exception). The other toolchains are
+  // controls.
+  {
+    sym: 'keptjoin',
+    src:
+      'extern u8 gK[];\n' +
+      'extern s32 gN;\n' +
+      'extern u32 gA[];\n' +
+      'void g1(s32 x);\n' +
+      'void keptjoin(void)\n' +
+      '{\n' +
+      '    u32 *p = (u32 *)gA[1];\n' +
+      '    u32 y;\n' +
+      '    if (gK[1]) g1(1);\n' +
+      '    *(volatile u32 *)p = gN; y = p[0]; p[0] = y + 1;\n' +
+      '}',
+    features: ['branch', 'device-access'],
+    toolchains: [...ALL, 'gcc2.7.2'],
+    ctx: 'extern u8 gK[];\nextern s32 gN;\nextern u32 gA[];\nvoid g1(s32 x);\nvoid keptjoin(void);',
+    proto: { keptjoin: { returnsVoid: true }, g1: { params: 1, returnsVoid: true } },
+  },
+  // keptdisjoint: keptjoin's store, read and store with no `if`, and a store between that cse tells
+  // apart from the cell: the cell's own base at a displacement (`p[4]`). Plain, cse forwards across
+  // it and the first store is gone (frontend/device-pins.ts `pinKeptDeadStores`). The other
+  // toolchains are controls.
+  {
+    sym: 'keptdisjoint',
+    src:
+      'extern s32 gN;\n' +
+      'extern u32 gA[];\n' +
+      'void keptdisjoint(void)\n' +
+      '{\n' +
+      '    u32 *p = (u32 *)gA[1];\n' +
+      '    u32 y;\n' +
+      '    *(volatile u32 *)p = gN; p[4] = 7; y = p[0]; p[0] = y + 1;\n' +
+      '}',
+    features: ['device-access'],
+    toolchains: [...ALL, 'gcc2.7.2'],
+    ctx: 'extern s32 gN;\nextern u32 gA[];\nvoid keptdisjoint(void);',
+    proto: { keptdisjoint: { returnsVoid: true } },
+  },
+  // keptcopyjmp: a plain word read and written back in the `else` arm, behind the taken branch. cse
+  // reaches only the arm it falls into, so agbcc keeps the store, and it stays plain
+  // (frontend/device-pins.ts `pinKeptCellCopies`). The other toolchains are controls.
+  {
+    sym: 'keptcopyjmp',
+    src:
+      'extern u8 gK[];\n' +
+      'extern u32 gA[];\n' +
+      'void g1(s32 x);\n' +
+      'void keptcopyjmp(void)\n' +
+      '{\n' +
+      '    u32 y = gA[1];\n' +
+      '    if (gK[1] == 0) g1(gK[2]); else gA[1] = y;\n' +
+      '}',
+    features: ['branch'],
+    toolchains: [...ALL, 'gcc2.7.2'],
+    ctx: 'extern u8 gK[];\nextern u32 gA[];\nvoid g1(s32 x);\nvoid keptcopyjmp(void);',
+    proto: { keptcopyjmp: { returnsVoid: true }, g1: { params: 1, returnsVoid: true } },
+  },
   // sw_retsib (pokeemerald GetNewBerryIdByDifficulty): every case returns on its own, so the switch
   // has no merge, and agbcc's cross-jump sends cases 3 to 6 into the `return 1;` and `return 2;` of
   // cases 1 and 2. Each arm entering two of them takes a copy of each at the `stop` reading
