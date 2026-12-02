@@ -47,7 +47,12 @@
  *     the symbol map where it lays the object out, else the declaration context): the source spelled
  *     the read plain, so the compiler kept it for some other reason — agbcc merges the identical
  *     arms of `if (g.c) x = 0x800; else x = 0x800;` (kleod's `sub_08042024`) after flow has decided
- *     which insns are dead, and the read the deleted branch tested survives, plain;
+ *     which insns are dead, and the read the deleted branch tested survives, plain. Save a read of
+ *     bytes a store earlier in its block wrote (`readsStoredCell`): the source spelled that one
+ *     through a volatile cast, `gV[0] = gN; *(vu8 *)((u8 *)gV + 1); gV[0] = 7;`, and left plain it
+ *     is dropped, and with it the first store, which every compiler measured (agbcc, ido 7.1, gcc
+ *     2.7.2, KMC) keeps for that read and the recompile deletes as dead. Stamped where the read was
+ *     plain, it costs a qualifier and a cast;
  *   • a read of the function's own frame object (`laddr`): a local nothing outside the function
  *     observes, whose dead read is a reload, not an access to keep;
  *   • any read of a function that holds an unmodelled instruction (`opaque`, frontend/opaque.ts):
@@ -140,6 +145,7 @@
 import { globalBaseOf, globalCellOf } from '../ir/alias';
 import { type Block, type Op, type Successor, type Value, forwardingTarget } from '../ir/core';
 import { deadOps, spelledWhenDead } from '../ir/discipline';
+import { OPCODES, type OpSig } from '../ir/opcodes';
 import { type Gate, firstRejection } from '../l3/gates';
 import { type FnProto, declaresVoidReturn, ownReturnWidth } from '../proto';
 import type { ContextGlobals } from '../proto-context';
@@ -173,6 +179,9 @@ export interface DeadRead {
   readonly addressesPlainRead: boolean;
   /** its address reaches one global, declared with no volatile byte where it reads (`declaredPlain`) */
   readonly declaredPlain: boolean;
+  /** a byte it reads is one a store earlier in its block wrote, with no call or other effect but a
+   *  store between (`readsStoredCell`) */
+  readonly readsStoredCell: boolean;
   /** the machine loaded it into the register the compiler discards an unused read into
    *  (`DeadReadFacts.discarded`, target.ts `discardsUnusedReadsInto`) */
   readonly discarded: boolean;
@@ -199,7 +208,7 @@ export const DEAD_READ_GATES: readonly Gate<DeadRead>[] = [
     why: 'the declaration of the object read has no volatile byte there, so the source spelled the read plain',
     sound: false,
     guardedBy: 'dead-reads.test.ts: declared-plain: a dead read of a global declared plain stays deletable',
-    rejects: (c) => c.declaredPlain,
+    rejects: (c) => c.declaredPlain && !c.readsStoredCell,
   },
   {
     id: 'frame-object',
@@ -517,6 +526,35 @@ export function pinDeadReads(
     const cell = op.opcode === 'load' ? globalCellOf(defOf, op.operands[0], op.attrs.off as number) : null;
     return declaredPlain(sym, cell?.byte ?? null, byName.get(sym), facts.declarations?.context);
   };
+  // Does a load read a byte of a named global that a store earlier in its block wrote, with no call
+  // or other effect but a store between? Cells as ir/alias.ts `globalCellOf` names them: a store
+  // through an address it cannot name is passed over, not taken for one.
+  const at = new Map<Op, [Block, number]>();
+  for (const b of irBlocks) {
+    b.ops.forEach((op, i) => at.set(op, [b, i]));
+  }
+  const readsStoredCell = (op: Op): boolean => {
+    const cell = op.opcode === 'load' ? globalCellOf(defOf, op.operands[0], op.attrs.off as number) : null;
+    const [b, i] = at.get(op) ?? [undefined, 0];
+    if (cell === null || b === undefined) {
+      return false;
+    }
+    for (const o of b.ops.slice(0, i).reverse()) {
+      if (o.opcode === 'store') {
+        const c = globalCellOf(defOf, o.operands[0], o.attrs.off as number);
+        if (
+          c?.name === cell.name &&
+          c.byte < cell.byte + (op.attrs.width as number) &&
+          cell.byte < c.byte + (o.attrs.width as number)
+        ) {
+          return true;
+        }
+      } else if ((OPCODES[o.opcode as keyof typeof OPCODES] as OpSig | undefined)?.effects === true) {
+        return false;
+      }
+    }
+    return false;
+  };
   const voidReturn = declaresVoidReturn(facts.own);
   // A branch whose two edges reach one block with the same arguments chooses nothing, so its
   // condition is no use either: agbcc at -O0 keeps `if (*vp) {}` as `ldr; cmp; beq` to the next
@@ -610,6 +648,7 @@ export function pinDeadReads(
         computed: uses.computed,
         addressesPlainRead: uses.addresses,
         declaredPlain: plainGlobal(op),
+        readsStoredCell: readsStoredCell(op),
         discarded: discarded.has(op),
         target,
       };

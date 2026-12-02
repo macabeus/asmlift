@@ -675,6 +675,32 @@ describe('the gates', () => {
     expect(run(array({}), 2)).toBe(true);
   });
 
+  // `gV[0] = gN; *(vu8 *)((u8 *)gV + 1); gV[0] = 7;` under `extern u32 gV[];`: every compiler
+  // measured keeps the byte read and both stores, and dropping the read drops the first store with
+  // it on recompile (agbcc 300 of 300 runs; ido 7.1, gcc 2.7.2 and KMC keep one `sw` of two).
+  test('declared-plain: a dead read of bytes a store earlier in its block wrote is stamped', () => {
+    const run = (storeOff: number, between?: Op) => {
+      const gv = mkOp('gaddr', { results: [mkValue(T.unk(32))], attrs: { sym: 'gV' } });
+      const value = mkValue(T.unk(32));
+      const store = mkOp('store', { operands: [gv.results[0], value], attrs: { off: storeOff, width: 4 } });
+      const load = mkOp('load', {
+        operands: [gv.results[0]],
+        results: [mkValue(T.unk(32))],
+        attrs: { off: 1, width: 1, signed: false },
+      });
+      const ops = [gv, store, ...(between === undefined ? [] : [between]), load, mkOp('ret')];
+      pinDeadReads([{ params: [value], ops }], ARMV4T_AGBCC, {
+        declarations: { context: globalsFromContext('extern u32 gV[];', 'c') },
+      });
+      return load.attrs.volatile;
+    };
+    expect(run(0)).toBe(true);
+    // a store to other bytes leaves the merged-arms reading
+    expect(run(4)).toBeUndefined();
+    // a call between ends the block's evidence
+    expect(run(0, mkOp('call', { results: [mkValue(T.unk(32))], attrs: { callee: 'g' } }))).toBeUndefined();
+  });
+
   test('a read that computes another dead read’s address is decided after it, and is then live', () => {
     // `*(volatile int *)*pp;`: the read of `pp` is the address of the kept read, not a read of its own
     const pp = mkValue(T.unk(32));
