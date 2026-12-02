@@ -7,7 +7,7 @@
 // mutation of a live value.
 import { Block, Fn, Op, Value, defOpMap, mkOp, mkValue, replaceAllUsesWith } from '../ir/core';
 import { deadOps, effectful, orderSensitive } from '../ir/discipline';
-import { NEGATED_FCMP, NEGATED_ICMP, type Opcode } from '../ir/opcodes';
+import { NEGATED_FCMP, NEGATED_ICMP, OPCODES, type OpSig, type Opcode } from '../ir/opcodes';
 import type { IrType } from '../ir/types';
 import { T } from '../ir/types';
 
@@ -721,8 +721,12 @@ export const DEFAULT_IDIOM_PATTERNS: RewritePattern[] = [
 // same test, and which one a frontend builds is an accident of how the branch was decoded — the
 // zero-test folds must match either. The ORDERED comparisons are deliberately absent: swapping the
 // operands of `a < b` is `b > a`, a different opcode, which this mechanism cannot express.
-// Membership here is about the OPCODE; a single pattern node opts back out with `ordered: true`.
-const COMMUTATIVE = new Set(['add', 'mul', 'and', 'or', 'xor', 'icmp_eq', 'icmp_ne']);
+// Membership is the OPCODE's (`OpSig.commutative`); a single pattern node opts back out with `ordered: true`.
+const COMMUTATIVE: ReadonlySet<string> = new Set(
+  Object.entries(OPCODES)
+    .filter(([, sig]) => (sig as OpSig).commutative === true)
+    .map(([opcode]) => opcode),
+);
 
 interface Binds {
   values: Map<string, Value>;

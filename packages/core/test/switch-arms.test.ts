@@ -683,7 +683,7 @@ test('a jump-table arm that FALLS THROUGH is chained, like a comparison tree\u20
   expect(out).toMatch(/case 3:[\s\S]*?\n\s*case 0:/);
   expect(out).not.toMatch(/case 3:[\s\S]*?break;[\s\S]*?case 0:/);
   // the falling arm's own effect, emitted once — `volatile`, as the merge's store to the same
-  // register overwrites it (frontend/device-pins.ts `pinOverwrittenDeviceStores`)
+  // register overwrites it (frontend/device-pins.ts `pinOverwrittenStores`)
   expect(out).toContain('*(volatile s32 *)(128 << 19) = a1;');
 });
 

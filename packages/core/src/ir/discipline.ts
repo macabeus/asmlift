@@ -5,9 +5,11 @@
 // `traps`) are facts about an OPCODE. A PLACEMENT is a fact about one OP, decided once by the pass
 // that knew it: `call` is its own opcode; `helper` is the stamp `runtime-helpers.ts` `helperOp` puts
 // on a value op the asm computed by calling a runtime routine; `device` is the `volatile` a frontend
-// puts on a memory access, decided by two pins — the device pin (frontend/device-pins.ts), for an
-// access of a device register, and the dead-read pin (frontend/dead-reads.ts), for a read at ANY
-// address whose value the lifted function never uses; `declared` is the
+// puts on a memory access, decided by pins — the device pin (frontend/device-pins.ts), for an
+// access of a device register, and beside it the kept-store pin, for a store at ANY address the
+// machine kept where the compiler deletes a redundant one (`pinOverwrittenStores`); the dead-read
+// pin (frontend/dead-reads.ts), for a read at ANY address whose value the lifted function never
+// uses; and the poll-read pin (frontend/poll-reads.ts); `declared` is the
 // stamp raise/declared-volatile.ts puts on an access of an object the symbol map declares volatile —
 // a read only where the compiler could have made it of a `volatile` — as the lift is made and again
 // when structuring starts. Every question below takes the op, so a pass

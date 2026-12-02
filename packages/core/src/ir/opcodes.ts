@@ -23,21 +23,25 @@ export interface OpSig {
   /** may fault on operands the program never actually gave it — the integer divides, on a zero
    *  divisor. Deletable and movable, but not safe to run on a path that did not run it. */
   traps?: boolean;
+  /** its two operands may be read in either order: one value however the machine ordered them. The
+   *  ordered comparisons are not — `a < b` swapped is `b > a`, another opcode. Read by the pattern
+   *  engine, the entry-value congruence (ir/entry.ts) and the device pins' cse key. */
+  commutative?: true;
 }
 
 export const OPCODES = {
   // --- pure integer ops ---
   const: { operands: 0, results: 1, requiredAttrs: ['value'] },
-  add: { operands: 2, results: 1 },
+  add: { operands: 2, results: 1, commutative: true },
   sub: { operands: 2, results: 1 },
-  mul: { operands: 2, results: 1 },
+  mul: { operands: 2, results: 1, commutative: true },
   // High word of the 32x32->64 product: `mulh` signed, `mulhu` unsigned. TRANSIENT — emitted by the
   // frontend (MIPS `mfhi` after `mult`/`multu`; PPC `mulhw`/`mulhwu`) and rewritten away by the
   // magic-division recognizer (raise/magicdiv.ts) before recovery. They carry no C spelling: a `mulh`
   // that survives to the structurer hits the `"?"` loud-fail (like a bare `clz`) — never printed.
   // Effect-free (no `effects` flag) so DCE reaps a dead one.
-  mulh: { operands: 2, results: 1 },
-  mulhu: { operands: 2, results: 1 },
+  mulh: { operands: 2, results: 1, commutative: true },
+  mulhu: { operands: 2, results: 1, commutative: true },
   neg: { operands: 1, results: 1 }, // the wrapping negation, 0 - x as a 32-bit word
   // The MATHEMATICAL negation: what Thumb's `cmn rA, rB` compares rA against when a signed branch
   // reads it (frontend/thumb.ts `lowerTerminator`). It differs from `neg` at exactly one operand,
@@ -47,9 +51,9 @@ export const OPCODES = {
   // its default arm and declines. Only the structurer spells it, as `-(s32)x`.
   neg_s: { operands: 1, results: 1 },
   not: { operands: 1, results: 1 }, // bitwise complement (`mvn`) → ~x
-  or: { operands: 2, results: 1 },
-  and: { operands: 2, results: 1 },
-  xor: { operands: 2, results: 1 },
+  or: { operands: 2, results: 1, commutative: true },
+  and: { operands: 2, results: 1, commutative: true },
+  xor: { operands: 2, results: 1, commutative: true },
   // shifts take EITHER 1 operand + `imm` attr (immediate: `lsl rD,rS,#n`) OR 2 operands
   // (register: `lsl rD,rS,rN`). Variadic so both forms verify; the structurer branches on
   // operand count (structure.ts) to print `x << n` vs `x << y`.
@@ -108,8 +112,8 @@ export const OPCODES = {
   icmp_ule: { operands: 2, results: 1 },
   icmp_ugt: { operands: 2, results: 1 },
   icmp_uge: { operands: 2, results: 1 },
-  icmp_eq: { operands: 2, results: 1 },
-  icmp_ne: { operands: 2, results: 1 },
+  icmp_eq: { operands: 2, results: 1, commutative: true },
+  icmp_ne: { operands: 2, results: 1, commutative: true },
   // Short-circuit logical connectives (`&&`/`||`), produced by the boolean short-circuit recognizer
   // (raise/shortcircuit.ts) from a value-merge diamond. Both operands are boolean-valued (0/1); the
   // result is the 0/1 connective. Distinct from bitwise `and`/`or` — the backend prints `&&`/`||`,
@@ -149,9 +153,9 @@ export const OPCODES = {
   // — a pointer walk, a reassociation, a constant fold, an idiom pattern — and a new opcode is what
   // makes each of them skip. Pure: under the default IEEE environment none of them traps, so a
   // dead one is reaped like any integer op.
-  fadd: { operands: 2, results: 1 },
+  fadd: { operands: 2, results: 1, commutative: true },
   fsub: { operands: 2, results: 1 },
-  fmul: { operands: 2, results: 1 },
+  fmul: { operands: 2, results: 1, commutative: true },
   fdiv: { operands: 2, results: 1 },
   fneg: { operands: 1, results: 1 },
   // A double LITERAL: `bits` is its IEEE pattern as sixteen hex digits (ir/float-bits.ts). Its own

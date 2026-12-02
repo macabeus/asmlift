@@ -393,8 +393,11 @@ describe('a store to a declared object', () => {
     expect(qualifiedStores(loop), loop).toBe(1);
   });
 
-  test('of an ordinary object stays plain', () => {
+  // Of an ordinary object the declaration qualifies nothing: only the first store, which plain, flow
+  // deletes as dead whatever the object (device-pins.ts `pinKeptDeadStores`), is cast volatile.
+  test('of an ordinary object qualifies only the store its block overwrites', () => {
     const src = decompile('st2v', ST2, ARMV4T_AGBCC, { symbols: mapOf(false), prototypes }).source;
-    expect(src).not.toContain('volatile');
+    expect(qualifiedStores(src), src).toBe(1);
+    expect(src).toContain('    ((u16 *)&gVolW)[1] = 2;\n');
   });
 });

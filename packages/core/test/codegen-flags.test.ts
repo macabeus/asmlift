@@ -103,8 +103,14 @@ describe('targetFor', () => {
     // every level that keeps an unused read also leaves a loop-invariant read in its loop
     expect(keepsLoopInvariantReads).toBe(true);
     // …and none keeps alias sets, which gcc's `-O2` turns on (`strictAliasingAt`), nor deletes a dead
-    // libcall, which agbcc does from `-O1` (`deletesDeadLibcallsAt`)
-    const { strictAliasing: _declared, deletesDeadLibcalls: _dead, ...declared } = DESCRIPTIONS[id].compilerBehaviors;
+    // libcall or a redundant store, which agbcc does from `-O1` (`deletesDeadLibcallsAt`,
+    // `deletesRedundantStoresAt`)
+    const {
+      strictAliasing: _declared,
+      deletesDeadLibcalls: _dead,
+      deletesRedundantStores: _stores,
+      ...declared
+    } = DESCRIPTIONS[id].compilerBehaviors;
     expect(rest).toEqual(declared);
   });
 
@@ -138,14 +144,21 @@ describe('targetFor', () => {
       keepsLoopInvariantReads: _k,
       keepsUnusedReads: _u,
       deletesDeadLibcalls: _l,
+      deletesRedundantStores: _r,
       ...rest
     } = behaviors;
-    const { strictAliasing: _d, deletesDeadLibcalls: _e, ...declared } = DESCRIPTIONS.agbcc.compilerBehaviors;
+    const {
+      strictAliasing: _d,
+      deletesDeadLibcalls: _e,
+      deletesRedundantStores: _f,
+      ...declared
+    } = DESCRIPTIONS.agbcc.compilerBehaviors;
     expect(rest).toEqual(declared);
   });
 
   // …and one more: agbcc deletes a libcall whose result nothing reads from `-O1` and at `-Os`
-  // (target.ts `deletesDeadLibcallsAt`; compiled, `int s = a / b; g(); return 0;` is `bl g` alone).
+  // (target.ts `deletesDeadLibcallsAt`; compiled, `int s = a / b; g(); return 0;` is `bl g` alone),
+  // and a store that changes nothing it can see, in the same passes (`deletesRedundantStoresAt`).
   test.each([
     [['-O0', '-mthumb-interwork'], false],
     [['-mthumb-interwork'], false],
@@ -153,7 +166,9 @@ describe('targetFor', () => {
     [['-O2', '-mthumb-interwork'], true],
     [['-Os', '-mthumb-interwork'], true],
   ] as const)('agbcc at %j deletes a dead libcall: %s', (flags, deletes) => {
-    expect(targetFor('agbcc', flags).target.compilerBehaviors.deletesDeadLibcalls === true).toBe(deletes);
+    const behaviors = targetFor('agbcc', flags).target.compilerBehaviors;
+    expect(behaviors.deletesDeadLibcalls === true).toBe(deletes);
+    expect(behaviors.deletesRedundantStores === true).toBe(deletes);
   });
 
   // …save one the flags change: under `-fshort-enums` an enum is the smallest integer its values fit,

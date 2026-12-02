@@ -21,7 +21,7 @@ import type { SymbolMap } from '../symbols';
 import type { TargetDescription } from '../target';
 import { type CallDeclarations, foldByValueArgs } from './call-plan';
 import { type DeadReadFacts, pinDeadReads } from './dead-reads';
-import { pinDeviceAccesses, pinOverwrittenDeviceStores } from './device-pins';
+import { pinDeviceAccesses, pinOverwrittenStores } from './device-pins';
 import {
   FRAME_OBJECT_AUDIT,
   type FrameObjectAudit,
@@ -123,9 +123,9 @@ export function finishLift(f: LiftFinish): Fn | FrameObjectRelift {
   if (f.memoryReturn) {
     refuseSretOutsideFrame(name, irBlocks, target);
   }
-  // A device store its block overwrites was `volatile` in the source, frame address or none
-  // (pinOverwrittenDeviceStores): plain, agbcc deletes one of the two stores.
-  pinOverwrittenDeviceStores(irBlocks, target, symbols);
+  // A device store a later one overwrites, or any store the compiler deletes as redundant, was
+  // `volatile` in the source, frame address or none (pinOverwrittenStores): plain, one is gone.
+  pinOverwrittenStores(irBlocks, target, symbols);
   // A read a store-free, call-free loop makes each time round at an invariant address was
   // `volatile` in the source, wherever the frame audit pinned nothing (frontend/poll-reads.ts).
   pinPollReads(irBlocks, target);

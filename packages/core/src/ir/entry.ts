@@ -23,7 +23,7 @@
 // spelling decision, not a soundness one.
 import { Op, Value, attrsKey } from './core';
 import { spelledWhenDead } from './discipline';
-import { NEGATED_ICMP } from './opcodes';
+import { NEGATED_ICMP, OPCODES, type OpSig } from './opcodes';
 
 export interface EntryReading {
   /** the value each loop-side value holds on the loop's first iteration */
@@ -36,8 +36,9 @@ export interface EntryReading {
   readonly normalize?: boolean;
 }
 
-/** Opcodes whose two operands may be read in either order, under `normalize`. */
-const COMMUTES = new Set(['add', 'mul', 'and', 'or', 'xor', 'icmp_eq', 'icmp_ne']);
+/** Opcodes whose two operands may be read in either order, under `normalize` (`OpSig.commutative`). */
+const commutes = (opcode: string): boolean =>
+  (OPCODES[opcode as keyof typeof OPCODES] as OpSig | undefined)?.commutative === true;
 
 /** Is `a` (loop side), read on the loop's entry values, the same value as `b`? With `negated`, is it
  *  `b`'s logical opposite — the usual case where a guard spells the loop's test the other way round. */
@@ -123,7 +124,7 @@ export function sameAtEntry(
     }
     return (
       normalize &&
-      COMMUTES.has(da.opcode) &&
+      commutes(da.opcode) &&
       da.operands.length === 2 &&
       same(da.operands[0], atEntry, db.operands[1]) &&
       same(da.operands[1], atEntry, db.operands[0])
