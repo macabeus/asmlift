@@ -49,8 +49,12 @@
  *     arms of `if (g.c) x = 0x800; else x = 0x800;` (kleod's `sub_08042024`) after flow has decided
  *     which insns are dead, and the read the deleted branch tested survives, plain. Save a read that
  *     may read a store earlier in its block (`readsStore`), or one that alone makes a conditional arm
- *     (`makesArm`), which no residue of merged arms is, a store or none. The source spelled those
- *     through a volatile cast —
+ *     (`makesArm`, which no residue of merged arms is, as their branch is gone), a store or none.
+ *     A residue may read a store, though: one after a store through a pointer is `readsStore`
+ *     (agbcc, `*p = gN; if (gS[0]) gT = 0x800; else gT = 0x800;` recompiles identical stamped, and
+ *     plain loses its `ldrb`), so `readsStore` does not tell a residue from a source volatile. It
+ *     spares the read because stamping costs a qualifier, while dropping it may take a store with
+ *     it. The source spelled those through a volatile cast —
  *     `gV[0] = gN; *(vu8 *)((u8 *)gV + 1); gV[0] = 7;`, `*q = gN; *(vu8 *)gA; *q = 7;`, `gV[0] =
  *     gN; if (gS[0]) *(vu8 *)gK; gV[0] = 7;` — and left plain the read is dropped, and with it the
  *     first store, which every compiler measured (agbcc, ido 7.1, gcc 2.7.2, KMC) keeps for that
@@ -212,7 +216,7 @@ export const DEAD_READ_GATES: readonly Gate<DeadRead>[] = [
   },
   {
     id: 'declared-plain',
-    why: 'the declaration of the object read has no volatile byte there, so the source spelled the read plain and the compiler kept it as the residue of merged arms; not a read that may read a store before it, or one that alone makes an arm, which no such residue is',
+    why: 'the declaration of the object read has no volatile byte there, so the source spelled the read plain and the compiler kept it as the residue of merged arms; not a read that may read a store before it, residue or not, as stamping it costs a qualifier and dropping it may delete that store, nor one that alone makes an arm, which no residue is',
     sound: false,
     guardedBy: 'dead-reads.test.ts: declared-plain: a dead read of a global declared plain stays deletable',
     rejects: (c) => c.declaredPlain && !c.readsStore && !c.makesArm,
@@ -537,12 +541,14 @@ export function pinDeadReads(
   // where dropping one deletes nothing. `readsStore`: a store earlier in its block, with no call or
   // other effect but a store between, that it may read: a byte of one named global, or a store or
   // read whose address names none (ir/alias.ts `globalCellOf`), which only two named cells apart rule
-  // out. Dropping the read takes that store with it. `makesArm`: an arm it alone makes, every other
-  // op of its block computing only, which merged arms (the gate's case) never leave, as their branch
-  // is gone. Dropped, the branch to that arm chooses nothing, and a store before it and one after
-  // the join fall in one block, where the first is dead (`gV[0] = gN; if (gS[0]) *(vu8 *)gK; gV[0] =
-  // 7;`, compiled, loses its first store when the arm is lifted empty); with no store, the read is
-  // still the source's (`if (gS[0]) *(vu8 *)gK;` recompiles identical only stamped).
+  // out. Dropping the read takes that store with it. A residue of merged arms past a store through a
+  // pointer meets this too and is stamped, which costs a qualifier, never a store. `makesArm`: an arm
+  // it alone makes, every other op of its block computing only, which merged arms (the gate's case)
+  // never leave, as their branch is gone. Dropped, the branch to that arm chooses nothing, and a
+  // store before it and one after the join fall in one block, where the first is dead (`gV[0] = gN;
+  // if (gS[0]) *(vu8 *)gK; gV[0] = 7;`, compiled, loses its first store when the arm is lifted
+  // empty); with no store, the read is still the source's (`if (gS[0]) *(vu8 *)gK;` recompiles
+  // identical only stamped).
   const at = new Map<Op, [Block, number]>();
   const arms = new Set<Block>();
   for (const b of irBlocks) {
