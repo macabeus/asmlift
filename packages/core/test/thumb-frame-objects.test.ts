@@ -519,6 +519,22 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     expect(lift('\tldrb\tr0, [r1, #0x2]\n\tadd\tr0, r0, #0x7\n').source).not.toContain('volatile');
   });
 
+  // …and with no later store, past a store of its bytes in another alias set and a word reload:
+  // cse serves the reload the stored value whatever the bytes between. Verbatim agbcc, `union U {
+  // u32 w; u16 h[2]; } gV; gV.w = gN; gV.h[1] = 5; g1(gV.w);` (a union is alias set 0, so the
+  // machine reloads): printed as two casts and plain, `g1` is passed `gN` (300 of 300 runs).
+  test('a store reloaded past a store of its bytes in another alias set is volatile', () => {
+    const asm =
+      'f:\n\tpush\t{lr}\n\tldr\tr1, .L3\n\tldr\tr0, .L3+0x4\n\tldr\tr0, [r0]\n\tstr\tr0, [r1]\n' +
+      '\tmov\tr0, #0x5\n\tstrh\tr0, [r1, #0x2]\n\tldr\tr0, [r1]\n\tbl\tg1\n\tpop\t{r0}\n\tbx\tr0\n' +
+      '.L4:\n\t.align\t2, 0\n.L3:\n\t.word\tgV\n\t.word\tgN\n';
+    const arrays = globalsFromContext('extern u32 gV[];', 'c');
+    const lift = (a: string) => decompile('f', a, ARMV4T_AGBCC, { contextGlobals: arrays }).source;
+    expect(lift(asm)).toMatch(/\*\(volatile s32 \*\)&gV = gN;/);
+    // A byte store (hand-edited) is in alias set 0, which clears cse's record: it reloads.
+    expect(lift(asm.replace('strh', 'strb'))).not.toContain('volatile');
+  });
+
   // …and a store of what its cell was read to hold is cse's no-op only in the arm it falls into:
   // `y = gA[0]; if (gK[1] == 0) g1(gK[2]); else gA[0] = y;`, agbcc's code (its cell moved to `gA`'s
   // second word by hand, as a bare `gA` prints by its declaration's qualifier alone), keeps the else

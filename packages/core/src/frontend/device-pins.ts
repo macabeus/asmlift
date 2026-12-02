@@ -688,6 +688,7 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
       // [r7, #4]; ldr r0, [r7, #4]`) are the machine of a store in the join the C wrote
       // `volatile`, and printed plain there, cse forwards and the store is gone.
       let stored = false;
+      let punned = false;
       const clears = (later: Op, theirs: string, w: number | undefined): boolean => {
         const char = later.attrs.width === 1 || later.attrs.elemSize === 1;
         const twoSymbols = root.startsWith('@') && theirs.startsWith('@');
@@ -741,6 +742,14 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
           w === width &&
           width === WORD
         ) {
+          // A reload past a store that changed its bytes in another alias set is served the stored
+          // value all the same, a later store or none: `gV.w = gN; gV.h[1] = 5; g1(gV.w);` through a
+          // `union`, which is alias set 0 and reloads, printed as two casts passes `gN` to `g1`
+          // (compiled). Pinned, cse records no store and the reload stays.
+          if (punned) {
+            op.attrs = { ...op.attrs, volatile: true };
+            return;
+          }
           continue;
         }
         // An access in another alias set neither keeps the store nor clears cse's record, its bytes
@@ -749,6 +758,7 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
         // x = ((u16 *)gV)[1]; gV[0] = x + 7;` loses its first store, as does the same with a `u16`
         // store between, or a volatile `u16` read nothing uses.
         if (sized && w !== undefined && !oneAliasSet(w, width, aliasSets)) {
+          punned ||= later.opcode === 'store' && by < from + width && by + w > from;
           continue;
         }
         if (!sized || w === undefined || (by < from + width && by + w > from)) {
