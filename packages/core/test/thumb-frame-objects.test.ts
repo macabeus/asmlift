@@ -535,6 +535,27 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     expect(lift(asm.replace('strh', 'strb'))).not.toContain('volatile');
   });
 
+  // …and through another root, either way round: verbatim agbcc, `union U { u32 w; u16 h[2]; } gA,
+  // *gQ;` (`gQ == &gA`), `gA.w = gN; gQ->h[1] = 5; g1(gA.w);` and its mirror `gQ->w = gN; gA.h[1] =
+  // 5; g1(gQ->w);`. Printed plain, `((u16 *)gQ)[1] = 5;` is in another alias set and `g1` is passed
+  // `gN` (300 of 300 runs each).
+  test('a store reloaded past a store through another root in another alias set is volatile', () => {
+    const viaPtr =
+      'f:\n\tpush\t{lr}\n\tldr\tr2, .L3\n\tldr\tr0, .L3+0x4\n\tldr\tr0, [r0]\n\tstr\tr0, [r2]\n' +
+      '\tldr\tr0, .L3+0x8\n\tldr\tr1, [r0]\n\tmov\tr0, #0x5\n\tstrh\tr0, [r1, #0x2]\n\tldr\tr0, [r2]\n' +
+      '\tbl\tg1\n\tpop\t{r0}\n\tbx\tr0\n.L4:\n\t.align\t2, 0\n.L3:\n\t.word\tgA\n\t.word\tgN\n\t.word\tgQ\n';
+    const viaSym =
+      'f:\n\tpush\t{lr}\n\tldr\tr0, .L3\n\tldr\tr2, [r0]\n\tldr\tr0, .L3+0x4\n\tldr\tr0, [r0]\n' +
+      '\tstr\tr0, [r2]\n\tldr\tr1, .L3+0x8\n\tmov\tr0, #0x5\n\tstrh\tr0, [r1, #0x2]\n\tldr\tr0, [r2]\n' +
+      '\tbl\tg1\n\tpop\t{r0}\n\tbx\tr0\n.L4:\n\t.align\t2, 0\n.L3:\n\t.word\tgQ\n\t.word\tgN\n\t.word\tgA\n';
+    const arrays = globalsFromContext('extern u32 gA[];', 'c');
+    const lift = (a: string) => decompile('f', a, ARMV4T_AGBCC, { contextGlobals: arrays }).source;
+    expect(lift(viaPtr)).toMatch(/\*\(volatile s32 \*\)&gA = gN;/);
+    expect(lift(viaSym)).toMatch(/\*\(volatile s32 \*\)v0 = gN;/);
+    // A byte store (hand-edited) is in alias set 0, which clears cse's record: it reloads.
+    expect(lift(viaPtr.replace('strh', 'strb'))).not.toContain('volatile');
+  });
+
   // …and a store of what its cell was read to hold is cse's no-op only in the arm it falls into:
   // `y = gA[0]; if (gK[1] == 0) g1(gK[2]); else gA[0] = y;`, agbcc's code (its cell moved to `gA`'s
   // second word by hand, as a bare `gA` prints by its declaration's qualifier alone), keeps the else

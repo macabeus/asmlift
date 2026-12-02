@@ -7,7 +7,9 @@
 // on a value op the asm computed by calling a runtime routine; `device` is the `volatile` a frontend
 // puts on a memory access, decided by pins — the device pin (frontend/device-pins.ts), for an
 // access of a device register, and beside it the kept-store pin, for a store at ANY address the
-// machine kept where the compiler deletes a redundant one (`pinOverwrittenStores`); the dead-read
+// machine kept where the compiler deletes a redundant one (`pinOverwrittenStores`), or whose reload
+// it kept past a store of the cell's bytes in another alias set, which cse would forward across
+// (`pinKeptDeadStores`); the dead-read
 // pin (frontend/dead-reads.ts), for a read at ANY address whose value the lifted function never
 // uses; and the poll-read pin (frontend/poll-reads.ts); `declared` is the
 // stamp raise/declared-volatile.ts puts on an access of an object the symbol map declares volatile —

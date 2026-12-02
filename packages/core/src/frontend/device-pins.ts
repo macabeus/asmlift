@@ -631,8 +631,12 @@ export function pinOverwrittenStores(
   }
 }
 
-/** A STORE THE MACHINE KEPT THAT FLOW DELETES, whatever its address. Of two stores to one MEM in one
- *  basic block — one base, offset and width — with no call between and no access between that may
+/** A STORE THE MACHINE KEPT THAT FLOW DELETES, OR WHOSE RELOAD CSE FORWARDS, whatever its address.
+ *  The second is no deleted store: a word reload the machine kept past a store of the cell's bytes
+ *  in another alias set, through the cell's own base or another, was written through a `union`
+ *  (alias set 0); printed as a cast, cse serves the reload the stored value (`punned`, below).
+ *  Of two stores to one MEM in one basic block — one base, offset and width — with no call between
+ *  and no access between that may
  *  alias it, agbcc's flow deletes the earlier as dead (flow.c:2041-2052 finds the later one on
  *  `mem_set_list`), wherever its dead-code pass runs (`deletesRedundantStores`: from -O1). So the
  *  machine keeping both proves the earlier one `volatile`, through a base nothing places too: a
@@ -723,10 +727,21 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
           // Another root may alias the cell — a `char` access always, any one without alias sets —
           // unless the two are two symbols (an indexed access through one, here).
           const char = later.attrs.width === 1 || later.attrs.elemSize === 1;
-          if ((char || !aliasSets) && !(root.startsWith('@') && theirs.startsWith('@'))) {
+          const twoSymbols = root.startsWith('@') && theirs.startsWith('@');
+          if ((char || !aliasSets) && !twoSymbols) {
             return;
           }
-          stored ||= clears(later, theirs, (later.attrs.width ?? later.attrs.elemSize) as number | undefined);
+          const w = (later.attrs.width ?? later.attrs.elemSize) as number | undefined;
+          // A store through it in another alias set may change the cell's bytes as the source wrote
+          // it, through a `union` (alias set 0), and the machine then reloads; printed as a cast, cse
+          // forwards past it, as through the cell's own root below: `gA.w = gN; gQ->h[1] = 5;
+          // g1(gA.w);` with `gQ == &gA` passes `gN` to `g1` (compiled).
+          punned ||=
+            (later.opcode === 'store' || later.opcode === 'astore') &&
+            !twoSymbols &&
+            w !== undefined &&
+            !oneAliasSet(w, width, aliasSets);
+          stored ||= clears(later, theirs, w);
           continue;
         }
         const w = later.attrs.width as number | undefined;
