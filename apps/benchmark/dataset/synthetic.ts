@@ -16971,7 +16971,7 @@ export const SYNTHETIC: SynthSpec[] = [
   // deadbyte: a RAM word declared plain, stored, read through a `volatile` byte cast nothing uses,
   // and stored again. The read is what keeps the first store on every compiler; left plain under
   // the plain declaration, it is dropped and the recompile deletes that store as dead
-  // (frontend/dead-reads.ts `keepsStore`). KMC hoists the read above both stores, and drops
+  // (frontend/dead-reads.ts `readsStore`). KMC hoists the read above both stores, and drops
   // the first store all the same.
   {
     sym: 'deadbyte',
@@ -16990,7 +16990,7 @@ export const SYNTHETIC: SynthSpec[] = [
   // deadarm: a RAM word declared plain, stored, then a byte of another object read through a
   // `volatile` cast in a conditional arm, and the word stored again. The read alone makes the arm;
   // left plain under the plain declaration, it is dropped, the branch goes, both stores fall in one
-  // block, and the recompile deletes the first (frontend/dead-reads.ts `keepsStore`).
+  // block, and the recompile deletes the first (frontend/dead-reads.ts `makesArm`).
   {
     sym: 'deadarm',
     src:
@@ -17009,7 +17009,7 @@ export const SYNTHETIC: SynthSpec[] = [
   // deadalias: a word stored through a pointer read from a global, a byte of a plain-declared array
   // read through a `volatile` cast nothing uses, and the word stored again. The byte read may read
   // the store, which is why the machine keeps it; left plain, it is dropped and the recompile
-  // deletes the first store (frontend/dead-reads.ts `keepsStore`).
+  // deletes the first store (frontend/dead-reads.ts `readsStore`).
   {
     sym: 'deadalias',
     src:
