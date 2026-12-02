@@ -428,8 +428,10 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
       '\t.word\tgK\n\t.word\tgA\n';
     const src = decompile('f', reread, ARMV4T_AGBCC).source;
     expect(src).toContain('    *(volatile s32 *)((63 & v0) << 2 | 128 << 19) = &gA;\n');
-    // A halfword read (hand-edited) is an extension cse does not serve, and keeps the store plain.
-    const other = decompile('f', reread.replace('\tldr\tr0, [r1]\n', '\tldrh\tr0, [r1]\n'), ARMV4T_AGBCC).source;
+    // A byte read (hand-edited) is an extension cse does not serve, in alias set 0, and keeps the
+    // store plain. A halfword one is in another alias set than the word, which flow tells apart from
+    // the cell, so the store it is read past is pinned (below).
+    const other = decompile('f', reread.replace('\tldr\tr0, [r1]\n', '\tldrb\tr0, [r1]\n'), ARMV4T_AGBCC).source;
     expect(other).not.toContain('volatile');
   });
 
@@ -499,6 +501,22 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     // A byte of the cell itself (verbatim agbcc, `*(u8 *)0x2000601 = 5;`) clears cse's record: it
     // reloads the cell, and the machine keeps the store plain.
     expect(decompile('f', across('0x2000600', '0x2000601', byte), ARMV4T_AGBCC).source).not.toContain('volatile');
+  });
+
+  // …and across an access of its bytes in another alias set: flow and cse ask alias sets before
+  // addresses. Verbatim agbcc, `*(vu32 *)gV = gN; x = ((u16 *)gV)[1]; gV[0] = x + 7;` and the same
+  // with `((u16 *)gV)[1] = 5;` between: plain, the first store is gone (300 of 300 runs each).
+  test('a store its block overwrites past an access of its bytes in another alias set is volatile', () => {
+    const tail = '\tstr\tr0, [r1]\n\tbx\tlr\n.L4:\n\t.align\t2, 0\n.L3:\n\t.word\tgV\n\t.word\tgN\n';
+    const head = 'f:\n\tldr\tr1, .L3\n\tldr\tr0, .L3+0x4\n\tldr\tr0, [r0]\n\tstr\tr0, [r1]\n';
+    const arrays = globalsFromContext('extern u32 gV[];', 'c');
+    const lift = (between: string) => decompile('f', head + between + tail, ARMV4T_AGBCC, { contextGlobals: arrays });
+    const pinned = /\*\(volatile s32 \*\)&gV = gN;/;
+    expect(lift('\tldrh\tr0, [r1, #0x2]\n\tadd\tr0, r0, #0x7\n').source).toMatch(pinned);
+    expect(lift('\tmov\tr0, #0x5\n\tstrh\tr0, [r1, #0x2]\n\tmov\tr0, #0x7\n').source).toMatch(pinned);
+    // A byte read (hand-edited) is in alias set 0, which meets every set: the machine keeps the
+    // store plain for it, and nothing is pinned.
+    expect(lift('\tldrb\tr0, [r1, #0x2]\n\tadd\tr0, r0, #0x7\n').source).not.toContain('volatile');
   });
 
   // …and a store of what its cell was read to hold is cse's no-op only in the arm it falls into:

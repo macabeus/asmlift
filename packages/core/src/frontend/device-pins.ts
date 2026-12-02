@@ -337,7 +337,14 @@ function mayAlias(a: Cell, b: Cell, aliasSets: boolean): boolean {
   if (!a.root.startsWith('%') && !b.root.startsWith('%')) {
     return false;
   }
-  return a.width === 1 || b.width === 1 || !aliasSets || a.width === b.width;
+  return oneAliasSet(a.width, b.width, aliasSets);
+}
+
+/** May two accesses of these widths share an alias set? A `char` one is in alias set 0, which meets
+ *  every set; without alias sets every access is in it; and otherwise an integer type is a set of
+ *  its own, one per width (c-common.c `c_get_alias_set`). */
+function oneAliasSet(a: number, b: number, aliasSets: boolean): boolean {
+  return a === 1 || b === 1 || !aliasSets || a === b;
 }
 
 /** Are `a` and `b` two MEMs at addresses known at compile time — a literal, a symbol plus a constant
@@ -635,7 +642,7 @@ export function pinOverwrittenStores(
  *  x; y = p[0]; p[0] = y + 1;` loses its first store). Not through the frame: flow records no store
  *  through `sp` (flow.c:2362-2368), and a frame address is a `laddr` plus anything. Two bases are one where cse makes them one register
  *  (`cseKey`). An access between may alias the cell (flow.c:2335-2350, 2760-2771): through that
- *  base when its bytes overlap; through another, unless the two are two known addresses (a literal,
+ *  base when its bytes overlap in one alias set (`oneAliasSet`); through another, unless the two are two known addresses (a literal,
  *  a symbol plus a constant: alias.c tells them apart by the addresses, `knownApart`), a `char` one
  *  always (alias set 0) and any one without alias sets (`strictAliasing`). Of another type under
  *  alias sets it may not, and plain, the store is gone; one of the same type that did alias kept
@@ -734,6 +741,14 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
           w === width &&
           width === WORD
         ) {
+          continue;
+        }
+        // An access in another alias set neither keeps the store nor clears cse's record, its bytes
+        // notwithstanding: flow and cse ask alias sets before addresses (alias.c
+        // `write_dependence_p`, `true_dependence`: `DIFFERENT_ALIAS_SETS_P`). Compiled, `gV[0] = gN;
+        // x = ((u16 *)gV)[1]; gV[0] = x + 7;` loses its first store, as does the same with a `u16`
+        // store between, or a volatile `u16` read nothing uses.
+        if (sized && w !== undefined && !oneAliasSet(w, width, aliasSets)) {
           continue;
         }
         if (!sized || w === undefined || (by < from + width && by + w > from)) {
