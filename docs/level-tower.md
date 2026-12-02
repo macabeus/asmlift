@@ -1510,7 +1510,8 @@ device register; the kept-store pin beside it (`pinOverwrittenStores`), for a st
 the machine kept where its compiler deletes a redundant one (`deletesRedundantStores`: a store its
 block overwrites, one of the value its cell holds in one extended block, one of what its cell
 was just read to hold), through a base nothing places too, and for a store whose reload the machine
-kept past a store of its bytes in another alias set, through the cell's own base or another (the
+kept past a store of its bytes in another alias set, through the cell's own base or another, in its
+block or one cse's extended block runs on into (the
 source wrote it through a `union`, alias set 0; printed as a cast, cse would forward the stored
 value to the reload, and no store is deleted at all); the poll-read pin
 ([`frontend/poll-reads.ts`](../packages/core/src/frontend/poll-reads.ts)), for a read a call-free

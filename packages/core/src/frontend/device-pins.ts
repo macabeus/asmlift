@@ -633,8 +633,9 @@ export function pinOverwrittenStores(
 
 /** A STORE THE MACHINE KEPT THAT FLOW DELETES, OR WHOSE RELOAD CSE FORWARDS, whatever its address.
  *  The second is no deleted store: a word reload the machine kept past a store of the cell's bytes
- *  in another alias set, through the cell's own base or another, was written through a `union`
- *  (alias set 0); printed as a cast, cse serves the reload the stored value (`punned`, below).
+ *  in another alias set, through the cell's own base or another, in its block or past it on a
+ *  path cse's extended block follows, was written through a `union` (alias set 0); printed as a
+ *  cast, cse serves the reload the stored value (`punned`, below).
  *  Of two stores to one MEM in one basic block — one base, offset and width — with no call between
  *  and no access between that may
  *  alias it, agbcc's flow deletes the earlier as dead (flow.c:2041-2052 finds the later one on
@@ -670,6 +671,17 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
         ? [`@${d.attrs.sym as string}`, r!.addend + off]
         : [`%${r === undefined ? keyOf(x) : keyOf(r.root)}`, (r?.addend ?? 0) + off];
   };
+  // The cells a plain word load names: only a store to one of them has a reload past a block's end
+  // for cse to forward.
+  const reloaded = new Set<string>();
+  const order = new Map<Block, number>(irBlocks.map((b, i) => [b, i]));
+  for (const blk of irBlocks) {
+    for (const o of blk.ops) {
+      if (o.opcode === 'load' && o.attrs.volatile !== true && o.attrs.width === WORD && o.operands[0] !== undefined) {
+        reloaded.add(cellOf(o.operands[0], o.attrs.off as number).join(':'));
+      }
+    }
+  }
   for (const blk of irBlocks) {
     blk.ops.forEach((op, at) => {
       const base = op.operands[0];
@@ -691,8 +703,6 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
       // `sub_80322D8`: `if (c) p->x |= 1; else p->x &= ~1; p->x &= ~0x20;` is `.L147: str r0,
       // [r7, #4]; ldr r0, [r7, #4]`) are the machine of a store in the join the C wrote
       // `volatile`, and printed plain there, cse forwards and the store is gone.
-      let stored = false;
-      let punned = false;
       const clears = (later: Op, theirs: string, w: number | undefined): boolean => {
         const char = later.attrs.width === 1 || later.attrs.elemSize === 1;
         const twoSymbols = root.startsWith('@') && theirs.startsWith('@');
@@ -703,83 +713,126 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
           (char || !aliasSets || w === undefined || w === width)
         );
       };
-      for (const later of blk.ops.slice(at + 1)) {
-        const through = later.operands[0];
-        const sized = later.opcode === 'store' || later.opcode === 'load';
-        if (!sized && later.opcode !== 'aload' && later.opcode !== 'astore') {
-          if ((OPCODES[later.opcode as keyof typeof OPCODES] as OpSig | undefined)?.effects === true) {
+      // Scans `ops` on from the state `path` (`stored`: cse's record of the cell is cleared;
+      // `punned`: a store changed its bytes in another alias set). True once it pinned `op` or the
+      // path ends there. Flow deletes a store only in its own block (`own`); past it a later store
+      // of the cell only ends the path.
+      const scan = (ops: readonly Op[], path: { stored: boolean; punned: boolean }, own: boolean): boolean => {
+        for (const later of ops) {
+          const through = later.operands[0];
+          const sized = later.opcode === 'store' || later.opcode === 'load';
+          if (!sized && later.opcode !== 'aload' && later.opcode !== 'astore') {
+            if ((OPCODES[later.opcode as keyof typeof OPCODES] as OpSig | undefined)?.effects === true) {
+              return true;
+            }
+            continue;
+          }
+          const [theirs, by] = cellOf(through!, sized ? (later.attrs.off as number) : 0);
+          // Two known addresses whose bytes do not overlap neither alias nor clear (`knownApart`): a
+          // store or a `char` read of `gB` between `*(u32 *)0x2000600 = gN;` and its forwarded reload
+          // leaves that store dead, as does a store to the word at 0x2000604 (compiled, each loses the
+          // first store plain). Not through an `aload` or `astore`, whose index leaves no constant.
+          if (
+            sized &&
+            knownApart({ root, at: from, width }, { root: theirs, at: by, width: later.attrs.width as number })
+          ) {
+            continue;
+          }
+          if (theirs !== root) {
+            // Another root may alias the cell — a `char` access always, any one without alias sets —
+            // unless the two are two symbols (an indexed access through one, here).
+            const char = later.attrs.width === 1 || later.attrs.elemSize === 1;
+            const twoSymbols = root.startsWith('@') && theirs.startsWith('@');
+            if ((char || !aliasSets) && !twoSymbols) {
+              return true;
+            }
+            const w = (later.attrs.width ?? later.attrs.elemSize) as number | undefined;
+            // A store through it in another alias set may change the cell's bytes as the source wrote
+            // it, through a `union` (alias set 0), and the machine then reloads; printed as a cast, cse
+            // forwards past it, as through the cell's own root below: `gA.w = gN; gQ->h[1] = 5;
+            // g1(gA.w);` with `gQ == &gA` passes `gN` to `g1` (compiled).
+            path.punned ||=
+              (later.opcode === 'store' || later.opcode === 'astore') &&
+              !twoSymbols &&
+              w !== undefined &&
+              !oneAliasSet(w, width, aliasSets);
+            path.stored ||= clears(later, theirs, w);
+            continue;
+          }
+          const w = later.attrs.width as number | undefined;
+          if (later.opcode === 'store' && by === from && w === width) {
+            if (own) {
+              op.attrs = { ...op.attrs, volatile: true };
+            }
+            return true;
+          }
+          if (
+            later.opcode === 'load' &&
+            !path.stored &&
+            later.attrs.volatile !== true &&
+            by === from &&
+            w === width &&
+            width === WORD
+          ) {
+            // A reload past a store that changed its bytes in another alias set is served the stored
+            // value all the same, a later store or none: `gV.w = gN; gV.h[1] = 5; g1(gV.w);` through a
+            // `union`, which is alias set 0 and reloads, printed as two casts passes `gN` to `g1`
+            // (compiled). Pinned, cse records no store and the reload stays.
+            if (path.punned) {
+              op.attrs = { ...op.attrs, volatile: true };
+              return true;
+            }
+            continue;
+          }
+          // An access in another alias set neither keeps the store nor clears cse's record, its bytes
+          // notwithstanding: flow and cse ask alias sets before addresses (alias.c
+          // `write_dependence_p`, `true_dependence`: `DIFFERENT_ALIAS_SETS_P`). Compiled, `gV[0] = gN;
+          // x = ((u16 *)gV)[1]; gV[0] = x + 7;` loses its first store, as does the same with a `u16`
+          // store between, or a volatile `u16` read nothing uses.
+          if (sized && w !== undefined && !oneAliasSet(w, width, aliasSets)) {
+            path.punned ||= later.opcode === 'store' && by < from + width && by + w > from;
+            continue;
+          }
+          if (!sized || w === undefined || (by < from + width && by + w > from)) {
+            return true;
+          }
+          path.stored ||= clears(later, theirs, w);
+        }
+        return false;
+      };
+      const path = { stored: false, punned: false };
+      if (
+        scan(blk.ops.slice(at + 1), path, true) ||
+        path.stored ||
+        width !== WORD ||
+        !reloaded.has(`${root}:${from}`)
+      ) {
+        return;
+      }
+      // cse's extended block runs on past this one (cse.c `cse_end_of_basic_block`): into the arm a
+      // branch falls into, along a taken branch to a label nothing else jumps to, and around an arm
+      // into the join (`-fcse-follow-jumps`, `-fcse-skip-blocks`, both at -O2). So a reload there is
+      // forwarded past a pun all the same: `gV.w = gN; gV.h[1] = 5; if (c) g1(gV.w);` passes `gN`
+      // (compiled). Every path is walked, each to its end; one cse never takes costs a qualifier.
+      const seen = new Set<number>();
+      const work: [Block, { stored: boolean; punned: boolean }][] = successorsOf(blk).map((n) => [n, { ...path }]);
+      while (work.length > 0) {
+        const [b, state] = work.pop()!;
+        const key = order.get(b)! * 2 + (state.punned ? 1 : 0);
+        if (seen.has(key)) {
+          continue;
+        }
+        seen.add(key);
+        if (scan(b.ops, state, false)) {
+          // Ended there, or pinned `op` (which `scan` stamps through `op.attrs`).
+          if ((op.attrs as { volatile?: unknown }).volatile === true) {
             return;
           }
           continue;
         }
-        const [theirs, by] = cellOf(through!, sized ? (later.attrs.off as number) : 0);
-        // Two known addresses whose bytes do not overlap neither alias nor clear (`knownApart`): a
-        // store or a `char` read of `gB` between `*(u32 *)0x2000600 = gN;` and its forwarded reload
-        // leaves that store dead, as does a store to the word at 0x2000604 (compiled, each loses the
-        // first store plain). Not through an `aload` or `astore`, whose index leaves no constant.
-        if (
-          sized &&
-          knownApart({ root, at: from, width }, { root: theirs, at: by, width: later.attrs.width as number })
-        ) {
-          continue;
+        if (!state.stored) {
+          work.push(...successorsOf(b).map((n): [Block, { stored: boolean; punned: boolean }] => [n, { ...state }]));
         }
-        if (theirs !== root) {
-          // Another root may alias the cell — a `char` access always, any one without alias sets —
-          // unless the two are two symbols (an indexed access through one, here).
-          const char = later.attrs.width === 1 || later.attrs.elemSize === 1;
-          const twoSymbols = root.startsWith('@') && theirs.startsWith('@');
-          if ((char || !aliasSets) && !twoSymbols) {
-            return;
-          }
-          const w = (later.attrs.width ?? later.attrs.elemSize) as number | undefined;
-          // A store through it in another alias set may change the cell's bytes as the source wrote
-          // it, through a `union` (alias set 0), and the machine then reloads; printed as a cast, cse
-          // forwards past it, as through the cell's own root below: `gA.w = gN; gQ->h[1] = 5;
-          // g1(gA.w);` with `gQ == &gA` passes `gN` to `g1` (compiled).
-          punned ||=
-            (later.opcode === 'store' || later.opcode === 'astore') &&
-            !twoSymbols &&
-            w !== undefined &&
-            !oneAliasSet(w, width, aliasSets);
-          stored ||= clears(later, theirs, w);
-          continue;
-        }
-        const w = later.attrs.width as number | undefined;
-        if (later.opcode === 'store' && by === from && w === width) {
-          op.attrs = { ...op.attrs, volatile: true };
-          return;
-        }
-        if (
-          later.opcode === 'load' &&
-          !stored &&
-          later.attrs.volatile !== true &&
-          by === from &&
-          w === width &&
-          width === WORD
-        ) {
-          // A reload past a store that changed its bytes in another alias set is served the stored
-          // value all the same, a later store or none: `gV.w = gN; gV.h[1] = 5; g1(gV.w);` through a
-          // `union`, which is alias set 0 and reloads, printed as two casts passes `gN` to `g1`
-          // (compiled). Pinned, cse records no store and the reload stays.
-          if (punned) {
-            op.attrs = { ...op.attrs, volatile: true };
-            return;
-          }
-          continue;
-        }
-        // An access in another alias set neither keeps the store nor clears cse's record, its bytes
-        // notwithstanding: flow and cse ask alias sets before addresses (alias.c
-        // `write_dependence_p`, `true_dependence`: `DIFFERENT_ALIAS_SETS_P`). Compiled, `gV[0] = gN;
-        // x = ((u16 *)gV)[1]; gV[0] = x + 7;` loses its first store, as does the same with a `u16`
-        // store between, or a volatile `u16` read nothing uses.
-        if (sized && w !== undefined && !oneAliasSet(w, width, aliasSets)) {
-          punned ||= later.opcode === 'store' && by < from + width && by + w > from;
-          continue;
-        }
-        if (!sized || w === undefined || (by < from + width && by + w > from)) {
-          return;
-        }
-        stored ||= clears(later, theirs, w);
       }
     });
   }
