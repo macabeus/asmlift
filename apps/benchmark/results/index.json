@@ -1,6 +1,6 @@
 {
   "meta": {
-    "generatedAt": "2026-12-01T20:56:20.630Z",
+    "generatedAt": "2026-12-02T01:16:24.722Z",
     "toolchains": [
       "mwcc_242_81",
       "ido7.1",
@@ -11,12 +11,12 @@
       "gcc2.7.2kmc"
     ],
     "counts": {
-      "total": 3349,
-      "synthetic": 2928,
+      "total": 3419,
+      "synthetic": 2998,
       "real": 421
     },
     "asmlift": {
-      "commit": "8372fabd232e002d0604fd121cfa3eaabfe8e52d",
+      "commit": "cab0a0fdf966052fd1399ea894127133736f86cc",
       "dirty": false
     },
     "m2c": {
@@ -74,7 +74,7 @@
     ],
     [
       "synthetic",
-      2928
+      2998
     ]
   ]
 }
