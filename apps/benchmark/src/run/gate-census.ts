@@ -56,6 +56,7 @@ import {
   FRAME_OBJECT_AUDIT,
   type FrameEscape,
   type HandBack,
+  type SelfHeldSlot,
   auditFrameObjects,
 } from '@asmlift/core/frontend/frame-objects';
 import { GATE_TABLES, type GateTableEntry } from '@asmlift/core/gate-registry';
@@ -414,13 +415,16 @@ const DRIVERS: Record<string, CensusDriver> = {
     // Asked once per escape in a lift that reaches it, rule-major, and the first rejection
     // DECLINES the lift, so a row contributes at most one count per lift. And
     // `RELIFT_HAND_BACK_GATES`, once per end word a first audit asks to hand back to the slot
-    // model, where the first rejection keeps that word in the one object.
-    tables: ['escape', 'relift'],
+    // model, where the first rejection keeps that word in the one object. And
+    // `SELF_HELD_SLOT_GATES`, once per candidate spill slot per round of `selfHeldSlots`, where the
+    // first rejection reads the slot's store as a publication again.
+    tables: ['escape', 'relift', 'spill'],
     install: (w) => {
       const restore = FRAME_OBJECT_AUDIT.run;
       const gates = w[0] as readonly Gate<FrameEscape>[];
       const reliftGates = w[1] as readonly Gate<HandBack>[];
-      FRAME_OBJECT_AUDIT.run = (audit) => auditFrameObjects({ ...audit, gates, reliftGates });
+      const spillGates = w[2] as readonly Gate<SelfHeldSlot>[];
+      FRAME_OBJECT_AUDIT.run = (audit) => auditFrameObjects({ ...audit, gates, reliftGates, spillGates });
       return () => {
         FRAME_OBJECT_AUDIT.run = restore;
       };

@@ -3,9 +3,16 @@
 import { describe, expect, test } from 'vitest';
 
 import { returnsWithoutHiddenPointer } from '../src/aggregate';
-import { type FrameRange, __testing, auditFrameObjects, keptInRelift } from '../src/frontend/frame-objects';
+import {
+  type FrameRange,
+  SELF_HELD_SLOT_GATES,
+  __testing,
+  auditFrameObjects,
+  keptInRelift,
+} from '../src/frontend/frame-objects';
 import { type Block, type Op, type Value, mkOp, mkValue } from '../src/ir/core';
 import { T } from '../src/ir/types';
+import { without } from '../src/l3/gates';
 import { ARMV4T_AGBCC, PPC_MWCC, type TargetDescription } from '../src/target';
 
 const {
@@ -977,5 +984,114 @@ describe('keepAsOneObject', () => {
     expect(() => kept(halves(3))).toThrow(
       'the byte at [sp,#4] of the bytes [sp,#0) to [sp,#8) kept as one object is accessed 4 bytes wide and by a runtime index 2 bytes wide',
     );
+  });
+});
+
+// A frame address reload spilled into a word of the one object it points into, and read back
+// (frame-objects.ts `SelfHeldSlot`): agbcc's `mov r1, sp / adds r1, #4 / str r1, [sp,#16]` …
+// `ldr r0, [sp,#16] / strh r2, [r0]`, the `&x` of a helper inlined into a loop that needs every
+// register, and KMC gcc 2.7.2's `addu $8,$sp,40 / sw $8,244($sp)` … `lw $8,244($sp)`.
+describe('a capture spilled into the one object', () => {
+  const kept = (blk: Block, spillGates = SELF_HELD_SLOT_GATES) =>
+    auditFrameObjects({
+      name: 'f',
+      irBlocks: [blk],
+      ownedLocals: { from: 0, to: 24 },
+      declaredLocals: { from: 0, to: 24 },
+      usedSlotOffsets: new Set(),
+      capturedObjectIsTheWholeFrame: false,
+      movedCaptures: new Set(),
+      returnsWithoutHiddenPointer: declaresNoHiddenPointer,
+      symbols: undefined,
+      target: ARMV4T_AGBCC,
+      spillGates,
+      oneObject: { from: 0, to: 24 },
+    });
+  // `u8 a[16]` at 0 and the address of its element 4 spilled to [sp,#16]: the store, then
+  // `writer(i, v, a)` (what else touches the frame), the reload, and `use(reload, i, v)`
+  const spilled = (
+    use: (r: Value, i: Value, v: Value) => Op[],
+    writer: (i: Value, v: Value, a: Value) => Op[] = () => [],
+  ): Block => {
+    const [i, v] = [value(), value()];
+    const [a, c, s1, s2] = [laddr(0), laddr(4), laddr(16), laddr(16)];
+    const reload = load(s2.results[0], 0, 4);
+    const ops = [a, c, s1, s2, store(s1.results[0], c.results[0], 0, 4), ...writer(i, v, a.results[0]), reload];
+    ops.push(...use(reload.results[0], i, v), load(a.results[0], 0, 1), ret());
+    return { params: [i, v], ops };
+  };
+  const halfThrough = (r: Value, _i: Value, v: Value): Op[] => [store(r, v, 0, 2)];
+  const byteIndexed = (r: Value, i: Value, v: Value): Op[] => {
+    const at = mkOp('add', { operands: [r, i], results: [value()] });
+    return [at, store(at.results[0], v, 0, 1)];
+  };
+  // `a[i] = v` with nothing bounding `i`: it may land on the slot
+  const indexWriter = (i: Value, v: Value, a: Value): Op[] => {
+    const at = mkOp('add', { operands: [a, i], results: [value()] });
+    return [at, store(at.results[0], v, 0, 1)];
+  };
+  const published = 'the captured address at [sp,#4): the address is published rather than passed as an argument';
+
+  test('reads a reload of a slot only the capture is stored to as the capture', () => {
+    const blk = spilled(halfThrough);
+    expect(kept(blk)).toEqual({ policy: 'one-object', sinks: [] });
+    // nothing is forwarded: the halfword store still goes through the reloaded word
+    const reload = blk.ops.find((op) => op.opcode === 'load' && op.attrs.width === 4)!;
+    const half = blk.ops.find((op) => op.opcode === 'store' && op.attrs.width === 2)!;
+    expect(half.operands[0]).toBe(reload.results[0]);
+    expect(blk.ops.filter((op) => op.opcode === 'store').every((op) => op.attrs.volatile === true)).toBe(true);
+  });
+
+  test('reads the reload as the capture under a writer that may reach the slot where only bytes go through it', () => {
+    expect(kept(spilled(byteIndexed, indexWriter))).toEqual({ policy: 'one-object', sinks: [] });
+  });
+
+  test('a reload of a slot an index may reach is not read as the capture under a wide access', () => {
+    expect(() => kept(spilled(halfThrough, indexWriter))).toThrow(published);
+    expect(kept(spilled(halfThrough, indexWriter), without(SELF_HELD_SLOT_GATES, 'wide-access-under-writer'))).toEqual({
+      policy: 'one-object',
+      sinks: [],
+    });
+    // STKOBJ2's shape: the object handed to a callee nothing bounds before a halfword store through
+    // the reload — the callee may have written the slot
+    const sink = (_i: Value, _v: Value, a: Value): Op[] => [call('sink', a)];
+    expect(() => kept(spilled(halfThrough, sink))).toThrow(published);
+  });
+
+  test('a reload of a slot an index may reach is not read as the capture when it escapes', () => {
+    const handed = (r: Value, i: Value, v: Value): Op[] => [...byteIndexed(r, i, v), call('g', r)];
+    expect(() => kept(spilled(handed, indexWriter))).toThrow(published);
+    expect(kept(spilled(handed, indexWriter), without(SELF_HELD_SLOT_GATES, 'escape-under-writer'))).toEqual({
+      policy: 'one-object',
+      sinks: [],
+    });
+  });
+
+  // a byte stored into the slot before the reload: the reload is no longer the capture, and read as
+  // it the halfword store through it is booked to bytes it does not write
+  test('a spill slot another access touches keeps its store a publication', () => {
+    const byteOfSlot = (_i: Value, v: Value): Op[] => {
+      const s = laddr(16);
+      return [s, store(s.results[0], v, 1, 1)];
+    };
+    expect(() => kept(spilled(halfThrough, byteOfSlot))).toThrow(published);
+    expect(kept(spilled(halfThrough, byteOfSlot), without(SELF_HELD_SLOT_GATES, 'other-access-at-slot'))).toEqual({
+      policy: 'one-object',
+      sinks: [],
+    });
+    // …and a halfword read of it
+    const halfOfSlot = (r: Value, i: Value, v: Value): Op[] => {
+      const s = laddr(16);
+      return [...halfThrough(r, i, v), s, load(s.results[0], 0, 2)];
+    };
+    expect(() => kept(spilled(halfOfSlot))).toThrow(published);
+  });
+
+  test('keeps the publication where a second capture is stored to the slot', () => {
+    const other = (r: Value, i: Value, v: Value): Op[] => {
+      const [s, c] = [laddr(16), laddr(8)];
+      return [...halfThrough(r, i, v), s, c, store(s.results[0], c.results[0], 0, 4)];
+    };
+    expect(() => kept(spilled(other))).toThrow('the address is published rather than passed as an argument');
   });
 });

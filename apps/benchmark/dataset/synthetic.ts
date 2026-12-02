@@ -23198,6 +23198,42 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'void stkpass119(int *p, int x, int y, int z);',
     proto: { stkpass119: { returnsVoid: true } },
   },
+  // A FRAME ADDRESS RELOAD SPILLED INTO ITS OWN FRAME (frontend/frame-objects.ts `SelfHeldSlot`).
+  // A pointer set to a frame address and live across a loop that needs every register gets no hard
+  // register, and reload spills it into a word of the frame the one object keeps: KMC gcc 2.7.2
+  // spills `&b[0]` (`addiu a2,sp,24 / sw a2,68(sp)` … `lw a2,68(sp) / addu v0,a2,v0 / sb s0,0(v0)`)
+  // beside `a[i]`, whose index may reach the slot, so only byte accesses go through the reload. The
+  // kl2dct function sub_08031438 is this shape on agbcc.
+  {
+    sym: 'frspill_idx',
+    src:
+      'extern u32 gA[16];\n' +
+      'extern u8 gK[64];\n' +
+      'extern u8 gN;\n' +
+      'void use(u32 a, u32 b);\n' +
+      'u32 frspill_idx(void)\n' +
+      '{\n' +
+      '    u8 a[8]; u8 b[24];\n' +
+      '    u32 v0 = gA[0], v1 = gA[1], v2 = gA[2], v3 = gA[3], v4 = gA[4], v5 = gA[5], v6 = gA[6], v7 = gA[7];\n' +
+      '    u32 v8 = gA[8], v9 = gA[9];\n' +
+      '    u8 i;\n' +
+      '    for (i = 0; i < 8; i++) a[i] = 0;\n' +
+      '    for (i = 0; i < gN; i++) {\n' +
+      '        use(v0, v1); use(v2, v3); use(v4, v5); use(v6, v7); use(v8, v9);\n' +
+      '        b[gK[i]] = i;\n' +
+      '    }\n' +
+      '    return a[3] + b[gN] + v0 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + v9;\n' +
+      '}',
+    features: ['array', 'variable-index', 'narrow'],
+    toolchains: ['gcc2.7.2kmc'],
+    ctx:
+      'extern u32 gA[16];\n' +
+      'extern u8 gK[64];\n' +
+      'extern u8 gN;\n' +
+      'void use(u32 a, u32 b);\n' +
+      'u32 frspill_idx(void);',
+    proto: { use: { params: 2, returnsVoid: true } },
+  },
 ];
 
 // ── C++ (mwcc `.cp` frontend, PPC only) ───────────────────────────────────────────────────
