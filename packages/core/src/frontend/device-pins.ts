@@ -351,7 +351,8 @@ function oneAliasSet(a: number, b: number, aliasSets: boolean): boolean {
  *  — whose bytes do not overlap? agbcc's cse and flow canonicalize an address register set once to
  *  the constant its note names (alias.c `canon_rtx`), and `memrefs_conflict_p` decides two constant
  *  addresses by the addresses alone (alias.c:1042-1070), before any alias-set or `char` rule: a
- *  literal and a symbol never conflict, two literals or one symbol only where their bytes overlap.
+ *  literal and a symbol never conflict, nor two symbols (alias.c:808, `base_alias_check`), and two
+ *  literals or one symbol only where their bytes overlap.
  *  This is `mayAlias`'s rule for two known roots. A register set twice is no constant to alias.c, and
  *  reading it as one costs a qualifier where the asking pass only adds pins. */
 function knownApart(a: Cell, b: Cell): boolean {
@@ -746,15 +747,17 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
           // store or a `char` read of `gB` between `*(u32 *)0x2000600 = gN;` and its forwarded reload
           // leaves that store dead, as does a store to the word at 0x2000604 (compiled, each loses the
           // first store plain). Not through an `aload` or `astore`, whose index leaves no constant. A
-          // literal and a symbol are told apart all the same, though the link may place the symbol
-          // there: a reload the machine kept past a store to the one is then served the other's value
-          // (`*(vu32 *)0x2000600 = gN; gV[0] = 5; gB[1] = *(u32 *)0x2000600;` with `gV` linked at
-          // 0x2000600 passes `gN`, compiled): a pun at known addresses (`punned`).
+          // literal and a symbol, or two symbols, are told apart all the same, though the link may
+          // place the one on the other: a reload the machine kept past a store to the one is then
+          // served the other's value (`*(vu32 *)0x2000600 = gN; gV[0] = 5; gB[1] = *(u32 *)0x2000600;`
+          // with `gV` linked at 0x2000600, or `*(vu32 *)&gA[1] = gN; gW = 5; g1(gA[1]);` with `gW` at
+          // `gA + 4`, passes `gN`, compiled): a pun at known addresses (`punned`). Only two literals,
+          // or one root at two offsets, are apart wherever the link puts them.
           if (
             sized &&
             knownApart({ root, at: from, width }, { root: theirs, at: by, width: later.attrs.width as number })
           ) {
-            path.punned ||= later.opcode === 'store' && root.startsWith('#') !== theirs.startsWith('#');
+            path.punned ||= later.opcode === 'store' && theirs !== root;
             continue;
           }
           if (theirs !== root) {
