@@ -17067,6 +17067,46 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'union U { u32 w; u16 h[2]; };\nextern s32 gN;\nextern union U gA, *gQ;\nvoid g1(s32 x);\nvoid punreloadptr(void);',
     proto: { punreloadptr: { returnsVoid: true }, g1: { params: 1, returnsVoid: true } },
   },
+  // punreloadarm: punreload with the reload in the arm the branch falls into. agbcc's cse runs its
+  // extended block on into that arm, so plain, the stored word is forwarded there too
+  // (frontend/device-pins.ts `pinKeptDeadStores`, the walk past the store's block). The other
+  // toolchains are controls.
+  {
+    sym: 'punreloadarm',
+    src:
+      'union U { u32 w; u16 h[2]; };\n' +
+      'extern s32 gN;\n' +
+      'extern u8 gS[];\n' +
+      'extern union U gV;\n' +
+      'void g1(s32 x);\n' +
+      'void punreloadarm(void)\n' +
+      '{\n' +
+      '    gV.w = gN; gV.h[1] = 5; if (gS[2]) g1(gV.w);\n' +
+      '}',
+    features: ['branch'],
+    toolchains: FIVE,
+    ctx: 'union U { u32 w; u16 h[2]; };\nextern s32 gN;\nextern u8 gS[];\nextern union U gV;\nvoid g1(s32 x);\nvoid punreloadarm(void);',
+    proto: { punreloadarm: { returnsVoid: true }, g1: { params: 1, returnsVoid: true } },
+  },
+  // keptlitsym: a word at a literal address written through a `volatile` cast, a symbol written, and
+  // the literal word reloaded. agbcc's alias.c tells a literal and a symbol apart, though the link
+  // may place the symbol there, so plain, cse forwards the stored value to the reload
+  // (frontend/device-pins.ts `pinKeptDeadStores`, `punned` past a literal and a symbol). The other
+  // toolchains are controls.
+  {
+    sym: 'keptlitsym',
+    src:
+      'extern s32 gN;\n' +
+      'extern u32 gB[], gV[];\n' +
+      'void keptlitsym(void)\n' +
+      '{\n' +
+      '    *(volatile u32 *)0x2000600 = gN; gV[0] = 5; gB[1] = *(u32 *)0x2000600;\n' +
+      '}',
+    features: ['device-access'],
+    toolchains: FIVE,
+    ctx: 'extern s32 gN;\nextern u32 gB[], gV[];\nvoid keptlitsym(void);',
+    proto: { keptlitsym: { returnsVoid: true } },
+  },
   // dmahalf: a halfword device register written 0x18000, then 0x8000 in an arm. A `strh` stores the
   // low halfword, and agbcc's cse compares the stored mode's constant (-32768 both times), so plain,
   // the recompile drops the arm's store (frontend/device-pins.ts `cseKey`). The other toolchains
