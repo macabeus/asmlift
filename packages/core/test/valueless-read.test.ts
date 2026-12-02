@@ -178,9 +178,13 @@ test('the SAME global without the map’s `volatile` is no dead read: the declar
   // takes the declaration's word over its own inference (frontend/dead-reads.ts `declared-plain`):
   // agbcc keeps a plain read it merged two identical arms over, so a surviving read of an object
   // declared plain is not evidence of a `volatile` the source wrote
-  const src = lift(NAMED, true, new Map([[0x03000100, [gInfo(false)]]]));
+  const lone = 'f:\n\tldr\tr3, _pool\t@ =0x03000100\n\tldr\tr0, [r3, #0x0]\n\tbx\tlr\n' + pool('0x03000100');
+  const src = lift(lone, true, new Map([[0x03000100, [gInfo(false)]]]));
   expect(src).not.toMatch(/gStatus;/);
   expect(src).not.toMatch(/volatile/);
+  // …save a read of the word the store before it wrote: dropped, it may take that store with it, so
+  // it is stamped (frontend/dead-reads.ts `readsStore`)
+  expect(lift(NAMED, true, new Map([[0x03000100, [gInfo(false)]]]))).toMatch(/volatile/);
 });
 
 test('a map-declared VOLATILE register reached through a CAST is written and read through a `volatile` cast', () => {
@@ -246,8 +250,10 @@ test('a volatile CONTAINER admits its named member; a `vu16` MEMBER is accessed 
     '((volatile s32 *)&gState)[2];',
   ]);
   // …and a plain container with a plain member is declared plain where it is read, so the dead-read
-  // pin leaves the read plain (`declared-plain`) and it is deleted with the value nobody uses
-  expect(body(lift(asm, true, st(false, false)))).toEqual(['gState.ctl = 1;']);
+  // pin leaves the read plain (`declared-plain`) and it is deleted with the value nobody uses —
+  // where no store before it wrote the cell (`readsStore`)
+  const lone = 'f:\n\tldr\tr3, _pool\t@ =0x03000100\n\tldr\tr0, [r3, #0x8]\n\tbx\tlr\n' + pool('0x03000100');
+  expect(lift(lone, true, st(false, false))).not.toMatch(/gState/);
 });
 
 // ── the payoff a stranger needs to see ───────────────────────────────────────────────────────

@@ -6,6 +6,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { decompile } from '../src/pipeline';
+import { globalsFromContext } from '../src/proto-context';
 import type { SymbolMap } from '../src/symbols';
 import { ARMV4T_AGBCC } from '../src/target';
 import { dc } from './helpers';
@@ -427,8 +428,10 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
       '\t.word\tgK\n\t.word\tgA\n';
     const src = decompile('f', reread, ARMV4T_AGBCC).source;
     expect(src).toContain('    *(volatile s32 *)((63 & v0) << 2 | 128 << 19) = &gA;\n');
-    // A halfword read (hand-edited) is an extension cse does not serve, and keeps the store plain.
-    const other = decompile('f', reread.replace('\tldr\tr0, [r1]\n', '\tldrh\tr0, [r1]\n'), ARMV4T_AGBCC).source;
+    // A byte read (hand-edited) is an extension cse does not serve, in alias set 0, and keeps the
+    // store plain. A halfword one is in another alias set than the word, which flow tells apart from
+    // the cell, so the store it is read past is pinned (the 'another alias set' test).
+    const other = decompile('f', reread.replace('\tldr\tr0, [r1]\n', '\tldrb\tr0, [r1]\n'), ARMV4T_AGBCC).source;
     expect(other).not.toContain('volatile');
   });
 
@@ -461,6 +464,140 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
       '\tadd\tr2, r1, #0\n\tadd\tr2, r2, #0x2b\n\tmov\tr0, #0x7\n\tstrb\tr0, [r2]\n',
     );
     expect(decompile('f', computed, ARMV4T_AGBCC).source).not.toContain('volatile');
+  });
+
+  // …and across an access to another known address, whatever its width: alias.c decides two constant
+  // addresses by the addresses alone. Verbatim agbcc, `*(vu32 *)0x2000600 = gN; gB[0] = 5; y =
+  // *(u32 *)0x2000600; *(u32 *)0x2000600 = y + 1;`, and the same with the store to `gA` and the
+  // literal between, to the word at 0x2000700 or 0x2000604, or a byte to 0x2000700: plain, cse
+  // forwards across it and the first store is gone (300 of 300 runs each).
+  test('a store its block overwrites past a word read of its cell is volatile across an access to another known address', () => {
+    const across = (cell: string, other: string, between = '\tmov\tr0, #0x5\n\tstr\tr0, [r1]\n') =>
+      'f:\n\tldr\tr2, .L3\n\tldr\tr0, .L3+0x4\n\tldr\tr0, [r0]\n\tstr\tr0, [r2]\n\tldr\tr1, .L3+0x8\n' +
+      between +
+      '\tldr\tr0, [r2]\n\tadd\tr0, r0, #0x1\n\tstr\tr0, [r2]\n\tbx\tlr\n.L4:\n\t.align\t2, 0\n.L3:\n' +
+      `\t.word\t${cell}\n\t.word\tgN\n\t.word\t${other}\n`;
+    const byte = '\tmov\tr0, #0x5\n\tstrb\tr0, [r1]\n';
+    // `gA` declared, as a bare one prints by its declaration's qualifier alone
+    const arrays = globalsFromContext('extern u32 gA[], gB[];', 'c');
+    for (const [cell, other, between] of [
+      ['0x2000600', 'gB', undefined],
+      ['gA', '0x2000600', undefined],
+      ['0x2000600', '0x2000700', undefined],
+      ['0x2000600', '0x2000604', undefined],
+      ['0x2000600', '0x2000700', byte],
+      ['gA', '0x2000700', byte],
+    ] as const) {
+      const src = decompile('f', across(cell, other, between), ARMV4T_AGBCC, { contextGlobals: arrays }).source;
+      expect(src, `${cell} past ${other}`).toMatch(/\*\(volatile s32 \*\)(33555968|&gA) = gN;/);
+    }
+    // …and a byte READ of another known address between: verbatim agbcc, `x = gS[3]; y = *(u32
+    // *)0x2000600; *(u32 *)0x2000600 = y + x;`.
+    const read =
+      'f:\n\tldr\tr1, .L3\n\tldr\tr0, .L3+0x4\n\tldr\tr0, [r0]\n\tstr\tr0, [r1]\n\tldr\tr0, .L3+0x8\n' +
+      '\tldrb\tr2, [r0, #0x3]\n\tldr\tr0, [r1]\n\tadd\tr0, r0, r2\n\tstr\tr0, [r1]\n\tbx\tlr\n.L4:\n' +
+      '\t.align\t2, 0\n.L3:\n\t.word\t0x2000600\n\t.word\tgN\n\t.word\tgS\n';
+    expect(decompile('f', read, ARMV4T_AGBCC).source).toMatch(/\*\(volatile s32 \*\)33555968 = gN;/);
+    // A byte of the cell itself (verbatim agbcc, `*(u8 *)0x2000601 = 5;`) clears cse's record: it
+    // reloads the cell, and the machine keeps the store plain.
+    expect(decompile('f', across('0x2000600', '0x2000601', byte), ARMV4T_AGBCC).source).not.toContain('volatile');
+  });
+
+  // …and with no later store, a reload kept past a store to a symbol the link may place at the
+  // literal: verbatim agbcc, `*(vu32 *)0x2000600 = gN; gV[0] = 5; gB[1] = *(u32 *)0x2000600;` with
+  // `gV` linked at 0x2000600. alias.c tells a literal and a symbol apart, so printed plain, cse
+  // forwards `gN` to the reload (269 of 300 runs). Two symbols the same: verbatim agbcc, `*(vu32
+  // *)&gA[1] = gN; gW = 5; g1(gA[1]);` with `gW` linked at `gA + 4` (269 of 300 runs).
+  test('a store reloaded past a store to another known root is volatile', () => {
+    const asm = (cell: string, other: string) =>
+      'f:\n\tldr\tr2, .L3\n\tldr\tr0, .L3+0x4\n\tldr\tr0, [r0]\n\tstr\tr0, [r2]\n\tldr\tr1, .L3+0x8\n' +
+      '\tmov\tr0, #0x5\n\tstr\tr0, [r1]\n\tldr\tr1, .L3+0xc\n\tldr\tr0, [r2]\n\tstr\tr0, [r1, #0x4]\n' +
+      `\tbx\tlr\n.L4:\n\t.align\t2, 0\n.L3:\n\t.word\t${cell}\n\t.word\tgN\n\t.word\t${other}\n\t.word\tgB\n`;
+    const arrays = globalsFromContext('extern u32 gA[], gB[], gV[];', 'c');
+    const lift = (a: string) => decompile('f', a, ARMV4T_AGBCC, { contextGlobals: arrays }).source;
+    expect(lift(asm('0x2000600', 'gV'))).toMatch(/\*\(volatile s32 \*\)33555968 = gN;/);
+    // Two symbols likewise: `*(vu32 *)gA = gN; gV[0] = 5; gB[1] = gA[0];` with `gV` linked at `gA`.
+    expect(lift(asm('gA', 'gV'))).toMatch(/\*\(volatile s32 \*\)&gA = gN;/);
+    // Two literals apart are two cells, and a reload past the one (hand-edited) is nothing to pin.
+    expect(lift(asm('0x2000600', '0x2000700'))).not.toContain('volatile');
+  });
+
+  // …and across an access of its bytes in another alias set: flow and cse ask alias sets before
+  // addresses. Verbatim agbcc, `*(vu32 *)gV = gN; x = ((u16 *)gV)[1]; gV[0] = x + 7;` and the same
+  // with `((u16 *)gV)[1] = 5;` between: plain, the first store is gone (300 of 300 runs each).
+  test('a store its block overwrites past an access of its bytes in another alias set is volatile', () => {
+    const tail = '\tstr\tr0, [r1]\n\tbx\tlr\n.L4:\n\t.align\t2, 0\n.L3:\n\t.word\tgV\n\t.word\tgN\n';
+    const head = 'f:\n\tldr\tr1, .L3\n\tldr\tr0, .L3+0x4\n\tldr\tr0, [r0]\n\tstr\tr0, [r1]\n';
+    const arrays = globalsFromContext('extern u32 gV[];', 'c');
+    const lift = (between: string) => decompile('f', head + between + tail, ARMV4T_AGBCC, { contextGlobals: arrays });
+    const pinned = /\*\(volatile s32 \*\)&gV = gN;/;
+    expect(lift('\tldrh\tr0, [r1, #0x2]\n\tadd\tr0, r0, #0x7\n').source).toMatch(pinned);
+    expect(lift('\tmov\tr0, #0x5\n\tstrh\tr0, [r1, #0x2]\n\tmov\tr0, #0x7\n').source).toMatch(pinned);
+    // A byte read (hand-edited) is in alias set 0, which meets every set: the machine keeps the
+    // store plain for it, and nothing is pinned.
+    expect(lift('\tldrb\tr0, [r1, #0x2]\n\tadd\tr0, r0, #0x7\n').source).not.toContain('volatile');
+  });
+
+  // …and with no later store, past a store of its bytes in another alias set and a word reload:
+  // cse serves the reload the stored value whatever the bytes between. Verbatim agbcc, `union U {
+  // u32 w; u16 h[2]; } gV; gV.w = gN; gV.h[1] = 5; g1(gV.w);` (a union is alias set 0, so the
+  // machine reloads): printed as two casts and plain, `g1` is passed `gN` (300 of 300 runs).
+  test('a store reloaded past a store of its bytes in another alias set is volatile', () => {
+    const asm =
+      'f:\n\tpush\t{lr}\n\tldr\tr1, .L3\n\tldr\tr0, .L3+0x4\n\tldr\tr0, [r0]\n\tstr\tr0, [r1]\n' +
+      '\tmov\tr0, #0x5\n\tstrh\tr0, [r1, #0x2]\n\tldr\tr0, [r1]\n\tbl\tg1\n\tpop\t{r0}\n\tbx\tr0\n' +
+      '.L4:\n\t.align\t2, 0\n.L3:\n\t.word\tgV\n\t.word\tgN\n';
+    const arrays = globalsFromContext('extern u32 gV[];', 'c');
+    const lift = (a: string) => decompile('f', a, ARMV4T_AGBCC, { contextGlobals: arrays }).source;
+    expect(lift(asm)).toMatch(/\*\(volatile s32 \*\)&gV = gN;/);
+    // A byte store (hand-edited) is in alias set 0, which clears cse's record: it reloads.
+    expect(lift(asm.replace('strh', 'strb'))).not.toContain('volatile');
+  });
+
+  // …and through another root, either way round: verbatim agbcc, `union U { u32 w; u16 h[2]; } gA,
+  // *gQ;` (`gQ == &gA`), `gA.w = gN; gQ->h[1] = 5; g1(gA.w);` and its mirror `gQ->w = gN; gA.h[1] =
+  // 5; g1(gQ->w);`. Printed plain, `((u16 *)gQ)[1] = 5;` is in another alias set and `g1` is passed
+  // `gN` (300 of 300 runs each).
+  test('a store reloaded past a store through another root in another alias set is volatile', () => {
+    const viaPtr =
+      'f:\n\tpush\t{lr}\n\tldr\tr2, .L3\n\tldr\tr0, .L3+0x4\n\tldr\tr0, [r0]\n\tstr\tr0, [r2]\n' +
+      '\tldr\tr0, .L3+0x8\n\tldr\tr1, [r0]\n\tmov\tr0, #0x5\n\tstrh\tr0, [r1, #0x2]\n\tldr\tr0, [r2]\n' +
+      '\tbl\tg1\n\tpop\t{r0}\n\tbx\tr0\n.L4:\n\t.align\t2, 0\n.L3:\n\t.word\tgA\n\t.word\tgN\n\t.word\tgQ\n';
+    const viaSym =
+      'f:\n\tpush\t{lr}\n\tldr\tr0, .L3\n\tldr\tr2, [r0]\n\tldr\tr0, .L3+0x4\n\tldr\tr0, [r0]\n' +
+      '\tstr\tr0, [r2]\n\tldr\tr1, .L3+0x8\n\tmov\tr0, #0x5\n\tstrh\tr0, [r1, #0x2]\n\tldr\tr0, [r2]\n' +
+      '\tbl\tg1\n\tpop\t{r0}\n\tbx\tr0\n.L4:\n\t.align\t2, 0\n.L3:\n\t.word\tgQ\n\t.word\tgN\n\t.word\tgA\n';
+    const arrays = globalsFromContext('extern u32 gA[];', 'c');
+    const lift = (a: string) => decompile('f', a, ARMV4T_AGBCC, { contextGlobals: arrays }).source;
+    expect(lift(viaPtr)).toMatch(/\*\(volatile s32 \*\)&gA = gN;/);
+    expect(lift(viaSym)).toMatch(/\*\(volatile s32 \*\)v0 = gN;/);
+    // A byte store (hand-edited) is in alias set 0, which clears cse's record: it reloads.
+    expect(lift(viaPtr.replace('strh', 'strb'))).not.toContain('volatile');
+  });
+
+  // …and with the reload in the arm the branch falls into, which cse's extended block reaches:
+  // verbatim agbcc, `gV.w = gN; gV.h[1] = 5; if (gS[2]) g1(gV.w);` through the union. Printed plain,
+  // `g1` is passed `gN` (234 of 300 runs, the rest skip the arm).
+  test('a store reloaded in a later block past a store of its bytes in another alias set is volatile', () => {
+    const asm =
+      'f:\n\tpush\t{lr}\n\tldr\tr1, .L4\n\tldr\tr0, .L4+0x4\n\tldr\tr0, [r0]\n\tstr\tr0, [r1]\n' +
+      '\tmov\tr0, #0x5\n\tstrh\tr0, [r1, #0x2]\n\tldr\tr0, .L4+0x8\n\tldrb\tr0, [r0, #0x2]\n\tcmp\tr0, #0\n' +
+      '\tbeq\t.L3\t@cond_branch\n\tldr\tr0, [r1]\n\tbl\tg1\n.L3:\n\tpop\t{r0}\n\tbx\tr0\n' +
+      '.L5:\n\t.align\t2, 0\n.L4:\n\t.word\tgV\n\t.word\tgN\n\t.word\tgS\n';
+    const arrays = globalsFromContext('extern u32 gV[];', 'c');
+    const lift = (a: string) => decompile('f', a, ARMV4T_AGBCC, { contextGlobals: arrays }).source;
+    expect(lift(asm)).toMatch(/\*\(volatile s32 \*\)&gV = gN;/);
+    // A byte store (hand-edited) is in alias set 0, which clears cse's record: it reloads.
+    expect(lift(asm.replace('strh', 'strb'))).not.toContain('volatile');
+    // With the store and the pun in the arm and the reload past the join (hand-edited), the arm
+    // falls into a label the branch also reaches, which ends cse's block: it reloads, and nothing
+    // is pinned.
+    const joined =
+      'f:\n\tpush\t{lr}\n\tldr\tr1, .L4\n\tldr\tr0, .L4+0x8\n\tldrb\tr0, [r0, #0x2]\n\tcmp\tr0, #0\n' +
+      '\tbeq\t.L3\t@cond_branch\n\tldr\tr0, .L4+0x4\n\tldr\tr0, [r0]\n\tstr\tr0, [r1]\n\tmov\tr0, #0x5\n' +
+      '\tstrh\tr0, [r1, #0x2]\n.L3:\n\tldr\tr0, [r1]\n\tbl\tg1\n\tpop\t{r0}\n\tbx\tr0\n' +
+      '.L5:\n\t.align\t2, 0\n.L4:\n\t.word\tgV\n\t.word\tgN\n\t.word\tgS\n';
+    expect(lift(joined)).not.toContain('volatile');
   });
 
   // …and a store of what its cell was read to hold is cse's no-op only in the arm it falls into:

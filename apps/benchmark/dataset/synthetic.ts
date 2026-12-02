@@ -16928,6 +16928,203 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern u8 gK[];\nextern u32 gA[];\nvoid dmamixch(void);',
     proto: { dmamixch: { returnsVoid: true } },
   },
+  // keptknown: a RAM word written through a `volatile` cast, then reloaded and written again, with
+  // an access to another known address between — a symbol past a literal cell, a byte literal past
+  // a symbol cell. agbcc's alias.c tells two constant addresses apart by the addresses alone, so cse
+  // forwards the stored value across them and flow deletes the first store plain
+  // (frontend/device-pins.ts `knownApart`). The other toolchains keep every store and are controls.
+  {
+    sym: 'keptknown',
+    src:
+      'extern s32 gN;\n' +
+      'extern u32 gA[], gB[];\n' +
+      'void keptknown(void)\n' +
+      '{\n' +
+      '    u32 y;\n' +
+      '    *(volatile u32 *)0x2000600 = gN; gB[0] = 5; y = *(u32 *)0x2000600; *(u32 *)0x2000600 = y + 1;\n' +
+      '    *(volatile u32 *)gA = 9; *(u8 *)0x2000700 = 6; y = gA[0]; gA[0] = y + 1;\n' +
+      '}',
+    features: ['device-access'],
+    toolchains: FIVE,
+    ctx: 'extern s32 gN;\nextern u32 gA[], gB[];\nvoid keptknown(void);',
+    proto: { keptknown: { returnsVoid: true } },
+  },
+  // keptalias: a RAM word written through a `volatile` cast, then its upper halfword read and the
+  // word written again. agbcc's flow asks alias sets before addresses, so a `u16` read of a word's
+  // bytes does not keep the first store, and plain, the recompile deletes it
+  // (frontend/device-pins.ts `oneAliasSet`). The other toolchains are controls.
+  {
+    sym: 'keptalias',
+    src:
+      'extern s32 gN;\n' +
+      'extern u32 gV[];\n' +
+      'void keptalias(void)\n' +
+      '{\n' +
+      '    u32 x;\n' +
+      '    *(volatile u32 *)gV = gN; x = ((u16 *)gV)[1]; gV[0] = x + 7;\n' +
+      '}',
+    features: ['device-access'],
+    toolchains: FIVE,
+    ctx: 'extern s32 gN;\nextern u32 gV[];\nvoid keptalias(void);',
+    proto: { keptalias: { returnsVoid: true } },
+  },
+  // deadbyte: a RAM word declared plain, stored, read through a `volatile` byte cast nothing uses,
+  // and stored again. The read is what keeps the first store on every compiler; left plain under
+  // the plain declaration, it is dropped and the recompile deletes that store as dead
+  // (frontend/dead-reads.ts `readsStore`). KMC hoists the read above both stores, and drops
+  // the first store all the same.
+  {
+    sym: 'deadbyte',
+    src:
+      'extern s32 gN;\n' +
+      'extern u32 gV[];\n' +
+      'void deadbyte(void)\n' +
+      '{\n' +
+      '    gV[0] = gN; *(volatile u8 *)((u8 *)gV + 1); gV[0] = 7;\n' +
+      '}',
+    features: ['device-access'],
+    toolchains: FIVE,
+    ctx: 'extern s32 gN;\nextern u32 gV[];\nvoid deadbyte(void);',
+    proto: { deadbyte: { returnsVoid: true } },
+  },
+  // deadarm: a RAM word declared plain, stored, then a byte of another object read through a
+  // `volatile` cast in a conditional arm, and the word stored again. The read alone makes the arm;
+  // left plain under the plain declaration, it is dropped, the branch goes, both stores fall in one
+  // block, and the recompile deletes the first (frontend/dead-reads.ts `makesArm`).
+  {
+    sym: 'deadarm',
+    src:
+      'extern s32 gN;\n' +
+      'extern u8 gK[], gS[];\n' +
+      'extern u32 gV[];\n' +
+      'void deadarm(void)\n' +
+      '{\n' +
+      '    gV[0] = gN; if (gS[0]) *(volatile u8 *)gK; gV[0] = 7;\n' +
+      '}',
+    features: ['branch', 'device-access'],
+    toolchains: FIVE,
+    ctx: 'extern s32 gN;\nextern u8 gK[], gS[];\nextern u32 gV[];\nvoid deadarm(void);',
+    proto: { deadarm: { returnsVoid: true } },
+  },
+  // deadalias: a word stored through a pointer read from a global, a byte of a plain-declared array
+  // read through a `volatile` cast nothing uses, and the word stored again. The byte read may read
+  // the store, which is why the machine keeps it; left plain, it is dropped and the recompile
+  // deletes the first store (frontend/dead-reads.ts `readsStore`).
+  {
+    sym: 'deadalias',
+    src:
+      'extern s32 gN;\n' +
+      'extern u32 gA[];\n' +
+      'extern u32 *gQ;\n' +
+      'void deadalias(void)\n' +
+      '{\n' +
+      '    u32 *q = gQ; *q = gN; *(volatile u8 *)gA; *q = 7;\n' +
+      '}',
+    features: ['device-access'],
+    toolchains: FIVE,
+    ctx: 'extern s32 gN;\nextern u32 gA[];\nextern u32 *gQ;\nvoid deadalias(void);',
+    proto: { deadalias: { returnsVoid: true } },
+  },
+  // punreload: a union's word stored, its upper halfword stored, and the word reloaded for a call.
+  // A union is alias set 0, so agbcc reloads; the lift prints the two accesses as casts, in two
+  // alias sets, and plain, cse forwards the stored word past the halfword store
+  // (frontend/device-pins.ts `pinKeptDeadStores`). The other toolchains are controls.
+  {
+    sym: 'punreload',
+    src:
+      'union U { u32 w; u16 h[2]; };\n' +
+      'extern s32 gN;\n' +
+      'extern union U gV;\n' +
+      'void g1(s32 x);\n' +
+      'void punreload(void)\n' +
+      '{\n' +
+      '    gV.w = gN; gV.h[1] = 5; g1(gV.w);\n' +
+      '}',
+    features: [],
+    toolchains: FIVE,
+    ctx: 'union U { u32 w; u16 h[2]; };\nextern s32 gN;\nextern union U gV;\nvoid g1(s32 x);\nvoid punreload(void);',
+    proto: { punreload: { returnsVoid: true }, g1: { params: 1, returnsVoid: true } },
+  },
+  // punreloadptr: punreload with the halfword stored through a pointer to the union, `gQ == &gA`.
+  // The store is through another root than the cell's, and still in another alias set as a cast
+  // (frontend/device-pins.ts `pinKeptDeadStores`, `punned`). ido 7.1 and mwcc match. gcc 2.7.2
+  // and KMC lift it wrong, an open gap no pin covers there: compiled, the cast spelling's
+  // recompile passes `gN` to `g1` without the reload.
+  {
+    sym: 'punreloadptr',
+    src:
+      'union U { u32 w; u16 h[2]; };\n' +
+      'extern s32 gN;\n' +
+      'extern union U gA, *gQ;\n' +
+      'void g1(s32 x);\n' +
+      'void punreloadptr(void)\n' +
+      '{\n' +
+      '    gA.w = gN; gQ->h[1] = 5; g1(gA.w);\n' +
+      '}',
+    features: [],
+    toolchains: FIVE,
+    ctx: 'union U { u32 w; u16 h[2]; };\nextern s32 gN;\nextern union U gA, *gQ;\nvoid g1(s32 x);\nvoid punreloadptr(void);',
+    proto: { punreloadptr: { returnsVoid: true }, g1: { params: 1, returnsVoid: true } },
+  },
+  // punreloadarm: punreload with the reload in the arm the branch falls into. agbcc's cse runs its
+  // extended block on into that arm, so plain, the stored word is forwarded there too
+  // (frontend/device-pins.ts `pinKeptDeadStores`, the walk past the store's block). The other
+  // toolchains are controls.
+  {
+    sym: 'punreloadarm',
+    src:
+      'union U { u32 w; u16 h[2]; };\n' +
+      'extern s32 gN;\n' +
+      'extern u8 gS[];\n' +
+      'extern union U gV;\n' +
+      'void g1(s32 x);\n' +
+      'void punreloadarm(void)\n' +
+      '{\n' +
+      '    gV.w = gN; gV.h[1] = 5; if (gS[2]) g1(gV.w);\n' +
+      '}',
+    features: ['branch'],
+    toolchains: FIVE,
+    ctx: 'union U { u32 w; u16 h[2]; };\nextern s32 gN;\nextern u8 gS[];\nextern union U gV;\nvoid g1(s32 x);\nvoid punreloadarm(void);',
+    proto: { punreloadarm: { returnsVoid: true }, g1: { params: 1, returnsVoid: true } },
+  },
+  // keptlitsym: a word at a literal address written through a `volatile` cast, a symbol written, and
+  // the literal word reloaded. agbcc's alias.c tells a literal and a symbol apart, though the link
+  // may place the symbol there, so plain, cse forwards the stored value to the reload
+  // (frontend/device-pins.ts `pinKeptDeadStores`, `punned` past a literal and a symbol). The other
+  // toolchains are controls.
+  {
+    sym: 'keptlitsym',
+    src:
+      'extern s32 gN;\n' +
+      'extern u32 gB[], gV[];\n' +
+      'void keptlitsym(void)\n' +
+      '{\n' +
+      '    *(volatile u32 *)0x2000600 = gN; gV[0] = 5; gB[1] = *(u32 *)0x2000600;\n' +
+      '}',
+    features: ['device-access'],
+    toolchains: FIVE,
+    ctx: 'extern s32 gN;\nextern u32 gB[], gV[];\nvoid keptlitsym(void);',
+    proto: { keptlitsym: { returnsVoid: true } },
+  },
+  // keptsymsym: keptlitsym with a symbol's word in place of the literal one. alias.c tells two
+  // symbols apart as it does a literal and a symbol, though the link may place the one on the
+  // other, so plain, cse forwards the stored value to the reload (frontend/device-pins.ts
+  // `pinKeptDeadStores`, `punned` past two known roots). The other toolchains are controls.
+  {
+    sym: 'keptsymsym',
+    src:
+      'extern s32 gN;\n' +
+      'extern u32 gA[], gW;\n' +
+      'void g1(s32 x);\n' +
+      'void keptsymsym(void)\n' +
+      '{\n' +
+      '    *(volatile u32 *)&gA[1] = gN; gW = 5; g1(gA[1]);\n' +
+      '}',
+    features: [],
+    toolchains: FIVE,
+    ctx: 'extern s32 gN;\nextern u32 gA[], gW;\nvoid g1(s32 x);\nvoid keptsymsym(void);',
+    proto: { keptsymsym: { returnsVoid: true }, g1: { params: 1, returnsVoid: true } },
+  },
   // dmahalf: a halfword device register written 0x18000, then 0x8000 in an arm. A `strh` stores the
   // low halfword, and agbcc's cse compares the stored mode's constant (-32768 both times), so plain,
   // the recompile drops the arm's store (frontend/device-pins.ts `cseKey`). The other toolchains
