@@ -183,7 +183,7 @@ test('the SAME global without the map’s `volatile` is no dead read: the declar
   expect(src).not.toMatch(/gStatus;/);
   expect(src).not.toMatch(/volatile/);
   // …save a read of the word the store before it wrote: cse forwards a plain one the stored value,
-  // so the machine reading it back was a `volatile` cast's (frontend/dead-reads.ts `readsStoredCell`)
+  // so the machine reading it back was a `volatile` cast's (frontend/dead-reads.ts `keepsStore`)
   expect(lift(NAMED, true, new Map([[0x03000100, [gInfo(false)]]]))).toMatch(/volatile/);
 });
 
@@ -251,7 +251,7 @@ test('a volatile CONTAINER admits its named member; a `vu16` MEMBER is accessed 
   ]);
   // …and a plain container with a plain member is declared plain where it is read, so the dead-read
   // pin leaves the read plain (`declared-plain`) and it is deleted with the value nobody uses —
-  // where no store before it wrote the cell (`readsStoredCell`)
+  // where no store before it wrote the cell (`keepsStore`)
   const lone = 'f:\n\tldr\tr3, _pool\t@ =0x03000100\n\tldr\tr0, [r3, #0x8]\n\tbx\tlr\n' + pool('0x03000100');
   expect(lift(lone, true, st(false, false))).not.toMatch(/gState/);
 });

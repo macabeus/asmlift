@@ -701,6 +701,69 @@ describe('the gates', () => {
     expect(run(0, mkOp('call', { results: [mkValue(T.unk(32))], attrs: { callee: 'g' } }))).toBeUndefined();
   });
 
+  // `u32 *q = gQ; *q = gN; *(vu8 *)gA; *q = 7;` under `extern u32 gA[];`: agbcc keeps the byte read
+  // and both stores, as the read may alias `*q`; dropped, the recompile deletes the first store
+  // (300 of 300 runs). A store whose address names no global may be what the read reads.
+  test('declared-plain: a dead read a store through an unnamed address before it may have written is stamped', () => {
+    const run = (target = ARMV4T_AGBCC) => {
+      const q = mkValue(T.unk(32));
+      const value = mkValue(T.unk(32));
+      const ga = mkOp('gaddr', { results: [mkValue(T.unk(32))], attrs: { sym: 'gA' } });
+      const store = mkOp('store', { operands: [q, value], attrs: { off: 0, width: 4 } });
+      const load = mkOp('load', {
+        operands: [ga.results[0]],
+        results: [mkValue(T.unk(32))],
+        attrs: { off: 0, width: 1, signed: false },
+      });
+      pinDeadReads([{ params: [q, value], ops: [ga, store, load, mkOp('ret')] }], target, {
+        declarations: { context: globalsFromContext('extern u32 gA[];', 'c') },
+      });
+      return load.attrs.volatile;
+    };
+    expect(run()).toBe(true);
+    // at a level that keeps a plain read nothing uses, the plain read keeps the store itself
+    expect(run(targetFor('agbcc', ['-mthumb-interwork', '-O0']).target)).toBeUndefined();
+  });
+
+  // `gV[0] = gN; if (gS[0]) *(vu8 *)gK; gV[0] = 7;` under plain declarations: agbcc keeps the branch
+  // and the byte read in its arm; dropped, the arm is empty, the branch goes, and the two stores
+  // fall in one block, where the recompile deletes the first (300 of 300 runs).
+  test('declared-plain: a dead read that alone makes a conditional arm is stamped', () => {
+    const run = (extra: Op[] = []) => {
+      const c = mkValue(T.unk(32));
+      const gk = mkOp('gaddr', { results: [mkValue(T.unk(32))], attrs: { sym: 'gK' } });
+      const load = mkOp('load', {
+        operands: [gk.results[0]],
+        results: [mkValue(T.unk(32))],
+        attrs: { off: 0, width: 1, signed: false },
+      });
+      const join: Block = { params: [], ops: [mkOp('ret')] };
+      const arm: Block = {
+        params: [],
+        ops: [gk, load, ...extra, mkOp('br', { successors: [{ block: join, args: [] }] })],
+      };
+      const entry: Block = {
+        params: [c],
+        ops: [
+          mkOp('cond_br', {
+            operands: [c],
+            successors: [
+              { block: arm, args: [] },
+              { block: join, args: [] },
+            ],
+          }),
+        ],
+      };
+      pinDeadReads([entry, arm, join], ARMV4T_AGBCC, {
+        declarations: { context: globalsFromContext('extern u8 gK[];', 'c') },
+      });
+      return load.attrs.volatile;
+    };
+    expect(run()).toBe(true);
+    // an arm with a call in it is no arm the read alone makes, and the read is left to its declaration
+    expect(run([mkOp('call', { results: [mkValue(T.unk(32))], attrs: { callee: 'g' } })])).toBeUndefined();
+  });
+
   test('a read that computes another dead read’s address is decided after it, and is then live', () => {
     // `*(volatile int *)*pp;`: the read of `pp` is the address of the kept read, not a read of its own
     const pp = mkValue(T.unk(32));

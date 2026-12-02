@@ -16971,7 +16971,7 @@ export const SYNTHETIC: SynthSpec[] = [
   // deadbyte: a RAM word declared plain, stored, read through a `volatile` byte cast nothing uses,
   // and stored again. The read is what keeps the first store on every compiler; left plain under
   // the plain declaration, it is dropped and the recompile deletes that store as dead
-  // (frontend/dead-reads.ts `readsStoredCell`). KMC hoists the read above both stores, and drops
+  // (frontend/dead-reads.ts `keepsStore`). KMC hoists the read above both stores, and drops
   // the first store all the same.
   {
     sym: 'deadbyte',
