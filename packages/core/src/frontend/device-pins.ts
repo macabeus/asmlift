@@ -731,11 +731,16 @@ function pinKeptDeadStores(irBlocks: readonly Block[], aliasSets: boolean): void
           // Two known addresses whose bytes do not overlap neither alias nor clear (`knownApart`): a
           // store or a `char` read of `gB` between `*(u32 *)0x2000600 = gN;` and its forwarded reload
           // leaves that store dead, as does a store to the word at 0x2000604 (compiled, each loses the
-          // first store plain). Not through an `aload` or `astore`, whose index leaves no constant.
+          // first store plain). Not through an `aload` or `astore`, whose index leaves no constant. A
+          // literal and a symbol are told apart all the same, though the link may place the symbol
+          // there: a reload the machine kept past a store to the one is then served the other's value
+          // (`*(vu32 *)0x2000600 = gN; gV[0] = 5; gB[1] = *(u32 *)0x2000600;` with `gV` linked at
+          // 0x2000600 passes `gN`, compiled): a pun at known addresses (`punned`).
           if (
             sized &&
             knownApart({ root, at: from, width }, { root: theirs, at: by, width: later.attrs.width as number })
           ) {
+            path.punned ||= later.opcode === 'store' && root.startsWith('#') !== theirs.startsWith('#');
             continue;
           }
           if (theirs !== root) {

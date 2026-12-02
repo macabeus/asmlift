@@ -503,6 +503,22 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     expect(decompile('f', across('0x2000600', '0x2000601', byte), ARMV4T_AGBCC).source).not.toContain('volatile');
   });
 
+  // …and with no later store, a reload kept past a store to a symbol the link may place at the
+  // literal: verbatim agbcc, `*(vu32 *)0x2000600 = gN; gV[0] = 5; gB[1] = *(u32 *)0x2000600;` with
+  // `gV` linked at 0x2000600. alias.c tells a literal and a symbol apart, so printed plain, cse
+  // forwards `gN` to the reload (269 of 300 runs).
+  test('a store reloaded past a store between a literal and a symbol is volatile', () => {
+    const asm = (cell: string, other: string) =>
+      'f:\n\tldr\tr2, .L3\n\tldr\tr0, .L3+0x4\n\tldr\tr0, [r0]\n\tstr\tr0, [r2]\n\tldr\tr1, .L3+0x8\n' +
+      '\tmov\tr0, #0x5\n\tstr\tr0, [r1]\n\tldr\tr1, .L3+0xc\n\tldr\tr0, [r2]\n\tstr\tr0, [r1, #0x4]\n' +
+      `\tbx\tlr\n.L4:\n\t.align\t2, 0\n.L3:\n\t.word\t${cell}\n\t.word\tgN\n\t.word\t${other}\n\t.word\tgB\n`;
+    const arrays = globalsFromContext('extern u32 gB[], gV[];', 'c');
+    const lift = (a: string) => decompile('f', a, ARMV4T_AGBCC, { contextGlobals: arrays }).source;
+    expect(lift(asm('0x2000600', 'gV'))).toMatch(/\*\(volatile s32 \*\)33555968 = gN;/);
+    // Two literals apart are two cells, and a reload past the one (hand-edited) is nothing to pin.
+    expect(lift(asm('0x2000600', '0x2000700'))).not.toContain('volatile');
+  });
+
   // …and across an access of its bytes in another alias set: flow and cse ask alias sets before
   // addresses. Verbatim agbcc, `*(vu32 *)gV = gN; x = ((u16 *)gV)[1]; gV[0] = x + 7;` and the same
   // with `((u16 *)gV)[1] = 5;` between: plain, the first store is gone (300 of 300 runs each).
