@@ -94,7 +94,7 @@ import {
   registerLiveIns,
   unifyRegisterSpellings,
 } from './ssa';
-import { bodyBlockAgrees } from './stackargs';
+import { bodyBlockAgrees, exactBodyBlock } from './stackargs';
 
 type Instr = DisasmInstr;
 
@@ -1868,7 +1868,7 @@ function liftOnce(
   // path brings in taken, or a word past it some path brings in stored, refuses the lift.
   const bodyLicences = new Map<
     Instr,
-    { bi: number; here: ReadonlyMap<number, 'stored' | 'taken'>; n: number; callee: string }
+    { bi: number; here: ReadonlyMap<number, 'stored' | 'taken'>; n: number; reads: number; callee: string }
   >();
   // EACH CALL A DECLARATION SIZED, AND THE STACK WORDS IT TOOK, judged again the same way: its
   // arity is the declaration's, so a word past its block says nothing, but a word it takes that
@@ -3074,15 +3074,21 @@ function liftOnce(
       // stored again (`outgoingWordState`), as frontend/stackargs.ts's dataflow ends it at the call
       // whose block held it. A block not filled yet holds no state, so each licence is judged again
       // once every block is (`bodyLicences`).
-      // KNOWN GAP: only the loads are asked here, never the exact words (`calleeBody.stackWordsExact`,
-      // frontend/stackargs.ts "AN EXACT BODY"), so a word staged past the ones the callee's body
-      // loads (`g(x, gB, gC, 3, 1)` to a `g` that ignores its fifth) still refuses on every O32
-      // compiler. Asking it needs this frontend to answer `Frontend.liftsIncomingStackAsParams`,
-      // which no one has shown of the O32 lift: a callee there owns the home words `[0, 16)` of
-      // the incoming area and may store its argument registers to them, so "reads only through the
-      // parameters it mints" is a claim about the words past 16 that its lift would have to refuse
-      // every other access to; and the staging-order premise (`stagedStackWordReachesOnlyItsCall`)
-      // is stated for agbcc alone (`target.ts`).
+      // A CALLEE WHOSE BODY PROVES EVERY STACK WORD IT READS (`calleeBody.stackWordsExact`: a body
+      // that lifts naming no sp but its own frame adjustment, `mipsLiftsIncomingStackAsParams`) is
+      // handed every word staged for it, read or not (frontend/stackargs.ts, "AN EXACT BODY",
+      // `exactBodyBlock`): `g(x, gB, gC, 3, 1)` to a `g` that ignores its fifth passes the 1. What
+      // Thumb needs beside that licence it has here already, or does not need:
+      //   - no other reader takes such a word. This function loads none (`loadedWordBound`), and
+      //     licenses nothing in a frame with a local area (`frame`), the only frame a register formed
+      //     from sp lifts in, so no escaped address, index or capture reaches one;
+      //   - a later call never meets a word an earlier one was passed unread, whatever order the
+      //     words were staged in: the call ends every word it takes (`outgoingWordState`), so a later
+      //     call is licensed no block holding it, its guess sees the store reaching it and refuses, and
+      //     a declared one refuses the taken word (`refuseTakenWord`); stackargs.ts needs
+      //     `stagedStackWordReachesOnlyItsCall` there, which no O32 compiler states.
+      // The callee owns the home words `[0, 16)` of its incoming area, and IDO stores a0..a3 there,
+      // but no staged argument lives there, so they bear on no licence.
       const licensedStackWords = (): number | undefined => {
         if (frame !== null || !asksCalleeBody(Object.hasOwn(prototypes, callee) ? prototypes[callee] : undefined)) {
           return undefined;
@@ -3106,15 +3112,23 @@ function liftOnce(
         if (ARG_REGS.some((r) => !ssa.writtenOnEveryPath(r, bi, () => false))) {
           return undefined;
         }
+        const may = reaching.map((off) => off - STACK_ARGS_AT);
+        const must = (o: number) =>
+          ssa.writtenOnEveryPath(stackSlot(STACK_ARGS_AT + o), bi, () => false) &&
+          !outgoingWordReaches(STACK_ARGS_AT + o, bi, 'taken', wordsHere);
+        // a body that proves every word it reads takes every word staged for it, read or not
+        const exact = options.calleeBody?.stackWordsExact?.(callee);
+        if (exact !== undefined) {
+          const block = exactBodyBlock(exact, may, must);
+          if (block === undefined) {
+            return undefined;
+          }
+          bodyLicences.set(ins, { bi, here: wordsHere, n: block.length, reads: exact, callee });
+          return block.length;
+        }
         const n = options.calleeBody?.stackWords?.(callee) ?? 0;
-        return bodyBlockAgrees(
-          n,
-          reaching.map((off) => off - STACK_ARGS_AT),
-          (o) =>
-            ssa.writtenOnEveryPath(stackSlot(STACK_ARGS_AT + o), bi, () => false) &&
-            !outgoingWordReaches(STACK_ARGS_AT + o, bi, 'taken', wordsHere),
-        )
-          ? (bodyLicences.set(ins, { bi, here: wordsHere, n, callee }), n)
+        return bodyBlockAgrees(n, may, must)
+          ? (bodyLicences.set(ins, { bi, here: wordsHere, n, reads: n, callee }), n)
           : undefined;
       };
       const took: number[] = [];
@@ -3382,7 +3396,7 @@ function liftOnce(
     fillBlock(b, bi);
     ssa.markFilled(bi);
   });
-  for (const [ins, { bi, here, n, callee }] of bodyLicences) {
+  for (const [ins, { bi, here, n, reads, callee }] of bodyLicences) {
     for (const off of valueSlots) {
       if (off < STACK_ARGS_AT || off >= (frameSize ?? 0) || off >= loadedWordBound) {
         continue;
@@ -3392,7 +3406,7 @@ function liftOnce(
         throw new FrontendUnsupportedError(
           `cannot lift '${name}': outgoing stack arguments not modelled — the call to '${callee}' at ` +
             `0x${ins.addr.toString(16)} takes the ${n} stack ` +
-            `word(s) its callee's body loads, but ${
+            `word(s) ${n === reads ? "its callee's body loads" : `staged for it (its callee's body reads ${reads} and none past them)`}, but ${
               taken
                 ? `the word at ${off}(sp) reaches it on some path already taken by a call and not stored again`
                 : `the word at ${off}(sp), past them, reaches it stored on some path`
@@ -3462,7 +3476,7 @@ function liftOnce(
   }
 
   buildHandedFrameSums(irBlocks, frameSums);
-  return finishLift({
+  const fn = finishLift({
     name,
     target,
     ssa,
@@ -3509,6 +3523,14 @@ function liftOnce(
     // MIPS records no function-scope static.
     statics: undefined,
   });
+  // each callee whose body's exact words decided a call of the finished lift: one passed a staged
+  // word that body never reads
+  for (const { n, reads, callee } of bodyLicences.values()) {
+    if (n > reads) {
+      options.exactBodyRead?.(callee, reads);
+    }
+  }
+  return fn;
 }
 
 /** `sp + index`, deferred to its use (`materialize`): the frame offset it starts from and the index. */

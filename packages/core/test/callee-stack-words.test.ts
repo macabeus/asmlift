@@ -200,20 +200,52 @@ describe('O32: the same licence, past a0..a3 at 16(sp)', () => {
 
     // A call ends the words it took per STORE, not per value: a value `f5`/`f6` took and that is
     // stored again for the next call is staged for that call. Ended by value, the store of `x` to
-    // 20(sp) for `g6` (which loads only 16(sp)) would be hidden, licensing `g6` one word short.
+    // 20(sp) for `g6` (which loads only 16(sp), and reads no word past it) would be hidden, and
+    // `g6` would be passed one word short.
     test('a value one call took, stored again for the next, is staged for it', () => {
-      for (const sym of ['restaged_higher', 'restaged_same_word']) {
-        expect(lift(sym)).toMatch(/the undeclared call to 'g6' at 0x[0-9a-f]+ fills a0..a3/);
-      }
-      expect(lift('restaged_higher', { f5: { params: 5 } })).toMatch(
-        /the undeclared call to 'g6' at 0x[0-9a-f]+ fills a0..a3/,
+      expect(lift('restaged_higher')).toBe(
+        's32 restaged_higher(s32 a0, s32 a1) {\n    f5(1, 2, 3, 4, a0);\n    return g6(5, 6, 7, 8, a1, a0);\n}\n',
       );
+      expect(lift('restaged_same_word')).toBe(
+        's32 restaged_same_word(s32 a0, s32 a1, s32 a2) {\n    f6(1, 2, 3, 4, a1, a0);\n    return g6(5, 6, 7, 8, a2, a0);\n}\n',
+      );
+      expect(lift('restaged_higher', { f5: { params: 5 } })).toMatch(/return g6\(5, 6, 7, 8, a1, a0\);/);
       // each compiler restages the word for every call, so a declared callee lifts the same
       for (const prototypes of [{}, { f5: { params: 5 } }]) {
         expect(lift('restaged', prototypes)).toBe(
           's32 restaged(s32 a0) {\n    f5(1, 2, 3, 4, a0);\n    return f5(5, 6, 7, 8, a0);\n}\n',
         );
       }
+    });
+
+    // A CALLEE WHOSE BODY PROVES IT READS NO STACK WORD PAST ITS OWN (frontend/callee-body.ts
+    // `CalleeStackWordsExact`, frontend/stackargs.ts "AN EXACT BODY"): `ign5` reads a0..a3 and no
+    // stack word, `g6` its fifth and not its sixth, so a word staged past those is read by no one
+    // and the call takes every word staged for it.
+    test('a callee whose body reads no word past its own is passed every word staged for it', () => {
+      expect(lift('callign_all')).toBe(
+        's32 callign_all(s32 *a0) {\n    return ign5(*a0, a0[1], a0[2], a0[3], a0[4]);\n}\n',
+      );
+      const dump = corpus(`${slug}-calleestack.txt`);
+      const r = decompile('callign_all', corpus(`${slug}-calleestack.asm`), TOOLCHAIN_TARGETS[t].description, {
+        asmData: parseAsmData(dump, dump, dump, true),
+      });
+      expect([r.calleeStackSized, r.calleeStackExact]).toEqual([{ ign5: 1 }, { ign5: 0 }]);
+    });
+
+    // `ixbody` indexes its local array past its end with `gI & 7` through a register formed from
+    // sp, which reaches its incoming stack words: its lift reads them without a minted parameter,
+    // so it proves only its lower bound, 0, and a call staging a word for it keeps its decline
+    test('a body that forms a frame address proves no word past its loads', () => {
+      expect(lift('callix')).toMatch(/the undeclared call to 'ixbody' at 0x[0-9a-f]+ fills a0..a3/);
+    });
+
+    // A frame with a local area is licensed nothing (`frame !== null`), so a word an escaped frame
+    // address or an index could reach never passes unread: the refusals stackargs.ts needs on
+    // Thumb past an exact body (a capture's offset, a negative index, an escape, an indexed store
+    // below the base) have nothing to answer here
+    test('a call in a frame that holds a captured address is licensed nothing', () => {
+      expect(lift('calladdr')).toMatch(/outgoing stack arguments not modelled/);
     });
 
     // O32 skips a3 (a1) for an 8-aligned argument and passes it at 16(sp): the callee's lift mints
@@ -441,6 +473,128 @@ describe('O32: a stack word staged once before a loop', () => {
     test('…nor one a declared call took, after it or round a loop', () => {
       expect(lift('decldecl', { ...g5, h5: { params: 5, returnsVoid: true } })).toMatch(taken('g5', '0x1cc'));
       expect(lift('loopstalew', { f5w: { params: 5 } })).toMatch(taken('f5w', '0x48'));
+    });
+  });
+});
+
+// A WORD PASSED UNREAD IS NO LATER CALL'S. The exact licence hands an earlier call every word staged
+// for it, and rests on no compiler's staging order to stay sound: a call ends the words it took
+// (`outgoingWordState`), so a later call that meets one is not handed it, and its guess still sees
+// the store reaching it and refuses. Hand-written, since every O32 compiler restages a word after
+// each call that took it (`restaged`): `ign5` reads a0..a3 and no stack word, `r5` its fifth.
+//   - `unread_then_read`: r5's word staged before ign5, which takes it unread;
+//   - `unread_twice`: ign5 called twice, the word staged once;
+//   - `one_path`: the word staged on one path to the call only;
+//   - `staged_once`: the control, staged on every path for the one call that takes it.
+describe('O32: a word an exact body is passed unread', () => {
+  const text = `
+00000000 <ign5>:
+   0:	addu	v0,a0,a1
+   4:	addu	v0,v0,a2
+   8:	jr	ra
+   c:	addu	v0,v0,a3
+
+00000010 <r5>:
+  10:	lw	v0,16(sp)
+  14:	addu	v0,v0,a0
+  18:	addu	v0,v0,a1
+  1c:	addu	v0,v0,a2
+  20:	jr	ra
+  24:	addu	v0,v0,a3
+
+00000028 <unread_then_read>:
+  28:	addiu	sp,sp,-24
+  2c:	sw	ra,20(sp)
+  30:	li	t6,9
+  34:	sw	t6,16(sp)
+  38:	li	a0,1
+  3c:	li	a1,2
+  40:	li	a2,3
+  44:	jal	0 <ign5>
+  48:	li	a3,4
+  4c:	li	a0,5
+  50:	li	a1,6
+  54:	li	a2,7
+  58:	jal	0 <ign5>
+  5c:	li	a3,8
+  60:	lw	ra,20(sp)
+  64:	jr	ra
+  68:	addiu	sp,sp,24
+
+0000006c <unread_twice>:
+  6c:	addiu	sp,sp,-24
+  70:	sw	ra,20(sp)
+  74:	li	t6,9
+  78:	sw	t6,16(sp)
+  7c:	li	a0,1
+  80:	li	a1,2
+  84:	li	a2,3
+  88:	jal	0 <ign5>
+  8c:	li	a3,4
+  90:	li	a0,5
+  94:	li	a1,6
+  98:	li	a2,7
+  9c:	jal	0 <ign5>
+  a0:	li	a3,8
+  a4:	lw	ra,20(sp)
+  a8:	jr	ra
+  ac:	addiu	sp,sp,24
+
+000000b0 <one_path>:
+  b0:	addiu	sp,sp,-24
+  b4:	sw	ra,20(sp)
+  b8:	beqz	a0,c4 <one_path+0x14>
+  bc:	li	t6,9
+  c0:	sw	t6,16(sp)
+  c4:	li	a0,1
+  c8:	li	a1,2
+  cc:	li	a2,3
+  d0:	jal	0 <ign5>
+  d4:	li	a3,4
+  d8:	lw	ra,20(sp)
+  dc:	jr	ra
+  e0:	addiu	sp,sp,24
+
+000000e4 <staged_once>:
+  e4:	addiu	sp,sp,-24
+  e8:	sw	ra,20(sp)
+  ec:	li	t6,9
+  f0:	sw	t6,16(sp)
+  f4:	li	a0,1
+  f8:	li	a1,2
+  fc:	li	a2,3
+ 100:	jal	0 <ign5>
+ 104:	li	a3,4
+ 108:	lw	ra,20(sp)
+ 10c:	jr	ra
+ 110:	addiu	sp,sp,24
+`;
+  const dump = `\nprobe.o:     file format elf32-tradbigmips\n\nSYMBOL TABLE:\n00000000 g     F .text\t00000010 ign5\n00000010 g     F .text\t00000018 r5\n00000028 g     F .text\t00000044 unread_then_read\n0000006c g     F .text\t00000044 unread_twice\n000000b0 g     F .text\t00000034 one_path\n000000e4 g     F .text\t00000030 staged_once\n\n\nRELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n00000044 R_MIPS_26         ign5\n00000058 R_MIPS_26         r5\n00000088 R_MIPS_26         ign5\n0000009c R_MIPS_26         ign5\n000000d0 R_MIPS_26         ign5\n00000100 R_MIPS_26         ign5\n\n\n`;
+  describe.each(['ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'] as const)('%s', (t) => {
+    const lift = (sym: string): string => {
+      try {
+        return decompile(sym, text, TOOLCHAIN_TARGETS[t].description, {
+          asmData: parseAsmData(dump, dump, dump, true),
+        }).source;
+      } catch (e) {
+        return (e as Error).message;
+      }
+    };
+    test('a later call never meets a word an earlier one was passed unread', () => {
+      expect(lift('unread_then_read')).toMatch(
+        /the undeclared call to 'r5' at 0x58 fills a0..a3, and the word stored to 16\(sp\) reaches it/,
+      );
+      expect(lift('unread_twice')).toMatch(
+        /the undeclared call to 'ign5' at 0x9c fills a0..a3, and the word stored to 16\(sp\) reaches it/,
+      );
+    });
+    test('a word staged on one path only is no block of the call', () => {
+      expect(lift('one_path')).toMatch(
+        /the undeclared call to 'ign5' at 0xd0 fills a0..a3, and the word stored to 16\(sp\) reaches it/,
+      );
+    });
+    test('…and staged on every path for the one call that takes it, it is passed', () => {
+      expect(lift('staged_once')).toMatch(/ign5\(1, 2, 3, 4, 9\)/);
     });
   });
 });
