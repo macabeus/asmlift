@@ -724,7 +724,10 @@ export function analyzeOutgoingArgs<C>({
       : `the store to [sp,#${k}] reaches \`bl ${ev.callee}\` unread with its lower slots supplied — it may be that call's outgoing stack argument${why}`;
   };
   for (const ev of calls) {
-    const refusal = bodyBlock(ev).length > 0 || exactOf(ev) !== undefined ? pendingAtUndeclared(ev) : null;
+    // …a body that reads some stack word, that is: one that reads none is handed or denied a word
+    // staged for it alike (`exactBodyBlock`), so naming it would name a call whose declaration
+    // changes nothing, and the decline keeps (a)'s message
+    const refusal = bodyBlock(ev).length > 0 || (exactOf(ev) ?? 0) > 0 ? pendingAtUndeclared(ev) : null;
     if (refusal !== null) {
       return refuse(refusal);
     }

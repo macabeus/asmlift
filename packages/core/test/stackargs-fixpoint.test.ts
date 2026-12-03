@@ -537,9 +537,13 @@ describe('an undeclared call whose callee’s body reads its stack words with no
     expect(r.blocks.size).toBe(0);
   });
 
+  // …and the decline names no call: passing the word to a body that reads none or withholding it is
+  // one behaviour, so a declaration of g would change nothing (kl2dct's plain CommonWaitForNextFrame,
+  // where the call that blocks is a later one nothing sizes)
   test('a word staged on one path only declines', () => {
     const r = run([blk([]), blk([st(0)]), blk([exactCall('g', 0)])], [[], [0], [0, 1]], 4);
-    expect(r.blocker).toMatch(/on every path none\)/);
+    expect(r.blocker).toMatch(/the store to \[sp,#0\] is never reloaded/);
+    expect(r.blocker).not.toMatch(/`bl g`/);
   });
 
   // a load of [sp,#0] asks no body (`asksBodies`), and with no bound to clear it the word declines
