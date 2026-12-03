@@ -1036,5 +1036,11 @@ describe('decompile: a call whose callee body reads no stack word past its own',
       '\t.word\tgO\n' +
       '';
     expect(() => decompile('f', r4, t)).toThrow(/the store to \[sp,#0\] is never reloaded/);
+    // …and where the capture is stored and loaded back before the walk, which no step follows
+    const spilled = r4
+      .replace('\tadd\tr2, sp, #0x4\n', '\tadd\tr0, sp, #0x4\n\tldr\tr1, .L11+4\n\tstr\tr0, [r1]\n\tldr\tr2, [r1]\n')
+      .replace(/\.L11:\n\t\.word\tgO\n$/, '.L11:\n\t.word\tgO\n\t.word\tgS\n');
+    expect(spilled).toContain('gS');
+    expect(() => decompile('f', spilled, t)).toThrow(/the store to \[sp,#0\] is never reloaded/);
   });
 });

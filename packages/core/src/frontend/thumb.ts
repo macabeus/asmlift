@@ -5535,7 +5535,8 @@ function heldFrameWalk(
 // …AND WHETHER A HELD FRAME ADDRESS WAS MOVED WHERE NO STEP TRACKS IT (`moved`): a data-processing
 // instruction that computes a new value from a held register other than by a copy or a constant
 // `add` of at least 0 — agbcc's reverse loop `add r2, sp, #0xc` ... `ldr r1, [r2]; sub r2, r2, #4`,
-// or an index added to a held capture. Such a pointer may read any word beneath its capture, and
+// or an index added to a held capture — or a store of a held register, whose reload nothing here
+// follows. Such a pointer may read any word beneath its capture, and
 // nothing here reports the read, so the frontend withholds every licence that rests on no word
 // below a capture being read (frontend/stackargs.ts "AN EXACT BODY"). Over-answers: a value
 // computed from a frame address that is no address (a compare's difference) counts too.
@@ -5549,6 +5550,16 @@ function steppedFrameReads(
   type Held = ReadonlyMap<string, Hold>;
   let moved = false;
   const step = (ins: Instr, held: Map<string, Hold>): void => {
+    // …a store of a held register (`str r2, [sp, #8]`, `push {r2}`): a reload of it is a register
+    // nothing here holds, so a step of that would go unseen
+    const stored = /^str[bh]?$/.test(ins.mnemonic)
+      ? [ins.ops[0]]
+      : /^(?:push|stmia)$/.test(ins.mnemonic)
+        ? (regListOf(ins.mnemonic === 'push' ? ins.ops : ins.ops.slice(1)) ?? [...held.keys()])
+        : [];
+    if (stored.some((r) => r !== undefined && held.has(reg(r)))) {
+      moved = true;
+    }
     if (ins.mnemonic === 'bl' || ins.mnemonic === 'blx') {
       clobbers.forEach((r) => held.delete(r));
       return;
