@@ -157,6 +157,19 @@ export function readCouldBeVolatile(
   return !(behaviors.volatileReadsExtendInRegister === true && op.attrs.signed === true && width < 4);
 }
 
+/** How a compiler that behaves as `behaviors` says moves a plain store out of a poll loop
+ *  (`pollStoreMotion`), or undefined where it moves none at these flags: both motions are the loop
+ *  pass's, which a level that keeps loop-invariant code does not run — IDO's hoist is loop-invariant
+ *  motion, and agbcc's sink is `load_mems`, which gcc's loop pass runs from `-O1`
+ *  (`keepsLoopInvariantReadsAt`; `-O0` keeps the store in the loop). The poll-store contract
+ *  (contracts.ts `sunkPollStore`) judges a loop's stores by it, and the frame audit qualifies the
+ *  stores that contract would judge (frontend/frame-objects.ts `keepAsOneObject`). */
+export function pollStoreMotionAt(
+  behaviors: Pick<TargetDescription['compilerBehaviors'], 'pollStoreMotion' | 'keepsLoopInvariantReads'>,
+): 'sinks' | 'hoists' | undefined {
+  return behaviors.keepsLoopInvariantReads === true ? undefined : behaviors.pollStoreMotion;
+}
+
 /** A device channel's source control, read off the halfword at `sink + offset` of a
  *  `readOnlyAddressSinks` register: `modes`, indexed by `(control >> modeShift) & (modes.length -
  *  1)`, is the way the source address steps per unit, null for a setting that bounds nothing; a

@@ -36,6 +36,7 @@ import { mentionedLocals } from './l3/mentions';
 import { localAddresses } from './l3/storage';
 import { declaredTypes, exprCType } from './l3/typing';
 import { castOffDeclaration } from './l3/volstore';
+import { pollStoreMotionAt } from './target';
 
 export class ContractError extends Error {
   constructor(message: string) {
@@ -1001,10 +1002,7 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
     ]),
     fusedCopies: new Map(),
     literalLocals: literalLocalsOf(sfn),
-    // Both motions are the loop pass's, which a level that keeps loop-invariant code does not run:
-    // IDO's hoist is loop-invariant motion, and agbcc's sink is `load_mems`, which gcc's loop pass
-    // runs from `-O1` (target.ts `keepsLoopInvariantReadsAt`; `-O0` keeps the store in the loop).
-    motion: behaviors.keepsLoopInvariantReads === true ? undefined : behaviors.pollStoreMotion,
+    motion: pollStoreMotionAt(behaviors),
   };
   const counted = countEffects(sfn.body, ctx, unreached);
   const paths = counted.paths;

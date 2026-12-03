@@ -18,27 +18,22 @@
  *  aliasing does not reorder there), so the cast and union refusals below are only more cautious on
  *  MIPS and PPC. */
 import { type StridedRange, linearFactor } from '../ir/bits';
-import {
-  type Block,
-  type Op,
-  type Value,
-  byValueOperands,
-  calleeName,
-  dominators,
-  mkOp,
-  mkValue,
-  reachableBlocks,
-  successorsOf,
-} from '../ir/core';
-import { analyzeLoops } from '../ir/loops';
+import { type Block, type Op, type Value, byValueOperands, calleeName, mkOp, mkValue, successorsOf } from '../ir/core';
 import { type IrType, T, structSpelling, typeEquals, typeToString, unionViewSigns } from '../ir/types';
 import { type Gate, firstRejection } from '../l3/gates';
 import { blockCopyRoles } from '../proto';
 import type { SymbolMap } from '../symbols';
-import { type TargetDescription, blockTransferRead, sourceControlRead, sourceReach } from '../target';
+import {
+  type TargetDescription,
+  blockTransferRead,
+  pollStoreMotionAt,
+  sourceControlRead,
+  sourceReach,
+} from '../target';
 import type { CallDeclarations } from './call-plan';
 import { type DevicePins, type LiteralAddresses, literalAddresses } from './device-pins';
 import { FrontendUnsupportedError } from './errors';
+import { PURE_ADDRESS_OPS, callFreeLoops } from './poll-reads';
 import { type LiveInModel, slotKeyOffset } from './ssa';
 
 export interface FrameObjectAudit {
@@ -554,6 +549,7 @@ function auditFrame({
       arrayOrder: target.compilerBehaviors.addressTakenArrayOrder,
       arrayAlignment: target.compilerBehaviors.addressTakenArrayAlignment,
       bigEndian: target.capabilities.endianness === 'big',
+      storeMotion: pollStoreMotionAt(target.compilerBehaviors),
       fail,
     });
     return { policy: 'one-object', sinks };
@@ -3289,6 +3285,7 @@ function keepAsOneObject({
   arrayOrder,
   arrayAlignment,
   bigEndian,
+  storeMotion,
   fail,
 }: {
   oneObject: FrameRange;
@@ -3304,6 +3301,9 @@ function keepAsOneObject({
   arrayAlignment: TargetDescription['compilerBehaviors']['addressTakenArrayAlignment'];
   /** the target reads a word's low-order bytes at its highest address (`capabilities.endianness`) */
   bigEndian: boolean;
+  /** how the compiler moves a plain store out of a poll loop at these flags (target.ts
+   *  `pollStoreMotionAt`), or undefined where it moves none */
+  storeMotion: 'sinks' | 'hoists' | undefined;
   fail: Refuse;
 }): void {
   const kept = `the bytes [sp,#${from}) to [sp,#${to}) kept as one object`;
@@ -3404,18 +3404,21 @@ function keepAsOneObject({
   // same gap (`stampObjects`: not on an ordinary `&local` argument).
   //
   // …and where a capture is spilled into a self-held slot (`spilledInto`), on each STORE at an
-  // address fixed in a loop that makes no call. Such a loop may poll a device register, which the
-  // device pin marks only after this audit (poll-reads.ts), and there a plain frame store — a
-  // reload spill of the loop's counter — is one agbcc's loop pass may keep in a register and write
-  // once after the loop (contracts.ts `sunkPollStore` refuses that spelling): the qualifier keeps
-  // the store the machine makes each time round. A store through a reload of the slot is one of
+  // address fixed in a loop that makes no call (poll-reads.ts `callFreeLoops`, the loops the device
+  // pin reads), on a compiler whose loop pass moves such a store at these flags (`storeMotion`).
+  // Such a loop may poll a device register, which the device pin marks only after this audit, and
+  // there a plain frame store — a reload spill of the loop's counter — is one agbcc's loop pass may
+  // keep in a register and write once after the loop (contracts.ts `sunkPollStore` refuses that
+  // spelling, and judges no store where the motion is absent: mwcc, and `-O0`): the qualifier
+  // keeps the store the machine makes each time round. A store through a reload of the slot is one of
   // those where the reload is made outside such a loop (loop.c hoists `&b[77]` out of it, and the
   // store goes through the one reload): the address is one the loop does not move, however it was
   // formed, so it is qualified like a store through the object. Every other access, through the
   // object or through a reload, is left plain where no writer holds the address — a slot an escape
   // may reach is one a callee may read the capture from, and qualifies every access as above
   // (`publishedToEscapes`). Only here: every other one-object frame keeps the spelling it lifted with.
-  const looped = uses.spilledInto.size > 0 ? fixedStoresOfCallFreeLoops(irBlocks) : new Set<Op>();
+  const looped =
+    uses.spilledInto.size > 0 && storeMotion !== undefined ? fixedStoresOfCallFreeLoops(irBlocks) : new Set<Op>();
   const reread = (op: Op): boolean => uses.accessOps.has(op) && (uses.publishedToWriter.size > 0 || looped.has(op));
   // …and declared as SEVERAL objects where the accesses prove the bytes are several
   // (`provenParts`), each rewritten on its own: an access through a member at `k` lands on the
@@ -3511,46 +3514,22 @@ function keepAsOneObject({
   irBlocks[0].ops.unshift(...(arrayOrder === 'descending' ? [...laddrs].reverse() : laddrs));
 }
 
-/** The stores at an address fixed in a loop that makes no call (nested loops included): one no
- *  op of the loop moves but a constant offset off a frame address or a value from outside it. */
+/** The stores at an address a call-free loop does not move (poll-reads.ts `callFreeLoops`, nested
+ *  loops included): one computed in it only from constants, symbols, frame addresses and values
+ *  from outside it. */
 function fixedStoresOfCallFreeLoops(irBlocks: readonly Block[]): Set<Op> {
-  const reached = reachableBlocks({ blocks: irBlocks });
-  const blocks = irBlocks.filter((b) => reached.has(b));
-  const fn = {
-    name: '',
-    blocks,
-    writeOrder: undefined,
-    slotHomes: undefined,
-    paramEvidence: undefined,
-    localObjects: undefined,
-    asmLayout: undefined,
-  };
-  const defOf = new Map<Value, { op: Op; block: Block }>();
-  blocks.forEach((block) => block.ops.forEach((op) => op.results.forEach((r) => defOf.set(r, { op, block }))));
-  const out = new Set<Op>();
-  for (const loop of blocks.length === 0 ? [] : analyzeLoops(fn, dominators(fn)).byHeader.values()) {
-    const ops = [...loop.body].flatMap((b) => b.ops);
-    if (ops.some((op) => op.opcode === 'call')) {
-      continue;
-    }
-    const fixed = (v: Value, depth = 0): boolean => {
-      const d = defOf.get(v);
-      if (d === undefined) {
-        return !blocks.some((b) => loop.body.has(b) && b.params.includes(v));
-      }
-      return (
-        !loop.body.has(d.block) ||
-        d.op.opcode === 'laddr' ||
-        d.op.opcode === 'const' ||
-        (depth < 16 &&
-          (d.op.opcode === 'add' || d.op.opcode === 'sub') &&
-          d.op.operands.every((o) => fixed(o, depth + 1)))
-      );
-    };
-    ops.filter((op) => op.opcode === 'store' && fixed(op.operands[0])).forEach((op) => out.add(op));
-  }
-  return out;
+  const scaffold = callFreeLoops(irBlocks, FRAME_PURE_OPS);
+  return new Set(
+    (scaffold?.loops ?? []).flatMap(({ ops, invariant }) =>
+      ops.filter((op) => op.opcode === 'store' && invariant(op.operands[0])),
+    ),
+  );
 }
+
+/** An address built of these over invariant values is one a loop does not move: the poll pin's
+ *  pure ops (poll-reads.ts `PURE_ADDRESS_OPS`), and a frame address, which the pin leaves to this
+ *  audit. */
+const FRAME_PURE_OPS: ReadonlySet<string> = new Set([...PURE_ADDRESS_OPS, 'laddr']);
 
 /** The width every byte of the one object is accessed at, past bytes, and the first byte two
  *  widths meet at (`b`, the width it `had` and the `width` that met it), if any. */
