@@ -973,4 +973,54 @@ describe('decompile: a call whose callee body reads no stack word past its own',
     expect(h1).not.toBe(ix);
     expect(() => decompile('f', h1, t)).toThrow();
   });
+  // agbcc's reverse loop over a local array, `add r2, sp, #4` ... `ldr r1, [r2]; sub r2, r2, #4`,
+  // reads [sp,#0] below its capture after a call to a body that reads no stack word. The pointer is
+  // moved where no step tracks it, so nothing says [sp,#0] is read, and the word must not pass as
+  // the call's ignored fifth argument (`void f(s32 x, s32 y){ s32 v[2]; ... h(); for (i = 1; i >= 0;
+  // i--) gO[1] += v[i]; }`)
+  test('agbcc: a local read by a pointer walked down from its capture is no word a call ignores', () => {
+    const r4 =
+      '\t.code\t16\n' +
+      '.text\n' +
+      '\t.align\t2, 0\n' +
+      '\t.thumb_func\n' +
+      'h:\n' +
+      '\tldr\tr1, .L3\n' +
+      '\tldr\tr0, [r1, #0x28]\n' +
+      '\tadd\tr0, r0, #0x1\n' +
+      '\tstr\tr0, [r1, #0x28]\n' +
+      '\tbx\tlr\n' +
+      '\t.align\t2, 0\n' +
+      '.L3:\n' +
+      '\t.word\tgO\n' +
+      '\t.align\t2, 0\n' +
+      '\t.thumb_func\n' +
+      'f:\n' +
+      '\tpush\t{r4, lr}\n' +
+      '\tadd\tsp, sp, #-0x8\n' +
+      '\tstr\tr0, [sp]\n' +
+      '\tstr\tr1, [sp, #0x4]\n' +
+      '\tbl\th\n' +
+      '\tmov\tr3, #0x1\n' +
+      '\tldr\tr4, .L11\n' +
+      '\tadd\tr2, sp, #0x4\n' +
+      '.L9:\n' +
+      '\tldr\tr0, [r4, #0x4]\n' +
+      '\tldr\tr1, [r2]\n' +
+      '\tadd\tr0, r0, r1\n' +
+      '\tstr\tr0, [r4, #0x4]\n' +
+      '\tsub\tr2, r2, #0x4\n' +
+      '\tsub\tr3, r3, #0x1\n' +
+      '\tcmp\tr3, #0\n' +
+      '\tbge\t.L9\t@cond_branch\n' +
+      '\tadd\tsp, sp, #0x8\n' +
+      '\tpop\t{r4}\n' +
+      '\tpop\t{r0}\n' +
+      '\tbx\tr0\n' +
+      '\t.align\t2, 0\n' +
+      '.L11:\n' +
+      '\t.word\tgO\n' +
+      '';
+    expect(() => decompile('f', r4, t)).toThrow(/the store to \[sp,#0\] is never reloaded/);
+  });
 });

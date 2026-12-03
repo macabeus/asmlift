@@ -4987,7 +4987,12 @@ function measureThumbFrame({
   // missing at the call, and where nothing else is pending there no refusal names it, so the call
   // would print without the word its body reads. Asked only where a read through an index exists,
   // so a function with none lifts no body for it.
-  const steppedReads = steppedFrameReads(asmBlocks, preds, entryReachable, narrowCallClobbers);
+  const { reads: steppedReads, moved: frameAddressMoved } = steppedFrameReads(
+    asmBlocks,
+    preds,
+    entryReachable,
+    narrowCallClobbers,
+  );
   const readsThroughIndex = escapesHere && indexedReadsHere && (indexedReadOf.size > 0 || steppedReads.size > 0);
   const statedStackEnd = (ins: Instr, exact: boolean): number => {
     const callee = ins.ops[0] ?? '?';
@@ -5154,8 +5159,14 @@ function measureThumbFrame({
             ...(declared === null && calleeRegister(ins, target) === null && stagesOutgoing
               ? {
                   bodyReads: () => stackWordsOf?.(callee),
-                  // …and every word it reads, where a staged word reaches only its own call
-                  ...(indexedReadsHere ? { bodyReadsExact: () => stackWordsExactOf?.(callee) } : {}),
+                  // …and every word it reads, where a staged word reaches only its own call and
+                  // no frame address was moved where nothing tracks it: a pointer walked down from
+                  // a local's capture may read the words beneath it after the call, and no event
+                  // says so (`steppedFrameReads`), so a local's word would pass as one the callee
+                  // ignores
+                  ...(indexedReadsHere && !frameAddressMoved
+                    ? { bodyReadsExact: () => stackWordsExactOf?.(callee) }
+                    : {}),
                 }
               : {}),
           },
@@ -5482,14 +5493,23 @@ function heldFrameWalk(
 //
 // Only a load through a register that has been STEPPED is reported: one through an unmoved capture
 // is the slot model's and `heldFrameWalk`'s, which read its exact offset.
+//
+// …AND WHETHER A HELD FRAME ADDRESS WAS MOVED WHERE NO STEP TRACKS IT (`moved`): a data-processing
+// instruction that computes a new value from a held register other than by a copy or a constant
+// `add` of at least 0 — agbcc's reverse loop `add r2, sp, #0xc` ... `ldr r1, [r2]; sub r2, r2, #4`,
+// or an index added to a held capture. Such a pointer may read any word beneath its capture, and
+// nothing here reports the read, so the frontend withholds every licence that rests on no word
+// below a capture being read (frontend/stackargs.ts "AN EXACT BODY"). Over-answers: a value
+// computed from a frame address that is no address (a compare's difference) counts too.
 function steppedFrameReads(
   asmBlocks: readonly AsmBlock[],
   preds: readonly (readonly number[])[],
   entryReachable: ReadonlySet<number>,
   clobbers: readonly string[],
-): Map<Instr, { at: number; low: number; b: number; i: number }> {
+): { reads: Map<Instr, { at: number; low: number; b: number; i: number }>; moved: boolean } {
   type Hold = { base: number; low: number; stepped: boolean };
   type Held = ReadonlyMap<string, Hold>;
+  let moved = false;
   const step = (ins: Instr, held: Map<string, Hold>): void => {
     if (ins.mnemonic === 'bl' || ins.mnemonic === 'blx') {
       clobbers.forEach((r) => held.delete(r));
@@ -5501,6 +5521,14 @@ function steppedFrameReads(
     }
     const [d, s1, s2] = ins.ops.map((o) => (o === undefined ? o : reg(o).replace(/!$/, '')));
     let def: [string, Hold] | null = null;
+    // the registers a data-processing instruction reads: every operand past the first, and the
+    // first too in Thumb's two-operand form (`sub r2, #4`, `add r2, r3`) unless it only writes it
+    const sources =
+      !WRITES_OPERAND_0.test(ins.mnemonic) || d === undefined
+        ? []
+        : s2 !== undefined || /^(?:mov|mvn|neg)s?$/.test(ins.mnemonic)
+          ? [s1, s2]
+          : [d, s1];
     if (ins.mnemonic === 'ldmia' && d !== undefined && held.has(d)) {
       const list = regListOf(ins.ops.slice(1));
       if (list !== null && !list.includes(d)) {
@@ -5523,6 +5551,9 @@ function steppedFrameReads(
           }
         }
       }
+    }
+    if (def === null && sources.some((r) => r !== undefined && held.has(r))) {
+      moved = true;
     }
     for (const r of [...held.keys()]) {
       if (mayWriteReg(ins, r)) {
@@ -5604,7 +5635,7 @@ function steppedFrameReads(
       step(ins, held);
     });
   }
-  return reads;
+  return { reads, moved };
 }
 
 // The register an instruction leaves holding a frame address, and that address's offset, or
