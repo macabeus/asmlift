@@ -987,6 +987,106 @@ describe('decompile: a call whose callee body reads no stack word past its own',
     expect(r.source).toContain('e();');
     expect(r.calleeStackExact).toEqual({ h: 0 });
   });
+  // …nor one an address formed above it may reach after the call. agbcc's `a[i]` read is based at
+  // its array's word, but an index may be negative (`(&v[1])[-(y & 1)]` reads v[0], k6), and an
+  // escaped interior address may be stepped down (`k(&v[1])`, `k` reading `p[-1]`, x1). Nothing but
+  // the passed word's own call names it, so it may be a local's, and passing it would print the
+  // local one word short (`void f(s32 x, s32 y) { s32 v[2]; v[0] = gO[5] ^ x; h(); v[1] = gO[2]; ... }`)
+  test('agbcc: a word passed unread that a frame address formed in the function may reach declines', () => {
+    const k6 =
+      '\t.code\t16\n' +
+      '.text\n' +
+      '\t.thumb_func\n' +
+      'h:\n' +
+      '\tldr\tr1, .L3\n' +
+      '\tldr\tr0, [r1, #0x28]\n' +
+      '\tadd\tr0, r0, #0x1\n' +
+      '\tstr\tr0, [r1, #0x28]\n' +
+      '\tbx\tlr\n' +
+      '.L4:\n' +
+      '\t.align\t2, 0\n' +
+      '.L3:\n' +
+      '\t.word\tgO\n' +
+      '\t.thumb_func\n' +
+      'f:\n' +
+      '\tpush\t{r4, r5, lr}\n' +
+      '\tadd\tsp, sp, #-0x8\n' +
+      '\tadd\tr5, r1, #0\n' +
+      '\tldr\tr4, .L6\n' +
+      '\tldr\tr1, [r4, #0x14]\n' +
+      '\teor\tr1, r1, r0\n' +
+      '\tstr\tr1, [sp]\n' +
+      '\tbl\th\n' +
+      '\tldr\tr0, [r4, #0x8]\n' +
+      '\tstr\tr0, [sp, #0x4]\n' +
+      '\tmov\tr0, #0x1\n' +
+      '\tand\tr0, r0, r5\n' +
+      '\tneg\tr0, r0\n' +
+      '\tlsl\tr0, r0, #0x2\n' +
+      '\tadd\tr0, r0, sp\n' +
+      '\tldr\tr0, [r0, #0x4]\n' +
+      '\tstr\tr0, [r4, #0x4]\n' +
+      '\tadd\tsp, sp, #0x8\n' +
+      '\tpop\t{r4, r5}\n' +
+      '\tpop\t{r0}\n' +
+      '\tbx\tr0\n' +
+      '.L7:\n' +
+      '\t.align\t2, 0\n' +
+      '.L6:\n' +
+      '\t.word\tgO\n';
+    const x1 =
+      '\t.code\t16\n' +
+      '.text\n' +
+      '\t.thumb_func\n' +
+      'h:\n' +
+      '\tldr\tr1, .L3\n' +
+      '\tldr\tr0, [r1, #0x28]\n' +
+      '\tadd\tr0, r0, #0x1\n' +
+      '\tstr\tr0, [r1, #0x28]\n' +
+      '\tbx\tlr\n' +
+      '.L4:\n' +
+      '\t.align\t2, 0\n' +
+      '.L3:\n' +
+      '\t.word\tgO\n' +
+      '\t.thumb_func\n' +
+      'k:\n' +
+      '\tldr\tr1, .L6\n' +
+      '\tsub\tr0, r0, #0x4\n' +
+      '\tldr\tr0, [r0]\n' +
+      '\tstr\tr0, [r1, #0xc]\n' +
+      '\tbx\tlr\n' +
+      '.L7:\n' +
+      '\t.align\t2, 0\n' +
+      '.L6:\n' +
+      '\t.word\tgO\n' +
+      '\t.thumb_func\n' +
+      'f:\n' +
+      '\tpush\t{r4, lr}\n' +
+      '\tadd\tsp, sp, #-0x8\n' +
+      '\tldr\tr4, .L9\n' +
+      '\tldr\tr1, [r4, #0x14]\n' +
+      '\teor\tr1, r1, r0\n' +
+      '\tstr\tr1, [sp]\n' +
+      '\tbl\th\n' +
+      '\tldr\tr0, [r4, #0x8]\n' +
+      '\tstr\tr0, [sp, #0x4]\n' +
+      '\tadd\tr0, sp, #0x4\n' +
+      '\tbl\tk\n' +
+      '\tadd\tsp, sp, #0x8\n' +
+      '\tpop\t{r4}\n' +
+      '\tpop\t{r0}\n' +
+      '\tbx\tr0\n' +
+      '.L10:\n' +
+      '\t.align\t2, 0\n' +
+      '.L9:\n' +
+      '\t.word\tgO\n';
+    for (const asm of [k6, x1]) {
+      expect(() => decompile('f', asm, t)).toThrow(
+        /\[sp,#0\] is passed unread — but no call's read words put it in the outgoing area/,
+      );
+    }
+  });
+
   // agbcc's reverse loop over a local array, `add r2, sp, #4` ... `ldr r1, [r2]; sub r2, r2, #4`,
   // reads [sp,#0] below its capture after a call to a body that reads no stack word. The pointer is
   // moved where no step tracks it, so nothing says [sp,#0] is read, and the word must not pass as

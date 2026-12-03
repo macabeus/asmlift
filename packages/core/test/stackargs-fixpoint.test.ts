@@ -594,6 +594,34 @@ describe('an undeclared call whose callee’s body reads its stack words with no
     expect(r.passedUnread?.has('six')).toBe(false);
   });
 
+  // `h(); k(&v[1]);`, k reading `p[-1]`: the escaped address may reach the word h was passed, which
+  // may be v[0]. Where a body's loads put the word in the outgoing area, no local sits there.
+  test('a word passed unread beneath an escaped address declines, unless a body that loads it puts it in the area', () => {
+    const r = run(line([st(0), exactCall('h', 0), st(4), esc(4), exactCall('k', 0)]), chain(1), 8);
+    expect(r.blocker).toMatch(/`h` is handed all 1 word .*so \[sp,#0\] is passed unread — but no call's read words/);
+    // sub_080292CC's shape: the six-word neighbour's body loads [sp,#0] and [sp,#4]
+    const ok = run(line([st(0), exactCall('dac', 0), st(0), st(4), exactCall('six', 2), esc(8)]), chain(1), 12);
+    expect(ok.blocker).toBeNull();
+    expect(ok.passedUnread?.get('dac')).toBe(0);
+  });
+
+  // `(&v[1])[-i]` after the call, or any read through a frame address no event names
+  test('…and so does one beneath any frame address the function forms, an event or not', () => {
+    const at = (addressesFrame: boolean) =>
+      analyze({
+        blocks: line([st(0), exactCall('h', 0)]),
+        preds: chain(1),
+        live: new Set([0]),
+        localArea: 4,
+        argRegs: 4,
+        capturedWholeFrame: false,
+        outgoingAreaNeverLoadedFrom: 0,
+        addressesFrame,
+      });
+    expect(at(true).blocker).toMatch(/\[sp,#0\] is passed unread .* this function forms a frame address/);
+    expect(at(false).blocker).toBeNull();
+  });
+
   test('nothing staged leaves the call as it was: it lifts, taking no stack word', () => {
     const r = run(line([exactCall('g', 0)]), chain(1), 0);
     expect(r.blocker).toBeNull();

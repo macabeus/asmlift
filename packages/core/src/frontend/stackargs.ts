@@ -114,6 +114,10 @@ export interface StackArgsInput<C> {
    *  computes once and hands the frame-object audit too. Every word at or above it is a local's.
    *  `Infinity` where the compiler claims no such offset. */
   readonly loadedWordBound: number;
+  /** Whether this function forms a frame address anywhere (`mov rD, sp`, `add rD, sp, #k`, an index
+   *  added to sp): a pointer that may reach beneath the word it was formed at, whatever the events
+   *  say ("AN EXACT BODY"). Absent, it forms none. */
+  readonly addressesFrame?: boolean;
 }
 
 /** What this function's calls do with the BOTTOM of its frame — the outgoing stack-argument area
@@ -374,6 +378,7 @@ export function analyzeOutgoingArgs<C>({
   argRegs,
   capturedWholeFrame,
   loadedWordBound: bound,
+  addressesFrame = false,
 }: StackArgsInput<C>): OutgoingArgs<C> {
   const refuse = (blocker: string): OutgoingArgs<C> => ({ blocker, blocks: new Map(), area: 0 });
   // the block the callee's body proves it reads into, for an undeclared call (`bodyReads`), asked
@@ -649,6 +654,30 @@ export function analyzeOutgoingArgs<C>({
         `callee \`${ev.callee}\` ${ev.declared === null ? licensedBy(ev, offs) : `is declared with ${declaredAs(ev, offs)}`}, so [sp,#${clash}] is its outgoing stack argument — ` +
           `but the frame address [sp,#${lowestEscape}] ${lowestHow}, so the words from there up are an object's, and the two name the same word`,
       );
+    }
+  }
+  // …AND A WORD PASSED UNREAD MAY BE A LOCAL'S, BENEATH AN ADDRESS. The clash above rests on the
+  // layout premise: a word a callee's body READS is its argument, so the area reaches at least that
+  // high and every local sits above it, where a pointer formed at a local never legally reaches
+  // down. A word passed unread proves no such thing: it may be the lowest element of an array whose
+  // higher element's address escapes (`k(&v[1])`, `k` reading `p[-1]`) or is indexed below
+  // (`(&v[1])[-i]`), read or written after the call through a base above it. So a word passed unread
+  // must lie below the area some call's read words prove (a declared block, a body's loads), or
+  // this function must form no frame address at all.
+  const proven = Math.max(
+    0,
+    ...calls.map((ev) => 4 * Math.min((blocks.get(ev.call) ?? []).length, passedUnread.get(ev.call) ?? Infinity)),
+  );
+  if (addressesFrame || escapes.length > 0) {
+    for (const ev of calls) {
+      const reads = passedUnread.get(ev.call);
+      const loose = (blocks.get(ev.call) ?? []).find((o) => o >= Math.max(proven, 4 * (reads ?? Infinity)));
+      if (reads !== undefined && loose !== undefined) {
+        return refuse(
+          `callee \`${ev.callee}\` ${licensedBy(ev, blocks.get(ev.call)!)}, so [sp,#${loose}] is passed unread — but no call's ` +
+            `read words put it in the outgoing area, and this function forms a frame address, which may reach it as a local's word`,
+        );
+      }
     }
   }
   // The two whole-function facts the next two refusals read: every offset live code stores, and

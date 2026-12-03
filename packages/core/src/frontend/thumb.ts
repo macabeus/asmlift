@@ -5226,6 +5226,9 @@ function measureThumbFrame({
       argRegs: target.argRegs.length,
       capturedWholeFrame: capturedObjectIsTheWholeFrame,
       loadedWordBound: loadedBound,
+      addressesFrame: [...entryReachable].some((b) =>
+        asmBlocks[b].instrs.some((ins) => capturesSp(ins) || computesFrameAddress(ins)),
+      ),
     });
   const outgoingArgs = outgoingArgsOver(eventBlocks);
   // …and each whose call was handed a staged word past the ones its body reads, as the analysis
