@@ -1078,7 +1078,7 @@ describe('a capture spilled into the one object', () => {
       );
       return [{ ...blk, params: [...blk.params, c] }, body, exit];
     };
-    const audit = (blocks: Block[]) =>
+    const audit = (blocks: Block[], target: TargetDescription = ARMV4T_AGBCC) =>
       auditFrameObjects({
         name: 'f',
         irBlocks: blocks,
@@ -1089,7 +1089,7 @@ describe('a capture spilled into the one object', () => {
         movedCaptures: new Set(),
         returnsWithoutHiddenPointer: declaresNoHiddenPointer,
         symbols: undefined,
-        target: ARMV4T_AGBCC,
+        target,
         oneObject: { from: 0, to: 24 },
       });
     const qualified = (blocks: Block[]) =>
@@ -1104,6 +1104,18 @@ describe('a capture spilled into the one object', () => {
     const calling = looped(true);
     expect(audit(calling)).toEqual({ policy: 'one-object', sinks: [] });
     expect(qualified(calling)).toEqual([]);
+    // …and only where the loop pass moves such a store at these flags (target.ts
+    // `pollStoreMotionAt`), the stores `sunkPollStore` judges: not on a compiler that keeps it in
+    // the loop (mwcc), nor at a level that moves no loop-invariant code (`-O0`)
+    const behaving = (b: Partial<TargetDescription['compilerBehaviors']>): TargetDescription => ({
+      ...ARMV4T_AGBCC,
+      compilerBehaviors: { ...ARMV4T_AGBCC.compilerBehaviors, ...b },
+    });
+    for (const target of [behaving({ pollStoreMotion: undefined }), behaving({ keepsLoopInvariantReads: true })]) {
+      const unmoved = looped(false);
+      expect(audit(unmoved, target)).toEqual({ policy: 'one-object', sinks: [] });
+      expect(qualified(unmoved)).toEqual([]);
+    }
   });
 
   test('reads the reload as the capture under a writer that may reach the slot where only bytes go through it', () => {
