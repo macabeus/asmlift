@@ -71,6 +71,7 @@ import {
   incomingArgs,
   mayAlwaysHold,
   overwrittenReads,
+  provableBits,
   storeForwards,
 } from '../ir/bits';
 import {
@@ -2520,6 +2521,38 @@ function structureRanked(
     }
     return { carrierLive, carrierWritten };
   };
+  // EXCEPT A NARROWER UNSIGNED NAME EVERY ARGUMENT FITS. Both directions above lose a value only
+  // when one exists outside the name's range: a full-word parameter whose every in-edge argument
+  // provably has at most the bits of an unsigned name is the word the copy stores and the word a
+  // read of the name zero-extends back. agbcc keeps a `u8` parameter's `arg >>= 2;` (`lsr r4, r4,
+  // #2`) in the arm that falls into the next case, whose register the switch edge hands the
+  // parameter itself (`synthetic:sw_fallshift`): the shift fits a `u8`, so the case takes the
+  // parameter's name and the switch-edge copy, which the fall path would re-run, never exists.
+  // The name must be UNSIGNED: a signed one sign-extends a fitting value at or past its top bit, so
+  // `s8` reads 200 back as -56. A value with no def is bounded only by its declaration, and a
+  // SIGNED narrow one is sign-extended and bounded by nothing. A def is bounded by its own op even
+  // under a signed narrow name: the copy into an unsigned name keeps only the low bits, which that
+  // declaration preserves.
+  const fitsNarrowName = (p: Value, B: Block, name: string): boolean => {
+    const t = varType.get(name);
+    if (t?.kind !== 'int' || t.signed || t.width >= 32 || p.type.kind !== 'int' || p.type.width !== 32) {
+      return false;
+    }
+    const declared = (v: Value): IrType => {
+      const n = varName.get(v);
+      return (n === undefined ? undefined : varType.get(n)) ?? v.type;
+    };
+    const ctx = {
+      defs,
+      materialize,
+      leaf: (v: Value) => {
+        const x = declared(v);
+        return x.kind === 'int' && x.width < 32 && !x.signed ? x.width : null;
+      },
+    };
+    const slot = B.params.indexOf(p);
+    return [...inEdgeRecords(preds, B)].every(({ succ }) => provableBits(ctx, succ.args[slot]) <= t.width);
+  };
   const canTakeName = (p: Value, B: Block, name: string, pureAlias = false, ownName = true): boolean => {
     const lin = liveIn.get(B)!;
     let scan: ReturnType<typeof carrierScan> | undefined;
@@ -2596,6 +2629,9 @@ function structureRanked(
         ownName,
         widthDiffers: carrierWidth(varType.get(name)) !== carrierWidth(p.type),
         signDiffers: carrierSign(varType.get(name)) !== carrierSign(p.type),
+        get fitsName() {
+          return fitsNarrowName(p, B, name);
+        },
         siblingHolds: B.params.some((q) => q !== p && varName.get(q) === name),
         get carrierLive() {
           return scanned().carrierLive;

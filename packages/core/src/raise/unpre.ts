@@ -22,14 +22,28 @@
 // value on every edge. The walk reads through an op only when it can be re-evaluated anywhere (`clonable`: no
 // effect, no memory read, nothing that traps, no placement stamp), so the expression's value is a
 // function of its leaves alone; and every leaf must be defined in a block that strictly dominates
-// the block, so it holds the same value there. C names need no argument of their own: the
-// recomputed expression is fresh SSA ops reading the leaves, and namecoalesce gives a leaf that is
-// live at the block a name no other live value shares. The edge ops the fold leaves unread are
-// deleted with whatever pure ops only they read, as the derived fold below deletes its own: KMC
-// steps `gA[i]`'s pointer in the default arm and in the slot of the branch into the latch's second
-// entry, and once the latch reads the step itself the default arm's dead copy would still be a body
-// (`synthetic:sw_gotocase2:gcc2.7.2kmc`), which the structurer reads as one more case it reaches.
-// A block the sweep leaves holding only its `br` is then threaded out of the CFG (`threadEmptied`).
+// the block, so it holds the same value there.
+//
+// LINEAR CONGRUENCE widens "the same" to one word however it was built (`sameLinearForm`): agbcc
+// reload's `reload_cse_move2add` (reload1.c:9535) builds a register's new constant offset from the
+// old one already in it, so PRE's `x - 21`, inserted beside `x - 45` at the end of a dispatch, is
+// emitted as `subs r3, #0x2d; adds r3, #0x18` there and as `x - 21` in the arm that computes it —
+// one value on both edges into a case fallen into, spelled two ways (`synthetic:sw_fallpre_m2a_chain`;
+// `synthetic:sw_fallpre_m2a` pins the plainer `-90 + x` against `x - 90`). `linearTerms`
+// (ir/bits.ts) reads both as leaves times coefficients plus a constant; reading only through
+// `clonable` ops of a full word, where add/sub/shl/mul/neg are exact modulo 2^32, the two forms
+// agree on every leaf and on the constant modulo 2^32 exactly when they are one word. The
+// recomputed expression is the first edge's, so the leaf rule above is asked of it; a leaf the
+// other forms carry with coefficient 0 changes no value.
+//
+// C names need no argument of their own: the recomputed expression is fresh SSA ops reading the
+// leaves, and namecoalesce gives a leaf that is live at the block a name no other live value
+// shares. The edge ops the fold leaves unread are deleted with whatever pure ops only they read, as
+// the derived fold below deletes its own: KMC steps `gA[i]`'s pointer in the default arm and in the
+// slot of the branch into the latch's second entry, and once the latch reads the step itself the
+// default arm's dead copy would still be a body (`synthetic:sw_gotocase2:gcc2.7.2kmc`), which the
+// structurer reads as one more case it reaches. A block the sweep leaves holding only its `br` is
+// then threaded out of the CFG (`threadEmptied`).
 //
 // SCOPE, not soundness (the gates the precondition does not need, tabled as `UNPRE_GATES`):
 //  • THE BLOCK IS A JOIN OF ONE SWITCH (`not-switch-join`): one in-edge is a `switch_br`'s, at least
@@ -99,6 +113,7 @@
 // cannot be asked per loop as structure.ts's rerun asks its readings: the pre-structure folds run
 // once, ahead of every attempt. The recomputed F(i) has no name, so a loop test that reads it reads
 // the op of the IV that test sees, never a value one trip stale.
+import { linearTerms } from '../ir/bits';
 import {
   type Block,
   type Fn,
@@ -125,6 +140,41 @@ const sameIntWidth = (a: IrType, b: IrType): boolean => a.kind === 'int' && b.ki
 /** May this op be evaluated again at another program point to the same value? */
 const clonable = (d: Op): boolean =>
   d.opcode !== 'call' && d.results.length === 1 && !reevalUnsafe(d) && !spelledWhenDead(d) && placedAt(d) === null;
+
+/** A full machine word: the ring operations `linearTerms` reads are exact modulo 2^32 only there. */
+const wordWide = (t: IrType): boolean =>
+  t.kind === 'ptr' || ((t.kind === 'int' || t.kind === 'unknown') && t.width === 32);
+
+/** `a` and `b` are one word however each was built: the same leaves with the same coefficients, and
+ *  constants equal modulo 2^32. The form reads only through a `clonable` op of a full word, so a
+ *  leaf is any other value — compared by identity, which is what the fold's own leaf rule asks. */
+function sameLinearForm(defs: ReadonlyMap<Value, Op>, a: Value, b: Value): boolean {
+  const ctx = {
+    defs,
+    constOf: (v: Value) => {
+      const d = defs.get(v);
+      return d?.opcode === 'const' && typeof d.attrs.value === 'number' ? d.attrs.value : undefined;
+    },
+  };
+  const opaque = {
+    has: (v: Value) => {
+      const d = defs.get(v);
+      return d === undefined || !clonable(d) || !wordWide(v.type);
+    },
+  };
+  const x = linearTerms(ctx, a, 0, opaque);
+  const y = linearTerms(ctx, b, 0, opaque);
+  if (x === undefined || y === undefined) {
+    return false;
+  }
+  for (const t of new Set([...x.keys(), ...y.keys()])) {
+    const diff = (x.get(t) ?? 0) - (y.get(t) ?? 0);
+    if (t === 1 ? diff % 2 ** 32 !== 0 : diff !== 0) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /** A parameter the precondition admits: every in-edge (but a back edge handing the parameter itself)
  *  hands it one pure expression over leaves that strictly dominate the block. */
@@ -191,8 +241,10 @@ export function recomputeRedundantParams(fn: Fn, gates: readonly Gate<RedundantP
     const d = defs.get(v);
     return d !== undefined && clonable(d);
   };
-  /** structural congruence: one pure expression over the same leaves */
-  const congruent = (a: Value, b: Value) => sameAtEntry(defs, a, b, { entry: new Map(), through });
+  /** structural congruence: one pure expression over the same leaves — or, failing that, one word
+   *  (LINEAR CONGRUENCE, the header's) */
+  const congruent = (a: Value, b: Value) =>
+    sameAtEntry(defs, a, b, { entry: new Map(), through }) || sameLinearForm(defs, a, b);
   /** the edge ops a fold stopped reading, swept once no sweep removes anything */
   const orphaned: Op[] = [];
   let removed = 0;

@@ -14192,9 +14192,9 @@ export const SYNTHETIC: SynthSpec[] = [
   //      (sw_fallpre_ctl) gives PRE nothing to do and MATCHes. agbcc only: GCC 2.7.2 has no gcse, so
   //      gcc2.7.2kmc, gcc2.7.2 and mwcc_242_81 lift the row with its control's residue, and ido7.1
   //      declines both first on a MIPS-frontend jump-table target that is not a block boundary.
-  //      EntityCreate's case 8 falls into case 9 with four such edge copies (item 8's PRE extras in
-  //      its second table's dispatch, r5, r6, r8, r9); that spelling did not reproduce small in five
-  //      tries, so the row pins the site, not EntityCreate's spelling of it.
+  //      EntityCreate's fall-throughs carry four edge copies of their own kinds: three PRE values
+  //      reload rebuilds from one another (sw_fallpre_m2a, sw_fallpre_m2a_chain) and a `u8`
+  //      parameter the falling arm reassigns (sw_fallshift, sw_fallzext).
   //  20. spillu8max (sub_0800D188, sub_08016EEC; instrumented on both). Item 3's spilled promoted u8,
   //      read narrow as the left operand of a `?:` join (`m = max(m, t)`): reload gives the address copy
   //      its own register and the join's hard register the load (`add r3, sp, #0x28 / ldrb r1, [r3]`),
@@ -15453,6 +15453,304 @@ export const SYNTHETIC: SynthSpec[] = [
       h: { params: 1, returnsVoid: true },
       m: { params: 1, returnsVoid: true },
     },
+  },
+  // sw_fallpre_m2a (EntityCreate, three of its four fall-through copies): item 19's PRE values,
+  // spelled two ways. agbcc's gcse PRE inserts the later switches' `x - 45`, `x - 21`, ... at the
+  // end of the first switch's dispatch and of the arms that lack them. Here every one is built from
+  // `x` itself, but not the same way on both edges into `case 3:`: the dispatch builds `x - 90` as
+  // `mov r1, #0x5a; neg r1, r1; add r1, r1, r3` (`-90 + x`) and the arm that falls in as
+  // `sub r3, r3, #0x5a` (`x - 90`, in x's own register). One word on both edges, so raise/unpre.ts
+  // reads the two as one linear form; the structural test alone keeps the parameter. Six later
+  // switches, because the same source with the first five alone lifted already. sw_fallpre_m2a_chain below
+  // pins the move2add chain itself. agbcc declined it ('the case fallen into takes a value from the
+  // switch edge'); ido7.1, gcc2.7.2kmc, gcc2.7.2 and mwcc_242_81 lift it already.
+  {
+    sym: 'sw_fallpre_m2a',
+    src:
+      'extern s32 gOut[16]; extern u8 gA[128]; extern volatile s32 gReg; extern s32 gV[32];\n' +
+      'void sw_fallpre_m2a(s32 x, s32 c)\n' +
+      '{\n' +
+      '    s32 v0 = gV[0], v1 = gV[1];\n' +
+      '    if (c) {\n' +
+      '        gOut[0] = x - 45;\n' +
+      '        gOut[1] = x - 21;\n' +
+      '        gOut[2] = x - 8;\n' +
+      '        gOut[3] = x - 64;\n' +
+      '        gOut[4] = x - 7;\n' +
+      '        gOut[5] = x - 90;\n' +
+      '    } else {\n' +
+      '        switch (x) {\n' +
+      '        case 1: break;\n' +
+      '        case 2:\n' +
+      '            gA[2] = v0;\n' +
+      '            while (gReg < 0) ;\n' +
+      '            /* fallthrough */\n' +
+      '        case 3: gA[3] = v1; break;\n' +
+      '        case 4: gA[4] = v0; break;\n' +
+      '        case 5: gA[5] = v1; break;\n' +
+      '        case 6: gA[6] = v0; break;\n' +
+      '        case 7: gA[7] = v1; break;\n' +
+      '        case 8: gA[8] = v0; break;\n' +
+      '        }\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 45: gA[20] = v0; break;\n' +
+      '    case 46: gA[21] = v1; break;\n' +
+      '    case 47: gA[22] = v0; break;\n' +
+      '    case 48: gA[23] = v1; break;\n' +
+      '    case 49: gA[24] = v0; break;\n' +
+      '    case 50: gA[25] = v1; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 21: gA[28] = v1; break;\n' +
+      '    case 22: gA[29] = v0; break;\n' +
+      '    case 23: gA[30] = v1; break;\n' +
+      '    case 24: gA[31] = v0; break;\n' +
+      '    case 25: gA[32] = v1; break;\n' +
+      '    case 26: gA[33] = v0; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 8: gA[36] = v0; break;\n' +
+      '    case 9: gA[37] = v1; break;\n' +
+      '    case 10: gA[38] = v0; break;\n' +
+      '    case 11: gA[39] = v1; break;\n' +
+      '    case 12: gA[40] = v0; break;\n' +
+      '    case 13: gA[41] = v1; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 64: gA[44] = v1; break;\n' +
+      '    case 65: gA[45] = v0; break;\n' +
+      '    case 66: gA[46] = v1; break;\n' +
+      '    case 67: gA[47] = v0; break;\n' +
+      '    case 68: gA[48] = v1; break;\n' +
+      '    case 69: gA[49] = v0; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 7: gA[52] = v0; break;\n' +
+      '    case 8: gA[53] = v1; break;\n' +
+      '    case 9: gA[54] = v0; break;\n' +
+      '    case 10: gA[55] = v1; break;\n' +
+      '    case 11: gA[56] = v0; break;\n' +
+      '    case 12: gA[57] = v1; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 90: gA[60] = v1; break;\n' +
+      '    case 91: gA[61] = v0; break;\n' +
+      '    case 92: gA[62] = v1; break;\n' +
+      '    case 93: gA[63] = v0; break;\n' +
+      '    case 94: gA[64] = v1; break;\n' +
+      '    case 95: gA[65] = v0; break;\n' +
+      '    }\n' +
+      '    gOut[15] = v0 + v1;\n' +
+      '}',
+    features: ['fallthrough', 'break', 'dense'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'],
+    proto: { sw_fallpre_m2a: { returnsVoid: true } },
+  },
+  // sw_fallpre_m2a_chain (EntityCreate, the same three copies): the move2add chain itself. With
+  // four live locals and ten PRE values, reload spills the later switches' values and
+  // `reload_cse_move2add` (reload1.c:9535) builds one from the register already holding the one before
+  // it: `x - 90` is `sub r2, r2, #0x1a` on the r2 that holds `x - 64`, as EntityCreate builds `x - 21`
+  // from `x - 45` (`subs r3, #0x2d; adds r3, #0x18`), while the arm falling into `case 3:` computes
+  // its own from `x`. raise/unpre.ts reads `(x - 64) - 26` and `x - 90` as one linear form. agbcc
+  // declined it ('the case fallen into takes a value from the switch edge'); ido7.1, gcc2.7.2kmc,
+  // gcc2.7.2 and mwcc_242_81 lifted the same source already.
+  {
+    sym: 'sw_fallpre_m2a_chain',
+    src:
+      'extern s32 gOut[16]; extern u8 gA[128]; extern volatile s32 gReg; extern s32 gV[32];\n' +
+      'void sw_fallpre_m2a_chain(s32 x, s32 c)\n' +
+      '{\n' +
+      '    s32 v0 = gV[0], v1 = gV[1], v2 = gV[2], v3 = gV[3];\n' +
+      '    if (c) {\n' +
+      '        gOut[0] = x - 45;\n' +
+      '        gOut[1] = x - 21;\n' +
+      '        gOut[2] = x - 8;\n' +
+      '        gOut[3] = x - 64;\n' +
+      '        gOut[4] = x - 7;\n' +
+      '        gOut[5] = x - 90;\n' +
+      '        gOut[6] = x - 100;\n' +
+      '        gOut[7] = x - 110;\n' +
+      '        gOut[8] = x - 120;\n' +
+      '        gOut[9] = x - 130;\n' +
+      '    } else {\n' +
+      '        switch (x) {\n' +
+      '        case 1: break;\n' +
+      '        case 2:\n' +
+      '            gA[2] = v0;\n' +
+      '            while (gReg < 0) ;\n' +
+      '            /* fallthrough */\n' +
+      '        case 3: gA[3] = v1; break;\n' +
+      '        case 4: gA[4] = v0; break;\n' +
+      '        case 5: gA[5] = v1; break;\n' +
+      '        case 6: gA[6] = v2; break;\n' +
+      '        case 7: gA[7] = v3; break;\n' +
+      '        case 8: gA[8] = v0; break;\n' +
+      '        }\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 45: gA[20] = v0; break;\n' +
+      '    case 46: gA[21] = v1; break;\n' +
+      '    case 47: gA[22] = v2; break;\n' +
+      '    case 48: gA[23] = v3; break;\n' +
+      '    case 49: gA[24] = v0; break;\n' +
+      '    case 50: gA[25] = v1; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 21: gA[28] = v1; break;\n' +
+      '    case 22: gA[29] = v2; break;\n' +
+      '    case 23: gA[30] = v3; break;\n' +
+      '    case 24: gA[31] = v0; break;\n' +
+      '    case 25: gA[32] = v1; break;\n' +
+      '    case 26: gA[33] = v2; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 8: gA[36] = v2; break;\n' +
+      '    case 9: gA[37] = v3; break;\n' +
+      '    case 10: gA[38] = v0; break;\n' +
+      '    case 11: gA[39] = v1; break;\n' +
+      '    case 12: gA[40] = v2; break;\n' +
+      '    case 13: gA[41] = v3; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 64: gA[44] = v3; break;\n' +
+      '    case 65: gA[45] = v0; break;\n' +
+      '    case 66: gA[46] = v1; break;\n' +
+      '    case 67: gA[47] = v2; break;\n' +
+      '    case 68: gA[48] = v3; break;\n' +
+      '    case 69: gA[49] = v0; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 7: gA[52] = v0; break;\n' +
+      '    case 8: gA[53] = v1; break;\n' +
+      '    case 9: gA[54] = v2; break;\n' +
+      '    case 10: gA[55] = v3; break;\n' +
+      '    case 11: gA[56] = v0; break;\n' +
+      '    case 12: gA[57] = v1; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 90: gA[60] = v1; break;\n' +
+      '    case 91: gA[61] = v2; break;\n' +
+      '    case 92: gA[62] = v3; break;\n' +
+      '    case 93: gA[63] = v0; break;\n' +
+      '    case 94: gA[64] = v1; break;\n' +
+      '    case 95: gA[65] = v2; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 100: gA[68] = v2; break;\n' +
+      '    case 101: gA[69] = v3; break;\n' +
+      '    case 102: gA[70] = v0; break;\n' +
+      '    case 103: gA[71] = v1; break;\n' +
+      '    case 104: gA[72] = v2; break;\n' +
+      '    case 105: gA[73] = v3; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 110: gA[76] = v3; break;\n' +
+      '    case 111: gA[77] = v0; break;\n' +
+      '    case 112: gA[78] = v1; break;\n' +
+      '    case 113: gA[79] = v2; break;\n' +
+      '    case 114: gA[80] = v3; break;\n' +
+      '    case 115: gA[81] = v0; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 120: gA[84] = v0; break;\n' +
+      '    case 121: gA[85] = v1; break;\n' +
+      '    case 122: gA[86] = v2; break;\n' +
+      '    case 123: gA[87] = v3; break;\n' +
+      '    case 124: gA[88] = v0; break;\n' +
+      '    case 125: gA[89] = v1; break;\n' +
+      '    }\n' +
+      '    switch (x) {\n' +
+      '    case 130: gA[92] = v1; break;\n' +
+      '    case 131: gA[93] = v2; break;\n' +
+      '    case 132: gA[94] = v3; break;\n' +
+      '    case 133: gA[95] = v0; break;\n' +
+      '    case 134: gA[96] = v1; break;\n' +
+      '    case 135: gA[97] = v2; break;\n' +
+      '    }\n' +
+      '    gOut[15] = v0 + v1 + v2 + v3;\n' +
+      '}',
+    features: ['fallthrough', 'break', 'dense'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'],
+    proto: { sw_fallpre_m2a_chain: { returnsVoid: true } },
+  },
+  // sw_fallshift (EntityCreate's fall into `case 111:`): a narrow parameter reassigned in the arm
+  // that falls into the next case. agbcc keeps `arg4 >>= 2;` as `lsr r4, r4, #2` in the parameter's
+  // own register, and the switch edge hands the case fallen into that register untouched, so the
+  // case takes a full-word block parameter both edges feed. Its natural name is the `u8` parameter,
+  // which carrier-width and carrier-sign refuse unless structure.ts `fitsNarrowName` proves both
+  // values fit the `u8`. With `s32 arg4` the same source lifted already. agbcc declined it ('the
+  // case fallen into takes a value from the switch edge'); ido7.1 declines too, for its own reason:
+  // it re-truncates the promoted `u8` (`andi a1, a1, 0xff`), so the switch edge hands the unnamed
+  // `a1 & 255` and the name is never offered. gcc2.7.2kmc (MATCH), gcc2.7.2 and mwcc_242_81 lift it
+  // already.
+  {
+    sym: 'sw_fallshift',
+    src:
+      'struct E { u8 b[40]; };\n' +
+      'extern struct E gE[];\n' +
+      'extern u16 gMask;\n' +
+      'extern u8 gA, gB, gC;\n' +
+      'void sw_fallshift(s32 slot, u8 arg4, u8 arg7, u8 id)\n' +
+      '{\n' +
+      '    switch (id) {\n' +
+      '    case 1:\n' +
+      '        gE[slot].b[29] = arg4 & 3;\n' +
+      '        arg4 >>= 2;\n' +
+      '        /* fallthrough */\n' +
+      '    case 2:\n' +
+      '        if (arg7 == 0 && ((gMask >> arg4) & 1))\n' +
+      '            gE[slot].b[20] = 31;\n' +
+      '        break;\n' +
+      '    case 3: gA = arg4; break;\n' +
+      '    case 4: gB = arg7; break;\n' +
+      '    case 5: gC = slot; break;\n' +
+      '    case 6: gA = slot + 1; break;\n' +
+      '    case 7: gB = arg4 + 2; break;\n' +
+      '    }\n' +
+      '}',
+    features: ['fallthrough', 'break', 'dense'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'],
+    proto: { sw_fallshift: { returnsVoid: true } },
+  },
+  // sw_fallzext: sw_fallshift with the reassignment that needs a truncation. agbcc keeps
+  // `arg4 += 1;` on the `u8` parameter as `add r4, #1; lsl r4, #24; lsr r4, #24`, which the IR reads
+  // as `zext (arg4 + 1) {width=8}`, and `arg4 = arg4 >> 4 | arg7 & 1` as an `or`. ir/bits.ts
+  // `provableBits` bounds both; without those two rules the fallen-into case is refused the
+  // parameter's name and agbcc declines ('the case fallen into takes a value from the switch edge').
+  {
+    sym: 'sw_fallzext',
+    src:
+      'struct E { u8 b[40]; };\n' +
+      'extern struct E gE[];\n' +
+      'extern u16 gMask;\n' +
+      'extern u8 gA, gB, gC;\n' +
+      'void sw_fallzext(s32 slot, u8 arg4, u8 arg7, u8 id)\n' +
+      '{\n' +
+      '    switch (id) {\n' +
+      '    case 1:\n' +
+      '        gE[slot].b[29] = arg4 & 3;\n' +
+      '        arg4 += 1;\n' +
+      '        /* fallthrough */\n' +
+      '    case 2:\n' +
+      '        if (arg7 == 0 && ((gMask >> arg4) & 1))\n' +
+      '            gE[slot].b[20] = 31;\n' +
+      '        break;\n' +
+      '    case 3:\n' +
+      '        gE[slot].b[21] = arg4;\n' +
+      '        arg4 = arg4 >> 4 | (arg7 & 1);\n' +
+      '        /* fallthrough */\n' +
+      '    case 4:\n' +
+      '        gB = arg4 + gC;\n' +
+      '        break;\n' +
+      '    case 5: gC = slot; break;\n' +
+      '    case 6: gA = slot + 1; break;\n' +
+      '    case 7: gB = arg4 + 2; break;\n' +
+      '    }\n' +
+      '}',
+    features: ['fallthrough', 'break', 'dense'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'],
+    proto: { sw_fallzext: { returnsVoid: true } },
   },
   {
     sym: 'spillu8max',

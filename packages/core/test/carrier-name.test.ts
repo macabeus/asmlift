@@ -168,3 +168,110 @@ test('ablating alias-under-its-own-name makes that merge disagree with its IR', 
   );
   expect(irAgreement(ALIAS_THROUGH_A_LATER_LOOP, sfn, SEEDS).disagree).toBeGreaterThan(0);
 });
+
+// ── carrier-width / carrier-sign, waived for a name every argument fits ───────────────────────
+// `case 0:` reads the `u8` parameter, shifts it right by two (`arg >>= 2;`, agbcc's `lsr r4, r4,
+// #2`) and falls into `case 1:`, whose block parameter the switch edge hands the parameter itself
+// (`synthetic:sw_fallshift`). The parameter is a full word and the name a `u8`, but both edges hand
+// a value that fits the `u8`, so the case takes the name and no switch-edge copy exists for the
+// fall path to re-run. `fall` is what `case 0:` hands, and `param` the parameter's declaration.
+const fallShiftIr = (fall: string, param = 'u8') => `fn fallshift {
+^bb0(%0: ${param}, %1: s32):
+  switch_br %1, ^bb1(), ^bb2(%0), ^bb4(), ^bb3() {cases=[0;1;2]}
+^bb1():
+  %2: s32 = call %0 {target="side1"}
+  %3: s32 = const {value=1}
+  ${fall}
+  br ^bb2(%4)
+^bb2(%5: s32):
+  %6: s32 = call %5 {target="side2"}
+  ret
+^bb3():
+  ret
+^bb4():
+  %7: s32 = call %0 {target="side3"}
+  br ^bb3()
+}
+`;
+
+test('a u8 name every in-edge value fits carries the fallen-into case: the shift is spelled on the name', () => {
+  expect(emit(fallShiftIr('%4: s32 = shr_u %0 {imm=2}'))).toMatch(
+    /case 0:\s*side1\(a0\);\s*a0 = \(u32\)a0 >> 2;\s*case 1:\s*side2\(a0\);\s*return;/,
+  );
+});
+
+test('a value past the u8 (`a0 + 1`) is refused the name, and the switch-edge copy declines', () => {
+  expect(() => emit(fallShiftIr('%4: s32 = add %0, %3'))).toThrow(/takes a value from the switch edge/);
+});
+
+test('agbcc truncating `a0 + 1` back to the u8 fits the name: the fall is spelled on it', () => {
+  expect(emit(fallShiftIr('%8: s32 = add %0, %3\n  %4: s32 = zext %8 {width=8}'))).toMatch(
+    /case 0:\s*side1\(a0\);\s*a0 = \(u8\)\(a0 \+ 1\);\s*case 1:\s*side2\(a0\);\s*return;/,
+  );
+  // truncated to 16 bits it still passes the u8, so the name stays refused
+  expect(() => emit(fallShiftIr('%8: s32 = add %0, %3\n  %4: s32 = zext %8 {width=16}'))).toThrow(
+    /takes a value from the switch edge/,
+  );
+});
+
+test('an `or` of values that fit the u8 fits it too', () => {
+  expect(emit(fallShiftIr('%8: s32 = shr_u %0 {imm=4}\n  %4: s32 = or %8, %3'))).toMatch(
+    /case 0:\s*side1\(a0\);\s*a0 = \(u32\)a0 >> 4 \| 1;\s*case 1:/,
+  );
+});
+
+test('a SIGNED narrow parameter bounds nothing: the shift of an s8 is refused its name', () => {
+  expect(() => emit(fallShiftIr('%4: s32 = shr_u %0 {imm=2}', 's8'))).toThrow(/takes a value from the switch edge/);
+});
+
+// The two sign rules of that waiver, each the only one refusing its shape. irAgreement cannot
+// referee either: its interpreter keeps a full word under a narrow declaration, so both pin the
+// emission. The NAME must be unsigned: the loop leaves `v1`, an `s8` holding `(u32)v0 >> 25`, and
+// the merge after it also takes `(u32)a1 >> 24`, which fits eight bits too but reads back through
+// an `s8` as -56 where the graph has 200.
+const SIGNED_NAME = `fn signedname {
+^bb0(%0: s32, %1: s32, %2: s32):
+  %3: s8 = const {value=0}
+  br ^bb1(%3)
+^bb1(%4: s8):
+  %5: s32 = call %4 {target="side0"}
+  %6: s8 = shr_u %5 {imm=25}
+  %7: u32 = icmp_eq %5, %2
+  cond_br %7, ^bb1(%6), ^bb2()
+^bb2():
+  %8: u32 = icmp_eq %0, %2
+  cond_br %8, ^bb3(%6), ^bb4()
+^bb4():
+  %9: s32 = shr_u %1 {imm=24}
+  br ^bb3(%9)
+^bb3(%10: s32):
+  %11: s32 = call %10 {target="side2"}
+  ret
+}
+`;
+
+test('a signed narrow name is refused even where every argument fits its width', () => {
+  const out = emit(SIGNED_NAME);
+  expect(out).toMatch(/v2 = \(u32\)a1 >> 24;/);
+  expect(out).not.toMatch(/v1 = \(u32\)a1 >> 24;/);
+});
+
+// And an argument that IS a signed narrow parameter is bounded by nothing: `a1` is an `s8`, whose
+// word is sign-extended, so `case 0:` falling into `case 1:` must not store it through `a0`, a `u8`.
+test('an s8 parameter handed to a u8 name is refused it: the merge keeps its own home', () => {
+  const out = emit(`fn signedleaf {
+^bb0(%0: u8, %1: s8, %2: s32):
+  switch_br %2, ^bb1(), ^bb2(%0), ^bb3() {cases=[0;1]}
+^bb1():
+  %3: s32 = call %0 {target="side1"}
+  br ^bb2(%1)
+^bb2(%5: s32):
+  %6: s32 = call %5 {target="side2"}
+  ret
+^bb3():
+  ret
+}
+`);
+  expect(out).toMatch(/v0 = a1;/);
+  expect(out).not.toMatch(/a0 = a1;/);
+});

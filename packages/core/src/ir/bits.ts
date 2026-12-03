@@ -24,6 +24,9 @@ export interface BitsCtx {
    *  on the container it came out of: a SIGNED narrow read carries all 32 bits however few the
    *  declaration allots it. */
   bound?: (d: Op) => number | null;
+  /** The same for a value with no def (a block or entry parameter), whose bound can only be a
+   *  declaration's; returning null leaves it at 32. */
+  leaf?: (v: Value) => number | null;
 }
 
 /** A def's value as a compile-time CONSTANT, or null. A thumb `bic` lifts as `and` with `neg`/
@@ -695,16 +698,19 @@ export function edgeFacts(blocks: readonly Block[]): EdgeFacts {
 }
 
 /** An UPPER BOUND on the significant bits of a value, or 32 when nothing bounds it. Every answer
- *  below 32 comes from an instruction or from a caller's declaration-backed `bound`:
+ *  below 32 comes from an instruction or from a caller's declaration-backed `bound` or `leaf`:
  *    · a zero-fill shift right by n leaves n fewer bits than its operand has (32 - n of a word);
  *    · a load leaves its width in bits — UNLESS it sign-extends, which leaves all 32;
- *    · an `and` with a non-negative constant leaves that constant's top set bit.
+ *    · an `and` with a non-negative constant leaves that constant's top set bit;
+ *    · a zero extension from n bits leaves at most n, and no more than its operand has: agbcc
+ *      truncates arithmetic on a `u8` with `lsl #24; lsr #24`, which reads as `zext {width=8}`;
+ *    · an `or` or `xor` sets no bit above the widest of its operands.
  *  A SIGNED anything is 32: sign extension sets the high bits, and a bound that ignores it turns a
  *  correct refusal into a plausible wrong answer. */
 export function provableBits(ctx: BitsCtx, v: Value): number {
   const d = ctx.defs.get(v);
   if (!d) {
-    return 32;
+    return ctx.leaf?.(v) ?? 32;
   }
   const given = ctx.bound?.(d);
   if (given !== null && given !== undefined) {
@@ -715,6 +721,13 @@ export function provableBits(ctx: BitsCtx, v: Value): number {
   }
   if (d.opcode === 'load') {
     return d.attrs.signed === true ? 32 : (d.attrs.width as number) * 8;
+  }
+  if (d.opcode === 'zext' && d.operands.length === 1 && typeof d.attrs.width === 'number') {
+    return Math.min(d.attrs.width as number, provableBits(ctx, d.operands[0]));
+  }
+  if ((d.opcode === 'or' || d.opcode === 'xor') && d.operands.length > 0) {
+    const imm = typeof d.attrs.imm === 'number' ? (d.attrs.imm as number) | 0 : 0;
+    return Math.max(imm < 0 ? 32 : 32 - Math.clz32(imm), ...d.operands.map((o) => provableBits(ctx, o)));
   }
   const m =
     d.opcode === 'const'
@@ -1033,10 +1046,7 @@ function rangeIn(ctx: RangeCtx, v: Value, wordFirst: boolean, holds?: readonly E
   const cyclic = new Set<Value>();
   /** the induction hypotheses under test: each param holds only this range */
   const assumed = new Map<Value, StridedRange>();
-  const bits: BitsCtx = {
-    defs: ctx.defs,
-    bound: (d) => (d.opcode === 'zext' ? (d.attrs.width as number) : null),
-  };
+  const bits: BitsCtx = { defs: ctx.defs };
   /** `facts`: what the in-edge being read proves, by the value it bounds; each is read as a term.
    *  `null` (here and from `rangeOf`) is NEVER: a fact no value of its term can meet, so the edge
    *  that proves it is never taken and passes nothing. */

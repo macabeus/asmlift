@@ -86,6 +86,51 @@ test('a case parameter both edges hand one constant is left to the passes that s
   verify(fn);
 });
 
+// agbcc's reload move2add (raise/unpre.ts, LINEAR CONGRUENCE): the dispatch hands `case 1:` PRE's
+// `a0 - 21` and `case 0:` builds the same word from its own `a0 - 45` (`subs #0x2d; adds #0x18`).
+// `step` is what `case 0:` adds, and `mid` the type of its `a0 - 45`.
+const m2aIr = (step: number, mid = 's32') => `fn f {
+^bb0(%0: s32, %1: s32):
+  %2: s32 = const {value=21}
+  %3: s32 = sub %0, %2
+  switch_br %1, ^bb1(), ^bb2(%3), ^bb3() {cases=[0;1]}
+^bb1():
+  %4: s32 = const {value=45}
+  %5: ${mid} = sub %0, %4
+  %6: s32 = const {value=${step}}
+  %7: s32 = add %5, %6
+  br ^bb2(%7)
+^bb2(%8: s32):
+  %9: s32 = call %8 {target="side1"}
+  br ^bb3()
+^bb3():
+  ret
+}
+`;
+
+testCopies('one word built two ways (`a0 - 21` and `a0 - 45 + 24`) is recomputed in the case fallen into', () => {
+  const { n, fn, emit } = fold(m2aIr(24));
+  expect(n).toBe(1);
+  expect(fn.blocks[2].params).toHaveLength(0);
+  expect(emit()).toMatch(/case 0:\s*case 1:\s*side1\(a0 - 21\);/);
+});
+
+testCopies('a step one off is another word, and the switch-edge copy still refuses', () => {
+  const { n, emit } = fold(m2aIr(25));
+  expect(n).toBe(0);
+  expect(emit).toThrow(/takes a value from the switch edge/);
+});
+
+test('the constants agree modulo 2^32: `a0 - 45 + (2^32 + 24)` is still `a0 - 21`', () => {
+  expect(fold(m2aIr(2 ** 32 + 24)).n).toBe(1);
+});
+
+testCopies('a sub-word step is no ring operation on the word, so it is a leaf and the forms differ', () => {
+  const { n, emit } = fold(m2aIr(24, 'u8'));
+  expect(n).toBe(0);
+  expect(emit).toThrow(/takes a value from the switch edge/);
+});
+
 // A loop inside `case 1:` whose back edge hands the parameter itself: the waiver ir/simplify.ts's
 // trivial phi takes, shared through `trivialPhiValue`.
 const LOOPED_CASE = `fn f {
