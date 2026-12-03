@@ -625,3 +625,105 @@ describe('a callee body that proves it is no struct return through a hidden poin
     expect(decompile('f', head + g + f, t).calleeBodyFacts).toEqual({});
   });
 });
+
+// A CALLEE'S BODY PROVES EVERY INCOMING STACK WORD IT READS only where nothing past the parameters a
+// lift mints can read the area: on the Thumb frontend a lift refuses every other access there, so a
+// body that lifts reads exactly its stack parameters; a straight-line ARM body names no sp. The
+// entry scan of a body that does not lift sees only its entry, and proves no such thing.
+describe('a callee body that proves every incoming stack word it reads', () => {
+  const bodies = (fns: Array<[string, string]>) =>
+    `\t.code\t16\n\t.text\n${fns.map(([n, b]) => `\t.thumb_func\n${n}:\n${b}`).join('')}`;
+  const thumbBodies = bodies([
+    // agbcc -O2 `void g(u32 a, u32 b, u32 c, u32 d, u32 e) { gA = a + b * c + d; }`: e is never loaded
+    [
+      'u5',
+      '\tpush\t{r4, lr}\n\tldr\tr4, .L3\n\tmul\tr1, r1, r2\n\tadd\tr0, r0, r1\n\tadd\tr0, r0, r3\n' +
+        '\tstr\tr0, [r4]\n\tpop\t{r4}\n\tpop\t{r0}\n\tbx\tr0\n.L3:\n\t.word\tgA\n',
+    ],
+    // reads its fifth argument word, and nothing past it
+    ['r5', '\tpush\t{lr}\n\tldr\tr0, [sp, #0x4]\n\tpop\t{r1}\n\tbx\tr1\n'],
+    // agbcc -O2 `void g(u32 a, ...) { u32 *p = (u32 *)&a; gA = p[5]; }`: the second stack word
+    [
+      'va',
+      '\tpush\t{r0, r1, r2, r3}\n\tldr\tr1, .L5\n\tldr\tr0, [sp, #0x14]\n\tstr\tr0, [r1]\n' +
+        '\tadd\tsp, sp, #0x10\n\tbx\tlr\n.L5:\n\t.word\tgA\n',
+    ],
+    // agbcc -O2 `void g(u32 a, u32 b, u32 c, u32 d, u32 e) { h(&e); }`: the area's address handed on
+    ['cap', '\tpush\t{lr}\n\tadd\tr0, sp, #0x4\n\tbl\th\n\tpop\t{r0}\n\tbx\tr0\n'],
+    // a branch out of the function hands the area to another body
+    ['tail', '\tadd\tr0, r0, #0x1\n\tb\tu5\n'],
+    // a body the lift refuses, whose entry still loads the first stack word
+    ['opq', '\tpush\t{lr}\n\tldr\tr0, [sp, #0x4]\n\tswi\t#0x5\n\tpop\t{r1}\n\tbx\tr1\n'],
+  ]);
+  const readsOf = (asm: string, target: TargetDescription, external?: CalleeBodies) =>
+    calleeBodyReads(
+      'f',
+      asm,
+      target,
+      {},
+      (callee, table, entryReadCalls, text, _relocs, readers) =>
+        liftStamped(callee, text, target, table, undefined, undefined, undefined, {
+          calleeBody: readers,
+          entryReadCalls,
+        }),
+      external,
+      frontendFor(target),
+    );
+  const names = ['u5', 'r5', 'va', 'cap', 'tail', 'opq', 'absent'];
+  test('agbcc: a body that lifts proves its words, and no other body does', () => {
+    const r = readsOf(thumbBodies, TOOLCHAIN_TARGETS.agbcc.description);
+    expect(Object.fromEntries(names.map((n) => [n, r.stackWordsExact(n) ?? 'none']))).toEqual({
+      u5: 0,
+      r5: 1,
+      va: 2,
+      cap: 'none',
+      tail: 'none',
+      opq: 'none',
+      absent: 'none',
+    });
+    // the lower bound the entry scan gives a body that does not lift is no proof of the rest
+    expect(r.stackWords('opq')).toBe(1);
+  });
+  test("agbcc: the function's own body proves nothing, whatever it reads", () => {
+    const r = calleeBodyReads(
+      'u5',
+      thumbBodies,
+      TOOLCHAIN_TARGETS.agbcc.description,
+      {},
+      (callee, table, entryReadCalls, text, _relocs, readers) =>
+        liftStamped(callee, text, TOOLCHAIN_TARGETS.agbcc.description, table, undefined, undefined, undefined, {
+          calleeBody: readers,
+          entryReadCalls,
+        }),
+      undefined,
+      frontendFor(TOOLCHAIN_TARGETS.agbcc.description),
+    );
+    expect(r.stackWordsExact('u5')).toBeUndefined();
+  });
+  test('agbcc: a straight-line ARM body handed in reads no stack word; one that names sp proves nothing', () => {
+    const t = TOOLCHAIN_TARGETS.agbcc.description;
+    const caller = '\t.code\t16\n\t.text\n\t.thumb_func\nf:\n\tbx\tlr\n';
+    // add r0, r0, #1; bx lr
+    expect(readsOf(caller, t, { thk: { kind: 'arm', words: [0xe2800001, 0xe12fff1e] } }).stackWordsExact('thk')).toBe(
+      0,
+    );
+    // ldr r0, [sp]; bx lr
+    expect(
+      readsOf(caller, t, { thk: { kind: 'arm', words: [0xe59d0000, 0xe12fff1e] } }).stackWordsExact('thk'),
+    ).toBeUndefined();
+    // the first halfwords of a Thumb body say only what its entry loads
+    expect(readsOf(caller, t, { thk: { kind: 'thumb', halfwords: [0xb500, 0x9801] } }).stackWordsExact('thk')).toBe(
+      undefined,
+    );
+  });
+  // a frontend that does not show its lift reads the incoming area only through minted parameters
+  test.each(['ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'] as const)(
+    '%s: a body that lifts proves its lower bound and nothing past it',
+    (id) => {
+      const t = TOOLCHAIN_TARGETS[id].description;
+      const r = readsOf(id.startsWith('mwcc') ? ppc : mips, t);
+      expect(r.stackWords('rd1')).toBe(0);
+      expect(r.stackWordsExact('rd1')).toBeUndefined();
+    },
+  );
+});
