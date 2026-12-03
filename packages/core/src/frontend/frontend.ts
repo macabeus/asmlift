@@ -39,6 +39,12 @@ export interface Frontend {
    *  frontend's input format, loads (frontend/callee-body.ts `CalleeStackWords`), asked of a callee
    *  whose body does not lift; absent where this frontend reads no entry */
   entryStackWords?: EntryStackWords;
+  /** whether a body this frontend LIFTS reads its incoming stack area only through the stack
+   *  parameters the lift mints, refusing every other access there (a store, a narrow or indexed
+   *  read, an address taken of it, a branch out of the function), so that the highest one is every
+   *  word it reads (frontend/callee-body.ts `CalleeStackWordsExact`); absent where that is not
+   *  shown */
+  liftsIncomingStackAsParams?: boolean;
   /** whether some return of a callee, in a text of this frontend's input format, that its entry
    *  reaches branches through the return register, which then holds the return address and no value
    *  (frontend/callee-body.ts `CalleeReturnsNoHiddenPointer`), asked of a callee whose body does not

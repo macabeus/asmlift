@@ -200,7 +200,9 @@ export interface DecompileResult {
    *  callee whose body, asked, answered that it returns no struct through a hidden pointer
    *  (`noHiddenPointer`, frontend/callee-body.ts `CalleeReturnsNoHiddenPointer`) or that it reads its
    *  first argument register, so the call is passed an earlier call's result left there
-   *  (`readsFirst`, `CalleeReadsFirstArgument`). Only a yes decides anything, so only a yes is here.
+   *  (`readsFirst`, `CalleeReadsFirstArgument`), or that it reads no incoming stack word past the
+   *  ones it loads, so a word staged past those is passed and read by no one (`stackExact`,
+   *  `CalleeStackWordsExact`). Only a yes decides anything, so only a yes is here.
    *  Empty where no bodies were handed in. */
   calleeBodyFacts: Record<string, CalleeBodyFact[]>;
   /** WHICH CALLEES NOTHING DECLARES THE LIFT SIZED OFF THEIR OWN BODIES, with the stack words each was
@@ -216,7 +218,7 @@ export interface DecompileResult {
 }
 
 /** One thing a callee's body handed in decided of a call to it (`DecompileResult.calleeBodyFacts`). */
-export type CalleeBodyFact = 'noHiddenPointer' | 'readsFirst';
+export type CalleeBodyFact = 'noHiddenPointer' | 'readsFirst' | 'stackExact';
 
 export function decompile(
   name: string,
@@ -568,6 +570,7 @@ export function liftStamped(
   const read =
     given.bound === undefined ||
     given.stackWords === undefined ||
+    given.stackWordsExact === undefined ||
     given.returnsNoHiddenPointer === undefined ||
     given.readsFirstArgument === undefined
       ? bodyReadsIn(
@@ -603,11 +606,21 @@ export function liftStamped(
       }
       return yes;
     };
+  const notingWords =
+    (fact: CalleeBodyFact, reader: (callee: string) => number | undefined) =>
+    (callee: string): number | undefined => {
+      const words = reader(callee);
+      if (words !== undefined && bodyFacts !== undefined) {
+        bodyFacts.set(callee, (bodyFacts.get(callee) ?? new Set()).add(fact));
+      }
+      return words;
+    };
   const options = {
     ...liftOptions,
     calleeBody: {
       bound: calleeBodyBound,
       stackWords: given.stackWords ?? read!.stackWords,
+      stackWordsExact: notingWords('stackExact', given.stackWordsExact ?? read!.stackWordsExact),
       returnsNoHiddenPointer: noting('noHiddenPointer', given.returnsNoHiddenPointer ?? read!.returnsNoHiddenPointer),
       readsFirstArgument: noting('readsFirst', given.readsFirstArgument ?? read!.readsFirstArgument),
     } satisfies CalleeBodyReaders,

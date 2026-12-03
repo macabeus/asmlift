@@ -8436,6 +8436,10 @@ export const thumbFrontend: Frontend = {
   inputFormat: 'gnu-as',
   lift,
   entryStackWords: thumbEntryWordsFromText,
+  // `argIndex` mints a whole-word load at or above the frame top as a stack parameter and refuses
+  // every other access there; a store, a capture (`add r0, sp, #k`) and a branch out of the
+  // function each refuse the lift
+  liftsIncomingStackAsParams: true,
   returnsThroughReturnReg,
 };
 
