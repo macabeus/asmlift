@@ -7409,37 +7409,31 @@ function structureRanked(
   // (`bodyJoin` at the cond_br site) and the `switch` (THE LOOP CLAMP at the switch_br
   // site). `undefined` ⇒ no loop reading applies and the statement keeps its CFG merge; otherwise
   // `loopJoin`'s answer, null meaning the paths meet only at the bottom of the body.
-  //  - Outside a loop, or inside one of the innermost loop's break arms: undefined. A break arm's
-  //    blocks join as any code outside the loop does.
+  //  - Outside a loop, or outside the innermost loop's body: undefined. Such a block — a break arm's
+  //    code, the return tail a leaving case arm writes in place — joins as any code outside the loop
+  //    does; reading `loopJoin`'s null for it as "the bottom of the body" would send both arms of
+  //    every `if` in the tail to the region's stop: 2^k copies of a k-`if` tail
+  //    (`synthetic:loopexit_ifchain`), past the copy budget.
   //  - In a `while (1)` frame: the body's own join, always (`loopJoin` under the `while (1)` rule).
   //    The CFG cannot see it there: a branch whose one arm continues is post-dominated, in the CFG,
-  //    by wherever the other arm leaves the loop from. Only for a block of the body, as in a tested
-  //    loop: a block outside it — the return tail a leaving case arm writes in place (`return`
-  //    after the loop's own code, copied into the arm) — is code no iteration owns, `loopJoin` has
-  //    no answer for it (null), and reading that null as "the bottom of the body" sends both arms
-  //    of every `if` in the tail to the region's stop, each writing the rest of the tail again:
-  //    2^k copies of a k-`if` tail (`synthetic:loopexit_ifchain`), past the copy budget. Such a
-  //    block keeps its CFG merge, as code outside any loop does.
-  //  - In a tested loop: only where the CFG join `cfgJoin` leaves the body, `b` is a body block,
-  //    and every way out of the body from `b` is one the loop renders in place
-  //    (`leavesByOwnedEdges`). A CFG join inside the body is the statement's own. No CFG join at
-  //    all counts as leaving the body only where the caller says so (`noJoinLeaves`): the `switch`,
-  //    whose arms that `return` each keep a `ret` of their own; the `if` reads none as divergent
-  //    arms, which need no join.
+  //    by wherever the other arm leaves the loop from.
+  //  - In a tested loop: only where the CFG join `cfgJoin` leaves the body, and every way out of the
+  //    body from `b` is one the loop renders in place (`leavesByOwnedEdges`). A CFG join inside the
+  //    body is the statement's own. No CFG join at all counts as leaving the body only where the
+  //    caller says so (`noJoinLeaves`): the `switch`, whose arms that `return` each keep a `ret` of
+  //    their own; the `if` reads none as divergent arms, which need no join.
   // What each statement adds on top is its own: the `if` defers to `clampToLoop` and asks only
   // where one successor stays in the body; the `switch` asks only where its own readings fail.
   const inLoopJoin = (b: Block, cfgJoin: Block | null, noJoinLeaves = false): Block | null | undefined => {
     const frame = loopCtx;
-    if (frame === null || frame.breakArms?.some((a) => a.region.has(b)) === true) {
+    if (frame === null || !frame.body.has(b)) {
       return undefined;
     }
     const forever = foreverLoops.get(frame.header);
     if (forever !== undefined) {
-      return frame.body.has(b) ? loopJoin(forever, b, true) : undefined;
+      return loopJoin(forever, b, true);
     }
-    return (cfgJoin !== null ? !frame.body.has(cfgJoin) : noJoinLeaves) &&
-      frame.body.has(b) &&
-      leavesByOwnedEdges(frame, b)
+    return (cfgJoin !== null ? !frame.body.has(cfgJoin) : noJoinLeaves) && leavesByOwnedEdges(frame, b)
       ? loopJoin(frame, b, false)
       : undefined;
   };
