@@ -3557,8 +3557,13 @@ function memberWidths(members: readonly { readonly at: number; readonly width: n
  *  every other access there makes, so type-based alias analysis has no second type to reorder
  *  across. A word qualifies where every fixed access wider than a byte that touches it is a
  *  whole-word access at it or a narrow LOAD of its low-order bytes, and at least one is the
- *  former; a narrow store would write half a word the word read must see, and is not rewritten. A
- *  byte access anywhere in it shares alias set 0 with every type, so it is left as it is. The
+ *  former; a narrow store would write half a word the word read must see, and is not rewritten.
+ *  Every one of those accesses is through an address that is this frame's on EVERY path
+ *  (`frameOnly`): a load through a phi that may also hold a global or a device register
+ *  (`c ? &u.h : &gHalf`) reads a halfword there, and widened it would read two bytes the machine
+ *  never touches, at a type the global's own stores do not alias, so agbcc hoists the read past
+ *  them — such a word is left to the union refusal. A byte access anywhere in the word shares
+ *  alias set 0 with every type, so it is left as it is. The
  *  narrowed loads, with the members as they read once narrowed, or undefined where none qualify.
  *
  *  The slot model's twin is thumb.ts `narrowSlotReloads`, which reads the same load of a slot as
@@ -3574,7 +3579,9 @@ function narrowReadsOfWords(
   const words = new Set(fixed.filter((f) => f.width === 4).map((f) => f.at));
   const qualifies = (word: number): boolean => {
     const wide = fixed.filter((f) => f.width > 1 && overlaps(f.at, f.width, word, 4));
-    return wide.every((f) => (f.width === 4 && f.at === word) || (f.isLoad && f.at === lowAt(word, f.width)));
+    return wide.every(
+      (f) => f.frameOnly && ((f.width === 4 && f.at === word) || (f.isLoad && f.at === lowAt(word, f.width))),
+    );
   };
   const narrowed = fixed.filter(
     (f) =>
