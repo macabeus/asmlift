@@ -5161,12 +5161,15 @@ function measureThumbFrame({
       loadedWordBound: loadedBound,
     });
   const outgoingArgs = outgoingArgsOver(eventBlocks);
-  // …and each whose call was handed a staged word past the ones its body loads
+  // …and each whose call was handed a staged word past the ones its body loads (asked only of a
+  // licensed call, so a call that staged nothing lifts no body here)
   for (const ev of eventBlocks.flatMap((b) => b.events)) {
+    const block = ev.kind === 'call' ? outgoingArgs.blocks.get(ev.call) : undefined;
     if (
       ev.kind === 'call' &&
       ev.bodyReadsExact !== undefined &&
-      (outgoingArgs.blocks.get(ev.call)?.length ?? 0) > (ev.bodyReads?.() ?? 0)
+      block !== undefined &&
+      block.length > (ev.bodyReads?.() ?? 0)
     ) {
       exactBodies.add(ev.callee);
     }
