@@ -975,10 +975,11 @@ describe('THE ANCHOR — the committed artifact leaves nothing unclassified', ()
   // Two are agbcc's `stkwalk_kr`, whose K&R call after the walk stages a word beneath the array the
   // walk reads, and `stkidx_hand`, whose base below the array is handed on beside a staged word.
   // Three are the agbcc control cells of `stkpass5`, `stkpass6` and `stkpass119`, an undeclared
-  // call with a fifth argument staged at [sp,#0] beside arguments passed through unwritten.
+  // call with a fifth argument staged at [sp,#0] beside arguments passed through unwritten. One is
+  // agbcc's `stkword_short`, whose callee's body reads a stack word the call never stages.
   const OVERLAPS: [chain: string, markers: number][] = [
+    ['outgoing-stack-args > stack-frames', 11],
     ['indirect-call > branch-form', 10],
-    ['outgoing-stack-args > stack-frames', 10],
     ['address-taken-local > stack-frames', 5],
   ];
 

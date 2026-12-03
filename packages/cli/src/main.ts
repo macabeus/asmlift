@@ -884,11 +884,13 @@ export async function runCli(
     calleeBodiesAsked: asked,
     calleeBodyFacts: facts,
     calleeStackSized: sized,
+    calleeStackExact: exact,
     calleeBodiesBelow: below,
   }: {
     calleeBodiesAsked: Readonly<Record<string, number>>;
     calleeBodyFacts: Readonly<Record<string, readonly CalleeBodyFact[]>>;
     calleeStackSized: Readonly<Record<string, number>>;
+    calleeStackExact: Readonly<Record<string, number>>;
     calleeBodiesBelow: readonly string[];
   }) =>
     guessedArityNote(
@@ -903,6 +905,7 @@ export async function runCli(
       calleeBodyFiles,
       new Map(Object.entries(facts)),
       below,
+      new Map(Object.entries(exact)),
     );
   // a note that names its own tag (`[own-return]`) carries it; every other one is the arity bound's
   const ownArityNote = (notes: readonly string[]) =>

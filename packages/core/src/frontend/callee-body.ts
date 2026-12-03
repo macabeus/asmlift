@@ -165,6 +165,7 @@ export function asksCalleeBody(entry: FnProto | undefined): boolean {
 export type CalleeBodyReaders = {
   bound: CalleeBodyBound;
   stackWords: CalleeStackWords;
+  stackWordsExact: CalleeStackWordsExact;
   returnsNoHiddenPointer: CalleeReturnsNoHiddenPointer;
   readsFirstArgument: CalleeReadsFirstArgument;
 };
@@ -194,7 +195,7 @@ export function calleeBodyReads(
   prototypes: Prototypes,
   lift: CalleeLift,
   external?: CalleeBodies,
-  frontend?: Pick<Frontend, 'entryStackWords' | 'returnsThroughReturnReg'>,
+  frontend?: BodyFrontend,
 ): CalleeBodyReads {
   const memo = new Map<string, BodyReads>();
   const under = new Map<string, Set<string>>();
@@ -279,6 +280,10 @@ export function calleeBodyReads(
         const words = read(callee).stack;
         return noted(callee, words, words !== undefined);
       },
+      stackWordsExact: (callee) => {
+        const words = read(callee).stackExact;
+        return noted(callee, words, words !== undefined);
+      },
       returnsNoHiddenPointer: (callee) => {
         const yes = read(callee).noHiddenPointer === true;
         return noted(callee, yes, yes);
@@ -301,7 +306,7 @@ export function calleeBodyBounds(
   prototypes: Prototypes,
   lift: CalleeLift,
   external?: CalleeBodies,
-  frontend?: Pick<Frontend, 'entryStackWords' | 'returnsThroughReturnReg'>,
+  frontend?: BodyFrontend,
 ): CalleeBodyBound {
   return calleeBodyReads(self, asm, target, prototypes, lift, external, frontend).bound;
 }
@@ -345,12 +350,17 @@ const returnOnly = (p: FnProto | undefined): FnProto => {
   return out;
 };
 
-/** What one callee's body answers: `bound`, the argument words it reads at most, and `stack`, the
- *  incoming stack words it loads (`CalleeStackWords`), each undefined where the body proves none;
+/** What the target frontend says of its own lifts and scans, asked of a body (`calleeBodyReads`). */
+type BodyFrontend = Pick<Frontend, 'entryStackWords' | 'returnsThroughReturnReg' | 'liftsIncomingStackAsParams'>;
+
+/** What one callee's body answers: `bound`, the argument words it reads at most, `stack`, the
+ *  incoming stack words it loads (`CalleeStackWords`), and `stackExact`, the incoming stack words it
+ *  reads with none past them (`CalleeStackWordsExact`), each undefined where the body proves none;
  *  `noHiddenPointer` and `readsFirst`, each present only where the body proves it. */
 interface BodyReads {
   readonly bound?: number;
   readonly stack?: number;
+  readonly stackExact?: number;
   /** it returns no struct through a hidden pointer (`CalleeReturnsNoHiddenPointer`) */
   readonly noHiddenPointer?: true;
   /** it reads its first argument register's incoming value (`CalleeReadsFirstArgument`) */
@@ -377,7 +387,7 @@ function bodyReads(
   prototypes: Prototypes,
   lift: BodyLift | undefined,
   external: CalleeBodies | undefined,
-  frontend: Pick<Frontend, 'entryStackWords' | 'returnsThroughReturnReg'> | undefined,
+  frontend: BodyFrontend | undefined,
 ): BodyReads {
   if (declaresAggregateReturn(Object.hasOwn(prototypes, callee) ? prototypes[callee] : undefined)) {
     return {};
@@ -385,7 +395,9 @@ function bodyReads(
   // a body that lifts answers every reader; one that does not, or is not lifted, answers what
   // `unliftedReads` scans
   const lifted = (text: string, relocs?: readonly Reloc[]): BodyReads =>
-    (lift === undefined ? undefined : liftedReads(callee, text, target, prototypes, lift, relocs)) ??
+    (lift === undefined
+      ? undefined
+      : liftedReads(callee, text, target, prototypes, lift, frontend?.liftsIncomingStackAsParams, relocs)) ??
     unliftedReads(callee, text, target, frontend);
   if (definesLabel(asm, callee)) {
     return weakNames(asm).has(callee) ? {} : lifted(asm);
@@ -395,14 +407,16 @@ function bodyReads(
     return { stack: scansArgumentsOf(target) ? thumbEntryWordsFromHalfwords(body.halfwords) : undefined };
   }
   if (body?.kind === 'arm') {
-    return scansArgumentsOf(target)
-      ? {
-          bound: armArgumentWords(
-            body.words,
-            !declaresVoidReturn(Object.hasOwn(prototypes, callee) ? prototypes[callee] : undefined),
-          ),
-        }
-      : {};
+    if (!scansArgumentsOf(target)) {
+      return {};
+    }
+    const bound = armArgumentWords(
+      body.words,
+      !declaresVoidReturn(Object.hasOwn(prototypes, callee) ? prototypes[callee] : undefined),
+    );
+    // the scan answers only for a straight-line body that never names sp, so one it answers for
+    // reads no incoming stack word at all
+    return bound === undefined ? {} : { bound, stackExact: 0 };
   }
   if (body === undefined || !definesLabel(body.text, callee) || weakNames(body.text).has(callee)) {
     return {};
@@ -422,7 +436,7 @@ function unliftedReads(
   callee: string,
   text: string,
   target: TargetDescription,
-  frontend: Pick<Frontend, 'entryStackWords' | 'returnsThroughReturnReg'> | undefined,
+  frontend: BodyFrontend | undefined,
 ): BodyReads {
   const stack = target.evenWordAlignedArgs === true ? undefined : frontend?.entryStackWords?.(callee, text);
   const scanned =
@@ -435,13 +449,16 @@ function unliftedReads(
  *  out is taken at every argument register that may hold an incoming value (short of what its own
  *  callee's body is proven not to read), and one past the highest incoming stack word among them
  *  (`entryArgRank`): an argument slot past the registers is minted only below a stack word the body
- *  loads, so that count is a word it reads. Undefined where no lift proves it. */
+ *  loads, so that count is a word it reads. Where the frontend says the lift read the incoming stack
+ *  area only through the parameters it minted (`exactStack`, `Frontend.liftsIncomingStackAsParams`),
+ *  the same count is also every word it reads (`stackExact`). Undefined where no lift proves it. */
 function liftedReads(
   callee: string,
   text: string,
   target: TargetDescription,
   prototypes: Prototypes,
   lift: BodyLift,
+  exactStack: ((fn: Fn) => boolean) | undefined,
   relocs?: readonly Reloc[],
 ): BodyReads | undefined {
   const helpers = helperPrototypes(target);
@@ -486,12 +503,14 @@ function liftedReads(
       const passesFirst =
         target.returnReg === target.argRegs[0] && !declaresVoidReturn(table[callee]) && returnsUntouched(fn);
       const top = Math.max(0, ...params.map((p) => (entryArgRank(p) ?? -1) + 1));
-      const stack = Math.max(0, top - target.argRegs.length);
+      const words = Math.max(0, top - target.argRegs.length);
+      const stack =
+        words > 0 && target.evenWordAlignedArgs === true && !readsEveryArgReg(fn, target, forced) ? undefined : words;
       return {
         ...(readsFirstArgument(fn, forced) ? { readsFirst: true as const } : {}),
         bound: Math.max(params.length, passesFirst ? 1 : 0),
-        stack:
-          stack > 0 && target.evenWordAlignedArgs === true && !readsEveryArgReg(fn, target, forced) ? undefined : stack,
+        stack,
+        ...(exactStack?.(fn) === true && stack !== undefined ? { stackExact: stack } : {}),
         ...noHiddenPointer,
       };
     }
@@ -730,6 +749,25 @@ function handsBackNoPointer(fn: Fn, target: TargetDescription): boolean {
  *  (`Frontend.entryStackWords`, or a Thumb body's halfwords: frontend/thumb-entry.ts), which sees
  *  only the words loaded before the first branch, and so says less. */
 export type CalleeStackWords = (callee: string) => number | undefined;
+
+/** WHAT A CALLEE'S BODY SAYS OF EVERY STACK WORD IT READS: `n` where the body reads incoming stack
+ *  words `[0, n)` at most and NO WORD PAST THEM, on any path, or `undefined` where it proves no such
+ *  thing. The lower bound above (`CalleeStackWords`) is read off the same lift, and only two bodies
+ *  close it from above:
+ *    - a body that LIFTS, where its frontend says the lift read the incoming stack area only
+ *      through the parameters it minted (`Frontend.liftsIncomingStackAsParams`): every other access
+ *      there, a store, a narrow or indexed read, an address of it handed on (`h(&e)`, a `va_list`),
+ *      and a branch out of the function that hands the area to another body, refused the lift or is
+ *      absent, so the highest minted parameter is the highest word read;
+ *    - a straight-line ARM body the scan answers for (frontend/arm-body.ts), which names no sp: it
+ *      reads none.
+ *  Not the entry scan of a body that does not lift (`Frontend.entryStackWords`, a Thumb body's
+ *  halfwords), which sees the straight-line entry only, nor a body on the lift's own call cycle.
+ *  A word a caller stages past `n` is read by no one in the callee, so passing it or not passing it
+ *  is one behaviour (frontend/stackargs.ts, "AN EXACT BODY").
+ *  KNOWN GAP: a call inside the body is taken at the words its own layout says; a hand-written
+ *  callee that calls with sp still inside the caller's area could hand those words on unseen. */
+export type CalleeStackWordsExact = (callee: string) => number | undefined;
 
 /** Reads the incoming stack words the straight-line entry of `callee` in a text of the frontend's
  *  input format loads (`Frontend.entryStackWords`). */

@@ -625,3 +625,538 @@ describe('a callee body that proves it is no struct return through a hidden poin
     expect(decompile('f', head + g + f, t).calleeBodyFacts).toEqual({});
   });
 });
+
+// A CALLEE'S BODY PROVES EVERY INCOMING STACK WORD IT READS only where nothing past the parameters a
+// lift mints can read the area: on the Thumb frontend a lift refuses every other access there, so a
+// body that lifts reads exactly its stack parameters; a straight-line ARM body names no sp. The
+// entry scan of a body that does not lift sees only its entry, and proves no such thing.
+describe('a callee body that proves every incoming stack word it reads', () => {
+  const bodies = (fns: Array<[string, string]>) =>
+    `\t.code\t16\n\t.text\n${fns.map(([n, b]) => `\t.thumb_func\n${n}:\n${b}`).join('')}`;
+  const thumbBodies = bodies([
+    // agbcc -O2 `void g(u32 a, u32 b, u32 c, u32 d, u32 e) { gA = a + b * c + d; }`: e is never loaded
+    [
+      'u5',
+      '\tpush\t{r4, lr}\n\tldr\tr4, .L3\n\tmul\tr1, r1, r2\n\tadd\tr0, r0, r1\n\tadd\tr0, r0, r3\n' +
+        '\tstr\tr0, [r4]\n\tpop\t{r4}\n\tpop\t{r0}\n\tbx\tr0\n.L3:\n\t.word\tgA\n',
+    ],
+    // reads its fifth argument word, and nothing past it
+    ['r5', '\tpush\t{lr}\n\tldr\tr0, [sp, #0x4]\n\tpop\t{r1}\n\tbx\tr1\n'],
+    // agbcc -O2 `void g(u32 a, ...) { u32 *p = (u32 *)&a; gA = p[5]; }`: the second stack word
+    [
+      'va',
+      '\tpush\t{r0, r1, r2, r3}\n\tldr\tr1, .L5\n\tldr\tr0, [sp, #0x14]\n\tstr\tr0, [r1]\n' +
+        '\tadd\tsp, sp, #0x10\n\tbx\tlr\n.L5:\n\t.word\tgA\n',
+    ],
+    // agbcc -O2 `void g(u32 a, u32 b, u32 c, u32 d, u32 e) { h(&e); }`: the area's address handed on
+    ['cap', '\tpush\t{lr}\n\tadd\tr0, sp, #0x4\n\tbl\th\n\tpop\t{r0}\n\tbx\tr0\n'],
+    // a branch out of the function hands the area to another body
+    ['tail', '\tadd\tr0, r0, #0x1\n\tb\tu5\n'],
+    // a body the lift refuses, whose entry still loads the first stack word
+    ['opq', '\tpush\t{lr}\n\tldr\tr0, [sp, #0x4]\n\tswi\t#0x5\n\tpop\t{r1}\n\tbx\tr1\n'],
+    // agbcc -O2 `struct S { u32 a[3]; }; void g(u32 x, u32 y, struct S s) { gA = s.a[(gB & 1) + 1] + x; }`:
+    // s's register words spilled beside its stack word, read through an index added to sp, which
+    // reaches incoming stack word 0 when the index is 1
+    [
+      'st',
+      '\tsub\tsp, sp, #0x8\n\tstr\tr2, [sp]\n\tstr\tr3, [sp, #0x4]\n\tldr\tr3, .L7\n\tldr\tr1, [r3, #0x4]\n' +
+        '\tmov\tr2, #0x1\n\tand\tr1, r1, r2\n\tadd\tr1, r1, #0x1\n\tlsl\tr1, r1, #0x2\n\tadd\tr1, r1, sp\n' +
+        '\tldr\tr1, [r1]\n\tadd\tr1, r1, r0\n\tstr\tr1, [r3]\n\tadd\tsp, sp, #0x8\n\tbx\tlr\n.L7:\n\t.word\tgA\n',
+    ],
+    // hand-written: returns its incoming stack word 0, popped from above its entry sp
+    ['pop', '\tpop\t{r0}\n\tsub\tsp, sp, #0x4\n\tbx\tlr\n'],
+  ]);
+  const readsOf = (asm: string, target: TargetDescription, external?: CalleeBodies) =>
+    calleeBodyReads(
+      'f',
+      asm,
+      target,
+      {},
+      (callee, table, entryReadCalls, text, _relocs, readers) =>
+        liftStamped(callee, text, target, table, undefined, undefined, undefined, {
+          calleeBody: readers,
+          entryReadCalls,
+        }),
+      external,
+      frontendFor(target),
+    );
+  const names = ['u5', 'r5', 'va', 'cap', 'tail', 'opq', 'st', 'pop', 'absent'];
+  test('agbcc: a body that lifts proves its words, and no other body does', () => {
+    const r = readsOf(thumbBodies, TOOLCHAIN_TARGETS.agbcc.description);
+    expect(Object.fromEntries(names.map((n) => [n, r.stackWordsExact(n) ?? 'none']))).toEqual({
+      u5: 0,
+      r5: 1,
+      va: 2,
+      cap: 'none',
+      tail: 'none',
+      opq: 'none',
+      // a body that forms a frame address may reach past its frame top, so its lift proves no upper bound
+      st: 'none',
+      // and one whose sp rises above its entry value does not lift
+      pop: 'none',
+      absent: 'none',
+    });
+    expect(r.stackWords('st')).toBe(0);
+    // the lower bound the entry scan gives a body that does not lift is no proof of the rest
+    expect(r.stackWords('opq')).toBe(1);
+  });
+  test("agbcc: the function's own body proves nothing, whatever it reads", () => {
+    const r = calleeBodyReads(
+      'u5',
+      thumbBodies,
+      TOOLCHAIN_TARGETS.agbcc.description,
+      {},
+      (callee, table, entryReadCalls, text, _relocs, readers) =>
+        liftStamped(callee, text, TOOLCHAIN_TARGETS.agbcc.description, table, undefined, undefined, undefined, {
+          calleeBody: readers,
+          entryReadCalls,
+        }),
+      undefined,
+      frontendFor(TOOLCHAIN_TARGETS.agbcc.description),
+    );
+    expect(r.stackWordsExact('u5')).toBeUndefined();
+  });
+  test('agbcc: a straight-line ARM body handed in reads no stack word; one that names sp proves nothing', () => {
+    const t = TOOLCHAIN_TARGETS.agbcc.description;
+    const caller = '\t.code\t16\n\t.text\n\t.thumb_func\nf:\n\tbx\tlr\n';
+    // add r0, r0, #1; bx lr
+    expect(readsOf(caller, t, { thk: { kind: 'arm', words: [0xe2800001, 0xe12fff1e] } }).stackWordsExact('thk')).toBe(
+      0,
+    );
+    // ldr r0, [sp]; bx lr
+    expect(
+      readsOf(caller, t, { thk: { kind: 'arm', words: [0xe59d0000, 0xe12fff1e] } }).stackWordsExact('thk'),
+    ).toBeUndefined();
+    // the first halfwords of a Thumb body say only what its entry loads
+    expect(readsOf(caller, t, { thk: { kind: 'thumb', halfwords: [0xb500, 0x9801] } }).stackWordsExact('thk')).toBe(
+      undefined,
+    );
+  });
+  // a frontend that does not show its lift reads the incoming area only through minted parameters
+  test.each(['ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'] as const)(
+    '%s: a body that lifts proves its lower bound and nothing past it',
+    (id) => {
+      const t = TOOLCHAIN_TARGETS[id].description;
+      const r = readsOf(id.startsWith('mwcc') ? ppc : mips, t);
+      expect(r.stackWords('rd1')).toBe(0);
+      expect(r.stackWordsExact('rd1')).toBeUndefined();
+    },
+  );
+});
+
+// THE TWO LIFTS IT DECIDES, on agbcc -O2's own output. `u5`: `void g(u32 a, u32 b, u32 c, u32 d, u32 e)
+// { gA = a + b * c + d; } void f(u32 x) { g(x, gB, gC, 3, 1); gB = x; }` stages the 1 that g never
+// loads. `ix`: `void h(void) { gK++; } void f(void) { u16 *p[2]; u32 i; p[0] = gP0; p[1] = gP1;
+// for (i = 0; i < 2; i++) { if (gM >> i & 1) p[i][gK & 7] = 0; } h(); }` reads its array through a
+// pointer stepped up from the frame base, then calls a body that reads no stack word.
+describe('decompile: a call whose callee body reads no stack word past its own', () => {
+  const t = TOOLCHAIN_TARGETS.agbcc.description;
+  const u5 =
+    '\t.code\t16\n' +
+    '.text\n' +
+    '\t.align\t2, 0\n' +
+    '\t.thumb_func\n' +
+    'g:\n' +
+    '\tpush\t{r4, lr}\n' +
+    '\tldr\tr4, .L3\n' +
+    '\tmul\tr1, r1, r2\n' +
+    '\tadd\tr0, r0, r1\n' +
+    '\tadd\tr0, r0, r3\n' +
+    '\tstr\tr0, [r4]\n' +
+    '\tpop\t{r4}\n' +
+    '\tpop\t{r0}\n' +
+    '\tbx\tr0\n' +
+    '.L4:\n' +
+    '\t.align\t2, 0\n' +
+    '.L3:\n' +
+    '\t.word\tgA\n' +
+    '\t.align\t2, 0\n' +
+    '\t.thumb_func\n' +
+    'f:\n' +
+    '\tpush\t{r4, r5, lr}\n' +
+    '\tadd\tsp, sp, #-0x4\n' +
+    '\tadd\tr5, r0, #0\n' +
+    '\tldr\tr4, .L6\n' +
+    '\tldr\tr1, [r4]\n' +
+    '\tldr\tr0, .L6+0x4\n' +
+    '\tldr\tr2, [r0]\n' +
+    '\tmov\tr0, #0x1\n' +
+    '\tstr\tr0, [sp]\n' +
+    '\tadd\tr0, r5, #0\n' +
+    '\tmov\tr3, #0x3\n' +
+    '\tbl\tg\n' +
+    '\tstr\tr5, [r4]\n' +
+    '\tadd\tsp, sp, #0x4\n' +
+    '\tpop\t{r4, r5}\n' +
+    '\tpop\t{r0}\n' +
+    '\tbx\tr0\n' +
+    '.L7:\n' +
+    '\t.align\t2, 0\n' +
+    '.L6:\n' +
+    '\t.word\tgB\n' +
+    '\t.word\tgC\n' +
+    '';
+  const ix =
+    '\t.code\t16\n' +
+    '.text\n' +
+    '\t.align\t2, 0\n' +
+    '\t.thumb_func\n' +
+    'h:\n' +
+    '\tldr\tr1, .L3\n' +
+    '\tldr\tr0, [r1]\n' +
+    '\tadd\tr0, r0, #0x1\n' +
+    '\tstr\tr0, [r1]\n' +
+    '\tbx\tlr\n' +
+    '.L4:\n' +
+    '\t.align\t2, 0\n' +
+    '.L3:\n' +
+    '\t.word\tgK\n' +
+    '\t.align\t2, 0\n' +
+    '\t.thumb_func\n' +
+    'f:\n' +
+    '\tpush\t{r4, r5, r6, r7, lr}\n' +
+    '\tadd\tsp, sp, #-0x8\n' +
+    '\tldr\tr0, .L12\n' +
+    '\tldr\tr0, [r0]\n' +
+    '\tstr\tr0, [sp]\n' +
+    '\tldr\tr0, .L12+0x4\n' +
+    '\tldr\tr0, [r0]\n' +
+    '\tstr\tr0, [sp, #0x4]\n' +
+    '\tmov\tr3, #0x0\n' +
+    '\tldr\tr7, .L12+0x8\n' +
+    '\tmov\tr6, #0x1\n' +
+    '\tldr\tr5, .L12+0xc\n' +
+    '\tmov\tr4, #0x7\n' +
+    '\tmov\tr2, sp\n' +
+    '.L9:\n' +
+    '\tldrb\tr0, [r7]\n' +
+    '\tasr\tr0, r0, r3\n' +
+    '\tand\tr0, r0, r6\n' +
+    '\tcmp\tr0, #0\n' +
+    '\tbeq\t.L8\t@cond_branch\n' +
+    '\tldr\tr0, [r5]\n' +
+    '\tand\tr0, r0, r4\n' +
+    '\tldr\tr1, [r2]\n' +
+    '\tlsl\tr0, r0, #0x1\n' +
+    '\tadd\tr0, r0, r1\n' +
+    '\tmov\tr1, #0x0\n' +
+    '\tstrh\tr1, [r0]\n' +
+    '.L8:\n' +
+    '\tadd\tr2, r2, #0x4\n' +
+    '\tadd\tr3, r3, #0x1\n' +
+    '\tcmp\tr3, #0x1\n' +
+    '\tbls\t.L9\t@cond_branch\n' +
+    '\tbl\th\n' +
+    '\tadd\tsp, sp, #0x8\n' +
+    '\tpop\t{r4, r5, r6, r7}\n' +
+    '\tpop\t{r0}\n' +
+    '\tbx\tr0\n' +
+    '.L13:\n' +
+    '\t.align\t2, 0\n' +
+    '.L12:\n' +
+    '\t.word\tgP0\n' +
+    '\t.word\tgP1\n' +
+    '\t.word\tgM\n' +
+    '\t.word\tgK\n' +
+    '';
+  test('the result names g as passed a stack word its body never reads, with the words it reads', () => {
+    const r = decompile('f', u5, t);
+    expect(r.calleeStackExact).toEqual({ g: 0 });
+    expect(r.calleeStackSized).toEqual({ g: 1 });
+  });
+  test('agbcc: the word g never loads is passed as its fifth argument', () => {
+    expect(decompile('f', u5, t).source).toContain('g(a0, gB, gC, 3, 1);');
+    // without g's body nothing says the word is g's, and the function declines
+    expect(() => decompile('f', u5.replace(/^g:\n[^]*?\.word\tgA\n/m, ''), t)).toThrow(/never reloaded/);
+  });
+  // hand-written: f stages k's word before g, which reads no stack word, then calls k, which reads it.
+  // agbcc never stages a later call's word before an earlier call; passing it to g and calling k
+  // without it would print k missing the word its body reads
+  test('agbcc: a later call whose body reads the word an earlier one was passed unread declines', () => {
+    const hw =
+      '\t.code\t16\n' +
+      '\t.text\n' +
+      '\t.align\t2, 0\n' +
+      '\t.globl\tg\n' +
+      '\t.thumb_func\n' +
+      'g:\n' +
+      '\tldr\tr4, .Lg\n' +
+      '\tadd\tr0, r0, r1\n' +
+      '\tadd\tr0, r0, r2\n' +
+      '\tadd\tr0, r0, r3\n' +
+      '\tstr\tr0, [r4]\n' +
+      '\tbx\tlr\n' +
+      '\t.align\t2, 0\n' +
+      '.Lg:\n' +
+      '\t.word\tgO\n' +
+      '\t.globl\tk\n' +
+      '\t.thumb_func\n' +
+      'k:\n' +
+      '\tpush\t{lr}\n' +
+      '\tldr\tr1, [sp, #4]\n' +
+      '\tldr\tr3, .Lk\n' +
+      '\tadd\tr0, r0, r1\n' +
+      '\tstr\tr0, [r3, #4]\n' +
+      '\tpop\t{r0}\n' +
+      '\tbx\tr0\n' +
+      '\t.align\t2, 0\n' +
+      '.Lk:\n' +
+      '\t.word\tgO\n' +
+      '\t.globl\tf\n' +
+      '\t.thumb_func\n' +
+      'f:\n' +
+      '\tpush\t{r4, lr}\n' +
+      '\tadd\tsp, sp, #-0x4\n' +
+      '\tadd\tr4, r0, #0\n' +
+      '\tmov\tr0, #0x5\n' +
+      '\tstr\tr0, [sp]\n' +
+      '\tmov\tr0, #0x1\n' +
+      '\tmov\tr1, #0x2\n' +
+      '\tmov\tr2, #0x3\n' +
+      '\tmov\tr3, #0x4\n' +
+      '\tbl\tg\n' +
+      '\tadd\tr0, r4, #0\n' +
+      '\tbl\tk\n' +
+      '\tadd\tsp, sp, #0x4\n' +
+      '\tpop\t{r4}\n' +
+      '\tpop\t{r0}\n' +
+      '\tbx\tr0\n' +
+      '';
+    expect(() => decompile('f', hw, t)).toThrow(
+      /`k`'s body reads 1 incoming stack word, .* `g` was handed a staged word/,
+    );
+  });
+  // pokeemerald's InitJump in small: a local read through `mov r6, sp; add r6, #4` after a call that
+  // was licensed [sp,#0], then a call whose body reads no stack word. The read reaches from [sp,#4]
+  // up, not from the capture at [sp,#0], so it is no object's claim on the licensed word
+  test('agbcc: a stepped read past a licensed call reads from its lowest word, not the capture', () => {
+    const a1 =
+      '\t.code\t16\n' +
+      '\t.text\n' +
+      '\t.align\t2, 0\n' +
+      '\t.thumb_func\n' +
+      'm:\n' +
+      '\tpush\t{lr}\n' +
+      '\tldr\tr1, [sp, #0x4]\n' +
+      '\tldr\tr3, .Lm\n' +
+      '\tadd\tr0, r0, r1\n' +
+      '\tstr\tr0, [r3]\n' +
+      '\tpop\t{r0}\n' +
+      '\tbx\tr0\n' +
+      '\t.align\t2, 0\n' +
+      '.Lm:\n' +
+      '\t.word\tgO\n' +
+      '\t.thumb_func\n' +
+      'n:\n' +
+      '\tldr\tr3, .Ln\n' +
+      '\tstr\tr0, [r3, #4]\n' +
+      '\tbx\tlr\n' +
+      '\t.align\t2, 0\n' +
+      '.Ln:\n' +
+      '\t.word\tgO\n' +
+      '\t.thumb_func\n' +
+      'f:\n' +
+      '\tpush\t{r6, lr}\n' +
+      '\tadd\tsp, sp, #-0x8\n' +
+      '\tmov\tr6, sp\n' +
+      '\tadd\tr6, r6, #0x4\n' +
+      '\tmov\tr0, #0x0\n' +
+      '\tstrh\tr0, [r6]\n' +
+      '\tmov\tr0, #0x5\n' +
+      '\tstr\tr0, [sp]\n' +
+      '\tadd\tr0, r6, #0\n' +
+      '\tbl\tm\n' +
+      '\tldrh\tr0, [r6]\n' +
+      '\tbl\tn\n' +
+      '\tadd\tsp, sp, #0x8\n' +
+      '\tpop\t{r6}\n' +
+      '\tpop\t{r0}\n' +
+      '\tbx\tr0\n' +
+      '';
+    const src = decompile('f', a1, t).source;
+    expect(src).toContain('m(&sp4, a1, a2, a3, 5);');
+    expect(src).toContain('n(sp4);');
+  });
+  test('agbcc: an array read through an index before a call whose body reads no stack word lifts', () => {
+    const src = decompile('f', ix, t).source;
+    expect(src).not.toContain('could not decompile');
+    expect(src).toContain('h();');
+    // h's body made to read a stack word proves nothing past it, and the read clears nothing
+    const h1 = ix.replace(
+      'h:\n\tldr\tr1, .L3\n',
+      'h:\n\tpush\t{lr}\n\tldr\tr1, [sp, #0x4]\n\tpop\t{r0}\n\tbx\tr0\n\tldr\tr1, .L3\n',
+    );
+    expect(h1).not.toBe(ix);
+    expect(() => decompile('f', h1, t)).toThrow();
+  });
+  // a call to a body that reads no stack word, made before the read: it bounds no ceiling the read
+  // asks, so its body decided nothing and is not named
+  test('agbcc: a call no read through an index reaches is not named as decided by its body', () => {
+    const e = ix
+      .replace(
+        'h:\n',
+        'e:\n\tldr\tr1, .L3e\n\tstr\tr0, [r1]\n\tbx\tlr\n\t.align\t2, 0\n.L3e:\n\t.word\tgE\n\t.thumb_func\nh:\n',
+      )
+      .replace('\tadd\tsp, sp, #-0x8\n', '\tbl\te\n\tadd\tsp, sp, #-0x8\n');
+    expect(e).not.toBe(ix);
+    const r = decompile('f', e, t);
+    expect(r.source).toContain('e();');
+    expect(r.calleeStackExact).toEqual({ h: 0 });
+  });
+  // …nor one an address formed above it may reach after the call. agbcc's `a[i]` read is based at
+  // its array's word, but an index may be negative (`(&v[1])[-(y & 1)]` reads v[0], k6), and an
+  // escaped interior address may be stepped down (`k(&v[1])`, `k` reading `p[-1]`, x1). Nothing but
+  // the passed word's own call names it, so it may be a local's, and passing it would print the
+  // local one word short (`void f(s32 x, s32 y) { s32 v[2]; v[0] = gO[5] ^ x; h(); v[1] = gO[2]; ... }`)
+  test('agbcc: a word passed unread that a frame address formed in the function may reach declines', () => {
+    const k6 =
+      '\t.code\t16\n' +
+      '.text\n' +
+      '\t.thumb_func\n' +
+      'h:\n' +
+      '\tldr\tr1, .L3\n' +
+      '\tldr\tr0, [r1, #0x28]\n' +
+      '\tadd\tr0, r0, #0x1\n' +
+      '\tstr\tr0, [r1, #0x28]\n' +
+      '\tbx\tlr\n' +
+      '.L4:\n' +
+      '\t.align\t2, 0\n' +
+      '.L3:\n' +
+      '\t.word\tgO\n' +
+      '\t.thumb_func\n' +
+      'f:\n' +
+      '\tpush\t{r4, r5, lr}\n' +
+      '\tadd\tsp, sp, #-0x8\n' +
+      '\tadd\tr5, r1, #0\n' +
+      '\tldr\tr4, .L6\n' +
+      '\tldr\tr1, [r4, #0x14]\n' +
+      '\teor\tr1, r1, r0\n' +
+      '\tstr\tr1, [sp]\n' +
+      '\tbl\th\n' +
+      '\tldr\tr0, [r4, #0x8]\n' +
+      '\tstr\tr0, [sp, #0x4]\n' +
+      '\tmov\tr0, #0x1\n' +
+      '\tand\tr0, r0, r5\n' +
+      '\tneg\tr0, r0\n' +
+      '\tlsl\tr0, r0, #0x2\n' +
+      '\tadd\tr0, r0, sp\n' +
+      '\tldr\tr0, [r0, #0x4]\n' +
+      '\tstr\tr0, [r4, #0x4]\n' +
+      '\tadd\tsp, sp, #0x8\n' +
+      '\tpop\t{r4, r5}\n' +
+      '\tpop\t{r0}\n' +
+      '\tbx\tr0\n' +
+      '.L7:\n' +
+      '\t.align\t2, 0\n' +
+      '.L6:\n' +
+      '\t.word\tgO\n';
+    const x1 =
+      '\t.code\t16\n' +
+      '.text\n' +
+      '\t.thumb_func\n' +
+      'h:\n' +
+      '\tldr\tr1, .L3\n' +
+      '\tldr\tr0, [r1, #0x28]\n' +
+      '\tadd\tr0, r0, #0x1\n' +
+      '\tstr\tr0, [r1, #0x28]\n' +
+      '\tbx\tlr\n' +
+      '.L4:\n' +
+      '\t.align\t2, 0\n' +
+      '.L3:\n' +
+      '\t.word\tgO\n' +
+      '\t.thumb_func\n' +
+      'k:\n' +
+      '\tldr\tr1, .L6\n' +
+      '\tsub\tr0, r0, #0x4\n' +
+      '\tldr\tr0, [r0]\n' +
+      '\tstr\tr0, [r1, #0xc]\n' +
+      '\tbx\tlr\n' +
+      '.L7:\n' +
+      '\t.align\t2, 0\n' +
+      '.L6:\n' +
+      '\t.word\tgO\n' +
+      '\t.thumb_func\n' +
+      'f:\n' +
+      '\tpush\t{r4, lr}\n' +
+      '\tadd\tsp, sp, #-0x8\n' +
+      '\tldr\tr4, .L9\n' +
+      '\tldr\tr1, [r4, #0x14]\n' +
+      '\teor\tr1, r1, r0\n' +
+      '\tstr\tr1, [sp]\n' +
+      '\tbl\th\n' +
+      '\tldr\tr0, [r4, #0x8]\n' +
+      '\tstr\tr0, [sp, #0x4]\n' +
+      '\tadd\tr0, sp, #0x4\n' +
+      '\tbl\tk\n' +
+      '\tadd\tsp, sp, #0x8\n' +
+      '\tpop\t{r4}\n' +
+      '\tpop\t{r0}\n' +
+      '\tbx\tr0\n' +
+      '.L10:\n' +
+      '\t.align\t2, 0\n' +
+      '.L9:\n' +
+      '\t.word\tgO\n';
+    for (const asm of [k6, x1]) {
+      expect(() => decompile('f', asm, t)).toThrow(
+        /\[sp,#0\] is passed unread — but no call's read words put it in the outgoing area/,
+      );
+    }
+  });
+
+  // agbcc's reverse loop over a local array, `add r2, sp, #4` ... `ldr r1, [r2]; sub r2, r2, #4`,
+  // reads [sp,#0] below its capture after a call to a body that reads no stack word. The pointer is
+  // moved where no step tracks it, so nothing says [sp,#0] is read, and the word must not pass as
+  // the call's ignored fifth argument (`void f(s32 x, s32 y){ s32 v[2]; ... h(); for (i = 1; i >= 0;
+  // i--) gO[1] += v[i]; }`)
+  test('agbcc: a local read by a pointer walked down from its capture is no word a call ignores', () => {
+    const r4 =
+      '\t.code\t16\n' +
+      '.text\n' +
+      '\t.align\t2, 0\n' +
+      '\t.thumb_func\n' +
+      'h:\n' +
+      '\tldr\tr1, .L3\n' +
+      '\tldr\tr0, [r1, #0x28]\n' +
+      '\tadd\tr0, r0, #0x1\n' +
+      '\tstr\tr0, [r1, #0x28]\n' +
+      '\tbx\tlr\n' +
+      '\t.align\t2, 0\n' +
+      '.L3:\n' +
+      '\t.word\tgO\n' +
+      '\t.align\t2, 0\n' +
+      '\t.thumb_func\n' +
+      'f:\n' +
+      '\tpush\t{r4, lr}\n' +
+      '\tadd\tsp, sp, #-0x8\n' +
+      '\tstr\tr0, [sp]\n' +
+      '\tstr\tr1, [sp, #0x4]\n' +
+      '\tbl\th\n' +
+      '\tmov\tr3, #0x1\n' +
+      '\tldr\tr4, .L11\n' +
+      '\tadd\tr2, sp, #0x4\n' +
+      '.L9:\n' +
+      '\tldr\tr0, [r4, #0x4]\n' +
+      '\tldr\tr1, [r2]\n' +
+      '\tadd\tr0, r0, r1\n' +
+      '\tstr\tr0, [r4, #0x4]\n' +
+      '\tsub\tr2, r2, #0x4\n' +
+      '\tsub\tr3, r3, #0x1\n' +
+      '\tcmp\tr3, #0\n' +
+      '\tbge\t.L9\t@cond_branch\n' +
+      '\tadd\tsp, sp, #0x8\n' +
+      '\tpop\t{r4}\n' +
+      '\tpop\t{r0}\n' +
+      '\tbx\tr0\n' +
+      '\t.align\t2, 0\n' +
+      '.L11:\n' +
+      '\t.word\tgO\n' +
+      '';
+    expect(() => decompile('f', r4, t)).toThrow(/the store to \[sp,#0\] is never reloaded/);
+    // …and where the capture is stored and loaded back before the walk, which no step follows
+    const spilled = r4
+      .replace('\tadd\tr2, sp, #0x4\n', '\tadd\tr0, sp, #0x4\n\tldr\tr1, .L11+4\n\tstr\tr0, [r1]\n\tldr\tr2, [r1]\n')
+      .replace(/\.L11:\n\t\.word\tgO\n$/, '.L11:\n\t.word\tgO\n\t.word\tgS\n');
+    expect(spilled).toContain('gS');
+    expect(() => decompile('f', spilled, t)).toThrow(/the store to \[sp,#0\] is never reloaded/);
+  });
+});

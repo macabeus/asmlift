@@ -3074,6 +3074,15 @@ function liftOnce(
       // stored again (`outgoingWordState`), as frontend/stackargs.ts's dataflow ends it at the call
       // whose block held it. A block not filled yet holds no state, so each licence is judged again
       // once every block is (`bodyLicences`).
+      // KNOWN GAP: only the loads are asked here, never the exact words (`calleeBody.stackWordsExact`,
+      // frontend/stackargs.ts "AN EXACT BODY"), so a word staged past the ones the callee's body
+      // loads (`g(x, gB, gC, 3, 1)` to a `g` that ignores its fifth) still refuses on every O32
+      // compiler. Asking it needs this frontend to answer `Frontend.liftsIncomingStackAsParams`,
+      // which no one has shown of the O32 lift: a callee there owns the home words `[0, 16)` of
+      // the incoming area and may store its argument registers to them, so "reads only through the
+      // parameters it mints" is a claim about the words past 16 that its lift would have to refuse
+      // every other access to; and the staging-order premise (`stagedStackWordReachesOnlyItsCall`)
+      // is stated for agbcc alone (`target.ts`).
       const licensedStackWords = (): number | undefined => {
         if (frame !== null || !asksCalleeBody(Object.hasOwn(prototypes, callee) ? prototypes[callee] : undefined)) {
           return undefined;

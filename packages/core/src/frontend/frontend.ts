@@ -39,6 +39,12 @@ export interface Frontend {
    *  frontend's input format, loads (frontend/callee-body.ts `CalleeStackWords`), asked of a callee
    *  whose body does not lift; absent where this frontend reads no entry */
   entryStackWords?: EntryStackWords;
+  /** whether a body this frontend LIFTED, as `fn`, read its incoming stack area only through the
+   *  stack parameters the lift minted, every other access there being refused or absent (a store, a
+   *  narrow or indexed read, an address taken of it, a branch out of the function), so that the
+   *  highest one is every word it reads (frontend/callee-body.ts `CalleeStackWordsExact`); absent
+   *  where that is not shown */
+  liftsIncomingStackAsParams?: (fn: Fn) => boolean;
   /** whether some return of a callee, in a text of this frontend's input format, that its entry
    *  reaches branches through the return register, which then holds the return address and no value
    *  (frontend/callee-body.ts `CalleeReturnsNoHiddenPointer`), asked of a callee whose body does not
@@ -117,6 +123,10 @@ export interface LiftOptions {
   /** Told of each call nothing declares that the lift laid out at every argument register and the
    *  stack words its callee's body loads (`calleeBody.stackWords`), with that word count. */
   stackSized?: (callee: string, words: number) => void;
+  /** Told of each callee nothing declares whose body's exact stack words (`calleeBody.stackWordsExact`)
+   *  decided the lift, with that word count: a staged word past the ones it loads passed to its call,
+   *  or a read through an index before its call let clear. */
+  exactBodyRead?: (callee: string, words: number) => void;
   /** The callees whose calls are taken at every argument register that may still hold this
    *  function's own incoming value at the call, where no declaration lays the call out: how
    *  frontend/callee-body.ts lifts a callee's body to bound what it reads. Absent, none is. */

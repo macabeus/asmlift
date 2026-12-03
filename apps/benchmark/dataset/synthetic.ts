@@ -4606,7 +4606,9 @@ export const SYNTHETIC: SynthSpec[] = [
   //     sizes the call: kl2dct's `sub_08004060` is such a callee. agbcc only: no O32 frontend
   //     scans an entry.
   //   stkbody_more: a K&R `kr` that loads one incoming word, called with six arguments (two staged):
-  //     the body's bound is short of what is staged, so the row stays declined (control).
+  //     the body's bound is short of what is staged, so the row stays declined (control). `kr` is a
+  //     leaf with no frame, whose stack load the lift refuses, so no lift proves it reads nothing
+  //     past that word (frontend/callee-body.ts `CalleeStackWordsExact`).
   //   stkbody_none: `nine` declared K&R and defined nowhere in the unit: no body, no bound, so the
   //     row stays declined (control).
   {
@@ -23645,6 +23647,81 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: FIVE,
     ctx: 'extern u8 gK[64];\nvoid g(u8 **pp);\nu32 frspill_ptr(void);',
     proto: { g: { params: 1, returnsVoid: true } },
+  },
+  // A WORD STAGED FOR A CALLEE THAT NEVER READS IT (frontend/stackargs.ts, "AN EXACT BODY"). agbcc
+  // never loads an unused stack parameter, so a callee's body bounds its stack words only from below,
+  // except where the body proves every word it reads (frontend/callee-body.ts
+  // `CalleeStackWordsExact`: a Thumb body that lifts). A word staged past those is read by no one, so
+  // the call takes it whatever the source called it. The callees are defined in the unit and nothing
+  // tells asmlift their arity, as kl2dct's `sub_080292CC` calls an undeclared `sub_08028DAC`.
+  //   stkword_u5: `stkw_g5` ignores its fifth argument; agbcc lifts the five-argument call.
+  //   stkword_six: the same call twice around a six-argument call whose body loads both its stack
+  //     words: each call takes its own block (`sub_080292CC`'s pair, `sub_08028DAC` and
+  //     `sub_08003914`).
+  //   stkword_short: `stkw_kr6` loads its sixth argument and is called with five, so the word it
+  //     reads is not staged: CONTROL, stays declined on agbcc.
+  // The O32 cells decline: the frontend there reads no exact body.
+  {
+    sym: 'stkword_u5',
+    src:
+      'extern u32 gA, gB, gC;\n' +
+      'void stkw_g5(u32 a, u32 b, u32 c, u32 d, u32 e) { gA = a + b * c + d; }\n' +
+      'void stkword_u5(u32 x) { stkw_g5(x, gB, gC, 3, 1); gB = x; }',
+    features: ['multi-arg', 'global'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'],
+    ctx: 'extern u32 gA, gB, gC;\nvoid stkw_g5();\nvoid stkword_u5(u32 x);',
+    proto: { stkword_u5: { returnsVoid: true }, stkw_g5: { returnsVoid: true } },
+  },
+  {
+    sym: 'stkword_six',
+    src:
+      'extern u32 gA, gB, gC;\n' +
+      'void stkw_g5(u32 a, u32 b, u32 c, u32 d, u32 e) { gA = a + b * c + d; }\n' +
+      'void stkw_six(u32 a, u32 b, u32 c, u32 d, u32 e, u32 f) { gA = e + f; }\n' +
+      'void stkword_six(u32 x) { stkw_g5(x, gB, gC, 3, 1); stkw_six(x, 1, 2, 3, gB, gC); stkw_g5(x, 2, 3, 4, gA); }',
+    features: ['multi-arg', 'global'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'],
+    ctx: 'extern u32 gA, gB, gC;\nvoid stkw_g5();\nvoid stkw_six();\nvoid stkword_six(u32 x);',
+    proto: { stkword_six: { returnsVoid: true }, stkw_g5: { returnsVoid: true }, stkw_six: { returnsVoid: true } },
+  },
+  {
+    sym: 'stkword_short',
+    src:
+      'extern u32 gA;\n' +
+      'int stkw_sink(int);\n' +
+      'int stkw_kr6(a, b, c, d, e, f) int a, b, c, d, e, f; { gA = f; return stkw_sink(a); }\n' +
+      'int stkword_short(int x) { return stkw_kr6(x, 2, 3, 4, 5); }',
+    features: ['multi-arg', 'global'],
+    toolchains: ['agbcc'],
+    ctx: 'extern u32 gA;\nint stkw_sink(int);\nint stkw_kr6();\nint stkword_short(int x);',
+    proto: { stkw_sink: { params: 1, returns: 'int' }, stkw_kr6: { returns: 'int' } },
+  },
+  // kl2dct's `CommonWaitForNextFrame`: a local `u16 *p[2]` filled, read through a runtime index in a
+  // loop, then a call to a K&R-declared callee whose body reads no stack word (there `rand.h`'s
+  // `void thunk_UpdateRng();`, an ARM body behind a veneer). The read clears the array's words only
+  // beneath the stack words every later call states (frontend/thumb.ts `statedStackEnd`); a body
+  // proven to read none states none, so the array is the object's and agbcc lifts (decline -> lift).
+  // ido7.1 and mwcc_242_81 lift already (neither stages a word the read must clear); gcc2.7.2 and
+  // gcc2.7.2kmc decline (their frontend reads no exact body to size the call's outgoing area).
+  {
+    sym: 'stkword_ix',
+    src:
+      'extern u16 *gP0, *gP1;\nextern u8 gM;\nextern u32 gK;\n' +
+      'void stkw_h(void) { gK++; }\n' +
+      'void stkword_ix(void) {\n' +
+      '    u16 *p[2];\n' +
+      '    u32 i;\n' +
+      '    p[0] = gP0;\n' +
+      '    p[1] = gP1;\n' +
+      '    for (i = 0; i < 2; i++) {\n' +
+      '        if (gM >> i & 1) p[i][gK & 7] = 0;\n' +
+      '    }\n' +
+      '    stkw_h();\n' +
+      '}',
+    features: [],
+    toolchains: FIVE,
+    ctx: 'extern u16 *gP0, *gP1;\nextern u8 gM;\nextern u32 gK;\nvoid stkw_h();\nvoid stkword_ix(void);',
+    proto: { stkword_ix: { returnsVoid: true }, stkw_h: { returnsVoid: true } },
   },
 ];
 
