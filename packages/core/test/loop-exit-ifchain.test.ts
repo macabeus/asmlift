@@ -2,19 +2,20 @@
 //
 // `for (i = 0; i <= gN; i++) { if (gV[i] == 0) continue; switch (gT[i]) { case 0: g(0); x = 3;
 // goto out; case 1: g(1); x += 2; break; case 2: g(2); goto out; } } out: gX = x; if (gF[0]) k(0);
-// … if (gF[3]) k(3);` (`synthetic:loopexit_ifchain`). The loop reads as a `while (1)`, and the arms
-// that leave it by `goto out` carry a value the code after the loop reads, so each writes that code
-// — the function's return tail — in place and `return`s. Those blocks are outside the loop's body.
-// The `while (1)` join rule (`loopJoin` with `endsCut`) has no answer for them, and reading its null
-// as "the paths meet only at the bottom of the body" sent both arms of every `if` in the tail to
-// the region's stop: each arm wrote the rest of the tail again, 2^k copies of a k-`if` tail, and
-// past the copy budget a decline (kl2dct's `sub_080122FC`, four DMA `if`s after its main loop). A
-// block outside the body keeps its CFG merge, as code outside any loop does, so each copy of the
-// tail writes each branch once — a `switch` in the tail too, which reads the same rule.
+// … if (gF[3]) k(3);`, a smaller form of `synthetic:loopexit_ifchain` (six arms, six `if`s). The
+// loop reads as a `while (1)`, and the arms that leave it by `goto out` carry a value the code after
+// the loop reads, so each writes that code — the function's return tail — in place and `return`s.
+// Those blocks are outside the loop's body. The `while (1)` join rule (`loopJoin` with `endsCut`)
+// has no answer for them; read as "the paths meet only at the bottom of the body", its null would
+// send both arms of every `if` in the tail to the region's stop, each arm writing the rest of the
+// tail again: 2^k copies of a k-`if` tail, past the copy budget a decline (kl2dct's `sub_080122FC`,
+// four DMA `if`s after its main loop). A block outside the body keeps its CFG merge, as code outside
+// any loop does, so each copy of the tail writes each branch once — a `switch` in the tail too,
+// which reads the same rule.
 //
 // The IR fixtures are the agbcc lift with each global load a call (the oracle models no memory),
 // run against their own IR (`irAgreement`) as `structure()` returns them and as they ship after
-// `readabilityRewrites`; the listing is the row's own, end to end.
+// `readabilityRewrites`; the listing is that C's agbcc output, lifted end to end.
 import { expect, test } from 'vitest';
 
 import { cBackend } from '../src/backend/c';
@@ -232,7 +233,7 @@ const TAILSW = `fn loopexit_tailsw {
   ret
 }`;
 
-/** The row's agbcc listing (`-O2 -mthumb-interwork`). */
+/** The agbcc listing of the C above (`-O2 -mthumb-interwork`). */
 const AGBCC_LOOPEXIT_IFCHAIN = `	.code	16
 .text
 	.align	2, 0
