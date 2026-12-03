@@ -698,7 +698,7 @@ export function edgeFacts(blocks: readonly Block[]): EdgeFacts {
 }
 
 /** An UPPER BOUND on the significant bits of a value, or 32 when nothing bounds it. Every answer
- *  below 32 comes from an instruction or from a caller's declaration-backed `bound`:
+ *  below 32 comes from an instruction or from a caller's declaration-backed `bound` or `leaf`:
  *    · a zero-fill shift right by n leaves n fewer bits than its operand has (32 - n of a word);
  *    · a load leaves its width in bits — UNLESS it sign-extends, which leaves all 32;
  *    · an `and` with a non-negative constant leaves that constant's top set bit;

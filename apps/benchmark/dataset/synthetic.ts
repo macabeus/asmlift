@@ -14192,9 +14192,9 @@ export const SYNTHETIC: SynthSpec[] = [
   //      (sw_fallpre_ctl) gives PRE nothing to do and MATCHes. agbcc only: GCC 2.7.2 has no gcse, so
   //      gcc2.7.2kmc, gcc2.7.2 and mwcc_242_81 lift the row with its control's residue, and ido7.1
   //      declines both first on a MIPS-frontend jump-table target that is not a block boundary.
-  //      EntityCreate's case 8 falls into case 9 with four such edge copies (item 8's PRE extras in
-  //      its second table's dispatch, r5, r6, r8, r9); that spelling did not reproduce small in five
-  //      tries, so the row pins the site, not EntityCreate's spelling of it.
+  //      EntityCreate's fall-throughs carry four edge copies of their own kinds: three PRE values
+  //      reload rebuilds from one another (sw_fallpre_m2a, sw_fallpre_m2a_chain) and a `u8`
+  //      parameter the falling arm reassigns (sw_fallshift, sw_fallzext).
   //  20. spillu8max (sub_0800D188, sub_08016EEC; instrumented on both). Item 3's spilled promoted u8,
   //      read narrow as the left operand of a `?:` join (`m = max(m, t)`): reload gives the address copy
   //      its own register and the join's hard register the load (`add r3, sp, #0x28 / ldrb r1, [r3]`),
@@ -15454,16 +15454,16 @@ export const SYNTHETIC: SynthSpec[] = [
       m: { params: 1, returnsVoid: true },
     },
   },
-  // sw_fallpre_m2a (EntityCreate's cases 111, 121 and 135): item 19's PRE values, spelled two ways.
-  // agbcc's gcse PRE inserts the later switches' `x - 45`, `x - 21`, ... at the end of the first
-  // switch's dispatch and of the arms that lack them. Here every one is built from `x` itself, but not
-  // the same way on both edges into `case 3:`: the dispatch builds `x - 90` as `mov r1, #0x5a; neg r1,
-  // r1; add r1, r1, r3` (`-90 + x`) and the arm that falls in as `sub r3, r3, #0x5a` (`x - 90`, in
-  // x's own register). One word on both edges, so raise/unpre.ts reads the two as one linear form;
-  // the structural test alone keeps the parameter. Six later switches, because the same source with the
-  // first five alone lifted already. sw_fallpre_m2a_chain below pins the move2add chain itself.
-  // agbcc declined it ('the case fallen into takes a value from the switch edge'); ido7.1,
-  // gcc2.7.2kmc, gcc2.7.2 and mwcc_242_81 lift it already.
+  // sw_fallpre_m2a (EntityCreate, three of its four fall-through copies): item 19's PRE values,
+  // spelled two ways. agbcc's gcse PRE inserts the later switches' `x - 45`, `x - 21`, ... at the
+  // end of the first switch's dispatch and of the arms that lack them. Here every one is built from
+  // `x` itself, but not the same way on both edges into `case 3:`: the dispatch builds `x - 90` as
+  // `mov r1, #0x5a; neg r1, r1; add r1, r1, r3` (`-90 + x`) and the arm that falls in as
+  // `sub r3, r3, #0x5a` (`x - 90`, in x's own register). One word on both edges, so raise/unpre.ts
+  // reads the two as one linear form; the structural test alone keeps the parameter. Six later
+  // switches, because the same source with the first five alone lifted already. sw_fallpre_m2a_chain below
+  // pins the move2add chain itself. agbcc declined it ('the case fallen into takes a value from the
+  // switch edge'); ido7.1, gcc2.7.2kmc, gcc2.7.2 and mwcc_242_81 lift it already.
   {
     sym: 'sw_fallpre_m2a',
     src:
@@ -15547,7 +15547,7 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'],
     proto: { sw_fallpre_m2a: { returnsVoid: true } },
   },
-  // sw_fallpre_m2a_chain (EntityCreate's cases 111, 121 and 135): the move2add chain itself. With
+  // sw_fallpre_m2a_chain (EntityCreate, the same three copies): the move2add chain itself. With
   // four live locals and ten PRE values, reload spills the later switches' values and
   // `reload_cse_move2add` (reload1.c:9535) builds one from the register already holding the one before
   // it: `x - 90` is `sub r2, r2, #0x1a` on the r2 that holds `x - 64`, as EntityCreate builds `x - 21`
@@ -15674,15 +15674,16 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'],
     proto: { sw_fallpre_m2a_chain: { returnsVoid: true } },
   },
-  // sw_fallshift (EntityCreate's case 86): a narrow parameter reassigned in the arm that falls into
-  // the next case. agbcc keeps `arg4 >>= 2;` as `lsr r4, r4, #2` in the parameter's own register, and
-  // the switch edge hands the case fallen into that register untouched, so the case takes a full-word
-  // block parameter both edges feed. Its natural name is the `u8` parameter, which carrier-width and
-  // carrier-sign refused: both values fit a `u8`, and structure.ts `fitsNarrowName` now says so.
-  // With `s32 arg4` the same source lifted already. agbcc declined it ('the case fallen into takes a
-  // value from the switch edge'); ido7.1 declines too, for its own reason: it re-truncates the
-  // promoted `u8` (`andi a1, a1, 0xff`), so the switch edge hands the unnamed `a1 & 255` and the name
-  // is never offered. gcc2.7.2kmc (MATCH), gcc2.7.2 and mwcc_242_81 lift it already.
+  // sw_fallshift (EntityCreate's fall into `case 111:`): a narrow parameter reassigned in the arm
+  // that falls into the next case. agbcc keeps `arg4 >>= 2;` as `lsr r4, r4, #2` in the parameter's
+  // own register, and the switch edge hands the case fallen into that register untouched, so the
+  // case takes a full-word block parameter both edges feed. Its natural name is the `u8` parameter,
+  // which carrier-width and carrier-sign refuse unless structure.ts `fitsNarrowName` proves both
+  // values fit the `u8`. With `s32 arg4` the same source lifted already. agbcc declined it ('the
+  // case fallen into takes a value from the switch edge'); ido7.1 declines too, for its own reason:
+  // it re-truncates the promoted `u8` (`andi a1, a1, 0xff`), so the switch edge hands the unnamed
+  // `a1 & 255` and the name is never offered. gcc2.7.2kmc (MATCH), gcc2.7.2 and mwcc_242_81 lift it
+  // already.
   {
     sym: 'sw_fallshift',
     src:
@@ -15714,9 +15715,9 @@ export const SYNTHETIC: SynthSpec[] = [
   },
   // sw_fallzext: sw_fallshift with the reassignment that needs a truncation. agbcc keeps
   // `arg4 += 1;` on the `u8` parameter as `add r4, #1; lsl r4, #24; lsr r4, #24`, which the IR reads
-  // as `zext (arg4 + 1) {width=8}`, and `arg4 = arg4 >> 4 | arg7 & 1` as an `or`. provableBits had no
-  // rule for either, so the fallen-into case was refused the parameter's name and agbcc declined
-  // ('the case fallen into takes a value from the switch edge'); ir/bits.ts now bounds both.
+  // as `zext (arg4 + 1) {width=8}`, and `arg4 = arg4 >> 4 | arg7 & 1` as an `or`. ir/bits.ts
+  // `provableBits` bounds both; without those two rules the fallen-into case is refused the
+  // parameter's name and agbcc declines ('the case fallen into takes a value from the switch edge').
   {
     sym: 'sw_fallzext',
     src:

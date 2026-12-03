@@ -29,22 +29,21 @@
 // old one already in it, so PRE's `x - 21`, inserted beside `x - 45` at the end of a dispatch, is
 // emitted as `subs r3, #0x2d; adds r3, #0x18` there and as `x - 21` in the arm that computes it —
 // one value on both edges into a case fallen into, spelled two ways (`synthetic:sw_fallpre_m2a_chain`;
-// `synthetic:sw_fallpre_m2a` pins the plainer pair, `-90 + x` in the dispatch against `x - 90` in the
-// arm, both built from `x`).
-// `linearTerms` (ir/bits.ts) reads both as leaves times coefficients plus a constant; reading only
-// through `clonable` ops of a full word, where add/sub/shl/mul/neg are exact modulo 2^32, the two
-// forms agree on every leaf and on the constant modulo 2^32 exactly when they are one word. The
-// recomputed expression is the first edge's, so the leaf rule below is asked of it; a leaf the
+// `synthetic:sw_fallpre_m2a` pins the plainer `-90 + x` against `x - 90`). `linearTerms`
+// (ir/bits.ts) reads both as leaves times coefficients plus a constant; reading only through
+// `clonable` ops of a full word, where add/sub/shl/mul/neg are exact modulo 2^32, the two forms
+// agree on every leaf and on the constant modulo 2^32 exactly when they are one word. The
+// recomputed expression is the first edge's, so the leaf rule above is asked of it; a leaf the
 // other forms carry with coefficient 0 changes no value.
 //
-// C names need no argument of their own: the
-// recomputed expression is fresh SSA ops reading the leaves, and namecoalesce gives a leaf that is
-// live at the block a name no other live value shares. The edge ops the fold leaves unread are
-// deleted with whatever pure ops only they read, as the derived fold below deletes its own: KMC
-// steps `gA[i]`'s pointer in the default arm and in the slot of the branch into the latch's second
-// entry, and once the latch reads the step itself the default arm's dead copy would still be a body
-// (`synthetic:sw_gotocase2:gcc2.7.2kmc`), which the structurer reads as one more case it reaches.
-// A block the sweep leaves holding only its `br` is then threaded out of the CFG (`threadEmptied`).
+// C names need no argument of their own: the recomputed expression is fresh SSA ops reading the
+// leaves, and namecoalesce gives a leaf that is live at the block a name no other live value
+// shares. The edge ops the fold leaves unread are deleted with whatever pure ops only they read, as
+// the derived fold below deletes its own: KMC steps `gA[i]`'s pointer in the default arm and in the
+// slot of the branch into the latch's second entry, and once the latch reads the step itself the
+// default arm's dead copy would still be a body (`synthetic:sw_gotocase2:gcc2.7.2kmc`), which the
+// structurer reads as one more case it reaches. A block the sweep leaves holding only its `br` is
+// then threaded out of the CFG (`threadEmptied`).
 //
 // SCOPE, not soundness (the gates the precondition does not need, tabled as `UNPRE_GATES`):
 //  • THE BLOCK IS A JOIN OF ONE SWITCH (`not-switch-join`): one in-edge is a `switch_br`'s, at least
