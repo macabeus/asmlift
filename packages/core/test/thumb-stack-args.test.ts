@@ -230,8 +230,11 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
       const mis =
         /it reads callee-saved r4 before writing it, and saves or restores r4 but not around every use of it, restored at every return, on every path/;
       // a `pop` with no push before it restores the register all the same, a write the
-      // transparent pop leaves out of the lift
-      expect(() => decompile('f', 'f:\n\tmov\tr0, r4\n\tpop\t{r4}\n\tbx\tlr\n', ARMV4T_AGBCC)).toThrow(mis);
+      // transparent pop leaves out of the lift; it reads the caller's word above the entry sp, which
+      // declines first
+      expect(() => decompile('f', 'f:\n\tmov\tr0, r4\n\tpop\t{r4}\n\tbx\tlr\n', ARMV4T_AGBCC)).toThrow(
+        /'pop \{r4\}' may raise sp above its value at entry/,
+      );
       // a read ahead of the push
       const before = 'f:\n\tmov\tr0, r4\n\tpush\t{r4}\n\tmov\tr4, #1\n\tpop\t{r4}\n\tbx\tlr\n';
       expect(() => decompile('f', before, ARMV4T_AGBCC)).toThrow(mis);
