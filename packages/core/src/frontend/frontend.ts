@@ -40,10 +40,10 @@ export interface Frontend {
    *  whose body does not lift; absent where this frontend reads no entry */
   entryStackWords?: EntryStackWords;
   /** whether a body this frontend LIFTED, as `fn`, read its incoming stack area only through the
-   *  stack parameters the lift minted, every other access there being refused or absent (a store, a
-   *  narrow or indexed read, an address taken of it, a branch out of the function), so that the
-   *  highest one is every word it reads (frontend/callee-body.ts `CalleeStackWordsExact`); absent
-   *  where that is not shown */
+   *  stack parameters the lift minted, every other access there being refused or absent (a narrow or
+   *  indexed read, an address taken of it, a branch out of the function; a store too on Thumb, where
+   *  O32's is the parameter's own assignment and reads nothing), so that the highest one is every
+   *  word it reads (frontend/callee-body.ts `CalleeStackWordsExact`); absent where that is not shown */
   liftsIncomingStackAsParams?: (fn: Fn) => boolean;
   /** whether some return of a callee, in a text of this frontend's input format, that its entry
    *  reaches branches through the return register, which then holds the return address and no value

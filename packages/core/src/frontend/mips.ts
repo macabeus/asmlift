@@ -3836,8 +3836,42 @@ function condValue(
   return mk(COND_Z[br.mnemonic], rsv, constVal(0));
 }
 
+/** WHETHER AN O32 LIFT READ ITS INCOMING STACK AREA ONLY THROUGH THE PARAMETERS IT MINTED
+ *  (`Frontend.liftsIncomingStackAsParams`). A word load at a measured depth at or past entry + 16 is
+ *  the parameter `@sarg<k>` (`incomingStackKey`), and every other access there by `sp` refuses or is
+ *  absent: a narrow one turns the slot model off and then reads `sp` as data (`spSlotSafe`), a word
+ *  load at an unproven depth that nothing stored refuses, and a `jal` in a function that pushed no
+ *  single frame, a `jalr`, a tail `j`, a `jr` that is no return and sp rising above its entry value
+ *  each refuse. A store there is the parameter's own assignment, which IDO makes in place, and reads
+ *  nothing. The home words `[0, 16)` beneath them are the callee's to write too, and hold no staged
+ *  argument (a0..a3 travel in registers), so they say nothing either way.
+ *  What is NOT refused is a register formed from sp, where `measureO32Frame` drew a local area: an
+ *  index added to a capture reaches past its object (`u32 v[4]; … v[gI & 7]` lifts, through an
+ *  `addu …,sp`), into the incoming words. So a lift that formed one says nothing: the only `sp` a
+ *  body that says yes names, outside a memory operand's base, is its own `addiu sp,sp,±N`. */
+const mipsLiftsIncomingStackAsParams = (fn: Fn): boolean =>
+  fn.asmLayout !== undefined &&
+  ![...fn.asmLayout.values()].some(({ body }) =>
+    body.some((text) => {
+      const [mnemonic, rest = ''] = text.replace(/\s*<[^>]*>$/, '').split(/\s+(.*)/);
+      const ops = rest === '' ? [] : rest.split(',').map((o) => o.trim());
+      const adjustsSp =
+        (mnemonic === 'addiu' || mnemonic === 'addi') &&
+        ops.length === 3 &&
+        isStackPtr(ops[0]) &&
+        isStackPtr(ops[1]) &&
+        gasIntLiteral(ops[2]) !== null;
+      return !adjustsSp && ops.some(isStackPtr);
+    }),
+  );
+
 /** The MIPS-II / IDO frontend, registered for the `mips` target. */
-export const mipsFrontend: Frontend = { id: 'mips', inputFormat: 'objdump', lift };
+export const mipsFrontend: Frontend = {
+  id: 'mips',
+  inputFormat: 'objdump',
+  lift,
+  liftsIncomingStackAsParams: mipsLiftsIncomingStackAsParams,
+};
 
 /** Internal surface for this module's own tests, and for nothing else (`frontend/frame-objects.ts`
  *  says why it is not a plain export). */

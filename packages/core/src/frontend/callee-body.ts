@@ -755,10 +755,12 @@ export type CalleeStackWords = (callee: string) => number | undefined;
  *  thing. The lower bound above (`CalleeStackWords`) is read off the same lift, and only two bodies
  *  close it from above:
  *    - a body that LIFTS, where its frontend says the lift read the incoming stack area only
- *      through the parameters it minted (`Frontend.liftsIncomingStackAsParams`): every other access
- *      there, a store, a narrow or indexed read, an address of it handed on (`h(&e)`, a `va_list`),
- *      and a branch out of the function that hands the area to another body, refused the lift or is
- *      absent, so the highest minted parameter is the highest word read;
+ *      through the parameters it minted (`Frontend.liftsIncomingStackAsParams`, on Thumb and O32):
+ *      every other access there, a narrow or indexed read, an address of it handed on (`h(&e)`, a
+ *      `va_list`), a branch out of the function that hands the area to another body, and on Thumb a
+ *      store, refused the lift or is absent, so the highest minted parameter is the highest word
+ *      read. (An O32 callee may write its incoming area: its home words `[0, 16)`, which hold no
+ *      staged argument, and a stack parameter it assigns in place, which reads nothing.);
  *    - a straight-line ARM body the scan answers for (frontend/arm-body.ts), which names no sp: it
  *      reads none.
  *  Not the entry scan of a body that does not lift (`Frontend.entryStackWords`, a Thumb body's

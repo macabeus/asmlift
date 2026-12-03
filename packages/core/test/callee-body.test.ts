@@ -732,16 +732,20 @@ describe('a callee body that proves every incoming stack word it reads', () => {
       undefined,
     );
   });
+  // the O32 lift reads the incoming area past the home words only through the parameters it mints
+  // (frontend/mips.ts `mipsLiftsIncomingStackAsParams`; its compiled bodies are
+  // callee-stack-words.test.ts's), so a body that lifts naming no sp proves its words
+  test.each(['ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'] as const)('%s: a body that lifts proves its words', (id) => {
+    const r = readsOf(mips, TOOLCHAIN_TARGETS[id].description);
+    expect(r.stackWords('rd1')).toBe(0);
+    expect(r.stackWordsExact('rd1')).toBe(0);
+  });
   // a frontend that does not show its lift reads the incoming area only through minted parameters
-  test.each(['ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'] as const)(
-    '%s: a body that lifts proves its lower bound and nothing past it',
-    (id) => {
-      const t = TOOLCHAIN_TARGETS[id].description;
-      const r = readsOf(id.startsWith('mwcc') ? ppc : mips, t);
-      expect(r.stackWords('rd1')).toBe(0);
-      expect(r.stackWordsExact('rd1')).toBeUndefined();
-    },
-  );
+  test('mwcc_242_81: a body that lifts proves its lower bound and nothing past it', () => {
+    const r = readsOf(ppc, TOOLCHAIN_TARGETS.mwcc_242_81.description);
+    expect(r.stackWords('rd1')).toBe(0);
+    expect(r.stackWordsExact('rd1')).toBeUndefined();
+  });
 });
 
 // THE TWO LIFTS IT DECIDES, on agbcc -O2's own output. `u5`: `void g(u32 a, u32 b, u32 c, u32 d, u32 e)
