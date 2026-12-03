@@ -3752,7 +3752,14 @@ interface LrState {
  *  neither: its lowering declines any function in which an instruction other than the entry `push`
  *  names lr.
  *
- *  Blocks no path from the entry reaches are not asked: they never run. */
+ *  Blocks no path from the entry reaches are not asked: they never run.
+ *
+ *  …AND sp NEVER RISES ABOVE ITS VALUE AT ENTRY, off the same walk: a `pop`, an `ldmia sp!` or an
+ *  `add sp, #k` that leaves the depth below 0, or runs where it is not one number, declines. Above
+ *  the entry sp is the caller's outgoing stack area, which a body reads only through the stack
+ *  parameters `argIndex` mints (`Frontend.liftsIncomingStackAsParams`): `pop {r0}; sub sp, #4; bx
+ *  lr` returns its incoming stack word 0, and lifted as `return a0;`. No compiler releases more
+ *  than its prologue reserved. */
 function refuseReturnsNotThroughCallersLr(name: string, cfg: ThumbCfg): void {
   const { asmBlocks, succs, entryReachable } = cfg;
   const LR = 'r14';
@@ -3771,6 +3778,13 @@ function refuseReturnsNotThroughCallersLr(name: string, cfg: ThumbCfg): void {
       `cannot lift '${name}': indirect/computed jump '${ins.mnemonic} ${ins.ops.join(', ')}' is not a return ` +
         `through the caller's lr — on some path what it jumps to is not lr, nor the frame word the prologue ` +
         `saved lr in — jump tables / computed gotos / register tail calls not supported`,
+    );
+  };
+
+  const refuseAboveEntry = (ins: Instr): never => {
+    throw new FrontendUnsupportedError(
+      `cannot lift '${name}': '${ins.mnemonic} ${ins.ops.join(', ')}' may raise sp above its value at entry, ` +
+        `into the caller's outgoing stack arguments, which only a parameter may read`,
     );
   };
 
@@ -3845,6 +3859,9 @@ function refuseReturnsNotThroughCallersLr(name: string, cfg: ThumbCfg): void {
       }
       walk.step(ins);
       const after = walk.depthNow();
+      if ((isPop || (spAdjust(ins) ?? 0) > 0) && (depth === null || after === null || after < 0)) {
+        refuseAboveEntry(ins);
+      }
       if (slot !== null && (after === null || slot > after)) {
         slot = null; // released, or the frame is no longer one number
       }
@@ -8590,8 +8607,8 @@ export const thumbFrontend: Frontend = {
   lift,
   entryStackWords: thumbEntryWordsFromText,
   // `argIndex` mints a whole-word load at or above the frame top as a stack parameter and refuses
-  // every other access there; a store, a capture (`add r0, sp, #k`) and a branch out of the
-  // function each refuse the lift
+  // every other access there; a store, a capture (`add r0, sp, #k`), a branch out of the function
+  // and sp rising above its entry value (`refuseReturnsNotThroughCallersLr`) each refuse the lift
   liftsIncomingStackAsParams: true,
   returnsThroughReturnReg,
 };
