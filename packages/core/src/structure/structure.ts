@@ -7413,7 +7413,13 @@ function structureRanked(
   //    blocks join as any code outside the loop does.
   //  - In a `while (1)` frame: the body's own join, always (`loopJoin` under the `while (1)` rule).
   //    The CFG cannot see it there: a branch whose one arm continues is post-dominated, in the CFG,
-  //    by wherever the other arm leaves the loop from.
+  //    by wherever the other arm leaves the loop from. Only for a block of the body, as in a tested
+  //    loop: a block outside it — the return tail a leaving case arm writes in place (`return`
+  //    after the loop's own code, copied into the arm) — is code no iteration owns, `loopJoin` has
+  //    no answer for it (null), and reading that null as "the bottom of the body" sends both arms
+  //    of every `if` in the tail to the region's stop, each writing the rest of the tail again:
+  //    2^k copies of a k-`if` tail (`synthetic:loopexit_ifchain`), past the copy budget. Such a
+  //    block keeps its CFG merge, as code outside any loop does.
   //  - In a tested loop: only where the CFG join `cfgJoin` leaves the body, `b` is a body block,
   //    and every way out of the body from `b` is one the loop renders in place
   //    (`leavesByOwnedEdges`). A CFG join inside the body is the statement's own. No CFG join at
@@ -7429,7 +7435,7 @@ function structureRanked(
     }
     const forever = foreverLoops.get(frame.header);
     if (forever !== undefined) {
-      return loopJoin(forever, b, true);
+      return frame.body.has(b) ? loopJoin(forever, b, true) : undefined;
     }
     return (cfgJoin !== null ? !frame.body.has(cfgJoin) : noJoinLeaves) &&
       frame.body.has(b) &&
