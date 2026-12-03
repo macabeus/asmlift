@@ -143,7 +143,18 @@ main && echo clean`.** An empty selection — a typo'd `--only`/`--project`/`--a
   0.9 s to refuse). A row the artifact genuinely does not carry (one your branch adds) is refused
   for the same reason; `--force` enumerates anyway.
 
-Summed out of the committed artifact of **2026-12-02**, taken at `d327b2f` (`pin-kept-stores-across-known-addresses-and-volatile-char-reads`
+Summed out of the committed artifact of **2026-12-03**, taken at `9c8443e` (`lift-frame-address-spilled-inside-its-stack-object`
+on `772bd06`: a frame address spilled into its own one-object frame read as that address, and a narrow read of a word's
+low-order bytes read as the word, narrowed; 1 row's fields changed against `main`, 17 added rows, 0 lost; fan 261,066 →
+261,072, 1.00×), across 3 shards under the heavy-job lock, in a worktree whose store earlier runs warmed: the ranked pass
+alone is **4,779 s over 301 real rows** and **3,332 s over 2815 synthetic rows**, and the run took 3,013.6 s wall (real
+1,745.6 s, synthetic 1,266.8 s). Against `main` its ranked pass reads 7,163.3 s → 8,064.3 s (1.13×, wall clock).
+The dearest real row is **1,600 s** on `kleod:PauseMenuScreenHandler:agbcc`, **33% of the tier**, on its fan of
+64,320; `kleod:AthleticChallengeScrollUpdate:agbcc` reads 331.9 s, and
+`kleod:WorldMapScreenCheckNewWorldUnlocked:agbcc` (fan=44640 rank=710.4s) and
+`pikmin:getCardStatus__10MemoryCardFi:mwcc_233_163n` 14.4 s.
+
+The one before that, also of **2026-12-02**, taken at `d327b2f` (`pin-kept-stores-across-known-addresses-and-volatile-char-reads`
 on `e57405d`, the one below with a word reload pinned past a store to another symbol; 2 rows' fields changed against
 `main`, 50 added rows, 0 lost; fan 260,928 → 260,928, 1.00×), across 3 shards under the heavy-job lock, in a worktree
 whose store earlier runs warmed: the ranked pass alone is **4,082 s over 301 real rows** and **3,081 s over 2803 synthetic
