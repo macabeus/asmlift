@@ -18,7 +18,19 @@
  *  aliasing does not reorder there), so the cast and union refusals below are only more cautious on
  *  MIPS and PPC. */
 import { type StridedRange, linearFactor } from '../ir/bits';
-import { type Block, type Op, type Value, byValueOperands, calleeName, mkOp, mkValue, successorsOf } from '../ir/core';
+import {
+  type Block,
+  type Op,
+  type Value,
+  byValueOperands,
+  calleeName,
+  dominators,
+  mkOp,
+  mkValue,
+  reachableBlocks,
+  successorsOf,
+} from '../ir/core';
+import { analyzeLoops } from '../ir/loops';
 import { type IrType, T, structSpelling, typeEquals, typeToString, unionViewSigns } from '../ir/types';
 import { type Gate, firstRejection } from '../l3/gates';
 import { blockCopyRoles } from '../proto';
@@ -542,7 +554,6 @@ function auditFrame({
       arrayOrder: target.compilerBehaviors.addressTakenArrayOrder,
       arrayAlignment: target.compilerBehaviors.addressTakenArrayAlignment,
       bigEndian: target.capabilities.endianness === 'big',
-      reloads: flow.reloads,
       fail,
     });
     return { policy: 'one-object', sinks };
@@ -1563,8 +1574,6 @@ interface AddressFlow {
    *  values `steppedPointers` finds over two (`twoObjects`). Where one is `stepped` every use of it
    *  but an access refuses as the merge; otherwise every use refuses */
   readonly merged: ReadonlySet<Value>;
-  /** the reloads of self-held slots read as their captures (`selfHeldSlots`) */
-  readonly reloads: ReadonlySet<Value>;
 }
 
 function addressFlow(
@@ -1677,7 +1686,6 @@ function addressFlow(
     floor: stepped.floor,
     merges: merges ?? stepped.merges,
     merged,
-    reloads: new Set(reloads.keys()),
   };
 }
 
@@ -3253,7 +3261,6 @@ function keepAsOneObject({
   arrayOrder,
   arrayAlignment,
   bigEndian,
-  reloads,
   fail,
 }: {
   oneObject: FrameRange;
@@ -3269,8 +3276,6 @@ function keepAsOneObject({
   arrayAlignment: TargetDescription['compilerBehaviors']['addressTakenArrayAlignment'];
   /** the target reads a word's low-order bytes at its highest address (`capabilities.endianness`) */
   bigEndian: boolean;
-  /** the reloads of self-held slots (`AddressFlow.reloads`) */
-  reloads: ReadonlySet<Value>;
   fail: Refuse;
 }): void {
   const kept = `the bytes [sp,#${from}) to [sp,#${to}) kept as one object`;
@@ -3370,15 +3375,16 @@ function keepAsOneObject({
   // nothing here sees, so a spin on such a byte compiles unqualified; the per-object stamp has the
   // same gap (`stampObjects`: not on an ordinary `&local` argument).
   //
-  // …and where a capture is spilled into a self-held slot (`spilledInto`), on every access the
-  // published reading it replaces qualified: those through the object, not those through a reload
-  // of the slot, which that reading never saw as accesses. A reload spill is a frame store the
-  // machine makes each time round a loop, which plain the recompile's loop pass may keep in a
-  // register through a poll and write once (contracts.ts `sunkStore` refuses that spelling); an
-  // access through a reload is at an address read from memory, which that pass does not move.
-  const reread = (access: FrameAccessOp | undefined): boolean =>
-    access !== undefined &&
-    (uses.publishedToWriter.size > 0 || (uses.spilledInto.size > 0 && !reloads.has(access.through)));
+  // …and where a capture is spilled into a self-held slot (`spilledInto`), on each STORE at an
+  // address fixed in a loop that makes no call. Such a loop may poll a device register, which the
+  // device pin marks only after this audit (poll-reads.ts), and there a plain frame store — a
+  // reload spill of the loop's counter — is one agbcc's loop pass may keep in a register and write
+  // once after the loop (contracts.ts `sunkPollStore` refuses that spelling): the qualifier keeps
+  // the store the machine makes each time round. Every other access of the object, and every
+  // access through a reload of the slot, is left plain, since no writer holds the address. Only
+  // here: every other one-object frame keeps the spelling it lifted with.
+  const looped = uses.spilledInto.size > 0 ? fixedStoresOfCallFreeLoops(irBlocks) : new Set<Op>();
+  const reread = (op: Op): boolean => uses.accessOps.has(op) && (uses.publishedToWriter.size > 0 || looped.has(op));
   // …and declared as SEVERAL objects where the accesses prove the bytes are several
   // (`provenParts`), each rewritten on its own: an access through a member at `k` lands on the
   // part that holds `k`, at `k` less the part's start. Only on a compiler that places address-
@@ -3419,7 +3425,7 @@ function keepAsOneObject({
     for (const op of blk.ops) {
       const at = memberAt.get(op.operands[0]);
       const access = op.opcode === 'load' || op.opcode === 'store';
-      if (reread(uses.accessOps.get(op))) {
+      if (reread(op)) {
         op.attrs = { ...op.attrs, volatile: true };
       }
       if (access && at !== undefined) {
@@ -3471,6 +3477,47 @@ function keepAsOneObject({
     stampPartElements(irBlocks, laddrs, uses.accessOps);
   }
   irBlocks[0].ops.unshift(...(arrayOrder === 'descending' ? [...laddrs].reverse() : laddrs));
+}
+
+/** The stores at an address fixed in a loop that makes no call (nested loops included): one no
+ *  op of the loop moves but a constant offset off a frame address or a value from outside it. */
+function fixedStoresOfCallFreeLoops(irBlocks: readonly Block[]): Set<Op> {
+  const reached = reachableBlocks({ blocks: irBlocks });
+  const blocks = irBlocks.filter((b) => reached.has(b));
+  const fn = {
+    name: '',
+    blocks,
+    writeOrder: undefined,
+    slotHomes: undefined,
+    paramEvidence: undefined,
+    localObjects: undefined,
+    asmLayout: undefined,
+  };
+  const defOf = new Map<Value, { op: Op; block: Block }>();
+  blocks.forEach((block) => block.ops.forEach((op) => op.results.forEach((r) => defOf.set(r, { op, block }))));
+  const out = new Set<Op>();
+  for (const loop of blocks.length === 0 ? [] : analyzeLoops(fn, dominators(fn)).byHeader.values()) {
+    const ops = [...loop.body].flatMap((b) => b.ops);
+    if (ops.some((op) => op.opcode === 'call')) {
+      continue;
+    }
+    const fixed = (v: Value, depth = 0): boolean => {
+      const d = defOf.get(v);
+      if (d === undefined) {
+        return !blocks.some((b) => loop.body.has(b) && b.params.includes(v));
+      }
+      return (
+        !loop.body.has(d.block) ||
+        d.op.opcode === 'laddr' ||
+        d.op.opcode === 'const' ||
+        (depth < 16 &&
+          (d.op.opcode === 'add' || d.op.opcode === 'sub') &&
+          d.op.operands.every((o) => fixed(o, depth + 1)))
+      );
+    };
+    ops.filter((op) => op.opcode === 'store' && fixed(op.operands[0])).forEach((op) => out.add(op));
+  }
+  return out;
 }
 
 /** The width every byte of the one object is accessed at, past bytes, and the first byte two
