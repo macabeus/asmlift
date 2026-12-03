@@ -23277,6 +23277,30 @@ export const SYNTHETIC: SynthSpec[] = [
       'u32 frspill_idx(void);',
     proto: { use: { params: 2, returnsVoid: true } },
   },
+  // …and a halfword read through a pointer that is the frame word on one path and a global on the
+  // other (`narrowReadsOfWords` narrows only reads through the frame on every path): read as the
+  // word it would read two bytes past `gHalf`, at a type `gHalf = j` does not alias, and agbcc
+  // hoists that read out of the loop where the machine reloads after every store. It declines.
+  {
+    sym: 'frspill_phi',
+    src:
+      'extern u32 gA[16];\n' +
+      'extern u8 gN;\n' +
+      'extern u16 gHalf;\n' +
+      'union WH { s32 w; u16 h; };\n' +
+      'u32 frspill_phi(u32 c, u32 i, u32 n)\n' +
+      '{\n' +
+      '    u8 a[8]; union WH u; u32 s = 0, j; u16 *p;\n' +
+      '    u.w = gA[0];\n' +
+      '    a[i] = 1;\n' +
+      '    p = c ? &u.h : &gHalf;\n' +
+      '    for (j = 0; j < n; j++) { gHalf = j; s += *p; }\n' +
+      '    return s + a[gN];\n' +
+      '}',
+    features: ['array', 'variable-index', 'pointer', 'narrow'],
+    toolchains: FIVE,
+    ctx: 'extern u32 gA[16];\nextern u8 gN;\nextern u16 gHalf;\nu32 frspill_phi(u32 c, u32 i, u32 n);',
+  },
   // …and the same word written by the source itself: a pointer local set to a frame array and
   // handed to a callee by its address, which may rewrite it, so the slot is no reload spill. The
   // store and the reload stay in memory, and the byte read goes through the reload.
