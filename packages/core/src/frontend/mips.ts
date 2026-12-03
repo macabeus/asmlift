@@ -3077,7 +3077,7 @@ function liftOnce(
       // KNOWN GAP: only the loads are asked here, never the exact words (`calleeBody.stackWordsExact`,
       // frontend/stackargs.ts "AN EXACT BODY"), so a word staged past the ones the callee's body
       // loads (`g(x, gB, gC, 3, 1)` to a `g` that ignores its fifth) still refuses on every O32
-      // compiler. Asking it needs this frontend to state `Frontend.liftsIncomingStackAsParams`,
+      // compiler. Asking it needs this frontend to answer `Frontend.liftsIncomingStackAsParams`,
       // which no one has shown of the O32 lift: a callee there owns the home words `[0, 16)` of
       // the incoming area and may store its argument registers to them, so "reads only through the
       // parameters it mints" is a claim about the words past 16 that its lift would have to refuse

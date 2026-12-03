@@ -1032,12 +1032,12 @@ const modifiesSp = (ins: Instr): boolean =>
 // A `mov rD, sp` CAPTURES the frame address; the captured value means "the frame base" only if
 // sp still holds that base wherever the value is used — so a capture participates in the
 // constancy proof exactly like a literal [sp,#k] access, and ends the prologue for localArea.
-const capturesSp = (ins: Instr): boolean =>
+const capturesSp = (ins: Pick<Instr, 'mnemonic' | 'ops'>): boolean =>
   /^movs?$/.test(ins.mnemonic) && !isSpReg(ins.ops[0] ?? '') && isSpReg(ins.ops[1] ?? '');
 // …and so does a COMPUTED one, `add rD, sp, #k`: it is the frame base plus a constant, so it rests
 // on the same constancy. Not a `capturesSp` — that names the frame BASE, which the two escape
 // licences below are about, and `[sp,#k]` is not it.
-const computesFrameAddress = (ins: Instr): boolean =>
+const computesFrameAddress = (ins: Pick<Instr, 'mnemonic' | 'ops'>): boolean =>
   /^adds?$/.test(ins.mnemonic) && !isSpReg(ins.ops[0] ?? '') && ins.ops.slice(1).some((o) => isSpReg(o));
 const touchesFrame = (ins: Instr): boolean => spMemAccess(ins) !== null || capturesSp(ins) || computesFrameAddress(ins);
 const spMemAccess = (ins: Instr): { off: number; width: number; regOff: boolean } | null => {
@@ -8607,9 +8607,21 @@ export const thumbFrontend: Frontend = {
   lift,
   entryStackWords: thumbEntryWordsFromText,
   // `argIndex` mints a whole-word load at or above the frame top as a stack parameter and refuses
-  // every other access there; a store, a capture (`add r0, sp, #k`), a branch out of the function
-  // and sp rising above its entry value (`refuseReturnsNotThroughCallersLr`) each refuse the lift
-  liftsIncomingStackAsParams: true,
+  // every other access there by sp; a store, a branch out of the function and sp rising above its
+  // entry value (`refuseReturnsNotThroughCallersLr`) each refuse the lift. A frame address the body
+  // forms (`mov rD, sp`, `add rD, sp, #k`, an index added to sp) is not refused, and reaches past
+  // the frame top where an index runs past its object: agbcc spills a by-value struct's register
+  // words beside its stack words and reads `s.a[i]` through `add r1, r1, sp`. So a lift that formed
+  // one says nothing.
+  liftsIncomingStackAsParams: (fn) =>
+    fn.asmLayout !== undefined &&
+    ![...fn.asmLayout.values()].some(({ body }) =>
+      body.some((text) => {
+        const [mnemonic, rest = ''] = text.replace(/\s*<[^>]*>$/, '').split(/\s+(.*)/);
+        const ins = { mnemonic, ops: rest === '' ? [] : rest.split(',').map((o) => o.trim()) };
+        return capturesSp(ins) || computesFrameAddress(ins);
+      }),
+    ),
   returnsThroughReturnReg,
 };
 

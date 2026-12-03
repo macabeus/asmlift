@@ -397,7 +397,7 @@ function bodyReads(
   const lifted = (text: string, relocs?: readonly Reloc[]): BodyReads =>
     (lift === undefined
       ? undefined
-      : liftedReads(callee, text, target, prototypes, lift, frontend?.liftsIncomingStackAsParams === true, relocs)) ??
+      : liftedReads(callee, text, target, prototypes, lift, frontend?.liftsIncomingStackAsParams, relocs)) ??
     unliftedReads(callee, text, target, frontend);
   if (definesLabel(asm, callee)) {
     return weakNames(asm).has(callee) ? {} : lifted(asm);
@@ -449,16 +449,16 @@ function unliftedReads(
  *  out is taken at every argument register that may hold an incoming value (short of what its own
  *  callee's body is proven not to read), and one past the highest incoming stack word among them
  *  (`entryArgRank`): an argument slot past the registers is minted only below a stack word the body
- *  loads, so that count is a word it reads. Where the frontend's lift reads the incoming stack area
- *  only through the parameters it mints (`exactStack`, `Frontend.liftsIncomingStackAsParams`), the
- *  same count is also every word it reads (`stackExact`). Undefined where no lift proves it. */
+ *  loads, so that count is a word it reads. Where the frontend says the lift read the incoming stack
+ *  area only through the parameters it minted (`exactStack`, `Frontend.liftsIncomingStackAsParams`),
+ *  the same count is also every word it reads (`stackExact`). Undefined where no lift proves it. */
 function liftedReads(
   callee: string,
   text: string,
   target: TargetDescription,
   prototypes: Prototypes,
   lift: BodyLift,
-  exactStack: boolean,
+  exactStack: ((fn: Fn) => boolean) | undefined,
   relocs?: readonly Reloc[],
 ): BodyReads | undefined {
   const helpers = helperPrototypes(target);
@@ -510,7 +510,7 @@ function liftedReads(
         ...(readsFirstArgument(fn, forced) ? { readsFirst: true as const } : {}),
         bound: Math.max(params.length, passesFirst ? 1 : 0),
         stack,
-        ...(exactStack && stack !== undefined ? { stackExact: stack } : {}),
+        ...(exactStack?.(fn) === true && stack !== undefined ? { stackExact: stack } : {}),
         ...noHiddenPointer,
       };
     }
@@ -754,11 +754,11 @@ export type CalleeStackWords = (callee: string) => number | undefined;
  *  words `[0, n)` at most and NO WORD PAST THEM, on any path, or `undefined` where it proves no such
  *  thing. The lower bound above (`CalleeStackWords`) is read off the same lift, and only two bodies
  *  close it from above:
- *    - a body that LIFTS, on a frontend whose lift reads the incoming stack area only through the
- *      parameters it mints (`Frontend.liftsIncomingStackAsParams`): every other access there, a
- *      store, a narrow or indexed read, an address of it handed on (`h(&e)`, a `va_list`), and a
- *      branch out of the function that hands the area to another body, refuses the lift, so the
- *      highest minted parameter is the highest word read;
+ *    - a body that LIFTS, where its frontend says the lift read the incoming stack area only
+ *      through the parameters it minted (`Frontend.liftsIncomingStackAsParams`): every other access
+ *      there, a store, a narrow or indexed read, an address of it handed on (`h(&e)`, a `va_list`),
+ *      and a branch out of the function that hands the area to another body, refused the lift or is
+ *      absent, so the highest minted parameter is the highest word read;
  *    - a straight-line ARM body the scan answers for (frontend/arm-body.ts), which names no sp: it
  *      reads none.
  *  Not the entry scan of a body that does not lift (`Frontend.entryStackWords`, a Thumb body's

@@ -654,6 +654,17 @@ describe('a callee body that proves every incoming stack word it reads', () => {
     ['tail', '\tadd\tr0, r0, #0x1\n\tb\tu5\n'],
     // a body the lift refuses, whose entry still loads the first stack word
     ['opq', '\tpush\t{lr}\n\tldr\tr0, [sp, #0x4]\n\tswi\t#0x5\n\tpop\t{r1}\n\tbx\tr1\n'],
+    // agbcc -O2 `struct S { u32 a[3]; }; void g(u32 x, u32 y, struct S s) { gA = s.a[(gB & 1) + 1] + x; }`:
+    // s's register words spilled beside its stack word, read through an index added to sp, which
+    // reaches incoming stack word 0 when the index is 1
+    [
+      'st',
+      '\tsub\tsp, sp, #0x8\n\tstr\tr2, [sp]\n\tstr\tr3, [sp, #0x4]\n\tldr\tr3, .L7\n\tldr\tr1, [r3, #0x4]\n' +
+        '\tmov\tr2, #0x1\n\tand\tr1, r1, r2\n\tadd\tr1, r1, #0x1\n\tlsl\tr1, r1, #0x2\n\tadd\tr1, r1, sp\n' +
+        '\tldr\tr1, [r1]\n\tadd\tr1, r1, r0\n\tstr\tr1, [r3]\n\tadd\tsp, sp, #0x8\n\tbx\tlr\n.L7:\n\t.word\tgA\n',
+    ],
+    // hand-written: returns its incoming stack word 0, popped from above its entry sp
+    ['pop', '\tpop\t{r0}\n\tsub\tsp, sp, #0x4\n\tbx\tlr\n'],
   ]);
   const readsOf = (asm: string, target: TargetDescription, external?: CalleeBodies) =>
     calleeBodyReads(
@@ -669,7 +680,7 @@ describe('a callee body that proves every incoming stack word it reads', () => {
       external,
       frontendFor(target),
     );
-  const names = ['u5', 'r5', 'va', 'cap', 'tail', 'opq', 'absent'];
+  const names = ['u5', 'r5', 'va', 'cap', 'tail', 'opq', 'st', 'pop', 'absent'];
   test('agbcc: a body that lifts proves its words, and no other body does', () => {
     const r = readsOf(thumbBodies, TOOLCHAIN_TARGETS.agbcc.description);
     expect(Object.fromEntries(names.map((n) => [n, r.stackWordsExact(n) ?? 'none']))).toEqual({
@@ -679,8 +690,13 @@ describe('a callee body that proves every incoming stack word it reads', () => {
       cap: 'none',
       tail: 'none',
       opq: 'none',
+      // a body that forms a frame address may reach past its frame top, so its lift proves no upper bound
+      st: 'none',
+      // and one whose sp rises above its entry value does not lift
+      pop: 'none',
       absent: 'none',
     });
+    expect(r.stackWords('st')).toBe(0);
     // the lower bound the entry scan gives a body that does not lift is no proof of the rest
     expect(r.stackWords('opq')).toBe(1);
   });
