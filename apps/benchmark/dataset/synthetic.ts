@@ -23248,6 +23248,33 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern u32 gA;\nint stkw_sink(int);\nint stkw_kr6();\nint stkword_short(int x);',
     proto: { stkw_sink: { params: 1, returns: 'int' }, stkw_kr6: { returns: 'int' } },
   },
+  // kl2dct's `CommonWaitForNextFrame`: a local `u16 *p[2]` filled, read through a runtime index in a
+  // loop, then a call to a K&R-declared callee whose body reads no stack word (there `rand.h`'s
+  // `void thunk_UpdateRng();`, an ARM body behind a veneer). The read clears the array's words only
+  // beneath the stack words every later call states (frontend/thumb.ts `statedStackEnd`); a body
+  // proven to read none states none, so the array is the object's and agbcc lifts (decline -> lift).
+  // ido7.1 lifts already; gcc2.7.2, gcc2.7.2kmc and mwcc_242_81 decline (their frontends read no
+  // exact body).
+  {
+    sym: 'stkword_ix',
+    src:
+      'extern u16 *gP0, *gP1;\nextern u8 gM;\nextern u32 gK;\n' +
+      'void stkw_h(void) { gK++; }\n' +
+      'void stkword_ix(void) {\n' +
+      '    u16 *p[2];\n' +
+      '    u32 i;\n' +
+      '    p[0] = gP0;\n' +
+      '    p[1] = gP1;\n' +
+      '    for (i = 0; i < 2; i++) {\n' +
+      '        if (gM >> i & 1) p[i][gK & 7] = 0;\n' +
+      '    }\n' +
+      '    stkw_h();\n' +
+      '}',
+    features: ['variable-index', 'array'],
+    toolchains: FIVE,
+    ctx: 'extern u16 *gP0, *gP1;\nextern u8 gM;\nextern u32 gK;\nvoid stkw_h();\nvoid stkword_ix(void);',
+    proto: { stkword_ix: { returnsVoid: true }, stkw_h: { returnsVoid: true } },
+  },
 ];
 
 // ── C++ (mwcc `.cp` frontend, PPC only) ───────────────────────────────────────────────────
