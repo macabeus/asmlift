@@ -794,7 +794,12 @@ export const RELIFT_HAND_BACK_GATES: readonly Gate<HandBack>[] = [
  *  read moves past it whichever bytes it lands on, and the bytes it lands on are the machine's.
  *  So there every use of every reload must be the base of a byte access, directly or through a
  *  runtime index, and nothing else — no wider access, no escape, no phi. A slot a rule refuses is
- *  read as before, and its store publishes the address again. */
+ *  read as before, and its store publishes the address again.
+ *
+ *  Nothing here tells a reload spill from a word the source wrote itself: a pointer local set to a
+ *  frame array and handed to a callee by its address (`q = buf; g(&q); return q[i];`, or a struct
+ *  holding it, `take(&s)`) is the same word on every toolchain, and the callee that may rewrite it
+ *  is one more writer that may reach the slot, under the same rules. */
 export interface SelfHeldSlot {
   /** the slot's frame offset */
   readonly slot: number;
