@@ -1122,6 +1122,23 @@ describe('a capture spilled into the one object', () => {
     expect(() => kept(spilled(halfThrough, sink))).toThrow(published);
   });
 
+  // `s.p = s.buf; take(&s); while (*(vu8 *)&s.buf[0] == 0) n++;`: `take` may read the capture out
+  // of the slot and hand it to an interrupt, so the store still publishes it, and unqualified the
+  // poll compiles to a test of a register that never reads the byte again
+  test('a slot an escape may reach still publishes its capture, and every access is qualified', () => {
+    const byteThrough = (r: Value, _i: Value, v: Value): Op[] => [store(r, v, 0, 1)];
+    // `g` is declared `void g(…)`: a callee handed the address that returns nothing through it
+    const take = (_i: Value, _v: Value, a: Value): Op[] => [call('g', a)];
+    const blk = spilled(byteThrough, take);
+    expect(kept(blk)).toEqual({ policy: 'one-object', sinks: [] });
+    const accesses = blk.ops.filter((op) => op.opcode === 'store' || (op.opcode === 'load' && op.attrs.width === 1));
+    expect(accesses.map((op) => op.attrs.volatile)).toEqual([true, true, true]);
+    // …and only an index reaching it holds no address: nothing is qualified
+    const indexed = spilled(byteThrough, indexWriter);
+    expect(kept(indexed)).toEqual({ policy: 'one-object', sinks: [] });
+    expect(indexed.ops.filter((op) => op.attrs.volatile === true)).toEqual([]);
+  });
+
   test('a reload of a slot an index may reach is not read as the capture when it escapes', () => {
     const handed = (r: Value, i: Value, v: Value): Op[] => [...byteIndexed(r, i, v), call('g', r)];
     expect(() => kept(spilled(handed, indexWriter))).toThrow(published);
