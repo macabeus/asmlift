@@ -23723,6 +23723,68 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern u16 *gP0, *gP1;\nextern u8 gM;\nextern u32 gK;\nvoid stkw_h();\nvoid stkword_ix(void);',
     proto: { stkword_ix: { returnsVoid: true }, stkw_h: { returnsVoid: true } },
   },
+  // A RETURN TAIL OF `if`s WRITTEN BY THE ARMS THAT LEAVE A `while (1)` (structure.ts `inLoopJoin`).
+  // The `continue` beside the latch and the `goto out` arms carrying `x`/`y` make the loop a
+  // `while (1)` whose leaving case arms each write the code after `out:` in place and `return`.
+  // Those blocks are outside the loop body, and the `while (1)` join rule, asked of them, sent both
+  // arms of every `if` there to the region's stop: each arm wrote the rest of the tail again, 2^k
+  // copies of the k `if`s (~5000 lines at eight `if`s; kl2dct sub_080122FC, four DMA `if`s after its
+  // main loop, crossed the copy budget and declined). A block outside the body keeps its CFG merge.
+  // Same blow-up on agbcc, ido7.1, gcc2.7.2 and gcc2.7.2kmc; mwcc_242_81 declines before structuring
+  // on the `lis`/`@l` split of `gF`'s address, which this row does not exercise.
+  {
+    sym: 'loopexit_ifchain',
+    src:
+      'extern u8 gT[32];\n' +
+      'extern u8 gN;\n' +
+      'extern u8 gF[32];\n' +
+      'extern u16 gX, gY;\n' +
+      'extern u8 gV[32];\n' +
+      'void g(s32 a);\n' +
+      'void h(s32 a);\n' +
+      'void k(s32 a);\n' +
+      'void loopexit_ifchain(void)\n' +
+      '{\n' +
+      '    u32 i; u16 x = gX, y = gY;\n' +
+      '    for (i = 0; i <= gN; i++) {\n' +
+      '        if (gV[i] == 0) continue;\n' +
+      '        switch (gT[i]) {\n' +
+      '        case 0: g(0); x = 3; goto out;\n' +
+      '        case 1: g(1); y = 4; goto out;\n' +
+      '        case 2: h(2); x += y; break;\n' +
+      '        case 3: g(3); goto out;\n' +
+      '        case 4: h(4); break;\n' +
+      '        case 5: g(5); x = 9; goto out;\n' +
+      '        }\n' +
+      '    }\n' +
+      'out:\n' +
+      '    gX = x; gY = y;\n' +
+      '    if (gF[0]) k(0);\n' +
+      '    if (gF[1]) k(1);\n' +
+      '    if (gF[2]) k(2);\n' +
+      '    if (gF[3]) k(3);\n' +
+      '    if (gF[4]) k(4);\n' +
+      '    if (gF[5]) k(5);\n' +
+      '}',
+    features: ['dense', 'switch-arms', 'continue'],
+    toolchains: FIVE,
+    ctx:
+      'extern u8 gT[32];\n' +
+      'extern u8 gN;\n' +
+      'extern u8 gF[32];\n' +
+      'extern u16 gX, gY;\n' +
+      'extern u8 gV[32];\n' +
+      'void g(s32 a);\n' +
+      'void h(s32 a);\n' +
+      'void k(s32 a);\n' +
+      'void loopexit_ifchain(void);',
+    proto: {
+      g: { params: 1, returnsVoid: true },
+      h: { params: 1, returnsVoid: true },
+      k: { params: 1, returnsVoid: true },
+      loopexit_ifchain: { returnsVoid: true },
+    },
+  },
 ];
 
 // ── C++ (mwcc `.cp` frontend, PPC only) ───────────────────────────────────────────────────
