@@ -3385,9 +3385,12 @@ function keepAsOneObject({
   // device pin marks only after this audit (poll-reads.ts), and there a plain frame store — a
   // reload spill of the loop's counter — is one agbcc's loop pass may keep in a register and write
   // once after the loop (contracts.ts `sunkPollStore` refuses that spelling): the qualifier keeps
-  // the store the machine makes each time round. Every other access of the object, and every
-  // access through a reload of the slot, is left plain, since no writer holds the address. Only
-  // here: every other one-object frame keeps the spelling it lifted with.
+  // the store the machine makes each time round. A store through a reload of the slot is one of
+  // those where the reload is made outside such a loop (loop.c hoists `&b[77]` out of it, and the
+  // store goes through the one reload): the address is one the loop does not move, however it was
+  // formed, so it is qualified like a store through the object. Every other access, through the
+  // object or through a reload, is left plain, since no writer holds the address. Only here: every
+  // other one-object frame keeps the spelling it lifted with.
   const looped = uses.spilledInto.size > 0 ? fixedStoresOfCallFreeLoops(irBlocks) : new Set<Op>();
   const reread = (op: Op): boolean => uses.accessOps.has(op) && (uses.publishedToWriter.size > 0 || looped.has(op));
   // …and declared as SEVERAL objects where the accesses prove the bytes are several
