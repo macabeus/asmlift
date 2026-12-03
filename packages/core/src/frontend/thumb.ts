@@ -4977,21 +4977,22 @@ function measureThumbFrame({
   // each callee whose body's exact stack words decided this frame (`ThumbFrame.exactBodies`)
   const exactBodies = new Set<string>();
   // the words a call's declaration states it takes, `Infinity` where a typed parameter list states
-  // them exactly, 0 where nothing states them. A call nothing declares whose callee's body reads NO
-  // incoming stack word, with none past (`stackWordsExactOf`, frontend/callee-body.ts
-  // `CalleeStackWordsExact`), bounds nothing either: a word the read clears that the call was
-  // handed is one its callee never reads, so whether it is the call's ignored argument or the
-  // object's element is one behaviour (frontend/stackargs.ts, "AN EXACT BODY"). A body that reads
-  // some stack words is not taken: a word it reads that the read clears would be missing at the
-  // call, and the body's licence answers that, not this ceiling. Asked only where a read through an
-  // index exists, so a function with none lifts no body for it.
+  // them exactly, 0 where nothing states them. Where `exact` is asked, a call nothing declares whose
+  // callee's body reads NO incoming stack word, with none past (`stackWordsExactOf`,
+  // frontend/callee-body.ts `CalleeStackWordsExact`), bounds nothing either: a word the read clears
+  // that the call was handed is one its callee never reads, so whether it is the call's ignored
+  // argument or the object's element is one behaviour (frontend/stackargs.ts, "AN EXACT BODY"). A
+  // body that reads some stack words is not taken: a word it reads that the read clears would be
+  // missing at the call, and where nothing else is pending there no refusal names it, so the call
+  // would print without the word its body reads. Asked only where a read through an index exists,
+  // so a function with none lifts no body for it.
   const steppedReads = steppedFrameReads(asmBlocks, preds, entryReachable, narrowCallClobbers);
   const readsThroughIndex = escapesHere && indexedReadsHere && (indexedReadOf.size > 0 || steppedReads.size > 0);
-  const statedStackEnd = (ins: Instr): number => {
+  const statedStackEnd = (ins: Instr, exact: boolean): number => {
     const callee = ins.ops[0] ?? '?';
     const declared = calleeRegister(ins, target) === null ? calls.declaredCall(callee) : null;
     if (declared === null) {
-      if (readsThroughIndex && calleeRegister(ins, target) === null && stackWordsExactOf?.(callee) === 0) {
+      if (exact && readsThroughIndex && calleeRegister(ins, target) === null && stackWordsExactOf?.(callee) === 0) {
         exactBodies.add(callee);
         return Infinity;
       }
@@ -5003,21 +5004,30 @@ function measureThumbFrame({
     return 4 * (outgoingBlock(declared.widths, target)?.length ?? 0);
   };
   // the ceiling from instruction `i` of block `b`, given the ceiling at each block's start
-  const clearsBelowFrom = (b: number, i: number, atStart: readonly number[]): number => {
-    const here = asmBlocks[b].instrs.slice(i).filter(isCall).map(statedStackEnd);
+  const clearsBelowFrom = (b: number, i: number, atStart: readonly number[], exact: boolean): number => {
+    const here = asmBlocks[b].instrs
+      .slice(i)
+      .filter(isCall)
+      .map((ins) => statedStackEnd(ins, exact));
     return Math.min(...here, ...succs[b].filter((q) => entryReachable.has(q)).map((q) => atStart[q]));
   };
-  const clearsBelowAtStart = asmBlocks.map(() => Infinity);
-  for (let changed = true; changed;) {
-    changed = false;
-    for (const b of entryReachable) {
-      const v = clearsBelowFrom(b, 0, clearsBelowAtStart);
-      if (v < clearsBelowAtStart[b]) {
-        clearsBelowAtStart[b] = v;
-        changed = true;
+  // …at each block's start, with the exact bodies' calls bounding nothing (`exact`) or not
+  const clearsBelowAtStartOf = (exact: boolean): number[] => {
+    const atStart = asmBlocks.map(() => Infinity);
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const b of entryReachable) {
+        const v = clearsBelowFrom(b, 0, atStart, exact);
+        if (v < atStart[b]) {
+          atStart[b] = v;
+          changed = true;
+        }
       }
     }
-  }
+    return atStart;
+  };
+  const clearsBelowAtStart = clearsBelowAtStartOf(false);
+  const exactClearsBelowAtStart = readsThroughIndex ? clearsBelowAtStartOf(true) : clearsBelowAtStart;
   // …AND ONLY A READ IN agbcc'S OWN `a[i]` SPELLING: the index added to sp itself (`lsl r0, r4, #2
   // / add r0, r0, sp`), then the array's offset (`add r0, #8`), so the base is where agbcc put the
   // array. An index added to a frame address held in a register (`mov r4, sp` or `add r4, sp, #4`,
@@ -5069,7 +5079,7 @@ function measureThumbFrame({
         base.regOff === undefined &&
         indexAddedToSp(b, i, reg(base.base))
       ) {
-        indexedReadBelow.set(ins, clearsBelowFrom(b, i + 1, clearsBelowAtStart));
+        indexedReadBelow.set(ins, clearsBelowFrom(b, i + 1, exactClearsBelowAtStart, true));
       }
     });
   }
@@ -5080,10 +5090,17 @@ function measureThumbFrame({
   // typed parameter list, so a word it clears that one of them takes is missing at that call and
   // refuses there. It is an `indexed-read` like any other, so it lowers the loaded-word bound to
   // its base on the same store-read-back proof (frontend/stackargs.ts `loadedWordBound`).
+  // …and where its ceiling is `Infinity` only because the calls ahead that nothing declares have
+  // bodies reading no stack word (`exact` above), it reads from its LOWEST word (`low`), not the
+  // capture's: such a read was no event before that ceiling, so its coarse base would claim words
+  // it never reaches — pokeemerald's `InitJump` reads its local y through `mov r6, sp; add r6, #0xe`
+  // after a call licensed [sp,#0], and the base 0 would name that word the object's and refuse.
   const steppedReadOf = new Map<Instr, number>();
-  for (const [ins, { at, b, i }] of steppedReads) {
-    if (clearsBelowFrom(b, i + 1, clearsBelowAtStart) === Infinity) {
+  for (const [ins, { at, low, b, i }] of steppedReads) {
+    if (clearsBelowFrom(b, i + 1, clearsBelowAtStart, false) === Infinity) {
       steppedReadOf.set(ins, at);
+    } else if (clearsBelowFrom(b, i + 1, exactClearsBelowAtStart, true) === Infinity) {
+      steppedReadOf.set(ins, low);
     }
   }
   // THE FRAME BASE PUBLISHED TO MEMORY: a word store hands `sp + 0` to memory outside the frame
@@ -5461,6 +5478,12 @@ function heldFrameWalk(
 // it at displacement d >= 0 reads from base + d up. A pointer formed BELOW its array (`a - 1`) is
 // a capture whose own offset is that lower word, which this reports as the base.
 //
+// …AND THE LOWEST WORD IT CAN READ, `low`: the capture's offset plus every constant `add` since, the
+// least over the paths that meet (a loop's back edge brings the stepped value, so its header keeps
+// the entry's). `base` is the coarser bound its callers have always read; `low` is what a read
+// past a call nothing sizes reads (`steppedReadOf`): `mov r6, sp; add r6, #0xe` then `ldrh r2, [r6]`
+// reads from [sp,#14] up, not from [sp,#0].
+//
 // Only a load through a register that has been STEPPED is reported: one through an unmoved capture
 // is the slot model's and `heldFrameWalk`'s, which read its exact offset.
 function steppedFrameReads(
@@ -5468,9 +5491,10 @@ function steppedFrameReads(
   preds: readonly (readonly number[])[],
   entryReachable: ReadonlySet<number>,
   clobbers: readonly string[],
-): Map<Instr, { at: number; b: number; i: number }> {
-  type Held = ReadonlyMap<string, { base: number; stepped: boolean }>;
-  const step = (ins: Instr, held: Map<string, { base: number; stepped: boolean }>): void => {
+): Map<Instr, { at: number; low: number; b: number; i: number }> {
+  type Hold = { base: number; low: number; stepped: boolean };
+  type Held = ReadonlyMap<string, Hold>;
+  const step = (ins: Instr, held: Map<string, Hold>): void => {
     if (ins.mnemonic === 'bl' || ins.mnemonic === 'blx') {
       clobbers.forEach((r) => held.delete(r));
       return;
@@ -5480,15 +5504,15 @@ function steppedFrameReads(
       return;
     }
     const [d, s1, s2] = ins.ops.map((o) => (o === undefined ? o : reg(o).replace(/!$/, '')));
-    let def: [string, { base: number; stepped: boolean }] | null = null;
+    let def: [string, Hold] | null = null;
     if (ins.mnemonic === 'ldmia' && d !== undefined && held.has(d)) {
       const list = regListOf(ins.ops.slice(1));
       if (list !== null && !list.includes(d)) {
-        def = [d, { base: held.get(d)!.base, stepped: true }];
+        def = [d, { ...held.get(d)!, stepped: true }];
       }
     } else if (d !== undefined && !isSpReg(d)) {
       if (capturesSp(ins)) {
-        def = [d, { base: 0, stepped: false }];
+        def = [d, { base: 0, low: 0, stepped: false }];
       } else if (/^movs?$/.test(ins.mnemonic) && s2 === undefined && s1 !== undefined && held.has(s1)) {
         def = [d, held.get(s1)!];
       } else if (/^adds?$/.test(ins.mnemonic)) {
@@ -5496,10 +5520,10 @@ function steppedFrameReads(
         if (src !== undefined && by !== undefined && IMM_LITERAL.test(by)) {
           const c = imm(by);
           if (isSpReg(src) && c >= 0) {
-            def = [d, { base: c, stepped: false }];
+            def = [d, { base: c, low: c, stepped: false }];
           } else if (held.has(src) && c >= 0) {
             const from = held.get(src)!;
-            def = [d, c === 0 ? from : { base: from.base, stepped: true }];
+            def = [d, c === 0 ? from : { base: from.base, low: from.low + c, stepped: true }];
           }
         }
       }
@@ -5513,12 +5537,12 @@ function steppedFrameReads(
       held.set(def[0], def[1]);
     }
   };
-  const meet = (a: Held | undefined, b: Held): Map<string, { base: number; stepped: boolean }> => {
-    const out = new Map<string, { base: number; stepped: boolean }>();
+  const meet = (a: Held | undefined, b: Held): Map<string, Hold> => {
+    const out = new Map<string, Hold>();
     for (const [r, v] of b) {
       const u = a === undefined ? v : a.get(r);
       if (u !== undefined && u.base === v.base) {
-        out.set(r, { base: v.base, stepped: u.stepped || v.stepped });
+        out.set(r, { base: v.base, low: Math.min(u.low, v.low), stepped: u.stepped || v.stepped });
       }
     }
     return out;
@@ -5526,7 +5550,7 @@ function steppedFrameReads(
   const same = (a: Held | undefined, b: Held): boolean =>
     a !== undefined &&
     a.size === b.size &&
-    [...b].every(([r, v]) => a.get(r)?.base === v.base && a.get(r)?.stepped === v.stepped);
+    [...b].every(([r, v]) => a.get(r)?.base === v.base && a.get(r)?.low === v.low && a.get(r)?.stepped === v.stepped);
   // undefined = not yet reached by the fixpoint: the top, which every meet ignores
   const atStart: (Held | undefined)[] = asmBlocks.map(() => undefined);
   const atEnd: (Held | undefined)[] = asmBlocks.map(() => undefined);
@@ -5559,7 +5583,7 @@ function steppedFrameReads(
       }
     }
   }
-  const reads = new Map<Instr, { at: number; b: number; i: number }>();
+  const reads = new Map<Instr, { at: number; low: number; b: number; i: number }>();
   for (const b of entryReachable) {
     const start = atStart[b];
     if (start === undefined) {
@@ -5570,7 +5594,7 @@ function steppedFrameReads(
       const through = (r: string | undefined, d: number): void => {
         const h = r === undefined ? undefined : held.get(reg(r).replace(/!$/, ''));
         if (h !== undefined && h.stepped && d >= 0) {
-          reads.set(ins, { at: h.base + d, b, i });
+          reads.set(ins, { at: h.base + d, low: h.low + d, b, i });
         }
       };
       if (ins.mnemonic === 'ldmia') {

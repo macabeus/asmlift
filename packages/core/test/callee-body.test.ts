@@ -905,6 +905,57 @@ describe('decompile: a call whose callee body reads no stack word past its own',
       /`k`'s body reads 1 incoming stack word, .* `g` was handed a staged word/,
     );
   });
+  // pokeemerald's InitJump in small: a local read through `mov r6, sp; add r6, #4` after a call that
+  // was licensed [sp,#0], then a call whose body reads no stack word. The read reaches from [sp,#4]
+  // up, not from the capture at [sp,#0], so it is no object's claim on the licensed word
+  test('agbcc: a stepped read past a licensed call reads from its lowest word, not the capture', () => {
+    const a1 =
+      '\t.code\t16\n' +
+      '\t.text\n' +
+      '\t.align\t2, 0\n' +
+      '\t.thumb_func\n' +
+      'm:\n' +
+      '\tpush\t{lr}\n' +
+      '\tldr\tr1, [sp, #0x4]\n' +
+      '\tldr\tr3, .Lm\n' +
+      '\tadd\tr0, r0, r1\n' +
+      '\tstr\tr0, [r3]\n' +
+      '\tpop\t{r0}\n' +
+      '\tbx\tr0\n' +
+      '\t.align\t2, 0\n' +
+      '.Lm:\n' +
+      '\t.word\tgO\n' +
+      '\t.thumb_func\n' +
+      'n:\n' +
+      '\tldr\tr3, .Ln\n' +
+      '\tstr\tr0, [r3, #4]\n' +
+      '\tbx\tlr\n' +
+      '\t.align\t2, 0\n' +
+      '.Ln:\n' +
+      '\t.word\tgO\n' +
+      '\t.thumb_func\n' +
+      'f:\n' +
+      '\tpush\t{r6, lr}\n' +
+      '\tadd\tsp, sp, #-0x8\n' +
+      '\tmov\tr6, sp\n' +
+      '\tadd\tr6, r6, #0x4\n' +
+      '\tmov\tr0, #0x0\n' +
+      '\tstrh\tr0, [r6]\n' +
+      '\tmov\tr0, #0x5\n' +
+      '\tstr\tr0, [sp]\n' +
+      '\tadd\tr0, r6, #0\n' +
+      '\tbl\tm\n' +
+      '\tldrh\tr0, [r6]\n' +
+      '\tbl\tn\n' +
+      '\tadd\tsp, sp, #0x8\n' +
+      '\tpop\t{r6}\n' +
+      '\tpop\t{r0}\n' +
+      '\tbx\tr0\n' +
+      '';
+    const src = decompile('f', a1, t).source;
+    expect(src).toContain('m(&sp4, a1, a2, a3, 5);');
+    expect(src).toContain('n(sp4);');
+  });
   test('agbcc: an array read through an index before a call whose body reads no stack word lifts', () => {
     const src = decompile('f', ix, t).source;
     expect(src).not.toContain('could not decompile');
