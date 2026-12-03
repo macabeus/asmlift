@@ -1639,7 +1639,8 @@ describe('a frame address spilled into the local area it points into', () => {
       use: { params: 2, returnsVoid: true },
     });
     expect(out).toContain('u8 sp16[56];');
-    expect(out).toContain('((volatile s32 *)sp16)[13] = (u32)sp16 + 8;');
-    expect(out).toMatch(/\*\(volatile u8 \*\)\(.*\(\(volatile s32 \*\)sp16\)\[13\]\) = (v\d+);\n\s+\1 = \1 \+ 1;/);
+    // the spill store and every reload stay in memory, plain: the loop round them calls `use`
+    expect(out).toContain('((s32 *)sp16)[13] = (u32)sp16 + 8;');
+    expect(out).toMatch(/\*\(u8 \*\)\(.*\(\(s32 \*\)sp16\)\[13\]\) = (v\d+);\n\s+\1 = \1 \+ 1;/);
   });
 });

@@ -1039,11 +1039,71 @@ describe('a capture spilled into the one object', () => {
     const reload = blk.ops.find((op) => op.opcode === 'load' && op.attrs.width === 4)!;
     const half = blk.ops.find((op) => op.opcode === 'store' && op.attrs.width === 2)!;
     expect(half.operands[0]).toBe(reload.results[0]);
-    // the slot's own store and reload stay qualified, as the published reading had them; the
-    // access through the reload, which that reading never saw, is left plain
-    expect(reload.attrs.volatile).toBe(true);
-    expect(blk.ops.find((op) => op.opcode === 'store' && op.attrs.width === 4)!.attrs.volatile).toBe(true);
-    expect(half.attrs.volatile).toBeUndefined();
+    // no writer holds the address and no loop holds a store, so nothing is qualified
+    expect(blk.ops.filter((op) => op.attrs.volatile === true)).toEqual([]);
+  });
+
+  // `for (;;) { … ((s32 *)sp0)[k] = n + 1; … }` round a poll: a store each time round, which the
+  // loop pass may keep in a register where the loop makes no call (contracts.ts `sunkPollStore`)
+  test('qualifies the stores of a loop that makes no call, and nothing else', () => {
+    const looped = (callInLoop: boolean): Block[] => {
+      const blk = spilled((r, i, v) => [...halfThrough(r, i, v), load(r, 0, 2)]);
+      const tail = blk.ops.splice(blk.ops.length - 1);
+      const c = value();
+      const body: Block = { params: [], ops: [] };
+      const exit: Block = { params: [], ops: tail };
+      const [s, one] = [laddr(20), konst(1)];
+      const n = load(s.results[0], 0, 4);
+      const next = mkOp('add', { operands: [n.results[0], one.results[0]], results: [value()] });
+      body.ops = [
+        s,
+        one,
+        n,
+        next,
+        store(s.results[0], next.results[0], 0, 4),
+        ...(callInLoop ? [call('use')] : []),
+        mkOp('cond_br', {
+          operands: [c],
+          successors: [
+            { block: body, args: [] },
+            { block: exit, args: [] },
+          ],
+        }),
+      ];
+      const s0 = laddr(20);
+      blk.ops.push(
+        s0,
+        store(s0.results[0], blk.params[0], 0, 4),
+        mkOp('br', { successors: [{ block: body, args: [] }] }),
+      );
+      return [{ ...blk, params: [...blk.params, c] }, body, exit];
+    };
+    const audit = (blocks: Block[]) =>
+      auditFrameObjects({
+        name: 'f',
+        irBlocks: blocks,
+        ownedLocals: { from: 0, to: 24 },
+        declaredLocals: { from: 0, to: 24 },
+        usedSlotOffsets: new Set(),
+        capturedObjectIsTheWholeFrame: false,
+        movedCaptures: new Set(),
+        returnsWithoutHiddenPointer: declaresNoHiddenPointer,
+        symbols: undefined,
+        target: ARMV4T_AGBCC,
+        oneObject: { from: 0, to: 24 },
+      });
+    const qualified = (blocks: Block[]) =>
+      blocks
+        .flatMap((b) => b.ops)
+        .filter((op) => op.attrs.volatile === true)
+        .map((op) => op.attrs.width);
+    const plain = looped(false);
+    expect(audit(plain)).toEqual({ policy: 'one-object', sinks: [] });
+    expect(qualified(plain)).toEqual([4]);
+    expect(plain[1].ops.find((op) => op.opcode === 'store')!.attrs.volatile).toBe(true);
+    const calling = looped(true);
+    expect(audit(calling)).toEqual({ policy: 'one-object', sinks: [] });
+    expect(qualified(calling)).toEqual([]);
   });
 
   test('reads the reload as the capture under a writer that may reach the slot where only bytes go through it', () => {
