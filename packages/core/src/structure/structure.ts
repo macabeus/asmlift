@@ -2414,6 +2414,7 @@ function structureRanked(
     },
     useSitesOf,
     isNamed: (v) => varName.has(v),
+    frameObjects: new Set(laddrName.values()),
   });
 
   let fresh = 0;

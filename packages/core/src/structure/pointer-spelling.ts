@@ -67,6 +67,9 @@ export interface PointerSpellingDeps {
   useSitesOf?: ReadonlyMap<Value, readonly { op: Op }[]>;
   /** whether a name holds the value — LIVE, read at call time; absent ⇒ none does. */
   isNamed?: (v: Value) => boolean;
+  /** the names of the frame's own objects (`laddr`), whose address a bare `addr` spells; absent ⇒
+   *  none. */
+  frameObjects?: ReadonlySet<string>;
 }
 
 /** The compiler behaviors (target.ts `compilerBehaviors`) the table's rows may be guarded on. A row
@@ -457,6 +460,7 @@ export function makePointerSpelling(deps: PointerSpellingDeps): PointerSpelling 
     },
     useSitesOf,
     isNamed = () => false,
+    frameObjects,
   } = deps;
   const ctype = (e0: Expr): IrType | undefined => exprCType(e0, (n) => varType.get(n));
 
@@ -838,8 +842,19 @@ export function makePointerSpelling(deps: PointerSpellingDeps): PointerSpelling 
    *  word is no instruction, so the bytes are the uncast write's. A global no declaration types
    *  keeps the value as spelled: its candidate world may declare it either way. */
   const intoIntCell = (lval: Expr, value: Expr): Expr => {
-    const t = intCellType(lval);
+    const t = intCellType(lval) ?? frameAddressIntoFlatCell(lval, value);
     return t !== undefined && needsIntSpelling(value) ? { k: 'cast', to: t, e: value } : value;
+  };
+
+  /** …and a frame object's address stored into a flat integer cell of a frame object
+   *  (`((s32 *)sp8)[2] = sp8`, the one object's base spilled into a word of itself): CodeWarrior
+   *  converts a pointer to the cell's integer only by a cast ("illegal implicit conversion from
+   *  'unsigned char[20]' to 'volatile int'", compiled), and agbcc and gcc 2.7.2 warn. */
+  const frameAddressIntoFlatCell = (lval: Expr, value: Expr): IrType | undefined => {
+    const frame = (x: Expr): boolean =>
+      x.k === 'cast' ? frame(x.e) : x.k === 'addr' && frameObjects?.has(x.name) === true;
+    const t = lval.k === 'index' && frame(lval.base) && frame(value) ? ctype(lval) : undefined;
+    return t?.kind === 'int' && t.width === 32 ? t : undefined;
   };
 
   /** A pointer VALUE assigned into a pointer CELL (pointerValue), spelled so the assignment is
