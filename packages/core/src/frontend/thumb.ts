@@ -4977,11 +4977,24 @@ function measureThumbFrame({
   // each callee whose body's exact stack words decided this frame (`ThumbFrame.exactBodies`)
   const exactBodies = new Set<string>();
   // the words a call's declaration states it takes, `Infinity` where a typed parameter list states
-  // them exactly, 0 where nothing states them
+  // them exactly, 0 where nothing states them. A call nothing declares whose callee's body reads NO
+  // incoming stack word, with none past (`stackWordsExactOf`, frontend/callee-body.ts
+  // `CalleeStackWordsExact`), bounds nothing either: a word the read clears that the call was
+  // handed is one its callee never reads, so whether it is the call's ignored argument or the
+  // object's element is one behaviour (frontend/stackargs.ts, "AN EXACT BODY"). A body that reads
+  // some stack words is not taken: a word it reads that the read clears would be missing at the
+  // call, and the body's licence answers that, not this ceiling. Asked only where a read through an
+  // index exists, so a function with none lifts no body for it.
+  const steppedReads = steppedFrameReads(asmBlocks, preds, entryReachable, narrowCallClobbers);
+  const readsThroughIndex = escapesHere && indexedReadsHere && (indexedReadOf.size > 0 || steppedReads.size > 0);
   const statedStackEnd = (ins: Instr): number => {
     const callee = ins.ops[0] ?? '?';
     const declared = calleeRegister(ins, target) === null ? calls.declaredCall(callee) : null;
     if (declared === null) {
+      if (readsThroughIndex && calleeRegister(ins, target) === null && stackWordsExactOf?.(callee) === 0) {
+        exactBodies.add(callee);
+        return Infinity;
+      }
       return 0;
     }
     if (calls.declaredParams(callee)?.every((p) => p.spelling !== '') === true) {
@@ -5068,7 +5081,7 @@ function measureThumbFrame({
   // refuses there. It is an `indexed-read` like any other, so it lowers the loaded-word bound to
   // its base on the same store-read-back proof (frontend/stackargs.ts `loadedWordBound`).
   const steppedReadOf = new Map<Instr, number>();
-  for (const [ins, { at, b, i }] of steppedFrameReads(asmBlocks, preds, entryReachable, narrowCallClobbers)) {
+  for (const [ins, { at, b, i }] of steppedReads) {
     if (clearsBelowFrom(b, i + 1, clearsBelowAtStart) === Infinity) {
       steppedReadOf.set(ins, at);
     }

@@ -727,3 +727,137 @@ describe('a callee body that proves every incoming stack word it reads', () => {
     },
   );
 });
+
+// THE TWO LIFTS IT DECIDES, on agbcc -O2's own output. `u5`: `void g(u32 a, u32 b, u32 c, u32 d, u32 e)
+// { gA = a + b * c + d; } void f(u32 x) { g(x, gB, gC, 3, 1); gB = x; }` stages the 1 that g never
+// loads. `ix`: `void h(void) { gK++; } void f(void) { u16 *p[2]; u32 i; p[0] = gP0; p[1] = gP1;
+// for (i = 0; i < 2; i++) { if (gM >> i & 1) p[i][gK & 7] = 0; } h(); }` reads its array through a
+// pointer stepped up from the frame base, then calls a body that reads no stack word.
+describe('decompile: a call whose callee body reads no stack word past its own', () => {
+  const t = TOOLCHAIN_TARGETS.agbcc.description;
+  const u5 =
+    '\t.code\t16\n' +
+    '.text\n' +
+    '\t.align\t2, 0\n' +
+    '\t.thumb_func\n' +
+    'g:\n' +
+    '\tpush\t{r4, lr}\n' +
+    '\tldr\tr4, .L3\n' +
+    '\tmul\tr1, r1, r2\n' +
+    '\tadd\tr0, r0, r1\n' +
+    '\tadd\tr0, r0, r3\n' +
+    '\tstr\tr0, [r4]\n' +
+    '\tpop\t{r4}\n' +
+    '\tpop\t{r0}\n' +
+    '\tbx\tr0\n' +
+    '.L4:\n' +
+    '\t.align\t2, 0\n' +
+    '.L3:\n' +
+    '\t.word\tgA\n' +
+    '\t.align\t2, 0\n' +
+    '\t.thumb_func\n' +
+    'f:\n' +
+    '\tpush\t{r4, r5, lr}\n' +
+    '\tadd\tsp, sp, #-0x4\n' +
+    '\tadd\tr5, r0, #0\n' +
+    '\tldr\tr4, .L6\n' +
+    '\tldr\tr1, [r4]\n' +
+    '\tldr\tr0, .L6+0x4\n' +
+    '\tldr\tr2, [r0]\n' +
+    '\tmov\tr0, #0x1\n' +
+    '\tstr\tr0, [sp]\n' +
+    '\tadd\tr0, r5, #0\n' +
+    '\tmov\tr3, #0x3\n' +
+    '\tbl\tg\n' +
+    '\tstr\tr5, [r4]\n' +
+    '\tadd\tsp, sp, #0x4\n' +
+    '\tpop\t{r4, r5}\n' +
+    '\tpop\t{r0}\n' +
+    '\tbx\tr0\n' +
+    '.L7:\n' +
+    '\t.align\t2, 0\n' +
+    '.L6:\n' +
+    '\t.word\tgB\n' +
+    '\t.word\tgC\n' +
+    '';
+  const ix =
+    '\t.code\t16\n' +
+    '.text\n' +
+    '\t.align\t2, 0\n' +
+    '\t.thumb_func\n' +
+    'h:\n' +
+    '\tldr\tr1, .L3\n' +
+    '\tldr\tr0, [r1]\n' +
+    '\tadd\tr0, r0, #0x1\n' +
+    '\tstr\tr0, [r1]\n' +
+    '\tbx\tlr\n' +
+    '.L4:\n' +
+    '\t.align\t2, 0\n' +
+    '.L3:\n' +
+    '\t.word\tgK\n' +
+    '\t.align\t2, 0\n' +
+    '\t.thumb_func\n' +
+    'f:\n' +
+    '\tpush\t{r4, r5, r6, r7, lr}\n' +
+    '\tadd\tsp, sp, #-0x8\n' +
+    '\tldr\tr0, .L12\n' +
+    '\tldr\tr0, [r0]\n' +
+    '\tstr\tr0, [sp]\n' +
+    '\tldr\tr0, .L12+0x4\n' +
+    '\tldr\tr0, [r0]\n' +
+    '\tstr\tr0, [sp, #0x4]\n' +
+    '\tmov\tr3, #0x0\n' +
+    '\tldr\tr7, .L12+0x8\n' +
+    '\tmov\tr6, #0x1\n' +
+    '\tldr\tr5, .L12+0xc\n' +
+    '\tmov\tr4, #0x7\n' +
+    '\tmov\tr2, sp\n' +
+    '.L9:\n' +
+    '\tldrb\tr0, [r7]\n' +
+    '\tasr\tr0, r0, r3\n' +
+    '\tand\tr0, r0, r6\n' +
+    '\tcmp\tr0, #0\n' +
+    '\tbeq\t.L8\t@cond_branch\n' +
+    '\tldr\tr0, [r5]\n' +
+    '\tand\tr0, r0, r4\n' +
+    '\tldr\tr1, [r2]\n' +
+    '\tlsl\tr0, r0, #0x1\n' +
+    '\tadd\tr0, r0, r1\n' +
+    '\tmov\tr1, #0x0\n' +
+    '\tstrh\tr1, [r0]\n' +
+    '.L8:\n' +
+    '\tadd\tr2, r2, #0x4\n' +
+    '\tadd\tr3, r3, #0x1\n' +
+    '\tcmp\tr3, #0x1\n' +
+    '\tbls\t.L9\t@cond_branch\n' +
+    '\tbl\th\n' +
+    '\tadd\tsp, sp, #0x8\n' +
+    '\tpop\t{r4, r5, r6, r7}\n' +
+    '\tpop\t{r0}\n' +
+    '\tbx\tr0\n' +
+    '.L13:\n' +
+    '\t.align\t2, 0\n' +
+    '.L12:\n' +
+    '\t.word\tgP0\n' +
+    '\t.word\tgP1\n' +
+    '\t.word\tgM\n' +
+    '\t.word\tgK\n' +
+    '';
+  test('agbcc: the word g never loads is passed as its fifth argument', () => {
+    expect(decompile('f', u5, t).source).toContain('g(a0, gB, gC, 3, 1);');
+    // without g's body nothing says the word is g's, and the function declines
+    expect(() => decompile('f', u5.replace(/^g:\n[^]*?\.word\tgA\n/m, ''), t)).toThrow(/never reloaded/);
+  });
+  test('agbcc: an array read through an index before a call whose body reads no stack word lifts', () => {
+    const src = decompile('f', ix, t).source;
+    expect(src).not.toContain('could not decompile');
+    expect(src).toContain('h();');
+    // h's body made to read a stack word proves nothing past it, and the read clears nothing
+    const h1 = ix.replace(
+      'h:\n\tldr\tr1, .L3\n',
+      'h:\n\tpush\t{lr}\n\tldr\tr1, [sp, #0x4]\n\tpop\t{r0}\n\tbx\tr0\n\tldr\tr1, .L3\n',
+    );
+    expect(h1).not.toBe(ix);
+    expect(() => decompile('f', h1, t)).toThrow();
+  });
+});
