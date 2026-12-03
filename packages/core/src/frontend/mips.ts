@@ -20,7 +20,7 @@
 // with no consuming branch (e.g. `return a>b` → `slt v0,a1,a0`) stays an icmp value. Unsigned
 // compares (`sltu`/`sltiu`) lower to `icmp_ult`; recover types their operands u32 so the backend
 // re-emits `sltu` (the operator is the same `<` — the signedness lives in the operand types).
-import { ownArgumentWordsOn } from '../aggregate';
+import { ownArgumentWordsOn, ownLeadingWordParamsOn } from '../aggregate';
 import { type Block, Fn, Op, Successor, Value, mkOp, mkValue } from '../ir/core';
 import { NEGATED_FCMP, NEGATED_ICMP, type Opcode } from '../ir/opcodes';
 import { T } from '../ir/types';
@@ -3108,8 +3108,18 @@ function liftOnce(
         // register, then the block — holds only where each register is one this call sets up: a
         // register still at its entry value on some path may be the skipped word, and taken as an
         // argument it is a parameter this function does not have. (The callee's half of the same
-        // proof is frontend/callee-body.ts `readsEveryArgReg`.)
-        if (ARG_REGS.some((r) => !ssa.writtenOnEveryPath(r, bi, () => false))) {
+        // proof is frontend/callee-body.ts `readsEveryArgReg`.) Save one that holds its entry value
+        // on every path where this function's own declaration surely puts one of its integer word
+        // parameters (`ownLeadingWordParamsOn`, the rule frontend/call-plan.ts `decideGap` reads a
+        // gap by): that is a parameter it has, passed on (`g(x, gB, gC, 3, 1)` leaves x in a0).
+        const own = ownDeclarationOf(name, prototypes, options.contextOwnProto);
+        const surelyOwn = own?.proves === true ? ownLeadingWordParamsOn(name, own.proto, target) : 0;
+        if (
+          ARG_REGS.some(
+            (r, k) =>
+              !ssa.writtenOnEveryPath(r, bi, () => false) && !(k < surelyOwn && ssa.holdsEntryValue(r, bi, true)),
+          )
+        ) {
           return undefined;
         }
         const may = reaching.map((off) => off - STACK_ARGS_AT);

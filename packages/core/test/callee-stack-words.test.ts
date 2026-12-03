@@ -233,6 +233,24 @@ describe('O32: the same licence, past a0..a3 at 16(sp)', () => {
       expect([r.calleeStackSized, r.calleeStackExact]).toEqual([{ ign5: 1 }, { ign5: 0 }]);
     });
 
+    // `callign` passes its own x on in a0, untouched: a register at its incoming value is the
+    // skipped word an 8-aligned argument leaves, or a parameter this function has, and only its own
+    // declaration can say which (`ownLeadingWordParamsOn`, as frontend/call-plan.ts `decideGap`)
+    test('a register left at its incoming value is passed on where the own declaration says it is a parameter', () => {
+      expect(lift('callign', { callign: { params: ['int'], returns: 'int' } })).toBe(
+        's32 callign(s32 a0) {\n    return ign5(a0, gI, gZ, 3, 1);\n}\n',
+      );
+      // with no declaration, or one whose return it does not state (a struct's hidden pointer may
+      // come first), or whose first parameter is a float (O32 passes it in f12, leaving a0 empty)
+      for (const prototypes of [
+        {},
+        { callign: { params: ['int'] } },
+        { callign: { params: ['float'], returns: 'int' } },
+      ]) {
+        expect(lift('callign', prototypes)).toMatch(/^cannot lift 'callign'/);
+      }
+    });
+
     // `ixbody` indexes its local array past its end with `gI & 7` through a register formed from
     // sp, which reaches its incoming stack words: its lift reads them without a minted parameter,
     // so it proves only its lower bound, 0, and a call staging a word for it keeps its decline
