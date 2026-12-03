@@ -23253,8 +23253,8 @@ export const SYNTHETIC: SynthSpec[] = [
   // `void thunk_UpdateRng();`, an ARM body behind a veneer). The read clears the array's words only
   // beneath the stack words every later call states (frontend/thumb.ts `statedStackEnd`); a body
   // proven to read none states none, so the array is the object's and agbcc lifts (decline -> lift).
-  // ido7.1 lifts already; gcc2.7.2, gcc2.7.2kmc and mwcc_242_81 decline (their frontends read no
-  // exact body).
+  // ido7.1 and mwcc_242_81 lift already (neither stages a word the read must clear); gcc2.7.2 and
+  // gcc2.7.2kmc decline (their frontend reads no exact body to size the call's outgoing area).
   {
     sym: 'stkword_ix',
     src:
