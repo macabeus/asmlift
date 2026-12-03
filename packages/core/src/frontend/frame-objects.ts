@@ -799,7 +799,9 @@ export const RELIFT_HAND_BACK_GATES: readonly Gate<HandBack>[] = [
  *  Nothing here tells a reload spill from a word the source wrote itself: a pointer local set to a
  *  frame array and handed to a callee by its address (`q = buf; g(&q); return q[i];`, or a struct
  *  holding it, `take(&s)`) is the same word on every toolchain, and the callee that may rewrite it
- *  is one more writer that may reach the slot, under the same rules. */
+ *  is one more writer that may reach the slot, under the same rules. It may READ the slot too, and
+ *  keep the address it finds there, so a slot an escape may reach still publishes its capture to a
+ *  writer (`publishedToEscapes`). */
 export interface SelfHeldSlot {
   /** the slot's frame offset */
   readonly slot: number;
@@ -952,10 +954,31 @@ function selfHeldSlots({
       return firstRejection(gates, at) === null;
     });
     if (kept.length === slots.length) {
-      return got;
+      return { flow: got.flow, uses: publishedToEscapes(got.uses, slots, reaches) };
     }
     slots = kept;
   }
+}
+
+/** A SELF-HELD SLOT AN ESCAPE MAY REACH STILL PUBLISHES ITS CAPTURE, to whatever that escape
+ *  reaches: a callee handed an address whose reach covers the slot may read the capture there and
+ *  keep it — a source pointer store, `s.p = s.buf; take(&s); while (*(vu8 *)&s.buf[0] == 0) n++;`
+ *  with `take` handing `s->p` to an interrupt. So the capture is published to a writer as it was
+ *  before the slot was read as self-held (`publishedToWriter`): the qualifier stays on every
+ *  access (`keepAsOneObject`), and the union refusal with it, while the reloads are still read as
+ *  the capture. Unqualified, agbcc compiles that poll to a test of a register that never re-reads
+ *  the byte. A slot only a runtime index may reach is no holder's: the index stores a value there,
+ *  and nothing reads the address out of it but this function's reloads. */
+function publishedToEscapes(
+  uses: FrameUses,
+  slots: readonly (readonly [number, { readonly capture: number }])[],
+  reaches: readonly OwnedReach[],
+): FrameUses {
+  const held = slots.filter(([slot]) => reaches.some((r) => r.by === 'escape' && mayTouch(r.reach, slot, 4)));
+  if (held.length === 0) {
+    return uses;
+  }
+  return { ...uses, publishedToWriter: new Set([...uses.publishedToWriter, ...held.map(([, c]) => c.capture)]) };
 }
 
 /** Whether some op of `reloads` runs on a path from the entry that passes no op of `stores`. */
@@ -3389,8 +3412,9 @@ function keepAsOneObject({
   // those where the reload is made outside such a loop (loop.c hoists `&b[77]` out of it, and the
   // store goes through the one reload): the address is one the loop does not move, however it was
   // formed, so it is qualified like a store through the object. Every other access, through the
-  // object or through a reload, is left plain, since no writer holds the address. Only here: every
-  // other one-object frame keeps the spelling it lifted with.
+  // object or through a reload, is left plain where no writer holds the address — a slot an escape
+  // may reach is one a callee may read the capture from, and qualifies every access as above
+  // (`publishedToEscapes`). Only here: every other one-object frame keeps the spelling it lifted with.
   const looped = uses.spilledInto.size > 0 ? fixedStoresOfCallFreeLoops(irBlocks) : new Set<Op>();
   const reread = (op: Op): boolean => uses.accessOps.has(op) && (uses.publishedToWriter.size > 0 || looped.has(op));
   // …and declared as SEVERAL objects where the accesses prove the bytes are several
