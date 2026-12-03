@@ -23277,6 +23277,27 @@ export const SYNTHETIC: SynthSpec[] = [
       'u32 frspill_idx(void);',
     proto: { use: { params: 2, returnsVoid: true } },
   },
+  // …and the same word written by the source itself: a pointer local set to a frame array and
+  // handed to a callee by its address, which may rewrite it, so the slot is no reload spill. The
+  // store and the reload stay in memory, and the byte read goes through the reload.
+  {
+    sym: 'frspill_ptr',
+    src:
+      'extern u8 gK[64];\n' +
+      'void g(u8 **pp);\n' +
+      'u32 frspill_ptr(void)\n' +
+      '{\n' +
+      '    u8 buf[8]; u8 *q; u32 i;\n' +
+      '    for (i = 0; i < 8; i++) buf[i] = gK[i];\n' +
+      '    q = buf;\n' +
+      '    g(&q);\n' +
+      '    return q[gK[1] & 7];\n' +
+      '}',
+    features: ['array', 'variable-index', 'pointer', 'stack-addr'],
+    toolchains: FIVE,
+    ctx: 'extern u8 gK[64];\nvoid g(u8 **pp);\nu32 frspill_ptr(void);',
+    proto: { g: { params: 1, returnsVoid: true } },
+  },
 ];
 
 // ── C++ (mwcc `.cp` frontend, PPC only) ───────────────────────────────────────────────────
