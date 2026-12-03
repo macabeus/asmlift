@@ -23599,6 +23599,32 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: FIVE,
     ctx: 'extern u32 gA[16];\nextern u8 gN;\nextern u16 gHalf;\nu32 frspill_phi(u32 c, u32 i, u32 n);',
   },
+  // …and a narrow read of a word the source spells as a union, `u.h[1]` of `union { u32 w; u16
+  // h[2]; }` beside a byte index: on a big-endian target that is the word's low half, at its
+  // highest address, read as the word narrowed (`narrowReadsOfWords`, `lowAt`) where the union
+  // stays in the frame (IDO 7.1 among them). agbcc keeps `u` in a register and reads `h[1]` as a
+  // shift, so the row there pins the frame without a union.
+  {
+    sym: 'frspill_un',
+    src:
+      'extern u32 gA[16];\n' +
+      'extern u8 gK[64];\n' +
+      'void use(u32 a, u32 b, u32 c, u32 d);\n' +
+      'union WH2 { u32 w; u16 h[2]; };\n' +
+      'u32 frspill_un(void)\n' +
+      '{\n' +
+      '    union WH2 u; u8 buf[16]; u32 i;\n' +
+      '    for (i = 0; i < 16; i++) buf[i] = gK[i];\n' +
+      '    u.w = gA[0];\n' +
+      '    buf[gK[1] & 15] = 3;\n' +
+      '    use(buf[gK[3] & 15], 0, 0, 0);\n' +
+      '    return u.h[1] + buf[gK[2] & 15];\n' +
+      '}',
+    features: ['array', 'variable-index', 'narrow'],
+    toolchains: FIVE,
+    ctx: 'extern u32 gA[16];\nextern u8 gK[64];\nvoid use(u32 a, u32 b, u32 c, u32 d);\nu32 frspill_un(void);',
+    proto: { use: { params: ['u32', 'u32', 'u32', 'u32'], returnsVoid: true } },
+  },
   // …and the same word written by the source itself: a pointer local set to a frame array and
   // handed to a callee by its address, which may rewrite it, so the slot is no reload spill. The
   // store and the reload stay in memory, and the byte read goes through the reload.
