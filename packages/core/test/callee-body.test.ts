@@ -843,6 +843,11 @@ describe('decompile: a call whose callee body reads no stack word past its own',
     '\t.word\tgM\n' +
     '\t.word\tgK\n' +
     '';
+  test('the result names g as passed a stack word its body never reads, with the words it reads', () => {
+    const r = decompile('f', u5, t);
+    expect(r.calleeStackExact).toEqual({ g: 0 });
+    expect(r.calleeStackSized).toEqual({ g: 1 });
+  });
   test('agbcc: the word g never loads is passed as its fifth argument', () => {
     expect(decompile('f', u5, t).source).toContain('g(a0, gB, gC, 3, 1);');
     // without g's body nothing says the word is g's, and the function declines

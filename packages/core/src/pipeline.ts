@@ -209,6 +209,11 @@ export interface DecompileResult {
    *  laid out at past the argument registers (frontend/callee-body.ts `CalleeStackWords`): a call to
    *  one takes every argument register and those words, no guess. Empty where none was. */
   calleeStackSized: Record<string, number>;
+  /** WHICH CALLEES NOTHING DECLARES HAD A CALL DECIDED BY THE EXACT STACK WORDS OF THEIR OWN BODIES,
+   *  with the incoming stack words each body reads and none past (frontend/callee-body.ts
+   *  `CalleeStackWordsExact`): a call to one in `calleeStackSized` past that count was passed the
+   *  words beyond it unread, not sized by loads of them. Empty where none was. */
+  calleeStackExact: Record<string, number>;
   /** WHICH BODIES HANDED IN DECIDED A BODY ABOVE THEM, not this lift's calls: each callee whose body
    *  answered the lift of a body the lift itself was answered by (one of the three records above),
    *  at any depth, and that no call of this lift asked. Its answer sized or bounded a call inside
@@ -258,6 +263,7 @@ function runTower(
   const bodiesAsked = new Map<string, number | undefined>();
   const bodyFacts = new Map<string, Set<CalleeBodyFact>>();
   const stacksSized = new Map<string, number>();
+  const stacksExact = new Map<string, number>();
   const bodiesBelow = new Set<string>();
   const fn = liftStamped(
     name,
@@ -273,6 +279,7 @@ function runTower(
       bodiesAsked,
       bodyFacts,
       stacksSized,
+      stacksExact,
       bodiesBelow,
     },
     own.ownContextProto,
@@ -374,6 +381,7 @@ function runTower(
     calleeBodiesAsked: answeredBodies(bodiesAsked, opts.calleeBodies),
     calleeBodyFacts: handedInFacts(bodyFacts, opts.calleeBodies),
     calleeStackSized: Object.fromEntries(stacksSized),
+    calleeStackExact: Object.fromEntries(stacksExact),
     calleeBodiesBelow: handedIn(bodiesBelow, opts.calleeBodies),
   };
 }
@@ -410,7 +418,7 @@ function answeredBodies(
   return out;
 }
 
-/** The `calleeBodiesAsked`, `calleeBodyFacts` and `calleeStackSized` (`DecompileResult`) of one lift
+/** The `calleeBodiesAsked`, `calleeBodyFacts`, `calleeStackSized` and `calleeStackExact` (`DecompileResult`) of one lift
  *  under `opts`, for a caller whose result carries none — the ranked path, whose every candidate lifts as this one does.
  *  Empty where the lift fails: the run reports that failure itself. */
 export function calleeBodyNotesOf(
@@ -421,11 +429,15 @@ export function calleeBodyNotesOf(
     DecompileOptions,
     'prototypes' | 'asmData' | 'symbols' | 'contextGlobals' | 'ownContextProto' | 'calleeBodies' | 'asmIncludes'
   >,
-): Pick<DecompileResult, 'calleeBodiesAsked' | 'calleeBodyFacts' | 'calleeStackSized' | 'calleeBodiesBelow'> {
+): Pick<
+  DecompileResult,
+  'calleeBodiesAsked' | 'calleeBodyFacts' | 'calleeStackSized' | 'calleeStackExact' | 'calleeBodiesBelow'
+> {
   const own = splitOwnContext(opts.prototypes, name, opts.ownContextProto);
   const asked = new Map<string, number | undefined>();
   const bodyFacts = new Map<string, Set<CalleeBodyFact>>();
   const stacksSized = new Map<string, number>();
+  const stacksExact = new Map<string, number>();
   const bodiesBelow = new Set<string>();
   try {
     liftStamped(
@@ -442,17 +454,25 @@ export function calleeBodyNotesOf(
         bodiesAsked: asked,
         bodyFacts,
         stacksSized,
+        stacksExact,
         bodiesBelow,
       },
       own.ownContextProto,
     );
   } catch {
-    return { calleeBodiesAsked: {}, calleeBodyFacts: {}, calleeStackSized: {}, calleeBodiesBelow: [] };
+    return {
+      calleeBodiesAsked: {},
+      calleeBodyFacts: {},
+      calleeStackSized: {},
+      calleeStackExact: {},
+      calleeBodiesBelow: [],
+    };
   }
   return {
     calleeBodiesAsked: answeredBodies(asked, opts.calleeBodies),
     calleeBodyFacts: handedInFacts(bodyFacts, opts.calleeBodies),
     calleeStackSized: Object.fromEntries(stacksSized),
+    calleeStackExact: Object.fromEntries(stacksExact),
     calleeBodiesBelow: handedIn(bodiesBelow, opts.calleeBodies),
   };
 }
@@ -528,6 +548,8 @@ export type StampedLiftOptions = LiftOptions & {
   bodyFacts?: Map<string, Set<CalleeBodyFact>>;
   /** each callee a call was sized at off its body, with its stack words (`DecompileResult.calleeStackSized`) */
   stacksSized?: Map<string, number>;
+  /** each callee whose body's exact stack words decided a call, with them (`DecompileResult.calleeStackExact`) */
+  stacksExact?: Map<string, number>;
   /** each callee whose body answered the lift of a body this lift's answers came from, at any depth,
    *  and that this lift did not ask itself (`DecompileResult.calleeBodiesBelow`) */
   bodiesBelow?: Set<string>;
@@ -551,7 +573,8 @@ export function liftStamped(
   ownContext?: FnProto,
   notes?: string[],
 ): Fn {
-  const { calleeBodies, bodiesAsked, bodyFacts, stacksSized, bodiesBelow, ...liftOptions } = stampedOptions ?? {};
+  const { calleeBodies, bodiesAsked, bodyFacts, stacksSized, stacksExact, bodiesBelow, ...liftOptions } =
+    stampedOptions ?? {};
   // Its callers split the table already; split again here, where every lift passes, so that no
   // frontend is handed a marked context entry to read as a stated, hard bound.
   const split = splitOwnContext(prototypes, name, ownContext);
@@ -615,11 +638,13 @@ export function liftStamped(
       returnsNoHiddenPointer: noting('noHiddenPointer', given.returnsNoHiddenPointer ?? read!.returnsNoHiddenPointer),
       readsFirstArgument: noting('readsFirst', given.readsFirstArgument ?? read!.readsFirstArgument),
     } satisfies CalleeBodyReaders,
-    ...(bodyFacts === undefined
+    ...(bodyFacts === undefined && stacksExact === undefined
       ? {}
       : {
-          exactBodyRead: (callee: string) =>
-            void bodyFacts.set(callee, (bodyFacts.get(callee) ?? new Set()).add('stackExact')),
+          exactBodyRead: (callee: string, words: number) => {
+            bodyFacts?.set(callee, (bodyFacts.get(callee) ?? new Set()).add('stackExact'));
+            stacksExact?.set(callee, words);
+          },
         }),
     ...(stacksSized === undefined
       ? {}
@@ -1664,6 +1689,7 @@ export function stubResult(name: string, asm: string, backend: LanguageBackend, 
     calleeBodiesAsked: {},
     calleeBodyFacts: {},
     calleeStackSized: {},
+    calleeStackExact: {},
     calleeBodiesBelow: [],
   };
 }

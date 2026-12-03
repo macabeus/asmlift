@@ -4309,7 +4309,7 @@ interface ThumbFrame {
   /** each callee nothing declares whose body's exact stack words (`stackWordsExactOf`) decided this
    *  frame: a staged word past the ones it loads licensed to its call, or a read through an index
    *  before its call cleared */
-  readonly exactBodies: ReadonlySet<string>;
+  readonly exactBodies: ReadonlyMap<string, number>;
 }
 
 /** The frame offset of each word of a declared call's outgoing block, or null where it stages none.
@@ -4974,8 +4974,9 @@ function measureThumbFrame({
   // `fpspill`), so the ceiling does not ask. `Infinity` where no call that bounds it lies ahead; at
   // or below the read's base, and the read is no event, where one nothing sizes does.
   const isCall = (ins: Instr): boolean => ins.mnemonic === 'bl' || ins.mnemonic === 'blx';
-  // each callee whose body's exact stack words decided this frame (`ThumbFrame.exactBodies`)
-  const exactBodies = new Set<string>();
+  // each callee whose body's exact stack words decided this frame, with the words it reads
+  // (`ThumbFrame.exactBodies`)
+  const exactBodies = new Map<string, number>();
   // the words a call's declaration states it takes, `Infinity` where a typed parameter list states
   // them exactly, 0 where nothing states them. Where `exact` is asked, a call nothing declares whose
   // callee's body reads NO incoming stack word, with none past (`stackWordsExactOf`,
@@ -4993,7 +4994,7 @@ function measureThumbFrame({
     const declared = calleeRegister(ins, target) === null ? calls.declaredCall(callee) : null;
     if (declared === null) {
       if (exact && readsThroughIndex && calleeRegister(ins, target) === null && stackWordsExactOf?.(callee) === 0) {
-        exactBodies.add(callee);
+        exactBodies.set(callee, 0);
         return Infinity;
       }
       return 0;
@@ -5178,17 +5179,12 @@ function measureThumbFrame({
       loadedWordBound: loadedBound,
     });
   const outgoingArgs = outgoingArgsOver(eventBlocks);
-  // …and each whose call was handed a staged word past the ones its body loads (asked only of a
-  // licensed call, so a call that staged nothing lifts no body here)
+  // …and each whose call was handed a staged word past the ones its body reads, as the analysis
+  // licensed it (`OutgoingArgs.passedUnread`)
   for (const ev of eventBlocks.flatMap((b) => b.events)) {
-    const block = ev.kind === 'call' ? outgoingArgs.blocks.get(ev.call) : undefined;
-    if (
-      ev.kind === 'call' &&
-      ev.bodyReadsExact !== undefined &&
-      block !== undefined &&
-      block.length > (ev.bodyReads?.() ?? 0)
-    ) {
-      exactBodies.add(ev.callee);
+    const reads = ev.kind === 'call' ? outgoingArgs.passedUnread?.get(ev.call) : undefined;
+    if (ev.kind === 'call' && reads !== undefined) {
+      exactBodies.set(ev.callee, reads);
     }
   }
   // THE FOURTH [sp,#0] LICENCE, ONE RULE: the frame-base capture is the object where no call takes
@@ -7089,7 +7085,7 @@ function thumbFillOf(
         ? calleeBody?.stackWordsExact?.(callee)
         : undefined,
   });
-  frame.exactBodies.forEach((callee) => exactBodyRead?.(callee));
+  frame.exactBodies.forEach((reads, callee) => exactBodyRead?.(callee, reads));
 
   // --- ISA-neutral SSA construction (shared Braun builder) ---
   // THE LIVE-IN MODEL is the frame's partition (`ThumbFrame.partition`) and a register half.

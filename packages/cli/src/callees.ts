@@ -189,7 +189,9 @@ export function guessedArityCallees(
  *  left there. It is named again, on a line of its own, with what its body decided. A callee in
  *  `below` (core `DecompileResult.calleeBodiesBelow`) is no callee of this function: its body was
  *  read under a body named above, and decided what that body answered. It is named on a line of its
- *  own, with the file it was read off. */
+ *  own, with the file it was read off. A callee in `sized` whose call was passed stack words past the
+ *  ones its body reads (`exact`, core `DecompileResult.calleeStackExact`, with those) was sized by the
+ *  words staged for it, not by its loads, and is named on a line of its own as passed them unread. */
 export function guessedArityNote(
   asm: string,
   self: string,
@@ -202,9 +204,12 @@ export function guessedArityNote(
   files?: ReadonlyMap<string, string>,
   facts?: ReadonlyMap<string, readonly CalleeBodyFact[]>,
   below?: readonly string[],
+  exact?: ReadonlyMap<string, number>,
 ): string {
   const all = guessedArityCallees(asm, self, target, prototypes, symbols, relocs);
-  const bodySized = all.filter((n) => sized?.has(n));
+  const passedUnread = (n: string) => sized?.has(n) === true && (exact?.get(n) ?? Infinity) < sized.get(n)!;
+  const bodySized = all.filter((n) => sized?.has(n) && !passedUnread(n));
+  const unreadSized = all.filter(passedUnread);
   const guessed = all.filter((n) => !asked?.has(n) && !sized?.has(n));
   const within = all.filter((n) => asked?.has(n) && !sized?.has(n) && !files?.has(n));
   const withinAsm = all.filter((n) => asked?.has(n) && !sized?.has(n) && files?.has(n));
@@ -240,6 +245,17 @@ export function guessedArityNote(
         'stack words its own body loads, past every argument register: ' +
         `${bodySized.map((n) => `${n} (${words(target.argRegs.length + sized!.get(n)!)})`).join(', ')} — ` +
         `pass --proto '{"${bodySized[0]}":{"params":N}}' to state it\n`) +
+    (unreadSized.length === 0
+      ? ''
+      : `asmlift: [proto] ${unreadSized.length} callee(s) have no declared arity, each call passed every stack word ` +
+        'staged for it, past every argument register, though its own body reads none past the ones it loads: ' +
+        `${unreadSized
+          .map(
+            (n) =>
+              `${n} (${words(target.argRegs.length + sized!.get(n)!)}, ${exact!.get(n)} stack word${exact!.get(n) === 1 ? '' : 's'} read)`,
+          )
+          .join(', ')} — ` +
+        `pass --proto '{"${unreadSized[0]}":{"params":N}}' to state it\n`) +
     (decided.length === 0
       ? ''
       : `asmlift: [proto] ${decided.length} callee(s) with no declaration had a call decided by their own body: ` +

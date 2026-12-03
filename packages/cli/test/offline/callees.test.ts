@@ -250,6 +250,32 @@ describe('guessedArityNote', () => {
     ]);
   });
 
+  // …and one whose call was passed stack words past the ones its body reads (core
+  // `DecompileResult.calleeStackExact`) was not sized by its loads, and is named as passed them unread
+  it('names a callee passed stack words its own body never reads as that, not as sized by its loads', () => {
+    const note = guessedArityNote(
+      LBG,
+      'LoadBGTilemapData',
+      ARMV4T_AGBCC,
+      undefined,
+      undefined,
+      undefined,
+      new Map([['thunk_HeapFree', 1]]),
+      new Map([['thunk_HeapFree', 1]]),
+      undefined,
+      undefined,
+      undefined,
+      new Map([['thunk_HeapFree', 0]]),
+    );
+    expect(note.split('\n')).toEqual([
+      'asmlift: [proto] 1 callee(s) have no declared arity, guessed from the argument registers: DecompressAlloc — pass --proto \'{"DecompressAlloc":{"params":N}}\' if a guess is wrong',
+      'asmlift: [proto] 1 callee(s) have no declared arity, each call passed every stack word staged for it, past every ' +
+        'argument register, though its own body reads none past the ones it loads: thunk_HeapFree (5 argument words, ' +
+        '0 stack words read) — pass --proto \'{"thunk_HeapFree":{"params":N}}\' to state it',
+      '',
+    ]);
+  });
+
   // a body that decided more of a call than its registers (core `DecompileResult.calleeBodyFacts`)
   // is named with what it decided and where it was read
   it('names a callee whose own body ruled out a struct return or was passed an earlier result', () => {
