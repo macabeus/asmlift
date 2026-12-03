@@ -1128,7 +1128,7 @@ describe('a capture spilled into the one object', () => {
       policy: 'one-object',
       sinks: [],
     });
-    // STKOBJ2's shape: the object handed to a callee nothing bounds before a halfword store through
+    // the object handed to a callee nothing bounds before a halfword store through
     // the reload — the callee may have written the slot
     const sink = (_i: Value, _v: Value, a: Value): Op[] => [call('sink', a)];
     expect(() => kept(spilled(halfThrough, sink))).toThrow(published);
@@ -1180,7 +1180,7 @@ describe('a capture spilled into the one object', () => {
     expect(() => kept(spilled(halfOfSlot))).toThrow(published);
   });
 
-  // h1: the spill store moved past the reload, so the reload reads what the frame held before
+  // the spill store moved past the reload, so the reload reads what the frame held before
   test('a reload no spill store reaches first keeps the store a publication', () => {
     const late = (): Block => {
       const blk = spilled(halfThrough);

@@ -5635,7 +5635,7 @@ function frameAddressDefined(
 // read (`lowerLoad` `readsOwnSlot`). A narrow STORE into
 // the slot through any other address is the frame-object audit's: it sees that slot used and the
 // object overlapping it, the "one byte, two models" refusal. Inside the one object the same
-// reading is frame-objects.ts `narrowReadsOfWords`', on the object's members, after this pass.
+// reading is frame-objects.ts `narrowReadsOfWords`, on the object's members, after this pass.
 function narrowSlotReloads(
   asmBlocks: readonly AsmBlock[],
   entryReachable: ReadonlySet<number>,

@@ -777,8 +777,8 @@ export const RELIFT_HAND_BACK_GATES: readonly Gate<HandBack>[] = [
  *  other, and the store reads as publishing the address to memory nothing declares a reader of
  *  (`wholeAreaEscapeRefusal`). But the C the one object emits already does what the machine does
  *  — the store and every reload stay in memory, `((s32 *)sp0)[49] = (u32)sp0 + 20; … *(u8 *)
- *  (((s32 *)sp0)[49] + i)` — so what was missing is the AUDIT's knowledge of who reads the
- *  address: only this function's reloads of the slot.
+ *  (((s32 *)sp0)[49] + i)` — so what the AUDIT needs is who reads the address: only this
+ *  function's reloads of the slot.
  *
  *  So a word is a SELF-HELD SLOT where every fixed store that overlaps it is a whole-word store of
  *  one capture, every fixed load that overlaps it is a whole-word load of it, and no reload runs
@@ -798,7 +798,7 @@ export const RELIFT_HAND_BACK_GATES: readonly Gate<HandBack>[] = [
  *  read moves past it whichever bytes it lands on, and the bytes it lands on are the machine's.
  *  So there every use of every reload must be the base of a byte access, directly or through a
  *  runtime index, and nothing else — no wider access, no escape, no phi. A slot a rule refuses is
- *  read as before, and its store publishes the address again.
+ *  read as a member like any other, and its store publishes the address.
  *
  *  Nothing here tells a reload spill from a word the source wrote itself: a pointer local set to a
  *  frame array and handed to a callee by its address (`q = buf; g(&q); return q[i];`, or a struct
@@ -826,9 +826,9 @@ export interface SelfHeldSlot {
 }
 
 /** THE RULES A SELF-HELD SLOT IS READ BY (`selfHeldSlots`), each one a reason to read the slot's
- *  store as the publication it was before. A reload this table admits that `classifyFrameUses`
+ *  store as a publication. A reload this table admits that `classifyFrameUses`
  *  cannot classify as the capture (a compare, say) is not tabled: the whole reading is dropped and
- *  the audit runs as before. */
+ *  the audit runs without the slots. */
 export const SELF_HELD_SLOT_GATES: readonly Gate<SelfHeldSlot>[] = [
   {
     id: 'other-access-at-slot',
@@ -967,8 +967,8 @@ function selfHeldSlots({
 /** A SELF-HELD SLOT AN ESCAPE MAY REACH STILL PUBLISHES ITS CAPTURE, to whatever that escape
  *  reaches: a callee handed an address whose reach covers the slot may read the capture there and
  *  keep it — a source pointer store, `s.p = s.buf; take(&s); while (*(vu8 *)&s.buf[0] == 0) n++;`
- *  with `take` handing `s->p` to an interrupt. So the capture is published to a writer as it was
- *  before the slot was read as self-held (`publishedToWriter`): the qualifier stays on every
+ *  with `take` handing `s->p` to an interrupt. So the capture is published to a writer, as an unread
+ *  slot's store would be (`publishedToWriter`): the qualifier stays on every
  *  access (`keepAsOneObject`), and the union refusal with it, while the reloads are still read as
  *  the capture. Unqualified, agbcc compiles that poll to a test of a register that never re-reads
  *  the byte. A slot only a runtime index may reach is no holder's: the index stores a value there,
@@ -3577,8 +3577,9 @@ function memberWidths(members: readonly { readonly at: number; readonly width: n
  *  (`c ? &u.h : &gHalf`) reads a halfword there, and widened it would read two bytes the machine
  *  never touches, at a type the global's own stores do not alias, so agbcc hoists the read past
  *  them — such a word is left to the union refusal. A byte access anywhere in the word shares
- *  alias set 0 with every type, so it is left as it is. The
- *  narrowed loads, with the members as they read once narrowed, or undefined where none qualify.
+ *  alias set 0 with every type, so it is left as it is.
+ *  Returns the narrowed loads, with the members as they read once narrowed, or undefined where
+ *  none qualify.
  *
  *  The slot model's twin is thumb.ts `narrowSlotReloads`, which reads the same load of a slot as
  *  the slot narrowed before any frame object exists. It cannot see these words: it takes a slot
