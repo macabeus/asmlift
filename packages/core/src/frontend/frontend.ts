@@ -124,9 +124,9 @@ export interface LiftOptions {
    *  stack words its callee's body loads (`calleeBody.stackWords`), with that word count. */
   stackSized?: (callee: string, words: number) => void;
   /** Told of each callee nothing declares whose body's exact stack words (`calleeBody.stackWordsExact`)
-   *  decided the lift: a staged word past the ones it loads passed to its call, or a read through an
-   *  index before its call let clear. */
-  exactBodyRead?: (callee: string) => void;
+   *  decided the lift, with that word count: a staged word past the ones it loads passed to its call,
+   *  or a read through an index before its call let clear. */
+  exactBodyRead?: (callee: string, words: number) => void;
   /** The callees whose calls are taken at every argument register that may still hold this
    *  function's own incoming value at the call, where no declaration lays the call out: how
    *  frontend/callee-body.ts lifts a callee's body to bound what it reads. Absent, none is. */
