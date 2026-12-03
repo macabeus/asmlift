@@ -656,30 +656,6 @@ export function analyzeOutgoingArgs<C>({
       );
     }
   }
-  // …AND A WORD PASSED UNREAD MAY BE A LOCAL'S, BENEATH AN ADDRESS. The clash above rests on the
-  // layout premise: a word a callee's body READS is its argument, so the area reaches at least that
-  // high and every local sits above it, where a pointer formed at a local never legally reaches
-  // down. A word passed unread proves no such thing: it may be the lowest element of an array whose
-  // higher element's address escapes (`k(&v[1])`, `k` reading `p[-1]`) or is indexed below
-  // (`(&v[1])[-i]`), read or written after the call through a base above it. So a word passed unread
-  // must lie below the area some call's read words prove (a declared block, a body's loads), or
-  // this function must form no frame address at all.
-  const proven = Math.max(
-    0,
-    ...calls.map((ev) => 4 * Math.min((blocks.get(ev.call) ?? []).length, passedUnread.get(ev.call) ?? Infinity)),
-  );
-  if (addressesFrame || escapes.length > 0) {
-    for (const ev of calls) {
-      const reads = passedUnread.get(ev.call);
-      const loose = (blocks.get(ev.call) ?? []).find((o) => o >= Math.max(proven, 4 * (reads ?? Infinity)));
-      if (reads !== undefined && loose !== undefined) {
-        return refuse(
-          `callee \`${ev.callee}\` ${licensedBy(ev, blocks.get(ev.call)!)}, so [sp,#${loose}] is passed unread — but no call's ` +
-            `read words put it in the outgoing area, and this function forms a frame address, which may reach it as a local's word`,
-        );
-      }
-    }
-  }
   // The two whole-function facts the next two refusals read: every offset live code stores, and
   // every offset live code loads back. A reload in dead code is not evidence that anything reads
   // the slot back, so it does not count.
@@ -777,6 +753,30 @@ export function analyzeOutgoingArgs<C>({
           `callee \`${ev.callee}\`'s body reads ${reads} incoming stack word${reads === 1 ? '' : 's'}, but no block staged ` +
             `for its call is stored on every path to it — and \`${passed}\` was handed a staged word its own body never reads, ` +
             'which this call may be the one to read',
+        );
+      }
+    }
+  }
+  // …AND A WORD PASSED UNREAD MAY BE A LOCAL'S, BENEATH AN ADDRESS. The escape and index clash
+  // rests on the layout premise: a word a callee's body READS is its argument, so the area reaches
+  // at least that high and every local sits above it, where a pointer formed at a local never
+  // legally reaches down. A word passed unread proves no such thing: it may be the lowest element of an array whose
+  // higher element's address escapes (`k(&v[1])`, `k` reading `p[-1]`) or is indexed below
+  // (`(&v[1])[-i]`), read or written after the call through a base above it. So a word passed unread
+  // must lie below the area some call's read words prove (a declared block, a body's loads), or
+  // this function must form no frame address at all.
+  const proven = Math.max(
+    0,
+    ...calls.map((ev) => 4 * Math.min((blocks.get(ev.call) ?? []).length, passedUnread.get(ev.call) ?? Infinity)),
+  );
+  if (addressesFrame || escapes.length > 0) {
+    for (const ev of calls) {
+      const reads = passedUnread.get(ev.call);
+      const loose = (blocks.get(ev.call) ?? []).find((o) => o >= Math.max(proven, 4 * (reads ?? Infinity)));
+      if (reads !== undefined && loose !== undefined) {
+        return refuse(
+          `callee \`${ev.callee}\` ${licensedBy(ev, blocks.get(ev.call)!)}, so [sp,#${loose}] is passed unread — but no call's ` +
+            `read words put it in the outgoing area, and this function forms a frame address, which may reach it as a local's word`,
         );
       }
     }
