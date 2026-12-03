@@ -1091,6 +1091,22 @@ describe('a capture spilled into the one object', () => {
     expect(() => kept(spilled(halfOfSlot))).toThrow(published);
   });
 
+  // h1: the spill store moved past the reload, so the reload reads what the frame held before
+  test('a reload no spill store reaches first keeps the store a publication', () => {
+    const late = (): Block => {
+      const blk = spilled(halfThrough);
+      const spill = blk.ops.find((op) => op.opcode === 'store' && op.attrs.width === 4)!;
+      const ops = blk.ops.filter((op) => op !== spill);
+      ops.splice(ops.length - 1, 0, spill);
+      return { ...blk, ops };
+    };
+    expect(() => kept(late())).toThrow(published);
+    expect(kept(late(), without(SELF_HELD_SLOT_GATES, 'reload-before-store'))).toEqual({
+      policy: 'one-object',
+      sinks: [],
+    });
+  });
+
   test('keeps the publication where a second capture is stored to the slot', () => {
     const other = (r: Value, i: Value, v: Value): Op[] => {
       const [s, c] = [laddr(16), laddr(8)];
