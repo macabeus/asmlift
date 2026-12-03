@@ -1180,10 +1180,10 @@ describe('a capture spilled into the one object', () => {
 // with `mov rX, sp / ldrh rY, [rX,#k]`: two widths at one byte of the one object, beside a runtime
 // index, which no union view is spelled for (frame-objects.ts `narrowReadsOfWords`).
 describe('a narrow read of a word in the one object', () => {
-  const kept = (blk: Block, target: TargetDescription = ARMV4T_AGBCC) =>
+  const kept = (blk: Block | Block[], target: TargetDescription = ARMV4T_AGBCC) =>
     auditFrameObjects({
       name: 'f',
-      irBlocks: [blk],
+      irBlocks: Array.isArray(blk) ? blk : [blk],
       ownedLocals: { from: 0, to: 8 },
       declaredLocals: { from: 0, to: 8 },
       usedSlotOffsets: new Set(),
@@ -1227,6 +1227,27 @@ describe('a narrow read of a word in the one object', () => {
     expect(() => kept(spill(['load', 0], ['load', 2, 2]))).toThrow(twoWidths);
     expect(() => kept(spill(['load', 0], ['store', 2, 0]))).toThrow(twoWidths);
     expect(() => kept(spill(['load', 0], ['load', 2, 0]), MIPS_GCC)).toThrow(twoWidths);
+  });
+
+  // `u16 *p = c ? &u.h : &gHalf; ... *p`: the halfword is read through a phi that holds the word
+  // on one path and a pointer from outside the frame on the other, where read as a word it would
+  // read two bytes the machine never touches, at a type gHalf's own stores do not alias
+  test('keeps the refusal for a low-half load through a phi that may hold a pointer from outside the frame', () => {
+    const through = (fromOutside: boolean): Block[] => {
+      const [i, v, c, g, p] = [value(), value(), value(), value(), value()];
+      const [a, w1, w2] = [laddr(0), laddr(4), laddr(4)];
+      const at = mkOp('add', { operands: [a.results[0], i], results: [value()] });
+      const join: Block = { params: [p], ops: [load(p, 0, 2), ret()] };
+      const toJoin = (x: Value) => ({ block: join, args: [x] });
+      const branch = mkOp('cond_br', {
+        operands: [c],
+        successors: [toJoin(w2.results[0]), toJoin(fromOutside ? g : w2.results[0])],
+      });
+      const ops = [a, w1, w2, at, load(at.results[0], 0, 1), store(w1.results[0], v, 0, 4), branch];
+      return [{ params: [i, v, c, g], ops }, join];
+    };
+    expect(() => kept(through(true))).toThrow(twoWidths);
+    expect(kept(through(false))).toEqual({ policy: 'one-object', sinks: [] });
   });
 
   test('reads the low half of a big-endian word at its highest address', () => {
