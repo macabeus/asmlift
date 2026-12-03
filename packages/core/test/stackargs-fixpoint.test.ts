@@ -494,6 +494,85 @@ describe('an undeclared call whose callee’s body loads its incoming stack word
   });
 });
 
+describe('an undeclared call whose callee’s body reads its stack words with none past them (`bodyReadsExact`)', () => {
+  /** A call nothing declares, whose callee's body loads `n` incoming stack words and reads none past. */
+  const exactCall = (name: string, n: number): Ev => ({
+    kind: 'call',
+    call: name,
+    callee: name,
+    declared: null,
+    bodyReads: () => n,
+    bodyReadsExact: () => n,
+  });
+
+  // agbcc -O2 `g(x, gB, gC, 3, 1)` to a `g` that ignores its fifth argument
+  test('a word staged for a body that reads none is licensed to the call, and passed', () => {
+    const r = run(line([st(0), exactCall('g', 0)]), chain(1), 4);
+    expect(r.blocker).toBeNull();
+    expect(r.blocks.get('g')).toEqual([0]);
+    expect(r.area).toBe(4);
+  });
+
+  test('…and the lower bound alone leaves it declined, as it did', () => {
+    const lower: Ev = { kind: 'call', call: 'g', callee: 'g', declared: null, bodyReads: () => 0 };
+    expect(run(line([st(0), lower]), chain(1), 4).blocker).toMatch(/never reloaded and its lower slots are supplied/);
+  });
+
+  test('words staged past the ones the body reads are licensed with them', () => {
+    const r = run(line([st(0), st(4), st(8), exactCall('nine', 2)]), chain(1), 12);
+    expect(r.blocker).toBeNull();
+    expect(r.blocks.get('nine')).toEqual([0, 4, 8]);
+  });
+
+  test('fewer words staged than the body reads declines, naming both', () => {
+    const r = run(line([st(0), exactCall('nine', 2)]), chain(1), 8);
+    expect(r.blocker).toMatch(/its body reads 2 incoming stack words and none past them, but the words staged/);
+  });
+
+  test('a staged block with a hole is no block, and declines', () => {
+    const r = run(line([st(0), st(8), exactCall('g', 0)]), chain(1), 12);
+    expect(r.blocker).not.toBeNull();
+    expect(r.blocks.size).toBe(0);
+  });
+
+  test('a word staged on one path only declines', () => {
+    const r = run([blk([]), blk([st(0)]), blk([exactCall('g', 0)])], [[], [0], [0, 1]], 4);
+    expect(r.blocker).toMatch(/on every path none\)/);
+  });
+
+  // a load of [sp,#0] asks no body (`asksBodies`), and with no bound to clear it the word declines
+  test('a word staged for it that this function also loads declines', () => {
+    const r = run(line([st(0), exactCall('g', 0), ld(0)]), chain(1), 4, false, false);
+    expect(r.blocker).toMatch(/the store to \[sp,#0\] reaches `bl g` unread/);
+    expect(r.blocks.size).toBe(0);
+  });
+
+  test('a licensed word an escaped address reaches declines', () => {
+    const r = run(line([esc(0), st(0), exactCall('g', 0)]), chain(1), 4);
+    expect(r.blocker).toMatch(/escapes this function/);
+  });
+
+  // sub_080292CC's shape: a word staged for a body that reads none, then a six-word neighbour that
+  // stages its own block anew
+  test('the call ends the words pending at it, so a neighbour staging anew is licensed too', () => {
+    const r = run(
+      line([st(0), exactCall('dac', 0), st(0), st(4), exactCall('six', 2), st(0), exactCall('dac2', 0)]),
+      chain(1),
+      8,
+    );
+    expect(r.blocker).toBeNull();
+    expect(r.blocks.get('dac')).toEqual([0]);
+    expect(r.blocks.get('six')).toEqual([0, 4]);
+    expect(r.blocks.get('dac2')).toEqual([0]);
+  });
+
+  test('nothing staged leaves the call as it was: it lifts, taking no stack word', () => {
+    const r = run(line([exactCall('g', 0)]), chain(1), 0);
+    expect(r.blocker).toBeNull();
+    expect(r.blocks.size).toBe(0);
+  });
+});
+
 describe('a load through a runtime index reads the object it is based in, from that base up', () => {
   // kl2dct's `CommonWaitForNextFrame`: `u32 a[2]` at [sp,#0] and [sp,#4], filled, then read as
   // `a[i]` (`lsl r0, r2, #2 / add r0, sp / ldr r5, [r0]`) inside a loop only when a mask bit is set,

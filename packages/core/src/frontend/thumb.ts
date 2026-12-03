@@ -35,7 +35,7 @@ import { type SymbolMap, lookupInterior, lookupSymbol } from '../symbols';
 import { ARM_REGISTER_ALIASES, type TargetDescription } from '../target';
 import type { AsmData } from './asmdata';
 import { type CallDeclarations, type CallLowering, argRegisterBound, callDeclarations } from './call-plan';
-import { type CalleeStackWords, asksCalleeBody } from './callee-body';
+import { type CalleeStackWords, type CalleeStackWordsExact, asksCalleeBody } from './callee-body';
 import { CONTROL_BYTE, asciiTrim, isNonAscii } from './control-byte';
 import { unreadPairHalf } from './dead-reads';
 import { pushSwitchBr } from './emit';
@@ -3533,6 +3533,7 @@ function liftOnce(
     | 'ownMemoryReturn'
     | 'calleeBody'
     | 'stackSized'
+    | 'exactBodyRead'
     | 'entryReadCalls'
     | 'asmIncludes'
   >,
@@ -4305,6 +4306,10 @@ interface ThumbFrame {
   /** the argument homes whose narrow reloads were kept as captures for the one-object answer alone
    *  (`argumentHomes`), which the audit may ask to release (`FrameObjectAudit.releasableHomes`) */
   readonly releasableHomes: ReadonlySet<number>;
+  /** each callee nothing declares whose body's exact stack words (`stackWordsExactOf`) decided this
+   *  frame: a staged word past the ones it loads licensed to its call, or a read through an index
+   *  before its call cleared */
+  readonly exactBodies: ReadonlySet<string>;
 }
 
 /** The frame offset of each word of a declared call's outgoing block, or null where it stages none.
@@ -4357,6 +4362,7 @@ function measureThumbFrame({
   own,
   dropsVoidReturn,
   stackWordsOf,
+  stackWordsExactOf,
 }: {
   name: string;
   target: TargetDescription;
@@ -4375,6 +4381,9 @@ function measureThumbFrame({
    *  (`LiftOptions.calleeBody`'s `stackWords`): the outgoing-argument analysis's `bodyReads`, which
    *  asks it only where the code stages a block */
   stackWordsOf?: CalleeStackWords;
+  /** …and the incoming stack words its body reads with none past them (`LiftOptions.calleeBody`'s
+   *  `stackWordsExact`): the analysis's `bodyReadsExact` */
+  stackWordsExactOf?: CalleeStackWordsExact;
 }): ThumbFrame {
   // THE FRAME BASE PASSED TO A CALLEE. What this computes is exactly what its name says and nothing
   // more: somewhere in entry-reachable code a bare `mov rD, sp` copies the frame base into a
@@ -4965,6 +4974,8 @@ function measureThumbFrame({
   // `fpspill`), so the ceiling does not ask. `Infinity` where no call that bounds it lies ahead; at
   // or below the read's base, and the read is no event, where one nothing sizes does.
   const isCall = (ins: Instr): boolean => ins.mnemonic === 'bl' || ins.mnemonic === 'blx';
+  // each callee whose body's exact stack words decided this frame (`ThumbFrame.exactBodies`)
+  const exactBodies = new Set<string>();
   // the words a call's declaration states it takes, `Infinity` where a typed parameter list states
   // them exactly, 0 where nothing states them
   const statedStackEnd = (ins: Instr): number => {
@@ -5110,7 +5121,11 @@ function measureThumbFrame({
             params: declared?.params,
             // where nothing declares a named call, what its callee's body loads of the stack words
             ...(declared === null && calleeRegister(ins, target) === null && stagesOutgoing
-              ? { bodyReads: () => stackWordsOf?.(callee) }
+              ? {
+                  bodyReads: () => stackWordsOf?.(callee),
+                  // …and every word it reads, where a staged word reaches only its own call
+                  ...(indexedReadsHere ? { bodyReadsExact: () => stackWordsExactOf?.(callee) } : {}),
+                }
               : {}),
           },
         ];
@@ -5133,6 +5148,16 @@ function measureThumbFrame({
       loadedWordBound: loadedBound,
     });
   const outgoingArgs = outgoingArgsOver(eventBlocks);
+  // …and each whose call was handed a staged word past the ones its body loads
+  for (const ev of eventBlocks.flatMap((b) => b.events)) {
+    if (
+      ev.kind === 'call' &&
+      ev.bodyReadsExact !== undefined &&
+      (outgoingArgs.blocks.get(ev.call)?.length ?? 0) > (ev.bodyReads?.() ?? 0)
+    ) {
+      exactBodies.add(ev.callee);
+    }
+  }
   // THE FOURTH [sp,#0] LICENCE, ONE RULE: the frame-base capture is the object where no call takes
   // a stack word — by declaration (`noCallTakesAStackWord`, any escape), or, for a published base,
   // by the area this analysis measured. Two places only because of ORDER: the declaration is known
@@ -5316,6 +5341,7 @@ function measureThumbFrame({
     narrowReloadOf,
     narrowReloadCopies,
     releasableHomes,
+    exactBodies,
   };
 }
 
@@ -6973,6 +6999,7 @@ function thumbFillOf(
     ownMemoryReturn,
     calleeBody,
     stackSized,
+    exactBodyRead,
     entryReadCalls,
     asmIncludes,
   }: Pick<
@@ -6982,6 +7009,7 @@ function thumbFillOf(
     | 'ownMemoryReturn'
     | 'calleeBody'
     | 'stackSized'
+    | 'exactBodyRead'
     | 'entryReadCalls'
     | 'asmIncludes'
   > = {},
@@ -7016,7 +7044,12 @@ function thumbFillOf(
       asksCalleeBody(Object.hasOwn(prototypes, callee) ? prototypes[callee] : undefined)
         ? calleeBody?.stackWords?.(callee)
         : undefined,
+    stackWordsExactOf: (callee) =>
+      asksCalleeBody(Object.hasOwn(prototypes, callee) ? prototypes[callee] : undefined)
+        ? calleeBody?.stackWordsExact?.(callee)
+        : undefined,
   });
+  frame.exactBodies.forEach((callee) => exactBodyRead?.(callee));
 
   // --- ISA-neutral SSA construction (shared Braun builder) ---
   // THE LIVE-IN MODEL is the frame's partition (`ThumbFrame.partition`) and a register half.

@@ -81,6 +81,11 @@ export interface StackArgsCall<C> {
    *  on its stack words — asked, since it may lift the callee, only where [sp,#0] is stored and never
    *  loaded (`analyzeOutgoingArgs`). Absent, or answering 0 or nothing, the body proves nothing. */
   readonly bodyReads?: () => number | undefined;
+  /** Where nothing declares the call: the incoming stack words its callee's body reads with NONE
+   *  past them (frontend/callee-body.ts `CalleeStackWordsExact`), asked where `bodyReads` is. Handed
+   *  only where a word staged for a call reaches no other call (`target.ts`
+   *  `stagedStackWordReachesOnlyItsCall`): "AN EXACT BODY" below. */
+  readonly bodyReadsExact?: () => number | undefined;
 }
 
 /** One basic block's events. Where control goes afterwards is read out of `preds`, so a block is
@@ -333,6 +338,30 @@ export function bodyBlockAgrees(n: number, may: Iterable<number>, must: (off: nu
   return n > 0 && staged.length === n && staged.every((o, i) => o === 4 * i && must(o));
 }
 
+// AN EXACT BODY LICENSES EVERY WORD STAGED FOR ITS CALL, read or not. Where the callee's body proves
+// it reads incoming stack words `[0, n)` and NONE PAST THEM (`bodyReadsExact`, frontend/callee-body.ts
+// `CalleeStackWordsExact`), a word staged past `n` is read by no one in the callee. The bytes cannot
+// say whether the source passed it as an argument the callee ignores (agbcc never loads an unused
+// stack parameter, so `g(x, gB, gC, 3, 1)` to a `g` that ignores its fifth stages the 1 and nothing
+// reads it) or stored it to a local nothing reads, and they need not: both readings put the same word
+// in the same place and nothing observes it, so passing it prints the behaviour of either. What must
+// hold is that no OTHER reader takes it: a word this function loads, or that an escaped address or an
+// indexed read can reach, refuses below as for any licensed word; and a later call's argument is
+// never staged before an earlier call (`stagedStackWordReachesOnlyItsCall`, the premise the frontend
+// hands the reader under). So the call takes every word pending at it, `[0, 4m)` for some m at
+// least `n` (and at least one: a call staged nothing takes nothing), contiguous from the area's
+// start and stored on every path; the words past `n` print as trailing arguments.
+// The call ends every pending word beneath the loaded-word bound, licensed or not, and that does not
+// depend on the licence: under the premise none of them is a later call's. Where the staged words
+// are not such a block the call is unlicensed, and (a) and (b) refuse it as before.
+/** THE EXACT BODY'S LICENCE: the staged block `[0, 4m)`, `m >= max(n, 1)`, where the words reaching
+ *  the call pending on some path (`may`) are exactly that block and each reaches it on every path
+ *  (`must`), else undefined. Offsets are relative to the area's start. */
+export function exactBodyBlock(n: number, may: Iterable<number>, must: (off: number) => boolean): number[] | undefined {
+  const staged = [...may].sort((x, y) => x - y);
+  return staged.length >= Math.max(n, 1) && staged.every((o, i) => o === 4 * i && must(o)) ? staged : undefined;
+}
+
 export function analyzeOutgoingArgs<C>({
   blocks: asmBlocks,
   preds,
@@ -362,6 +391,17 @@ export function analyzeOutgoingArgs<C>({
       );
     }
     return bodyWords.get(ev)!;
+  };
+  // the words the callee's body reads with none past them, asked where `bodyBlock` asks
+  const exactWords = new Map<StackArgsCall<C>, number | undefined>();
+  const exactOf = (ev: StackArgsCall<C>): number | undefined => {
+    if (ev.declared !== null || ev.bodyReadsExact === undefined || !asksBodies) {
+      return undefined;
+    }
+    if (!exactWords.has(ev)) {
+      exactWords.set(ev, ev.bodyReadsExact());
+    }
+    return exactWords.get(ev);
   };
   // EVERY block, not the entry-reachable ones: a call in dead code stages nothing, so the
   // dataflow below never finds its block and it refuses — which is the verdict it had before
@@ -474,7 +514,9 @@ export function analyzeOutgoingArgs<C>({
           mayAt.set(ev, belowBound(may));
           mustAt.set(ev, new Set(must));
           storedAt.set(ev, new Set(stored));
-          for (const o of ev.declared ?? bodyBlock(ev)) {
+          // an exact body's call ends every word pending beneath the bound ("AN EXACT BODY")
+          const ends = exactOf(ev) === undefined ? (ev.declared ?? bodyBlock(ev)) : everySlot.filter((o) => o < bound);
+          for (const o of ends) {
             may.delete(o);
             must.delete(o);
           }
@@ -538,9 +580,14 @@ export function analyzeOutgoingArgs<C>({
     const offs = ev.declared;
     if (offs === null) {
       // the body's witness: licensed on exact agreement, else left to (a) and (b) as before
-      const body = bodyBlock(ev);
       const must = mustAt.get(ev) ?? new Set<number>();
-      if (bodyBlockAgrees(body.length, mayAt.get(ev) ?? [], (o) => must.has(o))) {
+      const exact = exactOf(ev);
+      const body =
+        exact === undefined ? bodyBlock(ev) : (exactBodyBlock(exact, mayAt.get(ev) ?? [], (o) => must.has(o)) ?? []);
+      if (
+        body.length > 0 &&
+        (exact !== undefined || bodyBlockAgrees(body.length, mayAt.get(ev) ?? [], (o) => must.has(o)))
+      ) {
         blocks.set(ev.call, body);
         area = Math.max(area, 4 * body.length);
       }
@@ -647,18 +694,22 @@ export function analyzeOutgoingArgs<C>({
     const may = mayAt.get(ev) ?? new Set<number>();
     const stored = storedAt.get(ev) ?? new Set<number>();
     const body = bodyBlock(ev);
+    const exact = exactOf(ev);
+    const staged = `the words staged for it are ${sayAll(asc(may))}, on every path ${sayAll(asc(mustAt.get(ev) ?? []))}`;
     const why =
-      body.length === 0
-        ? ''
-        : ` (its body loads ${body.length} incoming stack word${body.length === 1 ? '' : 's'}, ${say(body)}, ` +
-          `but the words staged for it are ${sayAll(asc(may))}, on every path ${sayAll(asc(mustAt.get(ev) ?? []))})`;
+      exact !== undefined
+        ? ` (its body reads ${exact} incoming stack word${exact === 1 ? '' : 's'} and none past them, but ${staged})`
+        : body.length === 0
+          ? ''
+          : ` (its body loads ${body.length} incoming stack word${body.length === 1 ? '' : 's'}, ${say(body)}, ` +
+            `but ${staged})`;
     const k = asc(may).find((o) => prefixStored(o, stored));
     return k === undefined
       ? null
       : `the store to [sp,#${k}] reaches \`bl ${ev.callee}\` unread with its lower slots supplied — it may be that call's outgoing stack argument${why}`;
   };
   for (const ev of calls) {
-    const refusal = bodyBlock(ev).length > 0 ? pendingAtUndeclared(ev) : null;
+    const refusal = bodyBlock(ev).length > 0 || exactOf(ev) !== undefined ? pendingAtUndeclared(ev) : null;
     if (refusal !== null) {
       return refuse(refusal);
     }
