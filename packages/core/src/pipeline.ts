@@ -606,24 +606,21 @@ export function liftStamped(
       }
       return yes;
     };
-  const notingWords =
-    (fact: CalleeBodyFact, reader: (callee: string) => number | undefined) =>
-    (callee: string): number | undefined => {
-      const words = reader(callee);
-      if (words !== undefined && bodyFacts !== undefined) {
-        bodyFacts.set(callee, (bodyFacts.get(callee) ?? new Set()).add(fact));
-      }
-      return words;
-    };
   const options = {
     ...liftOptions,
     calleeBody: {
       bound: calleeBodyBound,
       stackWords: given.stackWords ?? read!.stackWords,
-      stackWordsExact: notingWords('stackExact', given.stackWordsExact ?? read!.stackWordsExact),
+      stackWordsExact: given.stackWordsExact ?? read!.stackWordsExact,
       returnsNoHiddenPointer: noting('noHiddenPointer', given.returnsNoHiddenPointer ?? read!.returnsNoHiddenPointer),
       readsFirstArgument: noting('readsFirst', given.readsFirstArgument ?? read!.readsFirstArgument),
     } satisfies CalleeBodyReaders,
+    ...(bodyFacts === undefined
+      ? {}
+      : {
+          exactBodyRead: (callee: string) =>
+            void bodyFacts.set(callee, (bodyFacts.get(callee) ?? new Set()).add('stackExact')),
+        }),
     ...(stacksSized === undefined
       ? {}
       : { stackSized: (callee: string, words: number) => stacksSized.set(callee, words) }),
