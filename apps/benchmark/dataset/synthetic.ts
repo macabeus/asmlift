@@ -23649,10 +23649,10 @@ export const SYNTHETIC: SynthSpec[] = [
   // A RETURN TAIL OF `if`s WRITTEN BY THE ARMS THAT LEAVE A `while (1)` (structure.ts `inLoopJoin`).
   // The `continue` beside the latch and the `goto out` arms carrying `x`/`y` make the loop a
   // `while (1)` whose leaving case arms each write the code after `out:` in place and `return`.
-  // Those blocks are outside the loop body, and the `while (1)` join rule, asked of them, sent both
-  // arms of every `if` there to the region's stop: each arm wrote the rest of the tail again, 2^k
+  // Those blocks are outside the loop body; asked of them, the `while (1)` join rule would send both
+  // arms of every `if` there to the region's stop, each arm writing the rest of the tail again: 2^k
   // copies of the k `if`s (~5000 lines at eight `if`s; kl2dct sub_080122FC, four DMA `if`s after its
-  // main loop, crossed the copy budget and declined). A block outside the body keeps its CFG merge.
+  // main loop, past the copy budget). A block outside the body keeps its CFG merge.
   // Same blow-up on agbcc, ido7.1, gcc2.7.2 and gcc2.7.2kmc; mwcc_242_81 declines before structuring
   // on the `lis`/`@l` split of `gF`'s address, which this row does not exercise.
   {
