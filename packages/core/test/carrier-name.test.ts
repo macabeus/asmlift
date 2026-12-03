@@ -204,6 +204,22 @@ test('a value past the u8 (`a0 + 1`) is refused the name, and the switch-edge co
   expect(() => emit(fallShiftIr('%4: s32 = add %0, %3'))).toThrow(/takes a value from the switch edge/);
 });
 
+test('agbcc truncating `a0 + 1` back to the u8 fits the name: the fall is spelled on it', () => {
+  expect(emit(fallShiftIr('%8: s32 = add %0, %3\n  %4: s32 = zext %8 {width=8}'))).toMatch(
+    /case 0:\s*side1\(a0\);\s*a0 = \(u8\)\(a0 \+ 1\);\s*case 1:\s*side2\(a0\);\s*return;/,
+  );
+  // truncated to 16 bits it still passes the u8, so the name stays refused
+  expect(() => emit(fallShiftIr('%8: s32 = add %0, %3\n  %4: s32 = zext %8 {width=16}'))).toThrow(
+    /takes a value from the switch edge/,
+  );
+});
+
+test('an `or` of values that fit the u8 fits it too', () => {
+  expect(emit(fallShiftIr('%8: s32 = shr_u %0 {imm=4}\n  %4: s32 = or %8, %3'))).toMatch(
+    /case 0:\s*side1\(a0\);\s*a0 = \(u32\)a0 >> 4 \| 1;\s*case 1:/,
+  );
+});
+
 test('a SIGNED narrow parameter bounds nothing: the shift of an s8 is refused its name', () => {
   expect(() => emit(fallShiftIr('%4: s32 = shr_u %0 {imm=2}', 's8'))).toThrow(/takes a value from the switch edge/);
 });

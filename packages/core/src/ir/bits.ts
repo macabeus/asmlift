@@ -701,7 +701,10 @@ export function edgeFacts(blocks: readonly Block[]): EdgeFacts {
  *  below 32 comes from an instruction or from a caller's declaration-backed `bound`:
  *    · a zero-fill shift right by n leaves n fewer bits than its operand has (32 - n of a word);
  *    · a load leaves its width in bits — UNLESS it sign-extends, which leaves all 32;
- *    · an `and` with a non-negative constant leaves that constant's top set bit.
+ *    · an `and` with a non-negative constant leaves that constant's top set bit;
+ *    · a zero extension from n bits leaves at most n, and no more than its operand has: agbcc
+ *      truncates arithmetic on a `u8` with `lsl #24; lsr #24`, which reads as `zext {width=8}`;
+ *    · an `or` or `xor` sets no bit above the widest of its operands.
  *  A SIGNED anything is 32: sign extension sets the high bits, and a bound that ignores it turns a
  *  correct refusal into a plausible wrong answer. */
 export function provableBits(ctx: BitsCtx, v: Value): number {
@@ -718,6 +721,13 @@ export function provableBits(ctx: BitsCtx, v: Value): number {
   }
   if (d.opcode === 'load') {
     return d.attrs.signed === true ? 32 : (d.attrs.width as number) * 8;
+  }
+  if (d.opcode === 'zext' && d.operands.length === 1 && typeof d.attrs.width === 'number') {
+    return Math.min(d.attrs.width as number, provableBits(ctx, d.operands[0]));
+  }
+  if ((d.opcode === 'or' || d.opcode === 'xor') && d.operands.length > 0) {
+    const imm = typeof d.attrs.imm === 'number' ? (d.attrs.imm as number) | 0 : 0;
+    return Math.max(imm < 0 ? 32 : 32 - Math.clz32(imm), ...d.operands.map((o) => provableBits(ctx, o)));
   }
   const m =
     d.opcode === 'const'

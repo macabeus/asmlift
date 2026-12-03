@@ -89,6 +89,28 @@ describe('provableBits — what the instruction itself proves', () => {
     expect(provableBits(ctx(defs), a)).toBe(5);
     expect(provableBits(ctx(defs, { materialize: new Set([defs.get(m)!]) }), a)).toBe(32);
   });
+
+  test('a zero extension leaves its width, or fewer when its operand has fewer', () => {
+    const defs = new Map<Value, Op>();
+    // agbcc's `add r0, #1; lsl r0, #24; lsr r0, #24` on a u8 reads as `zext (a + 1) {width=8}`
+    const sum = def(defs, 'add', {}, [v(), v()]);
+    expect(provableBits(ctx(defs), def(defs, 'zext', { width: 8 }, [sum]))).toBe(8);
+    const nib = def(defs, 'shr_u', { imm: 28 }, [v()]);
+    expect(provableBits(ctx(defs), def(defs, 'zext', { width: 16 }, [nib]))).toBe(4);
+    // a SIGN extension fills from the sign bit, so it proves nothing
+    expect(provableBits(ctx(defs), def(defs, 'sext', { width: 8 }, [sum]))).toBe(32);
+  });
+
+  test('an `or` or `xor` leaves the widest of its operands, and a negative constant bounds nothing', () => {
+    const defs = new Map<Value, Op>();
+    const byte = def(defs, 'load', { width: 1, off: 0, signed: false }, [v()]);
+    const nib = def(defs, 'shr_u', { imm: 28 }, [v()]);
+    expect(provableBits(ctx(defs), def(defs, 'or', {}, [byte, nib]))).toBe(8);
+    expect(provableBits(ctx(defs), def(defs, 'xor', {}, [nib, def(defs, 'const', { value: 0x81 })]))).toBe(8);
+    expect(provableBits(ctx(defs), def(defs, 'or', { imm: 0x4000 }, [byte]))).toBe(15);
+    expect(provableBits(ctx(defs), def(defs, 'or', {}, [byte, def(defs, 'const', { value: -2 })]))).toBe(32);
+    expect(provableBits(ctx(defs), def(defs, 'xor', {}, [byte, v()]))).toBe(32);
+  });
 });
 
 describe("provableBits — a caller's declaration-backed bound", () => {

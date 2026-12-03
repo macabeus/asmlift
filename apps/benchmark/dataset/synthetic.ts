@@ -15584,6 +15584,45 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'],
     proto: { sw_fallshift: { returnsVoid: true } },
   },
+  // sw_fallzext: sw_fallshift with the reassignment that needs a truncation. agbcc keeps
+  // `arg4 += 1;` on the `u8` parameter as `add r4, #1; lsl r4, #24; lsr r4, #24`, which the IR reads
+  // as `zext (arg4 + 1) {width=8}`, and `arg4 = arg4 >> 4 | arg7 & 1` as an `or`. provableBits had no
+  // rule for either, so the fallen-into case was refused the parameter's name and agbcc declined
+  // ('the case fallen into takes a value from the switch edge'); ir/bits.ts now bounds both.
+  {
+    sym: 'sw_fallzext',
+    src:
+      'struct E { u8 b[40]; };\n' +
+      'extern struct E gE[];\n' +
+      'extern u16 gMask;\n' +
+      'extern u8 gA, gB, gC;\n' +
+      'void sw_fallzext(s32 slot, u8 arg4, u8 arg7, u8 id)\n' +
+      '{\n' +
+      '    switch (id) {\n' +
+      '    case 1:\n' +
+      '        gE[slot].b[29] = arg4 & 3;\n' +
+      '        arg4 += 1;\n' +
+      '        /* fallthrough */\n' +
+      '    case 2:\n' +
+      '        if (arg7 == 0 && ((gMask >> arg4) & 1))\n' +
+      '            gE[slot].b[20] = 31;\n' +
+      '        break;\n' +
+      '    case 3:\n' +
+      '        gE[slot].b[21] = arg4;\n' +
+      '        arg4 = arg4 >> 4 | (arg7 & 1);\n' +
+      '        /* fallthrough */\n' +
+      '    case 4:\n' +
+      '        gB = arg4 + gC;\n' +
+      '        break;\n' +
+      '    case 5: gC = slot; break;\n' +
+      '    case 6: gA = slot + 1; break;\n' +
+      '    case 7: gB = arg4 + 2; break;\n' +
+      '    }\n' +
+      '}',
+    features: ['fallthrough', 'break', 'dense'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'],
+    proto: { sw_fallzext: { returnsVoid: true } },
+  },
   {
     sym: 'spillu8max',
     src:
