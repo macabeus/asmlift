@@ -23270,7 +23270,7 @@ export const SYNTHETIC: SynthSpec[] = [
       '    }\n' +
       '    stkw_h();\n' +
       '}',
-    features: ['variable-index', 'array'],
+    features: [],
     toolchains: FIVE,
     ctx: 'extern u16 *gP0, *gP1;\nextern u8 gM;\nextern u32 gK;\nvoid stkw_h();\nvoid stkword_ix(void);',
     proto: { stkword_ix: { returnsVoid: true }, stkw_h: { returnsVoid: true } },
