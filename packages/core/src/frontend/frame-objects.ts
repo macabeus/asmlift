@@ -766,7 +766,8 @@ export const RELIFT_HAND_BACK_GATES: readonly Gate<HandBack>[] = [
  *  address: only this function's reloads of the slot.
  *
  *  So a word is a SELF-HELD SLOT where every fixed store that overlaps it is a whole-word store of
- *  one capture, and every fixed load that overlaps it is a whole-word load of it. Then the store
+ *  one capture, every fixed load that overlaps it is a whole-word load of it, and no reload runs
+ *  on a path from the entry that has not stored it (`reload-before-store`). Then the store
  *  publishes nothing (`classifyFrameUses` `spillStores`), and each reload is read AS THE CAPTURE
  *  for the audit (`addressFlow` `reloads`): its accesses and its escapes are the capture's, judged
  *  with the rest — a reload handed to `memcpy` is the capture passed to it. NOTHING IS FORWARDED:
@@ -791,6 +792,8 @@ export interface SelfHeldSlot {
   /** a fixed access at the slot's bytes other than a whole-word store of the capture or a
    *  whole-word load of the slot */
   readonly otherAccess: boolean;
+  /** some reload runs on a path from the entry that stores nothing to the slot */
+  readonly unstoredReload: boolean;
   /** the sound rule of `RELIFT_HAND_BACK_GATES` that says another writer may reach the slot, or
    *  null where none may */
   readonly writer: string | null;
@@ -811,6 +814,15 @@ export const SELF_HELD_SLOT_GATES: readonly Gate<SelfHeldSlot>[] = [
     sound: true,
     guardedBy: 'frame-audit-stages.test.ts: a spill slot another access touches keeps its store a publication',
     rejects: (c) => c.otherAccess,
+  },
+  // the spill store moved past both reloads (`s.p[i & 7] = 1; … s.p = s.buf;`): what the reloads
+  // read is whatever the frame held, which C that reads an uninitialised pointer compiles to too
+  {
+    id: 'reload-before-store',
+    why: 'a reload holds the capture only on a path that stored it to the slot first',
+    sound: true,
+    guardedBy: 'frame-audit-stages.test.ts: a reload no spill store reaches first keeps the store a publication',
+    rejects: (c) => c.unstoredReload,
   },
   {
     id: 'wide-access-under-writer',
@@ -916,6 +928,7 @@ function selfHeldSlots({
         slot,
         capture: c.capture,
         otherAccess: got.uses.fixed.some((f) => overlaps(f.at, f.width, slot, 4) && !own.has(f.op)),
+        unstoredReload: reachedUnstored(irBlocks, new Set(c.stores), new Set(c.reloads)),
         writer: firstRejection(sound, { word: slot, reaches, fills, splits: true }),
         wideUse: reloadUses.some((u) => u.wide),
         otherUse: reloadUses.some((u) => u.other),
@@ -927,6 +940,26 @@ function selfHeldSlots({
     }
     slots = kept;
   }
+}
+
+/** Whether some op of `reloads` runs on a path from the entry that passes no op of `stores`. */
+function reachedUnstored(irBlocks: readonly Block[], stores: ReadonlySet<Op>, reloads: ReadonlySet<Op>): boolean {
+  const seen = new Set<Block>();
+  const work = irBlocks.slice(0, 1);
+  for (let b = work.pop(); b !== undefined; b = work.pop()) {
+    if (seen.has(b)) {
+      continue;
+    }
+    seen.add(b);
+    const first = b.ops.find((op) => stores.has(op) || reloads.has(op));
+    if (first !== undefined && reloads.has(first)) {
+      return true;
+    }
+    if (first === undefined) {
+      work.push(...successorsOf(b));
+    }
+  }
+  return false;
 }
 
 /** How a reload is used as an address: the base of an access wider than a byte (`wide`), directly
