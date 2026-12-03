@@ -1046,10 +1046,7 @@ function rangeIn(ctx: RangeCtx, v: Value, wordFirst: boolean, holds?: readonly E
   const cyclic = new Set<Value>();
   /** the induction hypotheses under test: each param holds only this range */
   const assumed = new Map<Value, StridedRange>();
-  const bits: BitsCtx = {
-    defs: ctx.defs,
-    bound: (d) => (d.opcode === 'zext' ? (d.attrs.width as number) : null),
-  };
+  const bits: BitsCtx = { defs: ctx.defs };
   /** `facts`: what the in-edge being read proves, by the value it bounds; each is read as a term.
    *  `null` (here and from `rangeOf`) is NEVER: a fact no value of its term can meet, so the edge
    *  that proves it is never taken and passes nothing. */

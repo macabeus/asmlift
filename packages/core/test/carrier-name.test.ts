@@ -223,3 +223,55 @@ test('an `or` of values that fit the u8 fits it too', () => {
 test('a SIGNED narrow parameter bounds nothing: the shift of an s8 is refused its name', () => {
   expect(() => emit(fallShiftIr('%4: s32 = shr_u %0 {imm=2}', 's8'))).toThrow(/takes a value from the switch edge/);
 });
+
+// The two sign rules of that waiver, each the only one refusing its shape. irAgreement cannot
+// referee either: its interpreter keeps a full word under a narrow declaration, so both pin the
+// emission. The NAME must be unsigned: the loop leaves `v1`, an `s8` holding `(u32)v0 >> 25`, and
+// the merge after it also takes `(u32)a1 >> 24`, which fits eight bits too but reads back through
+// an `s8` as -56 where the graph has 200.
+const SIGNED_NAME = `fn signedname {
+^bb0(%0: s32, %1: s32, %2: s32):
+  %3: s8 = const {value=0}
+  br ^bb1(%3)
+^bb1(%4: s8):
+  %5: s32 = call %4 {target="side0"}
+  %6: s8 = shr_u %5 {imm=25}
+  %7: u32 = icmp_eq %5, %2
+  cond_br %7, ^bb1(%6), ^bb2()
+^bb2():
+  %8: u32 = icmp_eq %0, %2
+  cond_br %8, ^bb3(%6), ^bb4()
+^bb4():
+  %9: s32 = shr_u %1 {imm=24}
+  br ^bb3(%9)
+^bb3(%10: s32):
+  %11: s32 = call %10 {target="side2"}
+  ret
+}
+`;
+
+test('a signed narrow name is refused even where every argument fits its width', () => {
+  const out = emit(SIGNED_NAME);
+  expect(out).toMatch(/v2 = \(u32\)a1 >> 24;/);
+  expect(out).not.toMatch(/v1 = \(u32\)a1 >> 24;/);
+});
+
+// And an argument that IS a signed narrow parameter is bounded by nothing: `a1` is an `s8`, whose
+// word is sign-extended, so `case 0:` falling into `case 1:` must not store it through `a0`, a `u8`.
+test('an s8 parameter handed to a u8 name is refused it: the merge keeps its own home', () => {
+  const out = emit(`fn signedleaf {
+^bb0(%0: u8, %1: s8, %2: s32):
+  switch_br %2, ^bb1(), ^bb2(%0), ^bb3() {cases=[0;1]}
+^bb1():
+  %3: s32 = call %0 {target="side1"}
+  br ^bb2(%1)
+^bb2(%5: s32):
+  %6: s32 = call %5 {target="side2"}
+  ret
+^bb3():
+  ret
+}
+`);
+  expect(out).toMatch(/v0 = a1;/);
+  expect(out).not.toMatch(/a0 = a1;/);
+});
