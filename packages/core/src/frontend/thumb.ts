@@ -5634,7 +5634,8 @@ function frameAddressDefined(
 // outside the one object (`measureThumbFrame`), and at the lowering a slot the word reload would
 // read (`lowerLoad` `readsOwnSlot`). A narrow STORE into
 // the slot through any other address is the frame-object audit's: it sees that slot used and the
-// object overlapping it, the "one byte, two models" refusal.
+// object overlapping it, the "one byte, two models" refusal. Inside the one object the same
+// reading is frame-objects.ts `narrowReadsOfWords`', on the object's members, after this pass.
 function narrowSlotReloads(
   asmBlocks: readonly AsmBlock[],
   entryReachable: ReadonlySet<number>,

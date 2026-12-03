@@ -3554,7 +3554,13 @@ function memberWidths(members: readonly { readonly at: number; readonly width: n
  *  whole-word access at it or a narrow LOAD of its low-order bytes, and at least one is the
  *  former; a narrow store would write half a word the word read must see, and is not rewritten. A
  *  byte access anywhere in it shares alias set 0 with every type, so it is left as it is. The
- *  narrowed loads, with the members as they read once narrowed, or undefined where none qualify. */
+ *  narrowed loads, with the members as they read once narrowed, or undefined where none qualify.
+ *
+ *  The slot model's twin is thumb.ts `narrowSlotReloads`, which reads the same load of a slot as
+ *  the slot narrowed before any frame object exists. It cannot see these words: it takes a slot
+ *  outside the one object, no argument's home, whose copy of sp the load alone reads, and a word of
+ *  the one object is none of those. An argument home it leaves to a union of views for the bytes
+ *  (thumb.ts `argumentHomes`) is narrowed here only where no union is spelled (`unionRefusal`). */
 function narrowReadsOfWords(
   fixed: FrameUses['fixed'],
   bigEndian: boolean,
