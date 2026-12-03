@@ -27,6 +27,8 @@ interface Fixture {
   /** the compiler's C refuses the implicit integer-to-pointer conversion (mwcc) */
   strict?: true;
   cxx?: true;
+  /** the frame's own objects */
+  frameObjects?: string[];
 }
 // The map lookup as structure() builds it: by name, with its member lookup.
 const make = (f: Fixture = {}) => {
@@ -41,6 +43,7 @@ const make = (f: Fixture = {}) => {
     varType: new Map(Object.entries(f.varType ?? {})),
     ...(f.strict ? { strictPointerConversions: true } : {}),
     ...(f.cxx ? { dialect: 'c++' as const } : {}),
+    ...(f.frameObjects ? { frameObjects: new Set(f.frameObjects) } : {}),
   });
 };
 
@@ -253,6 +256,20 @@ describe('intoPtrCell', () => {
     expect(s.intoPtrCell(v('gHalf'), v('a0'))).toEqual(v('a0'));
     expect(s.intoPtrCell(v('gOther'), v('a0'))).toEqual(v('a0'));
     expect(make({ varType: { a0: T.ptr(T.u(8)) } }).intoPtrCell(v('gOut'), v('a0'))).toEqual(v('a0'));
+  });
+
+  // mwcc_242_81 refuses `((volatile s32 *)sp8)[2] = sp8;` ("illegal implicit conversion from
+  // 'unsigned char[20]' to 'volatile int'"): the one object's base stored into a word of itself
+  test("a frame object's address stored into a flat word cell takes the cell's type", () => {
+    const s = make({ frameObjects: ['sp8'] });
+    const cell: Expr = { k: 'index', base: cast(T.ptr(T.s(32)), addr('sp8')), idx: c(2), width: 4, signed: true };
+    expect(s.intoPtrCell(cell, addr('sp8'))).toEqual(cast(T.s(32), addr('sp8')));
+    // a global's address, a cell outside the frame, and a halfword cell, are left as they were
+    expect(s.intoPtrCell(cell, addr('gArr'))).toEqual(addr('gArr'));
+    const device: Expr = { ...cell, base: cast(T.ptr(T.s(32)), c(0x40000d4)) };
+    expect(s.intoPtrCell(device, addr('sp8'))).toEqual(addr('sp8'));
+    const half: Expr = { ...cell, width: 2 };
+    expect(s.intoPtrCell(half, addr('sp8'))).toEqual(addr('sp8'));
   });
 });
 

@@ -3,10 +3,17 @@
 import { describe, expect, test } from 'vitest';
 
 import { returnsWithoutHiddenPointer } from '../src/aggregate';
-import { type FrameRange, __testing, auditFrameObjects, keptInRelift } from '../src/frontend/frame-objects';
+import {
+  type FrameRange,
+  SELF_HELD_SLOT_GATES,
+  __testing,
+  auditFrameObjects,
+  keptInRelift,
+} from '../src/frontend/frame-objects';
 import { type Block, type Op, type Value, mkOp, mkValue } from '../src/ir/core';
 import { T } from '../src/ir/types';
-import { ARMV4T_AGBCC, PPC_MWCC, type TargetDescription } from '../src/target';
+import { without } from '../src/l3/gates';
+import { ARMV4T_AGBCC, MIPS_GCC, PPC_MWCC, type TargetDescription } from '../src/target';
 
 const {
   addressFlow,
@@ -977,5 +984,309 @@ describe('keepAsOneObject', () => {
     expect(() => kept(halves(3))).toThrow(
       'the byte at [sp,#4] of the bytes [sp,#0) to [sp,#8) kept as one object is accessed 4 bytes wide and by a runtime index 2 bytes wide',
     );
+  });
+});
+
+// A frame address reload spilled into a word of the one object it points into, and read back
+// (frame-objects.ts `SelfHeldSlot`): agbcc's `mov r1, sp / adds r1, #4 / str r1, [sp,#16]` …
+// `ldr r0, [sp,#16] / strh r2, [r0]`, the `&x` of a helper inlined into a loop that needs every
+// register, and KMC gcc 2.7.2's `addu $8,$sp,40 / sw $8,244($sp)` … `lw $8,244($sp)`.
+describe('a capture spilled into the one object', () => {
+  const kept = (blk: Block, spillGates = SELF_HELD_SLOT_GATES) =>
+    auditFrameObjects({
+      name: 'f',
+      irBlocks: [blk],
+      ownedLocals: { from: 0, to: 24 },
+      declaredLocals: { from: 0, to: 24 },
+      usedSlotOffsets: new Set(),
+      capturedObjectIsTheWholeFrame: false,
+      movedCaptures: new Set(),
+      returnsWithoutHiddenPointer: declaresNoHiddenPointer,
+      symbols: undefined,
+      target: ARMV4T_AGBCC,
+      spillGates,
+      oneObject: { from: 0, to: 24 },
+    });
+  // `u8 a[16]` at 0 and the address of its element 4 spilled to [sp,#16]: the store, then
+  // `writer(i, v, a)` (what else touches the frame), the reload, and `use(reload, i, v)`
+  const spilled = (
+    use: (r: Value, i: Value, v: Value) => Op[],
+    writer: (i: Value, v: Value, a: Value) => Op[] = () => [],
+  ): Block => {
+    const [i, v] = [value(), value()];
+    const [a, c, s1, s2] = [laddr(0), laddr(4), laddr(16), laddr(16)];
+    const reload = load(s2.results[0], 0, 4);
+    const ops = [a, c, s1, s2, store(s1.results[0], c.results[0], 0, 4), ...writer(i, v, a.results[0]), reload];
+    ops.push(...use(reload.results[0], i, v), load(a.results[0], 0, 1), ret());
+    return { params: [i, v], ops };
+  };
+  const halfThrough = (r: Value, _i: Value, v: Value): Op[] => [store(r, v, 0, 2)];
+  const byteIndexed = (r: Value, i: Value, v: Value): Op[] => {
+    const at = mkOp('add', { operands: [r, i], results: [value()] });
+    return [at, store(at.results[0], v, 0, 1)];
+  };
+  // `a[i] = v` with nothing bounding `i`: it may land on the slot
+  const indexWriter = (i: Value, v: Value, a: Value): Op[] => {
+    const at = mkOp('add', { operands: [a, i], results: [value()] });
+    return [at, store(at.results[0], v, 0, 1)];
+  };
+  const published = 'the captured address at [sp,#4): the address is published rather than passed as an argument';
+
+  test('reads a reload of a slot only the capture is stored to as the capture', () => {
+    const blk = spilled(halfThrough);
+    expect(kept(blk)).toEqual({ policy: 'one-object', sinks: [] });
+    // nothing is forwarded: the halfword store still goes through the reloaded word
+    const reload = blk.ops.find((op) => op.opcode === 'load' && op.attrs.width === 4)!;
+    const half = blk.ops.find((op) => op.opcode === 'store' && op.attrs.width === 2)!;
+    expect(half.operands[0]).toBe(reload.results[0]);
+    // no writer holds the address and no loop holds a store, so nothing is qualified
+    expect(blk.ops.filter((op) => op.attrs.volatile === true)).toEqual([]);
+  });
+
+  // `for (;;) { … ((s32 *)sp0)[k] = n + 1; … }` round a poll: a store each time round, which the
+  // loop pass may keep in a register where the loop makes no call (contracts.ts `sunkPollStore`)
+  test('qualifies the stores of a loop that makes no call, and nothing else', () => {
+    const looped = (callInLoop: boolean): Block[] => {
+      const blk = spilled((r, i, v) => [...halfThrough(r, i, v), load(r, 0, 2)]);
+      const tail = blk.ops.splice(blk.ops.length - 1);
+      const c = value();
+      const body: Block = { params: [], ops: [] };
+      const exit: Block = { params: [], ops: tail };
+      const [s, one] = [laddr(20), konst(1)];
+      const n = load(s.results[0], 0, 4);
+      const next = mkOp('add', { operands: [n.results[0], one.results[0]], results: [value()] });
+      body.ops = [
+        s,
+        one,
+        n,
+        next,
+        store(s.results[0], next.results[0], 0, 4),
+        ...(callInLoop ? [call('use')] : []),
+        mkOp('cond_br', {
+          operands: [c],
+          successors: [
+            { block: body, args: [] },
+            { block: exit, args: [] },
+          ],
+        }),
+      ];
+      const s0 = laddr(20);
+      blk.ops.push(
+        s0,
+        store(s0.results[0], blk.params[0], 0, 4),
+        mkOp('br', { successors: [{ block: body, args: [] }] }),
+      );
+      return [{ ...blk, params: [...blk.params, c] }, body, exit];
+    };
+    const audit = (blocks: Block[], target: TargetDescription = ARMV4T_AGBCC) =>
+      auditFrameObjects({
+        name: 'f',
+        irBlocks: blocks,
+        ownedLocals: { from: 0, to: 24 },
+        declaredLocals: { from: 0, to: 24 },
+        usedSlotOffsets: new Set(),
+        capturedObjectIsTheWholeFrame: false,
+        movedCaptures: new Set(),
+        returnsWithoutHiddenPointer: declaresNoHiddenPointer,
+        symbols: undefined,
+        target,
+        oneObject: { from: 0, to: 24 },
+      });
+    const qualified = (blocks: Block[]) =>
+      blocks
+        .flatMap((b) => b.ops)
+        .filter((op) => op.attrs.volatile === true)
+        .map((op) => op.attrs.width);
+    const plain = looped(false);
+    expect(audit(plain)).toEqual({ policy: 'one-object', sinks: [] });
+    expect(qualified(plain)).toEqual([4]);
+    expect(plain[1].ops.find((op) => op.opcode === 'store')!.attrs.volatile).toBe(true);
+    const calling = looped(true);
+    expect(audit(calling)).toEqual({ policy: 'one-object', sinks: [] });
+    expect(qualified(calling)).toEqual([]);
+    // …and only where the loop pass moves such a store at these flags (target.ts
+    // `pollStoreMotionAt`), the stores `sunkPollStore` judges: not on a compiler that keeps it in
+    // the loop (mwcc), nor at a level that moves no loop-invariant code (`-O0`)
+    const behaving = (b: Partial<TargetDescription['compilerBehaviors']>): TargetDescription => ({
+      ...ARMV4T_AGBCC,
+      compilerBehaviors: { ...ARMV4T_AGBCC.compilerBehaviors, ...b },
+    });
+    for (const target of [behaving({ pollStoreMotion: undefined }), behaving({ keepsLoopInvariantReads: true })]) {
+      const unmoved = looped(false);
+      expect(audit(unmoved, target)).toEqual({ policy: 'one-object', sinks: [] });
+      expect(qualified(unmoved)).toEqual([]);
+    }
+  });
+
+  test('reads the reload as the capture under a writer that may reach the slot where only bytes go through it', () => {
+    expect(kept(spilled(byteIndexed, indexWriter))).toEqual({ policy: 'one-object', sinks: [] });
+  });
+
+  test('a reload of a slot an index may reach is not read as the capture under a wide access', () => {
+    expect(() => kept(spilled(halfThrough, indexWriter))).toThrow(published);
+    expect(kept(spilled(halfThrough, indexWriter), without(SELF_HELD_SLOT_GATES, 'wide-access-under-writer'))).toEqual({
+      policy: 'one-object',
+      sinks: [],
+    });
+    // the object handed to a callee nothing bounds before a halfword store through
+    // the reload — the callee may have written the slot
+    const sink = (_i: Value, _v: Value, a: Value): Op[] => [call('sink', a)];
+    expect(() => kept(spilled(halfThrough, sink))).toThrow(published);
+  });
+
+  // `s.p = s.buf; take(&s); while (*(vu8 *)&s.buf[0] == 0) n++;`: `take` may read the capture out
+  // of the slot and hand it to an interrupt, so the store still publishes it, and unqualified the
+  // poll compiles to a test of a register that never reads the byte again
+  test('a slot an escape may reach still publishes its capture, and every access is qualified', () => {
+    const byteThrough = (r: Value, _i: Value, v: Value): Op[] => [store(r, v, 0, 1)];
+    // `g` is declared `void g(…)`: a callee handed the address that returns nothing through it
+    const take = (_i: Value, _v: Value, a: Value): Op[] => [call('g', a)];
+    const blk = spilled(byteThrough, take);
+    expect(kept(blk)).toEqual({ policy: 'one-object', sinks: [] });
+    const accesses = blk.ops.filter((op) => op.opcode === 'store' || (op.opcode === 'load' && op.attrs.width === 1));
+    expect(accesses.map((op) => op.attrs.volatile)).toEqual([true, true, true]);
+    // …and only an index reaching it holds no address: nothing is qualified
+    const indexed = spilled(byteThrough, indexWriter);
+    expect(kept(indexed)).toEqual({ policy: 'one-object', sinks: [] });
+    expect(indexed.ops.filter((op) => op.attrs.volatile === true)).toEqual([]);
+  });
+
+  test('a reload of a slot an index may reach is not read as the capture when it escapes', () => {
+    const handed = (r: Value, i: Value, v: Value): Op[] => [...byteIndexed(r, i, v), call('g', r)];
+    expect(() => kept(spilled(handed, indexWriter))).toThrow(published);
+    expect(kept(spilled(handed, indexWriter), without(SELF_HELD_SLOT_GATES, 'escape-under-writer'))).toEqual({
+      policy: 'one-object',
+      sinks: [],
+    });
+  });
+
+  // a byte stored into the slot before the reload: the reload is no longer the capture, and read as
+  // it the halfword store through it is booked to bytes it does not write
+  test('a spill slot another access touches keeps its store a publication', () => {
+    const byteOfSlot = (_i: Value, v: Value): Op[] => {
+      const s = laddr(16);
+      return [s, store(s.results[0], v, 1, 1)];
+    };
+    expect(() => kept(spilled(halfThrough, byteOfSlot))).toThrow(published);
+    expect(kept(spilled(halfThrough, byteOfSlot), without(SELF_HELD_SLOT_GATES, 'other-access-at-slot'))).toEqual({
+      policy: 'one-object',
+      sinks: [],
+    });
+    // …and a halfword read of it
+    const halfOfSlot = (r: Value, i: Value, v: Value): Op[] => {
+      const s = laddr(16);
+      return [...halfThrough(r, i, v), s, load(s.results[0], 0, 2)];
+    };
+    expect(() => kept(spilled(halfOfSlot))).toThrow(published);
+  });
+
+  // the spill store moved past the reload, so the reload reads what the frame held before
+  test('a reload no spill store reaches first keeps the store a publication', () => {
+    const late = (): Block => {
+      const blk = spilled(halfThrough);
+      const spill = blk.ops.find((op) => op.opcode === 'store' && op.attrs.width === 4)!;
+      const ops = blk.ops.filter((op) => op !== spill);
+      ops.splice(ops.length - 1, 0, spill);
+      return { ...blk, ops };
+    };
+    expect(() => kept(late())).toThrow(published);
+    expect(kept(late(), without(SELF_HELD_SLOT_GATES, 'reload-before-store'))).toEqual({
+      policy: 'one-object',
+      sinks: [],
+    });
+  });
+
+  test('keeps the publication where a second capture is stored to the slot', () => {
+    const other = (r: Value, i: Value, v: Value): Op[] => {
+      const [s, c] = [laddr(16), laddr(8)];
+      return [...halfThrough(r, i, v), s, c, store(s.results[0], c.results[0], 0, 4)];
+    };
+    expect(() => kept(spilled(other))).toThrow('the address is published rather than passed as an argument');
+  });
+});
+
+// agbcc spills a `u16` with `str` and, Thumb having no sp-relative halfword load, reads it back
+// with `mov rX, sp / ldrh rY, [rX,#k]`: two widths at one byte of the one object, beside a runtime
+// index, which no union view is spelled for (frame-objects.ts `narrowReadsOfWords`).
+describe('a narrow read of a word in the one object', () => {
+  const kept = (blk: Block | Block[], target: TargetDescription = ARMV4T_AGBCC) =>
+    auditFrameObjects({
+      name: 'f',
+      irBlocks: Array.isArray(blk) ? blk : [blk],
+      ownedLocals: { from: 0, to: 8 },
+      declaredLocals: { from: 0, to: 8 },
+      usedSlotOffsets: new Set(),
+      capturedObjectIsTheWholeFrame: false,
+      movedCaptures: new Set(),
+      returnsWithoutHiddenPointer: declaresNoHiddenPointer,
+      symbols: undefined,
+      target,
+      oneObject: { from: 0, to: 8 },
+    });
+  // `u8 a[4]` read at a runtime index, and the word at 4 accessed as `word` then as `narrow`, each
+  // an `[op, width, displacement]`
+  const spill = (word: ['load' | 'store', number], narrow: ['load' | 'store', number, number]): Block => {
+    const [i, v] = [value(), value()];
+    const [a, w1, w2] = [laddr(0), laddr(4), laddr(4)];
+    const at = mkOp('add', { operands: [a.results[0], i], results: [value()] });
+    const access = (to: Value, [kind, width, off]: ['load' | 'store', number, number]): Op =>
+      kind === 'load' ? load(to, off, width) : store(to, v, off, width);
+    const ops = [a, w1, w2, at, load(at.results[0], 0, 1), store(w1.results[0], v, 0, 4)];
+    ops.push(access(w1.results[0], [word[0], 4, word[1]]), access(w2.results[0], narrow), ret());
+    return { params: [i, v], ops };
+  };
+  const twoWidths = 'is accessed 4 and 2 bytes wide';
+
+  test('reads a halfword load of a word low half as the word, narrowed', () => {
+    const blk = spill(['load', 0], ['load', 2, 0]);
+    expect(kept(blk)).toEqual({ policy: 'one-object', sinks: [] });
+    const loads = blk.ops.filter((op) => op.opcode === 'load');
+    expect(loads.map((op) => [op.attrs.off, op.attrs.width])).toEqual([
+      [0, 1],
+      [4, 4],
+      [4, 4],
+    ]);
+    const narrowed = blk.ops[blk.ops.indexOf(loads[2]) + 1];
+    expect(narrowed.opcode).toBe('zext');
+    expect(narrowed.operands[0]).toBe(loads[2].results[0]);
+    expect(narrowed.attrs.width).toBe(16);
+  });
+
+  test('keeps the refusal for the high half, a narrow store, and the other end of a big-endian word', () => {
+    expect(() => kept(spill(['load', 0], ['load', 2, 2]))).toThrow(twoWidths);
+    expect(() => kept(spill(['load', 0], ['store', 2, 0]))).toThrow(twoWidths);
+    expect(() => kept(spill(['load', 0], ['load', 2, 0]), MIPS_GCC)).toThrow(twoWidths);
+  });
+
+  // `u16 *p = c ? &u.h : &gHalf; ... *p`: the halfword is read through a phi that holds the word
+  // on one path and a pointer from outside the frame on the other, where read as a word it would
+  // read two bytes the machine never touches, at a type gHalf's own stores do not alias
+  test('keeps the refusal for a low-half load through a phi that may hold a pointer from outside the frame', () => {
+    const through = (fromOutside: boolean): Block[] => {
+      const [i, v, c, g, p] = [value(), value(), value(), value(), value()];
+      const [a, w1, w2] = [laddr(0), laddr(4), laddr(4)];
+      const at = mkOp('add', { operands: [a.results[0], i], results: [value()] });
+      const join: Block = { params: [p], ops: [load(p, 0, 2), ret()] };
+      const toJoin = (x: Value) => ({ block: join, args: [x] });
+      const branch = mkOp('cond_br', {
+        operands: [c],
+        successors: [toJoin(w2.results[0]), toJoin(fromOutside ? g : w2.results[0])],
+      });
+      const ops = [a, w1, w2, at, load(at.results[0], 0, 1), store(w1.results[0], v, 0, 4), branch];
+      return [{ params: [i, v, c, g], ops }, join];
+    };
+    expect(() => kept(through(true))).toThrow(twoWidths);
+    expect(kept(through(false))).toEqual({ policy: 'one-object', sinks: [] });
+  });
+
+  test('reads the low half of a big-endian word at its highest address', () => {
+    const blk = spill(['load', 0], ['load', 2, 2]);
+    expect(kept(blk, MIPS_GCC)).toEqual({ policy: 'one-object', sinks: [] });
+    const loads = blk.ops.filter((op) => op.opcode === 'load');
+    expect(loads.map((op) => [op.attrs.off, op.attrs.width])).toEqual([
+      [0, 1],
+      [4, 4],
+      [4, 4],
+    ]);
   });
 });

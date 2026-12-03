@@ -23,10 +23,17 @@ import { type IrType, T, structSpelling, typeEquals, typeToString, unionViewSign
 import { type Gate, firstRejection } from '../l3/gates';
 import { blockCopyRoles } from '../proto';
 import type { SymbolMap } from '../symbols';
-import { type TargetDescription, blockTransferRead, sourceControlRead, sourceReach } from '../target';
+import {
+  type TargetDescription,
+  blockTransferRead,
+  pollStoreMotionAt,
+  sourceControlRead,
+  sourceReach,
+} from '../target';
 import type { CallDeclarations } from './call-plan';
 import { type DevicePins, type LiteralAddresses, literalAddresses } from './device-pins';
 import { FrontendUnsupportedError } from './errors';
+import { PURE_ADDRESS_OPS, callFreeLoops } from './poll-reads';
 import { type LiveInModel, slotKeyOffset } from './ssa';
 
 export interface FrameObjectAudit {
@@ -77,6 +84,10 @@ export interface FrameObjectAudit {
   /** the rules that keep a frame's end word in the one object (`reliftRange`);
    *  `RELIFT_HAND_BACK_GATES` when absent, and a census or an ablation hands in its own */
   reliftGates?: readonly Gate<HandBack>[];
+  /** the rules that read a word of the one object as a spill slot only its own capture is stored
+   *  to (`selfHeldSlots`); `SELF_HELD_SLOT_GATES` when absent, and a census or an ablation hands in
+   *  its own */
+  spillGates?: readonly Gate<SelfHeldSlot>[];
   /** THE ARGUMENT HOMES THE FRONTEND KEPT FROM THE SLOT MODEL FOR THE ONE-OBJECT ANSWER ALONE: frame
    *  words an incoming argument register is stored to on entry, whose narrow reloads the frontend
    *  left as captures rather than reading them as the word narrowed, because a by-value struct
@@ -463,6 +474,7 @@ function auditFrame({
   target,
   gates = FRAME_ESCAPE_GATES,
   reliftGates = RELIFT_HAND_BACK_GATES,
+  spillGates = SELF_HELD_SLOT_GATES,
   oneObject,
 }: FrameObjectAudit): FrameObjectVerdict {
   const { laddrs: captures, foldedHere } = foldMovedCaptures(irBlocks, movedCaptures);
@@ -479,114 +491,140 @@ function auditFrame({
   const { laddrs, splitRefusal } = splitAddressingCopies(irBlocks, captures, foldedHere, declaredStructs(irBlocks));
   const rebasesBelow = target.compilerBehaviors.captureBelowLocalsRebases === true;
   const objects = frameObjects(laddrs, owned, fail, rebasesBelow);
-  const flow = addressFlow(irBlocks, objects, facts);
-  const uses = classifyFrameUses({
-    irBlocks,
-    objects,
-    flow,
-    facts,
-    splitRefusal,
-    oneObject,
-    target,
-    fail,
-  });
-  const windows = escapeWindows(irBlocks, uses, flow, facts, target);
-  const model = chooseFrameModel({ oneObject, uses, merges: flow.merges, windows, returnsWithoutHiddenPointer, fail });
-  // A CAPTURE BELOW THE LOCALS (`captureBelowLocalsRebases`) is no object of its own: only the one
-  // object holds it, rebased (`keepAsOneObject`), so the per-object model refuses it — and so does
-  // the audit, wherever `belowRebaseRefusal` finds it may reach a word C names beneath the locals.
-  const below = new Set([...objects.keys()].filter((off) => off < owned.from));
-  for (const off of below) {
-    const why = belowRebaseRefusal(off, {
-      owned,
-      declaredWordsFrom,
-      uses,
-      flow,
-      irBlocks,
-      usedSlotOffsets,
-      rebasesBelow,
-    });
-    if (why !== null) {
-      fail(why);
-    }
-    if (oneObject === undefined) {
-      model.shapeRefused(belowLocalArea(off, owned));
-    }
-  }
-  if (capturedObjectIsTheWholeFrame) {
-    recheckWholeFramePremise({ uses, returnsWithoutHiddenPointer, fail });
-  }
-  recheckEscapesReliedOn(escapesReliedOn, uses, fail);
-  storedNeverRead(irBlocks, uses, loadedWords, target, fail);
-  // The device pin's trigger: the `readOnlyAddressSinks` registers a frame address was stored to.
-  const sinks = [...new Set([...uses.sourceStores.values()].flat().map((s) => s.sink))];
-  if (oneObject !== undefined) {
-    keepAsOneObject({
-      oneObject,
+  const classify = (spills: SelfHeldSpills = NO_SPILLS): { flow: AddressFlow; uses: FrameUses } => {
+    const flow = addressFlow(irBlocks, objects, facts, spills.reloads);
+    const uses = classifyFrameUses({
       irBlocks,
       objects,
-      below,
-      uses,
-      usedSlotOffsets,
-      returnsWithoutHiddenPointer,
-      arrayOrder: target.compilerBehaviors.addressTakenArrayOrder,
-      arrayAlignment: target.compilerBehaviors.addressTakenArrayAlignment,
+      flow,
+      facts,
+      splitRefusal,
+      oneObject,
+      spillStores: spills.stores,
+      target,
       fail,
     });
-    return { policy: 'one-object', sinks };
-  }
-  const shapes = objectShapes({
-    objects,
-    uses,
-    owned,
-    declared,
-    usedSlotOffsets,
-    returnsWithoutHiddenPointer,
-    model,
-    fail,
-  });
-  const escapes = frameEscapes({ irBlocks, uses, windows, shapes, owned, declared, usedSlotOffsets });
-  // THE ONE-OBJECT ANSWER, where it is on offer (`chooseFrameModel`: one escape reaches without
-  // bound and every writer is one it can hold, or no address escapes at all) and the per-object
-  // model does not describe the frame: it refused a shape, an object sits over a slot, or the
-  // unbounded reach meets another object, a slot or a word nothing accounts for. Then what the
-  // device may read or the callee may write — or, with no escape, only this function's own
-  // accesses — is kept rather than refused: lift again with the local area as one object in memory
-  // (`keepAsOneObject`). Below the local area are the outgoing arguments and above it the saved
-  // registers, neither of them an object. Where the per-object model does describe the frame —
-  // one object and nothing else in reach — it stands, and the object keeps its own type.
-  // An escape `misses` bounded is asked as the unbounded read it was without that proof
-  // (`ModelChoice.unboundedAt`): the proof may add a per-object lift, never take the one-object one.
-  const answered = (e: FrameEscape): boolean =>
-    model.unboundedAt.has(e.off) &&
-    (e.objectReached !== undefined || e.slotReached !== undefined || e.unaccountedWord !== undefined);
-  if (model.onOffer && (model.refused || shapes.overSlot.length > 0 || escapes.some(answered))) {
-    return {
-      oneObject: reliftRange({
-        declared,
+    return { flow, uses };
+  };
+  // The frame is judged with its self-held slots (`selfHeldSlots`), and once more without them
+  // where that reading is not the one object's (below).
+  const judge = ({ flow, uses }: { flow: AddressFlow; uses: FrameUses }): FrameObjectVerdict => {
+    const windows = escapeWindows(irBlocks, uses, flow, facts, target);
+    const model = chooseFrameModel({
+      oneObject,
+      uses,
+      merges: flow.merges,
+      windows,
+      returnsWithoutHiddenPointer,
+      fail,
+    });
+    // A CAPTURE BELOW THE LOCALS (`captureBelowLocalsRebases`) is no object of its own: only the one
+    // object holds it, rebased (`keepAsOneObject`), so the per-object model refuses it — and so does
+    // the audit, wherever `belowRebaseRefusal` finds it may reach a word C names beneath the locals.
+    const below = new Set([...objects.keys()].filter((off) => off < owned.from));
+    for (const off of below) {
+      const why = belowRebaseRefusal(off, {
+        owned,
+        declaredWordsFrom,
+        uses,
+        flow,
+        irBlocks,
+        usedSlotOffsets,
+        rebasesBelow,
+      });
+      if (why !== null) {
+        fail(why);
+      }
+      if (oneObject === undefined) {
+        model.shapeRefused(belowLocalArea(off, owned));
+      }
+    }
+    if (capturedObjectIsTheWholeFrame) {
+      recheckWholeFramePremise({ uses, returnsWithoutHiddenPointer, fail });
+    }
+    recheckEscapesReliedOn(escapesReliedOn, uses, fail);
+    storedNeverRead(irBlocks, uses, loadedWords, target, fail);
+    // The device pin's trigger: the `readOnlyAddressSinks` registers a frame address was stored to.
+    const sinks = [...new Set([...uses.sourceStores.values()].flat().map((s) => s.sink))];
+    if (oneObject !== undefined) {
+      keepAsOneObject({
+        oneObject,
+        irBlocks,
         objects,
+        below,
         uses,
         usedSlotOffsets,
-        directAccesses,
-        splits: splitsOneObject(target),
-        gates: reliftGates,
-      }),
-    };
-  }
-  const failWithheld: Refuse = (why) => fail(model.withheld(why));
-  for (const [off, width] of shapes.overSlot) {
-    failIfSlotKeysIt(off, width, { usedSlotOffsets, objects, foldedHere, fail: failWithheld });
-  }
-  // RULE-MAJOR, not escape-major: every escape is asked a rule before any is asked the next, so
-  // the refusal a function reports does not turn on the order its escapes were found in.
-  for (const gate of gates) {
-    const hit = escapes.find((e) => gate.rejects(e));
-    if (hit !== undefined) {
-      (answered(hit) ? failWithheld : fail)(escapeRefusal(gate.id, hit));
+        returnsWithoutHiddenPointer,
+        arrayOrder: target.compilerBehaviors.addressTakenArrayOrder,
+        arrayAlignment: target.compilerBehaviors.addressTakenArrayAlignment,
+        bigEndian: target.capabilities.endianness === 'big',
+        storeMotion: pollStoreMotionAt(target.compilerBehaviors),
+        fail,
+      });
+      return { policy: 'one-object', sinks };
     }
-  }
-  stampObjects(objects, shapes, uses);
-  return { policy: 'per-object', sinks };
+    const shapes = objectShapes({
+      objects,
+      uses,
+      owned,
+      declared,
+      usedSlotOffsets,
+      returnsWithoutHiddenPointer,
+      model,
+      fail,
+    });
+    const escapes = frameEscapes({ irBlocks, uses, windows, shapes, owned, declared, usedSlotOffsets });
+    // THE ONE-OBJECT ANSWER, where it is on offer (`chooseFrameModel`: one escape reaches without
+    // bound and every writer is one it can hold, or no address escapes at all) and the per-object
+    // model does not describe the frame: it refused a shape, an object sits over a slot, or the
+    // unbounded reach meets another object, a slot or a word nothing accounts for. Then what the
+    // device may read or the callee may write — or, with no escape, only this function's own
+    // accesses — is kept rather than refused: lift again with the local area as one object in memory
+    // (`keepAsOneObject`). Below the local area are the outgoing arguments and above it the saved
+    // registers, neither of them an object. Where the per-object model does describe the frame —
+    // one object and nothing else in reach — it stands, and the object keeps its own type.
+    // An escape `misses` bounded is asked as the unbounded read it was without that proof
+    // (`ModelChoice.unboundedAt`): the proof may add a per-object lift, never take the one-object one.
+    const answered = (e: FrameEscape): boolean =>
+      model.unboundedAt.has(e.off) &&
+      (e.objectReached !== undefined || e.slotReached !== undefined || e.unaccountedWord !== undefined);
+    if (model.onOffer && (model.refused || shapes.overSlot.length > 0 || escapes.some(answered))) {
+      return {
+        oneObject: reliftRange({
+          declared,
+          objects,
+          uses,
+          usedSlotOffsets,
+          directAccesses,
+          splits: splitsOneObject(target),
+          gates: reliftGates,
+        }),
+      };
+    }
+    // A SELF-HELD SLOT IS READ ONLY IN THE ONE OBJECT: declared as a local of its own, the slot is a
+    // scalar whose address nothing takes, so the recompile forwards the capture to every reload — what
+    // a writer that may reach the slot makes unsound, and what nothing here re-proves for a per-object
+    // frame. So where the model is per-object, the frame is judged again with every slot read as the
+    // published word it was (`selfHeldSlots`), whose verdict stands, a refusal or a lift.
+    if (uses.spilledInto.size > 0) {
+      return judge(classify());
+    }
+    const failWithheld: Refuse = (why) => fail(model.withheld(why));
+    for (const [off, width] of shapes.overSlot) {
+      failIfSlotKeysIt(off, width, { usedSlotOffsets, objects, foldedHere, fail: failWithheld });
+    }
+    // RULE-MAJOR, not escape-major: every escape is asked a rule before any is asked the next, so
+    // the refusal a function reports does not turn on the order its escapes were found in.
+    for (const gate of gates) {
+      const hit = escapes.find((e) => gate.rejects(e));
+      if (hit !== undefined) {
+        (answered(hit) ? failWithheld : fail)(escapeRefusal(gate.id, hit));
+      }
+    }
+    stampObjects(objects, shapes, uses);
+    return { policy: 'per-object', sinks };
+  };
+  return judge(selfHeldSlots({ irBlocks, objects, facts, classify, reliftGates, gates: spillGates }));
 }
 
 /** THE BYTES THE ONE-OBJECT RELIFT KEEPS: the declared local area, less the words at either end
@@ -729,6 +767,280 @@ export const RELIFT_HAND_BACK_GATES: readonly Gate<HandBack>[] = [
     rejects: (c) => c.fills.size < 2 || !c.splits,
   },
 ];
+
+/** A FRAME ADDRESS SPILLED INTO THE ONE OBJECT ITSELF. A pointer set to a frame address and live
+ *  across a loop that needs every register gets no hard register, and reload spills it into a word
+ *  of the frame — above the locals on agbcc (`mov r1, sp / adds r1, #0x14 / str r1, [sp,#0xc4]` …
+ *  `ldr r0, [sp,#0xc4] / adds r0, r4 / strb r1, [r0]`), beside them on KMC gcc 2.7.2 (`addu $8,
+ *  $sp,40 / sw $8,244($sp)` … `lw $8,244($sp)`). The source is `u8 a[20], b[156]; … b[k] = i;`,
+ *  or a static helper inlined on `&x, &y`. Kept as one object, that word is a member like any
+ *  other, and the store reads as publishing the address to memory nothing declares a reader of
+ *  (`wholeAreaEscapeRefusal`). But the C the one object emits already does what the machine does
+ *  — the store and every reload stay in memory, `((s32 *)sp0)[49] = (u32)sp0 + 20; … *(u8 *)
+ *  (((s32 *)sp0)[49] + i)` — so what the AUDIT needs is who reads the address: only this
+ *  function's reloads of the slot.
+ *
+ *  So a word is a SELF-HELD SLOT where every fixed store that overlaps it is a whole-word store of
+ *  one capture, every fixed load that overlaps it is a whole-word load of it, and no reload runs
+ *  on a path from the entry that has not stored it (`reload-before-store`). Then the store
+ *  publishes nothing (`classifyFrameUses` `spillStores`), and each reload is read AS THE CAPTURE
+ *  for the audit (`addressFlow` `reloads`): its accesses and its escapes are the capture's, judged
+ *  with the rest — a reload handed to `memcpy` is the capture passed to it. NOTHING IS FORWARDED:
+ *  the emitted reload still reads the slot, so a value some other writer left there is the value
+ *  the recompile reads too.
+ *
+ *  That other writer is why reading a reload as the capture needs more where one may reach the
+ *  slot — a runtime index whose reach covers it (`b[k]` with `k` up to 255 covers a slot at 196),
+ *  an escape nothing bounds, a block copy over it, as `RELIFT_HAND_BACK_GATES`'s sound rules ask
+ *  of a word. On the path where it hit the slot the reload is no frame address at all, and the
+ *  accesses booked to the capture's bytes land elsewhere. Only an access a CHARACTER type makes
+ *  is safe to have misplaced: it shares alias set 0 with every type (c-common.c:1962), so no
+ *  read moves past it whichever bytes it lands on, and the bytes it lands on are the machine's.
+ *  So there every use of every reload must be the base of a byte access, directly or through a
+ *  runtime index, and nothing else — no wider access, no escape, no phi. A slot a rule refuses is
+ *  read as a member like any other, and its store publishes the address.
+ *
+ *  Nothing here tells a reload spill from a word the source wrote itself: a pointer local set to a
+ *  frame array and handed to a callee by its address (`q = buf; g(&q); return q[i];`, or a struct
+ *  holding it, `take(&s)`) is the same word on every toolchain, and the callee that may rewrite it
+ *  is one more writer that may reach the slot, under the same rules. It may READ the slot too, and
+ *  keep the address it finds there, so a slot an escape may reach still publishes its capture to a
+ *  writer (`publishedToEscapes`). */
+export interface SelfHeldSlot {
+  /** the slot's frame offset */
+  readonly slot: number;
+  /** the offset of the capture stored there */
+  readonly capture: number;
+  /** a fixed access at the slot's bytes other than a whole-word store of the capture or a
+   *  whole-word load of the slot */
+  readonly otherAccess: boolean;
+  /** some reload runs on a path from the entry that stores nothing to the slot */
+  readonly unstoredReload: boolean;
+  /** the sound rule of `RELIFT_HAND_BACK_GATES` that says another writer may reach the slot, or
+   *  null where none may */
+  readonly writer: string | null;
+  /** some reload is the base of an access wider than a byte */
+  readonly wideUse: boolean;
+  /** some reload, or a runtime index into it, is used as anything but an access's address */
+  readonly otherUse: boolean;
+}
+
+/** THE RULES A SELF-HELD SLOT IS READ BY (`selfHeldSlots`), each one a reason to read the slot's
+ *  store as a publication. A reload this table admits that `classifyFrameUses`
+ *  cannot classify as the capture (a compare, say) is not tabled: the whole reading is dropped and
+ *  the audit runs without the slots. */
+export const SELF_HELD_SLOT_GATES: readonly Gate<SelfHeldSlot>[] = [
+  {
+    id: 'other-access-at-slot',
+    why: 'the slot holds the capture only while nothing else reads or writes its bytes',
+    sound: true,
+    guardedBy: 'frame-audit-stages.test.ts: a spill slot another access touches keeps its store a publication',
+    rejects: (c) => c.otherAccess,
+  },
+  // the spill store moved past both reloads (`s.p[i & 7] = 1; … s.p = s.buf;`): what the reloads
+  // read is whatever the frame held, which C that reads an uninitialised pointer compiles to too
+  {
+    id: 'reload-before-store',
+    why: 'a reload holds the capture only on a path that stored it to the slot first',
+    sound: true,
+    guardedBy: 'frame-audit-stages.test.ts: a reload no spill store reaches first keeps the store a publication',
+    rejects: (c) => c.unstoredReload,
+  },
+  {
+    id: 'wide-access-under-writer',
+    why: 'where another writer may reach the slot, a reload may point anywhere, and only a byte access is safe misplaced',
+    sound: true,
+    guardedBy:
+      'frame-audit-stages.test.ts: a reload of a slot an index may reach is not read as the capture under a wide access',
+    rejects: (c) => c.writer !== null && c.wideUse,
+  },
+  {
+    id: 'escape-under-writer',
+    why: 'where another writer may reach the slot, a reload may point anywhere, so it may not leave as the capture',
+    sound: true,
+    guardedBy:
+      'frame-audit-stages.test.ts: a reload of a slot an index may reach is not read as the capture when it escapes',
+    rejects: (c) => c.writer !== null && c.otherUse,
+  },
+];
+
+/** The stores and reloads of the slots read as self-held (`SelfHeldSlot`). */
+interface SelfHeldSpills {
+  readonly stores: ReadonlySet<Op>;
+  /** each reload's result, with the capture it is read as */
+  readonly reloads: ReadonlyMap<Value, number>;
+}
+
+const NO_SPILLS: SelfHeldSpills = { stores: new Set(), reloads: new Map() };
+
+/** The flow and the uses of the one object's frame, with every self-held slot (`SelfHeldSlot`)
+ *  read as such: the candidates are the words a whole-word store of an exact capture and a
+ *  whole-word load both name, and a candidate a rule of `gates` refuses is dropped and the rest
+ *  judged again, since its store publishes the capture once more — which may be the writer that
+ *  reaches another. Where the classification with the slots refuses, it runs without them, so
+ *  every function this reads differently is one it read with its slots as published words. */
+function selfHeldSlots({
+  irBlocks,
+  objects,
+  facts,
+  classify,
+  reliftGates,
+  gates,
+}: {
+  irBlocks: readonly Block[];
+  objects: ReadonlyMap<number, readonly Op[]>;
+  facts: FrameAddressFacts;
+  classify: (spills?: SelfHeldSpills) => { flow: AddressFlow; uses: FrameUses };
+  reliftGates: readonly Gate<HandBack>[];
+  gates: readonly Gate<SelfHeldSlot>[];
+}): { flow: AddressFlow; uses: FrameUses } {
+  const memberAt = new Map<Value, number>();
+  for (const [off, ops] of objects) {
+    ops.forEach((op) => memberAt.set(op.results[0], off));
+  }
+  const accessAt = (op: Op): number | undefined => {
+    const base = memberAt.get(op.operands[0]);
+    return base === undefined ? undefined : base + (op.attrs.off as number);
+  };
+  const candidates = new Map<number, { capture: number; stores: Op[]; reloads: Op[] }>();
+  const refused = new Set<number>();
+  for (const op of irBlocks.flatMap((b) => b.ops)) {
+    const at = op.opcode === 'store' || op.opcode === 'load' ? accessAt(op) : undefined;
+    if (at === undefined || (op.attrs.width as number) !== 4) {
+      continue;
+    }
+    const c = candidates.get(at) ?? { capture: NaN, stores: [], reloads: [] };
+    candidates.set(at, c);
+    if (op.opcode === 'load') {
+      c.reloads.push(op);
+      continue;
+    }
+    const stored = memberAt.get(op.operands[1]);
+    if (stored === undefined || (c.stores.length > 0 && stored !== c.capture)) {
+      refused.add(at);
+    }
+    c.capture = stored ?? NaN;
+    c.stores.push(op);
+  }
+  let slots = [...candidates].filter(([at, c]) => !refused.has(at) && c.stores.length > 0 && c.reloads.length > 0);
+  const sound = reliftGates.filter((g) => g.sound);
+  for (;;) {
+    if (slots.length === 0) {
+      return classify();
+    }
+    const spills: SelfHeldSpills = {
+      stores: new Set(slots.flatMap(([, c]) => c.stores)),
+      reloads: new Map(slots.flatMap(([, c]) => c.reloads.map((op) => [op.results[0], c.capture] as const))),
+    };
+    let got: { flow: AddressFlow; uses: FrameUses };
+    try {
+      got = classify(spills);
+    } catch (e) {
+      if (e instanceof FrontendUnsupportedError) {
+        return classify();
+      }
+      throw e;
+    }
+    const reaches = frameReaches(got.uses);
+    const fills = copyStarts(reaches);
+    const kept = slots.filter(([slot, c]) => {
+      const own = new Set<Op>([...c.stores, ...c.reloads]);
+      const reloadUses = c.reloads.map((op) => reloadUse(irBlocks, op.results[0], facts, got.flow.taint));
+      const at: SelfHeldSlot = {
+        slot,
+        capture: c.capture,
+        otherAccess: got.uses.fixed.some((f) => overlaps(f.at, f.width, slot, 4) && !own.has(f.op)),
+        unstoredReload: reachedUnstored(irBlocks, new Set(c.stores), new Set(c.reloads)),
+        writer: firstRejection(sound, { word: slot, reaches, fills, splits: true }),
+        wideUse: reloadUses.some((u) => u.wide),
+        otherUse: reloadUses.some((u) => u.other),
+      };
+      return firstRejection(gates, at) === null;
+    });
+    if (kept.length === slots.length) {
+      return { flow: got.flow, uses: publishedToEscapes(got.uses, slots, reaches) };
+    }
+    slots = kept;
+  }
+}
+
+/** A SELF-HELD SLOT AN ESCAPE MAY REACH STILL PUBLISHES ITS CAPTURE, to whatever that escape
+ *  reaches: a callee handed an address whose reach covers the slot may read the capture there and
+ *  keep it — a source pointer store, `s.p = s.buf; take(&s); while (*(vu8 *)&s.buf[0] == 0) n++;`
+ *  with `take` handing `s->p` to an interrupt. So the capture is published to a writer, as an unread
+ *  slot's store would be (`publishedToWriter`): the qualifier stays on every
+ *  access (`keepAsOneObject`), and the union refusal with it, while the reloads are still read as
+ *  the capture. Unqualified, agbcc compiles that poll to a test of a register that never re-reads
+ *  the byte. A slot only a runtime index may reach is no holder's: the index stores a value there,
+ *  and nothing reads the address out of it but this function's reloads. */
+function publishedToEscapes(
+  uses: FrameUses,
+  slots: readonly (readonly [number, { readonly capture: number }])[],
+  reaches: readonly OwnedReach[],
+): FrameUses {
+  const held = slots.filter(([slot]) => reaches.some((r) => r.by === 'escape' && mayTouch(r.reach, slot, 4)));
+  if (held.length === 0) {
+    return uses;
+  }
+  return { ...uses, publishedToWriter: new Set([...uses.publishedToWriter, ...held.map(([, c]) => c.capture)]) };
+}
+
+/** Whether some op of `reloads` runs on a path from the entry that passes no op of `stores`. */
+function reachedUnstored(irBlocks: readonly Block[], stores: ReadonlySet<Op>, reloads: ReadonlySet<Op>): boolean {
+  const seen = new Set<Block>();
+  const work = irBlocks.slice(0, 1);
+  for (let b = work.pop(); b !== undefined; b = work.pop()) {
+    if (seen.has(b)) {
+      continue;
+    }
+    seen.add(b);
+    const first = b.ops.find((op) => stores.has(op) || reloads.has(op));
+    if (first !== undefined && reloads.has(first)) {
+      return true;
+    }
+    if (first === undefined) {
+      work.push(...successorsOf(b));
+    }
+  }
+  return false;
+}
+
+/** How a reload is used as an address: the base of an access wider than a byte (`wide`), directly
+ *  or through a runtime index added to it, and anything else (`other`) — an escape, a constant
+ *  move, a phi, a value stored. */
+function reloadUse(
+  irBlocks: readonly Block[],
+  reload: Value,
+  { constOf }: FrameAddressFacts,
+  taint: ReadonlyMap<Value, number>,
+): { wide: boolean; other: boolean } {
+  let wide = false;
+  let other = false;
+  const asAddress = (v: Value, indexed: boolean): void => {
+    for (const op of irBlocks.flatMap((b) => b.ops)) {
+      if ((op.successors ?? []).some((sx) => sx.args.includes(v))) {
+        other = true;
+      }
+      op.operands.forEach((x, i) => {
+        if (x !== v) {
+          return;
+        }
+        if ((op.opcode === 'load' || op.opcode === 'store') && i === 0) {
+          wide ||= (op.attrs.width as number) !== 1;
+          return;
+        }
+        const by = op.opcode === 'add' && op.operands.length === 2 ? op.operands[1 - i] : undefined;
+        if (!indexed && by !== undefined && constOf(by) === undefined && !taint.has(by)) {
+          asAddress(op.results[0], true);
+          return;
+        }
+        other = true;
+      });
+    }
+  };
+  asAddress(reload, false);
+  return { wide, other };
+}
 
 /** Refuses the whole function, naming the address-taken local as what it cannot lift. */
 type Refuse = (why: string) => never;
@@ -1300,6 +1612,7 @@ function addressFlow(
   irBlocks: readonly Block[],
   objects: ReadonlyMap<number, readonly Op[]>,
   facts: LiteralAddresses,
+  reloads: ReadonlyMap<Value, number> = new Map(),
 ): AddressFlow {
   const { defOf, constOf } = facts;
   // Taint maps a value to the OBJECT whose address it may hold, closed over phis: a tainted
@@ -1316,6 +1629,10 @@ function addressFlow(
     for (const op of ops) {
       taint.set(op.results[0], off);
     }
+  }
+  // …and a reload of a self-held capture slot (`selfHeldSlots`) holds the capture it reloads
+  for (const [v, off] of reloads) {
+    taint.set(v, off);
   }
   for (let changed = true; changed;) {
     changed = false;
@@ -1369,7 +1686,7 @@ function addressFlow(
   const objectValues = new Set([...objects.values()].flat().map((op) => op.results[0]));
   const holdsFrame = (v: Value): boolean => {
     const d = defOf.get(v);
-    if (objectValues.has(v)) {
+    if (objectValues.has(v) || reloads.has(v)) {
       return true;
     }
     if (d?.opcode === 'add') {
@@ -1677,6 +1994,8 @@ interface FrameUses {
   readonly passedToCallee: ReadonlySet<number>;
   readonly passedToWriter: ReadonlySet<number>;
   readonly published: ReadonlySet<number>;
+  /** the captures stored into a self-held slot (`selfHeldSlots`), which publish nothing */
+  readonly spilledInto: ReadonlySet<number>;
   readonly publishedOutward: ReadonlySet<number>;
   readonly publishedToWriter: ReadonlySet<number>;
   readonly arg0Callees: ReadonlyMap<number, ReadonlySet<string | null>>;
@@ -1721,6 +2040,7 @@ function classifyFrameUses({
   facts,
   splitRefusal,
   oneObject,
+  spillStores = new Set(),
   target,
   fail,
 }: {
@@ -1730,6 +2050,9 @@ function classifyFrameUses({
   facts: FrameAddressFacts;
   splitRefusal: ReadonlyMap<Value, string>;
   oneObject: FrameRange | undefined;
+  /** the stores that spill a capture into a self-held slot (`selfHeldSlots`): the value each
+   *  stores is no escape, since only this function's reloads of the slot read it */
+  spillStores?: ReadonlySet<Op>;
   target: TargetDescription;
   fail: Refuse;
 }): FrameUses {
@@ -1771,6 +2094,8 @@ function classifyFrameUses({
   // reading its source (`calleeReads`), which names no writer
   const passedToWriter = new Set<number>();
   const published = new Set<number>();
+  // …and apart from it, the captures spilled into a self-held slot: stored, read back only here
+  const spilledInto = new Set<number>();
   // …and `published` SPLITS AGAIN, because it answers two questions of different strengths and
   // the weaker one may not be read as the stronger. "Did the address reach memory at all" is
   // what `volatile` keys on: a halfword of it written anywhere is still a write this function
@@ -1898,6 +2223,10 @@ function classifyFrameUses({
           fixed.push({ op, at: off, width: type.size, isLoad: true, frameOnly: frameOnEveryPath.has(v) });
           continue;
         }
+        if (op.opcode === 'store' && idx === 1 && spillStores.has(op)) {
+          spilledInto.add(off);
+          continue;
+        }
         if ((op.opcode === 'store' && idx === 1) || op.opcode === 'call') {
           escaped.add(off); // the address ESCAPES as a value — the point of the capability
           const copied = op.opcode === 'call' ? boundedCopy(op, idx, facts, readValues) : undefined;
@@ -1993,6 +2322,7 @@ function classifyFrameUses({
     passedToCallee,
     passedToWriter,
     published,
+    spilledInto,
     publishedOutward,
     publishedToWriter,
     arg0Callees,
@@ -2962,6 +3292,8 @@ function keepAsOneObject({
   returnsWithoutHiddenPointer,
   arrayOrder,
   arrayAlignment,
+  bigEndian,
+  storeMotion,
   fail,
 }: {
   oneObject: FrameRange;
@@ -2975,6 +3307,11 @@ function keepAsOneObject({
   returnsWithoutHiddenPointer: (callee: string) => boolean;
   arrayOrder: TargetDescription['compilerBehaviors']['addressTakenArrayOrder'];
   arrayAlignment: TargetDescription['compilerBehaviors']['addressTakenArrayAlignment'];
+  /** the target reads a word's low-order bytes at its highest address (`capabilities.endianness`) */
+  bigEndian: boolean;
+  /** how the compiler moves a plain store out of a poll loop at these flags (target.ts
+   *  `pollStoreMotionAt`), or undefined where it moves none */
+  storeMotion: 'sinks' | 'hoists' | undefined;
   fail: Refuse;
 }): void {
   const kept = `the bytes [sp,#${from}) to [sp,#${to}) kept as one object`;
@@ -3025,33 +3362,30 @@ function keepAsOneObject({
   // is stamped with the views its accesses use (`unionViews`) and declared as that union
   // (structure/memory-access.ts `laddrType`), where every access to it is a fixed offset on the object itself,
   // aligned to its own width — the cases `unionRefusal` names refuse as before.
-  const widthAt = new Map<number, number>();
-  let twoWidths: { b: number; had: number; width: number } | undefined;
   for (const m of uses.members) {
     if (m.at < from || m.at + m.width > to) {
       fail(`an access of ${m.width} bytes at [sp,#${m.at}) reaches past ${kept}`);
     }
-    if (m.width === 1) {
-      continue;
-    }
-    for (let b = m.at; b < m.at + m.width; b++) {
-      const had = widthAt.get(b);
-      if (had !== undefined && had !== m.width) {
-        twoWidths ??= { b, had, width: m.width };
-      }
-      widthAt.set(b, m.width);
-    }
   }
+  let { widthAt, twoWidths } = memberWidths(uses.members);
   if (twoWidths !== undefined) {
     // any runtime index, a byte one too, and wherever its reach lies: `indexedWidth` leaves width
     // 1 out because a char access agrees with every width, but a union view is spelled for fixed
     // offsets on the object alone, and an indexed access is not one (the rewrite below refuses it)
     const why = unionRefusal({ from, to, uses, indexed: uses.indexed.size > 0 });
-    if (why !== null) {
+    // …and where no union is spelled, a narrow read of a word is read as that word, narrowed
+    // (`narrowReadsOfWords`), wherever that leaves one width at every byte
+    const narrowed = why === null ? undefined : narrowReadsOfWords(uses.fixed, bigEndian);
+    const after = narrowed === undefined ? undefined : memberWidths(narrowed.members);
+    if (why !== null && (after === undefined || after.twoWidths !== undefined)) {
       fail(
         `the byte at [sp,#${twoWidths.b}] of ${kept} is accessed ${twoWidths.had} and ${twoWidths.width} bytes ` +
           `wide, ${STALE_ACROSS_TYPES}, and ${why}`,
       );
+    }
+    if (narrowed !== undefined && after !== undefined) {
+      narrowed.rewrite(irBlocks);
+      ({ widthAt, twoWidths } = after);
     }
   }
   for (const [b, had] of widthAt) {
@@ -3076,7 +3410,24 @@ function keepAsOneObject({
   // callee that keeps the address it was handed, for an interrupt to write later, is a holder
   // nothing here sees, so a spin on such a byte compiles unqualified; the per-object stamp has the
   // same gap (`stampObjects`: not on an ordinary `&local` argument).
-  const reread = uses.publishedToWriter.size > 0;
+  //
+  // …and where a capture is spilled into a self-held slot (`spilledInto`), on each STORE at an
+  // address fixed in a loop that makes no call (poll-reads.ts `callFreeLoops`, the loops the device
+  // pin reads), on a compiler whose loop pass moves such a store at these flags (`storeMotion`).
+  // Such a loop may poll a device register, which the device pin marks only after this audit, and
+  // there a plain frame store — a reload spill of the loop's counter — is one agbcc's loop pass may
+  // keep in a register and write once after the loop (contracts.ts `sunkPollStore` refuses that
+  // spelling, and judges no store where the motion is absent: mwcc, and `-O0`): the qualifier
+  // keeps the store the machine makes each time round. A store through a reload of the slot is one of
+  // those where the reload is made outside such a loop (loop.c hoists `&b[77]` out of it, and the
+  // store goes through the one reload): the address is one the loop does not move, however it was
+  // formed, so it is qualified like a store through the object. Every other access, through the
+  // object or through a reload, is left plain where no writer holds the address — a slot an escape
+  // may reach is one a callee may read the capture from, and qualifies every access as above
+  // (`publishedToEscapes`). Only here: every other one-object frame keeps the spelling it lifted with.
+  const looped =
+    uses.spilledInto.size > 0 && storeMotion !== undefined ? fixedStoresOfCallFreeLoops(irBlocks) : new Set<Op>();
+  const reread = (op: Op): boolean => uses.accessOps.has(op) && (uses.publishedToWriter.size > 0 || looped.has(op));
   // …and declared as SEVERAL objects where the accesses prove the bytes are several
   // (`provenParts`), each rewritten on its own: an access through a member at `k` lands on the
   // part that holds `k`, at `k` less the part's start. Only on a compiler that places address-
@@ -3117,7 +3468,7 @@ function keepAsOneObject({
     for (const op of blk.ops) {
       const at = memberAt.get(op.operands[0]);
       const access = op.opcode === 'load' || op.opcode === 'store';
-      if (reread && uses.accessOps.has(op)) {
+      if (reread(op)) {
         op.attrs = { ...op.attrs, volatile: true };
       }
       if (access && at !== undefined) {
@@ -3169,6 +3520,118 @@ function keepAsOneObject({
     stampPartElements(irBlocks, laddrs, uses.accessOps);
   }
   irBlocks[0].ops.unshift(...(arrayOrder === 'descending' ? [...laddrs].reverse() : laddrs));
+}
+
+/** The stores at an address a call-free loop does not move (poll-reads.ts `callFreeLoops`, nested
+ *  loops included): one computed in it only from constants, symbols, frame addresses and values
+ *  from outside it. */
+function fixedStoresOfCallFreeLoops(irBlocks: readonly Block[]): Set<Op> {
+  const scaffold = callFreeLoops(irBlocks, FRAME_PURE_OPS);
+  return new Set(
+    (scaffold?.loops ?? []).flatMap(({ ops, invariant }) =>
+      ops.filter((op) => op.opcode === 'store' && invariant(op.operands[0])),
+    ),
+  );
+}
+
+/** An address built of these over invariant values is one a loop does not move: the poll pin's
+ *  pure ops (poll-reads.ts `PURE_ADDRESS_OPS`), and a frame address, which the pin leaves to this
+ *  audit. */
+const FRAME_PURE_OPS: ReadonlySet<string> = new Set([...PURE_ADDRESS_OPS, 'laddr']);
+
+/** The width every byte of the one object is accessed at, past bytes, and the first byte two
+ *  widths meet at (`b`, the width it `had` and the `width` that met it), if any. */
+function memberWidths(members: readonly { readonly at: number; readonly width: number }[]): {
+  widthAt: Map<number, number>;
+  twoWidths: { b: number; had: number; width: number } | undefined;
+} {
+  const widthAt = new Map<number, number>();
+  let twoWidths: { b: number; had: number; width: number } | undefined;
+  for (const m of members) {
+    if (m.width === 1) {
+      continue;
+    }
+    for (let b = m.at; b < m.at + m.width; b++) {
+      const had = widthAt.get(b);
+      if (had !== undefined && had !== m.width) {
+        twoWidths ??= { b, had, width: m.width };
+      }
+      widthAt.set(b, m.width);
+    }
+  }
+  return { widthAt, twoWidths };
+}
+
+/** A NARROW READ OF A WORD, READ AS THE WORD AND NARROWED. agbcc spills a `u16` with `str` and,
+ *  Thumb having no sp-relative halfword load, reads it back through `mov rX, sp / ldrh rY, [rX,#k]`
+ *  — the low half of the word it stored, at the word's own address on a little-endian target (at
+ *  `k + 2` on a big-endian one). In the one object those are two widths at one byte, which only a
+ *  union spells, and a union is spelled for no runtime index (`unionRefusal`). But the halfword read
+ *  IS the word's low half: `(u16)((s32 *)sp0)[k / 4]` reads the bytes the machine read, at the type
+ *  every other access there makes, so type-based alias analysis has no second type to reorder
+ *  across. A word qualifies where every fixed access wider than a byte that touches it is a
+ *  whole-word access at it or a narrow LOAD of its low-order bytes, and at least one is the
+ *  former; a narrow store would write half a word the word read must see, and is not rewritten.
+ *  Every one of those accesses is through an address that is this frame's on EVERY path
+ *  (`frameOnly`): a load through a phi that may also hold a global or a device register
+ *  (`c ? &u.h : &gHalf`) reads a halfword there, and widened it would read two bytes the machine
+ *  never touches, at a type the global's own stores do not alias, so agbcc hoists the read past
+ *  them — such a word is left to the union refusal. A byte access anywhere in the word shares
+ *  alias set 0 with every type, so it is left as it is.
+ *  Returns the narrowed loads, with the members as they read once narrowed, or undefined where
+ *  none qualify.
+ *
+ *  The slot model's twin is thumb.ts `narrowSlotReloads`, which reads the same load of a slot as
+ *  the slot narrowed before any frame object exists. It cannot see these words: it takes a slot
+ *  outside the one object, no argument's home, whose copy of sp the load alone reads, and a word of
+ *  the one object is none of those. An argument home it leaves to a union of views for the bytes
+ *  (thumb.ts `argumentHomes`) is narrowed here only where no union is spelled (`unionRefusal`). */
+function narrowReadsOfWords(
+  fixed: FrameUses['fixed'],
+  bigEndian: boolean,
+): { members: { readonly at: number; readonly width: number }[]; rewrite: (irBlocks: Block[]) => void } | undefined {
+  const lowAt = (word: number, width: number) => (bigEndian ? word + 4 - width : word);
+  const words = new Set(fixed.filter((f) => f.width === 4).map((f) => f.at));
+  const qualifies = (word: number): boolean => {
+    const wide = fixed.filter((f) => f.width > 1 && overlaps(f.at, f.width, word, 4));
+    return wide.every(
+      (f) => f.frameOnly && ((f.width === 4 && f.at === word) || (f.isLoad && f.at === lowAt(word, f.width))),
+    );
+  };
+  const narrowed = fixed.filter(
+    (f) =>
+      f.isLoad &&
+      f.width > 1 &&
+      f.width < 4 &&
+      f.op.opcode === 'load' &&
+      [...words].some((w) => f.at === lowAt(w, f.width) && qualifies(w)),
+  );
+  if (narrowed.length === 0) {
+    return undefined;
+  }
+  const toWord = (width: number): number => (bigEndian ? 4 - width : 0);
+  const loads = new Set(narrowed.map((f) => f.op));
+  return {
+    members: fixed
+      .filter((f) => f.op.opcode === 'load' || f.op.opcode === 'store')
+      .map((f) => (loads.has(f.op) ? { at: f.at - toWord(f.width), width: 4 } : f)),
+    rewrite: (irBlocks) => {
+      for (const blk of irBlocks) {
+        blk.ops = blk.ops.flatMap((op) => {
+          if (!loads.has(op)) {
+            return [op];
+          }
+          const width = op.attrs.width as number;
+          const extend = op.attrs.signed === true ? 'sext' : 'zext';
+          const narrow = op.results[0];
+          const word = mkValue(T.unk(32));
+          op.attrs = { ...op.attrs, width: 4, signed: false, off: (op.attrs.off as number) - toWord(width) };
+          op.results = [word];
+          return [op, mkOp(extend, { operands: [word], results: [narrow], attrs: { width: width * 8 } })];
+        });
+      }
+    },
+  };
 }
 
 /** THE PARTS THE ACCESSES PROVE `[from, to)` IS MADE OF, lowest first — or the whole range, one

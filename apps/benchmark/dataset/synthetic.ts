@@ -23496,6 +23496,156 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'void stkpass119(int *p, int x, int y, int z);',
     proto: { stkpass119: { returnsVoid: true } },
   },
+  // A FRAME ADDRESS RELOAD SPILLED INTO ITS OWN FRAME (frontend/frame-objects.ts `SelfHeldSlot`).
+  // A pointer set to a frame address and live across a loop that needs every register gets no hard
+  // register, and reload spills it into a word of the frame the one object keeps: agbcc inlines
+  // `step(&x, &y)` and spills both addresses (`mov r1, sp / add r1, #4 / str r1, [sp,#8]` …
+  // `ldr r1, [sp,#8] / strh r2, [r1]`), and spills `x` and `y` themselves as words read back with
+  // `mov r1, sp / ldrh r2, [r1,#0x10]` (`narrowReadsOfWords`); KMC gcc 2.7.2 spills `&b[0]`
+  // (`addiu a2,sp,24 / sw a2,68(sp)` … `lw a2,68(sp) / addu v0,a2,v0 / sb s0,0(v0)`) beside
+  // `a[i]`, whose index may reach the slot, so only byte accesses go through the reload. The
+  // kl2dct functions sub_0800E8A0 and sub_08031438 are these shapes.
+  {
+    sym: 'frspill_inl',
+    src:
+      'extern u32 gA[16];\n' +
+      'extern u8 gK[64];\n' +
+      'extern u8 gN;\n' +
+      'extern u16 gH[64];\n' +
+      'void use(u32 a, u32 b, u32 c, u32 d);\n' +
+      'static inline void step(u16 *px, u16 *py)\n' +
+      '{\n' +
+      '    u16 x = *px, y = *py; u32 j;\n' +
+      '    u32 v0 = gA[0], v1 = gA[1], v2 = gA[2], v3 = gA[3], v4 = gA[4], v5 = gA[5], v6 = gA[6], v7 = gA[7];\n' +
+      '    for (j = 0; j < gN; j++) {\n' +
+      '        use(v0, v1, v2, v3); use(v4, v5, v6, v7);\n' +
+      '        use(v0 + v4, v1 + v5, v2 + v6, v3 + v7);\n' +
+      '        if (gH[j] == 7) x = y + 1;\n' +
+      '    }\n' +
+      '    *px = x; *py = y;\n' +
+      '}\n' +
+      'void frspill_inl(u16 x, u16 y)\n' +
+      '{\n' +
+      '    u8 res[4]; u8 i;\n' +
+      '    *(u32 *)res = 0;\n' +
+      '    for (i = 0; i < 3; i++) res[i] = gK[i + x];\n' +
+      '    step(&x, &y);\n' +
+      '    use(x, y, res[0], res[gN & 3]);\n' +
+      '}',
+    features: ['array', 'variable-index', 'multi-arg', 'narrow'],
+    toolchains: ['agbcc'],
+    ctx:
+      'extern u32 gA[16];\n' +
+      'extern u8 gK[64];\n' +
+      'extern u8 gN;\n' +
+      'extern u16 gH[64];\n' +
+      'void use(u32 a, u32 b, u32 c, u32 d);\n' +
+      'void frspill_inl(u16 x, u16 y);',
+    // `use` typed in full: a bare count is a lower bound, under which the `*(u32 *)res = 0` store at
+    // [sp,#0] may be a fifth word for it, and the row declines on that instead
+    proto: { use: { params: ['u32', 'u32', 'u32', 'u32'], returnsVoid: true }, frspill_inl: { returnsVoid: true } },
+  },
+  {
+    sym: 'frspill_idx',
+    src:
+      'extern u32 gA[16];\n' +
+      'extern u8 gK[64];\n' +
+      'extern u8 gN;\n' +
+      'void use(u32 a, u32 b);\n' +
+      'u32 frspill_idx(void)\n' +
+      '{\n' +
+      '    u8 a[8]; u8 b[24];\n' +
+      '    u32 v0 = gA[0], v1 = gA[1], v2 = gA[2], v3 = gA[3], v4 = gA[4], v5 = gA[5], v6 = gA[6], v7 = gA[7];\n' +
+      '    u32 v8 = gA[8], v9 = gA[9];\n' +
+      '    u8 i;\n' +
+      '    for (i = 0; i < 8; i++) a[i] = 0;\n' +
+      '    for (i = 0; i < gN; i++) {\n' +
+      '        use(v0, v1); use(v2, v3); use(v4, v5); use(v6, v7); use(v8, v9);\n' +
+      '        b[gK[i]] = i;\n' +
+      '    }\n' +
+      '    return a[3] + b[gN] + v0 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + v9;\n' +
+      '}',
+    features: ['array', 'variable-index', 'narrow'],
+    toolchains: ['gcc2.7.2kmc'],
+    ctx:
+      'extern u32 gA[16];\n' +
+      'extern u8 gK[64];\n' +
+      'extern u8 gN;\n' +
+      'void use(u32 a, u32 b);\n' +
+      'u32 frspill_idx(void);',
+    proto: { use: { params: 2, returnsVoid: true } },
+  },
+  // …and a halfword read through a pointer that is the frame word on one path and a global on the
+  // other (`narrowReadsOfWords` narrows only reads through the frame on every path): read as the
+  // word it would read two bytes past `gHalf`, at a type `gHalf = j` does not alias, and agbcc
+  // hoists that read out of the loop where the machine reloads after every store. It declines.
+  {
+    sym: 'frspill_phi',
+    src:
+      'extern u32 gA[16];\n' +
+      'extern u8 gN;\n' +
+      'extern u16 gHalf;\n' +
+      'union WH { s32 w; u16 h; };\n' +
+      'u32 frspill_phi(u32 c, u32 i, u32 n)\n' +
+      '{\n' +
+      '    u8 a[8]; union WH u; u32 s = 0, j; u16 *p;\n' +
+      '    u.w = gA[0];\n' +
+      '    a[i] = 1;\n' +
+      '    p = c ? &u.h : &gHalf;\n' +
+      '    for (j = 0; j < n; j++) { gHalf = j; s += *p; }\n' +
+      '    return s + a[gN];\n' +
+      '}',
+    features: ['array', 'variable-index', 'pointer', 'narrow'],
+    toolchains: FIVE,
+    ctx: 'extern u32 gA[16];\nextern u8 gN;\nextern u16 gHalf;\nu32 frspill_phi(u32 c, u32 i, u32 n);',
+  },
+  // …and a narrow read of a word the source spells as a union, `u.h[1]` of `union { u32 w; u16
+  // h[2]; }` beside a byte index: on a big-endian target that is the word's low half, at its
+  // highest address, read as the word narrowed (`narrowReadsOfWords`, `lowAt`) where the union
+  // stays in the frame (IDO 7.1 among them). agbcc keeps `u` in a register and reads `h[1]` as a
+  // shift, so the row there pins the frame without a union.
+  {
+    sym: 'frspill_un',
+    src:
+      'extern u32 gA[16];\n' +
+      'extern u8 gK[64];\n' +
+      'void use(u32 a, u32 b, u32 c, u32 d);\n' +
+      'union WH2 { u32 w; u16 h[2]; };\n' +
+      'u32 frspill_un(void)\n' +
+      '{\n' +
+      '    union WH2 u; u8 buf[16]; u32 i;\n' +
+      '    for (i = 0; i < 16; i++) buf[i] = gK[i];\n' +
+      '    u.w = gA[0];\n' +
+      '    buf[gK[1] & 15] = 3;\n' +
+      '    use(buf[gK[3] & 15], 0, 0, 0);\n' +
+      '    return u.h[1] + buf[gK[2] & 15];\n' +
+      '}',
+    features: ['array', 'variable-index', 'narrow'],
+    toolchains: FIVE,
+    ctx: 'extern u32 gA[16];\nextern u8 gK[64];\nvoid use(u32 a, u32 b, u32 c, u32 d);\nu32 frspill_un(void);',
+    proto: { use: { params: ['u32', 'u32', 'u32', 'u32'], returnsVoid: true } },
+  },
+  // …and the same word written by the source itself: a pointer local set to a frame array and
+  // handed to a callee by its address, which may rewrite it, so the slot is no reload spill. The
+  // store and the reload stay in memory, and the byte read goes through the reload.
+  {
+    sym: 'frspill_ptr',
+    src:
+      'extern u8 gK[64];\n' +
+      'void g(u8 **pp);\n' +
+      'u32 frspill_ptr(void)\n' +
+      '{\n' +
+      '    u8 buf[8]; u8 *q; u32 i;\n' +
+      '    for (i = 0; i < 8; i++) buf[i] = gK[i];\n' +
+      '    q = buf;\n' +
+      '    g(&q);\n' +
+      '    return q[gK[1] & 7];\n' +
+      '}',
+    features: ['array', 'variable-index', 'pointer', 'stack-addr'],
+    toolchains: FIVE,
+    ctx: 'extern u8 gK[64];\nvoid g(u8 **pp);\nu32 frspill_ptr(void);',
+    proto: { g: { params: 1, returnsVoid: true } },
+  },
 ];
 
 // ── C++ (mwcc `.cp` frontend, PPC only) ───────────────────────────────────────────────────

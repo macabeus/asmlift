@@ -86,7 +86,7 @@ import { type TargetDescription, readCouldBeVolatile } from '../target';
 
 /** Ops whose value is computed from their operands alone: an address built of these over invariant
  *  values is invariant. */
-const PURE_ADDRESS_OPS: ReadonlySet<string> = new Set([
+export const PURE_ADDRESS_OPS: ReadonlySet<string> = new Set([
   'const',
   'gaddr',
   'add',
@@ -98,16 +98,38 @@ const PURE_ADDRESS_OPS: ReadonlySet<string> = new Set([
   'mul',
 ]);
 
-/** Stamp `volatile` on every read the module comment describes, in place. A no-op on a target whose
- *  flags move no loop-invariant code. */
-export function pinPollReads(irBlocks: readonly Block[], target: TargetDescription): void {
-  if (target.compilerBehaviors.keepsLoopInvariantReads === true) {
-    return;
-  }
+/** A loop the compiler's loop pass may move a plain access out of (the module comment's first
+ *  bound): it makes no call and holds no unmodelled instruction (`opaque`), in any of its blocks,
+ *  nested loops included. With its ops, and whether a value is invariant in it (the fourth bound):
+ *  a function parameter or a value defined outside the loop, a loop block's argument passed one
+ *  invariant value on every edge, or one of the scaffold's `pure` ops over invariant values. */
+export interface CallFreeLoop {
+  readonly loop: NaturalLoop;
+  readonly ops: readonly Op[];
+  readonly invariant: (v: Value) => boolean;
+}
+
+/** Every call-free loop of the reachable blocks (`CallFreeLoop`), with the maps they were read
+ *  from: each value's defining op and block, each block argument's incoming values, and each
+ *  block's predecessors. Undefined where no block is reached or no loop is found. The poll pin
+ *  reads it here; the frame audit qualifies the stores of the same loops (frame-objects.ts
+ *  `fixedStoresOfCallFreeLoops`), with a frame address (`laddr`) among its `pure` ops. */
+export function callFreeLoops(
+  irBlocks: readonly Block[],
+  pure: ReadonlySet<string> = PURE_ADDRESS_OPS,
+):
+  | {
+      loops: CallFreeLoop[];
+      defOf: Map<Value, Op>;
+      defBlock: Map<Value, Block>;
+      incoming: Map<Value, Value[]>;
+      preds: ReturnType<typeof predecessors>;
+    }
+  | undefined {
   const reached = reachableBlocks({ blocks: irBlocks });
   const blocks = irBlocks.filter((b) => reached.has(b));
   if (blocks.length === 0) {
-    return;
+    return undefined;
   }
   const fn = {
     name: '',
@@ -118,10 +140,10 @@ export function pinPollReads(irBlocks: readonly Block[], target: TargetDescripti
     localObjects: undefined,
     asmLayout: undefined,
   };
-  const loops = analyzeLoops(fn, dominators(fn));
+  const all = analyzeLoops(fn, dominators(fn));
   const preds = predecessors(fn);
-  if (loops.byHeader.size === 0) {
-    return;
+  if (all.byHeader.size === 0) {
+    return undefined;
   }
   const defOf = new Map<Value, Op>();
   const defBlock = new Map<Value, Block>();
@@ -145,16 +167,12 @@ export function pinPollReads(irBlocks: readonly Block[], target: TargetDescripti
       }
     }
   }
-  for (const loop of loops.byHeader.values()) {
+  const loops: CallFreeLoop[] = [];
+  for (const loop of all.byHeader.values()) {
     // a loop left for several places included: `while (VCOUNT != 160) { if (DISPSTAT & 1) return
     // 1; }` loads DISPSTAT once, ahead of the loop, when it is plain
     const ops = [...loop.body].flatMap((b) => b.ops);
     if (ops.some((op) => op.opcode === 'call' || op.opcode === 'opaque')) {
-      continue;
-    }
-    // A loop that stores: only the reads its exit tests, and not where the compiler keeps them.
-    const stores = ops.some(effectful);
-    if (stores && target.compilerBehaviors.keepsInvariantReadsBesideStores === true) {
       continue;
     }
     const invariant = (v: Value, depth = 0): boolean => {
@@ -171,8 +189,30 @@ export function pinPollReads(irBlocks: readonly Block[], target: TargetDescripti
           depth < 16 && from.length > 0 && from.every((o) => sameValue(o, from[0], defOf) && invariant(o, depth + 1))
         );
       }
-      return depth < 16 && PURE_ADDRESS_OPS.has(d.opcode) && d.operands.every((o) => invariant(o, depth + 1));
+      return depth < 16 && pure.has(d.opcode) && d.operands.every((o) => invariant(o, depth + 1));
     };
+    loops.push({ loop, ops, invariant: (v) => invariant(v) });
+  }
+  return { loops, defOf, defBlock, incoming, preds };
+}
+
+/** Stamp `volatile` on every read the module comment describes, in place. A no-op on a target whose
+ *  flags move no loop-invariant code. */
+export function pinPollReads(irBlocks: readonly Block[], target: TargetDescription): void {
+  if (target.compilerBehaviors.keepsLoopInvariantReads === true) {
+    return;
+  }
+  const scaffold = callFreeLoops(irBlocks);
+  if (scaffold === undefined) {
+    return;
+  }
+  const { defOf, defBlock, incoming, preds } = scaffold;
+  for (const { loop, ops, invariant } of scaffold.loops) {
+    // A loop that stores: only the reads its exit tests, and not where the compiler keeps them.
+    const stores = ops.some(effectful);
+    if (stores && target.compilerBehaviors.keepsInvariantReadsBesideStores === true) {
+      continue;
+    }
     const moves = (op: Op): boolean =>
       MEM_BASE_OPS.has(op.opcode) &&
       !op.operands.slice(0, op.opcode === 'aload' || op.opcode === 'astore' ? 2 : 1).every((o) => invariant(o));
