@@ -129,6 +129,10 @@ export interface OutgoingArgs<C> {
   /** The largest licensed block's extent. `[0, area)` is storage this function owns and does NOT
    *  declare, so it is where `LiveInModel.declaredLocals` starts. */
   area: number;
+  /** Per call licensed a block past the incoming stack words its callee's body reads ("AN EXACT
+   *  BODY"), how many of them the body reads: the words past those are passed and read by no one.
+   *  Absent where no call was. */
+  passedUnread?: ReadonlyMap<C, number>;
 }
 
 const isCallEvent = <C>(ev: StackArgsEvent<C>): ev is StackArgsCall<C> => ev.kind === 'call';
@@ -575,6 +579,7 @@ export function analyzeOutgoingArgs<C>({
   // THE LICENCE, call by call. Every declared block must match what the code staged for it,
   // exactly — and every refusal after this one then runs knowing which words are spoken for.
   const blocks = new Map<C, readonly number[]>();
+  const passedUnread = new Map<C, number>();
   let area = 0;
   for (const ev of calls) {
     const offs = ev.declared;
@@ -590,6 +595,9 @@ export function analyzeOutgoingArgs<C>({
       ) {
         blocks.set(ev.call, body);
         area = Math.max(area, 4 * body.length);
+        if (exact !== undefined && body.length > exact) {
+          passedUnread.set(ev.call, exact);
+        }
       }
       continue;
     }
@@ -626,12 +634,19 @@ export function analyzeOutgoingArgs<C>({
   const lowestHow = escapes.some((ev) => ev.kind === 'escape' && ev.off === lowestEscape)
     ? 'escapes this function'
     : 'is read through a runtime index';
+  // what licensed an undeclared call's block, for the refusals below
+  const licensedBy = (ev: StackArgsCall<C>, offs: readonly number[]): string => {
+    const reads = passedUnread.get(ev.call);
+    return reads === undefined
+      ? `loads ${offs.length} incoming stack word${offs.length === 1 ? '' : 's'} in its body`
+      : `is handed all ${offs.length} word${offs.length === 1 ? '' : 's'} staged for it (its body reads ${reads} incoming stack word${reads === 1 ? '' : 's'} and none past them)`;
+  };
   for (const ev of calls) {
     const offs = blocks.get(ev.call) ?? [];
     const clash = offs.find((o) => o >= lowestEscape);
     if (clash !== undefined) {
       return refuse(
-        `callee \`${ev.callee}\` ${ev.declared === null ? `loads ${offs.length} incoming stack words in its body` : `is declared with ${declaredAs(ev, offs)}`}, so [sp,#${clash}] is its outgoing stack argument — ` +
+        `callee \`${ev.callee}\` ${ev.declared === null ? licensedBy(ev, offs) : `is declared with ${declaredAs(ev, offs)}`}, so [sp,#${clash}] is its outgoing stack argument — ` +
           `but the frame address [sp,#${lowestEscape}] ${lowestHow}, so the words from there up are an object's, and the two name the same word`,
       );
     }
@@ -714,6 +729,26 @@ export function analyzeOutgoingArgs<C>({
       return refuse(refusal);
     }
   }
+  // A WORD PASSED UNREAD IS NO LATER CALL'S, and that rests on the staging-order premise alone
+  // (`stagedStackWordReachesOnlyItsCall`). Where it fails — hand-written code that stages a later
+  // call's word before an earlier one, `str r0, [sp]; bl g; bl k` with `k` reading [sp,#0] — the
+  // exact licence hands the word to `g`, ends it there, and `k` meets nothing pending: (b) has no
+  // store to name, and the lift would print `k` without the word its body reads. So where some
+  // call was passed a word unread, every call nothing declares whose body proves it reads a stack
+  // word must have been licensed a block. A function with no such pass refuses exactly as before.
+  if (passedUnread.size > 0) {
+    for (const ev of calls) {
+      const reads = Math.max(bodyBlock(ev).length, exactOf(ev) ?? 0);
+      if (ev.declared === null && reads > 0 && !blocks.has(ev.call)) {
+        const passed = calls.find((e) => passedUnread.has(e.call))!.callee;
+        return refuse(
+          `callee \`${ev.callee}\`'s body reads ${reads} incoming stack word${reads === 1 ? '' : 's'}, but no block staged ` +
+            `for its call is stored on every path to it — and \`${passed}\` was handed a staged word its own body never reads, ` +
+            'which this call may be the one to read',
+        );
+      }
+    }
+  }
   // (a) — a store never reloaded ANYWHERE, with its lower slots supplied, is an argument's
   // signature: an outgoing argument is read by the CALLEE, never by the caller. Its real theorem
   // is the layout one (the area sits at the BOTTOM of localArea, disjoint from the locals, so no
@@ -771,5 +806,5 @@ export function analyzeOutgoingArgs<C>({
       }
     }
   }
-  return { blocker: null, blocks, area };
+  return { blocker: null, blocks, area, ...(passedUnread.size === 0 ? {} : { passedUnread }) };
 }

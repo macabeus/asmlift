@@ -511,6 +511,8 @@ describe('an undeclared call whose callee’s body reads its stack words with no
     expect(r.blocker).toBeNull();
     expect(r.blocks.get('g')).toEqual([0]);
     expect(r.area).toBe(4);
+    // …and the result names the call passed a word its body never reads, with the words it reads
+    expect(r.passedUnread?.get('g')).toBe(0);
   });
 
   test('…and the lower bound alone leaves it declined, as it did', () => {
@@ -550,6 +552,26 @@ describe('an undeclared call whose callee’s body reads its stack words with no
   test('a licensed word an escaped address reaches declines', () => {
     const r = run(line([esc(0), st(0), exactCall('g', 0)]), chain(1), 4);
     expect(r.blocker).toMatch(/escapes this function/);
+    // naming what licensed the word, not loads the body does not make
+    expect(r.blocker).toMatch(/`g` is handed all 1 word staged for it \(its body reads 0 incoming stack words/);
+    expect(r.blocker).not.toMatch(/loads 1 incoming stack word/);
+  });
+
+  // hand-written: `str r0, [sp]; bl g; bl k`, where g reads no stack word and k reads [sp,#0].
+  // agbcc stores a call's stack words after every call its arguments make, so it never stages a
+  // later call's word before an earlier call; this input breaks that premise, and must decline
+  test('a later call whose body reads a stack word declines where an earlier one was passed a word unread', () => {
+    for (const k of [
+      exactCall('k', 1),
+      { kind: 'call', call: 'k', callee: 'k', declared: null, bodyReads: () => 1 } as Ev,
+    ]) {
+      const r = run(line([st(0), exactCall('g', 0), k]), chain(1), 4);
+      expect(r.blocker).toMatch(/`k`'s body reads 1 incoming stack word, but no block .* `g` was handed a staged word/);
+      expect(r.blocks.size).toBe(0);
+    }
+    // …and with no word passed unread, a call whose body reads a word staged for none lifts, as it did
+    expect(run(line([exactCall('k', 1)]), chain(1), 0).blocker).toBeNull();
+    expect(run(line([st(0), st(4), exactCall('six', 2), exactCall('k', 1)]), chain(1), 8).blocker).toBeNull();
   });
 
   // sub_080292CC's shape: a word staged for a body that reads none, then a six-word neighbour that
@@ -564,6 +586,8 @@ describe('an undeclared call whose callee’s body reads its stack words with no
     expect(r.blocks.get('dac')).toEqual([0]);
     expect(r.blocks.get('six')).toEqual([0, 4]);
     expect(r.blocks.get('dac2')).toEqual([0]);
+    // the six-word call took exactly the words its body reads: none passed unread
+    expect(r.passedUnread?.has('six')).toBe(false);
   });
 
   test('nothing staged leaves the call as it was: it lifts, taking no stack word', () => {

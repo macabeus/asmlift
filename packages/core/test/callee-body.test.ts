@@ -848,6 +848,63 @@ describe('decompile: a call whose callee body reads no stack word past its own',
     // without g's body nothing says the word is g's, and the function declines
     expect(() => decompile('f', u5.replace(/^g:\n[^]*?\.word\tgA\n/m, ''), t)).toThrow(/never reloaded/);
   });
+  // hand-written: f stages k's word before g, which reads no stack word, then calls k, which reads it.
+  // agbcc never stages a later call's word before an earlier call; passing it to g and calling k
+  // without it would print k missing the word its body reads
+  test('agbcc: a later call whose body reads the word an earlier one was passed unread declines', () => {
+    const hw =
+      '\t.code\t16\n' +
+      '\t.text\n' +
+      '\t.align\t2, 0\n' +
+      '\t.globl\tg\n' +
+      '\t.thumb_func\n' +
+      'g:\n' +
+      '\tldr\tr4, .Lg\n' +
+      '\tadd\tr0, r0, r1\n' +
+      '\tadd\tr0, r0, r2\n' +
+      '\tadd\tr0, r0, r3\n' +
+      '\tstr\tr0, [r4]\n' +
+      '\tbx\tlr\n' +
+      '\t.align\t2, 0\n' +
+      '.Lg:\n' +
+      '\t.word\tgO\n' +
+      '\t.globl\tk\n' +
+      '\t.thumb_func\n' +
+      'k:\n' +
+      '\tpush\t{lr}\n' +
+      '\tldr\tr1, [sp, #4]\n' +
+      '\tldr\tr3, .Lk\n' +
+      '\tadd\tr0, r0, r1\n' +
+      '\tstr\tr0, [r3, #4]\n' +
+      '\tpop\t{r0}\n' +
+      '\tbx\tr0\n' +
+      '\t.align\t2, 0\n' +
+      '.Lk:\n' +
+      '\t.word\tgO\n' +
+      '\t.globl\tf\n' +
+      '\t.thumb_func\n' +
+      'f:\n' +
+      '\tpush\t{r4, lr}\n' +
+      '\tadd\tsp, sp, #-0x4\n' +
+      '\tadd\tr4, r0, #0\n' +
+      '\tmov\tr0, #0x5\n' +
+      '\tstr\tr0, [sp]\n' +
+      '\tmov\tr0, #0x1\n' +
+      '\tmov\tr1, #0x2\n' +
+      '\tmov\tr2, #0x3\n' +
+      '\tmov\tr3, #0x4\n' +
+      '\tbl\tg\n' +
+      '\tadd\tr0, r4, #0\n' +
+      '\tbl\tk\n' +
+      '\tadd\tsp, sp, #0x4\n' +
+      '\tpop\t{r4}\n' +
+      '\tpop\t{r0}\n' +
+      '\tbx\tr0\n' +
+      '';
+    expect(() => decompile('f', hw, t)).toThrow(
+      /`k`'s body reads 1 incoming stack word, .* `g` was handed a staged word/,
+    );
+  });
   test('agbcc: an array read through an index before a call whose body reads no stack word lifts', () => {
     const src = decompile('f', ix, t).source;
     expect(src).not.toContain('could not decompile');
