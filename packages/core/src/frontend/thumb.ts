@@ -4975,7 +4975,8 @@ function measureThumbFrame({
   // or below the read's base, and the read is no event, where one nothing sizes does.
   const isCall = (ins: Instr): boolean => ins.mnemonic === 'bl' || ins.mnemonic === 'blx';
   // each callee whose body's exact stack words decided this frame, with the words it reads
-  // (`ThumbFrame.exactBodies`)
+  // (`ThumbFrame.exactBodies`): recorded where a read's ceiling is raised by it, not where the
+  // ceiling asks of it (`exactCalleesAfter`)
   const exactBodies = new Map<string, number>();
   // the words a call's declaration states it takes, `Infinity` where a typed parameter list states
   // them exactly, 0 where nothing states them. Where `exact` is asked, a call nothing declares whose
@@ -4998,11 +4999,9 @@ function measureThumbFrame({
     const callee = ins.ops[0] ?? '?';
     const declared = calleeRegister(ins, target) === null ? calls.declaredCall(callee) : null;
     if (declared === null) {
-      if (exact && readsThroughIndex && calleeRegister(ins, target) === null && stackWordsExactOf?.(callee) === 0) {
-        exactBodies.set(callee, 0);
-        return Infinity;
-      }
-      return 0;
+      return exact && readsThroughIndex && calleeRegister(ins, target) === null && stackWordsExactOf?.(callee) === 0
+        ? Infinity
+        : 0;
     }
     if (calls.declaredParams(callee)?.every((p) => p.spelling !== '') === true) {
       return Infinity;
@@ -5017,12 +5016,28 @@ function measureThumbFrame({
       .map((ins) => statedStackEnd(ins, exact));
     return Math.min(...here, ...succs[b].filter((q) => entryReachable.has(q)).map((q) => atStart[q]));
   };
-  // …at each block's start, with the exact bodies' calls bounding nothing (`exact`) or not
+  // …at each block's start, with the exact bodies' calls bounding nothing (`exact`) or not. Only a
+  // block some read reaches is ever asked for its ceiling, so only those are computed where `exact`
+  // asks callees' bodies: a call no read reaches lifts no body.
+  const readBlocks = new Set([...steppedReads.values()].map(({ b }) => b));
+  for (const b of entryReachable) {
+    if (asmBlocks[b].instrs.some((ins) => indexedReadOf.has(ins))) {
+      readBlocks.add(b);
+    }
+  }
+  const afterReads = new Set<number>();
+  for (const work = [...readBlocks].flatMap((b) => succs[b]); work.length > 0;) {
+    const q = work.pop()!;
+    if (entryReachable.has(q) && !afterReads.has(q)) {
+      afterReads.add(q);
+      work.push(...succs[q]);
+    }
+  }
   const clearsBelowAtStartOf = (exact: boolean): number[] => {
     const atStart = asmBlocks.map(() => Infinity);
     for (let changed = true; changed;) {
       changed = false;
-      for (const b of entryReachable) {
+      for (const b of exact ? afterReads : entryReachable) {
         const v = clearsBelowFrom(b, 0, atStart, exact);
         if (v < atStart[b]) {
           atStart[b] = v;
@@ -5034,6 +5049,24 @@ function measureThumbFrame({
   };
   const clearsBelowAtStart = clearsBelowAtStartOf(false);
   const exactClearsBelowAtStart = readsThroughIndex ? clearsBelowAtStartOf(true) : clearsBelowAtStart;
+  // …and the callees a read's ceiling was raised past, once it was: every call reachable after the
+  // read that only its callee's body unbounds, as any one of them would have held the ceiling at 0
+  const exactCalleesAfter = (b: number, i: number): void => {
+    const seen = new Set<number>();
+    for (const work: [number, number][] = [[b, i]]; work.length > 0;) {
+      const [q, from] = work.pop()!;
+      asmBlocks[q].instrs
+        .slice(from)
+        .filter((ins) => isCall(ins) && statedStackEnd(ins, false) === 0 && statedStackEnd(ins, true) === Infinity)
+        .forEach((ins) => exactBodies.set(ins.ops[0] ?? '?', 0));
+      for (const r of succs[q]) {
+        if (entryReachable.has(r) && !seen.has(r)) {
+          seen.add(r);
+          work.push([r, 0]);
+        }
+      }
+    }
+  };
   // …AND ONLY A READ IN agbcc'S OWN `a[i]` SPELLING: the index added to sp itself (`lsl r0, r4, #2
   // / add r0, r0, sp`), then the array's offset (`add r0, #8`), so the base is where agbcc put the
   // array. An index added to a frame address held in a register (`mov r4, sp` or `add r4, sp, #4`,
@@ -5085,7 +5118,11 @@ function measureThumbFrame({
         base.regOff === undefined &&
         indexAddedToSp(b, i, reg(base.base))
       ) {
-        indexedReadBelow.set(ins, clearsBelowFrom(b, i + 1, exactClearsBelowAtStart, true));
+        const below = clearsBelowFrom(b, i + 1, exactClearsBelowAtStart, true);
+        indexedReadBelow.set(ins, below);
+        if (below > indexedReadOf.get(ins)! && below !== clearsBelowFrom(b, i + 1, clearsBelowAtStart, false)) {
+          exactCalleesAfter(b, i + 1);
+        }
       }
     });
   }
@@ -5107,6 +5144,7 @@ function measureThumbFrame({
       steppedReadOf.set(ins, at);
     } else if (clearsBelowFrom(b, i + 1, exactClearsBelowAtStart, true) === Infinity) {
       steppedReadOf.set(ins, low);
+      exactCalleesAfter(b, i + 1);
     }
   }
   // THE FRAME BASE PUBLISHED TO MEMORY: a word store hands `sp + 0` to memory outside the frame

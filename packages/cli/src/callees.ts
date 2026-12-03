@@ -219,7 +219,8 @@ export function guessedArityNote(
   const said: Readonly<Record<CalleeBodyFact, string>> = {
     noHiddenPointer: 'returns no struct through a hidden pointer',
     readsFirst: "reads its first argument register, so the call is passed the earlier call's result left there",
-    stackExact: 'reads no incoming stack word past the ones it loads, so a word staged past those is one it ignores',
+    stackExact:
+      'reads no incoming stack word past the ones it loads, so no word staged past those, or cleared before its call, is one it reads',
   };
   return (
     (guessed.length === 0

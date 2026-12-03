@@ -973,6 +973,20 @@ describe('decompile: a call whose callee body reads no stack word past its own',
     expect(h1).not.toBe(ix);
     expect(() => decompile('f', h1, t)).toThrow();
   });
+  // a call to a body that reads no stack word, made before the read: it bounds no ceiling the read
+  // asks, so its body decided nothing and is not named
+  test('agbcc: a call no read through an index reaches is not named as decided by its body', () => {
+    const e = ix
+      .replace(
+        'h:\n',
+        'e:\n\tldr\tr1, .L3e\n\tstr\tr0, [r1]\n\tbx\tlr\n\t.align\t2, 0\n.L3e:\n\t.word\tgE\n\t.thumb_func\nh:\n',
+      )
+      .replace('\tadd\tsp, sp, #-0x8\n', '\tbl\te\n\tadd\tsp, sp, #-0x8\n');
+    expect(e).not.toBe(ix);
+    const r = decompile('f', e, t);
+    expect(r.source).toContain('e();');
+    expect(r.calleeStackExact).toEqual({ h: 0 });
+  });
   // agbcc's reverse loop over a local array, `add r2, sp, #4` ... `ldr r1, [r2]; sub r2, r2, #4`,
   // reads [sp,#0] below its capture after a call to a body that reads no stack word. The pointer is
   // moved where no step tracks it, so nothing says [sp,#0] is read, and the word must not pass as
