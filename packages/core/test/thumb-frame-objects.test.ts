@@ -1153,3 +1153,17 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     // (outside the entry block: `an incoming stack argument re-read in a loop is the parameter`)
   });
 });
+
+// `u8 x; u8 *q; x = *p; q = &x; take3(&q); return *q + x;`: `&x` stored into `q`, which is read as
+// a self-held slot, and `&q` handed to a callee nothing bounds. The model is per-object, where a
+// self-held slot is never read, so the frame is judged with `q` the published word it was, and
+// refuses as that reading does (frame-objects.ts `auditFrame`, `judge`).
+test('a per-object frame is judged with a spill slot as the published word it was', () => {
+  const pe =
+    'pe:\n\tpush\t{lr}\n\tadd\tsp, sp, #-0x8\n\tldrb\tr1, [r0]\n\tmov\tr0, sp\n\tstrb\tr1, [r0]\n' +
+    '\tstr\tr0, [sp, #0x4]\n\tadd\tr0, sp, #0x4\n\tbl\ttake3\n\tldr\tr0, [sp, #0x4]\n\tldrb\tr0, [r0]\n' +
+    '\tmov\tr1, sp\n\tldrb\tr1, [r1]\n\tadd\tr0, r0, r1\n\tadd\tsp, sp, #0x8\n\tpop\t{r1}\n\tbx\tr1\n';
+  expect(() => decompile('pe', pe, ARMV4T_AGBCC)).toThrow(
+    'the captured address at [sp,#0): the address is published rather than passed as an argument',
+  );
+});

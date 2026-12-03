@@ -506,117 +506,125 @@ function auditFrame({
     });
     return { flow, uses };
   };
-  const { flow, uses } = selfHeldSlots({ irBlocks, objects, facts, classify, reliftGates, gates: spillGates });
-  const windows = escapeWindows(irBlocks, uses, flow, facts, target);
-  const model = chooseFrameModel({ oneObject, uses, merges: flow.merges, windows, returnsWithoutHiddenPointer, fail });
-  // A CAPTURE BELOW THE LOCALS (`captureBelowLocalsRebases`) is no object of its own: only the one
-  // object holds it, rebased (`keepAsOneObject`), so the per-object model refuses it — and so does
-  // the audit, wherever `belowRebaseRefusal` finds it may reach a word C names beneath the locals.
-  const below = new Set([...objects.keys()].filter((off) => off < owned.from));
-  for (const off of below) {
-    const why = belowRebaseRefusal(off, {
-      owned,
-      declaredWordsFrom,
-      uses,
-      flow,
-      irBlocks,
-      usedSlotOffsets,
-      rebasesBelow,
-    });
-    if (why !== null) {
-      fail(why);
-    }
-    if (oneObject === undefined) {
-      model.shapeRefused(belowLocalArea(off, owned));
-    }
-  }
-  if (capturedObjectIsTheWholeFrame) {
-    recheckWholeFramePremise({ uses, returnsWithoutHiddenPointer, fail });
-  }
-  recheckEscapesReliedOn(escapesReliedOn, uses, fail);
-  storedNeverRead(irBlocks, uses, loadedWords, target, fail);
-  // The device pin's trigger: the `readOnlyAddressSinks` registers a frame address was stored to.
-  const sinks = [...new Set([...uses.sourceStores.values()].flat().map((s) => s.sink))];
-  if (oneObject !== undefined) {
-    keepAsOneObject({
+  // The frame is judged with its self-held slots (`selfHeldSlots`), and once more without them
+  // where that reading is not the one object's (below).
+  const judge = ({ flow, uses }: { flow: AddressFlow; uses: FrameUses }): FrameObjectVerdict => {
+    const windows = escapeWindows(irBlocks, uses, flow, facts, target);
+    const model = chooseFrameModel({
       oneObject,
-      irBlocks,
-      objects,
-      below,
       uses,
-      usedSlotOffsets,
+      merges: flow.merges,
+      windows,
       returnsWithoutHiddenPointer,
-      arrayOrder: target.compilerBehaviors.addressTakenArrayOrder,
-      arrayAlignment: target.compilerBehaviors.addressTakenArrayAlignment,
-      bigEndian: target.capabilities.endianness === 'big',
-      storeMotion: pollStoreMotionAt(target.compilerBehaviors),
       fail,
     });
-    return { policy: 'one-object', sinks };
-  }
-  const shapes = objectShapes({
-    objects,
-    uses,
-    owned,
-    declared,
-    usedSlotOffsets,
-    returnsWithoutHiddenPointer,
-    model,
-    fail,
-  });
-  const escapes = frameEscapes({ irBlocks, uses, windows, shapes, owned, declared, usedSlotOffsets });
-  // THE ONE-OBJECT ANSWER, where it is on offer (`chooseFrameModel`: one escape reaches without
-  // bound and every writer is one it can hold, or no address escapes at all) and the per-object
-  // model does not describe the frame: it refused a shape, an object sits over a slot, or the
-  // unbounded reach meets another object, a slot or a word nothing accounts for. Then what the
-  // device may read or the callee may write — or, with no escape, only this function's own
-  // accesses — is kept rather than refused: lift again with the local area as one object in memory
-  // (`keepAsOneObject`). Below the local area are the outgoing arguments and above it the saved
-  // registers, neither of them an object. Where the per-object model does describe the frame —
-  // one object and nothing else in reach — it stands, and the object keeps its own type.
-  // An escape `misses` bounded is asked as the unbounded read it was without that proof
-  // (`ModelChoice.unboundedAt`): the proof may add a per-object lift, never take the one-object one.
-  const answered = (e: FrameEscape): boolean =>
-    model.unboundedAt.has(e.off) &&
-    (e.objectReached !== undefined || e.slotReached !== undefined || e.unaccountedWord !== undefined);
-  if (model.onOffer && (model.refused || shapes.overSlot.length > 0 || escapes.some(answered))) {
-    return {
-      oneObject: reliftRange({
-        declared,
+    // A CAPTURE BELOW THE LOCALS (`captureBelowLocalsRebases`) is no object of its own: only the one
+    // object holds it, rebased (`keepAsOneObject`), so the per-object model refuses it — and so does
+    // the audit, wherever `belowRebaseRefusal` finds it may reach a word C names beneath the locals.
+    const below = new Set([...objects.keys()].filter((off) => off < owned.from));
+    for (const off of below) {
+      const why = belowRebaseRefusal(off, {
+        owned,
+        declaredWordsFrom,
+        uses,
+        flow,
+        irBlocks,
+        usedSlotOffsets,
+        rebasesBelow,
+      });
+      if (why !== null) {
+        fail(why);
+      }
+      if (oneObject === undefined) {
+        model.shapeRefused(belowLocalArea(off, owned));
+      }
+    }
+    if (capturedObjectIsTheWholeFrame) {
+      recheckWholeFramePremise({ uses, returnsWithoutHiddenPointer, fail });
+    }
+    recheckEscapesReliedOn(escapesReliedOn, uses, fail);
+    storedNeverRead(irBlocks, uses, loadedWords, target, fail);
+    // The device pin's trigger: the `readOnlyAddressSinks` registers a frame address was stored to.
+    const sinks = [...new Set([...uses.sourceStores.values()].flat().map((s) => s.sink))];
+    if (oneObject !== undefined) {
+      keepAsOneObject({
+        oneObject,
+        irBlocks,
         objects,
+        below,
         uses,
         usedSlotOffsets,
-        directAccesses,
-        splits: splitsOneObject(target),
-        gates: reliftGates,
-      }),
-    };
-  }
-  // A SELF-HELD SLOT IS READ ONLY IN THE ONE OBJECT: declared as a local of its own, the slot is a
-  // scalar whose address nothing takes, so the recompile forwards the capture to every reload — what
-  // a writer that may reach the slot makes unsound, and what nothing here re-proves for a per-object
-  // frame. The published reading refused every such frame anyway: the slot is an object its
-  // unbounded escape reaches.
-  if (uses.spilledInto.size > 0) {
-    fail(
-      `the captured address at [sp,#${[...uses.spilledInto][0]}) is spilled into a word of the frame, ` +
-        'which is read as the capture only where the frame is kept as one object',
-    );
-  }
-  const failWithheld: Refuse = (why) => fail(model.withheld(why));
-  for (const [off, width] of shapes.overSlot) {
-    failIfSlotKeysIt(off, width, { usedSlotOffsets, objects, foldedHere, fail: failWithheld });
-  }
-  // RULE-MAJOR, not escape-major: every escape is asked a rule before any is asked the next, so
-  // the refusal a function reports does not turn on the order its escapes were found in.
-  for (const gate of gates) {
-    const hit = escapes.find((e) => gate.rejects(e));
-    if (hit !== undefined) {
-      (answered(hit) ? failWithheld : fail)(escapeRefusal(gate.id, hit));
+        returnsWithoutHiddenPointer,
+        arrayOrder: target.compilerBehaviors.addressTakenArrayOrder,
+        arrayAlignment: target.compilerBehaviors.addressTakenArrayAlignment,
+        bigEndian: target.capabilities.endianness === 'big',
+        storeMotion: pollStoreMotionAt(target.compilerBehaviors),
+        fail,
+      });
+      return { policy: 'one-object', sinks };
     }
-  }
-  stampObjects(objects, shapes, uses);
-  return { policy: 'per-object', sinks };
+    const shapes = objectShapes({
+      objects,
+      uses,
+      owned,
+      declared,
+      usedSlotOffsets,
+      returnsWithoutHiddenPointer,
+      model,
+      fail,
+    });
+    const escapes = frameEscapes({ irBlocks, uses, windows, shapes, owned, declared, usedSlotOffsets });
+    // THE ONE-OBJECT ANSWER, where it is on offer (`chooseFrameModel`: one escape reaches without
+    // bound and every writer is one it can hold, or no address escapes at all) and the per-object
+    // model does not describe the frame: it refused a shape, an object sits over a slot, or the
+    // unbounded reach meets another object, a slot or a word nothing accounts for. Then what the
+    // device may read or the callee may write — or, with no escape, only this function's own
+    // accesses — is kept rather than refused: lift again with the local area as one object in memory
+    // (`keepAsOneObject`). Below the local area are the outgoing arguments and above it the saved
+    // registers, neither of them an object. Where the per-object model does describe the frame —
+    // one object and nothing else in reach — it stands, and the object keeps its own type.
+    // An escape `misses` bounded is asked as the unbounded read it was without that proof
+    // (`ModelChoice.unboundedAt`): the proof may add a per-object lift, never take the one-object one.
+    const answered = (e: FrameEscape): boolean =>
+      model.unboundedAt.has(e.off) &&
+      (e.objectReached !== undefined || e.slotReached !== undefined || e.unaccountedWord !== undefined);
+    if (model.onOffer && (model.refused || shapes.overSlot.length > 0 || escapes.some(answered))) {
+      return {
+        oneObject: reliftRange({
+          declared,
+          objects,
+          uses,
+          usedSlotOffsets,
+          directAccesses,
+          splits: splitsOneObject(target),
+          gates: reliftGates,
+        }),
+      };
+    }
+    // A SELF-HELD SLOT IS READ ONLY IN THE ONE OBJECT: declared as a local of its own, the slot is a
+    // scalar whose address nothing takes, so the recompile forwards the capture to every reload — what
+    // a writer that may reach the slot makes unsound, and what nothing here re-proves for a per-object
+    // frame. So where the model is per-object, the frame is judged again with every slot read as the
+    // published word it was (`selfHeldSlots`), whose verdict stands, a refusal or a lift.
+    if (uses.spilledInto.size > 0) {
+      return judge(classify());
+    }
+    const failWithheld: Refuse = (why) => fail(model.withheld(why));
+    for (const [off, width] of shapes.overSlot) {
+      failIfSlotKeysIt(off, width, { usedSlotOffsets, objects, foldedHere, fail: failWithheld });
+    }
+    // RULE-MAJOR, not escape-major: every escape is asked a rule before any is asked the next, so
+    // the refusal a function reports does not turn on the order its escapes were found in.
+    for (const gate of gates) {
+      const hit = escapes.find((e) => gate.rejects(e));
+      if (hit !== undefined) {
+        (answered(hit) ? failWithheld : fail)(escapeRefusal(gate.id, hit));
+      }
+    }
+    stampObjects(objects, shapes, uses);
+    return { policy: 'per-object', sinks };
+  };
+  return judge(selfHeldSlots({ irBlocks, objects, facts, classify, reliftGates, gates: spillGates }));
 }
 
 /** THE BYTES THE ONE-OBJECT RELIFT KEEPS: the declared local area, less the words at either end
