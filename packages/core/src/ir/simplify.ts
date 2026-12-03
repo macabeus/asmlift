@@ -73,8 +73,8 @@ export function simplifyTrivialPhis(fn: Fn, onRemoved?: (param: Value) => void):
  *  are trivial.
  *
  *  `same` is the equality the args are held to. Identity by default, which is the trivial phi
- *  proper; `raise/unpre.ts` passes structural congruence (`ir/entry.ts` `sameAtEntry`) and gets
- *  back the FIRST arg as the class's representative, which it recomputes rather than reads. The
+ *  proper; `raise/unpre.ts` passes structural or linear congruence (`ir/entry.ts` `sameAtEntry`,
+ *  or one linear form modulo 2^32: its `sameLinearForm`) and gets back the FIRST arg as the class's representative, which it recomputes rather than reads. The
  *  self-reference waiver is the same for both, and so is its argument above: the first dynamic
  *  entry arrives on an edge that hands the representative's class.
  *
