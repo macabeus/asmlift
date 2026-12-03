@@ -354,14 +354,15 @@ export function bodyBlockAgrees(n: number, may: Iterable<number>, must: (off: nu
 // reads it) or stored it to a local nothing reads, and they need not: both readings put the same word
 // in the same place and nothing observes it, so passing it prints the behaviour of either. What must
 // hold is that no OTHER reader takes it: a word this function loads, or that an escaped address or an
-// indexed read can reach, refuses below as for any licensed word; and a later call's argument is
+// indexed read can reach, refuses below as for any licensed word, and so does one no call's read
+// words put in the outgoing area where the function forms a frame address; and a later call's argument is
 // never staged before an earlier call (`stagedStackWordReachesOnlyItsCall`, the premise the frontend
 // hands the reader under). So the call takes every word pending at it, `[0, 4m)` for some m at
 // least `n` (and at least one: a call staged nothing takes nothing), contiguous from the area's
 // start and stored on every path; the words past `n` print as trailing arguments.
 // The call ends every pending word beneath the loaded-word bound, licensed or not, and that does not
 // depend on the licence: under the premise none of them is a later call's. Where the staged words
-// are not such a block the call is unlicensed, and (a) and (b) refuse it as before.
+// are not such a block the call is unlicensed, and (a) and (b) refuse it as any other.
 /** THE EXACT BODY'S LICENCE: the staged block `[0, 4m)`, `m >= max(n, 1)`, where the words reaching
  *  the call pending on some path (`may`) are exactly that block and each reaches it on every path
  *  (`must`), else undefined. Offsets are relative to the area's start. */
@@ -743,7 +744,7 @@ export function analyzeOutgoingArgs<C>({
   // exact licence hands the word to `g`, ends it there, and `k` meets nothing pending: (b) has no
   // store to name, and the lift would print `k` without the word its body reads. So where some
   // call was passed a word unread, every call nothing declares whose body proves it reads a stack
-  // word must have been licensed a block. A function with no such pass refuses exactly as before.
+  // word must have been licensed a block.
   if (passedUnread.size > 0) {
     for (const ev of calls) {
       const reads = Math.max(bodyBlock(ev).length, exactOf(ev) ?? 0);
@@ -760,11 +761,11 @@ export function analyzeOutgoingArgs<C>({
   // …AND A WORD PASSED UNREAD MAY BE A LOCAL'S, BENEATH AN ADDRESS. The escape and index clash
   // rests on the layout premise: a word a callee's body READS is its argument, so the area reaches
   // at least that high and every local sits above it, where a pointer formed at a local never
-  // legally reaches down. A word passed unread proves no such thing: it may be the lowest element of an array whose
-  // higher element's address escapes (`k(&v[1])`, `k` reading `p[-1]`) or is indexed below
-  // (`(&v[1])[-i]`), read or written after the call through a base above it. So a word passed unread
-  // must lie below the area some call's read words prove (a declared block, a body's loads), or
-  // this function must form no frame address at all.
+  // legally reaches down. A word passed unread proves no such thing: it may be the lowest element
+  // of an array whose higher element's address escapes (`k(&v[1])`, `k` reading `p[-1]`) or is
+  // indexed below (`(&v[1])[-i]`), read or written after the call through a base above it. So a
+  // word passed unread must lie below the area some call's read words prove (a declared block, a
+  // body's loads, the words an exact body reads), or this function must form no frame address.
   const proven = Math.max(
     0,
     ...calls.map((ev) => 4 * Math.min((blocks.get(ev.call) ?? []).length, passedUnread.get(ev.call) ?? Infinity)),

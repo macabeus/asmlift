@@ -1006,9 +1006,10 @@ export interface FrameLayoutBehaviors {
   // below its array as `add r2, r2, sp` is read as an array at sp: under a declaration leaving a
   // word staged there unstated, it lifts with that word as the array's, faithful to the asm under
   // the declaration where a plain call refuses it. The price is a read with a call nothing
-  // sizes ahead of it, the array's words staged for none (kl2dct `CommonWaitForNextFrame`): it
-  // declines. It is no fact of the ISA, so a second compiler of the same ISA states it rather than
-  // inheriting it from `escapedFrameAddressNamesALocal`.
+  // sizes ahead of it, the array's words staged for none: it declines, unless that call's callee
+  // body reads no stack word (`frontend/thumb.ts` `statedStackEnd`, kl2dct
+  // `CommonWaitForNextFrame` under its context). It is no fact of the ISA, so a second compiler of
+  // the same ISA states it rather than inheriting it from `escapedFrameAddressNamesALocal`.
   stagedStackWordReachesOnlyItsCall?: boolean;
   // A FRAME ADDRESS FORMED BELOW THE LOCALS IS POINTER ARITHMETIC ON THE OBJECT ABOVE IT. A
   // compiler folds the constant of `a[i - 1]`, `(b - 3)[i]` or a copy's first `stwu` displacement

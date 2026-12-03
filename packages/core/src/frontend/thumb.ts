@@ -3758,7 +3758,7 @@ interface LrState {
  *  `add sp, #k` that leaves the depth below 0, or runs where it is not one number, declines. Above
  *  the entry sp is the caller's outgoing stack area, which a body reads only through the stack
  *  parameters `argIndex` mints (`Frontend.liftsIncomingStackAsParams`): `pop {r0}; sub sp, #4; bx
- *  lr` returns its incoming stack word 0, and lifted as `return a0;`. No compiler releases more
+ *  lr` returns its incoming stack word 0, and would lift as `return a0;`. No compiler releases more
  *  than its prologue reserved. */
 function refuseReturnsNotThroughCallersLr(name: string, cfg: ThumbCfg): void {
   const { asmBlocks, succs, entryReachable } = cfg;
@@ -5152,7 +5152,7 @@ function measureThumbFrame({
   // its base on the same store-read-back proof (frontend/stackargs.ts `loadedWordBound`).
   // …and where its ceiling is `Infinity` only because the calls ahead that nothing declares have
   // bodies reading no stack word (`exact` above), it reads from its LOWEST word (`low`), not the
-  // capture's: such a read was no event before that ceiling, so its coarse base would claim words
+  // capture's: such a read is no event under the declarations' ceiling, so its coarse base would claim words
   // it never reaches — pokeemerald's `InitJump` reads its local y through `mov r6, sp; add r6, #0xe`
   // after a call licensed [sp,#0], and the base 0 would name that word the object's and refuse.
   const steppedReadOf = new Map<Instr, number>();

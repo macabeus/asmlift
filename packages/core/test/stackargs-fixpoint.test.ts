@@ -515,7 +515,7 @@ describe('an undeclared call whose callee’s body reads its stack words with no
     expect(r.passedUnread?.get('g')).toBe(0);
   });
 
-  test('…and the lower bound alone leaves it declined, as it did', () => {
+  test('…and the lower bound alone leaves it declined', () => {
     const lower: Ev = { kind: 'call', call: 'g', callee: 'g', declared: null, bodyReads: () => 0 };
     expect(run(line([st(0), lower]), chain(1), 4).blocker).toMatch(/never reloaded and its lower slots are supplied/);
   });
@@ -573,7 +573,8 @@ describe('an undeclared call whose callee’s body reads its stack words with no
       expect(r.blocker).toMatch(/`k`'s body reads 1 incoming stack word, but no block .* `g` was handed a staged word/);
       expect(r.blocks.size).toBe(0);
     }
-    // …and with no word passed unread, a call whose body reads a word staged for none lifts, as it did
+    // …and with no word passed unread the guard asks nothing: a call whose body reads a word staged
+    // for none lifts
     expect(run(line([exactCall('k', 1)]), chain(1), 0).blocker).toBeNull();
     expect(run(line([st(0), st(4), exactCall('six', 2), exactCall('k', 1)]), chain(1), 8).blocker).toBeNull();
   });

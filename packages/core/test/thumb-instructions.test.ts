@@ -181,7 +181,7 @@ describe("a return is a return only through the caller's lr, read from the frame
 
   // Above the entry sp lie the caller's outgoing stack words, which a body reads only through the
   // parameters `argIndex` mints: `pop {r0}` with nothing pushed returns incoming stack word 0, and
-  // lifted as `return a0;`. Where the paths in disagree on the depth, a `pop` may be one too.
+  // would lift as `return a0;`. Where the paths in disagree on the depth, a `pop` may be one too.
   test.each([
     ['a `pop` with nothing pushed', '\tpop\t{r0}\n\tsub\tsp, #4\n\tbx\tlr\n', 'pop {r0}'],
     ['an `add sp` past the frame', '\tadd\tsp, #4\n\tpop\t{r0}\n\tsub\tsp, #8\n\tbx\tlr\n', 'add sp, #4'],
