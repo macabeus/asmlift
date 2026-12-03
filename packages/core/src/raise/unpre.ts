@@ -28,7 +28,9 @@
 // reload's `reload_cse_move2add` (reload1.c:9535) builds a register's new constant offset from the
 // old one already in it, so PRE's `x - 21`, inserted beside `x - 45` at the end of a dispatch, is
 // emitted as `subs r3, #0x2d; adds r3, #0x18` there and as `x - 21` in the arm that computes it —
-// one value on both edges into a case fallen into, spelled two ways (`synthetic:sw_fallpre_m2a`).
+// one value on both edges into a case fallen into, spelled two ways (`synthetic:sw_fallpre_m2a_chain`;
+// `synthetic:sw_fallpre_m2a` pins the plainer pair, `-90 + x` in the dispatch against `x - 90` in the
+// arm, both built from `x`).
 // `linearTerms` (ir/bits.ts) reads both as leaves times coefficients plus a constant; reading only
 // through `clonable` ops of a full word, where add/sub/shl/mul/neg are exact modulo 2^32, the two
 // forms agree on every leaf and on the constant modulo 2^32 exactly when they are one word. The
