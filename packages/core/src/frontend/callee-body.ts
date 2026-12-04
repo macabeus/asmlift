@@ -515,7 +515,7 @@ function liftedReads(
       return {
         ...(readsFirstArgument(fn, forced) ? { readsFirst: true as const } : {}),
         bound: Math.max(params.length, passesFirst ? 1 : 0),
-        stack: words > 0 && !everyReg ? undefined : words,
+        stack: words,
         ...(exactStack?.(fn) === true ? { stackExact: words } : {}),
         ...(everyReg ? { everyArgReg: true as const } : {}),
         ...noHiddenPointer,
@@ -537,10 +537,11 @@ function liftedReads(
  *  (`evenWordAlignedArgs`: O32 `int f(int, int, int, long long)` leaves a3 empty and passes the
  *  `long long` at 16(sp)), a minted register may be that skipped word, which no caller writes;
  *  taken as an argument it hands the callee whatever the caller left there, and gives a caller
- *  that never wrote it a parameter it does not have. So there the stack words count only where
- *  every register below them is one the body reads. A call in `forced` (taken at every argument
- *  register its incoming value may still sit in, for the register bound) is no read: it takes the
- *  skipped register too. */
+ *  that never wrote it a parameter it does not have. So there a licence passes the stack words a
+ *  body loads only where every register below them is one the body reads
+ *  (`CalleeReadsEveryArgRegister`). A call in `forced` (taken at every argument register its
+ *  incoming value may still sit in, for the register bound) is no read: it takes the skipped
+ *  register too. */
 function readsEveryArgReg(fn: Fn, target: TargetDescription, forced: ReadonlySet<string>): boolean {
   const used = new Set<unknown>();
   for (const b of fn.blocks) {
@@ -754,7 +755,9 @@ function handsBackNoPointer(fn: Fn, target: TargetDescription): boolean {
  *  and answering nothing where they do. Where the body lifts it is the lift's count (the whole body,
  *  every path); where it does not, the frontend's scan of its straight-line entry
  *  (`Frontend.entryStackWords`, or a Thumb body's halfwords: frontend/thumb-entry.ts), which sees
- *  only the words loaded before the first branch, and so says less. */
+ *  only the words loaded before the first branch, and so says less. It counts the words LOADED, not
+ *  the registers before them: where an 8-aligned argument may skip a register, a licence that passes
+ *  that many words asks `CalleeReadsEveryArgRegister` beside it. */
 export type CalleeStackWords = (callee: string) => number | undefined;
 
 /** WHAT A CALLEE'S BODY SAYS OF EVERY STACK WORD IT READS: `n` where the body reads incoming stack

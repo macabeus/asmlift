@@ -746,6 +746,13 @@ describe('a callee body that proves every incoming stack word it reads', () => {
     expect(r.stackWords('rd1')).toBe(0);
     expect(r.stackWordsExact('rd1')).toBe(0);
     expect(r.readsEveryArgRegister('rd1')).toBe(false);
+    // the loaded words are counted whatever registers the body reads; the register question is the
+    // licence's to ask beside them
+    const rd5 = '00000088 <rd5>:\n  88:\tlw\tv0,16(sp)\n  8c:\tjr\tra\n  90:\taddu\tv0,v0,a0\n';
+    const r5 = readsOf(mips + rd5, TOOLCHAIN_TARGETS[id].description);
+    expect(r5.stackWords('rd5')).toBe(1);
+    expect(r5.stackWordsExact('rd5')).toBe(1);
+    expect(r5.readsEveryArgRegister('rd5')).toBe(false);
   });
   // a frontend that does not show its lift reads the incoming area only through minted parameters
   test('mwcc_242_81: a body that lifts proves its lower bound and nothing past it', () => {

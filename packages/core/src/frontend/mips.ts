@@ -3081,11 +3081,13 @@ function liftOnce(
       // stored again (`outgoingWordState`), as frontend/stackargs.ts's dataflow ends it at the call
       // whose block held it. A block not filled yet holds no state, so each licence is judged again
       // once every block is (`bodyLicences`).
-      // A CALLEE WHOSE BODY PROVES EVERY STACK WORD IT READS (`calleeBody.stackWordsExact`: a body
-      // that lifts naming no sp but its own frame adjustment, `mipsLiftsIncomingStackAsParams`) is
-      // handed every word staged for it, read or not (frontend/stackargs.ts, "AN EXACT BODY",
-      // `exactBodyBlock`): `g(x, gB, gC, 3, 1)` to a `g` that ignores its fifth passes the 1. What
-      // Thumb needs beside that licence it has here already, or does not need:
+      // ON IDO, A CALLEE WHOSE BODY PROVES EVERY STACK WORD IT READS (`calleeBody.stackWordsExact`: a
+      // body that lifts naming no sp but its own frame adjustment, `mipsLiftsIncomingStackAsParams`)
+      // is handed every word staged for it, read or not (frontend/stackargs.ts, "AN EXACT BODY",
+      // `exactBodyBlock`): `g(x, gB, gC, 3, 1)` to a `g` that ignores its fifth passes the 1. Not on
+      // gcc 2.7.2 or kmc, whose first local may sit where that word does (below), so a call there is
+      // passed only the words its callee's body loads. What Thumb needs beside that licence it has
+      // here already, or does not need:
       //   - no other reader takes such a word. This function loads none (`loadedWordBound`), and
       //     licenses nothing in a frame with a local area (`frame`), the only frame a register formed
       //     from sp lifts in, so no escaped address, index or capture reaches one;
@@ -3136,28 +3138,32 @@ function liftOnce(
         const must = (o: number) =>
           ssa.writtenOnEveryPath(stackSlot(STACK_ARGS_AT + o), bi, () => false) &&
           !outgoingWordReaches(STACK_ARGS_AT + o, bi, 'taken', wordsHere);
-        // a body that proves every word it reads takes every word staged for it, read or not, where
-        // it reads every argument register (frontend/callee-body.ts `CalleeReadsEveryArgRegister`):
-        // one that reads fewer may take a `long long` that skips a3, and what sits in a3 and from
-        // 16(sp) up may be this function's temporaries and a dead spill (gcc 2.7.2 spills a DImode
-        // `isqrt64` argument to 16/20(sp) and never loads it)
-        const exact = options.calleeBody?.stackWordsExact?.(callee);
+        // a body is passed staged words only where it reads every argument register
+        // (frontend/callee-body.ts `CalleeReadsEveryArgRegister`): one that reads fewer may take a
+        // `long long` that skips a3, and what sits in a3 and from 16(sp) up may be this function's
+        // temporaries and a dead spill (gcc 2.7.2 spills a DImode `isqrt64` argument to 16/20(sp)
+        // and never loads it)
+        if (options.calleeBody?.readsEveryArgRegister?.(callee) !== true) {
+          return undefined;
+        }
+        // A body that proves every word it reads takes every word staged for it, read or not, on IDO
+        // only: there a dead local never sits in the outgoing area. Where the locals start at the end
+        // of the outgoing area (`compilerBehaviors.o32LocalArea` 'above-outgoing-area', gcc 2.7.2 and
+        // kmc), a frame whose widest call takes no stack word keeps its first local at 16(sp), and a
+        // local stored but never loaded leaves no local area (`measureO32Frame`): `volatile u32 v;
+        // v = x * 5; g(x, gB, gC, 3);` and `g(x, gB, gC, 3, x * 5)` compile to the same bytes on gcc
+        // 2.7.2, as do `u32 t[2]; t[0] = x; t[1] = gB; g(x, gB, gC, 3);` and `g(x, gB, gC, 3, x, gB)`
+        // on both. A word the body never reads is then as much the local as an argument, so the
+        // argument count is not decidable, and the call there is passed exactly the words its body
+        // loads (`bodyBlockAgrees` below). IDO keeps its locals above the saved registers, where no
+        // call's stack word lies.
+        const exact =
+          target.compilerBehaviors.o32LocalArea === 'above-outgoing-area'
+            ? undefined
+            : options.calleeBody?.stackWordsExact?.(callee);
         if (exact !== undefined) {
-          const block =
-            options.calleeBody?.readsEveryArgRegister?.(callee) === true ? exactBodyBlock(exact, may, must) : undefined;
-          // …and only up to the words the body reads where a dead local may sit there. Where the
-          // locals start at the end of the outgoing area (`compilerBehaviors.o32LocalArea`
-          // 'above-outgoing-area', gcc 2.7.2 and kmc), a frame whose widest call takes no stack word
-          // keeps its first local at 16(sp), and a local stored but never loaded leaves no local area
-          // (`measureO32Frame`): `volatile u32 v; v = x * 5; g(x, gB, gC, 3);` and `g(x, gB, gC, 3,
-          // x * 5)` compile to the same bytes on gcc 2.7.2, as do `u32 t[2]; t[0] = x; t[1] = gB;
-          // g(x, gB, gC, 3);` and `g(x, gB, gC, 3, x, gB)` on both. A word the body never reads is
-          // then as much the local as an argument, so the argument count is not decidable. IDO keeps
-          // its locals above the saved registers, where no call's stack word lies.
-          if (
-            block === undefined ||
-            (block.length > exact && target.compilerBehaviors.o32LocalArea === 'above-outgoing-area')
-          ) {
+          const block = exactBodyBlock(exact, may, must);
+          if (block === undefined) {
             return undefined;
           }
           bodyLicences.set(ins, { bi, here: wordsHere, n: block.length, reads: exact, callee });
