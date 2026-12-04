@@ -86,7 +86,14 @@ import {
 } from './jump-table';
 import { opaqueDest } from './opaque';
 import { MIPS_FP_REG, O32_GPR_NAME, isSplatMips, mipsEvenFpKey, parseSplatMips } from './splat';
-import { type ArgSlots, incomingStackArgKey, mintArgSlotHoles, stackArgSlots, stackSlotKey } from './ssa';
+import {
+  type ArgSlots,
+  incomingStackArgKey,
+  mintArgSlotHoles,
+  someLayoutInstr,
+  stackArgSlots,
+  stackSlotKey,
+} from './ssa';
 import {
   makeSsaBuilder,
   recordAsmLayout,
@@ -3113,6 +3120,8 @@ function liftOnce(
         // on every path where this function's own declaration surely puts one of its integer word
         // parameters (`ownLeadingWordParamsOn`, the rule frontend/call-plan.ts `decideGap` reads a
         // gap by): that is a parameter it has, passed on (`g(x, gB, gC, 3, 1)` leaves x in a0).
+        // Asked `orRead`, since IDO's home store `sw a0,32(sp)` reads a0, and a read of the entry
+        // value is still the entry value; `decideGap` and the save-slot test ask without it.
         const own = ownDeclarationOf(name, prototypes, options.contextOwnProto);
         const surelyOwn = own?.proves === true ? ownLeadingWordParamsOn(name, own.proto, target) : 0;
         if (
@@ -3898,20 +3907,15 @@ function condValue(
  *  `addu …,sp`), into the incoming words. So a lift that formed one says nothing: the only `sp` a
  *  body that says yes names, outside a memory operand's base, is its own `addiu sp,sp,±N`. */
 const mipsLiftsIncomingStackAsParams = (fn: Fn): boolean =>
-  fn.asmLayout !== undefined &&
-  ![...fn.asmLayout.values()].some(({ body }) =>
-    body.some((text) => {
-      const [mnemonic, rest = ''] = text.replace(/\s*<[^>]*>$/, '').split(/\s+(.*)/);
-      const ops = rest === '' ? [] : rest.split(',').map((o) => o.trim());
-      const adjustsSp =
-        (mnemonic === 'addiu' || mnemonic === 'addi') &&
-        ops.length === 3 &&
-        isStackPtr(ops[0]) &&
-        isStackPtr(ops[1]) &&
-        gasIntLiteral(ops[2]) !== null;
-      return !adjustsSp && ops.some(isStackPtr);
-    }),
-  );
+  someLayoutInstr(fn, ({ mnemonic, ops }) => {
+    const adjustsSp =
+      (mnemonic === 'addiu' || mnemonic === 'addi') &&
+      ops.length === 3 &&
+      isStackPtr(ops[0]) &&
+      isStackPtr(ops[1]) &&
+      gasIntLiteral(ops[2]) !== null;
+    return !adjustsSp && ops.some(isStackPtr);
+  }) === false;
 
 /** The MIPS-II / IDO frontend, registered for the `mips` target. */
 export const mipsFrontend: Frontend = {

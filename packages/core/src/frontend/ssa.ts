@@ -737,6 +737,24 @@ export function recordAsmLayout(
   return layout;
 }
 
+/** Whether some instruction of `fn`'s layout record (`recordAsmLayout`) satisfies `test`, read back
+ *  from its text as a mnemonic and comma-split operands without the symbol `layoutText` appends;
+ *  undefined where the lift recorded none. An operand holding a comma (Thumb's `[sp,#4]`) comes
+ *  back split. */
+export function someLayoutInstr(
+  fn: Fn,
+  test: (ins: { mnemonic: string; ops: string[] }) => boolean,
+): boolean | undefined {
+  return fn.asmLayout === undefined
+    ? undefined
+    : [...fn.asmLayout.values()].some(({ body }) =>
+        body.some((text) => {
+          const [mnemonic, rest = ''] = text.replace(/\s*<[^>]*>$/, '').split(/\s+(.*)/);
+          return test({ mnemonic, ops: rest === '' ? [] : rest.split(',').map((o) => o.trim()) });
+        }),
+      );
+}
+
 export function makeSsaBuilder(
   name: string,
   blockCount: number,

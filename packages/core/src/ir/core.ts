@@ -85,11 +85,14 @@ export interface AsmBlockLayout {
  *  frontend can make. The IR keeps the CFG and drops the order, since `fn.blocks` is a list passes
  *  are free to rewrite (raise/reroll.ts moves a block ahead of another, and inserts one).
  *
- *  The reader is the return-tail chooser (structure/cross-jumped-tail.ts). Where the compiler
+ *  The main reader is the return-tail chooser (structure/cross-jumped-tail.ts). Where the compiler
  *  cross-jumps return tails (target.ts `crossJumpsReturnTails`), the layout tells a tail the source
- *  wrote once from one it wrote into every arm, and the CFG cannot. Keyed by Block OBJECT, so a
- *  clone re-keys it (cli/src/report.ts `structuredCloneFn`). A block a pass created has no entry,
- *  and every reader takes a missing entry as "no evidence". Recorded by the Thumb and MIPS
+ *  wrote once from one it wrote into every arm, and the CFG cannot. The others: the unfolded
+ *  branch constant (structure/unfolded-branch-constant.ts) asks only whether a block has a place in
+ *  the asm, and a frontend's `liftsIncomingStackAsParams` scans the bodies for a register formed
+ *  from sp (frontend/ssa.ts `someLayoutInstr`). Keyed by Block OBJECT, so a clone re-keys it
+ *  (cli/src/report.ts `structuredCloneFn`). A block a pass created has no entry, and every reader
+ *  takes a missing entry as "no evidence". Recorded by the Thumb and MIPS
  *  frontends only: no mark is read on mwcc (it declares neither `crossJumpsReturnTails` nor an
  *  unfolded taken-edge constant), so frontend/ppc.ts records none until one is, and a PPC lift's
  *  `asmLayout` is undefined.

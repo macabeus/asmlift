@@ -77,6 +77,7 @@ import {
   recordAsmLayout,
   registerArgSlots,
   registerLiveIns,
+  someLayoutInstr,
   stackArgKey,
   stackArgSlots,
   stackSlotKey,
@@ -8614,14 +8615,7 @@ export const thumbFrontend: Frontend = {
   // words beside its stack words and reads `s.a[i]` through `add r1, r1, sp`. So a lift that formed
   // one says nothing.
   liftsIncomingStackAsParams: (fn) =>
-    fn.asmLayout !== undefined &&
-    ![...fn.asmLayout.values()].some(({ body }) =>
-      body.some((text) => {
-        const [mnemonic, rest = ''] = text.replace(/\s*<[^>]*>$/, '').split(/\s+(.*)/);
-        const ins = { mnemonic, ops: rest === '' ? [] : rest.split(',').map((o) => o.trim()) };
-        return capturesSp(ins) || computesFrameAddress(ins);
-      }),
-    ),
+    someLayoutInstr(fn, (ins) => capturesSp(ins) || computesFrameAddress(ins)) === false,
   returnsThroughReturnReg,
 };
 

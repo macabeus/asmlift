@@ -535,7 +535,7 @@ describe('O32: a word an exact body is passed unread', () => {
   4c:	li	a0,5
   50:	li	a1,6
   54:	li	a2,7
-  58:	jal	0 <ign5>
+  58:	jal	0 <r5>
   5c:	li	a3,8
   60:	lw	ra,20(sp)
   64:	jr	ra
