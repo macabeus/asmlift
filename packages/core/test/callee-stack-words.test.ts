@@ -610,8 +610,49 @@ describe('O32: a word an exact body is passed unread', () => {
  158:	lw	ra,20(sp)
  15c:	jr	ra
  160:	addiu	sp,sp,24
+
+00000164 <read_then_ign2>:
+ 164:	addiu	sp,sp,-24
+ 168:	sw	ra,20(sp)
+ 16c:	li	t6,9
+ 170:	sw	t6,16(sp)
+ 174:	li	a0,1
+ 178:	li	a1,2
+ 17c:	li	a2,3
+ 180:	jal	10 <r5>
+ 184:	li	a3,4
+ 188:	move	a0,v0
+ 18c:	jal	1e8 <ign2>
+ 190:	li	a1,6
+ 194:	lw	ra,20(sp)
+ 198:	jr	ra
+ 19c:	addiu	sp,sp,24
+
+000001a0 <read_then_loop>:
+ 1a0:	addiu	sp,sp,-24
+ 1a4:	sw	ra,20(sp)
+ 1a8:	li	t6,9
+ 1ac:	sw	t6,16(sp)
+ 1b0:	li	a0,1
+ 1b4:	li	a1,2
+ 1b8:	li	a2,3
+ 1bc:	jal	10 <r5>
+ 1c0:	li	a3,4
+ 1c4:	move	a0,v0
+ 1c8:	jal	1e8 <ign2>
+ 1cc:	li	a1,6
+ 1d0:	sw	v0,16(sp)
+ 1d4:	bnez	v0,1c4 <read_then_loop+0x24>
+ 1d8:	nop
+ 1dc:	lw	ra,20(sp)
+ 1e0:	jr	ra
+ 1e4:	addiu	sp,sp,24
+
+000001e8 <ign2>:
+ 1e8:	jr	ra
+ 1ec:	addu	v0,a0,a1
 `;
-  const dump = `\nprobe.o:     file format elf32-tradbigmips\n\nSYMBOL TABLE:\n00000000 g     F .text\t00000010 ign5\n00000010 g     F .text\t00000018 r5\n00000028 g     F .text\t00000044 unread_then_read\n0000006c g     F .text\t00000044 unread_twice\n000000b0 g     F .text\t00000034 one_path\n000000e4 g     F .text\t00000030 staged_once\n00000114 g     F .text\t00000050 restaged_in_loop\n\n\nRELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n00000044 R_MIPS_26         ign5\n00000058 R_MIPS_26         r5\n00000088 R_MIPS_26         ign5\n0000009c R_MIPS_26         ign5\n000000d0 R_MIPS_26         ign5\n00000100 R_MIPS_26         ign5\n00000130 R_MIPS_26         ign5\n00000144 R_MIPS_26         ign5\n\n\n`;
+  const dump = `\nprobe.o:     file format elf32-tradbigmips\n\nSYMBOL TABLE:\n00000000 g     F .text\t00000010 ign5\n00000010 g     F .text\t00000018 r5\n00000028 g     F .text\t00000044 unread_then_read\n0000006c g     F .text\t00000044 unread_twice\n000000b0 g     F .text\t00000034 one_path\n000000e4 g     F .text\t00000030 staged_once\n00000114 g     F .text\t00000050 restaged_in_loop\n00000164 g     F .text\t0000003c read_then_ign2\n000001a0 g     F .text\t00000048 read_then_loop\n000001e8 g     F .text\t00000008 ign2\n\n\nRELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n00000044 R_MIPS_26         ign5\n00000058 R_MIPS_26         r5\n00000088 R_MIPS_26         ign5\n0000009c R_MIPS_26         ign5\n000000d0 R_MIPS_26         ign5\n00000100 R_MIPS_26         ign5\n00000130 R_MIPS_26         ign5\n00000144 R_MIPS_26         ign5\n00000180 R_MIPS_26         r5\n0000018c R_MIPS_26         ign2\n000001bc R_MIPS_26         r5\n000001c8 R_MIPS_26         ign2\n\n\n`;
   describe.each(['ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'] as const)('%s', (t) => {
     const lift = (sym: string): string => {
       try {
@@ -631,6 +672,12 @@ describe('O32: a word an exact body is passed unread', () => {
       expect(lift('unread_twice')).toMatch(/ign5\(1, 2, 3, 4, 9\);\n {4}return ign5\(5, 6, 7, 8\);/);
       expect(lift('restaged_in_loop')).toMatch(
         /the call to 'ign5' at 0x144 takes the 0 stack word\(s\) its callee's body loads, but the word at 16\(sp\), past them, reaches it stored on some path/,
+      );
+      // the word r5 read and took: a callee that reads two registers and no stack word is handed
+      // none of it whether or not it reads every argument register, since nothing is passed
+      expect(lift('read_then_ign2')).toMatch(/return ign2\(r5\(1, 2, 3, 4, 9\), 6\);/);
+      expect(lift('read_then_loop')).toMatch(
+        /the call to 'ign2' at 0x1c8 takes the 0 stack word\(s\) its callee's body loads, but the word at 16\(sp\), past them, reaches it stored on some path/,
       );
     });
     test('a word staged on one path only is no block of the call', () => {

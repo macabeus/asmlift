@@ -166,6 +166,7 @@ export type CalleeBodyReaders = {
   bound: CalleeBodyBound;
   stackWords: CalleeStackWords;
   stackWordsExact: CalleeStackWordsExact;
+  readsEveryArgRegister: CalleeReadsEveryArgRegister;
   returnsNoHiddenPointer: CalleeReturnsNoHiddenPointer;
   readsFirstArgument: CalleeReadsFirstArgument;
 };
@@ -284,6 +285,10 @@ export function calleeBodyReads(
         const words = read(callee).stackExact;
         return noted(callee, words, words !== undefined);
       },
+      readsEveryArgRegister: (callee) => {
+        const yes = read(callee).everyArgReg === true;
+        return noted(callee, yes, yes);
+      },
       returnsNoHiddenPointer: (callee) => {
         const yes = read(callee).noHiddenPointer === true;
         return noted(callee, yes, yes);
@@ -361,6 +366,8 @@ interface BodyReads {
   readonly bound?: number;
   readonly stack?: number;
   readonly stackExact?: number;
+  /** it reads every argument register, or the ABI skips none (`CalleeReadsEveryArgRegister`) */
+  readonly everyArgReg?: true;
   /** it returns no struct through a hidden pointer (`CalleeReturnsNoHiddenPointer`) */
   readonly noHiddenPointer?: true;
   /** it reads its first argument register's incoming value (`CalleeReadsFirstArgument`) */
@@ -509,7 +516,8 @@ function liftedReads(
         ...(readsFirstArgument(fn, forced) ? { readsFirst: true as const } : {}),
         bound: Math.max(params.length, passesFirst ? 1 : 0),
         stack: words > 0 && !everyReg ? undefined : words,
-        ...(exactStack?.(fn) === true && everyReg ? { stackExact: words } : {}),
+        ...(exactStack?.(fn) === true ? { stackExact: words } : {}),
+        ...(everyReg ? { everyArgReg: true as const } : {}),
         ...noHiddenPointer,
       };
     }
@@ -765,14 +773,22 @@ export type CalleeStackWords = (callee: string) => number | undefined;
  *  Not the entry scan of a body that does not lift (`Frontend.entryStackWords`, a Thumb body's
  *  halfwords), which sees the straight-line entry only, nor a body on the lift's own call cycle.
  *  A word a caller stages past `n` is read by no one in the callee, so passing it or not passing it
- *  is one behaviour (frontend/stackargs.ts, "AN EXACT BODY"). Where an 8-aligned argument may skip
- *  a register (`evenWordAlignedArgs`), the body must also read every argument register
- *  (`readsEveryArgReg`), as for the lower bound: one that reads fewer takes fewer register words
- *  (`isqrt64(s64)` reads a0:a1), so a caller's a2, a3 and words at 16(sp) are as likely its own
- *  temporaries and a dead spill as arguments, and passing them prints a parameter list no source had.
+ *  is one behaviour (frontend/stackargs.ts, "AN EXACT BODY"). That says which words the body READS,
+ *  not how many the call PASSES: where an 8-aligned argument may skip a register, a licence that
+ *  passes staged words asks `CalleeReadsEveryArgRegister` beside it.
  *  KNOWN GAP: a call inside the body is taken at the words its own layout says; a hand-written
  *  callee that calls with sp still inside the caller's area could hand those words on unseen. */
 export type CalleeStackWordsExact = (callee: string) => number | undefined;
+
+/** WHETHER A CALLEE'S BODY READS EVERY ARGUMENT REGISTER (`readsEveryArgReg`), off the lift that
+ *  answers `CalleeStackWordsExact`; true on an ABI that never skips one (no `evenWordAlignedArgs`),
+ *  false wherever no lift answers. Where an 8-aligned argument may skip a register, a body that
+ *  reads fewer takes fewer register words (`isqrt64(s64)` reads a0:a1), so a caller's a2, a3 and
+ *  words at 16(sp) are as likely its own temporaries and a dead spill as arguments, and passing them
+ *  prints a parameter list no source had: a licence that passes staged words to such a callee asks
+ *  this (frontend/mips.ts `licensedStackWords`). One that passes none (a call handed no word because
+ *  an earlier call took it) does not. */
+export type CalleeReadsEveryArgRegister = (callee: string) => boolean;
 
 /** Reads the incoming stack words the straight-line entry of `callee` in a text of the frontend's
  *  input format loads (`Frontend.entryStackWords`). */

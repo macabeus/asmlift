@@ -23672,10 +23672,12 @@ export const SYNTHETIC: SynthSpec[] = [
   //     bound: CONTROL, stays declined on every toolchain.
   //   stkword_tk: a call to `stkw_tkg`, whose body reads no stack word, after `stkw_tkk` took the
   //     word at 16(sp): the word is not stored again, and the later call is handed none of it.
+  //   stkword_tk2: tk's last call to `stkw_tk2`, which reads a0 and a1 only. Handed no word, the
+  //     call asks only that the body reads none, not that it reads every argument register.
   // O32 reads an exact body too (frontend/mips.ts `mipsLiftsIncomingStackAsParams`), where the callee's
   // lift reads every argument register (frontend/callee-body.ts `readsEveryArgReg`: an 8-aligned
   // argument may leave one empty), and the caller writes each register or passes on its own declared
-  // word parameter there. So pass, s0 and tk lift on ido7.1, gcc2.7.2kmc and gcc2.7.2; six's
+  // word parameter there. So pass, s0, tk and tk2 lift on ido7.1, gcc2.7.2kmc and gcc2.7.2; six's
   // `stkw_six` and p5's `stkw_p5k` ignore their first registers, so those cells decline there.
   {
     sym: 'stkword_u5',
@@ -23782,6 +23784,29 @@ export const SYNTHETIC: SynthSpec[] = [
       'u32 stkw_tkg();\nu32 stkw_tkk();\nu32 stkword_tk(u32 x);',
     proto: { stkw_use: { params: 4, returnsVoid: true }, stkw_tkg: { returns: 'u32' }, stkw_tkk: { returns: 'u32' } },
   },
+  {
+    sym: 'stkword_tk2',
+    src:
+      'extern u32 gA[16];\n' +
+      'extern u32 gB, gC, gZ;\n' +
+      'void stkw_use(u32 a, u32 b, u32 c, u32 d);\n' +
+      'u32 stkw_tkg(u32 a, u32 b, u32 c, u32 d) { stkw_use(a, b, c, d); return a; }\n' +
+      'u32 stkw_tkk(u32 a, u32 b, u32 c, u32 d, u32 e) { stkw_use(a, b, c, d); return e; }\n' +
+      'u32 stkw_tk2(u32 a, u32 b) { stkw_use(a, b, a, b); return b; }\n' +
+      'u32 stkword_tk2(u32 x) { u32 r = stkw_tkg(x, gB, gC, gZ); r += stkw_tkk(r, x, 1, 2, gA[0]); return r + stkw_tk2(r, x); }',
+    features: ['multi-arg', 'global'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'],
+    ctx:
+      'extern u32 gA[16];\nextern u32 gB, gC, gZ;\nvoid stkw_use(u32 a, u32 b, u32 c, u32 d);\n' +
+      'u32 stkw_tkg();\nu32 stkw_tkk();\nu32 stkw_tk2();\nu32 stkword_tk2(u32 x);',
+    proto: {
+      stkw_use: { params: 4, returnsVoid: true },
+      stkw_tkg: { returns: 'u32' },
+      stkw_tkk: { returns: 'u32' },
+      stkw_tk2: { returns: 'u32' },
+    },
+  },
+
   // kl2dct's `CommonWaitForNextFrame`: a local `u16 *p[2]` filled, read through a runtime index in a
   // loop, then a call to a K&R-declared callee whose body reads no stack word (there `rand.h`'s
   // `void thunk_UpdateRng();`, an ARM body behind a veneer). The read clears the array's words only

@@ -3136,10 +3136,15 @@ function liftOnce(
         const must = (o: number) =>
           ssa.writtenOnEveryPath(stackSlot(STACK_ARGS_AT + o), bi, () => false) &&
           !outgoingWordReaches(STACK_ARGS_AT + o, bi, 'taken', wordsHere);
-        // a body that proves every word it reads takes every word staged for it, read or not
+        // a body that proves every word it reads takes every word staged for it, read or not, where
+        // it reads every argument register (frontend/callee-body.ts `CalleeReadsEveryArgRegister`):
+        // one that reads fewer may take a `long long` that skips a3, and what sits in a3 and from
+        // 16(sp) up may be this function's temporaries and a dead spill (gcc 2.7.2 spills a DImode
+        // `isqrt64` argument to 16/20(sp) and never loads it)
         const exact = options.calleeBody?.stackWordsExact?.(callee);
         if (exact !== undefined) {
-          const block = exactBodyBlock(exact, may, must);
+          const block =
+            options.calleeBody?.readsEveryArgRegister?.(callee) === true ? exactBodyBlock(exact, may, must) : undefined;
           if (block === undefined) {
             return undefined;
           }
