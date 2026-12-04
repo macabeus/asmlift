@@ -504,13 +504,12 @@ function liftedReads(
         target.returnReg === target.argRegs[0] && !declaresVoidReturn(table[callee]) && returnsUntouched(fn);
       const top = Math.max(0, ...params.map((p) => (entryArgRank(p) ?? -1) + 1));
       const words = Math.max(0, top - target.argRegs.length);
-      const stack =
-        words > 0 && target.evenWordAlignedArgs === true && !readsEveryArgReg(fn, target, forced) ? undefined : words;
+      const everyReg = target.evenWordAlignedArgs !== true || readsEveryArgReg(fn, target, forced);
       return {
         ...(readsFirstArgument(fn, forced) ? { readsFirst: true as const } : {}),
         bound: Math.max(params.length, passesFirst ? 1 : 0),
-        stack,
-        ...(exactStack?.(fn) === true && stack !== undefined ? { stackExact: stack } : {}),
+        stack: words > 0 && !everyReg ? undefined : words,
+        ...(exactStack?.(fn) === true && everyReg ? { stackExact: words } : {}),
         ...noHiddenPointer,
       };
     }
@@ -766,7 +765,11 @@ export type CalleeStackWords = (callee: string) => number | undefined;
  *  Not the entry scan of a body that does not lift (`Frontend.entryStackWords`, a Thumb body's
  *  halfwords), which sees the straight-line entry only, nor a body on the lift's own call cycle.
  *  A word a caller stages past `n` is read by no one in the callee, so passing it or not passing it
- *  is one behaviour (frontend/stackargs.ts, "AN EXACT BODY").
+ *  is one behaviour (frontend/stackargs.ts, "AN EXACT BODY"). Where an 8-aligned argument may skip
+ *  a register (`evenWordAlignedArgs`), the body must also read every argument register
+ *  (`readsEveryArgReg`), as for the lower bound: one that reads fewer takes fewer register words
+ *  (`isqrt64(s64)` reads a0:a1), so a caller's a2, a3 and words at 16(sp) are as likely its own
+ *  temporaries and a dead spill as arguments, and passing them prints a parameter list no source had.
  *  KNOWN GAP: a call inside the body is taken at the words its own layout says; a hand-written
  *  callee that calls with sp still inside the caller's area could hand those words on unseen. */
 export type CalleeStackWordsExact = (callee: string) => number | undefined;

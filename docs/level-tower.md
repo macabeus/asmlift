@@ -288,12 +288,13 @@ asm ─▶ lift ─▶ idiom fold ─▶ recover types ─▶ structure ─▶ L
   past them (`CalleeStackWordsExact`, `frontend/callee-body.ts`), a word staged past those is read
   by no one, so passing it as an ignored argument and keeping it as a dead local are one behaviour,
   and the licence passes it without deciding which it was (`frontend/stackargs.ts`, "AN EXACT
-  BODY"; O32 licenses the same in `frontend/mips.ts` `lowerJal`, in a frame with no local area). That rests on no other reader taking the word, so a function that moves a frame address
-  where no step tracks it (a pointer walked down from a local's capture) is not licensed it, nor is
-  one that forms any frame address, unless another call's body loads the word and so puts it in the
-  outgoing area, beneath every local. The same body lets a read through an index before a call to
-  it clear the words beneath the read where the body reads no stack word at all: the call bounds no
-  ceiling. The contrapositive still
+  BODY"; O32 licenses the same in `frontend/mips.ts` `lowerJal`, in a frame with no local area, to
+  a callee that reads every argument register). That rests on no other reader taking the word, so
+  a function that moves a frame address where no step tracks it (a pointer walked down from a
+  local's capture) is not licensed it, nor is one that forms any frame address, unless another
+  call's body loads the word and so puts it in the outgoing area, beneath every local. The same
+  body lets a read through an index before a call to it clear the words beneath the read where the
+  body reads no stack word at all: the call bounds no ceiling. The contrapositive still
   owes what every compiler behavior owes: the universal grounded in the compiler's source and
   re-measurable from a committed probe (`corpus/agbcc-restage.s`, and `corpus/*-outarea.txt` for the
   start offsets), and its residue, every producer

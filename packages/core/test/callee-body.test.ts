@@ -734,11 +734,15 @@ describe('a callee body that proves every incoming stack word it reads', () => {
   });
   // the O32 lift reads the incoming area past the home words only through the parameters it mints
   // (frontend/mips.ts `mipsLiftsIncomingStackAsParams`; its compiled bodies are
-  // callee-stack-words.test.ts's), so a body that lifts naming no sp proves its words
+  // callee-stack-words.test.ts's), so a body that lifts naming no sp proves its words, where it
+  // reads every argument register (`readsEveryArgReg`): rd1 reads a0 alone, and may take a `long
+  // long` in a0:a1, so what a caller left in a2, a3 and at 16(sp) is no argument it shows
   test.each(['ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'] as const)('%s: a body that lifts proves its words', (id) => {
-    const r = readsOf(mips, TOOLCHAIN_TARGETS[id].description);
+    const rd4 = '00000078 <rd4>:\n  78:\taddu\tv0,a0,a1\n  7c:\taddu\tv0,v0,a2\n  80:\tjr\tra\n  84:\taddu\tv0,v0,a3\n';
+    const r = readsOf(mips + rd4, TOOLCHAIN_TARGETS[id].description);
+    expect(r.stackWordsExact('rd4')).toBe(0);
     expect(r.stackWords('rd1')).toBe(0);
-    expect(r.stackWordsExact('rd1')).toBe(0);
+    expect(r.stackWordsExact('rd1')).toBeUndefined();
   });
   // a frontend that does not show its lift reads the incoming area only through minted parameters
   test('mwcc_242_81: a body that lifts proves its lower bound and nothing past it', () => {
