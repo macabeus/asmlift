@@ -121,7 +121,7 @@ import { defaultJobs } from './run/default-jobs';
 import { acquireBenchLock, benchLockStatus, concurrentSweepRefusal, readBenchLock, registerHeavyJob } from './run/lock';
 import { type Tier, emptySelectionError, orchestrate, tierIsFiltered } from './run/orchestrate';
 import { preflightRefusals, runIsWholeTier, runTakesTheBenchLock } from './run/preflight';
-import { claimer, partPath, planCases, runDir } from './run/queue';
+import { claimer, partPath, planCases, runDir, selectionHoldsBigFan } from './run/queue';
 import { parseShard, runCases } from './run/runner';
 import { smoke } from './run/smoke';
 import { verify } from './run/verify';
@@ -342,20 +342,30 @@ switch (command) {
       console.error(preflight.refusals.join('\n\n'));
       process.exit(1);
     }
+    // Does the selection hold a big fan (run/queue.ts `BIG_FAN`)? Its shard is priced above the
+    // others. Asked only by a run that prices itself: a shard child's parent did. A scoped run
+    // counts its rows for it, which costs the case load `orchestrate` pays anyway.
+    const pricesItself = runTakesTheBenchLock(runOpts);
+    const scopedCases =
+      !pricesItself || tiers.some((t) => !tierIsFiltered(t, opts)) ? undefined : tiers.flatMap((t) => casesFor(t));
+    const bigFan =
+      pricesItself &&
+      selectionHoldsBigFan(
+        tiers,
+        scopedCases?.map((c) => c.id),
+      );
     // How many shards, read ONCE: `defaultJobs` reads available memory, and the admission below and
     // the orchestrator must agree on the count it priced.
-    const jobs = opts.serial ? 1 : Number(opts.jobs ?? defaultJobs());
+    const jobs = opts.serial
+      ? 1
+      : Number(opts.jobs ?? defaultJobs(undefined, undefined, undefined, pricesItself ? bigFan : true));
     // what the admission check priced this run at, carried into its record so that a job started
     // after it subtracts what this one has not taken yet
     let runNeed: number | undefined;
     // MEMORY, for the run as a whole — a shard child is exempt like every verdict above, because its
-    // parent priced it. A scoped run starts as many shards as it has rows, up to `jobs`; counting
-    // them costs the case load `orchestrate` pays anyway, so only a scoped run pays it here.
-    if (runTakesTheBenchLock(runOpts) && Number.isInteger(jobs) && jobs >= 1) {
-      const rows = tiers.some((t) => !tierIsFiltered(t, opts))
-        ? undefined
-        : tiers.reduce((n, t) => n + casesFor(t).length, 0);
-      const req = runRequest(jobs, rows);
+    // parent priced it. A scoped run starts as many shards as it has rows, up to `jobs`.
+    if (pricesItself && Number.isInteger(jobs) && jobs >= 1) {
+      const req = runRequest(jobs, scopedCases?.length, undefined, bigFan);
       runNeed = req.needBytes;
       admitOrExit(req, 1);
     }
