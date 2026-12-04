@@ -23649,11 +23649,12 @@ export const SYNTHETIC: SynthSpec[] = [
     proto: { g: { params: 1, returnsVoid: true } },
   },
   // A WORD STAGED FOR A CALLEE THAT NEVER READS IT (frontend/stackargs.ts, "AN EXACT BODY"). agbcc
-  // never loads an unused stack parameter, so a callee's body bounds its stack words only from below,
-  // except where the body proves every word it reads (frontend/callee-body.ts
-  // `CalleeStackWordsExact`: a Thumb body that lifts). A word staged past those is read by no one, so
-  // the call takes it whatever the source called it. The callees are defined in the unit and nothing
-  // tells asmlift their arity, as kl2dct's `sub_080292CC` calls an undeclared `sub_08028DAC`.
+  // never loads an unused stack parameter, so a callee's body bounds its stack words only from
+  // below, except where the body proves every word it reads (frontend/callee-body.ts
+  // `CalleeStackWordsExact`: a Thumb or O32 body that lifts). A word staged past those is read by
+  // no one, so the call takes it whatever the source called it. The callees are defined in the unit
+  // and nothing tells asmlift their arity, as kl2dct's `sub_080292CC` calls an undeclared
+  // `sub_08028DAC`.
   //   stkword_u5: `stkw_g5` ignores its fifth argument; agbcc lifts the five-argument call.
   //   stkword_six: the same call twice around a six-argument call whose body loads both its stack
   //     words: each call takes its own block (`sub_080292CC`'s pair, `sub_08028DAC` and
@@ -23683,8 +23684,8 @@ export const SYNTHETIC: SynthSpec[] = [
   // lift reads every argument register (frontend/callee-body.ts `readsEveryArgReg`: an 8-aligned
   // argument may leave one empty), and the caller writes each register or passes on its own declared
   // word parameter there. gcc 2.7.2 and kmc pass no word past the ones the body reads, since a dead
-  // local may sit there (stkword_dead). So pass and s0 lift on ido7.1 and tk on all three; six's
-  // `stkw_six` and p5's `stkw_p5k` ignore their first registers, so those cells decline there.
+  // local may sit there (stkword_dead). So pass and s0 lift on ido7.1, and tk and tk2 on all three;
+  // six's `stkw_six` and p5's `stkw_p5k` ignore their first registers, so those cells decline there.
   {
     sym: 'stkword_u5',
     src:

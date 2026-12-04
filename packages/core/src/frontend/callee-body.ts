@@ -769,16 +769,14 @@ export type CalleeStackWords = (callee: string) => number | undefined;
  *      every other access there, a narrow or indexed read, an address of it handed on (`h(&e)`, a
  *      `va_list`), a branch out of the function that hands the area to another body, and on Thumb a
  *      store, refused the lift or is absent, so the highest minted parameter is the highest word
- *      read. (An O32 callee may write its incoming area: its home words `[0, 16)`, which hold no
- *      staged argument, and a stack parameter it assigns in place, which reads nothing.);
+ *      read (an O32 callee may write its incoming area: its home words `[0, 16)`, which hold no
+ *      staged argument, and a stack parameter it assigns in place, which reads nothing);
  *    - a straight-line ARM body the scan answers for (frontend/arm-body.ts), which names no sp: it
  *      reads none.
  *  Not the entry scan of a body that does not lift (`Frontend.entryStackWords`, a Thumb body's
  *  halfwords), which sees the straight-line entry only, nor a body on the lift's own call cycle.
  *  A word a caller stages past `n` is read by no one in the callee, so passing it or not passing it
- *  is one behaviour (frontend/stackargs.ts, "AN EXACT BODY"). That says which words the body READS,
- *  not how many the call PASSES: where an 8-aligned argument may skip a register, a licence that
- *  passes staged words asks `CalleeReadsEveryArgRegister` beside it.
+ *  is one behaviour (frontend/stackargs.ts, "AN EXACT BODY").
  *  KNOWN GAP: a call inside the body is taken at the words its own layout says; a hand-written
  *  callee that calls with sp still inside the caller's area could hand those words on unseen. */
 export type CalleeStackWordsExact = (callee: string) => number | undefined;

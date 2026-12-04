@@ -212,8 +212,8 @@ describe('O32: the same licence, past a0..a3 at 16(sp)', () => {
     // 20(sp) for `g6` (which loads only 16(sp), and reads no word past it) would be hidden, and
     // `g6` would be passed one word short.
     test('a value one call took, stored again for the next, is staged for it', () => {
-      // KNOWN COST on gcc: f5 (f6) takes 16(sp) (and 20), so no local sits below 24 there, but the
-      // licence asks the callee's body alone, and g6 reads no word at 20
+      // KNOWN COST on gcc 2.7.2 and kmc: f5 (f6) takes 16(sp) (and 20), so no local sits below 24
+      // there, but the licence asks the callee's body alone, and g6 reads no word at 20
       if (!passesUnread) {
         for (const sym of ['restaged_higher', 'restaged_same_word']) {
           expect(lift(sym)).toMatch(keepsDecline(sym, 'g6'));
@@ -523,17 +523,19 @@ describe('O32: a stack word staged once before a loop', () => {
   });
 });
 
-// A WORD PASSED UNREAD IS NO LATER CALL'S. The exact licence hands an earlier call every word staged
-// for it, and rests on no compiler's staging order to stay sound: a call ends the words it took
-// (`outgoingWordState`), so a later call that meets one is not handed it, and its guess still sees
-// the store reaching it and refuses, unless its callee's body reads no stack word. Hand-written,
-// since every O32 compiler restages a word after each call that took it (`restaged`): `ign5` reads
-// a0..a3 and no stack word, `r5` its fifth.
+// A WORD PASSED UNREAD IS NO LATER CALL'S. On IDO the exact licence hands an earlier call every
+// word staged for it, and rests on no compiler's staging order to stay sound: a call ends the words
+// it took (`outgoingWordState`), so a later call that meets one is not handed it, and its guess
+// still sees the store reaching it and refuses, unless its callee's body reads no stack word.
+// Hand-written, since every O32 compiler restages a word after each call that took it (`restaged`):
+// `ign5` reads a0..a3 and no stack word, `ign2` a0 and a1 and no stack word, `r5` its fifth.
 //   - `unread_then_read`: r5's word staged before ign5, which takes it unread;
 //   - `unread_twice`: ign5 called twice, the word staged once: the second call reads none of it;
 //   - `one_path`: the word staged on one path to the call only;
 //   - `staged_once`: the control, staged on every path for the one call that takes it;
-//   - `restaged_in_loop`: unread_twice's second call in a loop whose latch stores the word again.
+//   - `restaged_in_loop`: unread_twice's second call in a loop whose latch stores the word again;
+//   - `read_then_ign2`: r5 reads and takes the word, then ign2 is called, handed none of it;
+//   - `read_then_loop`: read_then_ign2's second call in a loop whose latch stores the word again.
 describe('O32: a word an exact body is passed unread', () => {
   const text = `
 00000000 <ign5>:
