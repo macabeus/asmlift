@@ -90,7 +90,8 @@ export const PEAK_BYTES = {
   /** a `bench run` shard; one shard ranking the corpus's dearest row measured 1.95 GB */
   shard: SHARD_BYTES,
   /** the one shard of a `bench run` that is ranking a BIG fan (`run/queue.ts` `BIG_FAN`, and its
-   *  claimer hands out one of those at a time): the largest, 64,320 candidates, measured 3.15 GB */
+   *  claimer hands out one of those at a time): the largest, 64,320 candidates, measured 2.93 GB,
+   *  and 3.30 GB with file-backed resident pages counted */
   shardBigFan: 3.3e9,
   /** `bench fan <row>`: one row ranked or enumerated in one process, which is what a shard does
    *  with it, so it is budgeted as one shard. The dearest row's fan measured 1.77 GB */

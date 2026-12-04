@@ -51,7 +51,7 @@ export interface Plan extends PlanKey {
 }
 
 /** A fan of this many candidates or more is a BIG fan. One shard ranking the corpus's largest
- *  (64,320) measured 3.15 GB over its process tree, above the `SHARD_BYTES` a shard is admitted at,
+ *  (64,320) measured 2.93 GB over its process tree, above the `SHARD_BYTES` a shard is admitted at,
  *  and the claim order hands out the dearest rows first — so at `--jobs N` the N largest fans ran
  *  together, and a `--jobs 2` run was killed for low memory (docs/bench-cost.md §5). The four rows
  *  at or above this size are 64,320 / 51,040 / 44,640 / 11,616; the next is under 10,000. */

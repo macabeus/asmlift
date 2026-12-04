@@ -4287,9 +4287,69 @@ and is never whole, so it blocks no edit, no run and no sweep.
 On 2026-10-20 a `bench run --jobs 3` held 2.80 GB of its 7.5 GB budget 919 s in, which is the
 gap a reading of that moment alone would hand to the next job. A command that does not fit is
 REFUSED with both numbers and the next step. It is not queued. `bench run` names the largest
-`--jobs` that fits. A run without `--jobs` already sizes itself to fit (`run/default-jobs.ts`), so
-on this host, quiet, it starts the same 3 shards. `ASMLIFT_MEM_ADMISSION=off` skips the check and says so. It exists for a host whose
+`--jobs` that fits. A run without `--jobs` sizes itself (`run/default-jobs.ts`), and to RAM alone:
+see the next section. `ASMLIFT_MEM_ADMISSION=off` skips the check and says so. It exists for a host whose
 reading is wrong, not for running two heavy jobs at once.
+
+### One big fan at a time, and a default `--jobs` sized to RAM
+
+On **2026-12-04** a full `pnpm bench run` on this host was killed for low memory three times: twice
+at the default shard count, which was 3, and once at `--jobs 2`, each time in the real tier. Three
+things were wrong, and each was measured the same day, quiet, at 593976d4, with a sampler that
+reads the run's whole process tree every second. The table gives anonymous memory plus swap, the
+figure the peaks above are in, and beside it the same with file-backed resident pages counted
+(`RssAnon + RssFile + VmSwap`), which is nearer what the machine has to find:
+
+- **A shard ranking a big fan costs more than a shard was priced at.** One shard alone on the
+  corpus's largest fan held 2.93 GB over its tree, 3.30 GB with file pages, against the 2.5 GB of
+  `SHARD_BYTES`.
+- **The big fans ran together.** The queue hands out the dearest rows first, and the three dearest
+  kleod rows enumerate 64,320, 51,040 and 44,640 candidates, so at `--jobs N` the N largest fans
+  started in the same second.
+- **The default counted zram.** It was the number of 2.5 GB shards that fit in what admission
+  counts, `MemAvailable` plus the zram credit: 5.8 + 3.5 = 9.3 GB here, so 3.
+
+| command                                                                                 | measured   | peak (tree) | with file pages |    wall | largest process |
+| --------------------------------------------------------------------------------------- | ---------- | ----------: | --------------: | ------: | --------------: |
+| `pnpm bench run --tier real --only PauseMenuScreenHandler --jobs 1` (fan 64,320)        | 2026-12-04 |     2.93 GB |         3.30 GB |   814 s |         2.14 GB |
+| `pnpm bench run --tier real --only AthleticChallengeScrollUpdate --jobs 1` (fan 51,040) | 2026-12-04 |     2.42 GB |         2.78 GB |   230 s |         2.06 GB |
+| the same, with the not-compiled digest hashed a source at a time                        | 2026-12-04 |     2.31 GB |         2.69 GB |   222 s |         1.61 GB |
+| `pnpm bench run --tier real --project kleod --jobs 2` (51 rows), one big fan at a time  | 2026-12-04 |     5.06 GB |         5.53 GB | 1,591 s |         2.34 GB |
+
+**One big fan at a time.** The plan a fanned run writes lists the rows whose committed `fanSize`
+is 10,000 or more (`run/queue.ts` `BIG_FAN`; four kleod rows today, the fourth at 11,616, and no
+other row above 10,000). A shard claims one of them only while it holds the run directory's
+`heavy-token`, and gives the token back when it asks for its next row. A shard that meets a big fan
+while another shard holds the token passes it over and takes the next other row; once only big
+fans are left it is done, and the holder ranks them one after the other. In the `--jobs 2` kleod
+run above one shard ranked the four big fans in sequence (817, 460, 214 and 93 s, no two
+overlapping) while the other measured the remaining 47 rows in 406 s and exited. The run's peak
+was 5.06 GB (5.53 GB with file pages), with the machine's `MemAvailable` never under 1.7 GB. No `--jobs 2` figure exists
+without the gate: that size is the one that was killed. The price is wall clock, since a run
+cannot end before its big fans have been ranked in sequence, 1,584 s of the 1,591 s here. A row the
+committed artifact has no `fanSize` for (new, or declined last time) is not gated, because nobody
+has counted its fan. Which shard measures a row is not in the artifact: all 51 rows of that run
+equal the committed rows on every field but `rankSeconds`.
+
+**Admission prices that shard apart.** A run whose selection holds a big fan needs 3.3 GB for one
+shard (`PEAK_BYTES.shardBigFan`: the 2.93 GB measured, and level with the 3.30 GB that counts file
+pages) and 2.5 GB for each further shard, so
+`--jobs 2` is 5.8 GB and `--jobs 3` is 8.3 GB. A run with no big fan is priced as before.
+
+**The default `--jobs` is sized to RAM.** It is the most shards whose need fits in `MemAvailable`
+less what registered jobs have still to take and the 0.5 GB reserve, with no zram credit, and
+still at most the CPU count, `MemTotal / 2.5 GB` and 8. On this host, quiet at 5.8 GB of
+`MemAvailable`, a full run now starts 1 shard, and a run with no big fan 2. An explicit `--jobs` is
+judged as before, against the reading with the zram credit: `--jobs 2` (5.8 GB against 9.3 − 0.5)
+is admitted here, and it is the size to ask for on this host when nothing else is running.
+
+**The digest no longer joins the fan's sources.** A stillborn fan publishes a digest of its
+not-compiled sources. It was hashed from one string joining all of them, about 440 MB on the
+51,040-candidate fan, right after ranking: the shard went from 1.60 GB to 2.06 GB for a second.
+The hash is now fed a source at a time and that step is flat (1.60 GB before and after it), with
+the same digest. The row's tree peak barely moved, 2.42 to 2.31 GB, because it falls one second
+earlier, while the four compile workers are alive, and that second's reading moves with how far
+the workers have got when the sampler looks.
 
 **A whole-corpus `bench sweep` takes a sweep record in the register**, so a full bench refuses to
 start beside one, and it refuses to start beside a full bench. Only `--only`, `--asm-dir`, or
