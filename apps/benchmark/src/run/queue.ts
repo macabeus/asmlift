@@ -4,6 +4,7 @@
 //
 //   results/.<tier>.run/plan.json          the rows, in claim order, and the tree they were planned on
 //   results/.<tier>.run/claims/<k>         row k taken — created exclusively (O_EXCL), never rewritten
+//   results/.<tier>.run/heavy-token        held by the one shard ranking a big fan (see `claimer`)
 //   results/.<tier>.run/part-<g>-<s>.json  what shard s of generation g finished or skipped, flushed per row
 //
 // WHY A QUEUE. A tier ends when its dearest row ends, whatever the scheduling; what the scheduling
@@ -43,7 +44,18 @@ export interface PlanKey {
 export interface Plan extends PlanKey {
   /** row ids in claim order */
   ids: string[];
+  /** indices into `ids` of the rows with a BIG fan (`BIG_FAN` candidates or more in the committed
+   *  artifact): `claimer` hands out one of them at a time across every shard. Absent in a plan
+   *  written before the field existed, which is then claimed with no such limit. */
+  heavy?: number[];
 }
+
+/** A fan of this many candidates or more is a BIG fan. One shard ranking the corpus's largest
+ *  (64,320) measured 3.15 GB over its process tree, above the `SHARD_BYTES` a shard is admitted at,
+ *  and the claim order hands out the dearest rows first — so at `--jobs N` the N largest fans ran
+ *  together, and a `--jobs 2` run was killed for low memory (docs/bench-cost.md §5). The four rows
+ *  at or above this size are 64,320 / 51,040 / 44,640 / 11,616; the next is under 10,000. */
+export const BIG_FAN = 10_000;
 
 /** A shard's part file: the tier file's shape, plus the rows it SKIPPED (toolchain unavailable),
  *  so the stitch can tell a skipped row from a lost one. */
@@ -75,13 +87,53 @@ export function recordedRankSeconds(results: readonly FunctionResult[]): Map<str
   return out;
 }
 
+/** Current row id → the tier of every row whose recorded fan is a BIG one (`BIG_FAN`), re-keyed as
+ *  `recordedRankSeconds` is. A row with no recorded `fanSize` — new, or declined last time — is not
+ *  in it: nobody has counted its fan. */
+export function recordedBigFans(results: readonly FunctionResult[]): Map<string, FunctionResult['tier']> {
+  const out = new Map<string, FunctionResult['tier']>();
+  for (const [id, r] of rekeyToCurrent(results, realRowIdentities())) {
+    if (typeof r.asmlift?.fanSize === 'number' && r.asmlift.fanSize >= BIG_FAN) {
+      out.set(id, r.tier);
+    }
+  }
+  return out;
+}
+
+export interface CommittedPrices {
+  seconds: Map<string, number>;
+  /** the rows with a big fan, and the tier each is in */
+  bigFans: Map<string, FunctionResult['tier']>;
+  unreadable?: string;
+}
+
+let committed: CommittedPrices | undefined;
+
 /** The committed artifact's prices, and why there are none when it will not parse — the caller
- *  says so and plans in dataset order. */
-export function committedRankSeconds(): { seconds: Map<string, number>; unreadable?: string } {
-  const a = readWorktreeArtifact();
-  return a.results
-    ? { seconds: recordedRankSeconds(a.results) }
-    : { seconds: new Map(), ...(a.unreadable ? { unreadable: a.unreadable } : {}) };
+ *  says so and plans in dataset order. Read once per process: the admission check and the plan ask
+ *  for it in turn, and only the two maps are kept, not the artifact's rows. */
+export function committedPrices(): CommittedPrices {
+  if (committed === undefined) {
+    const a = readWorktreeArtifact();
+    committed = a.results
+      ? { seconds: recordedRankSeconds(a.results), bigFans: recordedBigFans(a.results) }
+      : { seconds: new Map(), bigFans: new Map(), ...(a.unreadable ? { unreadable: a.unreadable } : {}) };
+  }
+  return committed;
+}
+
+/** The plan indices of `ids` that name a big fan, in plan order. */
+export const heavyIndices = (ids: readonly string[], bigFans: { has(id: string): boolean }): number[] =>
+  ids.flatMap((id, k) => (bigFans.has(id) ? [k] : []));
+
+/** Does a run over `tiers` hold a big fan? `ids` are the selected rows of a scoped run, and
+ *  undefined for a run of whole tiers, which holds every big fan of those tiers. */
+export function selectionHoldsBigFan(
+  tiers: readonly Tier[],
+  ids: readonly string[] | undefined,
+  bigFans: ReadonlyMap<string, FunctionResult['tier']> = committedPrices().bigFans,
+): boolean {
+  return ids === undefined ? [...bigFans.values()].some((t) => tiers.includes(t)) : ids.some((id) => bigFans.has(id));
 }
 
 export function writePlan(dir: string, plan: Plan): void {
@@ -148,30 +200,104 @@ const alive = (pid: number): boolean => {
   }
 };
 
+export const heavyTokenPath = (dir: string): string => join(dir, 'heavy-token');
+
+/** Remove a token a killed shard left behind. The ORCHESTRATOR's step, once, before it spawns a
+ *  shard, on a fresh run and on a `--resume` alike: a shard never breaks a token, because from
+ *  inside the queue a dead holder and a holder still ranking look the same. */
+export function clearHeavyToken(dir: string): void {
+  rmSync(heavyTokenPath(dir), { force: true });
+}
+
+/** Create `path` exclusively holding `who`; false when it already exists. */
+function createExclusive(path: string, who: string): boolean {
+  let fd: number;
+  try {
+    fd = openSync(path, 'wx');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') {
+      throw e;
+    }
+    return false;
+  }
+  writeFileSync(fd, who);
+  closeSync(fd);
+  return true;
+}
+
 /** A claimer over the plan in `dir`. It stops claiming once the orchestrator named by
  *  `ORCHESTRATOR_PID_ENV` is gone: a `kill -9` of the orchestrator orphans its shards, and an
  *  orphan still claiming would race the next `--resume` for the same rows, writing into a
- *  generation that has already been stitched. */
+ *  generation that has already been stitched.
+ *
+ *  ONE BIG FAN AT A TIME. A row the plan lists as `heavy` is claimed only by the process holding
+ *  the directory's `heavy-token`, a file created exclusively like a claim. The holder keeps it
+ *  while it ranks the row and gives it back at the start of its next `claim()`. A claimer that
+ *  meets a heavy row while another holds the token passes it over, takes the next row that is not
+ *  heavy, and tries the passed-over rows first on every later call. Once only heavy rows are left
+ *  and the token is held elsewhere it returns undefined: the holder's own next calls take them, one
+ *  after the other. So the run's memory peak holds one big fan, never `--jobs` of them, at the
+ *  price of ranking the big fans in sequence. */
 export function claimer(dir: string, who: string, orchestrator = Number(process.env[ORCHESTRATOR_PID_ENV])): Claimer {
-  const total = readPlan(dir)?.ids.length ?? 0;
+  const plan = readPlan(dir);
+  const total = plan?.ids.length ?? 0;
+  const heavy = new Set(plan?.heavy ?? []);
+  const claimPath = (k: number): string => join(dir, 'claims', String(k));
+  const token = heavyTokenPath(dir);
+  let holding = false;
+  const release = (): void => {
+    if (holding) {
+      rmSync(token, { force: true });
+      holding = false;
+    }
+  };
+  /** Take heavy row `k`: 'taken', 'gone' (another claimer has it), or 'busy' (the token is held). */
+  const takeHeavy = (k: number): 'taken' | 'gone' | 'busy' => {
+    if (existsSync(claimPath(k))) {
+      return 'gone';
+    }
+    if (!createExclusive(token, who)) {
+      return 'busy';
+    }
+    if (createExclusive(claimPath(k), who)) {
+      holding = true;
+      return 'taken';
+    }
+    rmSync(token, { force: true });
+    return 'gone';
+  };
   // Claims are only ever CREATED during a run, so every index below the cursor is taken by
-  // someone and this process never has to look back.
+  // someone — or is a heavy row in `passed` — and this process never has to look back further.
   let cursor = 0;
+  /** heavy rows met while another claimer held the token, in plan order */
+  let passed: number[] = [];
   return {
     claim() {
+      release();
       if (Number.isInteger(orchestrator) && orchestrator > 0 && !alive(orchestrator)) {
         return undefined;
       }
+      for (const k of passed) {
+        const got = takeHeavy(k);
+        if (got === 'busy') {
+          break;
+        }
+        passed = passed.filter((p) => p !== k);
+        if (got === 'taken') {
+          return k;
+        }
+      }
       for (; cursor < total; cursor++) {
-        try {
-          const fd = openSync(join(dir, 'claims', String(cursor)), 'wx');
-          writeFileSync(fd, who);
-          closeSync(fd);
-          return cursor++;
-        } catch (e) {
-          if ((e as NodeJS.ErrnoException).code !== 'EEXIST') {
-            throw e;
+        if (heavy.has(cursor)) {
+          const got = takeHeavy(cursor);
+          if (got === 'taken') {
+            return cursor++;
           }
+          if (got === 'busy') {
+            passed.push(cursor);
+          }
+        } else if (createExclusive(claimPath(cursor), who)) {
+          return cursor++;
         }
       }
       return undefined;
