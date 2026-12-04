@@ -23818,7 +23818,7 @@ export const SYNTHETIC: SynthSpec[] = [
       'extern u32 gB, gC, gZ;\n' +
       'void stkw_g4(u32 a, u32 b, u32 c, u32 d) { gZ = a + b * c + d; }\n' +
       'u32 stkword_dead(u32 x) { u32 t[2]; t[0] = x; t[1] = gB; stkw_g4(x, gB, gC, 3); return 0; }',
-    features: ['multi-arg', 'global', 'array'],
+    features: ['multi-arg', 'global'],
     toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'],
     ctx: 'extern u32 gB, gC, gZ;\nvoid stkw_g4();\nu32 stkword_dead(u32 x);',
     proto: { stkw_g4: { returnsVoid: true } },
