@@ -386,4 +386,100 @@ Disassembly of section .text:
  520:	lw	s0,24(sp)
  524:	jr	ra
  528:	addiu	sp,sp,40
- 52c:	nop
+
+0000052c <ign5>:
+ 52c:	mult	a1,a2
+ 530:	mflo	a1
+ 534:	addu	v0,a0,a1
+ 538:	nop
+ 53c:	jr	ra
+ 540:	addu	v0,v0,a3
+
+00000544 <callign>:
+ 544:	addiu	sp,sp,-32
+ 548:	sw	ra,24(sp)
+ 54c:	li	v0,1
+ 550:	sw	v0,16(sp)
+ 554:	lui	a1,0x0
+ 558:	lw	a1,0(a1)
+ 55c:	lui	a2,0x0
+ 560:	lw	a2,0(a2)
+ 564:	jal	52c <ign5>
+ 568:	li	a3,3
+ 56c:	lw	ra,24(sp)
+ 570:	jr	ra
+ 574:	addiu	sp,sp,32
+
+00000578 <callign_all>:
+ 578:	addiu	sp,sp,-32
+ 57c:	sw	ra,24(sp)
+ 580:	move	v0,a0
+ 584:	lw	v1,16(v0)
+ 588:	sw	v1,16(sp)
+ 58c:	lw	a0,0(v0)
+ 590:	lw	a1,4(v0)
+ 594:	lw	a2,8(v0)
+ 598:	jal	52c <ign5>
+ 59c:	lw	a3,12(v0)
+ 5a0:	lw	ra,24(sp)
+ 5a4:	jr	ra
+ 5a8:	addiu	sp,sp,32
+
+000005ac <ixbody>:
+ 5ac:	addiu	sp,sp,-16
+ 5b0:	move	t0,zero
+ 5b4:	lui	t1,0x0
+ 5b8:	lw	t1,0(t1)
+ 5bc:	sll	v0,t0,0x2
+ 5c0:	addu	v0,v0,sp
+ 5c4:	addu	v1,t0,t1
+ 5c8:	sw	v1,0(v0)
+ 5cc:	addiu	t0,t0,1
+ 5d0:	slti	v0,t0,4
+ 5d4:	bnez	v0,5c0 <ixbody+0x14>
+ 5d8:	sll	v0,t0,0x2
+ 5dc:	addu	v0,a0,a1
+ 5e0:	addu	v0,v0,a2
+ 5e4:	addu	v0,v0,a3
+ 5e8:	lui	v1,0x0
+ 5ec:	lw	v1,0(v1)
+ 5f0:	andi	v1,v1,0x7
+ 5f4:	sll	v1,v1,0x2
+ 5f8:	addu	v1,v1,sp
+ 5fc:	lw	v1,0(v1)
+ 600:	addu	v0,v0,v1
+ 604:	jr	ra
+ 608:	addiu	sp,sp,16
+
+0000060c <callix>:
+ 60c:	addiu	sp,sp,-32
+ 610:	sw	ra,24(sp)
+ 614:	move	v0,a0
+ 618:	lw	v1,16(v0)
+ 61c:	sw	v1,16(sp)
+ 620:	lw	a0,0(v0)
+ 624:	lw	a1,4(v0)
+ 628:	lw	a2,8(v0)
+ 62c:	jal	5ac <ixbody>
+ 630:	lw	a3,12(v0)
+ 634:	lw	ra,24(sp)
+ 638:	jr	ra
+ 63c:	addiu	sp,sp,32
+
+00000640 <calladdr>:
+ 640:	addiu	sp,sp,-40
+ 644:	sw	ra,32(sp)
+ 648:	sw	a0,24(sp)
+ 64c:	jal	0 <nine>
+ 650:	addiu	a0,sp,24
+ 654:	li	v0,4
+ 658:	sw	v0,16(sp)
+ 65c:	lw	a0,24(sp)
+ 660:	li	a1,1
+ 664:	li	a2,2
+ 668:	jal	52c <ign5>
+ 66c:	li	a3,3
+ 670:	lw	ra,32(sp)
+ 674:	jr	ra
+ 678:	addiu	sp,sp,40
+ 67c:	nop

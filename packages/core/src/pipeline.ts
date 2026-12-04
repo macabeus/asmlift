@@ -594,6 +594,7 @@ export function liftStamped(
     given.bound === undefined ||
     given.stackWords === undefined ||
     given.stackWordsExact === undefined ||
+    given.readsEveryArgRegister === undefined ||
     given.returnsNoHiddenPointer === undefined ||
     given.readsFirstArgument === undefined
       ? bodyReadsIn(
@@ -635,6 +636,7 @@ export function liftStamped(
       bound: calleeBodyBound,
       stackWords: given.stackWords ?? read!.stackWords,
       stackWordsExact: given.stackWordsExact ?? read!.stackWordsExact,
+      readsEveryArgRegister: given.readsEveryArgRegister ?? read!.readsEveryArgRegister,
       returnsNoHiddenPointer: noting('noHiddenPointer', given.returnsNoHiddenPointer ?? read!.returnsNoHiddenPointer),
       readsFirstArgument: noting('readsFirst', given.readsFirstArgument ?? read!.readsFirstArgument),
     } satisfies CalleeBodyReaders,

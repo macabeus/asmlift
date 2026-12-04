@@ -23,3 +23,11 @@ int f6(int a, int b, int c, int d, int e, int z) { return sink(a + b + c + d + e
 int restaged(int x) { f5(1, 2, 3, 4, x); return f5(5, 6, 7, 8, x); }
 int restaged_higher(int x, int y) { f5(1, 2, 3, 4, x); return g6(5, 6, 7, 8, y, x); }
 int restaged_same_word(int x, int y, int z) { f6(1, 2, 3, 4, y, x); return g6(5, 6, 7, 8, z, x); }
+extern int gI, gZ;
+void take(int *);
+int ign5(int a, int b, int c, int d, int e) { return a + b * c + d; }
+int callign(int x) { return ign5(x, gI, gZ, 3, 1); }
+int callign_all(int *p) { return ign5(p[0], p[1], p[2], p[3], p[4]); }
+int ixbody(int a, int b, int c, int d, int e) { int v[4]; int i; for (i = 0; i < 4; i++) v[i] = gI + i; return a + b + c + d + v[gI & 7]; }
+int callix(int *p) { return ixbody(p[0], p[1], p[2], p[3], p[4]); }
+int calladdr(int x) { int t = x; take(&t); return ign5(t, 1, 2, 3, 4); }

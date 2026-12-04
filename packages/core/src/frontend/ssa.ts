@@ -147,8 +147,10 @@ export interface SsaBuilder {
   entryValue(reg: string, b: number): Value | undefined;
   /** Whether `reg` still holds its entry value at this point of block `b`, in {@link entryValue}'s
    *  sense, answered without the entry parameter that one hands back. A callee-saved register stored
-   *  to its save slot holds the caller's value, which is no parameter, so asking must not mint one. */
-  holdsEntryValue(reg: string, b: number): boolean;
+   *  to its save slot holds the caller's value, which is no parameter, so asking must not mint one.
+   *  `orRead` answers yes on a path whose read of the register already named the entry parameter
+   *  (a store of it to its home), which the default counts as a definition. */
+  holdsEntryValue(reg: string, b: number, orRead?: boolean): boolean;
   /** Whether block `b` WROTE `reg` since its last call so far (since its start if it made none).
    *  Only a write counts: a read leaves a definition behind but is not one (`writeVar`). */
   writtenSinceCall(reg: string, b: number): boolean;
@@ -733,6 +735,24 @@ export function recordAsmLayout(
     }
   });
   return layout;
+}
+
+/** Whether some instruction of `fn`'s layout record (`recordAsmLayout`) satisfies `test`, read back
+ *  from its text as a mnemonic and comma-split operands without the symbol `layoutText` appends;
+ *  undefined where the lift recorded none. An operand holding a comma (Thumb's `[sp,#4]`) comes
+ *  back split. */
+export function someLayoutInstr(
+  fn: Fn,
+  test: (ins: { mnemonic: string; ops: string[] }) => boolean,
+): boolean | undefined {
+  return fn.asmLayout === undefined
+    ? undefined
+    : [...fn.asmLayout.values()].some(({ body }) =>
+        body.some((text) => {
+          const [mnemonic, rest = ''] = text.replace(/\s*<[^>]*>$/, '').split(/\s+(.*)/);
+          return test({ mnemonic, ops: rest === '' ? [] : rest.split(',').map((o) => o.trim()) });
+        }),
+      );
 }
 
 export function makeSsaBuilder(
@@ -1400,7 +1420,7 @@ export function makeSsaBuilder(
     return walk(b);
   };
 
-  const holdsEntryValue = (reg: string, b: number): boolean => {
+  const holdsEntryValue = (reg: string, b: number, orRead = false): boolean => {
     // A predecessor is known only once filled, and `b` itself only up to here — so a path that comes
     // back round to `b` carries writes this walk has not seen.
     const untouched = (at: number, seen: Set<number>): boolean => {
@@ -1415,8 +1435,13 @@ export function makeSsaBuilder(
     };
     // `decidedLocal` holds a register a call destroyed as well as one this block wrote.
     const clean = (at: number, seen: Set<number>): boolean => {
-      if (defs[at].has(reg) || decidedLocal[at].has(reg)) {
+      if (decidedLocal[at].has(reg)) {
         return false;
+      }
+      const def = defs[at].get(reg);
+      if (def !== undefined) {
+        // a read that resolved to the entry's own parameter: no write and no call since the entry
+        return orRead && preds[0].length === 0 && paramReg.get(def) === reg && irBlocks[0].params.includes(def);
       }
       const ps = distinctPreds(at);
       return ps.length === 0 ? at === 0 : ps.every((p) => untouched(p, seen));

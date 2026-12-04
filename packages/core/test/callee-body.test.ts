@@ -732,16 +732,34 @@ describe('a callee body that proves every incoming stack word it reads', () => {
       undefined,
     );
   });
+  // the O32 lift reads the incoming area past the home words only through the parameters it mints
+  // (frontend/mips.ts `mipsLiftsIncomingStackAsParams`; its compiled bodies are
+  // callee-stack-words.test.ts's), so a body that lifts naming no sp proves its words. Whether it
+  // reads every argument register is its own answer (`readsEveryArgRegister`): rd1 reads a0 alone,
+  // and may take a `long long` in a0:a1, so what a caller left in a2, a3 and at 16(sp) is no
+  // argument a licence that passes words may show, though rd1 surely reads no stack word
+  test.each(['ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'] as const)('%s: a body that lifts proves its words', (id) => {
+    const rd4 = '00000078 <rd4>:\n  78:\taddu\tv0,a0,a1\n  7c:\taddu\tv0,v0,a2\n  80:\tjr\tra\n  84:\taddu\tv0,v0,a3\n';
+    const r = readsOf(mips + rd4, TOOLCHAIN_TARGETS[id].description);
+    expect(r.stackWordsExact('rd4')).toBe(0);
+    expect(r.readsEveryArgRegister('rd4')).toBe(true);
+    expect(r.stackWords('rd1')).toBe(0);
+    expect(r.stackWordsExact('rd1')).toBe(0);
+    expect(r.readsEveryArgRegister('rd1')).toBe(false);
+    // the loaded words are counted whatever registers the body reads; the register question is the
+    // licence's to ask beside them
+    const rd5 = '00000088 <rd5>:\n  88:\tlw\tv0,16(sp)\n  8c:\tjr\tra\n  90:\taddu\tv0,v0,a0\n';
+    const r5 = readsOf(mips + rd5, TOOLCHAIN_TARGETS[id].description);
+    expect(r5.stackWords('rd5')).toBe(1);
+    expect(r5.stackWordsExact('rd5')).toBe(1);
+    expect(r5.readsEveryArgRegister('rd5')).toBe(false);
+  });
   // a frontend that does not show its lift reads the incoming area only through minted parameters
-  test.each(['ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'] as const)(
-    '%s: a body that lifts proves its lower bound and nothing past it',
-    (id) => {
-      const t = TOOLCHAIN_TARGETS[id].description;
-      const r = readsOf(id.startsWith('mwcc') ? ppc : mips, t);
-      expect(r.stackWords('rd1')).toBe(0);
-      expect(r.stackWordsExact('rd1')).toBeUndefined();
-    },
-  );
+  test('mwcc_242_81: a body that lifts proves its lower bound and nothing past it', () => {
+    const r = readsOf(ppc, TOOLCHAIN_TARGETS.mwcc_242_81.description);
+    expect(r.stackWords('rd1')).toBe(0);
+    expect(r.stackWordsExact('rd1')).toBeUndefined();
+  });
 });
 
 // THE TWO LIFTS IT DECIDES, on agbcc -O2's own output. `u5`: `void g(u32 a, u32 b, u32 c, u32 d, u32 e)

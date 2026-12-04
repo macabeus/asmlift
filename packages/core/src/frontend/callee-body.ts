@@ -166,6 +166,7 @@ export type CalleeBodyReaders = {
   bound: CalleeBodyBound;
   stackWords: CalleeStackWords;
   stackWordsExact: CalleeStackWordsExact;
+  readsEveryArgRegister: CalleeReadsEveryArgRegister;
   returnsNoHiddenPointer: CalleeReturnsNoHiddenPointer;
   readsFirstArgument: CalleeReadsFirstArgument;
 };
@@ -284,6 +285,10 @@ export function calleeBodyReads(
         const words = read(callee).stackExact;
         return noted(callee, words, words !== undefined);
       },
+      readsEveryArgRegister: (callee) => {
+        const yes = read(callee).everyArgReg === true;
+        return noted(callee, yes, yes);
+      },
       returnsNoHiddenPointer: (callee) => {
         const yes = read(callee).noHiddenPointer === true;
         return noted(callee, yes, yes);
@@ -361,6 +366,8 @@ interface BodyReads {
   readonly bound?: number;
   readonly stack?: number;
   readonly stackExact?: number;
+  /** it reads every argument register, or the ABI skips none (`CalleeReadsEveryArgRegister`) */
+  readonly everyArgReg?: true;
   /** it returns no struct through a hidden pointer (`CalleeReturnsNoHiddenPointer`) */
   readonly noHiddenPointer?: true;
   /** it reads its first argument register's incoming value (`CalleeReadsFirstArgument`) */
@@ -504,13 +511,13 @@ function liftedReads(
         target.returnReg === target.argRegs[0] && !declaresVoidReturn(table[callee]) && returnsUntouched(fn);
       const top = Math.max(0, ...params.map((p) => (entryArgRank(p) ?? -1) + 1));
       const words = Math.max(0, top - target.argRegs.length);
-      const stack =
-        words > 0 && target.evenWordAlignedArgs === true && !readsEveryArgReg(fn, target, forced) ? undefined : words;
+      const everyReg = target.evenWordAlignedArgs !== true || readsEveryArgReg(fn, target, forced);
       return {
         ...(readsFirstArgument(fn, forced) ? { readsFirst: true as const } : {}),
         bound: Math.max(params.length, passesFirst ? 1 : 0),
-        stack,
-        ...(exactStack?.(fn) === true && stack !== undefined ? { stackExact: stack } : {}),
+        stack: words,
+        ...(exactStack?.(fn) === true ? { stackExact: words } : {}),
+        ...(everyReg ? { everyArgReg: true as const } : {}),
         ...noHiddenPointer,
       };
     }
@@ -530,10 +537,11 @@ function liftedReads(
  *  (`evenWordAlignedArgs`: O32 `int f(int, int, int, long long)` leaves a3 empty and passes the
  *  `long long` at 16(sp)), a minted register may be that skipped word, which no caller writes;
  *  taken as an argument it hands the callee whatever the caller left there, and gives a caller
- *  that never wrote it a parameter it does not have. So there the stack words count only where
- *  every register below them is one the body reads. A call in `forced` (taken at every argument
- *  register its incoming value may still sit in, for the register bound) is no read: it takes the
- *  skipped register too. */
+ *  that never wrote it a parameter it does not have. So there a licence passes the stack words a
+ *  body loads only where every register below them is one the body reads
+ *  (`CalleeReadsEveryArgRegister`). A call in `forced` (taken at every argument register its
+ *  incoming value may still sit in, for the register bound) is no read: it takes the skipped
+ *  register too. */
 function readsEveryArgReg(fn: Fn, target: TargetDescription, forced: ReadonlySet<string>): boolean {
   const used = new Set<unknown>();
   for (const b of fn.blocks) {
@@ -747,7 +755,9 @@ function handsBackNoPointer(fn: Fn, target: TargetDescription): boolean {
  *  and answering nothing where they do. Where the body lifts it is the lift's count (the whole body,
  *  every path); where it does not, the frontend's scan of its straight-line entry
  *  (`Frontend.entryStackWords`, or a Thumb body's halfwords: frontend/thumb-entry.ts), which sees
- *  only the words loaded before the first branch, and so says less. */
+ *  only the words loaded before the first branch, and so says less. It counts the words LOADED, not
+ *  the registers before them: where an 8-aligned argument may skip a register, a licence that passes
+ *  that many words asks `CalleeReadsEveryArgRegister` beside it. */
 export type CalleeStackWords = (callee: string) => number | undefined;
 
 /** WHAT A CALLEE'S BODY SAYS OF EVERY STACK WORD IT READS: `n` where the body reads incoming stack
@@ -755,10 +765,12 @@ export type CalleeStackWords = (callee: string) => number | undefined;
  *  thing. The lower bound above (`CalleeStackWords`) is read off the same lift, and only two bodies
  *  close it from above:
  *    - a body that LIFTS, where its frontend says the lift read the incoming stack area only
- *      through the parameters it minted (`Frontend.liftsIncomingStackAsParams`): every other access
- *      there, a store, a narrow or indexed read, an address of it handed on (`h(&e)`, a `va_list`),
- *      and a branch out of the function that hands the area to another body, refused the lift or is
- *      absent, so the highest minted parameter is the highest word read;
+ *      through the parameters it minted (`Frontend.liftsIncomingStackAsParams`, on Thumb and O32):
+ *      every other access there, a narrow or indexed read, an address of it handed on (`h(&e)`, a
+ *      `va_list`), a branch out of the function that hands the area to another body, and on Thumb a
+ *      store, refused the lift or is absent, so the highest minted parameter is the highest word
+ *      read (an O32 callee may write its incoming area: its home words `[0, 16)`, which hold no
+ *      staged argument, and a stack parameter it assigns in place, which reads nothing);
  *    - a straight-line ARM body the scan answers for (frontend/arm-body.ts), which names no sp: it
  *      reads none.
  *  Not the entry scan of a body that does not lift (`Frontend.entryStackWords`, a Thumb body's
@@ -768,6 +780,16 @@ export type CalleeStackWords = (callee: string) => number | undefined;
  *  KNOWN GAP: a call inside the body is taken at the words its own layout says; a hand-written
  *  callee that calls with sp still inside the caller's area could hand those words on unseen. */
 export type CalleeStackWordsExact = (callee: string) => number | undefined;
+
+/** WHETHER A CALLEE'S BODY READS EVERY ARGUMENT REGISTER (`readsEveryArgReg`), off the lift that
+ *  answers `CalleeStackWordsExact`; true on an ABI that never skips one (no `evenWordAlignedArgs`),
+ *  false wherever no lift answers. Where an 8-aligned argument may skip a register, a body that
+ *  reads fewer takes fewer register words (`isqrt64(s64)` reads a0:a1), so a caller's a2, a3 and
+ *  words at 16(sp) are as likely its own temporaries and a dead spill as arguments, and passing them
+ *  prints a parameter list no source had: a licence that passes staged words to such a callee asks
+ *  this (frontend/mips.ts `licensedStackWords`). One that passes none (a call handed no word because
+ *  an earlier call took it) does not. */
+export type CalleeReadsEveryArgRegister = (callee: string) => boolean;
 
 /** Reads the incoming stack words the straight-line entry of `callee` in a text of the frontend's
  *  input format loads (`Frontend.entryStackWords`). */

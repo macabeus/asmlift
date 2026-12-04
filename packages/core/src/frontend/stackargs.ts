@@ -355,13 +355,16 @@ export function bodyBlockAgrees(n: number, may: Iterable<number>, must: (off: nu
 // in the same place and nothing observes it, so passing it prints the behaviour of either. What must
 // hold is that no OTHER reader takes it: a word this function loads, or that an escaped address or an
 // indexed read can reach, refuses below as for any licensed word, and so does one no call's read
-// words put in the outgoing area where the function forms a frame address; and a later call's argument is
-// never staged before an earlier call (`stagedStackWordReachesOnlyItsCall`, the premise the frontend
-// hands the reader under). So the call takes every word pending at it, `[0, 4m)` for some m at
-// least `n` (and at least one: a call staged nothing takes nothing), contiguous from the area's
-// start and stored on every path; the words past `n` print as trailing arguments.
+// words put in the outgoing area where the function forms a frame address; and no later call's
+// argument is among the words the call ends. Thumb has that from its target's staging order
+// (`stagedStackWordReachesOnlyItsCall`, the premise this dataflow runs under); O32
+// (frontend/mips.ts `lowerJal`) states no such premise, and refuses instead wherever a later call
+// that may read stack words meets a word an earlier call ended. So the call takes every word
+// pending at it, `[0, 4m)` for some m at least `n` (and at least one: a call staged nothing takes
+// nothing), contiguous from the area's start and stored on every path; the words past `n` print as
+// trailing arguments.
 // The call ends every pending word beneath the loaded-word bound, licensed or not, and that does not
-// depend on the licence: under the premise none of them is a later call's. Where the staged words
+// depend on the licence: by the premise, or O32's refusal, none of them is a later call's. Where the staged words
 // are not such a block the call is unlicensed, and (a) and (b) refuse it as any other.
 /** THE EXACT BODY'S LICENCE: the staged block `[0, 4m)`, `m >= max(n, 1)`, where the words reaching
  *  the call pending on some path (`may`) are exactly that block and each reaches it on every path

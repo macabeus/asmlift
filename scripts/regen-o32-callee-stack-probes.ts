@@ -6,7 +6,11 @@
 // `wide_on_a_branch` call `nine` then `six`, so `nine`'s higher words still sit in the area at
 // `six`; `callts`, `callll`, `callllc` and `callt1` call a callee whose 8-aligned argument skips
 // a3 (or a1), `ll4c` handing its registers to a call nothing declares; `restaged`,
-// `restaged_higher` and `restaged_same_word` store a value `f5`/`f6` took again for a later call.
+// `restaged_higher` and `restaged_same_word` store a value `f5`/`f6` took again for a later call;
+// `ign5` reads no stack word, so `callign_all` (every register written) and `callign` (x passed on
+// in a0) stage a word it never reads, `ixbody` indexes a local array past its end through a register
+// formed from sp, which `callix` calls, and `calladdr` calls `ign5` in a frame holding a captured
+// address.
 // Each compiler at its canonical flags.
 //
 //   ASMLIFT_IDO_CC=… ASMLIFT_KMC_DIR=… ASMLIFT_GCC272_DIR=… npx tsx scripts/regen-o32-callee-stack-probes.ts

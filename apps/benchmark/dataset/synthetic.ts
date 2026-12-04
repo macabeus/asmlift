@@ -23649,18 +23649,43 @@ export const SYNTHETIC: SynthSpec[] = [
     proto: { g: { params: 1, returnsVoid: true } },
   },
   // A WORD STAGED FOR A CALLEE THAT NEVER READS IT (frontend/stackargs.ts, "AN EXACT BODY"). agbcc
-  // never loads an unused stack parameter, so a callee's body bounds its stack words only from below,
-  // except where the body proves every word it reads (frontend/callee-body.ts
-  // `CalleeStackWordsExact`: a Thumb body that lifts). A word staged past those is read by no one, so
-  // the call takes it whatever the source called it. The callees are defined in the unit and nothing
-  // tells asmlift their arity, as kl2dct's `sub_080292CC` calls an undeclared `sub_08028DAC`.
+  // never loads an unused stack parameter, so a callee's body bounds its stack words only from
+  // below, except where the body proves every word it reads (frontend/callee-body.ts
+  // `CalleeStackWordsExact`: a Thumb or O32 body that lifts). A word staged past those is read by
+  // no one, so the call takes it whatever the source called it. The callees are defined in the unit
+  // and nothing tells asmlift their arity, as kl2dct's `sub_080292CC` calls an undeclared
+  // `sub_08028DAC`.
   //   stkword_u5: `stkw_g5` ignores its fifth argument; agbcc lifts the five-argument call.
   //   stkword_six: the same call twice around a six-argument call whose body loads both its stack
   //     words: each call takes its own block (`sub_080292CC`'s pair, `sub_08028DAC` and
   //     `sub_08003914`).
   //   stkword_short: `stkw_kr6` loads its sixth argument and is called with five, so the word it
   //     reads is not staged: CONTROL, stays declined on agbcc.
-  // The O32 cells decline: the frontend there reads no exact body.
+  //   stkword_pass: u5's call with both its own parameters passed on untouched in a0 and a1, and no
+  //     stated entry of its own, so the header's `void stkword_pass(u32 y, u32 x)` is what says those
+  //     registers hold its parameters (u5's stated `{ returnsVoid }` says nothing of its parameters,
+  //     which keeps u5's O32 cells declined).
+  //   stkword_s0: `stkw_s0g` hands its four registers to a call and ignores its fifth; the caller
+  //     writes every argument register.
+  //   stkword_p5: two calls each staging their own fifth word, the first to a callee that ignores
+  //     it, the second to one that reads it and ignores its first.
+  //   stkword_adr: `stkw_adr` hands its fifth argument's address on, so its body proves no upper
+  //     bound: CONTROL, stays declined on every toolchain.
+  //   stkword_tk: a call to `stkw_tkg`, whose body reads no stack word, after `stkw_tkk` took the
+  //     word at 16(sp): the word is not stored again, and the later call is handed none of it.
+  //   stkword_tk2: tk's last call to `stkw_tk2`, which reads a0 and a1 only. Handed no word, the
+  //     call asks only that the body reads none, not that it reads every argument register.
+  //   stkword_dead: a dead local array stored and never loaded beside a call to `stkw_g4`, which
+  //     reads a0..a3 and no stack word. gcc 2.7.2 and kmc put the array at 16(sp), where it compiles
+  //     to the bytes of `stkw_g4(x, gB, gC, 3, x, gB)`: CONTROL, stays declined there (the argument
+  //     count is not decidable). IDO puts the array above `ra` and lifts the four-argument call;
+  //     agbcc drops the dead stores, and declines on the untouched r0 as it does without them.
+  // O32 reads an exact body too (frontend/mips.ts `mipsLiftsIncomingStackAsParams`), where the callee's
+  // lift reads every argument register (frontend/callee-body.ts `readsEveryArgReg`: an 8-aligned
+  // argument may leave one empty), and the caller writes each register or passes on its own declared
+  // word parameter there. gcc 2.7.2 and kmc pass no word past the ones the body reads, since a dead
+  // local may sit there (stkword_dead). So pass and s0 lift on ido7.1, and tk and tk2 on all three;
+  // six's `stkw_six` and p5's `stkw_p5k` ignore their first registers, so those cells decline there.
   {
     sym: 'stkword_u5',
     src:
@@ -23696,13 +23721,117 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern u32 gA;\nint stkw_sink(int);\nint stkw_kr6();\nint stkword_short(int x);',
     proto: { stkw_sink: { params: 1, returns: 'int' }, stkw_kr6: { returns: 'int' } },
   },
+  {
+    sym: 'stkword_pass',
+    src:
+      'extern u32 gA, gB, gC;\n' +
+      'void stkw_g5(u32 a, u32 b, u32 c, u32 d, u32 e) { gA = a + b * c + d; }\n' +
+      'void stkword_pass(u32 y, u32 x) { stkw_g5(y, x, gC, 3, 1); gB = x; }',
+    features: ['multi-arg', 'global'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'],
+    ctx: 'extern u32 gA, gB, gC;\nvoid stkw_g5();\nvoid stkword_pass(u32 y, u32 x);',
+    proto: { stkw_g5: { returnsVoid: true } },
+  },
+  {
+    sym: 'stkword_s0',
+    src:
+      'extern u32 gA[16];\n' +
+      'void stkw_use(u32 a, u32 b, u32 c, u32 d);\n' +
+      'u32 stkw_s0g(u32 a, u32 b, u32 c, u32 d, u32 e) { stkw_use(a, b, c, d); return a ^ d; }\n' +
+      'u32 stkword_s0(void) { u32 r = stkw_s0g(gA[0], gA[1], gA[2], gA[3], gA[4] + 7); gA[5] = r; return r + gA[6]; }',
+    features: ['multi-arg', 'global'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'],
+    ctx: 'extern u32 gA[16];\nvoid stkw_use(u32 a, u32 b, u32 c, u32 d);\nu32 stkw_s0g();\nu32 stkword_s0(void);',
+    proto: { stkw_use: { params: 4, returnsVoid: true }, stkw_s0g: { returns: 'u32' } },
+  },
+  {
+    sym: 'stkword_p5',
+    src:
+      'extern u32 gA[16];\n' +
+      'void stkw_use(u32 a, u32 b, u32 c, u32 d);\n' +
+      'u32 stkw_p5g(u32 a, u32 b, u32 c, u32 d, u32 e) { stkw_use(a, b, c, d); return a; }\n' +
+      'u32 stkw_p5k(u32 a, u32 b, u32 c, u32 d, u32 e) { stkw_use(e, b, c, d); return e; }\n' +
+      'u32 stkword_p5(void) {\n' +
+      '    u32 e = gA[4] + 7;\n' +
+      '    u32 r = stkw_p5g(gA[0], gA[1], gA[2], gA[3], e);\n' +
+      '    r += stkw_p5k(gA[0], gA[1], gA[2], r, e);\n' +
+      '    gA[6] = r;\n' +
+      '    return r + gA[7];\n' +
+      '}',
+    features: ['multi-arg', 'global'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'],
+    ctx: 'extern u32 gA[16];\nvoid stkw_use(u32 a, u32 b, u32 c, u32 d);\nu32 stkw_p5g();\nu32 stkw_p5k();\nu32 stkword_p5(void);',
+    proto: { stkw_use: { params: 4, returnsVoid: true }, stkw_p5g: { returns: 'u32' }, stkw_p5k: { returns: 'u32' } },
+  },
+  {
+    sym: 'stkword_adr',
+    src:
+      'extern u32 gB;\n' +
+      'u32 stkw_peek(u32 *p);\n' +
+      'u32 stkw_adr(u32 a, u32 b, u32 c, u32 d, u32 e) { return stkw_peek(&e) + a + b + c + d; }\n' +
+      'u32 stkword_adr(void) { return stkw_adr(gB, 2, 3, 4, 5) + 1; }',
+    features: ['multi-arg', 'global'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'],
+    ctx: 'extern u32 gB;\nu32 stkw_peek(u32 *p);\nu32 stkw_adr();\nu32 stkword_adr(void);',
+    proto: { stkw_peek: { params: 1, returns: 'u32' }, stkw_adr: { returns: 'u32' } },
+  },
+  {
+    sym: 'stkword_tk',
+    src:
+      'extern u32 gA[16];\n' +
+      'extern u32 gB, gC, gZ;\n' +
+      'void stkw_use(u32 a, u32 b, u32 c, u32 d);\n' +
+      'u32 stkw_tkg(u32 a, u32 b, u32 c, u32 d) { stkw_use(a, b, c, d); return a; }\n' +
+      'u32 stkw_tkk(u32 a, u32 b, u32 c, u32 d, u32 e) { stkw_use(a, b, c, d); return e; }\n' +
+      'u32 stkword_tk(u32 x) { u32 r = stkw_tkg(x, gB, gC, gZ); r += stkw_tkk(r, x, 1, 2, gA[0]); return r + stkw_tkg(r, x, 1, 2); }',
+    features: ['multi-arg', 'global'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'],
+    ctx:
+      'extern u32 gA[16];\nextern u32 gB, gC, gZ;\nvoid stkw_use(u32 a, u32 b, u32 c, u32 d);\n' +
+      'u32 stkw_tkg();\nu32 stkw_tkk();\nu32 stkword_tk(u32 x);',
+    proto: { stkw_use: { params: 4, returnsVoid: true }, stkw_tkg: { returns: 'u32' }, stkw_tkk: { returns: 'u32' } },
+  },
+  {
+    sym: 'stkword_tk2',
+    src:
+      'extern u32 gA[16];\n' +
+      'extern u32 gB, gC, gZ;\n' +
+      'void stkw_use(u32 a, u32 b, u32 c, u32 d);\n' +
+      'u32 stkw_tkg(u32 a, u32 b, u32 c, u32 d) { stkw_use(a, b, c, d); return a; }\n' +
+      'u32 stkw_tkk(u32 a, u32 b, u32 c, u32 d, u32 e) { stkw_use(a, b, c, d); return e; }\n' +
+      'u32 stkw_tk2(u32 a, u32 b) { stkw_use(a, b, a, b); return b; }\n' +
+      'u32 stkword_tk2(u32 x) { u32 r = stkw_tkg(x, gB, gC, gZ); r += stkw_tkk(r, x, 1, 2, gA[0]); return r + stkw_tk2(r, x); }',
+    features: ['multi-arg', 'global'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'],
+    ctx:
+      'extern u32 gA[16];\nextern u32 gB, gC, gZ;\nvoid stkw_use(u32 a, u32 b, u32 c, u32 d);\n' +
+      'u32 stkw_tkg();\nu32 stkw_tkk();\nu32 stkw_tk2();\nu32 stkword_tk2(u32 x);',
+    proto: {
+      stkw_use: { params: 4, returnsVoid: true },
+      stkw_tkg: { returns: 'u32' },
+      stkw_tkk: { returns: 'u32' },
+      stkw_tk2: { returns: 'u32' },
+    },
+  },
+  {
+    sym: 'stkword_dead',
+    src:
+      'extern u32 gB, gC, gZ;\n' +
+      'void stkw_g4(u32 a, u32 b, u32 c, u32 d) { gZ = a + b * c + d; }\n' +
+      'u32 stkword_dead(u32 x) { u32 t[2]; t[0] = x; t[1] = gB; stkw_g4(x, gB, gC, 3); return 0; }',
+    features: ['multi-arg', 'global'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'],
+    ctx: 'extern u32 gB, gC, gZ;\nvoid stkw_g4();\nu32 stkword_dead(u32 x);',
+    proto: { stkw_g4: { returnsVoid: true } },
+  },
   // kl2dct's `CommonWaitForNextFrame`: a local `u16 *p[2]` filled, read through a runtime index in a
   // loop, then a call to a K&R-declared callee whose body reads no stack word (there `rand.h`'s
   // `void thunk_UpdateRng();`, an ARM body behind a veneer). The read clears the array's words only
   // beneath the stack words every later call states (frontend/thumb.ts `statedStackEnd`); a body
   // proven to read none states none, so the array is the object's and agbcc lifts (decline -> lift).
   // ido7.1 and mwcc_242_81 lift already (neither stages a word the read must clear); gcc2.7.2 and
-  // gcc2.7.2kmc decline (their frontend reads no exact body to size the call's outgoing area).
+  // gcc2.7.2kmc decline (the call nothing declares is made in a frame whose local area starts past
+  // its stack words, frontend/mips.ts `o32OutgoingArea`).
   {
     sym: 'stkword_ix',
     src:
