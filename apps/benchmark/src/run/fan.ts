@@ -42,7 +42,7 @@ import { readFileSync } from 'node:fs';
 import { scrubObjectHeader } from '../asm-scrub';
 import { realCases } from '../cases/real';
 import { syntheticCases } from '../cases/synthetic';
-import type { Case } from '../cases/types';
+import { type Case, caseIdentity } from '../cases/types';
 import { asmliftFan, fanSize, fanSizeOfError, rankOptionsFor } from '../eval/asmlift';
 import { commitsSinceArtifact } from '../report/baseline';
 import { readCommitted } from '../report/committed';
@@ -1014,7 +1014,7 @@ export async function fan(rowId: string, o: FanOptions = {}): Promise<number> {
     if (o.base === undefined || baseline === undefined) {
       return;
     }
-    console.log(fanDiffLine(c.id, n, o.base, baseline, { ...c, toolchain: c.toolchain.id }));
+    console.log(fanDiffLine(c.id, n, o.base, baseline, caseIdentity(c)));
     if (!stamped) {
       stamped = true;
       const stale = fanBaseStaleNote(o.base, commitsSinceArtifact(o.base));

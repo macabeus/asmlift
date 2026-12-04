@@ -111,6 +111,7 @@ import { loadCompleteManifests, loadManifests, resolveProjectRoot } from './case
 import { resolveProjectElf } from './cases/project-elf';
 import { realCases } from './cases/real';
 import { syntheticCases } from './cases/synthetic';
+import { caseIdentity } from './cases/types';
 import { resolveScoringPrelude, richestRung, scoringLadder } from './compile/real';
 import { REPO_ROOT, RESULTS_DIR } from './config';
 import { materializeScoringContext, writeScoreConfig } from './decomp-config';
@@ -564,7 +565,8 @@ switch (command) {
     // resolved the way every row reference is (bench-schema resolveRow): a published repro script
     // names the row by the id it had at publication, and an upstream rename since must not break it
     const c = resolveRow(
-      [...syntheticCases(), ...realCases()].map((x) => ({ ...x, toolchain: x.toolchain.id, c: x })),
+      // the identity fields alone: a spread would read every row's lazy inputs (cases/real.ts)
+      [...syntheticCases(), ...realCases()].map((x) => ({ ...caseIdentity(x), c: x })),
       rowId,
     )?.c;
     if (!c) {

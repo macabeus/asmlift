@@ -186,6 +186,7 @@ export async function runCases(
       skipped.push(c.id);
       flush();
       skippedToolchains.add(c.toolchain.id);
+      c.release?.();
       continue;
     }
     const t0 = Date.now();
@@ -203,6 +204,7 @@ export async function runCases(
       // would otherwise vanish from the results without a trace.
       noRow.push(`${c.id} (target build failed)`);
       console.log(`[--/${total}] ${c.id}  BUILD-FAIL: ${firstLine(e)}`);
+      c.release?.();
       continue;
     }
     const spec: EvalSpec = {
@@ -235,6 +237,7 @@ export async function runCases(
       // outcome and never reaches here), so it is handled the way a build failure is.
       noRow.push(`${c.id} (evaluation threw)`);
       console.log(`[--/${total}] ${c.id}  EVAL-FAIL: ${firstLine(e)}`);
+      c.release?.();
       continue;
     }
     results.push(r);
@@ -242,6 +245,9 @@ export async function runCases(
     ++done;
     console.log(rowLine(k === undefined ? done : k + 1, total, tag, r, secs));
     flush();
+    // a real row holds megabytes of context once read (cases/real.ts): give them back before the
+    // next row, so a shard holds one row's inputs and not every row's it has measured
+    c.release?.();
   }
   flush();
   if (skips > 0) {

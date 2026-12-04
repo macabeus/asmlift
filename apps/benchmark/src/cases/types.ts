@@ -1,7 +1,7 @@
 // The Case abstraction: ONE shape both tiers produce and the ONE runner consumes — the row's
 // provenance, how to build the scoring target, and (real tier) the context-aware scorer that
 // replaces the adapter default.
-import type { RowTier } from '@asmlift/bench-schema';
+import type { Identifiable, RowTier } from '@asmlift/bench-schema';
 import type { CandidateCompiler } from '@asmlift/cli/compile-command';
 import type { Prototypes } from '@asmlift/core/proto';
 import type { ContextGlobals } from '@asmlift/core/proto-context';
@@ -62,4 +62,25 @@ interface CaseFields {
    *  candidates through THIS, so asmlift compiles in the same project context (headers, extern
    *  globals) as m2c — symmetric. undefined = the decomp.yaml/registry compiler (synthetic). */
   compile?: CandidateCompiler;
+  /** real tier: drop the row's heavy inputs — its context, prototypes, symbol map, scorer and
+   *  compile, which a real row builds on first read (cases/real.ts). The runner calls it when the
+   *  row is done; a later read rebuilds the same values. Not enumerable: a copy of the row does
+   *  not carry it. */
+  release?: () => void;
+}
+
+/** The fields a row's identity is computed from (bench-schema `Identifiable`), read one by one. A
+ *  spread of the case would do, and would read every other field with them: a real row builds its
+ *  context, prototypes and symbol map on first read (cases/real.ts), megabytes a row. */
+export function caseIdentity(c: Case): Identifiable {
+  return {
+    id: c.id,
+    project: c.project,
+    sym: c.sym,
+    toolchain: c.toolchain.id,
+    tier: c.tier,
+    addr: c.addr,
+    aliases: c.aliases,
+    sourceUrl: c.sourceUrl,
+  };
 }
