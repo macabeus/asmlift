@@ -3084,9 +3084,10 @@ function liftOnce(
       //     from sp lifts in, so no escaped address, index or capture reaches one;
       //   - a later call never meets a word an earlier one was passed unread, whatever order the
       //     words were staged in: the call ends every word it takes (`outgoingWordState`), so a later
-      //     call is licensed no block holding it, its guess sees the store reaching it and refuses, and
-      //     a declared one refuses the taken word (`refuseTakenWord`); stackargs.ts needs
-      //     `stagedStackWordReachesOnlyItsCall` there, which no O32 compiler states.
+      //     call is licensed no block holding it, its guess sees the store reaching it and refuses
+      //     unless its callee's body reads no stack word at all, and a declared one refuses the taken
+      //     word (`refuseTakenWord`); stackargs.ts needs `stagedStackWordReachesOnlyItsCall` there,
+      //     which no O32 compiler states.
       // The callee owns the home words `[0, 16)` of its incoming area, and IDO stores a0..a3 there,
       // but no staged argument lives there, so they bear on no licence.
       const licensedStackWords = (): number | undefined => {
@@ -3222,7 +3223,7 @@ function liftOnce(
             // never writes, `F(b, a, c, d, 7)`, or an 8-aligned one that skips a3) puts the words
             // after it there. So every staged word that reaches the call refuses, save one at or
             // above the loaded-word bound, which is a local's
-            const passed = [...valueSlots]
+            const reaching = [...valueSlots]
               .filter(
                 (off) =>
                   off >= STACK_ARGS_AT &&
@@ -3230,7 +3231,22 @@ function liftOnce(
                   off < loadedWordBound &&
                   ssa.hasReachingDef(stackSlot(off), bi),
               )
-              .sort((x, y) => x - y)[0];
+              .sort((x, y) => x - y);
+            // …save words an earlier call took and nothing stored again, at a callee whose body
+            // proves it reads no stack word: no word there is its argument, and it reads none of
+            // them. Judged again once every block is filled, as a licence of no words
+            // (`bodyLicences`), so a path not filled yet that brings one in stored refuses.
+            if (
+              frame === null &&
+              reaching.length > 0 &&
+              reaching.every((off) => !outgoingWordReaches(off, bi, 'stored', wordsHere)) &&
+              asksCalleeBody(Object.hasOwn(prototypes, callee) ? prototypes[callee] : undefined) &&
+              options.calleeBody?.stackWordsExact?.(callee) === 0
+            ) {
+              bodyLicences.set(ins, { bi, here: wordsHere, n: 0, reads: 0, callee });
+              return;
+            }
+            const passed = reaching[0];
             if (passed !== undefined) {
               const filled =
                 argc === 0

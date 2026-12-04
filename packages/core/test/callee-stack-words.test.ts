@@ -498,12 +498,14 @@ describe('O32: a stack word staged once before a loop', () => {
 // A WORD PASSED UNREAD IS NO LATER CALL'S. The exact licence hands an earlier call every word staged
 // for it, and rests on no compiler's staging order to stay sound: a call ends the words it took
 // (`outgoingWordState`), so a later call that meets one is not handed it, and its guess still sees
-// the store reaching it and refuses. Hand-written, since every O32 compiler restages a word after
-// each call that took it (`restaged`): `ign5` reads a0..a3 and no stack word, `r5` its fifth.
+// the store reaching it and refuses, unless its callee's body reads no stack word. Hand-written,
+// since every O32 compiler restages a word after each call that took it (`restaged`): `ign5` reads
+// a0..a3 and no stack word, `r5` its fifth.
 //   - `unread_then_read`: r5's word staged before ign5, which takes it unread;
-//   - `unread_twice`: ign5 called twice, the word staged once;
+//   - `unread_twice`: ign5 called twice, the word staged once: the second call reads none of it;
 //   - `one_path`: the word staged on one path to the call only;
-//   - `staged_once`: the control, staged on every path for the one call that takes it.
+//   - `staged_once`: the control, staged on every path for the one call that takes it;
+//   - `restaged_in_loop`: unread_twice's second call in a loop whose latch stores the word again.
 describe('O32: a word an exact body is passed unread', () => {
   const text = `
 00000000 <ign5>:
@@ -586,8 +588,30 @@ describe('O32: a word an exact body is passed unread', () => {
  108:	lw	ra,20(sp)
  10c:	jr	ra
  110:	addiu	sp,sp,24
+
+00000114 <restaged_in_loop>:
+ 114:	addiu	sp,sp,-24
+ 118:	sw	ra,20(sp)
+ 11c:	li	t6,9
+ 120:	sw	t6,16(sp)
+ 124:	li	a0,1
+ 128:	li	a1,2
+ 12c:	li	a2,3
+ 130:	jal	0 <ign5>
+ 134:	li	a3,4
+ 138:	li	a0,5
+ 13c:	li	a1,6
+ 140:	li	a2,7
+ 144:	jal	0 <ign5>
+ 148:	li	a3,8
+ 14c:	sw	v0,16(sp)
+ 150:	bnez	v0,138 <restaged_in_loop+0x24>
+ 154:	nop
+ 158:	lw	ra,20(sp)
+ 15c:	jr	ra
+ 160:	addiu	sp,sp,24
 `;
-  const dump = `\nprobe.o:     file format elf32-tradbigmips\n\nSYMBOL TABLE:\n00000000 g     F .text\t00000010 ign5\n00000010 g     F .text\t00000018 r5\n00000028 g     F .text\t00000044 unread_then_read\n0000006c g     F .text\t00000044 unread_twice\n000000b0 g     F .text\t00000034 one_path\n000000e4 g     F .text\t00000030 staged_once\n\n\nRELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n00000044 R_MIPS_26         ign5\n00000058 R_MIPS_26         r5\n00000088 R_MIPS_26         ign5\n0000009c R_MIPS_26         ign5\n000000d0 R_MIPS_26         ign5\n00000100 R_MIPS_26         ign5\n\n\n`;
+  const dump = `\nprobe.o:     file format elf32-tradbigmips\n\nSYMBOL TABLE:\n00000000 g     F .text\t00000010 ign5\n00000010 g     F .text\t00000018 r5\n00000028 g     F .text\t00000044 unread_then_read\n0000006c g     F .text\t00000044 unread_twice\n000000b0 g     F .text\t00000034 one_path\n000000e4 g     F .text\t00000030 staged_once\n00000114 g     F .text\t00000050 restaged_in_loop\n\n\nRELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n00000044 R_MIPS_26         ign5\n00000058 R_MIPS_26         r5\n00000088 R_MIPS_26         ign5\n0000009c R_MIPS_26         ign5\n000000d0 R_MIPS_26         ign5\n00000100 R_MIPS_26         ign5\n00000130 R_MIPS_26         ign5\n00000144 R_MIPS_26         ign5\n\n\n`;
   describe.each(['ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'] as const)('%s', (t) => {
     const lift = (sym: string): string => {
       try {
@@ -602,8 +626,11 @@ describe('O32: a word an exact body is passed unread', () => {
       expect(lift('unread_then_read')).toMatch(
         /the undeclared call to 'r5' at 0x58 fills a0..a3, and the word stored to 16\(sp\) reaches it/,
       );
-      expect(lift('unread_twice')).toMatch(
-        /the undeclared call to 'ign5' at 0x9c fills a0..a3, and the word stored to 16\(sp\) reaches it/,
+    });
+    test('…and one whose body reads no stack word is handed none of it, unless a path brings it in stored', () => {
+      expect(lift('unread_twice')).toMatch(/ign5\(1, 2, 3, 4, 9\);\n {4}return ign5\(5, 6, 7, 8\);/);
+      expect(lift('restaged_in_loop')).toMatch(
+        /the call to 'ign5' at 0x144 takes the 0 stack word\(s\) its callee's body loads, but the word at 16\(sp\), past them, reaches it stored on some path/,
       );
     });
     test('a word staged on one path only is no block of the call', () => {
