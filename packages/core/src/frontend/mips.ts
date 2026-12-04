@@ -3145,7 +3145,19 @@ function liftOnce(
         if (exact !== undefined) {
           const block =
             options.calleeBody?.readsEveryArgRegister?.(callee) === true ? exactBodyBlock(exact, may, must) : undefined;
-          if (block === undefined) {
+          // …and only up to the words the body reads where a dead local may sit there. Where the
+          // locals start at the end of the outgoing area (`compilerBehaviors.o32LocalArea`
+          // 'above-outgoing-area', gcc 2.7.2 and kmc), a frame whose widest call takes no stack word
+          // keeps its first local at 16(sp), and a local stored but never loaded leaves no local area
+          // (`measureO32Frame`): `volatile u32 v; v = x * 5; g(x, gB, gC, 3);` and `g(x, gB, gC, 3,
+          // x * 5)` compile to the same bytes on gcc 2.7.2, as do `u32 t[2]; t[0] = x; t[1] = gB;
+          // g(x, gB, gC, 3);` and `g(x, gB, gC, 3, x, gB)` on both. A word the body never reads is
+          // then as much the local as an argument, so the argument count is not decidable. IDO keeps
+          // its locals above the saved registers, where no call's stack word lies.
+          if (
+            block === undefined ||
+            (block.length > exact && target.compilerBehaviors.o32LocalArea === 'above-outgoing-area')
+          ) {
             return undefined;
           }
           bodyLicences.set(ins, { bi, here: wordsHere, n: block.length, reads: exact, callee });

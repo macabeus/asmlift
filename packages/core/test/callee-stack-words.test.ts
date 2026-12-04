@@ -156,6 +156,15 @@ describe('O32: the same licence, past a0..a3 at 16(sp)', () => {
     ['gcc272', 'gcc2.7.2'],
   ] as const)('%s', (slug, t) => {
     const lift = o32(slug, t);
+    // gcc 2.7.2 and kmc keep their first local at 16(sp) (`o32LocalArea` 'above-outgoing-area'),
+    // and one stored and never loaded compiles to the bytes of a staged word: there a word past
+    // the ones the callee's body reads is not decidably an argument, and the call keeps its decline
+    // (frontend/mips.ts `licensedStackWords`)
+    const passesUnread = t === 'ido7.1';
+    const keepsDecline = (sym: string, callee: string) =>
+      new RegExp(
+        `^cannot lift '${sym}': .*the undeclared call to '${callee}' at 0x[0-9a-f]+ fills a0..a3, and the word stored to 16\\(sp\\)`,
+      );
     test('five words staged at 16(sp) for a callee that loads five: a nine-argument call', () => {
       expect(lift('call9')).toBe(
         's32 call9(s32 *a0) {\n    return nine(*a0, a0[1], a0[2], a0[3], a0[4], a0[5], a0[6], a0[7], a0[8]);\n}\n',
@@ -203,6 +212,17 @@ describe('O32: the same licence, past a0..a3 at 16(sp)', () => {
     // 20(sp) for `g6` (which loads only 16(sp), and reads no word past it) would be hidden, and
     // `g6` would be passed one word short.
     test('a value one call took, stored again for the next, is staged for it', () => {
+      // KNOWN COST on gcc: f5 (f6) takes 16(sp) (and 20), so no local sits below 24 there, but the
+      // licence asks the callee's body alone, and g6 reads no word at 20
+      if (!passesUnread) {
+        for (const sym of ['restaged_higher', 'restaged_same_word']) {
+          expect(lift(sym)).toMatch(keepsDecline(sym, 'g6'));
+        }
+        expect(lift('restaged')).toBe(
+          's32 restaged(s32 a0) {\n    f5(1, 2, 3, 4, a0);\n    return f5(5, 6, 7, 8, a0);\n}\n',
+        );
+        return;
+      }
       expect(lift('restaged_higher')).toBe(
         's32 restaged_higher(s32 a0, s32 a1) {\n    f5(1, 2, 3, 4, a0);\n    return g6(5, 6, 7, 8, a1, a0);\n}\n',
       );
@@ -223,6 +243,10 @@ describe('O32: the same licence, past a0..a3 at 16(sp)', () => {
     // stack word, `g6` its fifth and not its sixth, so a word staged past those is read by no one
     // and the call takes every word staged for it.
     test('a callee whose body reads no word past its own is passed every word staged for it', () => {
+      if (!passesUnread) {
+        expect(lift('callign_all')).toMatch(keepsDecline('callign_all', 'ign5'));
+        return;
+      }
       expect(lift('callign_all')).toBe(
         's32 callign_all(s32 *a0) {\n    return ign5(*a0, a0[1], a0[2], a0[3], a0[4]);\n}\n',
       );
@@ -237,9 +261,13 @@ describe('O32: the same licence, past a0..a3 at 16(sp)', () => {
     // skipped word an 8-aligned argument leaves, or a parameter this function has, and only its own
     // declaration can say which (`ownLeadingWordParamsOn`, as frontend/call-plan.ts `decideGap`)
     test('a register left at its incoming value is passed on where the own declaration says it is a parameter', () => {
-      expect(lift('callign', { callign: { params: ['int'], returns: 'int' } })).toBe(
-        's32 callign(s32 a0) {\n    return ign5(a0, gI, gZ, 3, 1);\n}\n',
-      );
+      const own = { callign: { params: ['int'], returns: 'int' } };
+      if (passesUnread) {
+        expect(lift('callign', own)).toBe('s32 callign(s32 a0) {\n    return ign5(a0, gI, gZ, 3, 1);\n}\n');
+      } else {
+        // the word at 16(sp) is no argument the guess can count, so a0's gap refuses it
+        expect(lift('callign', own)).toMatch(/^cannot lift 'callign': the call at 0x[0-9a-f]+ has no prototype/);
+      }
       // with no declaration, or one whose return it does not state (a struct's hidden pointer may
       // come first), or whose first parameter is a float (O32 passes it in f12, leaving a0 empty)
       for (const prototypes of [
@@ -663,16 +691,28 @@ describe('O32: a word an exact body is passed unread', () => {
         return (e as Error).message;
       }
     };
+    // gcc 2.7.2 and kmc keep their first local at 16(sp) (`o32LocalArea` 'above-outgoing-area'), and
+    // one stored and never loaded compiles to the bytes of a staged word, so a word the body never
+    // reads is passed on IDO only
+    const passesUnread = t === 'ido7.1';
+    const guessRefuses = (callee: string, at: string) =>
+      new RegExp(
+        `the undeclared call to '${callee}' at ${at} fills a0..a3, and the word stored to 16\\(sp\\) reaches it`,
+      );
     test('a later call never meets a word an earlier one was passed unread', () => {
       expect(lift('unread_then_read')).toMatch(
-        /the undeclared call to 'r5' at 0x58 fills a0..a3, and the word stored to 16\(sp\) reaches it/,
+        passesUnread ? guessRefuses('r5', '0x58') : guessRefuses('ign5', '0x44'),
       );
     });
     test('…and one whose body reads no stack word is handed none of it, unless a path brings it in stored', () => {
-      expect(lift('unread_twice')).toMatch(/ign5\(1, 2, 3, 4, 9\);\n {4}return ign5\(5, 6, 7, 8\);/);
-      expect(lift('restaged_in_loop')).toMatch(
-        /the call to 'ign5' at 0x144 takes the 0 stack word\(s\) its callee's body loads, but the word at 16\(sp\), past them, reaches it stored on some path/,
-      );
+      if (passesUnread) {
+        expect(lift('unread_twice')).toMatch(/ign5\(1, 2, 3, 4, 9\);\n {4}return ign5\(5, 6, 7, 8\);/);
+        expect(lift('restaged_in_loop')).toMatch(
+          /the call to 'ign5' at 0x144 takes the 0 stack word\(s\) its callee's body loads, but the word at 16\(sp\), past them, reaches it stored on some path/,
+        );
+      } else {
+        expect(lift('unread_twice')).toMatch(guessRefuses('ign5', '0x88'));
+      }
       // the word r5 read and took: a callee that reads two registers and no stack word is handed
       // none of it whether or not it reads every argument register, since nothing is passed
       expect(lift('read_then_ign2')).toMatch(/return ign2\(r5\(1, 2, 3, 4, 9\), 6\);/);
@@ -685,8 +725,8 @@ describe('O32: a word an exact body is passed unread', () => {
         /the undeclared call to 'ign5' at 0xd0 fills a0..a3, and the word stored to 16\(sp\) reaches it/,
       );
     });
-    test('…and staged on every path for the one call that takes it, it is passed', () => {
-      expect(lift('staged_once')).toMatch(/ign5\(1, 2, 3, 4, 9\)/);
+    test('…and staged on every path for the one call that takes it, it is passed where no local can sit there', () => {
+      expect(lift('staged_once')).toMatch(passesUnread ? /ign5\(1, 2, 3, 4, 9\)/ : guessRefuses('ign5', '0x100'));
     });
   });
 });

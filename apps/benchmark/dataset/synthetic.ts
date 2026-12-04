@@ -23674,10 +23674,16 @@ export const SYNTHETIC: SynthSpec[] = [
   //     word at 16(sp): the word is not stored again, and the later call is handed none of it.
   //   stkword_tk2: tk's last call to `stkw_tk2`, which reads a0 and a1 only. Handed no word, the
   //     call asks only that the body reads none, not that it reads every argument register.
+  //   stkword_dead: a dead local array stored and never loaded beside a call to `stkw_g4`, which
+  //     reads a0..a3 and no stack word. gcc 2.7.2 and kmc put the array at 16(sp), where it compiles
+  //     to the bytes of `stkw_g4(x, gB, gC, 3, x, gB)`: CONTROL, stays declined there (the argument
+  //     count is not decidable). IDO puts the array above `ra` and lifts the four-argument call;
+  //     agbcc drops the dead stores, and declines on the untouched r0 as it does without them.
   // O32 reads an exact body too (frontend/mips.ts `mipsLiftsIncomingStackAsParams`), where the callee's
   // lift reads every argument register (frontend/callee-body.ts `readsEveryArgReg`: an 8-aligned
   // argument may leave one empty), and the caller writes each register or passes on its own declared
-  // word parameter there. So pass, s0, tk and tk2 lift on ido7.1, gcc2.7.2kmc and gcc2.7.2; six's
+  // word parameter there. gcc 2.7.2 and kmc pass no word past the ones the body reads, since a dead
+  // local may sit there (stkword_dead). So pass and s0 lift on ido7.1 and tk on all three; six's
   // `stkw_six` and p5's `stkw_p5k` ignore their first registers, so those cells decline there.
   {
     sym: 'stkword_u5',
@@ -23806,7 +23812,17 @@ export const SYNTHETIC: SynthSpec[] = [
       stkw_tk2: { returns: 'u32' },
     },
   },
-
+  {
+    sym: 'stkword_dead',
+    src:
+      'extern u32 gB, gC, gZ;\n' +
+      'void stkw_g4(u32 a, u32 b, u32 c, u32 d) { gZ = a + b * c + d; }\n' +
+      'u32 stkword_dead(u32 x) { u32 t[2]; t[0] = x; t[1] = gB; stkw_g4(x, gB, gC, 3); return 0; }',
+    features: ['multi-arg', 'global', 'array'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'],
+    ctx: 'extern u32 gB, gC, gZ;\nvoid stkw_g4();\nu32 stkword_dead(u32 x);',
+    proto: { stkw_g4: { returnsVoid: true } },
+  },
   // kl2dct's `CommonWaitForNextFrame`: a local `u16 *p[2]` filled, read through a runtime index in a
   // loop, then a call to a K&R-declared callee whose body reads no stack word (there `rand.h`'s
   // `void thunk_UpdateRng();`, an ARM body behind a veneer). The read clears the array's words only

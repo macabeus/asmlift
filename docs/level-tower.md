@@ -289,7 +289,9 @@ asm ─▶ lift ─▶ idiom fold ─▶ recover types ─▶ structure ─▶ L
   by no one, so passing it as an ignored argument and keeping it as a dead local are one behaviour,
   and the licence passes it without deciding which it was (`frontend/stackargs.ts`, "AN EXACT
   BODY"; O32 licenses the same in `frontend/mips.ts` `lowerJal`, in a frame with no local area, to
-  a callee that reads every argument register). That rests on no other reader taking the word, so
+  a callee that reads every argument register, and on gcc 2.7.2 and kmc only up to the words the
+  body reads, since their first local sits at 16(sp) and a never-loaded one compiles to the same
+  bytes as a staged argument). That rests on no other reader taking the word, so
   a function that moves a frame address where no step tracks it (a pointer walked down from a
   local's capture) is not licensed it, nor is one that forms any frame address, unless another
   call's body loads the word and so puts it in the outgoing area, beneath every local. The same
