@@ -28,7 +28,8 @@
 # many skips it accepted.
 #
 # WORKERS. 3 by default (`VITEST_MAX_WORKERS` overrides; an explicit `--maxWorkers` in the args
-# wins) — docs/bench-cost.md §1 has what the root suite costs at that and at vitest's default.
+# wins, with or without a `--` before it) — docs/bench-cost.md §1 has what the root suite costs at
+# that and at vitest's default.
 #
 # MEMORY. The admission check is not here: it is a globalSetup of both vitest configs
 # (vitest.memory-admission.ts), so it prices every way vitest starts — this gate, `pnpm test:offline`,
@@ -40,6 +41,17 @@ set -u
 log=$(mktemp "${TMPDIR:-/tmp}/gate-vitest.XXXXXX") || exit 2
 json="$log.json"
 trap 'rm -f "$log" "$json"' EXIT
+
+# A literal `--` is dropped: pnpm forwards the one in `pnpm test:root -- --maxWorkers 2`, and vitest
+# reads nothing after it as an option, so that run would start vitest's own default worker count
+# while the loop below, seeing `--maxWorkers`, had already cleared this gate's.
+n=$#
+while [ "$n" -gt 0 ]; do
+  a=$1
+  shift
+  [ "$a" = -- ] || set -- "$@" "$a"
+  n=$((n - 1))
+done
 
 workers=--maxWorkers="${VITEST_MAX_WORKERS:-3}"
 for a in "$@"; do
