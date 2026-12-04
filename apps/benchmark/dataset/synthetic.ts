@@ -14195,8 +14195,9 @@ export const SYNTHETIC: SynthSpec[] = [
   //      gcc2.7.2kmc, gcc2.7.2 and mwcc_242_81 lift the row with its control's residue, and ido7.1
   //      declines both first on a MIPS-frontend jump-table target that is not a block boundary.
   //      EntityCreate's fall-throughs carry four edge copies of their own kinds: three PRE values
-  //      reload rebuilds from one another (sw_fallpre_m2a, sw_fallpre_m2a_chain) and a `u8`
-  //      parameter the falling arm reassigns (sw_fallshift, sw_fallzext).
+  //      spelled differently on the two edges, `-90 + x` against `x - 90` (sw_fallpre_m2a) and one
+  //      reload rebuilds from another (sw_fallpre_m2a_chain), and a `u8` parameter the falling arm
+  //      reassigns (sw_fallshift, sw_fallzext).
   //  20. spillu8max (sub_0800D188, sub_08016EEC; instrumented on both). Item 3's spilled promoted u8,
   //      read narrow as the left operand of a `?:` join (`m = max(m, t)`): reload gives the address copy
   //      its own register and the join's hard register the load (`add r3, sp, #0x28 / ldrb r1, [r3]`),
@@ -15552,9 +15553,10 @@ export const SYNTHETIC: SynthSpec[] = [
   // sw_fallpre_m2a_chain (EntityCreate, the same three copies): the move2add chain itself. With
   // four live locals and ten PRE values, reload spills the later switches' values and
   // `reload_cse_move2add` (reload1.c:9535) builds one from the register already holding the one before
-  // it: `x - 90` is `sub r2, r2, #0x1a` on the r2 that holds `x - 64`, as EntityCreate builds `x - 21`
-  // from `x - 45` (`subs r3, #0x2d; adds r3, #0x18`), while the arm falling into `case 3:` computes
-  // its own from `x`. raise/unpre.ts reads `(x - 64) - 26` and `x - 90` as one linear form. agbcc
+  // it: the arm falling into `case 3:` builds `x - 90` as `sub r2, r2, #0x1a` on the r2 that holds
+  // `x - 64`, as EntityCreate's arms build `x - 21` from `x - 45` (`subs r3, #0x2d; adds r3, #0x18`),
+  // while the dispatch computes its own from `x` (`sub r2, r2, #0x5a` on a copy of x). raise/unpre.ts
+  // reads `(x - 64) - 26` and `x - 90` as one linear form. agbcc
   // declined it ('the case fallen into takes a value from the switch edge'); ido7.1, gcc2.7.2kmc,
   // gcc2.7.2 and mwcc_242_81 lifted the same source already.
   {

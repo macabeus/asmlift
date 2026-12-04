@@ -26,9 +26,10 @@
 //
 // LINEAR CONGRUENCE widens "the same" to one word however it was built (`sameLinearForm`): agbcc
 // reload's `reload_cse_move2add` (reload1.c:9535) builds a register's new constant offset from the
-// old one already in it, so PRE's `x - 21`, inserted beside `x - 45` at the end of a dispatch, is
-// emitted as `subs r3, #0x2d; adds r3, #0x18` there and as `x - 21` in the arm that computes it —
-// one value on both edges into a case fallen into, spelled two ways (`synthetic:sw_fallpre_m2a_chain`;
+// old one already in it, so PRE's `x - 21`, inserted beside `x - 45`, is emitted as
+// `subs r3, #0x2d; adds r3, #0x18` on one edge and as `x - 21` on the other (either edge can carry
+// the chain; in EntityCreate and in the cited row it is the falling arm's, the dispatch builds from
+// `x`) — one value on both edges into a case fallen into, spelled two ways (`synthetic:sw_fallpre_m2a_chain`;
 // `synthetic:sw_fallpre_m2a` pins the plainer `-90 + x` against `x - 90`). `linearTerms`
 // (ir/bits.ts) reads both as leaves times coefficients plus a constant; reading only through
 // `clonable` ops of a full word, where add/sub/shl/mul/neg are exact modulo 2^32, the two forms
