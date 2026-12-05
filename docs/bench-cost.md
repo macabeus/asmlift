@@ -4560,6 +4560,47 @@ and 3,329 MB, set on both sides while the one big fan of the subset has its four
 field of the 76 rows but `rankSeconds` is equal on both sides. What a full bench saves has not
 been measured.
 
+### A big fan's workers score what they compile
+
+A fan of 500 candidates or more was scored on the shard's one thread, each object as its worker
+handed it back, and on a warm store that thread was what the row waited for: on
+`kleod:PauseMenuScreenHandler:agbcc` the four workers were busy 67 s each of the 461 s they were
+alive. A worker now scores the object it built and replies with the score (`scorer()` in
+`apps/benchmark/src/eval/compile-pool.ts`, `CandidateScorer` in `packages/cli/src/rank.ts`). The
+ranking still orders the complete map of scores, keyed by candidate source, after the last one
+lands, so no published field can depend on where a candidate was scored. Fans under 500 score in
+the shard as before.
+
+A worker that scores holds more than one that only compiles, so a big fan has three workers where
+it had four (`ROW_COMPILE_WORKERS`), each on a 4 MB young generation (`--max-semi-space-size=4`):
+one process scoring one object 4,000 times plateaus at 249 MB with V8's default and at 181 MB with
+4 MB, at 5.2 ms a score either way.
+
+Measured on **2026-12-05** on the 8 GB 4C/8T host, one row at a time on a warm store, the same
+commit ranked with four compile-only workers and the shard scoring, and as shipped. The whole
+ordered fan — source, variations, score, rows and breakdown of every candidate, the dropped and
+the withheld lists — is byte-equal on all four rows.
+
+| row (`kleod:…:agbcc`)                 | fan    | rank, shard scores | rank, workers score | after enumeration |
+| ------------------------------------- | ------ | ------------------ | ------------------- | ----------------- |
+| PauseMenuScreenHandler                | 64,320 | 760.9 s            | 582.2 s             | 461.6 → 281.7 s   |
+| VisionSelectUpdateRotationAndEntities | 11,616 | 82.7 s             | 72.3 s              | 45.4 → 35.5 s     |
+| WorldMapScreenIsValidPath             | 6,356  | 46.5 s             | 43.7 s              | 19.5 → 17.2 s     |
+| sub_0803F68C                          | 2,304  | 31.0 s             | 30.8 s              | 9.3 → 9.0 s       |
+
+The three workers are busy 89% of their life on PauseMenuScreenHandler, so the workers bound the
+phase now. Four scoring workers ranked VisionSelectUpdateRotationAndEntities in 68.1 s against
+three's 71.2–72.3 s, and raised the process-tree peak from 1,496 to 1,661 MB.
+
+Process-tree memory (rss+swap, sampled each second) on PauseMenuScreenHandler while its workers
+are alive and the shard is ranking: the workers together 570 MB at the median before (877 MB in
+their first seconds) and 603 MB after (616 MB at most); the tree's peak 2,874 MB before, set as
+the four workers start, and 2,752 MB after; its median 2,627 MB before and 2,724 MB after, where
+the ranking process itself read 2,039 MB in one run and 2,113 MB in the other. The same process
+read 1,966 MB in a third run with the same parent code, so that difference is not the change's.
+On VisionSelectUpdateRotationAndEntities the tree's peak is 1,496 MB before and 1,296 MB after.
+What a full bench saves, and its peak, have not been measured.
+
 ### One row against node's heap: `scripts/heap-check.sh`
 
 The admission check prices a shard at `SHARD_BYTES`; it does not see one row outgrow the V8 heap
