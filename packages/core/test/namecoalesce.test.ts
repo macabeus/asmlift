@@ -22,7 +22,7 @@ import type { SFn } from '../src/l3/ast';
 import { without } from '../src/l3/gates';
 import { recoverTypes } from '../src/raise/recover';
 import { NAME_COALESCE_GATES, type NameCoalesceDeps, coalesceNames } from '../src/structure/namecoalesce';
-import { structure } from '../src/structure/structure';
+import { TrackedSettings, structure } from '../src/structure/structure';
 import { traceOf, tracesDiffer } from './helpers';
 import { INNER_CLOBBERS_OUTER } from './loop-escape-witnesses';
 
@@ -34,7 +34,7 @@ const tree = (ir: string, gate?: string): SFn => {
   recoverTypes(fn);
   return structure(
     fn,
-    { coalesceMergeNames: true },
+    { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }) },
     gate ? { nameCoalesceGates: without(NAME_COALESCE_GATES, gate) } : {},
   );
 };

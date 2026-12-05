@@ -17,7 +17,7 @@ import { frontendFor } from '../src/frontend/registry';
 import { verify } from '../src/ir/verify';
 import { applyIdiomPatterns, raiseRecovered } from '../src/pipeline';
 import { enumerateCandidates } from '../src/rank';
-import { structure } from '../src/structure/structure';
+import { TrackedSettings, structure } from '../src/structure/structure';
 import { type SymbolInfo, type SymbolMap } from '../src/symbols';
 import { symbolsByName } from '../src/symbols';
 import { ARMV4T_AGBCC, MIPS_IDO } from '../src/target';
@@ -114,7 +114,7 @@ function trees(name: string, asm: string, target: typeof ARMV4T_AGBCC, symbols?:
           structure(fn, {
             ...structureOptionsFor(target, false),
             ...(syms ? { symbols: symbolsByName(syms) } : {}),
-            preserveDivergentBranchSense: sense,
+            tracked: TrackedSettings.fixed({ preserveDivergentBranchSense: sense }),
             spellBitfieldMembers: bitfields,
           }),
         );

@@ -19,6 +19,7 @@ import {
   StructureError,
   type StructureHooks,
   type StructureOptions,
+  TrackedSettings,
   structure,
 } from '../src/structure/structure';
 import type { SymbolInfo } from '../src/symbols';
@@ -98,10 +99,51 @@ const refusal = (fn: Fn, opts: StructureOptions, memo?: DefaultAcceptsMemo, hook
 };
 
 describe('DefaultAcceptsMemo', () => {
+  test('an answer replays the tracked reads of the run it stands for, to settings of the same key', () => {
+    const fn = fnOf(STORE_TAIL);
+    const memo = new DefaultAcceptsMemo(fn);
+    let ran = 0;
+    const first = TrackedSettings.recording();
+    memo.check(fn, {}, { tracked: first }, () => {
+      ran++;
+      first.read('negateJoinedBranchSense');
+    });
+    const second = TrackedSettings.recording();
+    memo.check(fn, {}, { tracked: second }, () => ran++);
+    expect(ran).toBe(1);
+    expect([...second.reads()]).toEqual(['negateJoinedBranchSense']);
+    // other values are another run, and so are settings that pin an option the first recorded
+    for (const other of [
+      TrackedSettings.recording({ negateJoinedBranchSense: false }),
+      TrackedSettings.recording().pinning({ coalesceMergeNames: false }),
+    ]) {
+      const before = ran;
+      memo.check(fn, {}, { tracked: other }, () => ran++);
+      expect(ran).toBe(before + 1);
+      expect(other.reads().size).toBe(0);
+    }
+  });
+
+  test('a refusal replays its reads too', () => {
+    const fn = fnOf(STORE_TAIL);
+    const memo = new DefaultAcceptsMemo(fn);
+    const refused = new StructureError('refused');
+    const first = TrackedSettings.recording();
+    expect(() =>
+      memo.check(fn, {}, { tracked: first }, () => {
+        first.read('preferDefPosCopyOrder');
+        throw refused;
+      }),
+    ).toThrow(refused);
+    const second = TrackedSettings.recording();
+    expect(() => memo.check(fn, {}, { tracked: second }, () => undefined)).toThrow(refused);
+    expect([...second.reads()]).toEqual(['preferDefPosCopyOrder']);
+  });
+
   test('replays the refusal it recorded to a setting that shares the reset', () => {
     const fn = fnOf(IRREDUCIBLE);
     const memo = new DefaultAcceptsMemo(fn);
-    const first = refusal(fn, { coalesceMergeNames: true }, memo);
+    const first = refusal(fn, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }) }, memo);
     expect(first).toBeInstanceOf(StructureError);
     expect(refusal(fn, { materializeJoinFeeds: true }, memo)).toBe(first);
     expect(refusal(fn, { followEarlyReturns: true, anchorConstCopies: true }, memo)).toBe(first);
@@ -122,20 +164,40 @@ describe('DefaultAcceptsMemo', () => {
     const fn = fnOf(IRREDUCIBLE);
     const memo = new DefaultAcceptsMemo(fn);
     const seen = [
-      refusal(fn, { coalesceMergeNames: true }, memo),
-      refusal(fn, { coalesceMergeNames: true, returnsVoid: true }, memo),
-      refusal(fn, { coalesceMergeNames: true, spillSlotOrder: 'ascending' }, memo),
-      refusal(fn, { coalesceMergeNames: true, spillSlotOrder: 'descending' }, memo),
-      refusal(fn, { coalesceMergeNames: true, branchSenseFlipSites: new Set([1]) }, memo),
-      refusal(fn, { coalesceMergeNames: true, branchSenseFlipSites: new Set([2]) }, memo),
-      refusal(fn, { coalesceMergeNames: true, branchSenseFlipSites: new Set([1, 2]) }, memo),
-      refusal(fn, { coalesceMergeNames: true, symbols: new Map() }, memo),
-      refusal(fn, { coalesceMergeNames: true, symbols: new Map() }, memo),
+      refusal(fn, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }) }, memo),
+      refusal(fn, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), returnsVoid: true }, memo),
+      refusal(fn, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), spillSlotOrder: 'ascending' }, memo),
+      refusal(fn, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), spillSlotOrder: 'descending' }, memo),
+      refusal(
+        fn,
+        { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), branchSenseFlipSites: new Set([1]) },
+        memo,
+      ),
+      refusal(
+        fn,
+        { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), branchSenseFlipSites: new Set([2]) },
+        memo,
+      ),
+      refusal(
+        fn,
+        { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), branchSenseFlipSites: new Set([1, 2]) },
+        memo,
+      ),
+      refusal(fn, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), symbols: new Map() }, memo),
+      refusal(fn, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), symbols: new Map() }, memo),
       // the same value under another name, with no other option between the two names
-      refusal(fn, { coalesceMergeNames: true, spellBitfieldMembers: true }, memo),
-      refusal(fn, { coalesceMergeNames: true, spellDeclaredSubscripts: true }, memo),
+      refusal(fn, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), spellBitfieldMembers: true }, memo),
+      refusal(
+        fn,
+        { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), spellDeclaredSubscripts: true },
+        memo,
+      ),
       // `false` is a value, and not this option's default, which is `true`
-      refusal(fn, { coalesceMergeNames: true, preserveDivergentBranchSense: false }, memo),
+      refusal(
+        fn,
+        { tracked: TrackedSettings.fixed({ coalesceMergeNames: true, preserveDivergentBranchSense: false }) },
+        memo,
+      ),
     ];
     expect(new Set(seen).size).toBe(seen.length);
   });
@@ -145,12 +207,20 @@ describe('DefaultAcceptsMemo', () => {
     const fn = fnOf(IRREDUCIBLE);
     const memo = new DefaultAcceptsMemo(fn);
     const symbols = new Map<string, SymbolInfo>();
-    const small = refusal(fn, { coalesceMergeNames: true, branchSenseFlipSites: new Set([3]), symbols }, memo);
+    const small = refusal(
+      fn,
+      { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), branchSenseFlipSites: new Set([3]), symbols },
+      memo,
+    );
     expect(refusal(fn, { freshParamMerge: true, branchSenseFlipSites: new Set([3]), symbols }, memo)).toBe(small);
 
     const sites = Array.from({ length: 65 }, (_, i) => i);
     const big = new Set(sites);
-    const bigFirst = refusal(fn, { coalesceMergeNames: true, branchSenseFlipSites: big }, memo);
+    const bigFirst = refusal(
+      fn,
+      { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), branchSenseFlipSites: big },
+      memo,
+    );
     expect(refusal(fn, { freshParamMerge: true, branchSenseFlipSites: big }, memo)).toBe(bigFirst);
     expect(refusal(fn, { freshParamMerge: true, branchSenseFlipSites: new Set(sites) }, memo)).not.toBe(bigFirst);
   });
@@ -158,16 +228,20 @@ describe('DefaultAcceptsMemo', () => {
   test('answers an option set to undefined from the run that left it out', () => {
     const fn = fnOf(IRREDUCIBLE);
     const memo = new DefaultAcceptsMemo(fn);
-    const first = refusal(fn, { coalesceMergeNames: true, symbols: undefined }, memo);
-    expect(refusal(fn, { coalesceMergeNames: true }, memo)).toBe(first);
+    const first = refusal(
+      fn,
+      { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), symbols: undefined },
+      memo,
+    );
+    expect(refusal(fn, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }) }, memo)).toBe(first);
   });
 
   test('runs the reset on every call that carries a hook', () => {
     const fn = fnOf(IRREDUCIBLE);
     const memo = new DefaultAcceptsMemo(fn);
     const hooks: StructureHooks = { onBranchSenseSite: () => {} };
-    const first = refusal(fn, { coalesceMergeNames: true }, memo, hooks);
-    expect(refusal(fn, { coalesceMergeNames: true }, memo, hooks)).not.toBe(first);
+    const first = refusal(fn, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }) }, memo, hooks);
+    expect(refusal(fn, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }) }, memo, hooks)).not.toBe(first);
   });
 
   test('still answers a setting that carries only the hooks rank.ts passes every setting', () => {
@@ -175,7 +249,7 @@ describe('DefaultAcceptsMemo', () => {
     const fn = fnOf(IRREDUCIBLE);
     const memo = new DefaultAcceptsMemo(fn);
     const hooks: StructureHooks = { onCounterSignRefused: () => {}, onJoinPastReturns: () => {} };
-    const first = refusal(fn, { coalesceMergeNames: true }, memo, hooks);
+    const first = refusal(fn, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }) }, memo, hooks);
     expect(refusal(fn, { materializeJoinFeeds: true }, memo, hooks)).toBe(first);
   });
 
@@ -186,14 +260,19 @@ describe('DefaultAcceptsMemo', () => {
     const memo = new DefaultAcceptsMemo(fn);
     const hooks: StructureHooks = { joinFollows: true, onJoinReadsAsCopies: () => {} };
     const first = refusal(fn, { copyReturnTails: true }, memo, hooks);
-    expect(refusal(fn, { copyReturnTails: true, coalesceMergeNames: true }, memo, hooks)).toBe(first);
+    expect(
+      refusal(fn, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), copyReturnTails: true }, memo, hooks),
+    ).toBe(first);
   });
 
   test('answers an accepted reset once it has structured it', () => {
     const fn = fnOf(VOLATILE_READ);
     const memo = new DefaultAcceptsMemo(fn);
     let runs = 0;
-    const reset: StructureOptions = { symbols: VOLATILE, coalesceMergeNames: false };
+    const reset: StructureOptions = {
+      tracked: TrackedSettings.fixed({ coalesceMergeNames: false }),
+      symbols: VOLATILE,
+    };
     const run = (): void => {
       runs++;
       structure(fn, reset);
@@ -207,10 +286,10 @@ describe('DefaultAcceptsMemo', () => {
     const fn = fnOf(VOLATILE_READ);
     const memo = new DefaultAcceptsMemo(fn);
     const settings: StructureOptions[] = [
-      { symbols: VOLATILE, coalesceMergeNames: true },
+      { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), symbols: VOLATILE },
       { symbols: VOLATILE, materializeJoinFeeds: true },
       { symbols: VOLATILE, followEarlyReturns: true },
-      { coalesceMergeNames: true },
+      { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }) },
       { symbols: VOLATILE, homeSharedAddresses: true },
     ];
     for (const opts of settings) {
@@ -221,21 +300,27 @@ describe('DefaultAcceptsMemo', () => {
   test('refuses a fn it was not made for', () => {
     const memo = new DefaultAcceptsMemo(fnOf(IRREDUCIBLE));
     const other = fnOf(IRREDUCIBLE);
-    expect(() => structure(other, { coalesceMergeNames: true }, {}, memo)).toThrow(DefaultAcceptsMemoMisuse);
+    expect(() => structure(other, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }) }, {}, memo)).toThrow(
+      DefaultAcceptsMemoMisuse,
+    );
   });
 
   test('refuses its fn once a pass rewrote the graph in place', () => {
     const fn = fnOf(STORE_TAIL);
     const memo = new DefaultAcceptsMemo(fn);
-    structure(fn, { returnsVoid: true, coalesceMergeNames: true }, {}, memo);
+    structure(fn, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), returnsVoid: true }, {}, memo);
     expect(sinkStoreTails(fn)).toBe(true);
     verify(fn);
-    expect(() => structure(fn, { returnsVoid: true, coalesceMergeNames: true }, {}, memo)).toThrow(
-      DefaultAcceptsMemoMisuse,
-    );
+    expect(() =>
+      structure(fn, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), returnsVoid: true }, {}, memo),
+    ).toThrow(DefaultAcceptsMemoMisuse);
     const renewed = new DefaultAcceptsMemo(fn);
-    expect(cBackend.emit(structure(fn, { returnsVoid: true, coalesceMergeNames: true }, {}, renewed))).toBe(
-      cBackend.emit(structure(fn, { returnsVoid: true, coalesceMergeNames: true })),
+    expect(
+      cBackend.emit(
+        structure(fn, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), returnsVoid: true }, {}, renewed),
+      ),
+    ).toBe(
+      cBackend.emit(structure(fn, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }), returnsVoid: true })),
     );
   });
 });

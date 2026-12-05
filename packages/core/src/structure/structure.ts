@@ -233,6 +233,7 @@ import {
   jumpSharedFallTargets,
   makeSwitchRecovery,
 } from './switch-recover';
+import { DEFAULT_TRACKED_SETTINGS } from './tracked-settings';
 
 // The public names that live in the modules above, re-exported so callers keep importing them here.
 export { StructureError } from './structure-error';
@@ -272,6 +273,7 @@ export {
 export { type StructureOptions, type JoinPastReturnsSite, type StructureHooks } from './structure-options';
 export { DefaultAcceptsMemoMisuse, DefaultAcceptsMemo, StructureMemoMisuse } from './default-accepts-memo';
 export { StructureFactsMemo, StructureFactsMemoMisuse } from './facts-memo';
+export { TrackedSettings, type TrackedOption, type TrackedValues } from './tracked-settings';
 export { hasDivergentSharedRet } from './return-joins';
 export { functionPostDominators } from './cfg';
 
@@ -370,9 +372,11 @@ function assertDefaultAccepts(
   memo: DefaultAcceptsMemo | undefined,
   facts: StructureFactsMemo | undefined,
 ): void {
+  // `/merge-names` is pinned off in the tracked settings: the reset reads that constant whatever
+  // the guarded setting holds, so its reads of it say nothing about that setting.
   const reset: StructureOptions = {
     ...opts,
-    coalesceMergeNames: false,
+    tracked: (opts.tracked ?? DEFAULT_TRACKED_SETTINGS).pinning({ coalesceMergeNames: false }),
     freshParamMerge: false,
     materializeJoinFeeds: false,
     homeSharedAddresses: false,
@@ -953,12 +957,9 @@ function structureRanked(
   const {
     returnsVoid = false,
     coalesceLoopInit = false,
-    preserveDivergentBranchSense = true,
-    negateJoinedBranchSense = preserveDivergentBranchSense,
+    tracked = DEFAULT_TRACKED_SETTINGS,
     branchSenseFlipSites,
-    senseFromFoldEvidence = false,
     orderArgCopiesByWriteOrder = true,
-    preferDefPosCopyOrder = false,
     copyEveryTailEntrant = false,
     jumpToSharedCases = false,
     spellCountedLoopsFor = false,
@@ -996,7 +997,6 @@ function structureRanked(
     keepsPointerSumAddend = false,
     staticLayout,
     unsignedCompareSpelling = true,
-    coalesceMergeNames = false,
     freshParamMerge = false,
     followEarlyReturns = false,
     copyReturnTails = false,
@@ -1141,8 +1141,11 @@ function structureRanked(
   //   - `/copy-defpos` (preferDefPosCopyOrder) REORDERS the copies of one edge and adds or drops
   //     none. rank.ts states the same thing from the variation side, in the terms that matter there: a
   //     reordering cannot rescue a spelling whose OFF sibling failed the boundary contracts.
+  //
+  // `/merge-names` is asked LAST, and so only where it alone decides whether the guard runs: with
+  // another of these on the guard runs at either value, and its reset pins the option off, so the
+  // read would say nothing about this setting (structure/tracked-settings.ts).
   if (
-    coalesceMergeNames ||
     freshParamMerge ||
     materializeJoinFeeds ||
     homeSharedAddresses ||
@@ -1156,7 +1159,8 @@ function structureRanked(
     copyEveryTailEntrant ||
     jumpToSharedCases ||
     spellCountedLoopsFor ||
-    stepSecondCounters
+    stepSecondCounters ||
+    tracked.read('coalesceMergeNames')
   ) {
     // The observation hooks are this setting's, not the default's: dropped for that run, which also
     // leaves it answerable from `memo`. So is `joinFollows`, which says what the caller does after
@@ -3175,8 +3179,13 @@ function structureRanked(
   // settled, `coalesceNames` asks which two of them a would-be copy joins and whether the values
   // under them ever interfere. Applied here, before anything reads the names: `anchorConstCopies`
   // below counts the values under a name, and emission spells them.
-  if (coalesceMergeNames) {
-    const { renames } = coalesceNames(
+  //
+  // The option is READ only where the pass has a rename to make: `coalesceNames` takes read-only
+  // views and writes nothing but its own result, so a recording run asks it at either value and a
+  // run it answers with no rename did what the other value does (structure/tracked-settings.ts).
+  let coalesced: Map<string, string> | undefined;
+  const renamesOf = (): Map<string, string> =>
+    (coalesced ??= coalesceNames(
       {
         blocks: fn.blocks,
         entry,
@@ -3192,7 +3201,9 @@ function structureRanked(
         loops: [...forest.byHeader.values()].map((nl) => ({ header: nl.header, body: nl.body })),
       },
       hooks.nameCoalesceGates,
-    );
+    ).renames);
+  if (tracked.read('coalesceMergeNames', () => renamesOf().size > 0)) {
+    const renames = renamesOf();
     for (const [v, n] of varName) {
       const r = renames.get(n);
       if (r !== undefined) {
@@ -4723,20 +4734,34 @@ function structureRanked(
       // measurement is all-or-nothing per function and `ir/verify.ts` enforces it — so this asks
       // per block only to spell the wholly unmeasured fn.
       const predIsMeasured = fn.writeOrder?.writes.has(pred) ?? false;
-      // The `/copy-defpos` candidate asking for the proxy on an edge the frontend DID measure —
-      // the one place the two questions ("is there a record" and "use it") come apart.
-      const record =
-        predIsMeasured && (!preferDefPosCopyOrder || copySetIsCyclic(copies))
-          ? (fn.writeOrder!.lastWrite.get(pred) ?? NO_WRITTEN_DESTINATIONS)
-          : undefined;
-      const rank =
-        record !== undefined
-          ? (c: (typeof copies)[number]) => record.get(c.param) ?? NO_RECORD
-          : // opIndex is only valid for a def IN this block; a def elsewhere gets NO_RECORD too.
-            (c: (typeof copies)[number]) => {
-              const d = defs.get(c.arg);
-              return d && opBlock.get(d) === pred ? opIndex.get(d)! : NO_RECORD;
-            };
+      type Copy = (typeof copies)[number];
+      // opIndex is only valid for a def IN this block; a def elsewhere gets NO_RECORD too.
+      const byPosition = (c: Copy): number => {
+        const d = defs.get(c.arg);
+        return d && opBlock.get(d) === pred ? opIndex.get(d)! : NO_RECORD;
+      };
+      let rank = byPosition;
+      if (predIsMeasured) {
+        const record = fn.writeOrder!.lastWrite.get(pred) ?? NO_WRITTEN_DESTINATIONS;
+        const byRecord = (c: Copy): number => record.get(c.param) ?? NO_RECORD;
+        let cyclic: boolean | undefined;
+        const isCyclic = (): boolean => (cyclic ??= copySetIsCyclic(copies));
+        // The `/copy-defpos` candidate asking for the proxy on an edge the frontend DID measure —
+        // the one place the two questions ("is there a record" and "use it") come apart. The option
+        // is READ only where it decides this edge's order: an acyclic set the two comparators sort
+        // differently (the same stable sort the edge then takes, structure/tracked-settings.ts).
+        const ordersDiffer = (): boolean => {
+          if (copies.length < 2 || isCyclic()) {
+            return false;
+          }
+          const recorded = [...copies].sort((a, b) => byRecord(a) - byRecord(b));
+          const positioned = [...copies].sort((a, b) => byPosition(a) - byPosition(b));
+          return recorded.some((c, i) => c !== positioned[i]);
+        };
+        if (!tracked.read('preferDefPosCopyOrder', ordersDiffer) || isCyclic()) {
+          rank = byRecord;
+        }
+      }
       copies.sort((a, b) => rank(a) - rank(b));
     }
     return copies;
@@ -7178,15 +7203,16 @@ function structureRanked(
     const foldEvidence = term.attrs.scSharedOnFall;
     const sharedIsTaken = term.attrs.scSharedIsTaken;
     const edgeRelayed = term.attrs.scEdgeRelayed;
-    const siteDefault =
-      senseFromFoldEvidence &&
+    // Each tracked option is READ at a sense site and nowhere else, and only the one that decides
+    // this site: the fold's evidence where the site carries all three stamps, else the boolean its
+    // kind belongs to (structure/tracked-settings.ts).
+    const siteDefault = (): boolean =>
       typeof foldEvidence === 'boolean' &&
       typeof sharedIsTaken === 'boolean' &&
-      typeof edgeRelayed === 'boolean'
+      typeof edgeRelayed === 'boolean' &&
+      tracked.read('senseFromFoldEvidence')
         ? sharedIsTaken && !foldEvidence && !edgeRelayed
-        : ipd === null
-          ? preserveDivergentBranchSense
-          : negateJoinedBranchSense;
+        : tracked.read(ipd === null ? 'preserveDivergentBranchSense' : 'negateJoinedBranchSense');
     let negateHere = false;
     if (senseSite) {
       // Keyed by BLOCK, numbered by first visit. Both halves matter: a region the structurer
@@ -7200,7 +7226,8 @@ function structureRanked(
         ord = senseOrdinal.size;
         senseOrdinal.set(bi, ord);
       }
-      negateHere = branchSenseFlipSites?.has(ord) ? !siteDefault : siteDefault;
+      const negate = siteDefault();
+      negateHere = branchSenseFlipSites?.has(ord) ? !negate : negate;
       hooks.onBranchSenseSite?.({ block: bi, ordinal: ord, joined: ipd !== null, negated: negateHere });
     }
     if (

@@ -18,7 +18,7 @@ import { print } from '../src/ir/print';
 import { verify } from '../src/ir/verify';
 import { applyIdiomPatterns, raiseRecovered } from '../src/pipeline';
 import { STRUCTURE_VARIATIONS } from '../src/rank-variations';
-import { type StructureOptions, structure } from '../src/structure/structure';
+import { type StructureOptions, TrackedSettings, type TrackedValues, structure } from '../src/structure/structure';
 import type { SymbolInfo } from '../src/symbols';
 import { ARMV4T_AGBCC, MIPS_GCC, MIPS_IDO, PPC_MWCC, type TargetDescription, structureOptionsFor } from '../src/target';
 
@@ -87,7 +87,7 @@ test.skipIf(CORPUS.length === 0)('structuring does not mutate the function it re
     }
     // the variation-on runs, then the default again — a leaked counter or a mutated graph shows here
     for (const [label, variationOpts] of [
-      ['/merge-names', { coalesceMergeNames: true }],
+      ['/merge-names', { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }) }],
       ['/inplace', { materializeJoinFeeds: true }],
       ['/addr-home', { homeSharedAddresses: true }],
     ] as const) {
@@ -196,14 +196,26 @@ function canonical(root: unknown): string {
 /** Every setting `enumerateCandidates` structures one fn under within one memo, each away from the
  *  default, with the senses read off the target's default sense as rank.ts reads them. */
 function settingsFor(defSense: boolean): [string, StructureOptions][] {
+  const sense = (branch: boolean, join: boolean): TrackedValues => ({
+    preserveDivergentBranchSense: branch ? !defSense : defSense,
+    negateJoinedBranchSense: join ? !defSense : defSense,
+  });
+  const trackedOn: TrackedValues = Object.fromEntries(
+    STRUCTURE_VARIATIONS.flatMap((v) => (v.tracked !== undefined ? [[v.tracked, true]] : [])),
+  );
   const oneAtATime: [string, StructureOptions][] = [
-    ...STRUCTURE_VARIATIONS.map((v): [string, StructureOptions] => [`/${v.name}`, v.options(true) ?? {}]),
+    ...STRUCTURE_VARIATIONS.map((v): [string, StructureOptions] => [
+      `/${v.name}`,
+      v.tracked !== undefined
+        ? { tracked: TrackedSettings.fixed({ ...sense(false, false), [v.tracked]: true }) }
+        : (v.options(true) ?? {}),
+    ]),
     ['anchorConstCopies', { anchorConstCopies: true }],
     ['anchorLoopEntryConsts', { anchorLoopEntryConsts: true }],
     ['followEarlyReturns', { followEarlyReturns: true }],
-    ['/flip-branch', { preserveDivergentBranchSense: !defSense, negateJoinedBranchSense: defSense }],
-    ['/flip-join', { preserveDivergentBranchSense: defSense, negateJoinedBranchSense: !defSense }],
-    ['/flip-branch/flip-join', { preserveDivergentBranchSense: !defSense, negateJoinedBranchSense: !defSense }],
+    ['/flip-branch', { tracked: TrackedSettings.fixed(sense(true, false)) }],
+    ['/flip-join', { tracked: TrackedSettings.fixed(sense(false, true)) }],
+    ['/flip-branch/flip-join', { tracked: TrackedSettings.fixed(sense(true, true)) }],
     ['/sense-255', { branchSenseFlipSites: new Set([0, 1, 2, 3, 4, 5, 6, 7]) }],
     ['/no-bitfield', { spellBitfieldMembers: false }],
     ['/no-ptr-elem', { spellPtrMemberElements: false }],
@@ -211,7 +223,13 @@ function settingsFor(defSense: boolean): [string, StructureOptions][] {
   ];
   return [
     ...oneAtATime,
-    ['every setting at once', Object.assign({}, ...oneAtATime.map(([, o]) => o)) as StructureOptions],
+    [
+      'every setting at once',
+      {
+        ...(Object.assign({}, ...oneAtATime.map(([, o]) => o)) as StructureOptions),
+        tracked: TrackedSettings.fixed({ ...sense(true, true), ...trackedOn }),
+      },
+    ],
   ];
 }
 
@@ -256,7 +274,7 @@ test('structuring under any setting leaves the fn as the next structuring under 
       stamped++;
     }
     checked.set(target, (checked.get(target) ?? 0) + 1);
-    for (const [label, setting] of settingsFor(opts.preserveDivergentBranchSense ?? true)) {
+    for (const [label, setting] of settingsFor(target.compilerBehaviors.preserveDivergentBranchSense ?? true)) {
       tryStructure(fn, { ...mapped, ...setting });
       if (canonical(fn) !== before) {
         defects.push(`${file}: the ${label} run changed the fn`);

@@ -4476,6 +4476,48 @@ The peak is not raised: the largest live heap of `kleod:sub_0803F68C:agbcc`'s en
 (`--trace-gc`, after a full collection) reads 912 MB derived per structuring and 899 MB shared, and
 its maximum resident set 1.88 GB and 1.86 GB. What a full bench saves has not been measured.
 
+### Settings the enumeration does not structure: the read-set skip
+
+Most structure settings of a fan rebuild a tree an earlier setting built: the cross doubles for
+every variation, and a variation is inert on most functions. The tree dedup threw those away after
+structuring them. Five variations are now skipped before it — `/flip-branch`, `/flip-join`,
+`/site-sense`, `/merge-names` and `/copy-defpos`. Their options reach `structure()` only through
+`TrackedSettings.read` (`packages/core/src/structure/tracked-settings.ts`), which records the read,
+and a setting whose OFF sibling structured without reading its option is not structured: it would
+run the sibling's steps and build the sibling's tree. It is reported as the tree dedup it would
+have been (`onTreeDeduped`), and contributes no candidate, as before. Every other variation is
+always structured.
+
+`auditInertSkips` (an `enumerateCandidates` option) structures every such setting anyway and ends
+the enumeration unless its tree, its read set, the witnesses it fired and its unpublished
+return-tail reading equal the sibling's. Measured on **2026-12-05** on the 8 GB 4C/8T host over all 3,568 bench rows,
+each row enumerated once audited and once skipped, one process per chunk of rows: 3,157 rows
+enumerate a fan and 411 decline, on both sides alike; 412,477 settings skipped, each one audited
+equal; one sha256 per row over the ordered candidate list (variations, source, flags) and the
+ordered `[threw]` reports, identical on all 3,568; the dedup count identical on every row.
+
+| enumeration only (`enumerateCandidates`)          | candidates | every setting structured (audited) | skipped   |
+| ------------------------------------------------- | ---------- | ---------------------------------- | --------- |
+| all 3,568 rows                                    | 261,452    | 2,531.8 s                          | 1,401.2 s |
+| `synthetic:sw_hitexit:gcc2.7.2kmc`                | 672        | 142.2 s                            | 22.9 s    |
+| `sa3:sub_804DC38:agbcc`                           | 7,680      | 80.3 s                             | 33.5 s    |
+| `kleod:WorldMapScreenIsValidPath:agbcc`           | 6,356      | 70.5 s                             | 27.1 s    |
+| `kleod:WorldMapScreenCheckNewWorldUnlocked:agbcc` | 44,640     | 216.5 s                            | 158.7 s   |
+| `kleod:AthleticChallengeScrollUpdate:agbcc`       | 51,040     | 199.7 s                            | 179.4 s   |
+| `kleod:PauseMenuScreenHandler:agbcc`              | 64,320     | 324.7 s                            | 300.3 s   |
+
+The audited side also pays for the comparison, so it is an upper bound on what the enumeration cost
+before. The same command on both trees, `/usr/bin/time -v pnpm bench fan <row> --enumerate`, the
+printed candidate list identical: `synthetic:sw_hitexit:agbcc` 46.6 s to 10.7 s, maximum resident
+set 1.37 GB to 0.92 GB; `kleod:WorldMapScreenIsValidPath:agbcc` 68.6 s to 29.1 s, 1.40 GB to
+1.08 GB. The largest fans gain least: their time is in the trees that do differ and in the respell
+variations run over them. What a full bench saves has not been measured.
+
+A sixth tracked option is one `STRUCTURE_VARIATIONS` entry naming it (`tracked`) and its reads
+moved behind `TrackedSettings.read`; the audit over the corpus is what says the reads are all
+there. `packages/core/test/inert-skip-audit.test.ts` keeps a sample of that audit in the gate and
+shows it catches a dropped read of each of the five.
+
 ### One row against node's heap: `scripts/heap-check.sh`
 
 The admission check prices a shard at `SHARD_BYTES`; it does not see one row outgrow the V8 heap

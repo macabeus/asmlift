@@ -23,7 +23,7 @@ import type { SFn } from '../src/l3/ast';
 import { without } from '../src/l3/gates';
 import { recoverTypes } from '../src/raise/recover';
 import { NAME_COALESCE_GATES } from '../src/structure/namecoalesce';
-import { structure } from '../src/structure/structure';
+import { TrackedSettings, structure } from '../src/structure/structure';
 import { BREATHE_EVERY, type Event, breathe, generateSsaFn, irTraceOf, traceOf, tracesDiffer } from './helpers';
 
 // CORPUS-SIZED WORK IN A PARALLEL WORKER POOL: the 5 s default is a LOAD sensitivity here, not a
@@ -59,7 +59,7 @@ function spellings(
   let on: SFn;
   try {
     off = structure(fn, {});
-    on = structure(fn, { coalesceMergeNames: true }, hooks);
+    on = structure(fn, { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }) }, hooks);
   } catch {
     // a decline is not a difference — and with the variation on it can only be the primary's own,
     // which `structure` re-checks first

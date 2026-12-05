@@ -257,9 +257,9 @@ describe("the assertDefaultAccepts guard's members are derived, not described", 
     expect(body, 'assertDefaultAccepts must still be a top-level function in structure.ts').not.toBeNull();
     return new Set([...body![0].matchAll(/(\w+): false/g)].map((m) => m[1]));
   };
-  /** The single `StructureOptions` key a variation writes. */
+  /** The single option a variation writes: its tracked one, or its one `StructureOptions` key. */
   const optionKey = (v: (typeof STRUCTURE_VARIATIONS)[number]): string => {
-    const keys = Object.keys(v.options(true) ?? {});
+    const keys = [...(v.tracked !== undefined ? [v.tracked] : []), ...Object.keys(v.options(true) ?? {})];
     expect(keys, `/${v.name} must write exactly one structure option`).toHaveLength(1);
     return keys[0];
   };

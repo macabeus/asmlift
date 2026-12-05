@@ -12,7 +12,7 @@ import { cBackend } from '../src/backend/c';
 import { parse } from '../src/ir/parse';
 import { verify } from '../src/ir/verify';
 import { recoverTypes } from '../src/raise/recover';
-import { structure } from '../src/structure/structure';
+import { TrackedSettings, structure } from '../src/structure/structure';
 import { ARMV4T_AGBCC, MIPS_GCC, MIPS_IDO, PPC_MWCC, structureOptionsFor } from '../src/target';
 
 function emitWith(ir: string, opts: Parameters<typeof structure>[1], hooks: Parameters<typeof structure>[2]): string {
@@ -81,11 +81,11 @@ describe('STRUCT-HARDEN: the compiler behaviors are load-bearing', () => {
   test('preserveDivergentBranchSense flips branch direction on a divergent if', () => {
     // true (IDO/MIPS behavior, and the safe default): reproduce the source forward-branch by
     // negating the condition and putting the taken arm as the `else`.
-    expect(emit(DIVERGE, { preserveDivergentBranchSense: true })).toBe(
+    expect(emit(DIVERGE, { tracked: TrackedSettings.fixed({ preserveDivergentBranchSense: true }) })).toBe(
       's32 diverge(s32 a0) {\n    if (a0 >= 0) {\n        return a0;\n    } else {\n        return 7;\n    }\n}\n',
     );
     // false: emit the positive form (a compiler that canonicalizes branches the other way).
-    expect(emit(DIVERGE, { preserveDivergentBranchSense: false })).toBe(
+    expect(emit(DIVERGE, { tracked: TrackedSettings.fixed({ preserveDivergentBranchSense: false }) })).toBe(
       's32 diverge(s32 a0) {\n    if (a0 < 0) {\n        return 7;\n    } else {\n        return a0;\n    }\n}\n',
     );
   });
@@ -96,10 +96,18 @@ describe('STRUCT-HARDEN: the compiler behaviors are load-bearing', () => {
     // divergent if whose preserve pin is false — collapsing {divergent flipped × joined flipped}
     // into a duplicate.
     const four = [
-      emit(BOTHIFS, { preserveDivergentBranchSense: true, negateJoinedBranchSense: false }),
-      emit(BOTHIFS, { preserveDivergentBranchSense: true, negateJoinedBranchSense: true }),
-      emit(BOTHIFS, { preserveDivergentBranchSense: false, negateJoinedBranchSense: false }),
-      emit(BOTHIFS, { preserveDivergentBranchSense: false, negateJoinedBranchSense: true }),
+      emit(BOTHIFS, {
+        tracked: TrackedSettings.fixed({ preserveDivergentBranchSense: true, negateJoinedBranchSense: false }),
+      }),
+      emit(BOTHIFS, {
+        tracked: TrackedSettings.fixed({ preserveDivergentBranchSense: true, negateJoinedBranchSense: true }),
+      }),
+      emit(BOTHIFS, {
+        tracked: TrackedSettings.fixed({ preserveDivergentBranchSense: false, negateJoinedBranchSense: false }),
+      }),
+      emit(BOTHIFS, {
+        tracked: TrackedSettings.fixed({ preserveDivergentBranchSense: false, negateJoinedBranchSense: true }),
+      }),
     ];
     expect(new Set(four).size).toBe(4);
     // flipping the JOINED option alone never touches the divergent if's spelling
@@ -108,7 +116,9 @@ describe('STRUCT-HARDEN: the compiler behaviors are load-bearing', () => {
     expect(divergentLine(four[2])).toBe(divergentLine(four[3]));
     // and a one-armed if never flips: the DIVERGE fixture is joined-flip-invariant. Both values
     // stated explicitly — against `{}` this would compare the default against itself.
-    expect(emit(DIVERGE, { negateJoinedBranchSense: true })).toBe(emit(DIVERGE, { negateJoinedBranchSense: false }));
+    expect(emit(DIVERGE, { tracked: TrackedSettings.fixed({ negateJoinedBranchSense: true }) })).toBe(
+      emit(DIVERGE, { tracked: TrackedSettings.fixed({ negateJoinedBranchSense: false }) }),
+    );
   });
 
   test('branchSenseFlipSites overrides ONE site, leaving its neighbour on the boolean', () => {
@@ -121,10 +131,12 @@ describe('STRUCT-HARDEN: the compiler behaviors are load-bearing', () => {
     // is decided, so the walk reaches the nested site first. That is the numbering the masks mean.
     expect(sites.map((x) => `${x.ordinal}${x.joined ? 'J' : 'D'}`)).toEqual(['0J', '1D']);
     expect(emit(BOTHIFS, { branchSenseFlipSites: new Set([0]) })).toBe(
-      emit(BOTHIFS, { negateJoinedBranchSense: false }),
+      emit(BOTHIFS, { tracked: TrackedSettings.fixed({ negateJoinedBranchSense: false }) }),
     );
     expect(emit(BOTHIFS, { branchSenseFlipSites: new Set([1]) })).toBe(
-      emit(BOTHIFS, { preserveDivergentBranchSense: false, negateJoinedBranchSense: true }),
+      emit(BOTHIFS, {
+        tracked: TrackedSettings.fixed({ preserveDivergentBranchSense: false, negateJoinedBranchSense: true }),
+      }),
     );
     // An ordinal past the last site is inert rather than an error — the enumeration hands the
     // same mask to every function, and a function with fewer sites simply re-spells the default.
@@ -135,9 +147,13 @@ describe('STRUCT-HARDEN: the compiler behaviors are load-bearing', () => {
     // The joined option's zero point, not a second constant: the layout evidence a joined `if` leaves is
     // the evidence the divergent case already reads, so an absent option spells both classes the
     // same way and a target that opts out of one opts out of both.
-    expect(emit(BOTHIFS, {})).toBe(emit(BOTHIFS, { negateJoinedBranchSense: true }));
-    expect(emit(BOTHIFS, { preserveDivergentBranchSense: false })).toBe(
-      emit(BOTHIFS, { preserveDivergentBranchSense: false, negateJoinedBranchSense: false }),
+    expect(emit(BOTHIFS, {})).toBe(
+      emit(BOTHIFS, { tracked: TrackedSettings.fixed({ negateJoinedBranchSense: true }) }),
+    );
+    expect(emit(BOTHIFS, { tracked: TrackedSettings.fixed({ preserveDivergentBranchSense: false }) })).toBe(
+      emit(BOTHIFS, {
+        tracked: TrackedSettings.fixed({ preserveDivergentBranchSense: false, negateJoinedBranchSense: false }),
+      }),
     );
   });
 
@@ -154,7 +170,9 @@ describe('STRUCT-HARDEN: the compiler behaviors are load-bearing', () => {
 
   test('absent compiler behaviors default to true', () => {
     // A caller passing no option must get exactly the option-true behavior.
-    expect(emit(DIVERGE, {})).toBe(emit(DIVERGE, { preserveDivergentBranchSense: true }));
+    expect(emit(DIVERGE, {})).toBe(
+      emit(DIVERGE, { tracked: TrackedSettings.fixed({ preserveDivergentBranchSense: true }) }),
+    );
     expect(emit(ARGORD, {})).toBe(emit(ARGORD, { orderArgCopiesByWriteOrder: true }));
   });
 });
@@ -166,7 +184,9 @@ describe("STRUCT-HARDEN: structureOptionsFor projects a target's compilerBehavio
       expect(opts.returnsVoid).toBe(false);
       // The projection carries each behavior verbatim — this is the ONE seam target→structurer.
       expect(opts.coalesceLoopInit).toBe(t.compilerBehaviors.coalesceLoopInit);
-      expect(opts.preserveDivergentBranchSense).toBe(t.compilerBehaviors.preserveDivergentBranchSense);
+      expect(opts.tracked?.read('preserveDivergentBranchSense')).toBe(
+        t.compilerBehaviors.preserveDivergentBranchSense ?? true,
+      );
       expect(opts.orderArgCopiesByWriteOrder).toBe(t.compilerBehaviors.orderArgCopiesByWriteOrder);
     }
   });

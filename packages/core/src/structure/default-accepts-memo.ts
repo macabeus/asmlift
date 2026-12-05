@@ -3,6 +3,7 @@
 // refusing to answer for a graph rewritten under it (`DefaultAcceptsMemoMisuse`, `graphShape`).
 import { Fn } from '../ir/core';
 import type { StructureHooks, StructureOptions } from './structure-options';
+import { type TrackedOption, TrackedSettings } from './tracked-settings';
 
 /** A memo of one fn's structuring asked a question it cannot answer: a wiring defect, never a
  *  decline, so every caller that turns a structuring's throw into a dropped reading rethrows it. */
@@ -56,9 +57,15 @@ const MEMO_CONTENT_KEY_LIMIT = 64;
  *  answer. That is a wiring defect, not a decline, so `rank.ts` lets it end the enumeration.
  *
  *  Only a call with no hooks is answered: a hook can change the outcome, or must observe the run.
- *  An option holding a function or a symbol has no key, and its reset always runs. */
+ *  An option holding a function or a symbol has no key, and its reset always runs.
+ *
+ *  AN ANSWER REPLAYS THE TRACKED READS OF THE RUN IT STANDS FOR (structure/tracked-settings.ts): the
+ *  reset's `tracked` settings are keyed by value, the reads they hold when a run ends are kept with
+ *  its outcome, and a later call answered from the memo records them in its own settings. Without
+ *  that a setting whose reset was answered here would look as if it had consulted nothing. */
 export class DefaultAcceptsMemo {
   readonly #outcomes = new Map<string, { error: unknown } | 'accepted'>();
+  readonly #reads = new Map<string, ReadonlySet<TrackedOption>>();
   readonly #ids = new WeakMap<object, number>();
   readonly #shape: readonly unknown[];
   #nextId = 0;
@@ -83,6 +90,9 @@ export class DefaultAcceptsMemo {
       return;
     }
     const known = this.#outcomes.get(key);
+    if (known !== undefined) {
+      reset.tracked?.replay(this.#reads.get(key) ?? []);
+    }
     if (known === 'accepted') {
       return;
     }
@@ -94,6 +104,12 @@ export class DefaultAcceptsMemo {
     } catch (error) {
       this.#outcomes.set(key, { error });
       throw error;
+    } finally {
+      // Everything these settings hold, which is this run's reads where the caller made them for
+      // it (`assertDefaultAccepts`) and a superset otherwise: more reads only skip less.
+      if (reset.tracked !== undefined) {
+        this.#reads.set(key, reset.tracked.reads());
+      }
     }
     this.#outcomes.set(key, 'accepted');
   }
@@ -135,6 +151,9 @@ export class DefaultAcceptsMemo {
     }
     if (value === null) {
       return 'null';
+    }
+    if (value instanceof TrackedSettings) {
+      return `T${value.memoKey()}`;
     }
     const members = value instanceof Set ? [...value] : Array.isArray(value) ? value : undefined;
     if (
