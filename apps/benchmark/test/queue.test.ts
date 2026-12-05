@@ -3,14 +3,16 @@
 // scratch directory — the same files the shard children write, without a child.
 import type { FunctionResult } from '@asmlift/bench-schema';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
   BIG_FAN,
+  type PartRecord,
   type Plan,
+  appendPart,
   claimOrder,
   claimer,
   clearHeavyToken,
@@ -32,10 +34,25 @@ import {
 
 const scratch = (): string => mkdtempSync(join(tmpdir(), 'bench-queue-test-'));
 const row = (id: string): FunctionResult => ({ id, asmlift: {}, m2c: {} }) as FunctionResult;
-const part = (dir: string, gen: number, shard: number, ids: string[], commit = 'c0ffee'): void =>
+const stamp = (commit = 'c0ffee', dirty = false): PartRecord['asmlift'] => ({ commit, dirty }) as PartRecord['asmlift'];
+const part = (dir: string, gen: number, shard: number, ids: string[], commit = 'c0ffee'): void => {
+  for (const id of ids) {
+    appendPart(partPath(dir, gen, shard), { row: row(id), asmlift: stamp(commit) });
+  }
+};
+/** a part as a shard wrote it before parts were appended to: one document, rewritten whole */
+const wholePartPath = (dir: string, gen: number, shard: number): string => join(dir, `part-${gen}-${shard}.json`);
+const wholePart = (
+  dir: string,
+  gen: number,
+  shard: number,
+  ids: string[],
+  skipped: string[] = [],
+  asmlift = stamp(),
+): void =>
   writeFileSync(
-    partPath(dir, gen, shard),
-    JSON.stringify({ meta: { asmlift: { commit, dirty: false } }, results: ids.map(row) }),
+    wholePartPath(dir, gen, shard),
+    JSON.stringify({ meta: { asmlift }, results: ids.map(row), skipped }, null, 2),
   );
 
 describe('the claim order', () => {
@@ -295,19 +312,126 @@ describe('the journal and --resume', () => {
 
   it('accounts a skipped row as accounted, and a claimed-but-unwritten one as not', () => {
     const dir = scratch();
-    writeFileSync(
-      partPath(dir, 0, 0),
-      JSON.stringify({ meta: { asmlift: undefined }, results: [row('a')], skipped: ['b'] }),
-    );
+    appendPart(partPath(dir, 0, 0), { row: row('a') });
+    appendPart(partPath(dir, 0, 0), { skipped: 'b' });
     const plan: Plan = { commit: 'c', ids: ['a', 'b', 'c'] };
-    expect(unaccounted(plan, journalRows(readJournal(dir).parts))).toEqual(['c']);
+    const journal = journalRows(readJournal(dir).parts);
+    expect(unaccounted(plan, journal)).toEqual(['c']);
+    // a part whose last line carries no stamp contributes none
+    expect(journal.stamps).toEqual([]);
   });
 
   it('counts a row two generations both measured, and keeps the later one', () => {
     const dir = scratch();
+    part(dir, 0, 0, ['a', 'b']);
+    appendPart(partPath(dir, 1, 0), { row: { ...row('a'), loc: 7 }, asmlift: stamp() });
+    const journal = journalRows(readJournal(dir).parts);
+    expect(journal.repeated).toBe(1);
+    expect(journal.results).toEqual([{ ...row('a'), loc: 7 }, row('b')]);
+  });
+
+  it('reads an appended part as the rows, skipped set and stamp of the same part written whole', () => {
+    const whole = scratch();
+    const appended = scratch();
+    wholePart(whole, 0, 0, ['a', 'b', 'c'], ['x', 'y'], stamp('c0ffee', true));
+    const path = partPath(appended, 0, 0);
+    // every line stamped as it was written; only the last one is the part's stamp
+    appendPart(path, { row: row('a'), asmlift: stamp('0ld', false) });
+    appendPart(path, { skipped: 'x', asmlift: stamp('0ld', false) });
+    appendPart(path, { row: row('b'), asmlift: stamp('c0ffee', false) });
+    appendPart(path, { skipped: 'y', asmlift: stamp('c0ffee', false) });
+    appendPart(path, { row: row('c'), asmlift: stamp('c0ffee', false) });
+    appendPart(path, { asmlift: stamp('c0ffee', true) });
+    expect(readFileSync(path, 'utf8').split('\n')).toHaveLength(7);
+    const want = journalRows(readJournal(whole).parts);
+    expect(journalRows(readJournal(appended).parts)).toEqual(want);
+    expect(want.stamps).toEqual([{ commit: 'c0ffee', dirty: true }]);
+    expect([...want.skipped]).toEqual(['x', 'y']);
+  });
+
+  it('keeps a row the same bytes through an appended line, key order and all', () => {
+    const dir = scratch();
+    const r = { id: 'a', 2: 'two', z: { b: 1, a: [1.5, -0, null] }, asmlift: { fanSize: 3 }, m2c: {} };
+    appendPart(partPath(dir, 0, 0), { row: r as unknown as FunctionResult });
+    const [back] = journalRows(readJournal(dir).parts).results;
+    expect(JSON.stringify(back, null, 2)).toBe(JSON.stringify(r, null, 2));
+  });
+
+  it('ignores a torn last line, so the row a killed shard was writing reads as unfinished', () => {
+    const dir = scratch();
+    const path = partPath(dir, 0, 0);
+    part(dir, 0, 0, ['a', 'b']);
+    const whole = JSON.stringify({ row: row('c'), asmlift: stamp('dead') });
+    appendFileSync(path, whole.slice(0, whole.length - 9));
+    const journal = journalRows(readJournal(dir).parts);
+    expect(journal.results.map((r) => r.id)).toEqual(['a', 'b']);
+    expect(journal.unreadable).toEqual([]);
+    // the stamp is the last WHOLE line's
+    expect(journal.stamps).toEqual([{ commit: 'c0ffee', dirty: false }]);
+    const plan: Plan = { commit: 'c', ids: ['a', 'b', 'c'] };
+    expect(unaccounted(plan, journal)).toEqual(['c']);
+    // a part that is nothing but a torn line holds nothing, and is not unreadable either
+    writeFileSync(partPath(dir, 0, 1), whole.slice(0, 20));
+    expect(journalRows(readJournal(dir).parts)).toEqual(journal);
+  });
+
+  it('reads a part with an unparsable line that is not its last as unreadable, whole', () => {
+    const dir = scratch();
+    const path = partPath(dir, 0, 0);
     part(dir, 0, 0, ['a']);
-    part(dir, 1, 0, ['a']);
-    expect(journalRows(readJournal(dir).parts).repeated).toBe(1);
+    appendFileSync(path, '{"row": {"id": "b"\n');
+    part(dir, 0, 0, ['c']);
+    part(dir, 0, 1, ['d']);
+    const journal = journalRows(readJournal(dir).parts);
+    expect(journal.unreadable).toEqual([path]);
+    expect(journal.results.map((r) => r.id)).toEqual(['d']);
+    expect(journal.stamps).toHaveLength(1);
+    // a line that parses to something that is no record is as unreadable
+    writeFileSync(partPath(dir, 0, 1), `null\n${JSON.stringify({ row: row('d') })}\n`);
+    expect(journalRows(readJournal(dir).parts).unreadable).toEqual([path, partPath(dir, 0, 1)]);
+  });
+
+  it('reads parts written whole and appended parts from one directory, so an older run can be resumed', () => {
+    const dir = scratch();
+    writePlan(dir, plan);
+    const c = claimer(dir, 'dead run');
+    [0, 1, 2].forEach(() => c.claim());
+    wholePart(dir, 0, 0, ['a'], ['b']);
+    wholePart(dir, 0, 1, ['c']);
+    const journal = readJournal(dir);
+    expect(journal.parts.map((p) => p.path)).toEqual([wholePartPath(dir, 0, 0), wholePartPath(dir, 0, 1)]);
+    expect(journal.nextGen).toBe(1);
+    const before = journalRows(journal.parts);
+    expect([...before.skipped]).toEqual(['b']);
+    // a skipped row is re-attempted, like one in flight
+    expect(releaseUnfinished(dir, readPlan(dir)!, new Set(before.results.map((r) => r.id)))).toBe(1);
+    const resumed = claimer(dir, 'resumed');
+    expect([resumed.claim(), resumed.claim(), resumed.claim()]).toEqual([1, 3, undefined]);
+    // the resume's shards append; `c` again in the later generation wins over the whole part's
+    part(dir, 1, 0, ['b', 'd']);
+    appendPart(partPath(dir, 1, 1), { row: { ...row('c'), loc: 9 }, asmlift: stamp() });
+    const after = readJournal(dir);
+    expect(after.parts.map((p) => [p.gen, p.shard])).toEqual([
+      [0, 0],
+      [0, 1],
+      [1, 0],
+      [1, 1],
+    ]);
+    expect(after.nextGen).toBe(2);
+    const all = journalRows(after.parts);
+    expect(all.results).toEqual([row('a'), { ...row('c'), loc: 9 }, row('b'), row('d')]);
+    expect(all.repeated).toBe(1);
+    expect(all.stamps).toHaveLength(4);
+    expect(unaccounted(readPlan(dir)!, all)).toEqual([]);
+  });
+
+  it('lists nothing but parts: not the plan, a half-written whole part, or the token', () => {
+    const dir = scratch();
+    writePlan(dir, plan);
+    part(dir, 0, 3, ['a']);
+    writeFileSync(`${wholePartPath(dir, 0, 0)}.tmp`, '{');
+    writeFileSync(heavyTokenPath(dir), 'pid 1 shard 0');
+    expect(readJournal(dir).parts).toEqual([{ gen: 0, shard: 3, path: partPath(dir, 0, 3) }]);
   });
 
   it('reads an absent run directory as an empty journal', () => {

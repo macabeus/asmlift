@@ -5,7 +5,7 @@
 //   results/.<tier>.run/plan.json          the rows, in claim order, and the tree they were planned on
 //   results/.<tier>.run/claims/<k>         row k taken — created exclusively (O_EXCL), never rewritten
 //   results/.<tier>.run/heavy-token        held by the one shard ranking a big fan (see `claimer`)
-//   results/.<tier>.run/part-<g>-<s>.json  what shard s of generation g finished or skipped, flushed per row
+//   results/.<tier>.run/part-<g>-<s>.jsonl what shard s of generation g finished or skipped, one line per row
 //
 // WHY A QUEUE. A tier ends when its dearest row ends, whatever the scheduling; what the scheduling
 // decides is whether the other shards finish the rest of the tier meanwhile. With a fixed slice per
@@ -19,7 +19,17 @@
 // `--resume` re-queues exactly those.
 import type { BenchOutput, FunctionResult } from '@asmlift/bench-schema';
 import { spawnSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 import { realRowIdentities } from '../cases/manifests';
@@ -57,10 +67,31 @@ export interface Plan extends PlanKey {
  *  at or above this size are 64,320 / 51,040 / 44,640 / 11,616; the next is under 10,000. */
 export const BIG_FAN = 10_000;
 
-/** A shard's part file: the tier file's shape, plus the rows it SKIPPED (toolchain unavailable),
- *  so the stitch can tell a skipped row from a lost one. */
+/** A part file as a shard wrote it WHOLE, before parts were appended to (`PartRecord`): the tier
+ *  file's shape, plus the rows it SKIPPED (toolchain unavailable). Still read, so a run started on
+ *  the older shape can be resumed. */
 export interface PartFile extends BenchOutput {
   skipped?: string[];
+}
+
+type Stamp = BenchOutput['meta']['asmlift'];
+
+/** One line of a shard's part file: a row it measured, a row it SKIPPED (toolchain unavailable, so
+ *  the stitch can tell a skipped row from a lost one), or neither — the line a shard ends on. Each
+ *  carries the provenance sampled when it was written; the part's stamp is its LAST line's. */
+export interface PartRecord {
+  row?: FunctionResult;
+  skipped?: string;
+  asmlift?: Stamp;
+}
+
+/** Append one record to a shard's part file, as one line.
+ *
+ *  WHY APPENDED. The part used to be one JSON document rewritten whole after every row, so a shard
+ *  serialised every row it had measured once per row it measured: quadratic in the rows, and the
+ *  tier's dearest rows — megabytes each — are claimed first and so were rewritten the most often. */
+export function appendPart(path: string, record: PartRecord): void {
+  appendFileSync(path, `${JSON.stringify(record)}\n`);
 }
 
 /** The claim order: rows whose price the committed artifact does NOT record first, then the rest by
@@ -305,7 +336,7 @@ export function claimer(dir: string, who: string, orchestrator = Number(process.
   };
 }
 
-export const partPath = (dir: string, gen: number, shard: number): string => join(dir, `part-${gen}-${shard}.json`);
+export const partPath = (dir: string, gen: number, shard: number): string => join(dir, `part-${gen}-${shard}.jsonl`);
 
 export interface Journal {
   /** every part file, in generation then shard order */
@@ -317,12 +348,52 @@ export interface Journal {
 export function readJournal(dir: string): Journal {
   const parts = existsSync(dir)
     ? readdirSync(dir)
-        .map((f) => /^part-(\d+)-(\d+)\.json$/.exec(f))
+        // `.json` is a part written whole (`PartFile`), by a run started before parts were appended to
+        .map((f) => /^part-(\d+)-(\d+)\.jsonl?$/.exec(f))
         .filter((m): m is RegExpExecArray => m !== null)
         .map((m) => ({ gen: Number(m[1]), shard: Number(m[2]), path: join(dir, m[0]) }))
-        .sort((a, b) => a.gen - b.gen || a.shard - b.shard)
+        .sort((a, b) => a.gen - b.gen || a.shard - b.shard || a.path.length - b.path.length)
     : [];
   return { parts, nextGen: parts.reduce((g, p) => Math.max(g, p.gen + 1), 0) };
+}
+
+/** What one part file holds, in the order it was written; throws on a part that will not parse.
+ *
+ *  A LAST line that will not parse is an append a killed shard never finished: it is ignored, so
+ *  that row reads as unfinished and a resume re-queues it. Any other line that will not parse makes
+ *  the whole part unreadable. `stamp` is absent for a part with no line, or whose last line has none. */
+function readPart(path: string): { results: FunctionResult[]; skipped: string[]; stamp?: { asmlift: Stamp } } {
+  const text = readFileSync(path, 'utf8');
+  if (!path.endsWith('.jsonl')) {
+    const out = JSON.parse(text) as PartFile;
+    return { results: out.results, skipped: out.skipped ?? [], stamp: { asmlift: out.meta.asmlift } };
+  }
+  const lines = text.split('\n').filter((l) => l !== '');
+  const results: FunctionResult[] = [];
+  const skipped: string[] = [];
+  let last: PartRecord | undefined;
+  for (const [i, line] of lines.entries()) {
+    let rec: PartRecord;
+    try {
+      rec = JSON.parse(line) as PartRecord;
+      if (rec === null || typeof rec !== 'object') {
+        throw new Error('not a record');
+      }
+    } catch (e) {
+      if (i === lines.length - 1) {
+        break;
+      }
+      throw e;
+    }
+    if (rec.row !== undefined) {
+      results.push(rec.row);
+    }
+    if (rec.skipped !== undefined) {
+      skipped.push(rec.skipped);
+    }
+    last = rec;
+  }
+  return { results, skipped, ...(last && 'asmlift' in last ? { stamp: { asmlift: last.asmlift } } : {}) };
 }
 
 /** The rows the journal holds, one per id, the rows it skipped, the provenance stamp of every
@@ -332,31 +403,33 @@ export function readJournal(dir: string): Journal {
 export function journalRows(parts: readonly { path: string }[]): {
   results: FunctionResult[];
   skipped: Set<string>;
-  stamps: BenchOutput['meta']['asmlift'][];
+  stamps: Stamp[];
   repeated: number;
   unreadable: string[];
 } {
   const byId = new Map<string, FunctionResult>();
   const skipped = new Set<string>();
-  const stamps: BenchOutput['meta']['asmlift'][] = [];
+  const stamps: Stamp[] = [];
   const unreadable: string[] = [];
   let repeated = 0;
   for (const p of parts) {
-    let out: PartFile;
+    let out: ReturnType<typeof readPart>;
     try {
-      out = JSON.parse(readFileSync(p.path, 'utf8')) as PartFile;
+      out = readPart(p.path);
     } catch {
       unreadable.push(p.path);
       continue;
     }
-    stamps.push(out.meta.asmlift);
+    if (out.stamp) {
+      stamps.push(out.stamp.asmlift);
+    }
     for (const r of out.results) {
       if (byId.has(r.id)) {
         repeated++;
       }
       byId.set(r.id, r);
     }
-    for (const id of out.skipped ?? []) {
+    for (const id of out.skipped) {
       skipped.add(id);
     }
   }

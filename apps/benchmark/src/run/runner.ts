@@ -1,6 +1,6 @@
-// The ONE case loop: skip-if-unavailable, build, evaluate both decompilers, log, and flush
-// incrementally so a mid-run failure keeps prior progress. Used identically by the serial path
-// and by every shard child.
+// The ONE case loop: skip-if-unavailable, build, evaluate both decompilers, log, and write
+// incrementally so a mid-run failure keeps prior progress. Used by the serial path, which rewrites
+// its tier file after every row, and by every shard child, which appends each row to its part.
 import { type BenchMeta, type DecompilerResult, type FunctionResult, rowTier } from '@asmlift/bench-schema';
 import type { RankOptions } from '@asmlift/cli/rank';
 import { renameSync, writeFileSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { scrubObjectHeader } from '../asm-scrub';
 import type { Case } from '../cases/types';
 import { type EvalSpec, evaluate } from '../eval/evaluate';
 import { asmliftProvenance } from '../provenance';
-import type { Claimer, PartFile } from './queue';
+import { type Claimer, type PartRecord, appendPart } from './queue';
 
 export interface Shard {
   idx: number; // 0-based shard index
@@ -132,6 +132,11 @@ export function rankProgress(
 /** Run `cases` — or, with a `claimer`, whichever of them the tier's shared queue hands this shard
  *  (queue.ts) — writing `outPath` after every case. Returns the results.
  *
+ *  WHAT IS WRITTEN. Without a claimer `outPath` is a tier file, rewritten whole after every row.
+ *  With one it is the shard's part: one line appended per measured or skipped row (`appendPart`)
+ *  and one more when the shard ends, each with the provenance sampled as it is written — so the
+ *  part exists, and ends on a current stamp, even when the shard measured nothing.
+ *
  *  `writeEmpty: false` suppresses the write while there is nothing to write — the same rule
  *  `orchestrate.ts`'s `stitch` already applies to the fanned path (`filtered && results.length
  *  === 0` returns without touching `<tier>.json`). The serial path had no such guard, and a row
@@ -139,7 +144,7 @@ export function rankProgress(
  *  `--tier synthetic --only <row> --toolchain agbcc --serial` with that toolchain unavailable
  *  wrote a 287-byte `results: []` over the tier file and then threw an error announcing the file
  *  had been "left unchanged". A shard CHILD always writes its part file (the stitcher owns
- *  `<tier>.json`), so this stays opt-in.
+ *  `<tier>.json`), so this is the serial path's rule only.
  *
  *  With a claimer, `cases` is in plan order, a row's number is its place in the queue — so
  *  `[312/892]` reads the same in every shard's lines — and the part file also names the rows it
@@ -160,7 +165,6 @@ export async function runCases(
     }
   }
   const results: FunctionResult[] = [];
-  const skipped: string[] = [];
   let done = 0;
   /** cases that yielded no row, each with why: the shard finishes, then fails on these */
   const noRow: string[] = [];
@@ -173,18 +177,19 @@ export async function runCases(
     if (!writeEmpty && results.length === 0) {
       return;
     }
-    const out: PartFile = { meta: benchMeta(results), results, ...(claimer ? { skipped } : {}) };
-    // written whole and renamed into place, so a shard killed mid-flush leaves its previous flush
-    writeFileSync(`${outPath}.tmp`, JSON.stringify(out, null, 2));
+    // written whole and renamed into place, so a run killed mid-flush leaves its previous flush
+    writeFileSync(`${outPath}.tmp`, JSON.stringify({ meta: benchMeta(results), results }, null, 2));
     renameSync(`${outPath}.tmp`, outPath);
   };
+  /** After a row or a skip, and once at the end: the shard's line, or the serial path's flush. */
+  const write = (record: Omit<PartRecord, 'asmlift'> = {}): void =>
+    claimer ? appendPart(outPath, { ...record, asmlift: asmliftProvenance() }) : flush();
 
   for (const { c, k } of rows()) {
     if (!c.toolchain.available()) {
       console.log(`SKIP ${c.id}: toolchain unavailable`);
       skips++;
-      skipped.push(c.id);
-      flush();
+      write({ skipped: c.id });
       skippedToolchains.add(c.toolchain.id);
       c.release?.();
       continue;
@@ -244,12 +249,12 @@ export async function runCases(
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
     ++done;
     console.log(rowLine(k === undefined ? done : k + 1, total, tag, r, secs));
-    flush();
+    write({ row: r });
     // a real row holds megabytes of context once read (cases/real.ts): give them back before the
     // next row, so a shard holds one row's inputs and not every row's it has measured
     c.release?.();
   }
-  flush();
+  write();
   if (skips > 0) {
     // the shape the orchestrator greps for; keep the prefix and the `n/total` in step with it
     console.log(

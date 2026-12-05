@@ -82,7 +82,12 @@ export interface Toolchain {
   asmKind: 'agbcc-s' | 'objdump'; // what format `asm` is in
   /** Reachability gate: the Docker pair probes the daemon/image; the native pair probes the
    *  pinned binary path. An unavailable toolchain SKIPS its rows (the runner logs each skip,
-   *  and stale-check's coverage guard keeps a skipping run from ever clobbering the dataset). */
+   *  and stale-check's coverage guard keeps a skipping run from ever clobbering the dataset).
+   *
+   *  ASKED ONCE PER PROCESS (`once`). The runner asks before every row, and the CodeWarrior probe
+   *  spawns `docker info` and `docker image inspect` each time: 5.8 s over 54 rows, measured. So a
+   *  Docker daemon that goes away mid-run is not seen here: the rows after it fail their target
+   *  build, which fails the shard loudly, instead of being listed as skipped. */
   available: () => boolean;
   buildTarget: (refC: string, sym: string, cflags: readonly string[], lang?: 'c' | 'c++') => BuiltTarget;
 }
@@ -94,12 +99,18 @@ export interface Toolchain {
  *  (`mwcc_242_81` = 2.4.2 build 81), which is what apps/web labels these with; the pack directory
  *  beside it — what a dtk project's `mw_version` names — comes from `MWCC_BUILDS`, so the two
  *  numbers for one build cannot drift apart here. */
+/** `probe`, asked at most once for the life of the process. */
+function once(probe: () => boolean): () => boolean {
+  let answer: boolean | undefined;
+  return () => (answer ??= probe());
+}
+
 const mwccToolchain = (id: MwccToolchainId, version: string): Toolchain => ({
   id,
   isa: 'ppc',
   label: `CodeWarrior ${version} / PowerPC (${MWCC_BUILDS[id]})`,
   asmKind: 'objdump',
-  available: () => ppcDockerAvailable(id),
+  available: once(() => ppcDockerAvailable(id)),
   buildTarget: (refC, sym, cflags, lang) =>
     lang === 'c++' ? compilePpcCppTarget(id, refC, sym, cflags) : compilePpcTarget(id, refC, sym, cflags),
 });
@@ -110,7 +121,7 @@ export const TOOLCHAINS: Record<ToolchainId, Toolchain> = {
     isa: 'arm',
     label: 'agbcc / ARM (GBA)',
     asmKind: 'agbcc-s',
-    available: () => agbccAvailable(),
+    available: once(() => agbccAvailable()),
     buildTarget: (refC, _sym, cflags) => {
       const listing = compileTargetAsm(refC, cflags); // agbcc .s text
       const obj = assembleTarget(listing); // assemble that .s → scoring target
@@ -123,7 +134,7 @@ export const TOOLCHAINS: Record<ToolchainId, Toolchain> = {
     isa: 'mips',
     label: 'IDO / MIPS (N64)',
     asmKind: 'objdump',
-    available: () => idoAvailable(),
+    available: once(() => idoAvailable()),
     buildTarget: (refC, sym, cflags) => compileMipsTarget(refC, sym, cflags),
   },
   'gcc2.7.2kmc': {
@@ -131,7 +142,7 @@ export const TOOLCHAINS: Record<ToolchainId, Toolchain> = {
     isa: 'mips',
     label: 'KMC GCC / MIPS (N64)',
     asmKind: 'objdump',
-    available: () => kmcAvailable(),
+    available: once(() => kmcAvailable()),
     buildTarget: (refC, sym, cflags) => compileMipsGccTarget(refC, sym, cflags),
   },
   'gcc2.7.2': {
@@ -139,7 +150,7 @@ export const TOOLCHAINS: Record<ToolchainId, Toolchain> = {
     isa: 'mips',
     label: 'GCC 2.7.2 / MIPS (N64)',
     asmKind: 'objdump',
-    available: () => gcc272Available(),
+    available: once(() => gcc272Available()),
     buildTarget: (refC, sym, cflags) => compileMipsGcc272Target(refC, sym, cflags),
   },
   mwcc_242_81: mwccToolchain('mwcc_242_81', '2.4.2'),
