@@ -1,7 +1,9 @@
 // One compile worker process of a row's ranked pass (compile-pool.ts): it rebuilds the row's case and
 // compiles each candidate it is sent with the compiler the ranked pass itself uses, in its own small
-// process. The pool sends a worker its next candidate only once this one's reply is back.
+// process, and scores the object where the request names a target to score it against. The pool
+// sends a worker its next candidate only once this one's reply is back.
 import { cacheStats, neverPrune } from '@asmlift/cli/candcache';
+import { scoreObjects } from '@asmlift/cli/score';
 import { CompilerRejection } from '@asmlift/core/compiler-diagnostics';
 
 import { realCases } from '../cases/real';
@@ -21,6 +23,19 @@ if (c === undefined) {
 }
 const compile = rowCompiler(c.toolchain, c.codegen, c.compile);
 
+/** The object's score against the target as the shard would take it (cli rank.ts), or the scorer's
+ *  throw under its class name: the shard tells a dead engine from one candidate's refusal by it. */
+function scored(seq: number, targetObj: string, obj: string, symbol: string): CompileReply {
+  const t0 = performance.now();
+  try {
+    const score = scoreObjects(targetObj, obj, symbol);
+    return { kind: 'score', seq, score, ms: performance.now() - t0 };
+  } catch (e) {
+    const error = e instanceof Error ? e : new Error(String(e));
+    return { kind: 'score-error', seq, name: error.name, message: error.message };
+  }
+}
+
 // the pool is this worker's only reason to exist: when it goes, so does the worker
 process.on('disconnect', () => process.exit(0));
 
@@ -30,11 +45,11 @@ process.on('message', async (m: CompileRequest) => {
     reply = { kind: 'stats', stats: cacheStats() };
   } else {
     try {
-      reply = {
-        kind: 'object',
-        seq: m.seq,
-        obj: await compile(m.source, m.symbol, m.backendId, m.declarations, { attemptsUnread: m.attemptsUnread }),
-      };
+      const obj = await compile(m.source, m.symbol, m.backendId, m.declarations, { attemptsUnread: m.attemptsUnread });
+      reply =
+        m.scoreAgainst === undefined
+          ? { kind: 'object', seq: m.seq, obj }
+          : scored(m.seq, m.scoreAgainst, obj, m.symbol);
     } catch (e) {
       const error = e instanceof Error ? e : new Error(String(e));
       reply = {

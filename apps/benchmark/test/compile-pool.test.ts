@@ -4,6 +4,8 @@
 // workers and a real agbcc row, so it needs agbcc and skips without it.
 import { absorbCacheStats, cacheLookups, cacheStats } from '@asmlift/cli/candcache';
 import type { CandidateCompiler } from '@asmlift/cli/compile-command';
+import { decompileRankedParallel } from '@asmlift/cli/rank';
+import { EngineFailedError, scoreObjects } from '@asmlift/cli/score';
 import { CompilerRejection, attemptsOf } from '@asmlift/core/compiler-diagnostics';
 import { agbccAvailable } from '@asmlift/toolchains';
 import { readFileSync } from 'node:fs';
@@ -23,7 +25,7 @@ import {
   runAsmlift,
   workerFanFor,
 } from '../src/eval/asmlift';
-import { CompilePoolDied, compilePool, lazyWorker } from '../src/eval/compile-pool';
+import { CompilePoolDied, compilePool, lazyWorker, scoreFailure } from '../src/eval/compile-pool';
 
 describe.skipIf(!agbccAvailable())('a row compile pool', () => {
   test('compiles as the row compiler does, and returns a rejection as a CompilerRejection', async () => {
@@ -136,6 +138,91 @@ describe.skipIf(!agbccAvailable())('a row compile pool', () => {
     expect(await fanOf(WORKER_AFTER)).toEqual(fromTheStart);
     expect(await fanOf(Infinity)).toEqual(fromTheStart);
   }, 300_000);
+
+  // A big fan's workers score the objects they build. The ranking must not be able to tell: the same
+  // row ranked over workers that score and over workers that hand their objects back to be scored
+  // here is one ordered fan, score, rows and breakdown per candidate, with the same drops.
+  test('a fan scored in its workers is the fan scored in the shard', async () => {
+    const [c] = syntheticCases({ only: 'dotprod', toolchain: 'agbcc' }).filter(
+      (x) => x.id === 'synthetic:dotprod:agbcc',
+    );
+    const { obj, asm } = c.build();
+    const opts = rankOptionsFor(c.toolchain, c.codegen, obj, c.sym, c.proto);
+    const fanOf = async (where: 'worker' | 'scorer') => {
+      const pool = compilePool({ tier: 'synthetic', id: c.id, sym: c.sym });
+      try {
+        const r = await decompileRankedParallel(c.sym, asm, c.codegen.target, obj, {
+          ...opts,
+          jobs: 2,
+          worker: () => pool[where](),
+        });
+        return {
+          fanSize: fanSize(r),
+          winner: { variations: r.winner.variations, source: r.winner.source, score: r.winner.score },
+          candidates: r.candidates.map((x) => ({ variations: x.variations, source: x.source, score: x.score })),
+          dropped: r.dropped,
+          withheld: r.withheld,
+        };
+      } finally {
+        await pool.close();
+      }
+    };
+    const inShard = await fanOf('worker');
+    const inWorkers = await fanOf('scorer');
+    expect(inShard.candidates.length).toBeGreaterThan(1);
+    expect(inWorkers).toEqual(inShard);
+    expect(JSON.stringify(inWorkers)).toBe(JSON.stringify(inShard));
+    for (const x of inWorkers.candidates) {
+      expect(Object.isFrozen(x.score) && Object.isFrozen(x.score.breakdown)).toBe(true);
+    }
+  }, 300_000);
+
+  // A scorer's throw crosses the process as its name and message: scoring divc's object for a
+  // symbol it does not hold throws in a worker what it throws here.
+  test('a worker returns a scorer throw under the name and message it has here', async () => {
+    const [c] = syntheticCases({ only: 'divc', toolchain: 'agbcc' }).filter((x) => x.id === 'synthetic:divc:agbcc');
+    const { obj } = c.build();
+    const source = 's32 divc(s32 a0) {\n    return a0 / 7;\n}\n';
+    const direct = await benchCompilerFor(c.toolchain.id, c.codegen.cflags)(source, 'divc', 'c');
+    const here = (() => {
+      try {
+        scoreObjects(obj, direct, 'nosuchsym');
+      } catch (e) {
+        return e as Error;
+      }
+      throw new Error('scored a symbol neither object holds');
+    })();
+    const pool = compilePool({ tier: 'synthetic', id: c.id, sym: 'divc' });
+    try {
+      const scorer = pool.scorer();
+      const there = (await scorer.compileAndScore(obj, source, 'nosuchsym', 'c').catch((e: unknown) => e)) as Error;
+      expect(there).toBeInstanceOf(Error);
+      expect(there).not.toBeInstanceOf(EngineFailedError);
+      expect({ name: there.name, message: there.message }).toEqual({ name: here.name, message: here.message });
+      // …and the worker goes on scoring, as this process's scorer does after such a throw
+      const scored = await scorer.compileAndScore(obj, source, 'divc', 'c');
+      expect(scored.score).toEqual(scoreObjects(obj, direct, 'divc'));
+      // a compile's refusal is still the rejection it was
+      const refused = await scorer
+        .compileAndScore(obj, 's32 divc(s32 a0) { return a0 +; }\n', 'divc', 'c')
+        .catch((e: unknown) => e);
+      expect(refused).toBeInstanceOf(CompilerRejection);
+    } finally {
+      await pool.close();
+    }
+  }, 120_000);
+
+  test('a dead engine in a worker is an EngineFailedError here, any other scorer throw is not', () => {
+    const dead = new EngineFailedError();
+    expect(scoreFailure(dead.name, dead.message)).toBeInstanceOf(EngineFailedError);
+    expect(scoreFailure(dead.name, dead.message).message).toBe(dead.message);
+    const other = scoreFailure('UndiffableError', 'row 3 does not decode');
+    expect(other).not.toBeInstanceOf(EngineFailedError);
+    expect({ name: other.name, message: other.message }).toEqual({
+      name: 'UndiffableError',
+      message: 'row 3 does not decode',
+    });
+  });
 
   test('reads the store lookups a compile made off this process counters', () => {
     const before = cacheLookups();

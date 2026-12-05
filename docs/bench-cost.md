@@ -85,9 +85,9 @@ readers, none of which compiles anything:
   ```
 
   That `rank=` IS what `--only` on that row will cost you, up to target build and process start.
-  A fan of 500 candidates or more compiles on four worker processes (`PARALLEL_FAN`,
+  A fan of 500 candidates or more compiles and scores on three worker processes (`PARALLEL_FAN`,
   `ROW_COMPILE_WORKERS` in `apps/benchmark/src/eval/asmlift.ts`), so its `rank=` is wall over those
-  workers — a quarter of its compile time or more, depending on what else the machine is running.
+  workers — a third of its compile time or more, depending on what else the machine is running.
   On Linux a fan of 16 or more also leaves the shard, for one worker (`workerFanFor`), once the row
   has run a compiler `WORKER_AFTER` times: a row a warm store answers whole compiles in the shard,
   and the `rank=` of one that compiles includes that worker's start.
