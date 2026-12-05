@@ -4213,13 +4213,31 @@ refuses to start and names its pid. So:
 The record the killed run strands names a dead pid, so it reads STALE — that blocks nothing, and
 the next run sweeps it.
 
-**Nothing measured is lost.** Each shard flushes after every row into
+**Nothing measured is lost.** Each shard appends a line per finished row to its part file in
 `apps/benchmark/results/.<tier>.run/`, and `pnpm bench run --resume` re-queues only the rows no
 shard finished and stitches the old rows and the new into the tier file. It refuses a different
 HEAD, different filters, or an unfinished run whose tree went dirty (`bench merge` would refuse
 what it stitched), and it measures only the tiers that have an unfinished queue. A run started
 WITHOUT `--resume` discards an unfinished queue and says how many rows it dropped. A run whose
 shards exit nonzero, or whose shards left a planned row unmeasured, keeps its queue for `--resume`.
+
+**A part file is appended to, never rewritten** (`part-<gen>-<shard>.jsonl`, one JSON line per
+row; `queue.ts`). A shard used to rewrite its whole part after every row, so it serialised every
+row it had measured once per row. Measured on `pnpm bench run --tier synthetic --toolchain agbcc
+--jobs 1` (879 rows, one run each side, candidate store warm, 8 GB 4C/8T host):
+
+|                                         | part rewritten per row | part appended to |
+| --------------------------------------- | ---------------------- | ---------------- |
+| wall                                    | 699.1 s                | 670.8 s          |
+| user + sys                              | 1,001.1 s              | 972.8 s          |
+| file-system output (`/usr/bin/time -v`) | 3.72 GB                | 36 MB            |
+
+Replaying only the writes over that run's rows, in the order it measured them: 31-34 s and
+3,677 MB for the rewrite, 0.04 s and 4.5 MB for the append. The rewrite grows with the square of
+a shard's rows and with their size, so this slice (a 6.4 MB tier file) understates a full bench,
+where a shard holds several times the rows and the multi-megabyte real rows are claimed first; the
+saving there has not been measured. A last line a killed shard left half-written is ignored, and
+`--resume` measures that row again.
 
 ### Two full benches must never overlap on this machine
 
