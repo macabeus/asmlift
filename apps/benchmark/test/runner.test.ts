@@ -2,13 +2,25 @@
 // progress line, the ONE meta builder, and the no-silent-row-loss build-fail contract.
 import type { DecompilerResult, FunctionResult } from '@asmlift/bench-schema';
 import { TOOLCHAIN_TARGETS, targetFor } from '@asmlift/core/target';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
 
 import type { Case } from '../src/cases/types';
 import { evaluate } from '../src/eval/evaluate';
+import { asmliftProvenance } from '../src/provenance';
+import {
+  type PartRecord,
+  claimer,
+  journalRows,
+  partPath,
+  readJournal,
+  readPlan,
+  releaseUnfinished,
+  unaccounted,
+  writePlan,
+} from '../src/run/queue';
 import { benchMeta, fmt, parseShard, rankProgress, rankProgressLine, runCases } from '../src/run/runner';
 
 // No case below reaches a decompiler; the one that evaluates says what evaluation returns.
@@ -142,6 +154,127 @@ describe('runCases build failures (pinned)', () => {
     expect(JSON.parse(readFileSync(outPath, 'utf8')).results.map((r: FunctionResult) => r.id)).toEqual([
       'synthetic:kept:agbcc',
     ]);
+  });
+});
+
+// The shard child's side of the journal (src/run/queue.ts): one line appended per row, never the
+// part rewritten. Evaluation is mocked, so the rows are whatever each case says they are.
+describe('runCases off a queue appends to its part', () => {
+  const ids = ['synthetic:a:agbcc', 'synthetic:gone:agbcc', 'synthetic:b:agbcc', 'synthetic:c:agbcc'];
+  const cases = (): Case[] =>
+    ids.map((id) => ({
+      id,
+      tier: 'synthetic',
+      sym: id.split(':')[1],
+      project: 'synthetic',
+      language: 'c',
+      features: [],
+      loc: 1,
+      refSource: 'int x;',
+      toolchain: { id: 'agbcc', available: () => !id.includes('gone') } as Case['toolchain'],
+      codegen: CODEGEN,
+      build: () => ({ obj: '/nonexistent.o', asm: '' }),
+    }));
+  const row = (sym: string): FunctionResult =>
+    ({ id: `synthetic:${sym}:agbcc`, sym, asmlift: { fanSize: 3 }, m2c: {} }) as unknown as FunctionResult;
+  const evaluated = (): void => {
+    vi.mocked(evaluate).mockImplementation(async (_tc, spec) => row(spec.sym));
+  };
+  const records = (path: string): PartRecord[] =>
+    readFileSync(path, 'utf8')
+      .split('\n')
+      .filter((l) => l !== '')
+      .map((l) => JSON.parse(l) as PartRecord);
+  const quiet = async <T>(run: () => Promise<T>): Promise<T> => {
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      return await run();
+    } finally {
+      spy.mockRestore();
+    }
+  };
+  const scratch = (): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'bench-runner-test-'));
+    writePlan(dir, { commit: 'c0ffee', ids });
+    return dir;
+  };
+
+  test('one line per measured row and per skip, in order, each stamped, and a last line when it ends', async () => {
+    evaluated();
+    const dir = scratch();
+    const out = partPath(dir, 0, 0);
+    const results = await quiet(() => runCases(cases(), out, { claimer: claimer(dir, 's0') }));
+    expect(results).toEqual([row('a'), row('b'), row('c')]);
+    const stamp = asmliftProvenance();
+    expect(records(out)).toEqual([
+      { row: row('a'), asmlift: stamp },
+      { skipped: ids[1], asmlift: stamp },
+      { row: row('b'), asmlift: stamp },
+      { row: row('c'), asmlift: stamp },
+      { asmlift: stamp },
+    ]);
+    expect(existsSync(`${out}.tmp`), 'nothing is written whole and renamed').toBe(false);
+    const journal = journalRows(readJournal(dir).parts);
+    expect(journal.results).toEqual(results);
+    expect([...journal.skipped]).toEqual([ids[1]]);
+    expect(journal.stamps).toEqual([stamp]);
+    expect(unaccounted(readPlan(dir)!, journal)).toEqual([]);
+  });
+
+  test('a row is appended as soon as it is measured: the lines before it are the same bytes', async () => {
+    const dir = scratch();
+    const out = partPath(dir, 0, 0);
+    const seen: string[] = [];
+    vi.mocked(evaluate).mockImplementation(async (_tc, spec) => {
+      seen.push(existsSync(out) ? readFileSync(out, 'utf8') : '');
+      return row(spec.sym);
+    });
+    await quiet(() => runCases(cases(), out, { claimer: claimer(dir, 's0') }));
+    seen.push(readFileSync(out, 'utf8'));
+    expect(seen.map((text) => text.split('\n').length - 1)).toEqual([0, 2, 3, 5]);
+    for (const [i, text] of seen.entries()) {
+      expect(seen.at(-1)!.startsWith(text), `the part after row ${i}`).toBe(true);
+    }
+  });
+
+  test('a shard that measures nothing still leaves a part, holding its stamp alone', async () => {
+    const dir = scratch();
+    const out = partPath(dir, 0, 0);
+    const spent = { claim: () => undefined };
+    expect(await runCases(cases(), out, { claimer: spent })).toEqual([]);
+    expect(records(out)).toEqual([{ asmlift: asmliftProvenance() }]);
+    const journal = journalRows(readJournal(dir).parts);
+    expect(journal.results).toEqual([]);
+    expect(journal.stamps).toHaveLength(1);
+  });
+
+  test('a shard killed while it appended a row: --resume re-queues exactly that row and the skip', async () => {
+    evaluated();
+    const dir = scratch();
+    const out = partPath(dir, 0, 0);
+    await quiet(() => runCases(cases(), out, { claimer: claimer(dir, 's0') }));
+    // cut the part inside its last ROW line, as a kill between two writes of one append leaves it
+    const text = readFileSync(out, 'utf8');
+    const lines = text.split('\n');
+    truncateSync(out, Buffer.byteLength(lines.slice(0, 3).join('\n')) + 1 + 12);
+    const plan = readPlan(dir)!;
+    const journal = journalRows(readJournal(dir).parts);
+    expect(journal.unreadable).toEqual([]);
+    expect(journal.results).toEqual([row('a'), row('b')]);
+    expect(unaccounted(plan, journal)).toEqual([ids[3]]);
+    // the torn row, and the skipped one, which a resume attempts again
+    expect(releaseUnfinished(dir, plan, new Set(journal.results.map((r) => r.id)))).toBe(2);
+
+    const gen = readJournal(dir).nextGen;
+    expect(gen).toBe(1);
+    vi.mocked(evaluate).mockClear();
+    const resumed = await quiet(() => runCases(cases(), partPath(dir, gen, 0), { claimer: claimer(dir, 's0') }));
+    expect(resumed).toEqual([row('c')]);
+    expect(vi.mocked(evaluate)).toHaveBeenCalledTimes(1);
+    const all = journalRows(readJournal(dir).parts);
+    expect(all.results).toEqual([row('a'), row('b'), row('c')]);
+    expect(all.repeated).toBe(0);
+    expect(unaccounted(plan, all)).toEqual([]);
   });
 });
 

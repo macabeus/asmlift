@@ -36,23 +36,54 @@ export function realCases(filter: RealFilter = {}): Case[] {
     for (const f of man.functions.filter((x) => onlySelects(filter.only, x.sym, x.aliases))) {
       const unit = man.units[f.unit];
       const tc = TOOLCHAINS[unit.toolchain];
-      // the map the row is read with: the project's, or — for a row in a REL module — the
-      // module's own symbols over the base ELF's globals
-      const symbols = man.symbolsFor(moduleOf(f.addr));
       const codegen = codegenFor(unit.toolchain, unit.cflags);
       // THE DIALECT THE ROW'S OWN BUILD READS ITS UNIT IN, and never a property of the row's name:
       // it picks m2c's target, the `-lang` word the target and every candidate compile state, and
       // the linkage a candidate needs to export the mangled symbol a C++ target is keyed by.
       const language = unitLanguage(f.unit, unit.cflags);
       const id = `${man.project}:${f.sym}:${unit.toolchain}`;
-      // read once: every field below that needs the unit's context shares this one copy
-      const vendored = man.vendored(f.sym);
-      const m2cI = f.m2cCtx ? vendored.m2cI : null;
-      const ctxProto = m2cI === null ? null : m2cOwnPrototype(f.sym, f.proto, m2cI);
-      // what the row's scorer and compile are built from, in one place, so the m2c cache key's
-      // digest of them (`scoringContext`) cannot name a different set than the closures close over
-      const scoring = [unit.toolchain, codegen.cflags, man.tu, f.prependC ?? '', vendored.ctxI, language] as const;
-      cases.push({
+      // THE ROW'S HEAVY INPUTS, built when the row is first read and not when the tier is listed:
+      // the gunzipped context alone is megabytes a row, and a run that lists a tier to plan it, to
+      // count it or to find one row in it reads none of them. One cell per row, so every field
+      // below that needs the unit's context shares one copy of it, and so the scorer and the
+      // compile a row is measured with stay ONE instance each for the whole row (the scoring
+      // ladder memoizes per instance). `release` drops the cell; a later read rebuilds the same
+      // values from the same vendored blobs.
+      const read = () => {
+        // the map the row is read with: the project's, or — for a row in a REL module — the
+        // module's own symbols over the base ELF's globals
+        const symbols = man.symbolsFor(moduleOf(f.addr));
+        // read once: every field below that needs the unit's context shares this one copy
+        const vendored = man.vendored(f.sym);
+        const m2cI = f.m2cCtx ? vendored.m2cI : null;
+        const ctxProto = m2cI === null ? null : m2cOwnPrototype(f.sym, f.proto, m2cI);
+        // what the row's scorer and compile are built from, in one place, so the m2c cache key's
+        // digest of them (`scoringContext`) cannot name a different set than the closures close over
+        const scoring = [unit.toolchain, codegen.cflags, man.tu, f.prependC ?? '', vendored.ctxI, language] as const;
+        return {
+          // m2cCtx rows get the vendored project context VERBATIM, plus at most the void-ness
+          // `proto` already gives asmlift (m2cOwnPrototype). The row references the vendored blob
+          // (ctxRef) instead of embedding ~100 KB of text. A row whose vendored context m2c's C
+          // parser cannot be given at all — a C++ unit — keeps a hand-written `ctx` instead, and
+          // that path has no m2cOwnPrototype cap on it: README residual 5 states what it costs.
+          ctx: m2cI === null ? f.ctx : appendCtxProto(m2cI, ctxProto),
+          ctxProto: ctxProto ?? undefined,
+          proto: rowPrototypes(f.proto, vendored, language, f.sym, symbols, codegen.target),
+          contextGlobals: rowContextGlobals(vendored, language),
+          // LEAKAGE-FREE by construction: every row here is a function someone already decompiled,
+          // so the project ELF knows things about it that a user mid-decomp cannot. Score against
+          // the map as it would look with this function still `INCLUDE_ASM` (core's
+          // asIfUndecompiled) — otherwise any future signature/local/location feature scores on
+          // facts it could never have in the flow the dogfood reproduces.
+          symbols: symbols && asIfUndecompiled(symbols, f.sym),
+          scorer: makeRealScorer(...scoring),
+          compile: makeRealCompile(...scoring),
+          scoringContext: createHash('sha256').update(JSON.stringify(scoring)).digest('hex'),
+        };
+      };
+      let cell: ReturnType<typeof read> | undefined;
+      const heavy = () => (cell ??= read());
+      const row: Case = {
         id,
         tier: 'real',
         sym: f.sym,
@@ -64,24 +95,24 @@ export function realCases(filter: RealFilter = {}): Case[] {
         loc: f.funcC.split('\n').length,
         refSource: f.funcC,
         sourceUrl: f.sourceUrl,
-        // m2cCtx rows get the vendored project context VERBATIM, plus at most the void-ness
-        // `proto` already gives asmlift (m2cOwnPrototype). The row references the vendored blob
-        // (ctxRef) instead of embedding ~100 KB of text. A row whose vendored context m2c's C
-        // parser cannot be given at all — a C++ unit — keeps a hand-written `ctx` instead, and
-        // that path has no m2cOwnPrototype cap on it: README residual 5 states what it costs.
-        ctx: m2cI === null ? f.ctx : appendCtxProto(m2cI, ctxProto),
+        get ctx() {
+          return heavy().ctx;
+        },
         ctxRef: f.m2cCtx ? man.ctxPath(f.sym) : undefined,
-        ctxProto: ctxProto ?? undefined,
-        proto: rowPrototypes(f.proto, vendored, language, f.sym, symbols, codegen.target),
-        contextGlobals: rowContextGlobals(vendored, language),
+        get ctxProto() {
+          return heavy().ctxProto;
+        },
+        get proto() {
+          return heavy().proto;
+        },
+        get contextGlobals() {
+          return heavy().contextGlobals;
+        },
         // the bodies the CLI reads off the project's linked ELF, frozen (cases/callee-bodies.ts)
         calleeBodies: () => man.calleeBodiesFor(moduleOf(f.addr)),
-        // LEAKAGE-FREE by construction: every row here is a function someone already decompiled,
-        // so the project ELF knows things about it that a user mid-decomp cannot. Score against
-        // the map as it would look with this function still `INCLUDE_ASM` (core's
-        // asIfUndecompiled) — otherwise any future signature/local/location feature scores on
-        // facts it could never have in the flow the dogfood reproduces.
-        symbols: symbols && asIfUndecompiled(symbols, f.sym),
+        get symbols() {
+          return heavy().symbols;
+        },
         note: f.note,
         toolchain: tc,
         codegen,
@@ -94,10 +125,23 @@ export function realCases(filter: RealFilter = {}): Case[] {
             unit.toolchain,
             buildRealTarget(unit.toolchain, f.sym, codegen.cflags, man.vendored(f.sym).tuI, language),
           ),
-        scorer: makeRealScorer(...scoring),
-        compile: makeRealCompile(...scoring),
-        scoringContext: createHash('sha256').update(JSON.stringify(scoring)).digest('hex'),
+        get scorer() {
+          return heavy().scorer;
+        },
+        get compile() {
+          return heavy().compile;
+        },
+        get scoringContext() {
+          return heavy().scoringContext;
+        },
+      };
+      // not enumerable: a row is spread and serialized as its fields, and this is not one of them
+      Object.defineProperty(row, 'release', {
+        value: () => {
+          cell = undefined;
+        },
       });
+      cases.push(row);
     }
   }
   return cases;

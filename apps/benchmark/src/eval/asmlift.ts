@@ -16,8 +16,9 @@ import { NoScorableCandidateError, type NotCompiledCandidate } from '@asmlift/co
 import type { SymbolInfo, SymbolMap } from '@asmlift/core/symbols';
 import type { ResolvedTarget } from '@asmlift/core/target';
 import { tallyFanVariations } from '@asmlift/core/variation-tokens';
+import { createHash } from 'node:crypto';
 
-import { cachedExtractAsmData, sha } from '../cache';
+import { cachedExtractAsmData } from '../cache';
 import { type VendoredCalleeBodies, selectCalleeBodies } from '../cases/callee-bodies';
 import { benchCompilerFor } from '../decomp-config';
 import { scrub } from '../report/committed';
@@ -230,7 +231,16 @@ function refusedFan(e: unknown): RefusedFan | undefined {
  *  reads only the roster, so a re-lift that keeps the variation names keeps it too while every text
  *  under the stop changes; this is what moves then. */
 export function notCompiledDigest(notCompiled: readonly NotCompiledCandidate[]): string {
-  return sha(notCompiled.map((n) => scrub(n.source)).join('\0')).slice(0, 16);
+  // `cache.ts`'s `sha` of the scrubbed sources joined by NUL, fed a source at a time: the joined
+  // string of a 51,000-candidate stillborn fan was a ~440 MB transient at the row's memory peak.
+  const h = createHash('sha256');
+  notCompiled.forEach((n, i) => {
+    if (i > 0) {
+      h.update('\0');
+    }
+    h.update(scrub(n.source));
+  });
+  return h.digest('hex').slice(0, 16);
 }
 
 type RefusedFan = Pick<RankedResult, 'candidates' | 'dropped' | 'withheld'> & {

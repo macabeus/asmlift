@@ -15,10 +15,13 @@ import { join } from 'node:path';
 import { RESULTS_DIR } from '../config';
 import { asmliftProvenance, combineProvenance } from '../provenance';
 import {
+  BIG_FAN,
   ORCHESTRATOR_PID_ENV,
   type PlanKey,
   claimOrder,
-  committedRankSeconds,
+  clearHeavyToken,
+  committedPrices,
+  heavyIndices,
   journalRows,
   liveClaimers,
   readJournal,
@@ -282,6 +285,8 @@ function prepareQueue(tier: Tier, opts: OrchestrateOptions, key: PlanKey): numbe
     console.log(
       `\n▶ ${tier}: resuming — ${done.size} of ${plan.ids.length} row(s) already measured, ${released} unfinished claim(s) re-queued`,
     );
+    // a shard killed while it ranked a big fan died holding the token (queue.ts `claimer`)
+    clearHeavyToken(dir);
     return journal.nextGen;
   }
   if (existsSync(dir)) {
@@ -289,13 +294,21 @@ function prepareQueue(tier: Tier, opts: OrchestrateOptions, key: PlanKey): numbe
     console.log(`\n▶ ${tier}: discarding an unfinished run's ${kept} measured row(s) — \`--resume\` keeps them`);
     rmSync(dir, { recursive: true, force: true });
   }
-  const prices = committedRankSeconds();
+  const prices = committedPrices();
   if (prices.unreadable !== undefined) {
     console.log(
       `\n⚠ ${tier}: the committed artifact will not parse (${prices.unreadable}) — rows are queued in dataset order`,
     );
   }
-  writePlan(dir, { ...key, ids: claimOrder(opts.caseIds(tier), prices.seconds) });
+  const ids = claimOrder(opts.caseIds(tier), prices.seconds);
+  const heavy = heavyIndices(ids, prices.bigFans);
+  writePlan(dir, { ...key, ids, ...(heavy.length > 0 ? { heavy } : {}) });
+  clearHeavyToken(dir);
+  if (heavy.length > 1 && opts.jobs > 1) {
+    console.log(
+      `\n▶ ${tier}: ${heavy.length} rows with a fan of ${BIG_FAN.toLocaleString('en-US')} or more are ranked one at a time, whatever --jobs`,
+    );
+  }
   return 0;
 }
 

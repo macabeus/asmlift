@@ -21,7 +21,8 @@
 //     7.5 GB, and a quiet host here (7.5 GiB of RAM, an 8.1 GB zram device) reads MemAvailable
 //     ~5.5 GB. zram is compressed RAM, so part of a swapped page does come back: with half the
 //     device credited the quiet reading is 5.5 + 3.96 = 9.45 GB — a solo `--jobs 3` fits and a
-//     `--jobs 4` does not, as `default-jobs.ts` would size it. Beside that run at its peak
+//     `--jobs 4` does not. (That credit is for a `--jobs` somebody asked for: the DEFAULT shard
+//     count is sized to `MemAvailable` alone, `default-jobs.ts`.) Beside that run at its peak
 //     (measured: MemAvailable 0.6 GB, zram 3.4 GB used) it is 0.6 + 0.62 = 1.22 GB, so neither a
 //     whole-corpus sweep nor a 3-worker vitest gate is admitted. Half the device and not all of it:
 //     all of it reads 5.5 + 8.0 = 13.5 GB quiet, which admits a `--jobs 3` run and a whole `--base`
@@ -78,7 +79,8 @@ import { type BenchLockRecord, type BenchLockState, readBenchLock } from './lock
 /** One shard of `bench run`: its 1.3–1.7 GB peak on the largest fans, with headroom for the compile
  *  workers a big fan forks (`eval/asmlift.ts`'s ROW_COMPILE_WORKERS, and on Linux one worker for
  *  every fan of WORKER_FAN or more). Three shards and their workers were seen holding ~7.6 GB
- *  together, ~2.5 GB each (docs/bench-cost.md §5). */
+ *  together, ~2.5 GB each (docs/bench-cost.md §5). The one shard that is ranking a BIG fan is
+ *  priced apart, at `PEAK_BYTES.shardBigFan`. */
 export const SHARD_BYTES = 2.5e9;
 
 /** The peak of each heavy unit, in bytes of anonymous memory plus swap over the whole process tree,
@@ -87,6 +89,10 @@ export const SHARD_BYTES = 2.5e9;
 export const PEAK_BYTES = {
   /** a `bench run` shard; one shard ranking the corpus's dearest row measured 1.95 GB */
   shard: SHARD_BYTES,
+  /** the one shard of a `bench run` that is ranking a BIG fan (`run/queue.ts` `BIG_FAN`, and its
+   *  claimer hands out one of those at a time): the largest, 64,320 candidates, measured 2.93 GB,
+   *  and 3.30 GB with file-backed resident pages counted */
+  shardBigFan: 3.3e9,
   /** `bench fan <row>`: one row ranked or enumerated in one process, which is what a shard does
    *  with it, so it is budgeted as one shard. The dearest row's fan measured 1.77 GB */
   fan: SHARD_BYTES,
@@ -147,6 +153,11 @@ export const ADMISSION_ENV = 'ASMLIFT_MEM_ADMISSION';
 export interface MemoryReading {
   /** bytes this check counts as available, before the reserve */
   availableBytes: number;
+  /** the same with no swap credited: what RAM alone has to give. Where it is absent the reading
+   *  credited no swap, and `availableBytes` is that figure. An explicit request is judged against
+   *  `availableBytes`; the DEFAULT shard count is sized to this one (`default-jobs.ts`), because a
+   *  run nobody sized should fit in RAM rather than lean on compressed swap. */
+  ramBytes?: number;
   /** how that figure was arrived at, for the refusal text */
   how: string;
   /** how many heavy jobs the register holds now; the refusal says to wait only when there is one */
@@ -263,6 +274,7 @@ export function readAvailableMemory(deps: MemoryDeps = {}): MemoryReading {
       }
       return {
         availableBytes: memAvailable + swap.bytes,
+        ramBytes: memAvailable,
         how:
           `MemAvailable ${gb(memAvailable)} + ${gb(swap.bytes)} of zram swap (free above ${SWAP_USE_CAP * 100}% of ` +
           `${gb(swap.zramBytes)} of zram, counted up to RAM; ${gb(swap.diskBytes)} of disk swap not counted)`,
@@ -453,6 +465,7 @@ export function readAdmissibleMemory(deps: AdmissibleDeps = {}): MemoryReading {
   }
   return {
     availableBytes: raw.availableBytes - promised.bytes,
+    ...(raw.ramBytes === undefined ? {} : { ramBytes: raw.ramBytes - promised.bytes }),
     how: `${raw.how}, less ${gb(promised.bytes)} that ${promised.jobs} registered job${promised.jobs === 1 ? ' has' : 's have'} still to take`,
     registeredJobs,
   };
@@ -520,20 +533,40 @@ export function unitsThatFit(perUnit: number, reading: MemoryReading = readAdmis
   return Math.max(0, Math.floor((reading.availableBytes - RESERVE_BYTES) / perUnit));
 }
 
+/** What `shards` shards of a `bench run` need at their peak. A run that holds a big fan
+ *  (`run/queue.ts` `BIG_FAN`) has ONE shard at `PEAK_BYTES.shardBigFan` and every further shard at
+ *  `SHARD_BYTES`: the queue's claimer never lets two shards rank a big fan at once. */
+export const runNeedBytes = (shards: number, bigFan: boolean): number =>
+  bigFan ? PEAK_BYTES.shardBigFan + (shards - 1) * SHARD_BYTES : shards * SHARD_BYTES;
+
+/** The most shards of a `bench run` whose need fits in `bytes`, less the reserve; 0 when not one
+ *  does. */
+export function shardsThatFit(bytes: number, bigFan: boolean): number {
+  const usable = bytes - RESERVE_BYTES;
+  const first = runNeedBytes(1, bigFan);
+  return usable < first ? 0 : 1 + Math.floor((usable - first) / SHARD_BYTES);
+}
+
 /** The request of `bench run` at `jobs` shards over `rows` rows (undefined for a whole tier, which
- *  has more rows than any `--jobs`): one shard per row up to `jobs`. `fitsNow` is how many shards
- *  the machine could take now, read only when the advice is built. */
+ *  has more rows than any `--jobs`): one shard per row up to `jobs`. `bigFan` says the selection
+ *  holds a row with a big fan. `fitsNow` is how many shards the machine could take now, read only
+ *  when the advice is built. */
 export function runRequest(
   jobs: number,
   rows?: number,
-  fitsNow: () => number = () => unitsThatFit(SHARD_BYTES),
+  fitsNow: () => number = () => shardsThatFit(readAdmissibleMemory().availableBytes, bigFan),
+  bigFan = false,
 ): AdmissionRequest {
   const shards = Math.max(1, rows === undefined ? jobs : Math.min(jobs, rows));
   const fit = fitsNow();
+  const rest = shards - 1;
   return {
     command: 'bench run',
-    needBytes: shards * SHARD_BYTES,
-    need: `${shards} shard${shards === 1 ? '' : 's'} × ${gb(SHARD_BYTES)}`,
+    needBytes: runNeedBytes(shards, bigFan),
+    need: bigFan
+      ? `1 shard on a big fan × ${gb(PEAK_BYTES.shardBigFan)}` +
+        (rest > 0 ? ` + ${rest} shard${rest === 1 ? '' : 's'} × ${gb(SHARD_BYTES)}` : '')
+      : `${shards} shard${shards === 1 ? '' : 's'} × ${gb(SHARD_BYTES)}`,
     instead: fit >= 1 ? `run \`--jobs ${fit}\`, which fits now` : 'scope it with `--only`',
   };
 }

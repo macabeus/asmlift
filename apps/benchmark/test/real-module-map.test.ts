@@ -59,10 +59,12 @@ const { realCases } = await import('../src/cases/real');
 describe('the map realCases hands a row', () => {
   it("asks for the row's own module, and for no module at a linked address", () => {
     const cases = realCases();
-    expect(asked).toEqual([undefined, 'm416Dll']);
+    // the row asks when its map is first read, not when the tier is listed (cases/real.ts)
+    expect(asked).toEqual([]);
     // and the row really carries what that answer returned, so a wrong ask is a wrong map
     const named = (i: number) => [...cases[i].symbols!.values()].flat().map((s) => s.name);
     expect(named(0)).toEqual(['BASE']);
     expect(named(1)).toEqual(['m416Dll']);
+    expect(asked).toEqual([undefined, 'm416Dll']);
   });
 });

@@ -113,9 +113,10 @@ import { shapeHabitCount } from './shape-habits';
 import { type Stillborn, stillbornVerdict } from './stillborn';
 import {
   DefaultAcceptsMemo,
-  DefaultAcceptsMemoMisuse,
   FOR_BOUND_GATES,
   StructureError,
+  StructureFactsMemo,
+  StructureMemoMisuse,
   hasDivergentSharedRet,
 } from './structure/structure';
 import { structuringOptions } from './structuring-options';
@@ -239,6 +240,14 @@ export interface EnumerateOptions {
    *  `n` sense sites. Costs a factor of 2^n on the whole fan, which is the measurement — see the
    *  per-site sense measurement in the enumeration below. 0/absent = the shipped per-function sense. */
   perSiteSenseBits?: number;
+  /** FOR TESTS: audit the memo of the facts every structuring of one lifted fn shares
+   *  (structure/facts-memo.ts `StructureFactsMemo`). Each answer it gives is derived afresh as well
+   *  and a difference ends the enumeration with a `StructureFactsMemoMisuse`. It costs more than
+   *  the memo saves; `onStructureFactsShared` reports how many answers were audited. */
+  auditStructureFacts?: boolean;
+  /** Called once per facts memo the enumeration is done with, with how many analyses it answered
+   *  from the memo: what says an audit was not vacuous. */
+  onStructureFactsShared?: (hits: number) => void;
 }
 
 /** One distinct candidate — one combination of variations (signedness × branch sense ×
@@ -2522,6 +2531,8 @@ export function enumerateCandidates(
         const copiesDropped = new Set<string>();
         // What `assertDefaultAccepts` learned about this fn, shared by every setting structured from it.
         let acceptsMemo = new DefaultAcceptsMemo(fn);
+        // What every structuring reads off this fn alone, derived once and shared by them all.
+        let factsMemo = new StructureFactsMemo(fn, { audit: opts.auditStructureFacts });
         for (const pass of ['default', 'follow', 'reading', 'sink'] as const) {
           if (pass === 'follow' && !hasDivergentSharedRet(fn)) {
             continue;
@@ -2533,8 +2544,10 @@ export function enumerateCandidates(
             let sunk: boolean;
             try {
               sunk = sinkStoreTails(fn);
-              // The sink rewrites fn in place, so nothing the memo learned before it holds after it.
+              // The sink rewrites fn in place, so nothing either memo learned before it holds after it.
               acceptsMemo = new DefaultAcceptsMemo(fn);
+              opts.onStructureFactsShared?.(factsMemo.hits);
+              factsMemo = new StructureFactsMemo(fn, { audit: opts.auditStructureFacts });
               if (sunk) {
                 verify(fn);
               }
@@ -2688,6 +2701,7 @@ export function enumerateCandidates(
                   (t) => emitDraft(backend, t),
                   hooks,
                   acceptsMemo,
+                  factsMemo,
                 );
                 sfn = read.sfn;
                 if (read.unpublished === undefined) {
@@ -2705,11 +2719,11 @@ export function enumerateCandidates(
                 }
                 witnessed.set(key, fired);
               } else {
-                sfn = structureChecked(fn, structOpts, hooks, acceptsMemo);
+                sfn = structureChecked(fn, structOpts, hooks, acceptsMemo, factsMemo);
                 witnessed.set(key, fired);
               }
             } catch (e) {
-              if (e instanceof DefaultAcceptsMemoMisuse) {
+              if (e instanceof StructureMemoMisuse) {
                 throw e; // a memo wired to the wrong fn is a defect here, never a dropped variation
               }
               if (abortsRow([...liftVariations, ...symbolSetting.variations], s)) {
@@ -2916,6 +2930,7 @@ export function enumerateCandidates(
             }
           }
         }
+        opts.onStructureFactsShared?.(factsMemo.hits);
       }
     }
   }

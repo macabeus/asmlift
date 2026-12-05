@@ -60,9 +60,9 @@ import { sinkReturns } from './raise/retsink';
 import { crossJumpedTail } from './structure/cross-jumped-tail';
 import {
   DefaultAcceptsMemo,
-  DefaultAcceptsMemoMisuse,
   type JoinPastReturnsSite,
   StructureError,
+  StructureMemoMisuse,
   structure,
 } from './structure/structure';
 import { unfoldedBranchConstant } from './structure/unfolded-branch-constant';
@@ -1341,8 +1341,9 @@ export function structureChecked(
   opts: Parameters<typeof structure>[1],
   hooks?: Parameters<typeof structure>[2],
   memo?: Parameters<typeof structure>[3],
+  facts?: Parameters<typeof structure>[4],
 ): SFn {
-  const raw = attributeOpaques(fn, () => structure(fn, opts, hooks, memo));
+  const raw = attributeOpaques(fn, () => structure(fn, opts, hooks, memo, facts));
   // The boundary contracts run on the pre-DCE tree: the readability pass must never be able to
   // hide a structuring defect by dropping the dead statement that carries it. assertResolved
   // catches an unresolved `?` value; assertDerefsTyped catches an ill-typed deref (e.g. a pointer
@@ -1490,7 +1491,7 @@ export interface ReturnTailReading {
  *  HOOKS. The caller's hooks fire for both structurings, so an observer reads the union of what the
  *  two runs saw. That is what keeps rank.ts's off-sibling witness sound: a setting is a tree dedup
  *  of its sibling only where neither reading of the sibling fired the witness. A
- *  `DefaultAcceptsMemoMisuse` is a defect and is rethrown, never an unpublished reading. */
+ *  `StructureMemoMisuse` (either memo's) is a defect and is rethrown, never an unpublished reading. */
 export function structureReturnTailReading(
   fn: Fn,
   opts: Parameters<typeof structure>[1] & {
@@ -1502,13 +1503,14 @@ export function structureReturnTailReading(
   emit: (sfn: SFn) => string,
   hooks: Parameters<typeof structure>[2] = {},
   memo?: Parameters<typeof structure>[3],
+  facts?: Parameters<typeof structure>[4],
 ): ReturnTailReading {
   // `crossJumpsReturnTails` rides along into `structure()`, which never reads it, as every compiler
   // behaviour `structureOptionsFor` spreads does: stripped here, it would key this structuring's
   // default-accepts memo apart from rank.ts's other passes over the same setting.
   const { joinPastReturns, ...structOpts } = opts;
   if (structOpts.copyReturnTails === true || structOpts.spellEarlyReturns === false) {
-    return { sfn: structureChecked(fn, structOpts, hooks, memo) };
+    return { sfn: structureChecked(fn, structOpts, hooks, memo, facts) };
   }
   const sites: JoinPastReturnsSite[] = [];
   const structureJoin = () =>
@@ -1523,9 +1525,10 @@ export function structureReturnTailReading(
         },
       },
       memo,
+      facts,
     );
   if (opts.joinPastReturnsByDefault !== true && joinPastReturns !== true) {
-    return copiesByDefault(fn, structOpts, structureJoin, sites, hooks, memo);
+    return copiesByDefault(fn, structOpts, structureJoin, sites, hooks, memo, facts);
   }
   const join = structureJoin();
   if (sites.length === 0 || joinPastReturns === true) {
@@ -1533,9 +1536,9 @@ export function structureReturnTailReading(
   }
   let copies: SFn;
   try {
-    copies = structureChecked(fn, { ...structOpts, copyReturnTails: true }, hooks, memo);
+    copies = structureChecked(fn, { ...structOpts, copyReturnTails: true }, hooks, memo, facts);
   } catch (error) {
-    if (error instanceof DefaultAcceptsMemoMisuse) {
+    if (error instanceof StructureMemoMisuse) {
       throw error;
     }
     return { sfn: join, unpublished: { reading: 'copies', error } };
@@ -1582,9 +1585,10 @@ function copiesByDefault(
   sites: readonly JoinPastReturnsSite[],
   hooks: Parameters<typeof structure>[2],
   memo: Parameters<typeof structure>[3],
+  facts: Parameters<typeof structure>[4],
 ): ReturnTailReading {
   const refusal = (error: unknown) => {
-    if (error instanceof DefaultAcceptsMemoMisuse) {
+    if (error instanceof StructureMemoMisuse) {
       throw error;
     }
     return error;
@@ -1609,6 +1613,7 @@ function copiesByDefault(
         },
       },
       memo,
+      facts,
     );
   } catch (error) {
     copiesError = refusal(error);

@@ -23,6 +23,8 @@ import {
   processTreeBytes,
   readAdmissibleMemory,
   readAvailableMemory,
+  runNeedBytes,
+  shardsThatFit,
   runRequest as shippedRunRequest,
   unitsThatFit,
   unspentBudgets,
@@ -116,6 +118,32 @@ describe('readAvailableMemory', () => {
     expect(r.how).toContain('MemAvailable');
     expect(r.how).toContain('zram');
     expect(r.how).toContain('disk swap not counted');
+  });
+
+  it('carries the RAM figure beside it, with no swap credited, and less what registered jobs have still to take', () => {
+    expect(readAvailableMemory(linux(QUIET_MEMINFO)).ramBytes).toBe(5368340 * kB);
+    const promised = readAdmissibleMemory({
+      ...linux(QUIET_MEMINFO),
+      lockState: () => ({
+        state: 'held',
+        path: '/reg',
+        records: [
+          {
+            pid: 1,
+            startedAt: new Date().toISOString(),
+            command: 'bench fan x',
+            tiers: [],
+            whole: false,
+            kind: 'job',
+            needBytes: 2 * GB,
+          },
+        ],
+      }),
+      held: () => 0.5 * GB,
+    });
+    expect(promised.ramBytes).toBe(5368340 * kB - 1.5 * GB);
+    // a reading that credits no swap has no separate figure
+    expect(readAvailableMemory({ platform: 'freebsd', freemem: () => 3 * GB }).ramBytes).toBeUndefined();
   });
 
   it('counts no swap once zram use has reached half of the device', () => {
@@ -340,6 +368,38 @@ describe('what `bench run` asks for (the request cli.ts builds)', () => {
     expect(shippedRunRequest(2, 40, () => 0).needBytes).toBe(2 * SHARD_BYTES);
     // a selection that names no row still starts the run's own process
     expect(shippedRunRequest(3, 0, () => 0).needBytes).toBe(SHARD_BYTES);
+  });
+
+  it('prices one shard at the big-fan peak and the others as plain shards when the selection holds a big fan', () => {
+    expect(PEAK_BYTES.shardBigFan).toBe(3.3e9);
+    expect(shippedRunRequest(1, undefined, () => 0, true).needBytes).toBe(3.3e9);
+    expect(shippedRunRequest(1, undefined, () => 0, true).need).toBe('1 shard on a big fan × 3.3 GB');
+    expect(shippedRunRequest(2, undefined, () => 0, true).needBytes).toBe(5.8e9);
+    expect(shippedRunRequest(2, undefined, () => 0, true).need).toBe(
+      '1 shard on a big fan × 3.3 GB + 1 shard × 2.5 GB',
+    );
+    expect(shippedRunRequest(3, undefined, () => 0, true).needBytes).toBe(3.3e9 + 2 * SHARD_BYTES);
+    expect(shippedRunRequest(3, undefined, () => 0, true).need).toContain('+ 2 shards × 2.5 GB');
+    // one selected row is one shard, whatever --jobs
+    expect(shippedRunRequest(3, 1, () => 0, true).needBytes).toBe(3.3e9);
+    // and without a big fan the request is what it was
+    expect(shippedRunRequest(2, undefined, () => 0, false)).toEqual(shippedRunRequest(2, undefined, () => 0));
+    expect(runNeedBytes(4, false)).toBe(4 * SHARD_BYTES);
+  });
+
+  it('counts the shards that fit by the same need', () => {
+    expect(shardsThatFit(3 * SHARD_BYTES + RESERVE_BYTES, false)).toBe(3);
+    expect(shardsThatFit(3 * SHARD_BYTES + RESERVE_BYTES - 1, false)).toBe(2);
+    expect(shardsThatFit(3.3e9 + 2 * SHARD_BYTES + RESERVE_BYTES, true)).toBe(3);
+    expect(shardsThatFit(3.3e9 + 2 * SHARD_BYTES + RESERVE_BYTES - 1, true)).toBe(2);
+    expect(shardsThatFit(3.3e9 + RESERVE_BYTES, true)).toBe(1);
+    expect(shardsThatFit(3.3e9 + RESERVE_BYTES - 1, true)).toBe(0);
+    expect(shardsThatFit(0, false)).toBe(0);
+    for (const bigFan of [false, true]) {
+      for (let n = 1; n <= 6; n++) {
+        expect(shardsThatFit(runNeedBytes(n, bigFan) + RESERVE_BYTES, bigFan)).toBe(n);
+      }
+    }
   });
 
   it('advises the --jobs that fits now, or scoping when not one shard does', () => {

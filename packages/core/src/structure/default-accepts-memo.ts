@@ -4,8 +4,12 @@
 import { Fn } from '../ir/core';
 import type { StructureHooks, StructureOptions } from './structure-options';
 
+/** A memo of one fn's structuring asked a question it cannot answer: a wiring defect, never a
+ *  decline, so every caller that turns a structuring's throw into a dropped reading rethrows it. */
+export class StructureMemoMisuse extends Error {}
+
 /** A {@link DefaultAcceptsMemo} asked a question it cannot answer. */
-export class DefaultAcceptsMemoMisuse extends Error {
+export class DefaultAcceptsMemoMisuse extends StructureMemoMisuse {
   constructor(message: string) {
     super(`DefaultAcceptsMemo: ${message}`);
     this.name = 'DefaultAcceptsMemoMisuse';
@@ -15,7 +19,7 @@ export class DefaultAcceptsMemoMisuse extends Error {
 /** Every block, block parameter, op, opcode, operand, result, successor and edge argument of `fn`,
  *  in order and by identity, each list after its length. A pass that rewrites the graph in place
  *  changes it; attributes and side tables are not in it. */
-function graphShape(fn: Fn): unknown[] {
+export function graphShape(fn: Fn): unknown[] {
   const shape: unknown[] = [fn.blocks.length];
   for (const b of fn.blocks) {
     shape.push(b, b.params.length, ...b.params, b.ops.length);

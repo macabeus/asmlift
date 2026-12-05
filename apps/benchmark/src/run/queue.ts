@@ -4,7 +4,8 @@
 //
 //   results/.<tier>.run/plan.json          the rows, in claim order, and the tree they were planned on
 //   results/.<tier>.run/claims/<k>         row k taken — created exclusively (O_EXCL), never rewritten
-//   results/.<tier>.run/part-<g>-<s>.json  what shard s of generation g finished or skipped, flushed per row
+//   results/.<tier>.run/heavy-token        held by the one shard ranking a big fan (see `claimer`)
+//   results/.<tier>.run/part-<g>-<s>.jsonl what shard s of generation g finished or skipped, one line per row
 //
 // WHY A QUEUE. A tier ends when its dearest row ends, whatever the scheduling; what the scheduling
 // decides is whether the other shards finish the rest of the tier meanwhile. With a fixed slice per
@@ -18,7 +19,17 @@
 // `--resume` re-queues exactly those.
 import type { BenchOutput, FunctionResult } from '@asmlift/bench-schema';
 import { spawnSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 import { realRowIdentities } from '../cases/manifests';
@@ -43,12 +54,44 @@ export interface PlanKey {
 export interface Plan extends PlanKey {
   /** row ids in claim order */
   ids: string[];
+  /** indices into `ids` of the rows with a BIG fan (`BIG_FAN` candidates or more in the committed
+   *  artifact): `claimer` hands out one of them at a time across every shard. Absent in a plan
+   *  written before the field existed, which is then claimed with no such limit. */
+  heavy?: number[];
 }
 
-/** A shard's part file: the tier file's shape, plus the rows it SKIPPED (toolchain unavailable),
- *  so the stitch can tell a skipped row from a lost one. */
+/** A fan of this many candidates or more is a BIG fan. One shard ranking the corpus's largest
+ *  (64,320) measured 2.93 GB over its process tree, above the `SHARD_BYTES` a shard is admitted at,
+ *  and the claim order hands out the dearest rows first — so at `--jobs N` the N largest fans ran
+ *  together, and a `--jobs 2` run was killed for low memory (docs/bench-cost.md §5). The four rows
+ *  at or above this size are 64,320 / 51,040 / 44,640 / 11,616; the next is under 10,000. */
+export const BIG_FAN = 10_000;
+
+/** A part file as a shard wrote it WHOLE, before parts were appended to (`PartRecord`): the tier
+ *  file's shape, plus the rows it SKIPPED (toolchain unavailable). Still read, so a run started on
+ *  the older shape can be resumed. */
 export interface PartFile extends BenchOutput {
   skipped?: string[];
+}
+
+type Stamp = BenchOutput['meta']['asmlift'];
+
+/** One line of a shard's part file: a row it measured, a row it SKIPPED (toolchain unavailable, so
+ *  the stitch can tell a skipped row from a lost one), or neither — the line a shard ends on. Each
+ *  carries the provenance sampled when it was written; the part's stamp is its LAST line's. */
+export interface PartRecord {
+  row?: FunctionResult;
+  skipped?: string;
+  asmlift?: Stamp;
+}
+
+/** Append one record to a shard's part file, as one line.
+ *
+ *  WHY APPENDED. The part used to be one JSON document rewritten whole after every row, so a shard
+ *  serialised every row it had measured once per row it measured: quadratic in the rows, and the
+ *  tier's dearest rows — megabytes each — are claimed first and so were rewritten the most often. */
+export function appendPart(path: string, record: PartRecord): void {
+  appendFileSync(path, `${JSON.stringify(record)}\n`);
 }
 
 /** The claim order: rows whose price the committed artifact does NOT record first, then the rest by
@@ -75,13 +118,53 @@ export function recordedRankSeconds(results: readonly FunctionResult[]): Map<str
   return out;
 }
 
+/** Current row id → the tier of every row whose recorded fan is a BIG one (`BIG_FAN`), re-keyed as
+ *  `recordedRankSeconds` is. A row with no recorded `fanSize` — new, or declined last time — is not
+ *  in it: nobody has counted its fan. */
+export function recordedBigFans(results: readonly FunctionResult[]): Map<string, FunctionResult['tier']> {
+  const out = new Map<string, FunctionResult['tier']>();
+  for (const [id, r] of rekeyToCurrent(results, realRowIdentities())) {
+    if (typeof r.asmlift?.fanSize === 'number' && r.asmlift.fanSize >= BIG_FAN) {
+      out.set(id, r.tier);
+    }
+  }
+  return out;
+}
+
+export interface CommittedPrices {
+  seconds: Map<string, number>;
+  /** the rows with a big fan, and the tier each is in */
+  bigFans: Map<string, FunctionResult['tier']>;
+  unreadable?: string;
+}
+
+let committed: CommittedPrices | undefined;
+
 /** The committed artifact's prices, and why there are none when it will not parse — the caller
- *  says so and plans in dataset order. */
-export function committedRankSeconds(): { seconds: Map<string, number>; unreadable?: string } {
-  const a = readWorktreeArtifact();
-  return a.results
-    ? { seconds: recordedRankSeconds(a.results) }
-    : { seconds: new Map(), ...(a.unreadable ? { unreadable: a.unreadable } : {}) };
+ *  says so and plans in dataset order. Read once per process: the admission check and the plan ask
+ *  for it in turn, and only the two maps are kept, not the artifact's rows. */
+export function committedPrices(): CommittedPrices {
+  if (committed === undefined) {
+    const a = readWorktreeArtifact();
+    committed = a.results
+      ? { seconds: recordedRankSeconds(a.results), bigFans: recordedBigFans(a.results) }
+      : { seconds: new Map(), bigFans: new Map(), ...(a.unreadable ? { unreadable: a.unreadable } : {}) };
+  }
+  return committed;
+}
+
+/** The plan indices of `ids` that name a big fan, in plan order. */
+export const heavyIndices = (ids: readonly string[], bigFans: { has(id: string): boolean }): number[] =>
+  ids.flatMap((id, k) => (bigFans.has(id) ? [k] : []));
+
+/** Does a run over `tiers` hold a big fan? `ids` are the selected rows of a scoped run, and
+ *  undefined for a run of whole tiers, which holds every big fan of those tiers. */
+export function selectionHoldsBigFan(
+  tiers: readonly Tier[],
+  ids: readonly string[] | undefined,
+  bigFans: ReadonlyMap<string, FunctionResult['tier']> = committedPrices().bigFans,
+): boolean {
+  return ids === undefined ? [...bigFans.values()].some((t) => tiers.includes(t)) : ids.some((id) => bigFans.has(id));
 }
 
 export function writePlan(dir: string, plan: Plan): void {
@@ -148,30 +231,104 @@ const alive = (pid: number): boolean => {
   }
 };
 
+export const heavyTokenPath = (dir: string): string => join(dir, 'heavy-token');
+
+/** Remove a token a killed shard left behind. The ORCHESTRATOR's step, once, before it spawns a
+ *  shard, on a fresh run and on a `--resume` alike: a shard never breaks a token, because from
+ *  inside the queue a dead holder and a holder still ranking look the same. */
+export function clearHeavyToken(dir: string): void {
+  rmSync(heavyTokenPath(dir), { force: true });
+}
+
+/** Create `path` exclusively holding `who`; false when it already exists. */
+function createExclusive(path: string, who: string): boolean {
+  let fd: number;
+  try {
+    fd = openSync(path, 'wx');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') {
+      throw e;
+    }
+    return false;
+  }
+  writeFileSync(fd, who);
+  closeSync(fd);
+  return true;
+}
+
 /** A claimer over the plan in `dir`. It stops claiming once the orchestrator named by
  *  `ORCHESTRATOR_PID_ENV` is gone: a `kill -9` of the orchestrator orphans its shards, and an
  *  orphan still claiming would race the next `--resume` for the same rows, writing into a
- *  generation that has already been stitched. */
+ *  generation that has already been stitched.
+ *
+ *  ONE BIG FAN AT A TIME. A row the plan lists as `heavy` is claimed only by the process holding
+ *  the directory's `heavy-token`, a file created exclusively like a claim. The holder keeps it
+ *  while it ranks the row and gives it back at the start of its next `claim()`. A claimer that
+ *  meets a heavy row while another holds the token passes it over, takes the next row that is not
+ *  heavy, and tries the passed-over rows first on every later call. Once only heavy rows are left
+ *  and the token is held elsewhere it returns undefined: the holder's own next calls take them, one
+ *  after the other. So the run's memory peak holds one big fan, never `--jobs` of them, at the
+ *  price of ranking the big fans in sequence. */
 export function claimer(dir: string, who: string, orchestrator = Number(process.env[ORCHESTRATOR_PID_ENV])): Claimer {
-  const total = readPlan(dir)?.ids.length ?? 0;
+  const plan = readPlan(dir);
+  const total = plan?.ids.length ?? 0;
+  const heavy = new Set(plan?.heavy ?? []);
+  const claimPath = (k: number): string => join(dir, 'claims', String(k));
+  const token = heavyTokenPath(dir);
+  let holding = false;
+  const release = (): void => {
+    if (holding) {
+      rmSync(token, { force: true });
+      holding = false;
+    }
+  };
+  /** Take heavy row `k`: 'taken', 'gone' (another claimer has it), or 'busy' (the token is held). */
+  const takeHeavy = (k: number): 'taken' | 'gone' | 'busy' => {
+    if (existsSync(claimPath(k))) {
+      return 'gone';
+    }
+    if (!createExclusive(token, who)) {
+      return 'busy';
+    }
+    if (createExclusive(claimPath(k), who)) {
+      holding = true;
+      return 'taken';
+    }
+    rmSync(token, { force: true });
+    return 'gone';
+  };
   // Claims are only ever CREATED during a run, so every index below the cursor is taken by
-  // someone and this process never has to look back.
+  // someone — or is a heavy row in `passed` — and this process never has to look back further.
   let cursor = 0;
+  /** heavy rows met while another claimer held the token, in plan order */
+  let passed: number[] = [];
   return {
     claim() {
+      release();
       if (Number.isInteger(orchestrator) && orchestrator > 0 && !alive(orchestrator)) {
         return undefined;
       }
+      for (const k of passed) {
+        const got = takeHeavy(k);
+        if (got === 'busy') {
+          break;
+        }
+        passed = passed.filter((p) => p !== k);
+        if (got === 'taken') {
+          return k;
+        }
+      }
       for (; cursor < total; cursor++) {
-        try {
-          const fd = openSync(join(dir, 'claims', String(cursor)), 'wx');
-          writeFileSync(fd, who);
-          closeSync(fd);
-          return cursor++;
-        } catch (e) {
-          if ((e as NodeJS.ErrnoException).code !== 'EEXIST') {
-            throw e;
+        if (heavy.has(cursor)) {
+          const got = takeHeavy(cursor);
+          if (got === 'taken') {
+            return cursor++;
           }
+          if (got === 'busy') {
+            passed.push(cursor);
+          }
+        } else if (createExclusive(claimPath(cursor), who)) {
+          return cursor++;
         }
       }
       return undefined;
@@ -179,7 +336,7 @@ export function claimer(dir: string, who: string, orchestrator = Number(process.
   };
 }
 
-export const partPath = (dir: string, gen: number, shard: number): string => join(dir, `part-${gen}-${shard}.json`);
+export const partPath = (dir: string, gen: number, shard: number): string => join(dir, `part-${gen}-${shard}.jsonl`);
 
 export interface Journal {
   /** every part file, in generation then shard order */
@@ -191,12 +348,52 @@ export interface Journal {
 export function readJournal(dir: string): Journal {
   const parts = existsSync(dir)
     ? readdirSync(dir)
-        .map((f) => /^part-(\d+)-(\d+)\.json$/.exec(f))
+        // `.json` is a part written whole (`PartFile`), by a run started before parts were appended to
+        .map((f) => /^part-(\d+)-(\d+)\.jsonl?$/.exec(f))
         .filter((m): m is RegExpExecArray => m !== null)
         .map((m) => ({ gen: Number(m[1]), shard: Number(m[2]), path: join(dir, m[0]) }))
-        .sort((a, b) => a.gen - b.gen || a.shard - b.shard)
+        .sort((a, b) => a.gen - b.gen || a.shard - b.shard || a.path.length - b.path.length)
     : [];
   return { parts, nextGen: parts.reduce((g, p) => Math.max(g, p.gen + 1), 0) };
+}
+
+/** What one part file holds, in the order it was written; throws on a part that will not parse.
+ *
+ *  A LAST line that will not parse is an append a killed shard never finished: it is ignored, so
+ *  that row reads as unfinished and a resume re-queues it. Any other line that will not parse makes
+ *  the whole part unreadable. `stamp` is absent for a part with no line, or whose last line has none. */
+function readPart(path: string): { results: FunctionResult[]; skipped: string[]; stamp?: { asmlift: Stamp } } {
+  const text = readFileSync(path, 'utf8');
+  if (!path.endsWith('.jsonl')) {
+    const out = JSON.parse(text) as PartFile;
+    return { results: out.results, skipped: out.skipped ?? [], stamp: { asmlift: out.meta.asmlift } };
+  }
+  const lines = text.split('\n').filter((l) => l !== '');
+  const results: FunctionResult[] = [];
+  const skipped: string[] = [];
+  let last: PartRecord | undefined;
+  for (const [i, line] of lines.entries()) {
+    let rec: PartRecord;
+    try {
+      rec = JSON.parse(line) as PartRecord;
+      if (rec === null || typeof rec !== 'object') {
+        throw new Error('not a record');
+      }
+    } catch (e) {
+      if (i === lines.length - 1) {
+        break;
+      }
+      throw e;
+    }
+    if (rec.row !== undefined) {
+      results.push(rec.row);
+    }
+    if (rec.skipped !== undefined) {
+      skipped.push(rec.skipped);
+    }
+    last = rec;
+  }
+  return { results, skipped, ...(last && 'asmlift' in last ? { stamp: { asmlift: last.asmlift } } : {}) };
 }
 
 /** The rows the journal holds, one per id, the rows it skipped, the provenance stamp of every
@@ -206,31 +403,33 @@ export function readJournal(dir: string): Journal {
 export function journalRows(parts: readonly { path: string }[]): {
   results: FunctionResult[];
   skipped: Set<string>;
-  stamps: BenchOutput['meta']['asmlift'][];
+  stamps: Stamp[];
   repeated: number;
   unreadable: string[];
 } {
   const byId = new Map<string, FunctionResult>();
   const skipped = new Set<string>();
-  const stamps: BenchOutput['meta']['asmlift'][] = [];
+  const stamps: Stamp[] = [];
   const unreadable: string[] = [];
   let repeated = 0;
   for (const p of parts) {
-    let out: PartFile;
+    let out: ReturnType<typeof readPart>;
     try {
-      out = JSON.parse(readFileSync(p.path, 'utf8')) as PartFile;
+      out = readPart(p.path);
     } catch {
       unreadable.push(p.path);
       continue;
     }
-    stamps.push(out.meta.asmlift);
+    if (out.stamp) {
+      stamps.push(out.stamp.asmlift);
+    }
     for (const r of out.results) {
       if (byId.has(r.id)) {
         repeated++;
       }
       byId.set(r.id, r);
     }
-    for (const id of out.skipped ?? []) {
+    for (const id of out.skipped) {
       skipped.add(id);
     }
   }

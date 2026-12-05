@@ -3,7 +3,7 @@
 // No module is mocked, so this needs agbcc and skips without it.
 import type { FunctionResult } from '@asmlift/bench-schema';
 import { agbccAvailable } from '@asmlift/toolchains';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
@@ -11,6 +11,8 @@ import { describe, expect, test, vi } from 'vitest';
 import { syntheticCases } from '../src/cases/synthetic';
 import {
   claimer,
+  clearHeavyToken,
+  heavyTokenPath,
   journalRows,
   partPath,
   planCases,
@@ -48,7 +50,38 @@ describe.skipIf(!agbccAvailable())('a shard taking rows off the queue', () => {
       const resumed = await runCases(cases, partPath(dir, 1, 0), { claimer: claimer(dir, 's0'), tag: ' s0' });
       expect(resumed.map((r: FunctionResult) => r.id)).toEqual([IDS[1]]);
       expect(lines.filter((l) => l.startsWith('[')).map((l) => l.split(' ')[0])).toEqual(['[2/3]']);
-      expect(unaccounted(plan, journalRows(readJournal(dir).parts))).toEqual([]);
+      const all = journalRows(readJournal(dir).parts);
+      expect(unaccounted(plan, all)).toEqual([]);
+      // each part is one line per row it measured and one it ended on, and a row read back off its
+      // line is the row the shard returned, to the byte the stitch renders it at
+      expect(readJournal(dir).parts.map((p) => readFileSync(p.path, 'utf8').split('\n').length - 1)).toEqual([3, 2]);
+      expect(JSON.stringify(all.results, null, 2)).toBe(JSON.stringify([...first, ...resumed], null, 2));
+    } finally {
+      spy.mockRestore();
+    }
+  }, 120_000);
+
+  test('leaves a big-fan row another shard holds the token for, and measures it once the token is free', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bench-runner-queue-'));
+    writePlan(dir, { commit: 'c0ffee', ids: IDS, heavy: [1] });
+    const cases = planCases(dir, syntheticCases({ toolchain: 'agbcc' }));
+    // another shard is ranking a big fan: its token is on disk
+    writeFileSync(heavyTokenPath(dir), 'pid 1 shard 1');
+
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      const first = await runCases(cases, partPath(dir, 0, 0), { claimer: claimer(dir, 's0'), tag: ' s0' });
+      expect(first.map((r: FunctionResult) => r.id)).toEqual([IDS[0], IDS[2]]);
+      expect(existsSync(heavyTokenPath(dir))).toBe(true);
+      expect(unaccounted(readPlan(dir)!, journalRows(readJournal(dir).parts))).toEqual([IDS[1]]);
+
+      // that shard was killed; the orchestrator clears its token before the resume's shards start
+      clearHeavyToken(dir);
+      const resumed = await runCases(cases, partPath(dir, 1, 0), { claimer: claimer(dir, 's0'), tag: ' s0' });
+      expect(resumed.map((r: FunctionResult) => r.id)).toEqual([IDS[1]]);
+      // the shard gave its own token back when the queue ran dry
+      expect(existsSync(heavyTokenPath(dir))).toBe(false);
+      expect(unaccounted(readPlan(dir)!, journalRows(readJournal(dir).parts))).toEqual([]);
     } finally {
       spy.mockRestore();
     }

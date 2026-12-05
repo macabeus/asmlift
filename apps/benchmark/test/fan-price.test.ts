@@ -14,7 +14,9 @@ import { ARMV4T_AGBCC, TOOLCHAIN_TARGETS, targetFor } from '@asmlift/core/target
 import { parseVariation } from '@asmlift/core/variation-tokens';
 import { describe, expect, test, vi } from 'vitest';
 
+import { sha } from '../src/cache';
 import { fanSize, fanSizeOfError, notCompiledDigest, runAsmlift } from '../src/eval/asmlift';
+import { scrub } from '../src/report/committed';
 import { comparableRow } from '../src/report/stale-check';
 import { costNote, rowLine } from '../src/run/runner';
 import type { Toolchain } from '../src/toolchains';
@@ -93,6 +95,26 @@ describe('notCompiledDigest (pure)', () => {
   test('reads neither the variation names nor a scratch path', () => {
     const d = notCompiledDigest(rest('/* /tmp/asmlift-ranked-a1b2c3 */ f(1);', 'f(2);'));
     expect(notCompiledDigest(rest('/* /tmp/asmlift-ranked-z9y8x7 */ f(1);', 'f(2);', ['p', 'q']))).toBe(d);
+  });
+});
+
+// The digest is published, so feeding the hash a source at a time must give the value hashing the
+// joined string gave.
+describe('notCompiledDigest against the joined-string form it replaced', () => {
+  const joined = (sources: string[]): string => sha(sources.map((s) => scrub(s)).join('\0')).slice(0, 16);
+  const cases: Record<string, string[]> = {
+    'an empty list': [],
+    'one entry': ['int f(void) { return 1; }'],
+    'one empty entry': [''],
+    'several entries, some empty': ['f(1);', '', 'f(2);\n', '', '/* /tmp/asmlift-ranked-a1b2c3/x.c */ f(3);'],
+    'non-ASCII text': ['/* señal — 日本語 \u{1F600} */ f(1);', 'é', '\u00e9\0\u0301', 'x\ud83d', '\ude00y'],
+  };
+  test.each(Object.entries(cases))('%s', (_name, sources) => {
+    expect(notCompiledDigest(sources.map((source) => ({ variations: ['v'], source })))).toBe(joined(sources));
+  });
+  test('a large list', () => {
+    const sources = Array.from({ length: 5000 }, (_, i) => `int f${i}(void) { return ${i}; } /* ü${i} */`);
+    expect(notCompiledDigest(sources.map((source) => ({ variations: [], source })))).toBe(joined(sources));
   });
 });
 

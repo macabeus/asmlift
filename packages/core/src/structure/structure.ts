@@ -31,8 +31,9 @@
 // `structureRanked` — and the ladder above it (`structure`, `structureWithinBudget`,
 // `structureLadder`, the copy budget, `assertDefaultAccepts`). What those closures call without
 // sharing that state lives beside it: the options and hooks (structure-options.ts), the default's
-// memo (default-accepts-memo.ts), the gate tables (loop-gates.ts, carrier-gates.ts), the loop shapes
-// (loop-shapes.ts), the exit arms (exit-arms.ts), the join past early returns (return-joins.ts), the
+// memo (default-accepts-memo.ts), the facts of the fn and their memo (facts-memo.ts), the gate
+// tables (loop-gates.ts, carrier-gates.ts), the loop shapes (loop-shapes.ts), the exit arms
+// (exit-arms.ts), the join past early returns (return-joins.ts), the
 // CFG facts and post-dominators (cfg.ts), memory-access spelling (memory-access.ts), declared
 // storage (declared-storage.ts), the edge copies (edge-copies.ts), the L3 post-passes
 // (ast-rewrites.ts), the operator tables (arith-ops.ts) and the decline (structure-error.ts). This
@@ -154,7 +155,7 @@ import { storeSigned } from '../raise/storesign';
 import { collectStructs } from '../raise/structs';
 import { type StrideDerived, strideDerivedParams } from '../raise/unpre';
 import type { SymbolInfo } from '../symbols';
-import { analyze, shortCircuitGuardedValues } from './analysis';
+import { shortCircuitGuardedValues } from './analysis';
 import { ARITH_TO_BIN, CMP_TO_BIN, COMMUTATIVE_BIN, FCMP_TO_BIN, FLOAT_TO_BIN } from './arith-ops';
 import { exprVars, mkIf, recognizeForLoops, spellUpdateInCond, stampOrderedBases } from './ast-rewrites';
 import { makeBitfieldSpelling } from './bitfields';
@@ -165,15 +166,7 @@ import {
   carrierWidth,
   reHomesParamMerge,
 } from './carrier-gates';
-import {
-  functionPostDominators,
-  inEdgeRecords,
-  isGuardShapedPred,
-  postDominators,
-  predecessorBlocks,
-  reachesAvoiding,
-  successorTo,
-} from './cfg';
+import { inEdgeRecords, isGuardShapedPred, postDominators, reachesAvoiding, successorTo } from './cfg';
 import {
   contextShapeAgrees,
   contextShapeContradicts,
@@ -184,6 +177,7 @@ import {
 import { DefaultAcceptsMemo } from './default-accepts-memo';
 import { NO_RECORD, NO_WRITTEN_DESTINATIONS, copySetIsCyclic, sequentialize } from './edge-copies';
 import { type ArmCopies, NO_COPIES, codeBreakArm, earlyReturnArm } from './exit-arms';
+import { StructureFactsMemo, structureFacts } from './facts-memo';
 import { memberQualsAllow, memoFieldsOf } from './globalaccess';
 import {
   PREUPDATE_SINK_GATES,
@@ -276,7 +270,8 @@ export {
   ENCLOSING_CARRIER_GATES,
 } from './carrier-gates';
 export { type StructureOptions, type JoinPastReturnsSite, type StructureHooks } from './structure-options';
-export { DefaultAcceptsMemoMisuse, DefaultAcceptsMemo } from './default-accepts-memo';
+export { DefaultAcceptsMemoMisuse, DefaultAcceptsMemo, StructureMemoMisuse } from './default-accepts-memo';
+export { StructureFactsMemo, StructureFactsMemoMisuse } from './facts-memo';
 export { hasDivergentSharedRet } from './return-joins';
 export { functionPostDominators } from './cfg';
 
@@ -366,12 +361,14 @@ const REPEATED_EFFECT = new Set(['call', 'opaque']);
  *  SCOPE: refusals thrown by `structure()` itself. A decline can also come from `structureChecked`'s
  *  boundary contracts, which run OUTSIDE it — `rank.ts` closes that half, where the contracts are.
  *
- *  With a `memo`, a reset already structured for this fn is answered from the memo. */
+ *  With a `memo`, a reset already structured for this fn is answered from the memo. The reset's own
+ *  structuring reads the caller's `facts`, as the structuring it guards does. */
 function assertDefaultAccepts(
   fn: Fn,
   opts: StructureOptions,
   hooks: StructureHooks,
   memo: DefaultAcceptsMemo | undefined,
+  facts: StructureFactsMemo | undefined,
 ): void {
   const reset: StructureOptions = {
     ...opts,
@@ -393,9 +390,9 @@ function assertDefaultAccepts(
     stepSecondCounters: false,
   };
   if (memo === undefined) {
-    structure(fn, reset, hooks);
+    structure(fn, reset, hooks, undefined, facts);
   } else {
-    memo.check(fn, hooks, reset, () => structure(fn, reset, hooks));
+    memo.check(fn, hooks, reset, () => structure(fn, reset, hooks, undefined, facts));
   }
 }
 
@@ -597,8 +594,9 @@ export function structure(
   opts: StructureOptions = {},
   hooks: StructureHooks = {},
   memo?: DefaultAcceptsMemo,
+  facts?: StructureFactsMemo,
 ): SFn {
-  return structureWithinBudget(fn, opts, hooks, memo);
+  return structureWithinBudget(fn, opts, hooks, memo, facts);
 }
 
 /** THE TWO RUNGS AROUND THE WHOLE LADDER: the copy budget, and the copies behind every rung of it.
@@ -643,6 +641,7 @@ function structureWithinBudget(
   opts: StructureOptions,
   hooks: StructureHooks,
   memo: DefaultAcceptsMemo | undefined,
+  facts: StructureFactsMemo | undefined,
 ): SFn {
   // the budget decline, thrown where `declined` is: the throw keeps the message where the decline
   // harvest (apps/web/test/declines.test.ts) reads it
@@ -678,7 +677,7 @@ function structureWithinBudget(
     }
     for (const r of readings) {
       try {
-        return structureLadder(fn, opts, hooks, memo, r, [], { asked: true, met: false });
+        return structureLadder(fn, opts, hooks, memo, facts, r, [], { asked: true, met: false });
       } catch (error) {
         if (!declines(error)) {
           throw error;
@@ -689,7 +688,7 @@ function structureWithinBudget(
   };
   let joinDeclined: unknown;
   try {
-    const sfn = structureLadder(fn, opts, hooks, memo, reading, joinHeld, unasked);
+    const sfn = structureLadder(fn, opts, hooks, memo, facts, reading, joinHeld, unasked);
     if (opts.copyReturnTails === true && opts.spellEarlyReturns !== false && !reading.differs) {
       hooks.onJoinReadsAsCopies?.();
     }
@@ -707,7 +706,7 @@ function structureWithinBudget(
   const copiesHeld: (() => void)[] = [];
   const copies = (): JoinReading => ({ copies: true, asked: false, differs: false });
   try {
-    return structureLadder(fn, opts, hooks, memo, copies(), copiesHeld, unasked);
+    return structureLadder(fn, opts, hooks, memo, facts, copies(), copiesHeld, unasked);
   } catch (error) {
     const own = declines(error) ? withHeads([{ copies: false, asked: false, differs: false }, copies()]) : null;
     if (own !== null) {
@@ -741,6 +740,7 @@ function structureLadder(
   opts: StructureOptions,
   hooks: StructureHooks,
   memo: DefaultAcceptsMemo | undefined,
+  facts: StructureFactsMemo | undefined,
   reading: JoinReading,
   // where a declining ladder leaves the held hooks of the refusal it throws, for
   // `structureWithinBudget` to fire if that refusal stands
@@ -777,6 +777,7 @@ function structureLadder(
           onJoinPastReturns: hooks.onJoinPastReturns && hold(hooks.onJoinPastReturns),
         },
         memo,
+        facts,
         loopTailCopy,
         pastExit,
         lastResort,
@@ -939,6 +940,7 @@ function structureRanked(
   opts: StructureOptions,
   hooks: StructureHooks,
   memo: DefaultAcceptsMemo | undefined,
+  factsMemo: StructureFactsMemo | undefined,
   loopTailCopy: LoopTailCopyRanking,
   pastExit: PastExitRanking,
   lastResort: LastResortRungs,
@@ -1174,16 +1176,31 @@ function structureRanked(
         onJoinReadsAsCopies: undefined,
       },
       memo,
+      factsMemo,
     );
   }
-  const defs = defOpMap(fn);
+  // WHAT THIS STRUCTURING READS OFF THE FN ALONE (structure/facts-memo.ts): the def map, the
+  // in-edges, the dominators, the loop forest, the post-dominators and the analysis phase (use
+  // registry, liveness, materialization). With a memo they are the ones every structuring of this
+  // fn shares, so nothing below may leave one of them edited.
+  const analysisSettings = {
+    rereadGlobals,
+    materializeJoinFeeds,
+    homeSharedAddresses,
+    homeLoopExprs,
+    homeDerivedReads,
+    homeMergeFeeds,
+    homeEscapingExtensions,
+    readsStayWhereWritten,
+    contractsFloatProducts,
+  };
+  const facts =
+    factsMemo === undefined
+      ? structureFacts(fn, returnsVoid, analysisSettings)
+      : factsMemo.facts(fn, returnsVoid, analysisSettings);
+  const { defs, preds, dom, forest, ipdom } = facts;
   // The word evaluator's view of `fn`, built at the first `neg_s` (no other rule asks it).
   let wordCtx: WordCtx | undefined;
-  const preds = predecessorBlocks(fn);
-  const dom = dominators(fn);
-  // --- loop discovery (ir/loops.ts): natural loops via dominator back-edges + the nesting forest ---
-  const forest = analyzeLoops(fn, dom);
-  const ipdom = functionPostDominators(fn, forest);
 
   /** The byte step `raise/const.ts` recorded on the literal that feeds this access's address, or
    *  `undefined` where the address was not reached by advancing a register. Read at the two
@@ -1207,7 +1224,6 @@ function structureRanked(
     return op.attrs.signed === undefined && neutral && own !== undefined ? own : storeSigned(op, width);
   };
 
-  // ── analysis phase (structure/analysis.ts): use registry, liveness, materialization ──
   const {
     useSitesOf,
     opIndex,
@@ -1219,19 +1235,7 @@ function structureRanked(
     reachAvoiding,
     emitPos,
     memWriteBetween,
-  } = analyze(fn, returnsVoid, {
-    defs,
-    dom,
-    rereadGlobals,
-    materializeJoinFeeds,
-    homeSharedAddresses,
-    homeLoopExprs,
-    homeDerivedReads,
-    homeMergeFeeds,
-    homeEscapingExtensions,
-    readsStayWhereWritten,
-    contractsFloatProducts,
-  });
+  } = facts.analysis;
 
   // THE FOLLOW OF A DIVERGENT `if`, over the paths that do not return early. Post-dominance gives
   // such an `if` no join — its arms reach two different `ret`s, and EXIT is the only block on every
@@ -8270,7 +8274,9 @@ function structureRanked(
     // the `for` spells, the latch's own where the guard is that test on the entry values, else the
     // first reading of it as a compare that the guard is; none where no reading is
     const differs = (t: TestReading): boolean => {
-      // a reading's compare is no op of the function: it is visible to `sameAtEntry` while asked
+      // a reading's compare is no op of the function: it is visible to `sameAtEntry` while asked,
+      // and gone on every way out, since `defs` may be the map every structuring of this fn shares
+      // (`StructureFactsMemo`)
       if (t.op !== undefined) {
         defs.set(t.cond, t.op);
       }
