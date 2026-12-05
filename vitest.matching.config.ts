@@ -3,17 +3,34 @@ import { configDefaults, defineConfig } from 'vitest/config';
 import { hostRunsI386Elf } from './packages/toolchains/src/native';
 
 // The TOOLCHAIN-BOUND matching suites (packages/cli/test/matching): decompile → recompile with the
-// real agbcc/IDO/KMC/mwcc toolchains → objdiff. They shell out to i386/qemu-emulated Docker via
-// synchronous spawnSync, so they get their OWN run, kept fully serial:
-//   • Emulated compiles are single-threaded and CPU-heavy; running several at once just thrashes one
-//     CPU, ballooning each from seconds to minutes past the timeout — serial is both correct and,
-//     for emulated compiles, faster wall-clock.
+// real agbcc/IDO/KMC/mwcc toolchains → objdiff. They shell out to the compilers via synchronous
+// spawnSync, so they get their OWN run, and how many files run at once depends on the host:
+//   • A host that runs i386 ELF itself (`hostRunsI386Elf`) compiles natively, and one fork leaves
+//     the other cores idle: the suite runs on TWO forks there. Measured on a 4-core, 8 GB host:
+//     241 s on one fork, 125–137 s on two (five runs, three with the files shuffled), with a
+//     process-tree peak that does not rise (1.55 GB on one, 1.39–1.56 GB on two); three forks
+//     gave 100 s at 1.79 GB, so two is the count that costs no memory. What the forks write is
+//     their own or identical: candidate scratch directories are `mkdtemp`, the pooled containers
+//     are named by their mounts and tolerate a lost creation race, and the candidate store takes
+//     concurrent writers as it does across bench shards. A reference object lives in a directory
+//     keyed by its flags and source (`contentShareableDir`), and a few one-line references are
+//     built by more than one file: each build writes the same bytes, as it does across bench
+//     shards, but not atomically, so two files building one reference at the same instant is the
+//     one overlap left — not seen in those runs.
+//   • Any other host compiles in i386/qemu-emulated Docker, kept fully serial: emulated compiles
+//     are single-threaded and CPU-heavy; running several at once just thrashes one CPU, ballooning
+//     each from seconds to minutes past the timeout — serial is both correct and, for emulated
+//     compiles, faster wall-clock.
 //   • vitest.worker-yield.ts lets the worker read its runner's replies between tests, so a file of
 //     compiles holds the thread one test at a time. A single test whose own compiles block past
 //     vitest's fixed 60 s worker↔main RPC deadline still raises "Timeout calling onTaskUpdate";
 //     `dangerouslyIgnoreUnhandledErrors` keeps that from failing a run whose files all passed. A
 //     run that lost its fork over it still fails scripts/gate-vitest.sh, which counts the files.
+// `maxForks` is read before `--maxWorkers`, so the gate script's own worker count does not widen
+// it, and vitest.memory-admission.ts prices the run at the forks it starts.
 // Run via `pnpm test` (which runs the default offline config first, then this one).
+const twoForks = hostRunsI386Elf();
+
 export default defineConfig({
   test: {
     environment: 'node',
@@ -41,8 +58,8 @@ export default defineConfig({
       'packages/cli/test/matching/candcache-gate.ts',
     ],
     setupFiles: ['./vitest.worker-yield.ts'],
-    fileParallelism: false,
-    poolOptions: { forks: { singleFork: true } },
+    fileParallelism: twoForks,
+    poolOptions: { forks: twoForks ? { singleFork: false, maxForks: 2, minForks: 1 } : { singleFork: true } },
     testTimeout: 240_000,
     hookTimeout: 240_000,
     dangerouslyIgnoreUnhandledErrors: true,

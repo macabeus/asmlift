@@ -4399,31 +4399,33 @@ sampled every 0.5 s in its own user cgroup scope
 only OOM itself). `/usr/bin/time -v` alone under-reads a multi-process job: its maximum RSS is
 that of the largest single process, shown in the last column.
 
-| command                                                                                                                   | measured   |               peak (tree) |   wall | largest process |
-| ------------------------------------------------------------------------------------------------------------------------- | ---------- | ------------------------: | -----: | --------------: |
-| `pnpm bench sweep --base origin/main`, head pass in the parent (2e6ba81e)                                                 | 2026-10-20 |                   4.06 GB |  660 s |         2.03 GB |
-| `pnpm bench sweep --base origin/main`, head pass in a child                                                               | 2026-10-20 |                   2.49 GB |  358 s |         2.07 GB |
-| `pnpm bench sweep` (whole corpus, 4,606 records)                                                                          | 2026-10-20 |                   2.07 GB |  187 s |         2.02 GB |
-| `pnpm bench sweep --repeat 2` (whole corpus, 4,606 records × 2)                                                           | 2026-10-20 |                   2.39 GB |  363 s |               — |
-| `pnpm bench sweep --project sa3` (1,932 rows: every synthetic row and sa3's 50; 3,864 records)                            | 2026-10-20 |                   0.82 GB |   66 s |               — |
-| `pnpm bench sweep --project pokeemerald` (1,950 rows, 3,900 records)                                                      | 2026-10-20 |                   1.79 GB |   86 s |               — |
-| `pnpm bench sweep --only AthleticChallengeScrollUpdate` (1 row)                                                           | 2026-10-20 |                   0.25 GB |    2 s |         0.23 GB |
-| the same, with the artifact parsed for pricing / scanned for ids, 0.25 s sampler                                          | 2026-10-20 |       0.38–0.43 / 0.23 GB |    2 s |               — |
-| `pnpm bench sweep --only armdef` (1 synthetic row)                                                                        | 2026-10-20 |                   0.20 GB |    2 s |               — |
-| `pnpm bench sweep --only CalcCRC16WithTable` (1 pokeemerald row)                                                          | 2026-10-20 |                   0.36 GB |    2 s |               — |
-| `pnpm bench sweep --only bfword --base-dir <the main checkout>` (1 synthetic row, both sides; 0.05 s sampler)             | 2026-10-20 |             0.41, 0.40 GB |    2 s |               — |
-| `pnpm bench sweep --only bfword` / the same with `--repeat 2` (0.05 s sampler)                                            | 2026-10-20 |            0.23 / 0.23 GB |    2 s |               — |
-| `pnpm bench sweep --only CalcCRC16WithTable --tier real --base-dir <the main checkout>` (0.05 s sampler)                  | 2026-10-20 |                   0.53 GB |    3 s |               — |
-| `pnpm bench sweep --project pokeemerald --tier real` (68 rows)                                                            | 2026-10-20 |                   1.55 GB |   27 s |               — |
-| the same at origin/main 2e6ba81e                                                                                          | 2026-10-20 |                   1.63 GB |   29 s |               — |
-| the same, `--base-dir` the 2e6ba81e tree                                                                                  | 2026-10-20 |                   1.86 GB |   51 s |               — |
-| `pnpm bench sweep --project <p> --tier real`: ac-decomp, pikmin, marioparty4, marioparty3                                 | 2026-10-20 | 0.65, 0.56, 0.54, 0.53 GB | 5–17 s |               — |
-| the same: af, snowboardkids2, kleod, sa3                                                                                  | 2026-10-20 | 0.49, 0.47, 0.42, 0.39 GB |  5–6 s |               — |
-| `pnpm bench run --tier real --only AthleticChallengeScrollUpdate --jobs 1` (the dearest row, fan 29,600)                  | 2026-10-20 |                   1.95 GB |  265 s |         1.53 GB |
-| `pnpm bench fan kleod:AthleticChallengeScrollUpdate:agbcc` (enumerates 29,600, then refuses to compile without `--force`) | 2026-10-20 |                   1.77 GB |  293 s |         1.74 GB |
-| `pnpm test:root` (3 workers)                                                                                              | 2026-10-20 |                   2.70 GB |  381 s |         1.38 GB |
-| `pnpm test:root` (3 workers), every vitest run checked by the globalSetup                                                 | 2026-10-20 |                   2.71 GB |  383 s |               — |
-| `pnpm test:matching` (one fork; the Docker containers it starts are not in the tree)                                      | 2026-10-20 |                   0.98 GB |  206 s |               — |
+| command                                                                                                                   | measured   |               peak (tree) |      wall | largest process |
+| ------------------------------------------------------------------------------------------------------------------------- | ---------- | ------------------------: | --------: | --------------: |
+| `pnpm bench sweep --base origin/main`, head pass in the parent (2e6ba81e)                                                 | 2026-10-20 |                   4.06 GB |     660 s |         2.03 GB |
+| `pnpm bench sweep --base origin/main`, head pass in a child                                                               | 2026-10-20 |                   2.49 GB |     358 s |         2.07 GB |
+| `pnpm bench sweep` (whole corpus, 4,606 records)                                                                          | 2026-10-20 |                   2.07 GB |     187 s |         2.02 GB |
+| `pnpm bench sweep --repeat 2` (whole corpus, 4,606 records × 2)                                                           | 2026-10-20 |                   2.39 GB |     363 s |               — |
+| `pnpm bench sweep --project sa3` (1,932 rows: every synthetic row and sa3's 50; 3,864 records)                            | 2026-10-20 |                   0.82 GB |      66 s |               — |
+| `pnpm bench sweep --project pokeemerald` (1,950 rows, 3,900 records)                                                      | 2026-10-20 |                   1.79 GB |      86 s |               — |
+| `pnpm bench sweep --only AthleticChallengeScrollUpdate` (1 row)                                                           | 2026-10-20 |                   0.25 GB |       2 s |         0.23 GB |
+| the same, with the artifact parsed for pricing / scanned for ids, 0.25 s sampler                                          | 2026-10-20 |       0.38–0.43 / 0.23 GB |       2 s |               — |
+| `pnpm bench sweep --only armdef` (1 synthetic row)                                                                        | 2026-10-20 |                   0.20 GB |       2 s |               — |
+| `pnpm bench sweep --only CalcCRC16WithTable` (1 pokeemerald row)                                                          | 2026-10-20 |                   0.36 GB |       2 s |               — |
+| `pnpm bench sweep --only bfword --base-dir <the main checkout>` (1 synthetic row, both sides; 0.05 s sampler)             | 2026-10-20 |             0.41, 0.40 GB |       2 s |               — |
+| `pnpm bench sweep --only bfword` / the same with `--repeat 2` (0.05 s sampler)                                            | 2026-10-20 |            0.23 / 0.23 GB |       2 s |               — |
+| `pnpm bench sweep --only CalcCRC16WithTable --tier real --base-dir <the main checkout>` (0.05 s sampler)                  | 2026-10-20 |                   0.53 GB |       3 s |               — |
+| `pnpm bench sweep --project pokeemerald --tier real` (68 rows)                                                            | 2026-10-20 |                   1.55 GB |      27 s |               — |
+| the same at origin/main 2e6ba81e                                                                                          | 2026-10-20 |                   1.63 GB |      29 s |               — |
+| the same, `--base-dir` the 2e6ba81e tree                                                                                  | 2026-10-20 |                   1.86 GB |      51 s |               — |
+| `pnpm bench sweep --project <p> --tier real`: ac-decomp, pikmin, marioparty4, marioparty3                                 | 2026-10-20 | 0.65, 0.56, 0.54, 0.53 GB |    5–17 s |               — |
+| the same: af, snowboardkids2, kleod, sa3                                                                                  | 2026-10-20 | 0.49, 0.47, 0.42, 0.39 GB |     5–6 s |               — |
+| `pnpm bench run --tier real --only AthleticChallengeScrollUpdate --jobs 1` (the dearest row, fan 29,600)                  | 2026-10-20 |                   1.95 GB |     265 s |         1.53 GB |
+| `pnpm bench fan kleod:AthleticChallengeScrollUpdate:agbcc` (enumerates 29,600, then refuses to compile without `--force`) | 2026-10-20 |                   1.77 GB |     293 s |         1.74 GB |
+| `pnpm test:root` (3 workers)                                                                                              | 2026-10-20 |                   2.70 GB |     381 s |         1.38 GB |
+| `pnpm test:root` (3 workers), every vitest run checked by the globalSetup                                                 | 2026-10-20 |                   2.71 GB |     383 s |               — |
+| `pnpm test:matching` (one fork; the Docker containers it starts are not in the tree)                                      | 2026-10-20 |                   0.98 GB |     206 s |               — |
+| `pnpm test:matching` (two forks, native compiles; five runs, three shuffled)                                              | 2026-12-05 |              1.39–1.56 GB | 125–137 s |               — |
+| `pnpm test:matching` forced to one fork, the same day                                                                     | 2026-12-05 |                   1.55 GB |     241 s |               — |
 
 A `--project` sweep lifts every synthetic row beside the project's, because `--project` narrows
 the real tier only; with the synthetic tier swept it is whole for the register, and priced whole.

@@ -135,8 +135,10 @@ export const PEAK_BYTES = {
    *  stopped in this host's shell (exit 127, after building its target), a floor and not a peak */
   fidelityScript: SHARD_BYTES,
   /** one vitest worker of the root or matching suite, with its share of the main process: the root
-   *  suite at 3 workers measured 2.70 and 2.71 GB, the matching suite at its single fork 0.98 GB
-   *  (the Docker containers it starts are not in that tree) */
+   *  suite at 3 workers measured 2.70 and 2.71 GB, the matching suite at a single fork 0.98 GB
+   *  (the Docker containers it starts are not in that tree). Where compiles are native the matching
+   *  suite runs two forks and is priced as two workers; its tree, compilers included, measured
+   *  1.39 to 1.56 GB there */
   vitestWorker: 1.1e9,
 } as const;
 

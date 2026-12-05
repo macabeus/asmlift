@@ -7,7 +7,8 @@ import { VITEST_CANDCACHE_DIR } from './vitest.candcache-store';
 // CI gates the same suites via `test:offline` plus per-app vitest runs, which collect nothing this
 // config does not — so locally this run alone covers them). The Docker-bound
 // matching suites are excluded here and run separately through
-// vitest.matching.config.ts (serial), so their emulated compiles never contend with these workers.
+// vitest.matching.config.ts (two forks on native compiles, serial on emulated ones), so their
+// compiles never contend with these workers.
 // Kept strict (no dangerouslyIgnoreUnhandledErrors) so a real unhandled error here fails loudly.
 export default defineConfig({
   test: {
@@ -53,7 +54,7 @@ export default defineConfig({
       'packages/core/test/**/*.test.ts',
       'packages/cli/test/offline/**/*.test.ts',
       // named explicitly rather than as `packages/*/test/**` — that glob would sweep in
-      // packages/cli/test/matching, which is Docker-bound and has its own serial config
+      // packages/cli/test/matching, which is toolchain-bound and has its own config
       'packages/toolchains/test/**/*.test.ts',
       'apps/*/test/**/*.test.{ts,tsx}',
     ],
