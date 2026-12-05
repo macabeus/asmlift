@@ -4524,6 +4524,42 @@ moved behind `TrackedSettings.read`; the audit over the corpus is what says the 
 there. `packages/core/test/inert-skip-audit.test.ts` keeps a sample of that audit in the gate and
 shows it catches a dropped read of each of the five.
 
+### A mid-sized fan's worker starts on its fourth compile
+
+A fan of 16 to 499 candidates used to fork one compile worker per row on Linux, and on a warm
+store that worker's start — a module load, the row's case rebuilt and a namespace stamp, about a
+second — cost more than the row's compiles, which the store answers with a file read. Such a row
+now starts in the shard and counts the compiles that ran a compiler: the lookups the store left to
+it (a miss, or a key withheld for its audit), or the compile itself where it met no store. At
+`WORKER_AFTER` (4) it forks the worker and sends it every later candidate (`lazyWorker` in
+`apps/benchmark/src/eval/compile-pool.ts`). A row the store answers whole forks nothing; a cold
+row, an ido7.1 row and a gcc2.7.2 row fork within their first four candidates. Fans of 500 and
+over are unchanged.
+
+Measured on **2026-12-05** on the 8 GB 4C/8T host, 24 mid-band rows ranked in one process, the
+sum of their time after enumeration; the outcome, the fan size and the winner's variations equal
+on all 24 in every run:
+
+| store                        | worker from the first candidate | after 4 compiles | after 6 | after 8 |
+| ---------------------------- | ------------------------------- | ---------------- | ------- | ------- |
+| warm, one audit seed         | 30.8 s                          | 23.4 s           | 20.7 s  | 19.9 s  |
+| cold (`ASMLIFT_CANDCACHE=0`) | 54.2 s                          | 55.1 s           | —       | 55.9 s  |
+
+Two more warm runs at 4, each with its own audit seed: 22.8 s and 20.2 s. The count is 4 because
+every compile before the worker spawns from the shard, which a cold row pays on top of the
+worker's start: about 9 ms a compile here, in a process of 0.7 GB. A higher count keeps more warm
+rows in the shard (a row whose audit sample reaches the count forks) and costs every cold row
+more. Nine of the 24 rows are ido7.1 or gcc2.7.2 rows, whose store is refused: they fork as
+before and take 0.01–0.07 s longer each, and the first such row of a toolchain in a process
+0.3–0.4 s, where the shard measures the namespace its worker measures again.
+
+`pnpm bench run --tier synthetic --only loop --jobs 2` (76 rows, 39 of them in the band), warm,
+three runs on the parent commit and four with the change: 50.1, 50.5 and 51.0 s against 36.3,
+35.8, 35.8 and 35.6 s; process-tree peak 3,282, 3,335 and 3,355 MB against 3,438, 3,408, 3,259
+and 3,329 MB, set on both sides while the one big fan of the subset has its four workers. Every
+field of the 76 rows but `rankSeconds` is equal on both sides. What a full bench saves has not
+been measured.
+
 ### One row against node's heap: `scripts/heap-check.sh`
 
 The admission check prices a shard at `SHARD_BYTES`; it does not see one row outgrow the V8 heap
