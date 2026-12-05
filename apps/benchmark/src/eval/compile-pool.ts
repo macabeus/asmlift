@@ -10,7 +10,7 @@
 // small worker process forks only itself. macOS libuv uses posix_spawn, whose cost does not depend
 // on the parent; there the two are alike, and only fans past PARALLEL_FAN come here (asmlift.ts
 // `workerFanFor`).
-import { absorbCacheStats, cacheSampleSeed } from '@asmlift/cli/candcache';
+import { absorbCacheStats, cacheLookups, cacheSampleSeed } from '@asmlift/cli/candcache';
 import type { CandidateCompiler } from '@asmlift/cli/compile-command';
 import { withLoadedCodeArgv } from '@asmlift/cli/loaded-code';
 import { CompilerRejection } from '@asmlift/core/compiler-diagnostics';
@@ -164,6 +164,47 @@ export function compilePool(row: RowRef): { worker: () => CandidateCompiler; clo
     }
   };
   return { worker, close };
+}
+
+/** A compiler that runs `compile` in this process until the row has run a compiler `after` times,
+ *  then starts a worker (`start`, called at most once) and hands every later candidate to it.
+ *
+ *  A worker's start costs a module load, the row's case rebuilt and a namespace stamp, about a
+ *  second, and a candidate a warm store answers costs a file read wherever it is asked: a row the
+ *  store answers whole never starts one. What repays the start is compiler processes, each of
+ *  which forks this process on Linux when it is spawned here (the note at the top of this file),
+ *  so the count is of those: per compile, the lookups the store left to the compiler (`lookups`),
+ *  or one where the compile met no store. A cold row, and a row on a toolchain whose store is
+ *  refused, reaches `after` within its first candidates.
+ *
+ *  For a ranking that compiles one candidate at a time, which is what makes the counters read
+ *  around a compile that compile's own. Either compiler is the row's (`rowCompiler`, here and in
+ *  compile-worker.ts) over the same store, so where the switch falls changes no object and no
+ *  rejection. */
+export function lazyWorker(
+  compile: CandidateCompiler,
+  start: () => CandidateCompiler,
+  after: number,
+  lookups: () => { served: number; compiled: number } = cacheLookups,
+): CandidateCompiler {
+  let ran = 0;
+  let worker: CandidateCompiler | undefined = after <= 0 ? start() : undefined;
+  return async (source, symbol, backendId, declarations, options) => {
+    if (worker !== undefined) {
+      return worker(source, symbol, backendId, declarations, options);
+    }
+    const before = lookups();
+    try {
+      return await compile(source, symbol, backendId, declarations, options);
+    } finally {
+      const now = lookups();
+      const compiled = now.compiled - before.compiled;
+      ran += compiled > 0 ? compiled : now.served === before.served ? 1 : 0;
+      if (ran >= after) {
+        worker = start();
+      }
+    }
+  };
 }
 
 /** Stop a worker and wait until it is gone: disconnecting ends it (compile-worker.ts exits on

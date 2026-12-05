@@ -23,7 +23,7 @@ import { type VendoredCalleeBodies, selectCalleeBodies } from '../cases/callee-b
 import { benchCompilerFor } from '../decomp-config';
 import { scrub } from '../report/committed';
 import type { Toolchain } from '../toolchains';
-import { CompilePoolDied, type RowRef, compilePool } from './compile-pool';
+import { CompilePoolDied, type RowRef, compilePool, lazyWorker } from './compile-pool';
 import { compilerErrorLines } from './outcome';
 import { assessQuality } from './quality';
 
@@ -150,10 +150,21 @@ export const ROW_COMPILE_WORKERS = 4;
 export const PARALLEL_FAN = 500;
 /** How big a fan must be for its compiles to leave the shard at all, into ONE worker process, on a
  *  host where that pays: on Linux every spawn forks the shard and costs what the shard weighs, and
- *  from a small worker it does not (compile-pool.ts), so a worker's start — a module load and the
- *  row's case rebuilt — is repaid within a few dozen candidates. Below it the shard compiles the row
- *  itself, as a one-worker ranking. */
+ *  from a small worker it does not (compile-pool.ts). Below it the shard compiles the row itself,
+ *  as a one-worker ranking.
+ *
+ *  A fan this size and under PARALLEL_FAN starts in the shard too, and its worker starts only once
+ *  the row has run a compiler WORKER_AFTER times (compile-pool.ts `lazyWorker`): a worker's start
+ *  — a module load, the row's case rebuilt and a namespace stamp, about a second — is repaid by
+ *  the spawns it takes over, and a candidate the store answers spawns nothing. So a row a warm
+ *  store answers whole starts no worker, and a cold row, or one on a toolchain whose store is
+ *  refused, starts its worker within its first candidates. */
 export const WORKER_FAN = 16;
+/** How many times a mid-sized fan runs a compiler in the shard before its worker starts. Past the
+ *  audit sample of most rows the store answers (one key in fifty, recompiled to check the
+ *  store), and no higher: each of these compiles spawns from the shard, which a row that compiles
+ *  its whole fan pays on top of its worker's start (docs/bench-cost.md). */
+export const WORKER_AFTER = 4;
 
 /** WORKER_FAN where the band pays, PARALLEL_FAN elsewhere: macOS libuv starts children with
  *  posix_spawn, whose cost does not grow with the parent, so a mid-sized fan there would pay a
@@ -163,24 +174,32 @@ export const workerFanFor = (platform: string = process.platform): number =>
 
 /** The ranked pass the harness publishes: `asmliftFan`'s ranking, with a big fan's compiles spread
  *  over `ROW_COMPILE_WORKERS` worker processes (compile-pool.ts) and, on Linux, a mid-sized fan's
- *  moved into one. The ranking orders the same memoized scores at any worker count, so every published field
- *  is the same; only `rankSeconds` depends on the workers. */
-async function rankRow(
+ *  moved into one once the row has run a compiler `workerAfter` times (0: from its first
+ *  candidate). The ranking orders the same memoized scores at any worker count and wherever a
+ *  candidate compiled, so every published field is the same; only `rankSeconds` depends on the
+ *  workers. Exported for the test that ranks one row both ways. */
+export async function rankRow(
   codegen: ResolvedTarget,
   sym: string,
   asm: string,
   obj: string,
   opts: ReturnType<typeof rankOptionsFor> & Pick<RankOptions, 'onProgress'>,
   row: RowRef,
+  workerAfter: number = WORKER_AFTER,
 ): Promise<RankedResult> {
   const compile = opts.compile!;
-  let pooled = false;
+  let fanned = 0;
   const pool = compilePool(row);
   try {
     return await decompileRankedParallel(sym, asm, codegen.target, obj, {
       ...opts,
-      jobs: (fan) => ((pooled = fan >= workerFanFor()) && fan >= PARALLEL_FAN ? ROW_COMPILE_WORKERS : 1),
-      worker: () => (pooled ? pool.worker() : compile),
+      jobs: (fan) => ((fanned = fan) >= PARALLEL_FAN ? ROW_COMPILE_WORKERS : 1),
+      worker: () =>
+        fanned >= PARALLEL_FAN
+          ? pool.worker()
+          : fanned >= workerFanFor()
+            ? lazyWorker(compile, pool.worker, workerAfter)
+            : compile,
     });
   } finally {
     await pool.close();

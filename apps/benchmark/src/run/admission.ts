@@ -78,7 +78,7 @@ import { type BenchLockRecord, type BenchLockState, readBenchLock } from './lock
 
 /** One shard of `bench run`: its 1.3–1.7 GB peak on the largest fans, with headroom for the compile
  *  workers a big fan forks (`eval/asmlift.ts`'s ROW_COMPILE_WORKERS, and on Linux one worker for
- *  every fan of WORKER_FAN or more). Three shards and their workers were seen holding ~7.6 GB
+ *  a fan of WORKER_FAN or more that runs a compiler). Three shards and their workers were seen holding ~7.6 GB
  *  together, ~2.5 GB each (docs/bench-cost.md §5). The one shard that is ranking a BIG fan is
  *  priced apart, at `PEAK_BYTES.shardBigFan`. */
 export const SHARD_BYTES = 2.5e9;

@@ -88,8 +88,9 @@ readers, none of which compiles anything:
   A fan of 500 candidates or more compiles on four worker processes (`PARALLEL_FAN`,
   `ROW_COMPILE_WORKERS` in `apps/benchmark/src/eval/asmlift.ts`), so its `rank=` is wall over those
   workers — a quarter of its compile time or more, depending on what else the machine is running.
-  On Linux a fan of 16 or more also leaves the shard, for one worker (`workerFanFor`), so its
-  `rank=` includes that worker's start.
+  On Linux a fan of 16 or more also leaves the shard, for one worker (`workerFanFor`), once the row
+  has run a compiler `WORKER_AFTER` times: a row a warm store answers whole compiles in the shard,
+  and the `rank=` of one that compiles includes that worker's start.
   Use it before you launch a scoped run, not after. A `noncompile` row may carry
   `fanNotCompiled` — its fan was declared stillborn (core `stillborn.ts`) and only each signedness
   half's default and one probe per variation were compiled — and prints as `fan=30240 (35 compiled)`: `fanSize` is
