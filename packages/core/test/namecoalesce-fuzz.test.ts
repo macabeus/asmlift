@@ -88,6 +88,43 @@ function spellings(
 // the step cap already drops from both files).
 const JUDGED: Readonly<Record<0 | 1 | 2 | 3, number>> = { 0: 4000, 1: 2746, 2: 1557, 3: 655 };
 
+/** What one depth's sweep found: how many seeds it judged, and the seeds each arm calls wrong.
+ *  The traces themselves are dropped seed by seed. */
+interface Sweep {
+  readonly judged: number;
+  /** seeds whose two spellings differ */
+  readonly spellingBad: readonly number[];
+  /** seeds whose merged spelling differs from what the IR does */
+  readonly irBad: readonly number[];
+}
+
+// ONE SWEEP PER DEPTH, READ BY BOTH ARMS. `spellings(seed, depth)` is deterministic, and the two
+// arms below judge the same 4,000 results of it, so each depth is swept once and both verdicts are
+// taken from each result while it is in hand. Started by whichever arm runs first — a run filtered
+// to one arm with `-t` still sweeps — and each arm keeps its own two assertions.
+const sweeps = new Map<number, Promise<Sweep>>();
+function sweepOf(depth: 0 | 1 | 2 | 3): Promise<Sweep> {
+  let sweep = sweeps.get(depth);
+  if (sweep === undefined) {
+    sweep = (async () => {
+      const spellingBad: number[] = [];
+      const irBad: number[] = [];
+      let judged = 0;
+      for (let seed = 1; seed <= SEEDS; seed++) {
+        if (seed % BREATHE_EVERY === 0) await breathe();
+        const r = spellings(seed, depth);
+        if (!r) continue;
+        judged++;
+        if (tracesDiffer(r)) spellingBad.push(seed);
+        if (tracesDiffer({ off: r.ir, on: r.on })) irBad.push(seed);
+      }
+      return { judged, spellingBad, irBad };
+    })();
+    sweeps.set(depth, sweep);
+  }
+  return sweep;
+}
+
 // All three arms sweep `SEEDS`, the nested one included even though its functions are the largest
 // the generator makes: it costs a couple of seconds, and a per-arm size would be a knob claiming an
 // asymmetry that is not there.
@@ -98,15 +135,7 @@ describe.each([
   ['multi-child', 3],
 ] as const)('%s', (_name, depth) => {
   test('no merge the pass makes changes what the function does', async () => {
-    const bad: number[] = [];
-    let judged = 0;
-    for (let seed = 1; seed <= SEEDS; seed++) {
-      if (seed % BREATHE_EVERY === 0) await breathe();
-      const r = spellings(seed, depth);
-      if (!r) continue;
-      judged++;
-      if (tracesDiffer(r)) bad.push(seed);
-    }
+    const { judged, spellingBad: bad } = await sweepOf(depth);
     expect(judged, 'the sweep judges the population it measured').toBe(JUDGED[depth]);
     expect(bad).toEqual([]);
   });
@@ -116,15 +145,7 @@ describe.each([
   // invisible to it by construction. This one asks whether the emitted tree computes what the IR
   // does.
   test('the merged spelling computes what the IR computes', async () => {
-    const bad: number[] = [];
-    let judged = 0;
-    for (let seed = 1; seed <= SEEDS; seed++) {
-      if (seed % BREATHE_EVERY === 0) await breathe();
-      const r = spellings(seed, depth);
-      if (!r) continue;
-      judged++;
-      if (tracesDiffer({ off: r.ir, on: r.on })) bad.push(seed);
-    }
+    const { judged, irBad: bad } = await sweepOf(depth);
     expect(judged, 'the sweep judges the population it measured').toBe(JUDGED[depth]);
     expect(bad).toEqual([]);
   });
