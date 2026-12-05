@@ -4511,7 +4511,12 @@ before. The same command on both trees, `/usr/bin/time -v pnpm bench fan <row> -
 printed candidate list identical: `synthetic:sw_hitexit:agbcc` 46.6 s to 10.7 s, maximum resident
 set 1.37 GB to 0.92 GB; `kleod:WorldMapScreenIsValidPath:agbcc` 68.6 s to 29.1 s, 1.40 GB to
 1.08 GB. The largest fans gain least: their time is in the trees that do differ and in the respell
-variations run over them. What a full bench saves has not been measured.
+variations run over them.
+
+As bench rows on **2026-12-05**, every field but `rankSeconds` equal to the committed artifact's: `pnpm bench run
+--tier synthetic --only sw_hitexit --jobs 1` took 129.5 s over its 12 rows, 118.8 s of it rank time
+(401.2 s of rank time before, the section above), and `--tier real --only WorldMapScreenIsValidPath
+--jobs 1` 50.9 s on its one row (83.6 s before). What a full bench saves has not been measured.
 
 A sixth tracked option is one `STRUCTURE_VARIATIONS` entry naming it (`tracked`) and its reads
 moved behind `TrackedSettings.read`; the audit over the corpus is what says the reads are all
