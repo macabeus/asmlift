@@ -4433,6 +4433,35 @@ workers held ~7.6 GB, so the budget held. A `bench fan` is budgeted as one shard
 `--only AthleticChallengeScrollUpdate --jobs 1`, that script peaked at 1.53 GB (24 s) and then
 exited 127 in this host's shell after building its target. That figure is a floor, not a peak.
 
+### What a ranked row derives once per function
+
+A dear row is enumeration before it is compiles: 94 s into its 112.4 s,
+`kleod:WorldMapScreenIsValidPath:agbcc` had scored one of its 6,356 candidates. The enumeration
+structures one lifted function under every setting of its fan, and each structuring used to derive
+the function's def map, in-edges, dominators, loop forest, post-dominators and analysis phase
+again. `StructureFactsMemo` (`packages/core/src/structure/facts-memo.ts`) derives them once per
+function and per analysis setting. Measured on the 8 GB 4C/8T host, each side in its own process, the ordered candidate list
+identical on every row (one digest over the whole list):
+
+| enumeration only (`enumerateCandidates`) | candidates | derived per structuring | shared        |
+| ---------------------------------------- | ---------- | ----------------------- | ------------- |
+| `kleod:WorldMapScreenIsValidPath:agbcc`  | 6,356      | 92.9 s                  | 65.7 s        |
+| `sa3:sub_804DC38:agbcc`                  | 7,680      | 96.7 s                  | 75.8 s        |
+| `synthetic:sw_hitexit:agbcc`             | 352        | 66.2 s                  | 43.8 s        |
+| `kleod:sub_0803F68C:agbcc`               | 2,304      | 50.7 s                  | 42.4 s        |
+| `synthetic:sretpuretail:mwcc_242_81`     | 1,408      | 23.6 - 24.9 s           | 20.1 - 21.4 s |
+| `synthetic:sw_hitexit:gcc2.7.2`          | 60         | 19.1 - 20.0 s           | 11.5 - 13.1 s |
+| `synthetic:brktail_loop:ido7.1`          | 160        | 10.4 - 11.5 s           | 9.3 - 10.0 s  |
+| `synthetic:sw_gotocase3:agbcc`           | 60         | 8.7 - 9.5 s             | 7.2 - 7.6 s   |
+| `synthetic:hipress:ido7.1`               | 320        | 6.0 - 6.5 s             | 5.9 - 6.4 s   |
+
+As bench rows, every field but `rankSeconds` unchanged: `pnpm bench run --tier real --only
+WorldMapScreenIsValidPath --jobs 1` 111.9 s to 83.6 s on its one row, and `--tier synthetic --only
+sw_hitexit --jobs 1` 558.0 s to 401.2 s of rank time over its 12 rows (the tier 567.0 s to 404.0 s).
+The peak is not raised: the largest live heap of `kleod:sub_0803F68C:agbcc`'s enumeration
+(`--trace-gc`, after a full collection) reads 912 MB derived per structuring and 899 MB shared, and
+its maximum resident set 1.88 GB and 1.86 GB. What a full bench saves has not been measured.
+
 ### One row against node's heap: `scripts/heap-check.sh`
 
 The admission check prices a shard at `SHARD_BYTES`; it does not see one row outgrow the V8 heap
