@@ -117,6 +117,9 @@ import {
   StructureError,
   StructureFactsMemo,
   StructureMemoMisuse,
+  type TrackedOption,
+  TrackedSettings,
+  type TrackedValues,
   hasDivergentSharedRet,
 } from './structure/structure';
 import { structuringOptions } from './structuring-options';
@@ -248,6 +251,71 @@ export interface EnumerateOptions {
   /** Called once per facts memo the enumeration is done with, with how many analyses it answered
    *  from the memo: what says an audit was not vacuous. */
   onStructureFactsShared?: (hits: number) => void;
+  /** FOR TESTS AND PROOFS: audit the read-set skip (THE READ-SET SKIP in the enumeration). Every
+   *  setting the skip would leave unstructured is structured anyway, and the enumeration ends with
+   *  an `InertSkipAuditMisuse` unless its tree, its tracked reads, the witnesses it fired and the
+   *  return-tail reading it did not publish all equal the sibling's it would have stood on. The
+   *  candidate list is the one the skip produces; the time is the one it saves. */
+  auditInertSkips?: boolean;
+  /** Called once per structure setting the read-set skip left unstructured (under
+   *  `auditInertSkips`, structured and found equal), with its structure variations: what says an
+   *  audit was not vacuous. */
+  onInertSkip?: (variations: readonly string[]) => void;
+  /** FOR TESTS: builds the tracked settings of each structuring in place of
+   *  `TrackedSettings.recording`, so a test can hand in settings that drop a read and show the
+   *  audit catches it. */
+  trackedSettings?: (values: TrackedValues) => TrackedSettings;
+}
+
+/** The READ-TRACKED variations and the tracked option each one is: the two branch senses, which
+ *  the enumeration builds by hand, and the `STRUCTURE_VARIATIONS` entries that name one. Only
+ *  these are ever skipped on a read set (THE READ-SET SKIP in the enumeration); a variation that
+ *  is not here is structured wherever the other gates let it through. */
+const TRACKED_VARIATIONS: readonly { readonly name: Variation; readonly option: TrackedOption }[] = [
+  { name: 'flip-branch', option: 'preserveDivergentBranchSense' },
+  { name: 'flip-join', option: 'negateJoinedBranchSense' },
+  ...STRUCTURE_VARIATIONS.flatMap((variation) =>
+    variation.tracked !== undefined ? [{ name: variation.name, option: variation.tracked }] : [],
+  ),
+];
+
+/** What a structured setting leaves for the read-set skip to stand on: the tracked options its
+ *  structuring read, the witnesses it fired, and whether it kept an unpublished return-tail
+ *  reading. `audit` holds what `auditInertSkips` compares, and is built only under it. */
+interface InertBase {
+  readonly reads: ReadonlySet<TrackedOption>;
+  readonly fired: Set<NonNullable<StructureVariation['offWitness']>>;
+  readonly unpublished: boolean;
+  readonly audit?: { readonly treeKey: string; readonly unpublishedKey: string | undefined };
+}
+
+/** `auditInertSkips` structured a setting the read-set skip would have left unstructured, and it
+ *  did not come out as its sibling: a defect in what is tracked, never a dropped variation. */
+export class InertSkipAuditMisuse extends StructureMemoMisuse {
+  constructor(message: string) {
+    super(`read-set skip audit: ${message}`);
+    this.name = 'InertSkipAuditMisuse';
+  }
+}
+
+/** What differs between the sibling a skip would stand on and the setting structured anyway, or
+ *  `undefined` where nothing does. */
+function inertSkipDifference(sibling: InertBase, own: InertBase): string | undefined {
+  const sameSet = <T>(a: ReadonlySet<T>, b: ReadonlySet<T>): boolean =>
+    a.size === b.size && [...a].every((x) => b.has(x));
+  if (sibling.audit?.treeKey !== own.audit?.treeKey) {
+    return 'tree';
+  }
+  if (!sameSet(sibling.reads, own.reads)) {
+    return `read set (${[...sibling.reads].join(',')} against ${[...own.reads].join(',')})`;
+  }
+  if (!sameSet(sibling.fired, own.fired)) {
+    return 'fired witness set';
+  }
+  if (sibling.unpublished !== own.unpublished || sibling.audit?.unpublishedKey !== own.audit?.unpublishedKey) {
+    return 'unpublished return-tail reading';
+  }
+  return undefined;
 }
 
 /** One distinct candidate — one combination of variations (signedness × branch sense ×
@@ -667,7 +735,8 @@ export function enumerateCandidates(
   // (`ifor` wants positive, `simpleif` wants negated, `diamond` wants positive) — emit BOTH senses
   // and let the differ referee. The default sense is always among them, so this never scores
   // worse; it only wins where the flip matches.
-  const defSense = baseOpts.preserveDivergentBranchSense ?? true;
+  // Read off the base options' own settings (`structureOptionsFor`), which record nothing.
+  const defSense = baseOpts.tracked?.read('preserveDivergentBranchSense') ?? true;
   // `/defsite` — def-site-anchored constant merge copies (structure.ts anchorConstCopies) — is a
   // structure variation on the same footing as branch sense: where the asm materialized a merge
   // constant is placement evidence, but whether the SOURCE spelled it there is genuinely
@@ -2529,6 +2598,9 @@ export function enumerateCandidates(
         // contract) or barred: the strip closure over them, as `dropped` is over whole settings, so
         // `X/merge-names` never publishes or offers the copies where `X`'s copies failed.
         const copiesDropped = new Set<string>();
+        // DEFAULT-pass settings the read-set skip left unstructured whose sibling kept an
+        // unpublished reading: each is that reading's twin in the `reading` pass.
+        const inertReadings = new Set<string>();
         // What `assertDefaultAccepts` learned about this fn, shared by every setting structured from it.
         let acceptsMemo = new DefaultAcceptsMemo(fn);
         // What every structuring reads off this fn alone, derived once and shared by them all.
@@ -2577,6 +2649,9 @@ export function enumerateCandidates(
           );
           // Per setting key structured in THIS pass, the `offWitness` hooks its structuring fired.
           const witnessed = new Map<string, Set<NonNullable<StructureVariation['offWitness']>>>();
+          // Per setting key structured in THIS pass that a read-set skip may stand on (THE READ-SET
+          // SKIP below), what its structuring read and built.
+          const inertBase = new Map<string, InertBase>();
           // `/merge-names` combinations whose un-merged sibling was DROPPED. `structure()` already
           // refuses to let the variation unlock a function the default declines, but it can only see its own
           // refusals — a boundary contract fails out here, in `structureChecked`. Without this a
@@ -2598,6 +2673,11 @@ export function enumerateCandidates(
             // below already answered for it there.
             const otherReading = pass === 'reading' ? unpublishedDefault.get(key) : undefined;
             if (pass === 'reading' && otherReading === undefined) {
+              // A setting the read-set skip left unstructured whose sibling kept an unpublished
+              // reading: its own would be that tree again, deduped here as the sibling's twin.
+              if (inertReadings.has(key)) {
+                opts.onTreeDeduped?.();
+              }
               continue;
             }
             const settingLiftVariations: readonly Variation[] =
@@ -2644,6 +2724,51 @@ export function enumerateCandidates(
               dropped.add(key);
               continue;
             }
+            // THE READ-SET SKIP (`TRACKED_VARIATIONS`, structure/tracked-settings.ts): a setting
+            // carrying a read-tracked variation whose OFF sibling structured in this pass without
+            // reading that variation's option. `structure()` can get the option's value only by a
+            // recorded read, so up to its first read the setting's structuring is the sibling's
+            // step for step, and with no read at all it is the sibling's to the end: the same
+            // tree, the same reads, the same witnesses, the same unpublished reading. It would be
+            // deduped below as that tree, so it is skipped here and reported as that dedup.
+            //
+            // What the two structurings share besides the options is the same by construction:
+            // the fn (a structuring writes only the `declared` stamps, re-derived from the map on
+            // every call, and the late-stamp memory, which the first structuring of this fn
+            // settled), the hooks (no tracked variation has an `offWitness`, so both settings wire
+            // the same ones) and the two memos (a memo answer replays the reads of the run it
+            // stands for). What this loop adds is checked here: only a sibling that STRUCTURED is
+            // stood on, so a setting that throws keeps its own report, and in the default pass
+            // neither may have had its copies barred or dropped, which changes the reading asked.
+            //
+            // AFTER the strip closure above, which drops a setting without structuring it and
+            // records it as dropped: skipped first, it would be reported as a dedup instead and
+            // its own descendants would no longer find it dropped.
+            //
+            // The skipped setting is recorded with the sibling's reads and witnesses, so the gate
+            // composes with itself and with the witness gate above: a setting two inert variations
+            // away finds its sibling recorded. In the `reading` pass it is the sibling's twin
+            // again (`inertReadings`).
+            const inertAs =
+              otherReading === undefined && !(pass === 'default' && stripped(copiesDropped))
+                ? TRACKED_VARIATIONS.flatMap(({ name: variationName, option }) => {
+                    if (!s.variations.includes(variationName)) {
+                      return [];
+                    }
+                    const base = inertBase.get(s.variations.filter((v) => v !== variationName).join('/'));
+                    return base !== undefined && !base.reads.has(option) ? [base] : [];
+                  }).at(0)
+                : undefined;
+            if (inertAs !== undefined && opts.auditInertSkips !== true) {
+              inertBase.set(key, inertAs);
+              witnessed.set(key, inertAs.fired);
+              if (inertAs.unpublished) {
+                inertReadings.add(key);
+              }
+              opts.onInertSkip?.(s.variations);
+              opts.onTreeDeduped?.();
+              continue;
+            }
             // structure() produces a fresh SFn and writes nothing on `fn` but the `declared` stamps,
             // which it re-derives from its map on every call, so both branch senses structure the same
             // recovered function without re-lifting.
@@ -2657,12 +2782,25 @@ export function enumerateCandidates(
               ),
             );
             let counterSignRefused = false;
+            const trackedValues: TrackedValues = {
+              preserveDivergentBranchSense: s.sense,
+              negateJoinedBranchSense: s.join ? !defSense : defSense,
+              ...Object.fromEntries(
+                STRUCTURE_VARIATIONS.flatMap((variation) =>
+                  variation.tracked !== undefined ? [[variation.tracked, s[variation.flag]]] : [],
+                ),
+              ),
+            };
+            const tracked = opts.trackedSettings?.(trackedValues) ?? TrackedSettings.recording(trackedValues);
+            // Whether a later setting may stand on this one (THE READ-SET SKIP above), and the
+            // reading this one's structuring did not publish.
+            let inertClean = true;
+            let unpublishedReading: { readonly reading: 'copies' | 'join'; readonly sfn: SFn } | undefined;
             const structOpts = {
               ...symbolSettingOpts,
               ...(inferredSymbols.size ? { inferredSymbols } : {}),
               ...(orderLicensed.size ? { orderLicensedGlobals: orderLicensed } : {}),
-              preserveDivergentBranchSense: s.sense,
-              negateJoinedBranchSense: s.join ? !defSense : defSense,
+              tracked,
               ...(s.flipSites ? { branchSenseFlipSites: s.flipSites } : {}),
               anchorConstCopies: s.anchor,
               anchorLoopEntryConsts: s.entry,
@@ -2704,6 +2842,7 @@ export function enumerateCandidates(
                   factsMemo,
                 );
                 sfn = read.sfn;
+                inertClean = !copiesBarred && !(read.unpublished !== undefined && 'error' in read.unpublished);
                 if (read.unpublished === undefined) {
                   if (copiesBarred) {
                     copiesDropped.add(key);
@@ -2716,6 +2855,7 @@ export function enumerateCandidates(
                   );
                 } else {
                   unpublishedDefault.set(key, read.unpublished);
+                  unpublishedReading = read.unpublished;
                 }
                 witnessed.set(key, fired);
               } else {
@@ -2725,6 +2865,11 @@ export function enumerateCandidates(
             } catch (e) {
               if (e instanceof StructureMemoMisuse) {
                 throw e; // a memo wired to the wrong fn is a defect here, never a dropped variation
+              }
+              if (inertAs !== undefined) {
+                throw new InertSkipAuditMisuse(
+                  `${name}: /${key} threw where the sibling it would be skipped for structured: ${firstLine(e)}`,
+                );
               }
               if (abortsRow([...liftVariations, ...symbolSetting.variations], s)) {
                 if (!(
@@ -2776,6 +2921,39 @@ export function enumerateCandidates(
             // and all 66816 `[score]` lines identical. It splits 0 keys, so the miss it can cause
             // has no inhabitant.
             const treeKey = JSON.stringify(sfn);
+            if (otherReading === undefined && inertClean) {
+              const built: InertBase = {
+                reads: tracked.reads(),
+                fired,
+                unpublished: unpublishedReading !== undefined,
+                ...(opts.auditInertSkips === true
+                  ? {
+                      audit: {
+                        treeKey,
+                        unpublishedKey:
+                          unpublishedReading === undefined
+                            ? undefined
+                            : `${unpublishedReading.reading}:${JSON.stringify(unpublishedReading.sfn)}`,
+                      },
+                    }
+                  : {}),
+              };
+              inertBase.set(key, built);
+              if (inertAs !== undefined) {
+                // Only under `auditInertSkips`: the skip would have left this setting unstructured.
+                const differs = inertSkipDifference(inertAs, built);
+                if (differs !== undefined) {
+                  throw new InertSkipAuditMisuse(
+                    `${name}: /${key} would be skipped as its sibling, and its ${differs} differs`,
+                  );
+                }
+                opts.onInertSkip?.(s.variations);
+              }
+            } else if (inertAs !== undefined) {
+              throw new InertSkipAuditMisuse(
+                `${name}: /${key} would be skipped as its sibling, and its copies were barred or dropped`,
+              );
+            }
             if (seenTrees.has(treeKey)) {
               opts.onTreeDeduped?.();
               continue;

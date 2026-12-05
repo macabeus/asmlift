@@ -13,6 +13,8 @@
 //
 // `compile` is summed ACROSS workers and legitimately exceeds the wall clock; that ratio is the
 // pool's average parallelism, and it is the number that says whether more `--jobs` would help.
+// `score` is summed the same way where the workers score their own objects (rank.ts
+// `CandidateScorer`): each worker reports what its score took, and none of it held the main thread.
 
 /** A ranked run's phases. `rank` is the final ordering pass, separate from `score` because they
  *  are the two halves the pooled driver splits — and one of them is one call per candidate. */
@@ -69,6 +71,13 @@ export class PhaseClock {
     } finally {
       this.#add(phase, performance.now() - t0, false);
     }
+  }
+
+  /** Charge one call of a phase that ran OFF this thread and timed itself: a compile worker scoring
+   *  the object it built (rank.ts `CandidateScorer`). Summed across workers like `compile`, and never
+   *  counted as holding the main thread. */
+  charge(phase: Phase, ms: number): void {
+    this.#add(phase, ms, false);
   }
 
   /** What this clock has charged one phase, in milliseconds and calls — the same numbers

@@ -23,6 +23,7 @@ import {
   StructureFactsMemoMisuse,
   StructureMemoMisuse,
   type StructureOptions,
+  TrackedSettings,
   structure,
 } from '../src/structure/structure';
 import type { SymbolInfo } from '../src/symbols';
@@ -130,7 +131,7 @@ describe('StructureFactsMemo', () => {
       { materializeJoinFeeds: true },
       { homeSharedAddresses: true },
       { symbols: VOLATILE },
-      { coalesceMergeNames: true },
+      { tracked: TrackedSettings.fixed({ coalesceMergeNames: true }) },
       {},
     ];
     for (const ir of [TWO_ARMS, STORE_TAIL]) {

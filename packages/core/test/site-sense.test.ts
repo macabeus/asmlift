@@ -9,7 +9,7 @@ import type { Fn } from '../src/ir/core';
 import { parse } from '../src/ir/parse';
 import { verify } from '../src/ir/verify';
 import { recoverTypes } from '../src/raise/recover';
-import { structure } from '../src/structure/structure';
+import { TrackedSettings, structure } from '../src/structure/structure';
 
 // Two JOINED ifs in sequence, each storing through its own pointer, reconverging on the final ret.
 const TWOJOINED = `fn twojoined {
@@ -71,13 +71,21 @@ describe('/site-sense reads the fold’s orientation, per site', () => {
   test('a MIXED pair of stamps spells what neither value of the boolean can', () => {
     // The stamps say: site 1's shared arm was branched to (the `&&` layout, so the layout reading
     // stands), site 2's was fallen into (the `||` layout, so the positive spelling is the source's).
-    const mixed = emit(stamped(false, true), { senseFromFoldEvidence: true });
-    expect(mixed).not.toBe(emit(stamped(false, true), { negateJoinedBranchSense: true }));
-    expect(mixed).not.toBe(emit(stamped(false, true), { negateJoinedBranchSense: false }));
+    const mixed = emit(stamped(false, true), { tracked: TrackedSettings.fixed({ senseFromFoldEvidence: true }) });
+    expect(mixed).not.toBe(
+      emit(stamped(false, true), { tracked: TrackedSettings.fixed({ negateJoinedBranchSense: true }) }),
+    );
+    expect(mixed).not.toBe(
+      emit(stamped(false, true), { tracked: TrackedSettings.fixed({ negateJoinedBranchSense: false }) }),
+    );
     // …and it is exactly the two halves: site 1 as the boolean-true spelling, site 2 as false.
     const ifs = (src: string) => src.split('\n').filter((l) => l.includes('if ('));
-    expect(ifs(mixed)[0]).toBe(ifs(emit(stamped(false, true), { negateJoinedBranchSense: true }))[0]);
-    expect(ifs(mixed)[1]).toBe(ifs(emit(stamped(false, true), { negateJoinedBranchSense: false }))[1]);
+    expect(ifs(mixed)[0]).toBe(
+      ifs(emit(stamped(false, true), { tracked: TrackedSettings.fixed({ negateJoinedBranchSense: true }) }))[0],
+    );
+    expect(ifs(mixed)[1]).toBe(
+      ifs(emit(stamped(false, true), { tracked: TrackedSettings.fixed({ negateJoinedBranchSense: false }) }))[1],
+    );
   });
 
   test('OFF, the stamps are inert — the boolean still decides both sites', () => {
@@ -87,13 +95,21 @@ describe('/site-sense reads the fold’s orientation, per site', () => {
   test('an UNSTAMPED site keeps its boolean while its stamped neighbour does not', () => {
     // A function mixes folded and unfolded `if`s, and the variation must not claim the unfolded one:
     // there is no evidence there, so the per-function variation is still the only answer.
-    const half = emit(stamped(true, undefined), { senseFromFoldEvidence: true });
+    const half = emit(stamped(true, undefined), { tracked: TrackedSettings.fixed({ senseFromFoldEvidence: true }) });
     const ifs = (src: string) => src.split('\n').filter((l) => l.includes('if ('));
-    expect(ifs(half)[0]).toBe(ifs(emit(stamped(undefined, undefined), { negateJoinedBranchSense: false }))[0]);
-    expect(ifs(half)[1]).toBe(ifs(emit(stamped(undefined, undefined), { negateJoinedBranchSense: true }))[1]);
+    expect(ifs(half)[0]).toBe(
+      ifs(
+        emit(stamped(undefined, undefined), { tracked: TrackedSettings.fixed({ negateJoinedBranchSense: false }) }),
+      )[0],
+    );
+    expect(ifs(half)[1]).toBe(
+      ifs(
+        emit(stamped(undefined, undefined), { tracked: TrackedSettings.fixed({ negateJoinedBranchSense: true }) }),
+      )[1],
+    );
     // …and stamping that same site the other way leaves the whole function on the boolean's
     // spelling, so the stamp is what moved it and not the variation being on.
-    expect(emit(stamped(false, undefined), { senseFromFoldEvidence: true })).toBe(
+    expect(emit(stamped(false, undefined), { tracked: TrackedSettings.fixed({ senseFromFoldEvidence: true }) })).toBe(
       emit(stamped(undefined, undefined), {}),
     );
   });
@@ -105,9 +121,19 @@ describe('/site-sense reads the fold’s orientation, per site', () => {
     // that pair, which is what the chained fold (`(a || b) && c`, whose outer `^g` is the head's
     // TAKEN edge) and the long-branch layout both produce.
     const ifs = (src: string) => src.split('\n').filter((l) => l.includes('if ('));
-    const mixed = ifs(emit(stamped([false, true], [false, false]), { senseFromFoldEvidence: true }));
-    expect(mixed[0]).toBe(ifs(emit(stamped(undefined, undefined), { negateJoinedBranchSense: true }))[0]);
-    expect(mixed[1]).toBe(ifs(emit(stamped(undefined, undefined), { negateJoinedBranchSense: false }))[1]);
+    const mixed = ifs(
+      emit(stamped([false, true], [false, false]), { tracked: TrackedSettings.fixed({ senseFromFoldEvidence: true }) }),
+    );
+    expect(mixed[0]).toBe(
+      ifs(
+        emit(stamped(undefined, undefined), { tracked: TrackedSettings.fixed({ negateJoinedBranchSense: true }) }),
+      )[0],
+    );
+    expect(mixed[1]).toBe(
+      ifs(
+        emit(stamped(undefined, undefined), { tracked: TrackedSettings.fixed({ negateJoinedBranchSense: false }) }),
+      )[1],
+    );
   });
 
   test('the LONG-BRANCH `&&` cell is positive — `synthetic:ifand_far`’s spelling, which no score pins', () => {
@@ -132,14 +158,24 @@ describe('/site-sense reads the fold’s orientation, per site', () => {
     // it. What would decide it is a site fact the fold does not carry — or the per-site
     // `/sense-N` mask, which does not have to pick.
     const ifs = (src: string) => src.split('\n').filter((l) => l.includes('if ('));
-    const both = ifs(emit(stamped([true, false], [false, false]), { senseFromFoldEvidence: true }));
-    const positive = ifs(emit(stamped(undefined, undefined), { negateJoinedBranchSense: false }));
+    const both = ifs(
+      emit(stamped([true, false], [false, false]), { tracked: TrackedSettings.fixed({ senseFromFoldEvidence: true }) }),
+    );
+    const positive = ifs(
+      emit(stamped(undefined, undefined), { tracked: TrackedSettings.fixed({ negateJoinedBranchSense: false }) }),
+    );
     expect(both[0]).toBe(positive[0]); // long branch
     expect(both[1]).toBe(positive[1]); // chained fold
     // …and the TAKEN-slot quadrants still split, which is the half the one-stamp reading had right.
-    const taken = ifs(emit(stamped([true, true], [false, true]), { senseFromFoldEvidence: true }));
+    const taken = ifs(
+      emit(stamped([true, true], [false, true]), { tracked: TrackedSettings.fixed({ senseFromFoldEvidence: true }) }),
+    );
     expect(taken[0]).toBe(positive[0]);
-    expect(taken[1]).toBe(ifs(emit(stamped(undefined, undefined), { negateJoinedBranchSense: true }))[1]);
+    expect(taken[1]).toBe(
+      ifs(
+        emit(stamped(undefined, undefined), { tracked: TrackedSettings.fixed({ negateJoinedBranchSense: true }) }),
+      )[1],
+    );
   });
 
   test('the LONG-BRANCH `||` cell is positive too — the pair the short `&&` also stamps', () => {
@@ -155,9 +191,21 @@ describe('/site-sense reads the fold’s orientation, per site', () => {
     // `/flip-join` exactly as `ifand_far` does at 0/140. `synthetic:ifand_near` stamps
     // `false/true/not relayed` and wants the negated spelling.
     const ifs = (src: string) => src.split('\n').filter((l) => l.includes('if ('));
-    const mixed = ifs(emit(stamped([false, true, true], [false, true, false]), { senseFromFoldEvidence: true }));
-    expect(mixed[0]).toBe(ifs(emit(stamped(undefined, undefined), { negateJoinedBranchSense: false }))[0]);
-    expect(mixed[1]).toBe(ifs(emit(stamped(undefined, undefined), { negateJoinedBranchSense: true }))[1]);
+    const mixed = ifs(
+      emit(stamped([false, true, true], [false, true, false]), {
+        tracked: TrackedSettings.fixed({ senseFromFoldEvidence: true }),
+      }),
+    );
+    expect(mixed[0]).toBe(
+      ifs(
+        emit(stamped(undefined, undefined), { tracked: TrackedSettings.fixed({ negateJoinedBranchSense: false }) }),
+      )[0],
+    );
+    expect(mixed[1]).toBe(
+      ifs(
+        emit(stamped(undefined, undefined), { tracked: TrackedSettings.fixed({ negateJoinedBranchSense: true }) }),
+      )[1],
+    );
   });
 
   test('REFUSES a partially-stamped site — the slot alone is not evidence', () => {
@@ -169,7 +217,9 @@ describe('/site-sense reads the fold’s orientation, per site', () => {
     verify(half);
     recoverTypes(half);
     half.blocks[0].ops[half.blocks[0].ops.length - 1].attrs.scSharedIsTaken = false;
-    expect(emit(half, { senseFromFoldEvidence: true })).toBe(emit(stamped(undefined, undefined), {}));
+    expect(emit(half, { tracked: TrackedSettings.fixed({ senseFromFoldEvidence: true }) })).toBe(
+      emit(stamped(undefined, undefined), {}),
+    );
 
     const noRelay = parse(TWOJOINED);
     verify(noRelay);
@@ -177,6 +227,8 @@ describe('/site-sense reads the fold’s orientation, per site', () => {
     const t = noRelay.blocks[0].ops[noRelay.blocks[0].ops.length - 1];
     t.attrs.scSharedOnFall = false;
     t.attrs.scSharedIsTaken = true;
-    expect(emit(noRelay, { senseFromFoldEvidence: true })).toBe(emit(stamped(undefined, undefined), {}));
+    expect(emit(noRelay, { tracked: TrackedSettings.fixed({ senseFromFoldEvidence: true }) })).toBe(
+      emit(stamped(undefined, undefined), {}),
+    );
   });
 });

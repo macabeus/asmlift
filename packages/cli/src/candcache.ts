@@ -202,6 +202,16 @@ export const cacheStats = (): Record<string, number> => {
   }
   return pending === 0 ? { ...STATS } : { ...STATS, sampledPending: pending };
 };
+/** This process's lookups so far, as the two sums that say whether a compile ran a compiler:
+ *  `served` (hit + failHit) is what a store answered, `compiled` (miss + sampled) what it left to
+ *  the compiler — a key it does not hold, or one withheld for an audit. A compile that moves
+ *  neither met no store at all (the mode is off, or its namespace was refused), so it compiled
+ *  too. Workers' counters join at `absorbCacheStats`; read around one compile, the difference is
+ *  that compile's. Reads only: unlike `cacheStats`, it prints nothing. */
+export const cacheLookups = (): { served: number; compiled: number } => ({
+  served: (STATS.hit ?? 0) + (STATS.failHit ?? 0),
+  compiled: (STATS.miss ?? 0) + (STATS.sampled ?? 0),
+});
 /** Add another thread's counters to this one's — a worker thread compiling for this process keeps
  *  its own module state, and the run's `[candcache]` line and `cacheMismatches` gate are this
  *  thread's. */

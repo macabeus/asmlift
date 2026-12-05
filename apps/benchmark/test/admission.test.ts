@@ -426,9 +426,15 @@ describe('what a vitest run asks for (vitest.memory-admission.ts)', () => {
     expect(vitestWorkers(cfg({}), 1)).toBe(1);
   });
 
-  it('counts one worker for a single fork, as the matching config runs', () => {
+  it('counts one worker for a single fork, as the matching config runs where compiles are emulated', () => {
     expect(vitestWorkers(cfg({ maxWorkers: 3, poolOptions: { forks: { singleFork: true } } }), 8)).toBe(1);
     expect(vitestWorkers(cfg({ maxWorkers: 3, fileParallelism: false }), 8)).toBe(1);
+  });
+
+  it('counts the matching config’s two forks where compiles are native, whatever the gate’s --maxWorkers', () => {
+    const forks = { singleFork: false, maxForks: 2, minForks: 1 };
+    expect(vitestWorkers(cfg({ maxWorkers: 3, fileParallelism: true, poolOptions: { forks } }), 8)).toBe(2);
+    expect(vitestWorkers(cfg({ maxWorkers: 1, fileParallelism: true, poolOptions: { forks } }), 8)).toBe(2);
   });
 
   it('advises the worker count, the one thing that lowers its price — not the file count', () => {

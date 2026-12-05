@@ -21,7 +21,7 @@ import { type ProbeOutcome, defaultIsReadableRejection, probeIndices, stillbornV
 import type { SymbolMap } from '@asmlift/core/symbols';
 import { type TargetDescription } from '@asmlift/core/target';
 
-import type { CandidateCompiler } from './compile-command';
+import type { CandidateCompileOptions, CandidateCompiler } from './compile-command';
 import { renderDeclarations } from './declare';
 import { type PhaseClock, timed, timedAsync } from './phase';
 import { EngineFailedError, MatchScore, registeredCompiler, scoreObjects } from './score';
@@ -63,6 +63,24 @@ export interface RankOptions {
    *  a `pnpm bench run` with nothing printed. Read an absent `[threw]` line as a fact
    *  about the wiring before reading it as a fact about the variations. */
   onEnumerationError?: (variations: readonly string[], error: string) => void;
+}
+
+/** A compiler that also SCORES the object it built, where it built it: a compile worker process
+ *  (the benchmark's compile-pool.ts) diffs its own object against the target, so a big fan's scores
+ *  run on the workers instead of queueing on this thread behind one another. The score is the one
+ *  `scoreObjects(targetObj, obj, symbol)` gives here — the same engine over the same two files —
+ *  and a failure rejects as it would have thrown here: a compile's refusal as itself, a dead engine
+ *  as an `EngineFailedError`, any other scorer throw as an Error with the same message. `scoreMs`
+ *  is what the score alone took, for the phase clock. */
+export interface CandidateScorer {
+  compileAndScore: (
+    targetObj: string,
+    source: string,
+    symbol: string,
+    backendId: string,
+    declarations?: string,
+    options?: CandidateCompileOptions,
+  ) => Promise<{ score: MatchScore; scoreMs: number }>;
 }
 
 // Self-declaring candidates: a candidate that names map-derived symbols carries their refs
@@ -158,12 +176,14 @@ export function decompileRanked(
  *  charged compile 47272s against score 619s over 225792 candidates; any run's own `[phase]` line
  *  (phase.ts) is where a current figure comes from. Each worker (compile-command.ts `worker()`)
  *  takes the next unclaimed candidate and scores its object the moment it lands; the score runs on
- *  the main thread and overlaps the other workers' subprocesses.
+ *  the main thread and overlaps the other workers' subprocesses. On a fan a warm candidate store
+ *  answers, that one thread of scoring is what is left to wait for, so a worker may be a
+ *  `CandidateScorer` instead and score in its own process.
  *
  *  ONLY the compile moves. The ordering is still core's `rankBy` over the same enumeration, run
  *  afterwards against the memoized scores — so the winner, every tie-break and the `dropped` list
- *  are the same at any `jobs`, and a published measurement that runs through this driver depends
- *  on no scheduler. */
+ *  are the same at any `jobs` and wherever a candidate was scored, and a published measurement that
+ *  runs through this driver depends on no scheduler. */
 export async function decompileRankedParallel(
   name: string,
   asm: string,
@@ -173,8 +193,9 @@ export async function decompileRankedParallel(
     /** how many workers compile at once — a count, or a count chosen from the fan's size once it is
      *  enumerated, asked once and before the first `worker()` */
     jobs: number | ((fan: number) => number);
-    /** mints one INDEPENDENT async compiler per worker (compile-command.ts `worker()`) */
-    worker: () => CandidateCompiler;
+    /** mints one INDEPENDENT async compiler per worker (compile-command.ts `worker()`), or one
+     *  that scores its own objects */
+    worker: () => CandidateCompiler | CandidateScorer;
   },
 ): Promise<RankedResult> {
   const backend = opts.backend ?? cBackend;
@@ -192,16 +213,41 @@ export async function decompileRankedParallel(
   // `rankBy` records every throw as a dropped candidate; a dead engine fails every later score, so
   // it ends the ranking instead.
   let engineFailure: unknown;
-  const score = async (cand: Candidate, compile: CandidateCompiler, attemptsUnread: boolean): Promise<void> => {
+  /** One candidate through a worker that scores its own object. The clock is charged the score
+   *  the worker timed and, as `compile`, the rest of the round trip; a candidate that rejects is
+   *  all `compile`, whichever half refused it. */
+  const scoredElsewhere = async (cand: Candidate, worker: CandidateScorer, attemptsUnread: boolean) => {
+    const t0 = performance.now();
+    let scoreMs = 0;
+    try {
+      const r = await worker.compileAndScore(targetObj, cand.source, name, backend.id, declarationsOf(cand), {
+        attemptsUnread,
+      });
+      scoreMs = r.scoreMs;
+      clock?.charge('score', scoreMs);
+      return r.score;
+    } finally {
+      clock?.charge('compile', performance.now() - t0 - scoreMs);
+    }
+  };
+  const score = async (
+    cand: Candidate,
+    compile: CandidateCompiler | CandidateScorer,
+    attemptsUnread: boolean,
+  ): Promise<void> => {
     if (engineFailure) {
       return;
     }
     let result: MatchScore | Error;
     try {
-      const obj = await timedAsync(clock, 'compile', () =>
-        compile(cand.source, name, backend.id, declarationsOf(cand), { attemptsUnread }),
-      );
-      result = timed(clock, 'score', () => scoreObjects(targetObj, obj, name));
+      if (typeof compile === 'function') {
+        const obj = await timedAsync(clock, 'compile', () =>
+          compile(cand.source, name, backend.id, declarationsOf(cand), { attemptsUnread }),
+        );
+        result = timed(clock, 'score', () => scoreObjects(targetObj, obj, name));
+      } else {
+        result = await scoredElsewhere(cand, compile, attemptsUnread);
+      }
       best = best === undefined || result.score < best.score ? result : best;
     } catch (e) {
       if (e instanceof EngineFailedError) {

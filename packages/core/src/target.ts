@@ -83,6 +83,7 @@ import {
 import type { StaticLayout } from './structure/local-statics';
 import type { StructureOptions } from './structure/structure';
 import type { SwitchBoundCase } from './structure/switch-recover';
+import { TrackedSettings } from './structure/tracked-settings';
 
 /** What a compiler's OBJECT shows for a narrow declared parameter — see
  *  `compilerBehaviors.narrowParamWitness` for the compiled pair behind each value. */
@@ -454,7 +455,7 @@ export interface ControlFlowBehaviors {
   // source direction so this must be on to be byte-exact; agbcc/GCC canonicalize either way so
   // true is a safe default there. A compiler that inverts branch canonicalization sets it
   // false. Absent ⇒ true; a compiler opts OUT. It carries the JOINED case with it:
-  // StructureOptions.negateJoinedBranchSense defaults to this value, so the first compiler that
+  // `TrackedValues.negateJoinedBranchSense` defaults to this value, so the first compiler that
   // preserves divergent sense and inverts joined sense splits them by promoting that option to a
   // field here — never by an `arch ==` branch in the structurer.
   preserveDivergentBranchSense?: boolean;
@@ -2693,9 +2694,14 @@ export function structureOptionsFor(
   // structurer either has a direction or refuses. `'unknown'` is a fact about what this repo
   // measured, not an instruction to a pass, so it is dropped at the translation rather than
   // carried onto a public option type that would then need a third case nobody branches on.
-  const { spillSlotOrder, ...behaviors } = t.compilerBehaviors;
+  //
+  // AND ONE IS A TRACKED OPTION: the divergent branch sense reaches the structurer only through
+  // `TrackedSettings` (structure/tracked-settings.ts), so it is handed over there, unrecorded, and
+  // rank.ts replaces the settings with its own for each structuring it enumerates.
+  const { spillSlotOrder, preserveDivergentBranchSense, ...behaviors } = t.compilerBehaviors;
   return {
     returnsVoid,
+    tracked: TrackedSettings.fixed({ preserveDivergentBranchSense }),
     declaredArgs: declaredArgTypes(prototypes, t.dialect !== 'c++'),
     declaredReturns: declaredReturnTypes(prototypes),
     ...(t.dialect === 'c++' ? { dialect: 'c++' as const } : {}),

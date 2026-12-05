@@ -52,6 +52,7 @@ import {
   hasMergeFeedHome,
 } from './structure/analysis';
 import { edgeCopyOrdersDiffer, hasParamRootedMerge, hasSecondCounterLoop } from './structure/structure';
+import type { TrackedOption } from './structure/tracked-settings';
 import type { VariationName } from './variation-tokens';
 
 /** The STRUCTURE VARIATIONS — the boolean candidate dimensions crossed into every enumeration
@@ -69,7 +70,9 @@ import type { VariationName } from './variation-tokens';
  *  only the structuring itself knows whether the variation can change the tree: the OFF sibling
  *  (the same setting without it, structured earlier in the same pass) runs with that hook, and a
  *  setting whose OFF sibling never fired it is skipped, since it would build that sibling's tree
- *  again. `beside` names a variation this one is enumerated only beside: a setting carrying this
+ *  again. `tracked` is that gate read off the option instead of a hook: the OFF sibling's
+ *  structuring records each tracked option it consulted, and a setting whose sibling never
+ *  consulted its option is skipped the same way. `beside` names a variation this one is enumerated only beside: a setting carrying this
  *  one without that one is not a setting at all, so its OFF sibling is always a setting with that
  *  one on, and the witness it fires is asked of that structuring alone. Which of these entries `structure()`'s
  *  `assertDefaultAccepts` guard does NOT reset — the ones that cannot unlock a function the default
@@ -97,6 +100,11 @@ export interface StructureVariation {
     | 'caseGoto';
   name: VariationName;
   options: (on: boolean) => Parameters<typeof structureChecked>[1];
+  /** The READ-TRACKED variations: this one is the tracked option named here
+   *  (structure/tracked-settings.ts), set through `TrackedSettings` and not through `options`. The
+   *  enumeration skips a setting carrying it whose OFF sibling structured without reading that
+   *  option (rank.ts THE READ-SET SKIP). A variation with none is always structured. */
+  tracked?: TrackedOption;
   sharedGate?: (sharedLift: Fn, defs: Map<Value, Op>) => boolean;
   perLiftGate?: (fn: Fn) => boolean;
   offWitness?: 'onTailFallerKept' | 'onForOffered' | 'onForStepsOffered' | 'onCaseCopied';
@@ -145,7 +153,8 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
   {
     flag: 'mergeNames',
     name: 'merge-names',
-    options: (on) => ({ coalesceMergeNames: on }),
+    options: () => ({}),
+    tracked: 'coalesceMergeNames',
     sharedGate: (sharedLift) =>
       sharedLift.blocks
         .slice(1)
@@ -329,7 +338,8 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
   {
     flag: 'copyDefPos',
     name: 'copy-defpos',
-    options: (on) => ({ preferDefPosCopyOrder: on }),
+    options: () => ({}),
+    tracked: 'preferDefPosCopyOrder',
     perLiftGate: edgeCopyOrdersDiffer,
     strip: true,
   },
@@ -381,7 +391,8 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
   {
     flag: 'siteSense',
     name: 'site-sense',
-    options: (on) => ({ senseFromFoldEvidence: on }),
+    options: () => ({}),
+    tracked: 'senseFromFoldEvidence',
     // ALL THREE stamps, which is the predicate the consumer admits a site on (structure.ts's
     // `senseFromFoldEvidence` site default): one contract, not two spellings of it in two files.
     // The fold writes the three in one object literal, so this is the same set of functions today —

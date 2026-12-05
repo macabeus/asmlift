@@ -26,12 +26,14 @@ import type {
 import type { NameMerge } from './namecoalesce';
 import type { ArithCompilerFacts } from './pointer-spelling';
 import type { SwitchBoundCase } from './switch-recover';
+import type { TrackedSettings } from './tracked-settings';
 
 // Structuring options, threaded as DATA so a new one is a field here + its consumer, not a new
 // positional boolean widened across every call site:
 //   returnsVoid                    — from the function's own prototype (suppress phantom r0 return);
 //   coalesceLoopInit               — keep the induction var in its arg register;
-//   preserveDivergentBranchSense   — reproduce source branch direction on divergent ifs;
+//   tracked                        — the options read through `TrackedSettings`, the branch
+//                                    sense on divergent ifs among them;
 //   orderArgCopiesByWriteOrder     — order edge copies by the order the pred WROTE their
 //                                    destinations.
 // The last three are `compilerBehaviors` (target.ts) — this pass stays target-AGNOSTIC: it reads
@@ -53,51 +55,11 @@ export interface StructureOptions extends ArithCompilerFacts {
   pollStoreMotion?: 'sinks' | 'hoists';
   keepsLoopInvariantReads?: boolean;
   coalesceLoopInit?: boolean;
-  preserveDivergentBranchSense?: boolean;
-  // Spell a JOINED two-armed if with the negated condition and swapped arms: the asm branched
-  // forward to the taken block and fell through to the other, so a compiler that preserves
-  // source branch direction saw the FALL-THROUGH arm as `then` — the same layout evidence the
-  // divergent case reads (preserveDivergentBranchSense), which post-dominance hides here because
-  // both arms reconverge. Defaults to preserveDivergentBranchSense rather than to a constant, so a
-  // target that opts out of the divergent claim opts out of this one; target.ts says how.
-  //
-  // This is the ZERO POINT of rank.ts's `/flip-join` variation, not a per-compiler fact that closes
-  // the question — docs/level-tower.md wants a default only where the mapping is a FUNCTION, and
-  // benchmark rows still reach their winning spelling through the variation rather than through this
-  // default. Read it forward only: it says which sense to emit ABSENT evidence of an inversion,
-  // never that the asm's layout WAS the source's sense. What agbcc contributes is the refusals —
-  // its gcc Makefile SRCS compiles neither sched.c nor reorg.c and toplev.c never sets
-  // flag_schedule_insns, and gcse.c runs one_code_hoisting_pass only `if (optimize_size)`, which
-  // toplev.c sets for -Os alone — so no scheduler and no hoister moves an arm's body across the
-  // branch after stmt.c laid the arms out in source order.
-  //
-  // Three mechanisms DO invert the sense, and each is per-SITE where this option is per-function,
-  // so no value here is right in every `if` of a function that holds several: a short-circuit
-  // fold picks which successor is `taken` from the asm's branch polarity, which on Thumb the
-  // branch RANGE decides (raise/shortcircuit.ts); a relay past a branch's reach inverts to jump
-  // around the long form; and a rotated loop's zero-trip guard is an `if` no source wrote at all
-  // (`synthetic:fib`, `for(i=0;i<n;i++)`, emits `if (0 >= a0) … else do{…}while`), so there no
-  // spelling is the faithful one and only the differ can choose. `senseFromFoldEvidence` below
-  // answers the FIRST of the three per site, off the fold's own record.
-  negateJoinedBranchSense?: boolean;
-  /** Spell a branch-sense site from the SHORT-CIRCUIT FOLD'S own orientation evidence, where the
-   *  fold left some, instead of from the two booleans above. `raise/shortcircuit.ts` stamps the
-   *  fused branch with three facts: `scSharedOnFall` — whether the arm both tests reach was FALLEN
-   *  INTO rather than branched to, and so, since gcc lays a condition's arms out in source order,
-   *  whether it is the source's `then` — `scSharedIsTaken`, which successor slot that arm landed in
-   *  here, and `scEdgeRelayed`, whether a long-branch trampoline sat on either edge, which is the
-   *  layout where the source-order premise is inverted and therefore must not be consulted. The
-   *  site NEGATES in one cell only: the shared arm in the TAKEN slot, branched to, no relay — the
-   *  taken slot holding the source's `else`. Per SITE, which is the point: the booleans are per
-   *  function, and a function whose `if`s were written in opposite senses has no right value for
-   *  either.
-   *
-   *  A site the fold did not touch carries no stamp and keeps its boolean, so this changes nothing
-   *  on a function with no short-circuit chain. rank.ts's `/site-sense` variation; it is a VARIATION and not
-   *  a default because the source-order premise under `scSharedOnFall` is a claim about gcc's
-   *  layout that the differ referees per row — and because one cell of the table is genuinely
-   *  undecided by these three facts (see the census at the read). */
-  senseFromFoldEvidence?: boolean;
+  /** The options whose reads are tracked (structure/tracked-settings.ts `TrackedValues`): the two
+   *  branch-sense booleans, `senseFromFoldEvidence`, `preferDefPosCopyOrder` and
+   *  `coalesceMergeNames`. Absent ⇒ every one at its default. `structure()` reads them through
+   *  `TrackedSettings.read` and no other way. */
+  tracked?: TrackedSettings;
   /** PER-SITE override of whatever decided a site's sense — the boolean, or `senseFromFoldEvidence`
    *  where that is on: the ORDINALS of the branch-sense sites to spell the OTHER way round. A
    *  site's ordinal is its
@@ -107,13 +69,6 @@ export interface StructureOptions extends ArithCompilerFacts {
    *  but the enumerating one; an ordinal past the last site is inert. */
   branchSenseFlipSites?: ReadonlySet<number>;
   orderArgCopiesByWriteOrder?: boolean;
-  /** Order a measured edge's ACYCLIC copy set by the def-position proxy instead — the
-   *  `/copy-defpos` ranked sibling of the write-order spelling (rank.ts). A CYCLIC set keeps the
-   *  record either way: there an instruction names the compiler's temp, and no arm of the fan may
-   *  contradict it (`copySetIsCyclic`). Not a target field and deliberately not one: which order a
-   *  compiler laid out is two-sided inside one compiler, so the differ referees it per row. Inert
-   *  on an unmeasured pred, where the proxy is already what runs. */
-  preferDefPosCopyOrder?: boolean;
   /** In a jump table where two or more arms enter one sibling arm's body (a cross-jumped tail),
    *  write that body back into EVERY entrant instead of letting the one the arm-order policy puts
    *  above the sibling keep its fall-through (`copySharedFallTargets`). rank.ts's `/tail-copies`
@@ -375,13 +330,6 @@ export interface StructureOptions extends ArithCompilerFacts {
   // set is smaller than the compiler's. So rank.ts enumerates it as the `/signed-cmp` variation and
   // publishes it only on a byte-exact score (`Candidate.matchOnly`).
   unsignedCompareSpelling?: boolean;
-  // Merge two variables that a merge copy would join, when the values under them never interfere
-  // (structure/namecoalesce.ts). Off by default; rank.ts enumerates the ON spelling as the
-  // `/merge-names` variation. Which variables the compiler's own coalescer shared is not derivable from
-  // the naming, and removing a copy is worth less than it looks — the compiler coalesces most of
-  // them itself. What moves the score is which values share a register, and that splits per
-  // function.
-  coalesceMergeNames?: boolean;
   // Give a merge whose carrier is a FUNCTION PARAMETER its own local, instead of assigning back
   // into the parameter's name. Off by default; rank.ts enumerates the ON spelling as the
   // `/fresh-merge` variation, and `FRESH_MERGE_GATES` holds the admission and the argument for it.
