@@ -79,7 +79,7 @@ describe('the read-set skip', () => {
     }
     // not vacuous — measured: 516 settings over these eight fixtures
     expect(skipped).toBeGreaterThan(300);
-  });
+  }, 60_000); // sixteen enumerations: 3.9 s on a quiet 4C/8T host, over the 5 s default on a CI runner
 
   test.each(DECIDED_BY)('the audit catches a dropped read of %s (%s)', (option, file, target) => {
     const { name, asm } = fixture(file);
