@@ -23,9 +23,11 @@
 // escaped DMA scratch), and a local whose ADDRESS is taken anywhere can be read through the
 // pointer where no name betrays it — all three stay put. The common-arm hoist carries pure
 // CONST values only. A guard re-spell's X must be call-free and marker-free, may mention only
-// the function's own non-volatile params/locals (a global or `&gSym` could be project-declared
-// volatile, and a volatile read may not be deduplicated), and the substitution must PRESERVE
-// THE COMPARE'S MEANING: the variable's declared type can differ from X's rendered type, so the
+// the function's own non-volatile params/locals and the globals the declaration context declares
+// with no volatile byte in them or in what they point at (`SFn.plainGlobals`; any other global, or
+// `&gSym`, could be project-declared volatile, and a volatile read may not be deduplicated), and
+// the substitution must PRESERVE THE COMPARE'S MEANING: the variable's declared type can differ
+// from X's rendered type, so the
 // swap is admitted only when both sides were provably non-negative (every signedness reading
 // agrees there) or the compare's rendered signedness is unchanged — anything indeterminate
 // refuses. The condition must not read the variable (its pre-assign value dies in the move)
@@ -43,6 +45,7 @@ import {
   exprChildren,
   exprEquals,
   exprHasEffect,
+  exprReadsVolatile,
   keepsHelperRel,
   mentionedName,
   stmtChildren,
@@ -86,20 +89,28 @@ const stripWideIntCast = (e: Expr): Expr =>
 const varRooted = (e: Expr): boolean => (e.k === 'var' ? true : e.k === 'cast' ? varRooted(e.e) : false);
 
 /** A guard re-spell's X: call/marker/post-increment-free, every named leaf a non-volatile param/local
- *  of THIS function (a global or `&gSym` could be project-declared volatile), and every deref
- *  `varRooted`. */
-const hoistableRead = (e: Expr, ownNames: ReadonlySet<string>, volatileLocals: ReadonlySet<string>): boolean => {
+ *  of THIS function or a global in `plainGlobals` (any other global, or `&gSym`, could be
+ *  project-declared volatile), and every deref `varRooted`. */
+const hoistableRead = (
+  e: Expr,
+  ownNames: ReadonlySet<string>,
+  volatileLocals: ReadonlySet<string>,
+  plainGlobals: ReadonlySet<string>,
+): boolean => {
   if (e.k === 'call' || e.k === 'marker' || e.k === 'postincr' || e.k === 'addr') {
     return false;
   }
-  if (e.k === 'var' && (!ownNames.has(e.name) || volatileLocals.has(e.name))) {
+  if (e.k === 'var' && !plainGlobals.has(e.name) && (!ownNames.has(e.name) || volatileLocals.has(e.name))) {
     return false;
   }
   if ((e.k === 'index' || e.k === 'field') && !varRooted(e.base)) {
     return false;
   }
-  return exprChildren(e).every((c) => hoistableRead(c, ownNames, volatileLocals));
+  return exprChildren(e).every((c) => hoistableRead(c, ownNames, volatileLocals, plainGlobals));
 };
+
+const namesAny = (e: Expr, names: ReadonlySet<string>): boolean =>
+  (e.k === 'var' && names.has(e.name)) || exprChildren(e).some((c) => namesAny(c, names));
 
 /** A compare operand and the init's value denote the same 32-bit value under different SPELLINGS
  *  when a width-32 cast is all that separates them: the unsigned-compare spelling wraps one side in
@@ -202,6 +213,8 @@ export function initFirstGuards(sfn: SFn): SFn | null {
     sfn.locals.filter((l) => l.volatile === true || l.pointeeVolatile === true).map((l) => l.name),
   );
   const ownNames = new Set([...sfn.params.map((p) => p.name), ...sfn.locals.map((l) => l.name)]);
+  // a name of this function's shadows the global (`ownNames` is asked first of a var)
+  const plainGlobals = new Set((sfn.plainGlobals ?? []).filter((n) => !ownNames.has(n)));
   const env = declaredTypes(sfn);
 
   // `tails`: for each ancestor list, the statements after the ancestor on the path here.
@@ -291,7 +304,11 @@ export function initFirstGuards(sfn: SFn): SFn | null {
         const init = then[0];
         const rest = list.slice(i + 1);
         const side =
-          isConstAssign(init) || hoistableRead(init.value, ownNames, volatileLocals)
+          isConstAssign(init) ||
+          (hoistableRead(init.value, ownNames, volatileLocals, plainGlobals) &&
+            // the two-world argument at `varRooted` covers a local base, which /volatile can qualify;
+            // a global has no such sibling, so a read rooted at one carries no `volatile` at all
+            !(namesAny(init.value, plainGlobals) && exprReadsVolatile(init.value, sfn)))
             ? sameValue(cond.l, init.value)
               ? ('l' as const)
               : sameValue(cond.r, init.value)
