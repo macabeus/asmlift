@@ -350,10 +350,12 @@ export function declaredPlainThroughout(
   info: SymbolInfo | undefined,
   context: ContextGlobals | undefined,
 ): boolean {
+  // a map is public input: a layout this cannot read is not in evidence, so it answers no
+  const layouts: unknown[] = [info?.layout, info?.pointee?.layout].filter((l) => l !== undefined);
   const mapQualifies =
     info?.volatile === true ||
     info?.pointee?.volatile === true ||
-    [...(info?.layout ?? []), ...(info?.pointee?.layout ?? [])].some((f) => f.volatile === true);
+    layouts.some((l) => !Array.isArray(l) || l.some((f: unknown) => !wellFormedField(f) || f.volatile === true));
   return (
     context?.declared.has(sym) === true &&
     !context.volatiles.has(sym) &&
