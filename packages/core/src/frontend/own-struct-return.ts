@@ -280,15 +280,23 @@ function literal(value: number): Stored {
  *  `undef`'s — stay unwritten in the local, and the chain is deleted. `dead` are the ops that were
  *  dead before, which stay.
  *
+ *  THE STORE AT A JOIN. Where two arms each build the word and return, agbcc's cross-jumping leaves
+ *  one `str` at the head of the block they meet in, so the stored value is that block's parameter
+ *  and each arm passes its own chain. Such a store is each arm's member stores, placed at the end
+ *  of the arm — which needs the store to head its block (nothing the block does runs ahead of it),
+ *  the parameter to be read by the store alone, and every edge in to be an arm's unconditional
+ *  branch, so the stores run exactly where the edge is taken.
+ *
  *  Nothing changes unless EVERY store to `ret` is such a chain, which needs every one of:
  *   - the target is little-endian, so a member's bits in the word are at 8 × its byte offset;
  *   - the store is 4 bytes wide (it is unqualified: the proof above and the frame fold refuse any other);
- *   - its value is rooted at an `undef` through inserts only, at least one;
+ *   - its value — at a join, each arm's — is rooted at an `undef` through inserts only, at least one;
  *   - each insert's bits are exactly one member the struct declares as an integer narrower than
  *     the word (no padding, array, float or nested aggregate — aggregate.ts `aggregateType` gives
  *     those no integer field);
  *   - the inserted value is proved to set no bit outside the member (`memberValue`);
- *   - no chain value past the `undef` is read by anything but the next insert or the store. */
+ *   - no chain value past the `undef` is read by anything but the next insert, the store, or the
+ *     branch that passes it to the join. */
 function storeInsertedMembers(
   fn: Fn,
   ret: Value,
@@ -359,21 +367,47 @@ function storeInsertedMembers(
     }
     return undefined;
   };
-  const plans: { store: Op; inserts: MemberInsert[] }[] = [];
+  // the member stores to place in `block` ahead of its op `before`
+  const plans: { block: Block; before: Op; inserts: MemberInsert[] }[] = [];
+  const joined: { block: Block; store: Op; param: number }[] = [];
+  const preds = predecessors(fn);
   for (const b of fn.blocks) {
     for (const op of b.ops) {
       if (op.opcode !== 'store' || op.operands[0] !== ret) {
         continue;
       }
-      const inserts = op.attrs.width !== 4 ? undefined : chain(op.attrs.off as number, op.operands[1]);
-      if (inserts === undefined || inserts.length === 0) {
+      if (op.attrs.width !== 4) {
         return;
       }
-      plans.push({ store: op, inserts });
+      const at = op.attrs.off as number;
+      const param = b === fn.blocks[0] ? -1 : b.params.indexOf(op.operands[1]);
+      // one chain, stored where it ends; or one per arm, stored once at the head of their join
+      const arms =
+        param < 0
+          ? [{ block: b, before: op, word: op.operands[1] }]
+          : op === b.ops[0] && uses.get(op.operands[1]) === 1
+            ? (preds.get(b) ?? []).map((p) => {
+                const br = p.ops[p.ops.length - 1];
+                const only = br?.opcode === 'br' && br.successors.length === 1;
+                return { block: p, before: br, word: only ? br.successors[0].args[param] : undefined };
+              })
+            : [];
+      if (arms.length === 0) {
+        return;
+      }
+      for (const { block, before, word } of arms) {
+        const inserts = word === undefined ? undefined : chain(at, word);
+        if (inserts === undefined || inserts.length === 0) {
+          return;
+        }
+        plans.push({ block, before, inserts });
+      }
+      if (param >= 0) {
+        joined.push({ block: b, store: op, param });
+      }
     }
   }
-  for (const { store, inserts } of plans) {
-    const b = fn.blocks.find((x) => x.ops.includes(store))!;
+  for (const { block: b, before, inserts } of plans) {
     for (const { ops, after } of inserts) {
       const at = after === undefined ? undefined : fn.blocks.find((x) => x.ops.includes(after));
       at?.ops.splice(at.ops.indexOf(after!) + 1, 0, ...ops);
@@ -385,7 +419,15 @@ function storeInsertedMembers(
         attrs: { off: field.off, width: (field.type as { width: number }).width / 8 },
       }),
     ]);
-    b.ops.splice(b.ops.indexOf(store), 1, ...ops);
+    b.ops.splice(b.ops.indexOf(before), before.opcode === 'store' ? 1 : 0, ...ops);
+  }
+  for (const { block: b, store, param } of joined) {
+    b.ops = b.ops.filter((op) => op !== store);
+    b.params = b.params.filter((_, k) => k !== param);
+    for (const p of preds.get(b) ?? []) {
+      const edge = p.ops[p.ops.length - 1].successors[0];
+      edge.args = edge.args.filter((_, k) => k !== param);
+    }
   }
   // the chains go here, not at `dce`: a parameter's truncation is read as its declared width only
   // while nothing else reads the parameter (raise/paramwidth.ts), and a dead insert's shift does

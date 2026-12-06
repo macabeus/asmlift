@@ -1029,6 +1029,49 @@ describe('a returned struct built in a register by member inserts', () => {
     expect(lift('q7', Q7, R('u16', 'u8'))).toMatch(kept);
   });
 
+  // `struct R q9(u16 x, u8 y) { struct R r; if (y) { r.a = x; r.b = y; return r; } r.a = 0xffff;
+  //  return r; }` — cross-jumping leaves one `str` where the two arms meet
+  const Q9 =
+    'q9:\n\tpush\t{r4, r5, lr}\n\tadd\tr4, r0, #0\n\tlsl\tr1, r1, #0x10\n\tlsr\tr5, r1, #0x10\n' +
+    '\tlsl\tr2, r2, #0x18\n\tlsr\tr1, r2, #0x18\n\tcmp\tr1, #0\n\tbeq\t.L6\n\tldr\tr0, .L8\n' +
+    '\tand\tr3, r3, r0\n\torr\tr3, r3, r5\n\tlsl\tr1, r1, #0x10\n\tldr\tr0, .L8+0x4\n\tand\tr3, r3, r0\n' +
+    '\torr\tr3, r3, r1\n\tb\t.L7\n.L9:\n\t.align\t2, 0\n.L8:\n\t.word\t-0x10000\n\t.word\t-0xff0001\n' +
+    '.L6:\n\tldr\tr0, .L10\n\torr\tr3, r3, r0\n.L7:\n\tstr\tr3, [r4]\n\tadd\tr0, r4, #0\n' +
+    '\tpop\t{r4, r5}\n\tpop\t{r1}\n\tbx\tr1\n.L11:\n\t.align\t2, 0\n.L10:\n\t.word\t0xffff\n';
+  // `struct E { u16 lo; u16 hi; u8 kind; }; struct R q10(struct E *e, u32 n, u16 x) { struct R r;
+  //  u32 i; for (i = 0; i < n; i++) { if (x >= e[i].lo && x <= e[i].hi) { r.a = e[i].lo;
+  //  r.b = e[i].kind; return r; } } r.a = 0xffff; return r; }`
+  const Q10 =
+    'q10:\n\tpush\t{r4, r5, r6, r7, lr}\n\tadd\tr6, r0, #0\n\tadd\tr5, r2, #0\n\tlsl\tr3, r3, #0x10\n' +
+    '\tlsr\tr3, r3, #0x10\n\tmov\tr2, #0x0\n\tcmp\tr2, r5\n\tbcs\t.L4\n\tldr\tr0, .L10\n\tmov\tip, r0\n' +
+    '.L6:\n\tldrh\tr0, [r1]\n\tcmp\tr3, r0\n\tbcc\t.L5\n\tldrh\tr7, [r1, #0x2]\n\tcmp\tr3, r7\n' +
+    '\tbhi\t.L5\n\tmov\tr2, ip\n\tand\tr4, r4, r2\n\torr\tr4, r4, r0\n\tldrb\tr1, [r1, #0x4]\n' +
+    '\tlsl\tr1, r1, #0x10\n\tldr\tr0, .L10+0x4\n\tand\tr4, r4, r0\n\torr\tr4, r4, r1\n\tb\t.L9\n.L11:\n' +
+    '\t.align\t2, 0\n.L10:\n\t.word\t-0x10000\n\t.word\t-0xff0001\n.L5:\n\tadd\tr1, r1, #0x8\n' +
+    '\tadd\tr2, r2, #0x1\n\tcmp\tr2, r5\n\tbcc\t.L6\n.L4:\n\tldr\tr0, .L12\n\torr\tr4, r4, r0\n.L9:\n' +
+    '\tstr\tr4, [r6]\n\tadd\tr0, r6, #0\n\tpop\t{r4, r5, r6, r7}\n\tpop\t{r1}\n\tbx\tr1\n.L13:\n' +
+    '\t.align\t2, 0\n.L12:\n\t.word\t0xffff\n';
+  test('one store where two arms meet is each arm storing its own members', () => {
+    expect(lift('q9', Q9, R('u16', 'u8'))).toMatch(
+      /if \(a1 != 0\) \{\n\s+ret\.a = a0;\n\s+ret\.b = a1;\n\s+\} else \{\n\s+ret\.a = 65535;\n\s+\}\n\s+return ret;/,
+    );
+    const q10 = lift('q10', Q10, R('struct E *', 'u32', 'u16'));
+    expect(q10).toMatch(/ret\.a = v1->field_0;\n\s+ret\.b = v0;\n\s+return ret;[^]*ret\.a = 65535;\n\s+return ret;/);
+    expect(q10).not.toMatch(/uninit|&ret/);
+  });
+
+  // `struct R q11(u16 x, u8 y) { struct R r; r.a = x; if (y) r.b = y; return r; }` — the word
+  // with `a` inserted reaches the join on the branch that skips the insert of `b`
+  const Q11 =
+    'q11:\n\tpush\t{r4, lr}\n\tadd\tr4, r0, #0\n\tlsl\tr1, r1, #0x10\n\tlsr\tr1, r1, #0x10\n' +
+    '\tlsl\tr2, r2, #0x18\n\tlsr\tr2, r2, #0x18\n\tldr\tr0, .L4\n\tand\tr3, r3, r0\n\torr\tr3, r3, r1\n' +
+    '\tcmp\tr2, #0\n\tbeq\t.L3\n\tlsl\tr1, r2, #0x10\n\tldr\tr0, .L4+0x4\n\tand\tr3, r3, r0\n' +
+    '\torr\tr3, r3, r1\n.L3:\n\tstr\tr3, [r4]\n\tadd\tr0, r4, #0\n\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n' +
+    '.L5:\n\t.align\t2, 0\n.L4:\n\t.word\t-0x10000\n\t.word\t-0xff0001\n';
+  test('a join one arm reaches on a conditional branch stays the word', () => {
+    expect(lift('q11', Q11, R('u16', 'u8'))).toMatch(kept);
+  });
+
   test('an insert over bits no integer member declares stays the word', () => {
     // the declarations here are not the compiled ones: `pad` an array, and `b` a wider member
     const array = {
