@@ -274,7 +274,7 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
         volatiles.add(x.name);
       }
       const pointee = pointeeOf(t, scope.typedefs);
-      if (pointee !== undefined && hasVolatileStorage(pointee, scope, 0)) {
+      if (pointee !== undefined && (namedByTypeof(pointee) || hasVolatileStorage(pointee, scope, 0))) {
         pointeeVolatiles.add(x.name);
       }
     }
@@ -298,6 +298,14 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
     pointers,
     arrayElementStorage,
   };
+}
+
+/** Whether `t` is named by the type of an expression (GNU's `__typeof__(gObj)`), which the
+ *  declaration reader keeps as one word and does not resolve. A pointee so named may be anything,
+ *  so it is read as volatile (`pointeeVolatiles`): that only keeps a read through the pointer. */
+function namedByTypeof(t: DeclaredType): boolean {
+  const words = t.type.kind === 'words' ? [...t.type.words, ...t.unknownWords] : t.unknownWords;
+  return words.some((w) => /^(?:__typeof__|__typeof|typeof)\b/.test(w));
 }
 
 /** What the object `t` declares points at, where it is a pointer: derivations run outermost first,
