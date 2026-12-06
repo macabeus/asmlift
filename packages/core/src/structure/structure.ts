@@ -9319,6 +9319,30 @@ function structureRanked(
     lastLaddrOf.set(laddrName.get(op)!, op);
   }
   const structs = collectStructs(fn);
+  // what the context and the map both declare plain, of the globals this function names
+  const mapQualifies = (n: string): boolean => {
+    const info = symbols?.get(n);
+    return (
+      info?.volatile === true ||
+      info?.pointee?.volatile === true ||
+      [...(info?.layout ?? []), ...(info?.pointee?.layout ?? [])].some((f) => f.volatile === true)
+    );
+  };
+  const plainGlobals = [
+    ...new Set(
+      fn.blocks
+        .flatMap((b) => b.ops)
+        .flatMap((op) => (op.opcode === 'gaddr' && typeof op.attrs.sym === 'string' ? [op.attrs.sym] : [])),
+    ),
+  ]
+    .filter(
+      (n) =>
+        contextGlobals?.declared.has(n) === true &&
+        !contextGlobals.volatiles.has(n) &&
+        !contextGlobals.pointeeVolatiles.has(n) &&
+        !mapQualifies(n),
+    )
+    .sort();
   const tree: SFn = {
     name: fn.name,
     params: entry.params.map((p, i) => ({ name: `a${i}`, type: p.type })),
@@ -9399,6 +9423,7 @@ function structureRanked(
             .sort((a, b) => a.name.localeCompare(b.name)),
         }
       : {}),
+    ...(plainGlobals.length ? { plainGlobals } : {}),
     ...(localStatics.statics.length ? { statics: localStatics.statics } : {}),
     ...(localStatics.images.length ? { images: localStatics.images } : {}),
     retType: returnsVoid ? T.void() : returnType(fn),
