@@ -172,7 +172,8 @@ export interface NarrowParamCandidate {
   width: number;
   /** the entry block has predecessors */
   entryIsJoin: boolean;
-  /** the extension is in the entry block's PROLOGUE — see the scan in `narrowEntryParams` */
+  /** the extension is in the entry block's PROLOGUE — see the scan in `narrowEntryParams` — and
+   *  was in the machine's (`ParamObservation.behindDeleted`) */
   inPrologue: boolean;
   /** reads of the RAW parameter anywhere in the function */
   uses: number;
@@ -424,7 +425,7 @@ export function narrowEntryParams(
       param: p,
       width,
       entryIsJoin,
-      inPrologue: prologue.has(op),
+      inPrologue: prologue.has(op) && evidence?.get(p)?.behindDeleted !== true,
       uses: useCount(fn, p),
       wideReaders: wideReaderCount(fn, p, width, defs),
       declared: declared[entry.params.indexOf(p)],

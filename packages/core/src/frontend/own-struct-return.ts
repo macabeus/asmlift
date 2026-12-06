@@ -72,6 +72,7 @@ import {
   successorsOf,
 } from '../ir/core';
 import { deadOps, qualified } from '../ir/discipline';
+import { MATERIALIZING_OPS } from '../ir/opcodes';
 import { type IrType, type StructField, T, intFieldAt, typeEquals } from '../ir/types';
 import type { TargetDescription } from '../target';
 
@@ -439,10 +440,47 @@ function storeInsertedMembers(
   // the chains go here, not at `dce`: a parameter's truncation is read as its declared width only
   // while nothing else reads the parameter (raise/paramwidth.ts), and a dead insert's shift does
   const unread = deadOps(fn.blocks);
+  readBehind(fn, (op) => unread.has(op) && !dead.has(op));
   for (const b of fn.blocks) {
     b.ops = b.ops.filter((op) => !unread.has(op) || dead.has(op));
   }
 }
+
+/** RECORDS THE PARAMETERS THE MACHINE READ BEHIND CODE ABOUT TO BE DELETED (`deleted`), as
+ *  `ParamObservation.behindDeleted`. agbcc extends a parameter declared narrow at the head of the
+ *  function and a wide one's cast where the body reads it (raise/paramwidth.ts), so `struct RQ
+ *  q(u32 x, u32 y, u32 z) { r.a = x; r.b = y; r.c = z; … }` has z's `lsl r3, #0x18` behind the
+ *  inserts of `a` and `b` and `u8 z` has it ahead of them. With the inserts gone the two are one
+ *  entry block, so the first op deleted there that is body code — neither a materialization nor a
+ *  shift of a parameter, which the prologue is made of — is where the body began, and a parameter
+ *  read from there on was not read in the prologue. */
+function readBehind(fn: Fn, deleted: (op: Op) => boolean): void {
+  const entry = fn.blocks[0];
+  const params = new Set(entry.params);
+  const widening = new Set<Value>(params);
+  let body = false;
+  const behind = new Set<Value>();
+  for (const op of entry.ops) {
+    const widens = WIDENING_OPS.has(op.opcode) && op.operands.length === 1 && widening.has(op.operands[0]);
+    if (widens) {
+      widening.add(op.results[0]);
+    }
+    body ||= deleted(op) && !widens && !MATERIALIZING_OPS.has(op.opcode);
+    for (const v of body ? op.operands : []) {
+      if (params.has(v)) {
+        behind.add(v);
+      }
+    }
+  }
+  if (behind.size > 0 && fn.paramEvidence !== undefined) {
+    fn.paramEvidence = new Map(
+      [...fn.paramEvidence].map(([p, seen]) => [p, behind.has(p) ? { ...seen, behindDeleted: true } : seen]),
+    );
+  }
+}
+
+/** The shifts and extensions a prologue widens a parameter with. */
+const WIDENING_OPS: ReadonlySet<string> = new Set(['shl', 'shr_u', 'shr_s', 'zext', 'sext']);
 
 /** The value a store to `field` writes where the word insert `or`s in `x`, whose member bits start
  *  at bit `shift` — undefined unless `x` provably sets no bit outside the member:

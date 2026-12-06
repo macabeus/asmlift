@@ -1009,6 +1009,27 @@ describe('a returned struct built in a register by member inserts', () => {
     );
   });
 
+  // `struct RQ { u8 a; u8 b; u8 c; u8 d; }; struct RQ q6(u32 x, u32 y, u32 z) { struct RQ r;
+  //  r.a = x; r.b = y; r.c = z; r.d = x + y; return r; }` — z is read by its truncation alone, as
+  // q1's `u8 y` is, but its `lsl r3, #0x18` is behind the inserts of `a` and `b`
+  const Q6 =
+    'q6:\n\tpush\t{r4, r5, r6, lr}\n\tlsl\tr4, r1, #0x18\n\tlsr\tr4, r4, #0x18\n\tldr\tr5, .L101\n' +
+    '\tand\tr6, r6, r5\n\torr\tr6, r6, r4\n\tlsl\tr4, r2, #0x18\n\tlsr\tr4, r4, #0x10\n' +
+    '\tldr\tr5, .L101+0x4\n\tand\tr6, r6, r5\n\torr\tr6, r6, r4\n\tlsl\tr3, r3, #0x18\n' +
+    '\tlsr\tr3, r3, #0x8\n\tldr\tr4, .L101+0x8\n\tand\tr6, r6, r4\n\torr\tr6, r6, r3\n\tadd\tr1, r1, r2\n' +
+    '\tlsl\tr1, r1, #0x18\n\tldr\tr2, .L101+0xc\n\tand\tr6, r6, r2\n\torr\tr6, r6, r1\n\tstr\tr6, [r0]\n' +
+    '\tpop\t{r4, r5, r6}\n\tpop\t{r1}\n\tbx\tr1\n.L102:\n\t.align\t2, 0\n.L101:\n\t.word\t-0x100\n' +
+    '\t.word\t-0xff01\n\t.word\t-0xff0001\n\t.word\t0xffffff\n';
+  test('a parameter truncated behind an earlier insert keeps its width', () => {
+    const quad = {
+      returns: 'struct RQ',
+      returnLayout: { kind: 'struct' as const, members: ['a', 'b', 'c', 'd'].map((name) => ({ name, type: 'u8' })) },
+    };
+    const source = lift('q6', Q6, quad);
+    expect(source).toMatch(/q6\(s32 a0, s32 a1, s32 a2\)/);
+    expect(source).toMatch(/ret\.b = \(u8\)a1;\n\s+ret\.c = \(u8\)a2;\n\s+ret\.d = a0 \+ a1;/);
+  });
+
   const kept = /\*\(s32 \*\)&ret = /;
 
   // `struct R q8(struct R *p, u16 x) { struct R r = *p; r.a = x; return r; }` — the word is `*p`'s
