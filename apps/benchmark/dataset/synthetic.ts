@@ -23385,8 +23385,10 @@ export const SYNTHETIC: SynthSpec[] = [
   // An ARRAY of pointers the context declares, one element of which takes a pointer's arithmetic.
   // Spelled by the shape agbcc's stride evidences, `s32 gArr[]`, the bare `G(gArr[a0] + 8)` adds
   // eight `struct E`s over the context's own declaration (`add r0, #0x40`); the element is read
-  // through a cast, `((s32 *)&gArr)[a0] + 8`. The other four spell the
-  // cast already, and are control cells.
+  // by its declared subscript under an integer cast, `(s32)gArr[a0] + 8`, the source's own
+  // ARRAY_REF, where the array cast `((s32 *)&gArr)[a0] + 8` loads the base after the index is
+  // scaled and matches only through `/orderbase`. The other four evidence no shape and spell the
+  // array cast, and are control cells.
   {
     sym: 'ctxparrp',
     src:
@@ -23402,8 +23404,9 @@ export const SYNTHETIC: SynthSpec[] = [
   // The same array of pointers described by a MAP as DWARF describes it: shape `array` of 4-byte
   // elements with no sign, since the element is no base type. Read as an integer array, the bare
   // `G(gArr[a0] + 8)` compiled against the project's declaration adds eight `struct E`s (agbcc
-  // `add r0, #0x40`, the O32 compilers `addiu 64`); an element the map states no sign for keeps the
-  // cast. The candidates compile against the real declaration (`candidateContext`): against
+  // `add r0, #0x40`, the O32 compilers `addiu 64`); an element the map states no sign for is read
+  // as the pointer the context declares it, `G((s32)gArr[a0] + 8)`, on all five. The candidates
+  // compile against the real declaration (`candidateContext`): against
   // the `u32 gArr[]` a map-only candidate declares for itself the bare spelling adds 8, so the
   // self-declared world cannot see the defect, and the row states the context it compiles in.
   {
@@ -23437,8 +23440,9 @@ export const SYNTHETIC: SynthSpec[] = [
   },
   // The same array of pointers, described by a map that states an unsigned integer element and
   // declared over an enum constant extent, which the context reader reads no constant of. The
-  // element is stated all the same: kept, the map's bare `G(gArr[a0] + 8)` adds eight `struct E`s
-  // against the declaration the candidates compile with, so the map degrades to the name.
+  // element is stated all the same: read as the map's integer, the bare `G(gArr[a0] + 8)` adds
+  // eight `struct E`s against the declaration the candidates compile with, so the element is read
+  // as the context's pointer, `G((s32)gArr[a0] + 8)`.
   {
     sym: 'maparrpn',
     src:
@@ -23469,6 +23473,78 @@ export const SYNTHETIC: SynthSpec[] = [
       ],
     ]),
     candidateContext: 'struct E { int a; int b; };\nenum { NARR = 4 };\nextern struct E *gArr[NARR];\nvoid G(int);',
+  },
+  // An element of that array passed straight to a call, with no arithmetic on it
+  // (pokeemerald:DrawKeyboardPageOnDeck:agbcc reads `sNextKeyboardPageTilemaps[page]` this way):
+  // `G((s32)gArr[a0])`, the declared subscript under the integer cast. agbcc's array cast
+  // `G(((s32 *)&gArr)[a0])` loads `gArr` after the `lsl`, the subscript before it as the target
+  // does, so the cast matches only through `/orderbase`. The other four score the same under
+  // either spelling and are control cells: gcc2.7.2 and gcc2.7.2kmc match, ido7.1 is nonmatch
+  // 2/12, and mwcc_242_81 compiles neither (it converts no `int` argument to `void *`).
+  {
+    sym: 'maparrpass',
+    src:
+      'struct E { int a; int b; };\n' +
+      'extern struct E *gArr[4];\n' +
+      'extern void G(void *);\n' +
+      'void maparrpass(int i){ G(gArr[i]); }',
+    features: ['global', 'pointer', 'array'],
+    toolchains: FIVE,
+    ctx: 'struct E { int a; int b; };\nextern struct E *gArr[4];\nvoid G(void *);\nvoid maparrpass(int i);',
+    proto: { maparrpass: { returnsVoid: true }, G: { params: 1, returnsVoid: true } },
+    symbols: new Map([
+      [
+        0x03000000,
+        [
+          {
+            name: 'gArr',
+            kind: 'data' as const,
+            declared: true,
+            size: 16,
+            shape: 'array' as const,
+            elemSize: 4,
+            dims: [4],
+          },
+        ],
+      ],
+    ]),
+    candidateContext: 'struct E { int a; int b; };\nextern struct E *gArr[4];\nvoid G(void *);',
+  },
+  // An address stored into an element of that array under a branch
+  // (pokeemerald:TrySetCantSelectMoveBattleScript:agbcc stores ten battle scripts into
+  // `gSelectionBattleScripts[gActiveBattler]` this way): `gArr[a0] = (void *)&gE`, which every
+  // pointer element takes. agbcc's array cast `((s32 *)&gArr)[a0] = &gE` loads `gArr` after the
+  // `lsl`, the subscript before it as the target does, so the cast matches only through a hoisted
+  // base; mwcc_242_81 refuses that cast's store of a pointer into an `s32` and matches on the
+  // declared subscript. ido7.1, gcc2.7.2 and gcc2.7.2kmc match under either spelling.
+  {
+    sym: 'maparrst',
+    src:
+      'struct E { int a; int b; };\n' +
+      'extern struct E *gArr[4];\n' +
+      'extern struct E gE;\n' +
+      'void maparrst(int i, int c){ if (c) gArr[i] = &gE; }',
+    features: ['global', 'pointer', 'array', 'store', 'branch'],
+    toolchains: FIVE,
+    ctx: 'struct E { int a; int b; };\nextern struct E *gArr[4];\nextern struct E gE;\nvoid maparrst(int i, int c);',
+    proto: { maparrst: { returnsVoid: true } },
+    symbols: new Map([
+      [
+        0x03000000,
+        [
+          {
+            name: 'gArr',
+            kind: 'data' as const,
+            declared: true,
+            size: 16,
+            shape: 'array' as const,
+            elemSize: 4,
+            dims: [4],
+          },
+        ],
+      ],
+    ]),
+    candidateContext: 'struct E { int a; int b; };\nextern struct E *gArr[4];\nextern struct E gE;',
   },
   // A call nothing declares, whose c and d pass through a2/a3 unwritten, so the a0..a3 guess reads
   // fewer than four registers, with a word staged for it at 16(sp): that word is argument 5. On the

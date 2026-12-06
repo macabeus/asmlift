@@ -325,8 +325,13 @@ class Parser {
         const d = this.declaration(to, 'top');
         if (d === null) {
           this.unread.push(k);
-          this.i = k;
-          this.skipStatement(to);
+          const end = this.cxx ? -1 : this.oldStyleDefinitionEnd(k, to);
+          if (end >= 0) {
+            this.i = end;
+          } else {
+            this.i = k;
+            this.skipStatement(to);
+          }
         } else {
           out.push(d);
           declaresTypes(d, this.cxx, types);
@@ -375,6 +380,87 @@ class Parser {
         this.i++;
       }
     }
+  }
+
+  /** Past the old-style (K&R) function definition that starts at `k`, or -1 where none does:
+   *  `int k(a, gA) int a; int *gA[4]; { … }`. Its parameter declarations sit between the identifier
+   *  list and the body, and they declare PARAMETERS: skipped one statement at a time, the second and
+   *  later of them would be read as file-scope declarations, and `int *gA[4];` would redeclare a
+   *  global of that name as an array of pointers. The shape is an identifier list in parentheses,
+   *  then at most one `;`-ended statement per name, then the body's `{`: no other top-level
+   *  statement ends in a `;` that a `{` follows. A `{` inside one of those statements is a tag's
+   *  body, and is stepped over.
+   *
+   *  The identifier list is the declarator's own, wherever the declarator puts it: behind a
+   *  parenthesised name, `int (k)(a, gA)`, where `(k)` lists one name and is the declarator, and
+   *  inside a parenthesised declarator, `int (*k(a, gA))()` and `int *(k(a, gA))`. */
+  oldStyleDefinitionEnd(k: number, to: number): number {
+    let j = k;
+    let names = 0;
+    for (; j < to && names === 0; j++) {
+      const c = this.t.char(j);
+      if (c === SEMICOLON || c === OPEN_BRACE || c === CLOSE_BRACE) {
+        return -1;
+      }
+      const close = this.t.match(j);
+      if (c === OPEN_PAREN && close > j && close < to) {
+        names = this.oldStyleNames(j, close);
+        j = close;
+      } else if (c === OPEN_BRACKET && close > j && close < to) {
+        j = close;
+      }
+    }
+    for (let read = 0; read < names && this.t.char(j) !== OPEN_BRACE; read++) {
+      for (; j < to && this.t.char(j) !== SEMICOLON; j++) {
+        const c = this.t.char(j);
+        const close = this.t.match(j);
+        if (c === OPEN_PAREN || c === OPEN_BRACKET || c === OPEN_BRACE) {
+          if (close <= j || close >= to) {
+            return -1;
+          }
+          j = close;
+        } else if (c === CLOSE_BRACE) {
+          return -1;
+        }
+      }
+      j++;
+    }
+    const close = this.t.match(j);
+    return j < to && this.t.char(j) === OPEN_BRACE && close > j && close < to ? close + 1 : -1;
+  }
+
+  /** How many names the parenthesis group at `open` lists as an old-style definition's parameters,
+   *  itself or in a group nested in it, or 0 where none does. A list a `(` follows is a
+   *  parenthesised declarator name, `(k)(a, gA)`, and is no parameter list. */
+  oldStyleNames(open: number, close: number): number {
+    const own = this.t.char(close + 1) === OPEN_PAREN ? 0 : this.identifierList(open + 1, close);
+    if (own > 0) {
+      return own;
+    }
+    for (let j = open + 1; j < close; j++) {
+      const inner = this.t.match(j);
+      if (this.t.char(j) === OPEN_PAREN && inner > j && inner < close) {
+        const names = this.oldStyleNames(j, inner);
+        if (names > 0) {
+          return names;
+        }
+        j = inner;
+      }
+    }
+    return 0;
+  }
+
+  /** How many names the tokens of `[from, to)` list, `a, gA`, or 0 where they are anything else. */
+  identifierList(from: number, to: number): number {
+    if ((to - from) % 2 === 0) {
+      return 0;
+    }
+    for (let j = from; j < to; j++) {
+      if ((j - from) % 2 === 0 ? this.t.kind(j) !== 'identifier' : this.t.char(j) !== COMMA) {
+        return 0;
+      }
+    }
+    return (to - from + 1) / 2;
   }
 
   declaration(to: number, context: Context): Declaration | null {

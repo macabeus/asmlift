@@ -140,6 +140,7 @@ import {
 } from '../l3/ast';
 import { constantImageRefusal } from '../l3/constinit';
 import { firstRejection } from '../l3/gates';
+import { pointerCellValue } from '../l3/ptrcell';
 import {
   exprCType,
   exprIntWidth,
@@ -168,11 +169,17 @@ import {
 } from './carrier-gates';
 import { inEdgeRecords, isGuardShapedPred, postDominators, reachesAvoiding, successorTo } from './cfg';
 import {
+  type WordAccesses,
+  contextPointerElement,
   contextShapeAgrees,
   contextShapeContradicts,
+  declaredWordScalar,
   extensionImmaterial,
   mappedStorage,
   storageDisagrees,
+  storesConstElement,
+  wordAccesses,
+  wordAliasesElement,
 } from './declared-storage';
 import { DefaultAcceptsMemo } from './default-accepts-memo';
 import { NO_RECORD, NO_WRITTEN_DESTINATIONS, copySetIsCyclic, sequentialize } from './edge-copies';
@@ -1076,6 +1083,47 @@ function structureRanked(
   // does not read (`u16 gLastMoves[MAX_BATTLERS_COUNT];` in an unexpanded context) states nothing
   // and leaves the map the witness, while its element is stated all the same
   // (`struct E *gArr[N];` over an enum constant contradicts an integer element).
+  //
+  // AN ARRAY THE CONTEXT DECLARES OF POINTERS is the one contradiction with a spelling of its own:
+  // the shape still says which word the subscript reaches, so where it states the context's rank
+  // and inner extents over a four-byte element the declared subscript stands, its element marked a
+  // pointer (`elemPointer`, declared-storage.ts `contextPointerElement`). A read of it is then
+  // `(s32)gArr[a0]` and a store `gArr[a0] = (void *)v` (`pointerElementRead`,
+  // `intoPointerElement`), so `(s32)gArr[a0] + 8` adds eight bytes. That is the source's own
+  // object on agbcc, whose subscript of a declared array is an ARRAY_REF and of any cast base a
+  // pointer sum (c-typeck.c `build_array_ref`): `((s32 *)&gArr)[a0]` loads the base after the
+  // index is scaled. Not under C++, which converts `void *` into no typed pointer element.
+  //
+  // AND ONLY WHERE NO OTHER WORD ACCESS MAY BE THE ELEMENT. The declared subscript is typed the
+  // pointer the context declares, a word access the lift spells through a cast an `s32`, and agbcc
+  // at -O2 forwards across a store of another alias set: `gHeads[a1] = (void *)a0; *a0 = 0;
+  // return (s32)gHeads[a1];` loses the reload the assembly makes. A function where a load of one
+  // spelling can be carried across a store of the other keeps the array cast for that array:
+  // through a pointer no name places, a member of another global, an escaped frame word, or the
+  // array's own accesses where the subscript may not spell them all (declared-storage.ts
+  // `wordAliasesElement`). The fixed cell of a global the context declares a scalar of one word,
+  // reached by no other access, is never the other spelling where the map and the evidenced
+  // shapes say no other of it (`declaredWordScalar`): the bare name `scalarGlobals` spells.
+  //
+  // NOR WHERE THE FUNCTION STORES INTO A `const` ELEMENT (`extern struct E *const gC[4];`): the
+  // bare `gC[i] = v` is an assignment IDO and mwcc refuse (`storesConstElement`).
+  //
+  // Asked once per structuring and only where a context array of pointers is reached.
+  const pointerElements = dialect !== 'c++';
+  let words: WordAccesses | undefined;
+  const declaredPointerElement = (n: string, si: SymbolInfo, extentsRead: boolean): boolean => {
+    const declared = contextGlobals?.declared.has(n) === true ? contextGlobals.arrayElementStorage?.get(n) : undefined;
+    if (!pointerElements || contextGlobals === undefined || !contextPointerElement(declared, si, extentsRead)) {
+      return false;
+    }
+    words ??= wordAccesses(fn);
+    return (
+      !storesConstElement(words, n, declared!) &&
+      !wordAliasesElement(words, n, (g) =>
+        declaredWordScalar(contextGlobals, g, staticInfo.get(g) ?? mapSymbols?.get(g) ?? inferredSymbols?.get(g)),
+      )
+    );
+  };
   const agrees = (n: string, si: SymbolInfo): boolean =>
     contextGlobals === undefined ||
     !contextGlobals.declared.has(n) ||
@@ -1083,7 +1131,11 @@ function structureRanked(
   const inferred =
     inferredSymbols === undefined || contextGlobals === undefined
       ? inferredSymbols
-      : new Map([...inferredSymbols].filter(([n, si]) => agrees(n, si)));
+      : new Map(
+          [...inferredSymbols].flatMap(([n, si]): [string, SymbolInfo][] =>
+            declaredPointerElement(n, si, true) ? [[n, { ...si, elemPointer: true }]] : agrees(n, si) ? [[n, si]] : [],
+          ),
+        );
   const nameOnly = new Map<string, SymbolInfo>();
   const mapped = (n: string): SymbolInfo | undefined => {
     const si = mapSymbols?.get(n);
@@ -1097,7 +1149,7 @@ function structureRanked(
     }
     let named = nameOnly.get(n);
     if (named === undefined) {
-      named = { name: n, kind: si.kind };
+      named = declaredPointerElement(n, si, false) ? { ...si, elemPointer: true } : { name: n, kind: si.kind };
       nameOnly.set(n, named);
     }
     return named;
@@ -3767,6 +3819,13 @@ function structureRanked(
     ) {
       return lval;
     }
+    // An element the context declares a POINTER takes the bytes as the word they are, by its
+    // declared subscript: `gR[a0][a1] = (void *)*(s32 *)&sp0;` (`intoPointerElement`). No struct
+    // element is assigned an int there, and the array's other accesses keep the one spelling the
+    // subscript was admitted on (declared-storage.ts `WordAccesses`).
+    if (symCtx?.info(lval.base.name)?.elemPointer === true) {
+      return lval;
+    }
     if (lval.lead?.some((l) => l.k !== 'const' || l.value !== 0)) {
       throw new StructureError(
         `a struct local's bytes stored into an element of '${lval.base.name}' by a row subscript have no cast cell to spell`,
@@ -3786,6 +3845,28 @@ function structureRanked(
     }
     return viewed;
   };
+
+  // AN ELEMENT OF AN ARRAY THE CONTEXT DECLARES OF POINTERS, spelled by its declared subscript
+  // (`SymbolInfo.elemPointer`, set above where the context's array is the shape's): the bare
+  // `gArr[i]` is a pointer, and the assembly read and wrote a word. A READ is cast to that word's
+  // integer, `(s32)gArr[i]`, at the read itself, so every reader of it (a sum, a compare, a shift,
+  // an argument) takes the integer the cast form `((s32 *)&gArr)[i]` gave it: `gArr[i] + 8` would
+  // add eight pointees and `gArr[i] < a0` compare unsigned. A value STORED into one is cast to
+  // `void *`, which every object-pointer element takes, as a store into a pointer global is
+  // (pointer-spelling.ts `intoPtrCell`). An access `pinnedAccess` re-spelled through a qualified
+  // cast is no longer the bare subscript and is left as it reads. The deref contract refuses a tree
+  // that reads the bare element any other way (contracts.ts `assertDerefsTyped`).
+  const pointerElement = (access: Expr): boolean =>
+    access.k === 'index' &&
+    access.base.k === 'var' &&
+    !varType.has(access.base.name) &&
+    symCtx?.info(access.base.name)?.elemPointer === true;
+  const pointerElementRead = (access: Expr, signed: boolean): Expr =>
+    pointerElement(access) ? { k: 'cast', to: scalarTypeForAccess(4, signed), e: access } : access;
+  const intoPointerElement = (lval: Expr, value: Expr): Expr =>
+    !pointerElement(lval) || (value.k === 'cast' && value.to.kind === 'ptr' && value.to.to.kind === 'void')
+      ? value
+      : pointerCellValue(value);
 
   // A memory READ (`load`, else `aload`), spelled at the extension `signed` (the op's own, or the one a
   // sign-extension of it states: see `declaredExtendedRead`).
@@ -3814,7 +3895,7 @@ function structureRanked(
         qualifiedBy(d) === 'cast',
         frameArrayFor(d),
       );
-      return pinnedAccess(d, access);
+      return pointerElementRead(pinnedAccess(d, access), signed);
     }
     // aload carries a runtime index operand (variable-index array access) — `base[index]`, or
     // `base[index].field_K` when it carries a `fieldOff` (array-of-STRUCT element access).
@@ -3832,7 +3913,7 @@ function structureRanked(
         frameArrayFor(d),
         { isStore: false, qualified: qualifiedBy(d) !== null },
       );
-      return pinnedAccess(d, access);
+      return pointerElementRead(pinnedAccess(d, access), signed);
     }
   };
 
@@ -5062,7 +5143,7 @@ function structureRanked(
             ctype,
           ),
         );
-        out.push({ k: 'store', lval, value: intoPtrCell(lval, expr(op.operands[1])) });
+        out.push({ k: 'store', lval, value: intoPointerElement(lval, intoPtrCell(lval, expr(op.operands[1]))) });
       } else if (op.opcode === 'astore') {
         const elemSize = op.attrs.elemSize as number;
         const fieldOff = op.attrs.fieldOff as number | undefined;
@@ -5091,10 +5172,11 @@ function structureRanked(
             ? lval0
             : stampedStoreLval(lval0, stamp, undefined, { k: 'bin', op: '+', l: el.base, r: el.idx }, fieldOff, ctype);
         floatBitsStoreTarget(op.operands[2], lval);
+        const pinned = pinnedAccess(op, lval);
         out.push({
           k: 'store',
-          lval: pinnedAccess(op, lval),
-          value: expr(op.operands[2]),
+          lval: pinned,
+          value: intoPointerElement(pinned, expr(op.operands[2])),
         });
       } else if (rendersAtOwnPosition(op)) {
         // FIRST, and that order is the rule rather than a restatement of it: this branch is what

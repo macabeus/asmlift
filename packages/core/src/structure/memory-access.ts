@@ -33,6 +33,7 @@ import {
   addOffset,
   addrIn,
   bareArrayLead,
+  bareElementType,
   declaredSubscripts,
   elementIndex,
   globalByteBase,
@@ -674,7 +675,7 @@ function bareArrayIndex(
     return null;
   }
   if (part === undefined) {
-    sym!.noteGlobal(name, T.ptr(T.int(width * 8, si!.elemSigned ?? false)));
+    sym!.noteGlobal(name, bareElementType(si!, width));
   }
   return {
     k: 'index',
@@ -791,7 +792,7 @@ export function memAccess(
   const siMulti = gbb ? sym!.info(gbb.name) : undefined;
   const multi = siMulti ? declaredSubscripts(siMulti, gbb!.residual, width, signed) : null;
   if (multi) {
-    sym!.noteGlobal(gbb!.name, T.ptr(T.int(width * 8, siMulti!.elemSigned ?? false)));
+    sym!.noteGlobal(gbb!.name, bareElementType(siMulti!, width));
     return {
       k: 'index',
       base: { k: 'var', name: gbb!.name },

@@ -1654,9 +1654,57 @@ export function assertDerefsTyped(sfn: SFn): void {
   // subtree-SHARING pass (CSE-style) would leak the exemption to aliased bare uses — trees are
   // freshly built per node today (structure.ts), which this relies on.
   const structElem = new Set<Expr>();
+  // AN ELEMENT OF AN ARRAY OF POINTERS, subscripted by the array's own name (a global the
+  // structurer typed a pointer to pointers: structure/globalaccess.ts `bareElementType`), is a
+  // POINTER in the emitted C, and the machine read and wrote a word. Its value is therefore read
+  // only through a cast (`(s32)gArr[i]`, structure.ts `pointerElementRead`) and written only as
+  // the whole target of a store: bare under `+` it adds pointees where the asm added bytes, bare
+  // under a compare it compares unsigned whatever the asm's branch was, and neither is ill-formed
+  // C a compiler would reject. A pass that rebuilds such a read without its cast is refused here
+  // rather than published.
+  //
+  // Decided by POSITION, not by node: each store target and each cast operand is one spelled
+  // position of its node, and a node the walk reaches more often than it was spelled sits bare
+  // somewhere. A leak here is not `structElem`'s, which the compiler rejects: the bare
+  // `gArr[i] + 8` compiles. So a tree that shares one element node between a store's target and its
+  // value, or between a cast and a bare argument, is refused like one that built two. The walk is
+  // pre-order, so a cast is counted before its operand is reached; a store's target is counted
+  // before the walk starts.
+  const shadowed = new Set([...sfn.params, ...sfn.locals].map((v) => v.name));
+  const pointerArrays = new Set(
+    (sfn.globals ?? [])
+      .filter((g) => g.type.kind === 'ptr' && g.type.to.kind === 'ptr' && !shadowed.has(g.name))
+      .map((g) => g.name),
+  );
+  const pointerElementOf = (e: Expr): string | undefined =>
+    e.k === 'index' && e.base.k === 'var' && pointerArrays.has(e.base.name) ? e.base.name : undefined;
+  const spelledPositions = new Map<Expr, number>();
+  const spelledAt = (e: Expr): void => {
+    if (pointerElementOf(e) !== undefined) {
+      spelledPositions.set(e, (spelledPositions.get(e) ?? 0) + 1);
+    }
+  };
+  if (pointerArrays.size > 0) {
+    for (const s of everyStmt(sfn.body)) {
+      if (s.k === 'store') {
+        spelledAt(s.lval);
+      }
+    }
+  }
   for (const e of walkExprs(sfn.body)) {
     if (e.k === 'index' && !structElem.has(e) && !SCALAR_WIDTHS.has(e.width)) {
       bad.push(`index width ${e.width} is not a C scalar width`);
+    }
+    if (e.k === 'cast') {
+      spelledAt(e.e);
+    }
+    const pointerArray = pointerElementOf(e);
+    if (pointerArray !== undefined) {
+      const left = (spelledPositions.get(e) ?? 0) - 1;
+      spelledPositions.set(e, left);
+      if (left < 0) {
+        bad.push(`pointer element '${pointerArray}[…]' read with no cast to the integer the assembly read`);
+      }
     }
     // The emitter legalizes pointer operands away from these ops (structure/pointer-spelling.ts
     // `ARITH_ROWS`, its `bitwise` row); a pointer surviving here is ill-typed C the compiler will

@@ -158,6 +158,14 @@ export interface SymbolInfo {
    *  never reads as an integer (structure/globalaccess.ts `bareArrayElement`); a synthesized
    *  declaration still reads it unsigned */
   elemSigned?: boolean;
+  /** the element of a `shape:'array'` is a POINTER by the declaration the output compiles against.
+   *  No map states it: the structurer sets it on the shape it reads where the declaration context
+   *  declares the array of pointers (structure/declared-storage.ts `contextPointerElement`), no
+   *  word access of the function may be the element under another type (`wordAliasesElement`) and
+   *  the function stores into no `const` element (`storesConstElement`). The bare `gSym[i]` is
+   *  then a pointer value, read through a cast to the integer the assembly reads (`(s32)gSym[i]`)
+   *  and stored through `(void *)` (structure/globalaccess.ts `bareArrayElement`) */
+  elemPointer?: true;
   /** ARRAY RANK for `shape:'array'` — the per-dimension extents, outermost first (`u16
    *  g[4][0x400]` → `[4, 1024]`), `null` for an unbounded one. It is NOT `size`/`elemSize`
    *  restated: those size the object, this says how many subscripts reach an ELEMENT. `gSym[i]`

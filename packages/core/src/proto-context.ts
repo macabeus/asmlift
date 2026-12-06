@@ -158,8 +158,9 @@ export interface ContextGlobals {
    *  the structurer spells an array shape the assembly evidences (raise/globalshape.ts) by the bare
    *  name only where it says the same, and keeps a map's array shape only where this does not
    *  contradict it (structure.ts). An element that is a pointer is `unread`, which agrees with no
-   *  shape: `gArr[i] + 8` over `extern struct E *gArr[4];` adds eight elements of the pointee. So
-   *  is a struct element (its members are `arrayElements`). An extent it cannot read leaves the
+   *  shape: `gArr[i] + 8` over `extern struct E *gArr[4];` adds eight elements of the pointee. It
+   *  is stated a `pointer` beside that, which is what tells it from a struct element (also
+   *  `unread`; its members are `arrayElements`). An extent it cannot read leaves the
    *  element stated: `extern struct E *gArr[N];` contradicts an integer element as plainly. Absent
    *  reads as empty: a context read by an older reader states no element. */
   arrayElementStorage?: ReadonlyMap<string, DeclaredArrayStorage>;
@@ -168,6 +169,13 @@ export interface ContextGlobals {
 /** One element of an array a context declares, and its extents ({@link ContextGlobals.arrayElementStorage}). */
 export interface DeclaredArrayStorage {
   storage: DeclaredStorage;
+  /** the element is a pointer, to an object or a function, directly or through a typedef (an
+   *  attributed one too, as {@link ContextGlobals.pointers} reads an object). Its `storage` stays
+   *  `unread`: the bare `gArr[i]` is a pointer value, which no integer shape reads. */
+  pointer?: true;
+  /** the pointer element is itself `const` (`extern struct E *const gC[4];`, or through a typedef):
+   *  an assignment to the bare `gC[i]` is one a compiler may refuse */
+  constant?: true;
   /** outermost first: `null` where unsized, `undefined` where no constant this reads */
   dims: (number | null | undefined)[];
 }
@@ -304,11 +312,12 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
 }
 
 /** One element of an object declared as an array ({@link ContextGlobals.arrayElementStorage}): its
- *  storage, `unread` for a pointer, a struct or anything else no integer shape reads, and the
- *  extents, `undefined` for one that is no constant. The extents are the declarator's own and then
- *  those of the array typedefs its element names, followed as written as `isAggregate` follows
- *  them: `extern EArr gArr;` over `typedef struct E *EArr[4];` is four pointers. Undefined where
- *  neither makes it an array, or an extent is a constant no array can have. */
+ *  storage, `unread` for a pointer (stated `pointer` beside it), a struct or anything else no
+ *  integer shape reads, and the extents, `undefined` for one that is no constant. The extents are
+ *  the declarator's own and then those of the array typedefs its element names, followed as written
+ *  as `isAggregate` follows them: `extern EArr gArr;` over `typedef struct E *EArr[4];` is four
+ *  pointers. Undefined where neither makes it an array, or an extent is a constant no array can
+ *  have. */
 function arrayScalarElement(
   t: DeclaredType,
   table: TypeTable,
@@ -317,6 +326,8 @@ function arrayScalarElement(
 ): DeclaredArrayStorage | undefined {
   const dims: (number | null | undefined)[] = [];
   let cur = t;
+  // a qualifier on a type with no derivation but arrays left qualifies the element
+  let constant = false;
   for (let hops = 0; hops < 16; hops++) {
     let k = 0;
     for (; cur.derivations[k]?.kind === 'array'; k++) {
@@ -332,6 +343,7 @@ function arrayScalarElement(
       break;
     }
     // no derivation left: the element is the base type, which may name an array typedef
+    constant ||= cur.qualifiers.includes('const');
     const name = nameOf(cur);
     const next = name === undefined ? undefined : (table.typedefs.get(name) ?? written.get(name));
     if (
@@ -348,11 +360,37 @@ function arrayScalarElement(
     return undefined;
   }
   const element = cur;
-  const plain =
-    element.derivations.length === 0 &&
-    !isAggregate(element, table, written) &&
-    !declaresPointer(element, table, written, tokens);
-  return { storage: plain ? declaredStorage(element, table, written, tokens) : { kind: 'unread' }, dims };
+  const aggregate = isAggregate(element, table, written);
+  const pointer = !aggregate && declaresPointer(element, table, written, tokens);
+  const plain = element.derivations.length === 0 && !aggregate && !pointer;
+  return {
+    storage: plain ? declaredStorage(element, table, written, tokens) : { kind: 'unread' },
+    ...(pointer ? { pointer: true as const } : {}),
+    ...(pointer && (constant || constPointer(element, written)) ? { constant: true as const } : {}),
+    dims,
+  };
+}
+
+/** Whether the pointer `t` declares is `const` itself: on its own derivation, or on a typedef name
+ *  or the pointer derivation the typedefs reach as written (`writtenDerivation`). */
+function constPointer(t: DeclaredType, written: ReadonlyMap<string, DeclaredType>): boolean {
+  let cur = t;
+  for (let hops = 0; hops < 16; hops++) {
+    const [first] = cur.derivations;
+    if (first !== undefined) {
+      return first.kind === 'pointer' && first.qualifiers.includes('const');
+    }
+    if (cur.qualifiers.includes('const')) {
+      return true;
+    }
+    const name = nameOf(cur);
+    const next = name === undefined ? undefined : written.get(name);
+    if (next === undefined || nameOf(next) === name) {
+      return false;
+    }
+    cur = next;
+  }
+  return false;
 }
 
 /** The struct or union element of an object declared `t`, where its declarator makes it an array of
