@@ -1037,9 +1037,10 @@ describe('assertEffectsPreserved — a declared volatile access through a joined
 
   // `x = *(s16 *)&gS; x += *(volatile u8 *)&gS;` over `extern volatile s16 gS;`: agbcc's `ldrsh`
   // is a read the lift cannot stamp, so `gS`'s declared byte read is skipped under its own key,
-  // and its qualified render is one more execution at no constant address.
-  test('a declared read of an object the asm also reads plain may render qualified beside the join', () => {
-    const fn = irJoined('load');
+  // and its qualified render is counted against that object's skipped reads.
+  /** `fn` with a plain and a declared read of `gS` ahead of its entry block's ops, and a read of
+   *  `gS` the lift pinned where `pinned` */
+  const alsoReadingGS = (fn: Fn, pinned = false): Fn => {
     const gs = mkValue(T.ptr(T.s(16)));
     const off = { off: 0, signed: false };
     fn.blocks[0]!.ops.unshift(
@@ -1050,21 +1051,70 @@ describe('assertEffectsPreserved — a declared volatile access through a joined
         results: [mkValue(T.u(8))],
         attrs: { ...off, width: 1, declaredVolatile: true },
       }),
+      ...(pinned
+        ? [mkOp('load', { operands: [gs], results: [mkValue(T.u(8))], attrs: { ...off, width: 1, volatile: true } })]
+        : []),
     );
-    const byte: Stmt = {
-      k: 'exprstmt',
-      value: {
-        k: 'index',
-        base: { k: 'cast', to: T.ptr(T.u(8)), e: { k: 'addr', name: 'gS' }, volatile: true },
-        idx: { k: 'const', value: 0 },
-        width: 1,
-        signed: false,
+    return fn;
+  };
+  // `*(volatile u8 *)&gS;` and `gS;`
+  const byte: Stmt = {
+    k: 'exprstmt',
+    value: {
+      k: 'index',
+      base: { k: 'cast', to: T.ptr(T.u(8)), e: { k: 'addr', name: 'gS' }, volatile: true },
+      idx: { k: 'const', value: 0 },
+      width: 1,
+      signed: false,
+    },
+  };
+  const byName: Stmt = { k: 'exprstmt', value: { k: 'var', name: 'gS' } };
+  /** an IR fn that reads through a value no op defines, a parameter, once and pinned */
+  const irThroughParameter = (): Fn => ({
+    ...irJoined('load'),
+    blocks: [
+      {
+        params: [],
+        ops: [
+          mkOp('load', {
+            operands: [mkValue(T.ptr(T.u(16)))],
+            results: [mkValue(T.u(16))],
+            attrs: { off: 0, width: 2, signed: false, volatile: true },
+          }),
+          mkOp('ret', {}),
+        ],
       },
-    };
+    ],
+  });
+
+  test('a declared read of an object the asm also reads plain may render qualified beside the join', () => {
+    const fn = alsoReadingGS(irJoined('load'));
     expect(() => check(fn, [byte, read])).not.toThrow();
     expect(() => check(fn, [read])).not.toThrow();
     expect(() => check(fn, [byte, byte, read])).toThrow(
-      /emitted 3 reads of device registers on one path in 'F', where the asm makes 2/,
+      /emitted 2 qualified reads of the volatile object 'gS' on one path in 'F', where the asm makes 1/,
+    );
+  });
+
+  test('a skipped read rendered by name leaves no second render to a read through another address', () => {
+    expect(() => check(alsoReadingGS(irThroughParameter()), [byName, byName, read])).not.toThrow();
+    expect(() => check(alsoReadingGS(irThroughParameter()), [byName, byName, read, read])).toThrow(
+      /emitted 2 reads of device registers on one path in 'F', where the asm makes 1/,
+    );
+    expect(() => check(alsoReadingGS(irJoined('load')), [byName, byName, read, read])).toThrow(
+      /emitted 2 reads of device registers on one path in 'F', where the asm makes 1/,
+    );
+  });
+
+  test('a pinned read through a skipped object’s name is one of that object’s renders', () => {
+    const fn = () => alsoReadingGS(irThroughParameter(), true);
+    expect(() => check(fn(), [byte, byte, read])).not.toThrow();
+    expect(() => check(fn(), [byName, byName, byName, read])).not.toThrow();
+    expect(() => check(fn(), [byte, byte, byte, read])).toThrow(
+      /emitted 3 qualified reads of the volatile object 'gS' on one path in 'F', where the asm makes 2/,
+    );
+    expect(() => check(fn(), [byte, read, read])).toThrow(
+      /emitted 2 reads of device registers on one path in 'F', where the asm makes 1/,
     );
   });
 

@@ -1529,8 +1529,10 @@ localized _there_ instead of surfacing three stages later as mysterious wrong C.
   address it may be is no named global's, and for re-runs only where every one is, since a tree
   that copies the join into its arms reaches each object by name. A declared access of an object
   the asm also accesses unstamped is skipped under its object's key, since nothing tells the
-  renders apart; where pinned accesses are judged it is counted with them at `?`, for re-runs
-  only, because a qualified cast of the object's address is one of the renders there. The
+  renders apart; where pinned accesses are judged, the renders of that object through a qualified
+  cast of its address are counted under `skipped:r:<object>` or `skipped:w:<object>`, and on a
+  path are at most its skipped accesses plus the pinned accesses through its name, which leave
+  the `?` count for that one. None of them is owed, as each may render by the object's name. The
   `opaque` ops standing in for unmodelled instructions are checked as never dropped. It is the odd
   one out and worth the attention: the other four check L3 against _itself_, so they catch a tree
   that is ill-formed. This one checks L3 against the L2 graph it came from, which is the only way to

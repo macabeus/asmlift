@@ -163,9 +163,11 @@ export function assertResolved(sfn: SFn): void {
 //   • A declared store is not counted: it renders at its own position, once. One spelled through a
 //     cast with no `volatile` is a plain store the compiler may delete or sink, and is refused, as
 //     the read is. Objects the asm also writes unstamped are skipped, as for reads.
-//   • A skipped access the tree spells through a qualified cast of the object's address is an
-//     execution at no constant address. So where pinned accesses are judged, each skipped access is
-//     counted with them for re-runs, and never as dropped: it may render by the object's name.
+//   • A skipped access the tree spells through a qualified cast of the object's address is one
+//     execution of that object's. So where pinned accesses are judged, the qualified renders of a
+//     skipped object on a path are at most its skipped accesses plus the pinned accesses through
+//     its name, which leave the count at `?` for that one. None is owed: each may render by the
+//     object's name, so that many qualified renders pass whichever of them they are.
 //   • A declared access whose address names no one object — a join of two globals' addresses, a
 //     pointer a loop steps along the object, a pointer global's pointee — has no name to render by:
 //     the tree spells it through a qualified cast of that address. So it is counted as a pinned
@@ -178,7 +180,8 @@ export function assertResolved(sfn: SFn): void {
 //     refuses that loop in a function that counts anything else.
 /** Executions per key: `call:<target>`, or `call:(*pointer)` for every call through a register;
  *  `device:r:<0xaddress>` for a pinned read and `device:w:<0xaddress>` for a pinned write, with `?`
- *  for the address where the counting side cannot read one; or `declared:<object>`. */
+ *  for the address where the counting side cannot read one; `declared:<object>`; or, on the tree
+ *  side, `skipped:r:<object>` and `skipped:w:<object>` for a qualified render of a skipped object. */
 type EffectCounts = Map<string, number>;
 
 /** per-key combine of two count maps (`sum` for sequence, `max` for exclusive alternatives) */
@@ -198,6 +201,8 @@ const INDIRECT_CALL = '(*pointer)';
 type Direction = 'r' | 'w';
 const deviceKey = (dir: Direction, addr: number | null): string =>
   `device:${dir}:${addr === null ? '?' : `0x${addr.toString(16)}`}`;
+/** A qualified render of an object some of whose accesses the count skips, read or write. */
+const skippedKey = (dir: Direction, object: string): string => `skipped:${dir}:${object}`;
 
 /** Is this access spelled through a `volatile` pointee? A dot member qualifies through the element
  *  or member it selects from, any other access through its own base's cast chain. */
@@ -246,6 +251,8 @@ interface TreeContext {
   locals: ReadonlySet<string>;
   declared: ReadonlySet<string>;
   written: ReadonlySet<string>;
+  /** The skipped objects, each by the {@link skippedKey} of the direction it is skipped in. */
+  skipped: ReadonlySet<string>;
   typeOf: (e: Expr) => IrType | undefined;
   /** The names whose bare spelling is the object's address: the array-declared globals the
    *  structurer subscripts by name (SFn.globals), and the array or struct statics it defines. */
@@ -287,8 +294,11 @@ function effectsInExpr(
   if (e.k === 'call') {
     bump(`call:${calleeOf(e) ?? INDIRECT_CALL}`);
   } else if (!selected && qualifiedAccessChain(e)) {
-    if (!writesDeclared) {
-      bump(ofDeclared ? `${DECLARED}${object}` : deviceKey(target ? 'w' : 'r', cellAddress(e)));
+    const dir = target ? 'w' : 'r';
+    if (object !== null && ctx.skipped.has(skippedKey(dir, object))) {
+      bump(skippedKey(dir, object));
+    } else if (!writesDeclared) {
+      bump(ofDeclared ? `${DECLARED}${object}` : deviceKey(dir, cellAddress(e)));
     }
   } else if (!selected && target && access) {
     if (writesDeclared && castOffDeclaration(e, ctx.typeOf)) {
@@ -372,7 +382,9 @@ interface FusedCopy {
   cond: EffectCounts;
 }
 
-const deviceReads = (m: EffectCounts): EffectCounts => new Map([...m].filter(([k]) => k.startsWith('device:r:')));
+/** The qualified reads in `m` no declaration places: the pinned ones, and a skipped object's. */
+const deviceReads = (m: EffectCounts): EffectCounts =>
+  new Map([...m].filter(([k]) => k.startsWith('device:r:') || k.startsWith('skipped:r:')));
 
 type Loop = Extract<Stmt, { k: 'while' } | { k: 'dowhile' } | { k: 'for' }>;
 
@@ -887,8 +899,8 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
   const irDevices: EffectCounts = new Map();
   // Pinned accesses through a named global: in `irDevices` too, and exempt from the dropped rule.
   const namedDevices = new Map<string, number>();
-  // …and the reads among them by the object they name, whose renders may be counted as its reads.
-  const pinnedReadsOf: EffectCounts = new Map();
+  // …and each of them by the object it names, whose renders may be counted as that object's.
+  const pinnedThrough: Record<Direction, EffectCounts> = { r: new Map(), w: new Map() };
   const irDeclared: EffectCounts = new Map();
   // Declared accesses whose address names no one object, by the `irDevices` key they are counted under.
   const irJoined: EffectCounts = new Map();
@@ -939,9 +951,7 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
           const object = globalBaseOf(defs, op.operands[0]);
           if (object !== null) {
             bump(namedDevices, key);
-            if (dir === 'r') {
-              bump(pinnedReadsOf, `${DECLARED}${object}`);
-            }
+            bump(pinnedThrough[dir], object);
           }
           break;
         }
@@ -980,21 +990,21 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
       }
     }
   }
-  // Declared accesses of an object the asm also accesses unplaced, by the `irDevices` key the tree
-  // side counts a qualified render of one under.
-  const irSkipped: EffectCounts = new Map();
-  const skip = (dir: Direction, n: number) => {
+  // The declared accesses of each object the asm also accesses unplaced, and the pinned accesses
+  // through its name with them: what a qualified render of that object may be.
+  const irSkipped: { dir: Direction; object: string; made: number }[] = [];
+  const skip = (dir: Direction, object: string, n: number) => {
     if (n > 0) {
-      irSkipped.set(deviceKey(dir, null), (irSkipped.get(deviceKey(dir, null)) ?? 0) + n);
+      irSkipped.push({ dir, object, made: n + (pinnedThrough[dir].get(object) ?? 0) });
     }
   };
   for (const object of plainlyRead) {
-    skip('r', irDeclared.get(`${DECLARED}${object}`) ?? 0);
+    skip('r', object, irDeclared.get(`${DECLARED}${object}`) ?? 0);
     irDeclared.delete(`${DECLARED}${object}`);
   }
   for (const object of plainlyWritten) {
     if (declaredWritten.delete(object)) {
-      skip('w', declaredWrites.get(object) ?? 0);
+      skip('w', object, declaredWrites.get(object) ?? 0);
     }
   }
   // DROPPED only, not the RE-RUN half: a gap rendered twice is a diagnostic printed twice, which
@@ -1026,13 +1036,14 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
   for (const [key, n] of irJoined) {
     irDevices.set(key, (irDevices.get(key) ?? 0) + n);
   }
-  // A skipped access switches no rule on: where pinned accesses are judged, each may be one of the
-  // renders at no constant address, and none is owed, as it may render by its object's name.
-  if (irDevices.size) {
-    for (const [key, n] of irSkipped) {
-      irDevices.set(key, (irDevices.get(key) ?? 0) + n);
-      namedDevices.set(key, (namedDevices.get(key) ?? 0) + n);
-    }
+  // A skipped access switches no rule on: its object's renders are judged where pinned accesses are.
+  const judgesDevices = irDevices.size > 0;
+  // A pinned access through a skipped object's name renders under that object's key, not at `?`.
+  for (const { dir, object } of irSkipped) {
+    const through = pinnedThrough[dir].get(object) ?? 0;
+    const key = deviceKey(dir, null);
+    irDevices.set(key, (irDevices.get(key) ?? 0) - through);
+    namedDevices.set(key, (namedDevices.get(key) ?? 0) - through);
   }
   const unreached: Stmt[] = [];
   const vt = declaredTypes(sfn);
@@ -1041,6 +1052,7 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
     locals: new Set([...sfn.params, ...sfn.locals].map((v) => v.name)),
     declared: new Set([...irDeclared.keys()].map((k) => k.slice(DECLARED.length))),
     written: declaredWritten,
+    skipped: new Set(irSkipped.map((s) => skippedKey(s.dir, s.object))),
     typeOf: (e) => exprCType(e, vt),
     addresses: new Set([
       ...(sfn.globals ?? []).map((g) => g.name),
@@ -1072,8 +1084,17 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
       );
     }
   }
-  if (irDevices.size) {
+  if (judgesDevices) {
     devicesPreserved(sfn.name, irDevices, namedDevices, total, path, stackUnplaced);
+    for (const { dir, object, made } of irSkipped) {
+      const p = path.get(skippedKey(dir, object)) ?? 0;
+      if (p > made) {
+        throw new ContractError(
+          `structuring emitted ${p} qualified ${NOUNS[dir].many} the volatile object '${object}' on one path ` +
+            `in '${sfn.name}', where the asm makes ${made}`,
+        );
+      }
+    }
   }
   for (const object of declaredWritten) {
     if (total.has(`${STRIPPED_WRITE}${object}`)) {
@@ -1092,7 +1113,7 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
       );
     }
     const p = path.get(key) ?? 0;
-    const made = n + (pinnedReadsOf.get(key) ?? 0);
+    const made = n + (pinnedThrough.r.get(object) ?? 0);
     if (p > made) {
       throw new ContractError(
         `structuring emitted ${p} reads of the volatile object '${object}' on one path in '${sfn.name}', ` +
