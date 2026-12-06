@@ -1468,7 +1468,14 @@ localized _there_ instead of surfacing three stages later as mysterious wrong C.
   `s64` IS in the typedef vocabulary, that COMPILES, which makes this rule more load-bearing rather
   than less. The 8-byte ACCESS is what does not exist: nothing recognises a pair of word loads as
   one 64-bit read, so a width-8 index is a claim no pass makes. `contracts.ts` says the same at the
-  rule itself.
+  rule itself. One rule here is about C that is well-formed and WRONG, not unspellable: an element
+  of an array the declaration context declares of pointers, subscripted by the array's own name
+  (`gArr[i]` over `extern struct E *gArr[4];`), is a pointer in the emitted C where the machine
+  read a word. Bare, `gArr[i] + 8` adds eight pointees and `gArr[i] < v` compares unsigned, and
+  both compile. So the element may sit only under a cast (`(s32)gArr[i]`) or as the whole target of
+  a store, counted per position so a node shared with a bare use is refused too. The signal is the
+  global's type in `sfn.globals`: the structurer registers such an array as a pointer to pointers
+  (`structure/globalaccess.ts` `bareElementType`), and no other global is typed that way.
 - **`assertLocalsWritten`** (also after structuring): every declared local is written somewhere
   before it is read, unless its declaration says why not — an `uninit` local stands on an `undef`,
   a `frame` local is the machine's own slot. It catches a materialized def whose assignment no

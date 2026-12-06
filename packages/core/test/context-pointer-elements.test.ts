@@ -377,6 +377,14 @@ describe('an element of an array the context declares of pointers', () => {
     expect(lift('q_pass', Q_PASS, 'struct W { int w; };\nextern struct W gArr[4];\n')).toContain(cast);
     // an element this reads no type of
     expect(lift('q_pass', Q_PASS, 'extern UNREAD gArr[4];\n')).toContain(cast);
+    // an old-style definition's parameter of the array's name declares no global: the context's
+    // array is of floats, and `(s32)gArr[a0]` would convert one
+    const oldStyle = 'extern float gArr[4];\nint k(a, gArr) int a; int *gArr[4]; { return a; }\n';
+    expect(globalsFromContext(oldStyle, 'c').arrayElementStorage?.get('gArr')).toEqual({
+      storage: { kind: 'float', bytes: 4 },
+      dims: [4],
+    });
+    expect(lift('q_pass', Q_PASS, oldStyle)).toContain(cast);
     // a map that states another element width
     const bytes: SymbolMap = new Map([[0x3000000, [array('gArr', [16], { elemSize: 1, elemSigned: false })]]]);
     expect(lift('q_pass', Q_PASS, POINTERS, bytes)).toContain(cast);
@@ -431,6 +439,20 @@ describe('the deref contract on a pointer element', () => {
     expect(() => assertDerefsTyped(sfnWith([call(plus8(read))]))).not.toThrow();
     const store: Stmt = { k: 'store', lval: element, value: { k: 'cast', to: T.ptr(T.void()), e: plus8(read) } };
     expect(() => assertDerefsTyped(sfnWith([store]))).not.toThrow();
+  });
+
+  test('refuses one element node shared between a spelled position and a bare one', () => {
+    const read: Expr = { k: 'cast', to: T.s(32), e: element };
+    // the store's own target, read bare in its value
+    const self: Stmt = { k: 'store', lval: element, value: plus8(element) };
+    expect(() => assertDerefsTyped(sfnWith([self]))).toThrow(ContractError);
+    // under a cast in one statement and bare in another, in either order
+    expect(() => assertDerefsTyped(sfnWith([call(read), call(plus8(element))]))).toThrow(ContractError);
+    expect(() => assertDerefsTyped(sfnWith([call(plus8(element)), call(read)]))).toThrow(ContractError);
+    // shared between two spelled positions: a cast node used twice, and a target read under a cast
+    expect(() => assertDerefsTyped(sfnWith([call(read), call(plus8(read))]))).not.toThrow();
+    const update: Stmt = { k: 'store', lval: element, value: { k: 'cast', to: T.ptr(T.void()), e: plus8(read) } };
+    expect(() => assertDerefsTyped(sfnWith([update]))).not.toThrow();
   });
 
   test('leaves an integer array and a local of the same name alone', () => {
