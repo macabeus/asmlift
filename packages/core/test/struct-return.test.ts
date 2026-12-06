@@ -1402,6 +1402,46 @@ describe('a returned struct built in a register by member inserts', () => {
     expect(lift('h15', H15, pair)).toMatch(/ret\.b = 127;\n\s+ret\.a = [^;]*gPA\)\[a0\]\.field_0;\n\s+return ret;/);
   });
 
+  // `extern s32 gA[], gY; struct RH r17(u32 i) { struct RH r; s32 x = gA[i]; r.b = 0x7f; r.a = x;
+  //  gY = 2; return r; }` — the store of gY is behind both inserts and ahead of the word's
+  const R17 =
+    'r17:\n\tldr\tr2, .L12\n\tlsl\tr1, r1, #0x2\n\tadd\tr1, r1, r2\n\tldr\tr2, .L12+0x4\n' +
+    '\tand\tr3, r3, r2\n\tmov\tr2, #0xfe\n\tlsl\tr2, r2, #0xf\n\torr\tr3, r3, r2\n' +
+    '\tldrh\tr2, [r1]\n\tldr\tr1, .L12+0x8\n\tand\tr3, r3, r1\n\torr\tr3, r3, r2\n' +
+    '\tldr\tr2, .L12+0xc\n\tmov\tr1, #0x2\n\tstr\tr1, [r2]\n\tstr\tr3, [r0]\n\tbx\tlr\n' +
+    '.L13:\n\t.align\t2, 0\n.L12:\n\t.word\tgA\n\t.word\t0xffff\n\t.word\t-0x10000\n' +
+    '\t.word\tgY\n';
+  // `struct RQ r10(u32 i, u32 j) { struct RQ r; s32 x = gA[i]; r.a = 1; r.b = x; r.c = j; gY = 2;
+  //  r.d = 5; return r; }` — a member written behind the read's own
+  const R10 =
+    'r10:\n\tpush\t{r4, lr}\n\tldr\tr3, .L33\n\tlsl\tr1, r1, #0x2\n\tadd\tr1, r1, r3\n' +
+    '\tldr\tr3, .L33+0x4\n\tand\tr4, r4, r3\n\tmov\tr3, #0x1\n\torr\tr4, r4, r3\n' +
+    '\tldrb\tr1, [r1]\n\tlsl\tr1, r1, #0x8\n\tldr\tr3, .L33+0x8\n\tand\tr4, r4, r3\n' +
+    '\torr\tr4, r4, r1\n\tlsl\tr2, r2, #0x18\n\tlsr\tr2, r2, #0x8\n\tldr\tr1, .L33+0xc\n' +
+    '\tand\tr4, r4, r1\n\torr\tr4, r4, r2\n\tldr\tr2, .L33+0x10\n\tmov\tr1, #0x2\n' +
+    '\tstr\tr1, [r2]\n\tldr\tr1, .L33+0x14\n\tand\tr4, r4, r1\n\tmov\tr1, #0xa0\n' +
+    '\tlsl\tr1, r1, #0x13\n\torr\tr4, r4, r1\n\tstr\tr4, [r0]\n\tpop\t{r4}\n\tpop\t{r1}\n' +
+    '\tbx\tr1\n.L34:\n\t.align\t2, 0\n.L33:\n\t.word\tgA\n\t.word\t-0x100\n\t.word\t-0xff01\n' +
+    '\t.word\t-0xff0001\n\t.word\tgY\n\t.word\t0xffffff\n';
+  test('and what the source did after the members stays after them', () => {
+    const pair = {
+      params: ['u32'],
+      returns: 'struct RH',
+      returnLayout: { kind: 'struct' as const, members: ['a', 'b'].map((name) => ({ name, type: 'u16' })) },
+    };
+    expect(lift('r17', R17, pair)).toMatch(
+      /v0 = [^;]*gA\)\[a0\]\.field_0;\n\s+ret\.b = 127;\n\s+ret\.a = v0;\n\s+gY = 2;\n\s+return ret;/,
+    );
+    const quad = {
+      params: ['u32', 'u32'],
+      returns: 'struct RQ',
+      returnLayout: { kind: 'struct' as const, members: ['a', 'b', 'c', 'd'].map((name) => ({ name, type: 'u8' })) },
+    };
+    expect(lift('r10', R10, quad)).toMatch(
+      /v0 = [^;]*;\n\s+ret\.a = 1;\n\s+ret\.b = v0;\n\s+ret\.c = [^;]*a1;\n\s+gY = 2;\n\s+ret\.d = 5;\n\s+return ret;/,
+    );
+  });
+
   // `struct RQ c3(u32 x, u32 y, u32 z) { struct RQ r; r.a = x; r.b = x >> 8; r.c = x >> 16;
   //  r.d = x >> 24; gX = y + z; return r; }` — a byte already at its place is `x & 0xff00`
   const C3 =

@@ -307,13 +307,15 @@ function literal(value: number): Stored {
  *     of the chain before the store is reached, since each dominates it.
  *  Any other chain has all its member stores where the word was stored, in the chain's order.
  *
- *  A READ THE COMPILER SANK keeps them there too. `s32 x = gX; r.b = 0x7f; r.a = x;` forms gX's
+ *  A READ THE COMPILER SANK holds the stores ahead of it back. `s32 x = gX; r.b = 0x7f; r.a = x;` forms gX's
  *  address where the source read it and loads the halfword where the insert uses it (combine
  *  folds the load into its one use), while `r.b = 0x7f; r.a = gX;` forms the address beside the
  *  load — and so for any address the read computes: `gA[i]`'s `lsl; add`, `p[i]`'s, `gE[i].w`'s.
  *  So a member whose value is a load through an address the block computed ahead of the chain's
- *  first insert, for nothing that runs ahead of it, was read ahead of the members: the stores
- *  stay at the word store, behind the load, which lifts as the temp the source had. An address
+ *  first insert, for nothing that runs ahead of it, was read ahead of the members: the stores of
+ *  the members written up to that one go behind the load, at its insert, in the chain's order,
+ *  and the load lifts as the temp the source had. Those written after it keep their own place,
+ *  and so does what the source did after the last (`r.b = 0x7f; r.a = x; gY = 2;`). An address
  *  that is itself a read (`gP->w`) or a parameter says nothing of where the source read.
  *
  *  THE STORE AT A JOIN. Where two arms each build the word and return, agbcc's cross-jumping
@@ -517,10 +519,11 @@ function storeInsertedMembers(
   const returning = fn.blocks.filter((b) => b.ops[b.ops.length - 1]?.opcode === 'ret');
   // a member read through an address the block computed ahead of the chain's first insert, for
   // nothing that runs ahead of it: the read the compiler sank to its use (see the note above)
-  const readAhead = (inserts: readonly MemberInsert[]): boolean => {
+  // — the index of the last such member, -1 where there is none
+  const readAhead = (inserts: readonly MemberInsert[]): number => {
     const home = fn.blocks.find((x) => x.ops.includes(inserts[0].at))!;
     const ahead = home.ops.slice(0, home.ops.indexOf(inserts[0].at));
-    return inserts.some(({ value }) => {
+    const sunk = inserts.map(({ value }) => {
       const load = defs.get(value);
       const address = load?.opcode === 'load' ? defs.get(load.operands[0]) : undefined;
       return (
@@ -530,6 +533,7 @@ function storeInsertedMembers(
         !ahead.some((op) => op.operands.includes(address.results[0]))
       );
     });
+    return sunk.lastIndexOf(true);
   };
   for (const { block: b, before, inserts } of plans) {
     for (const { ops, after } of inserts) {
@@ -544,13 +548,17 @@ function storeInsertedMembers(
       }),
     ]);
     const inPlace =
-      !readAhead(inserts) &&
-      ((plans.filter((p) => p.block === b).length === 1 && inserts.every(({ at }) => b.ops.includes(at))) ||
-        (plans.length === 1 && before.opcode === 'store' && returning.every((r) => dominates(b, r))));
+      (plans.filter((p) => p.block === b).length === 1 && inserts.every(({ at }) => b.ops.includes(at))) ||
+      (plans.length === 1 && before.opcode === 'store' && returning.every((r) => dominates(b, r)));
     if (inPlace) {
+      // the stores up to a sunk read's go at its insert together: each later insert of a chain
+      // runs behind the earlier ones and ahead of the word store, so the local ends the same
+      const sunk = readAhead(inserts);
       inserts.forEach(({ at }, k) => {
-        const home = fn.blocks.find((x) => x.ops.includes(at))!;
-        home.ops.splice(home.ops.indexOf(at) + 1, 0, ...stores[k]);
+        if (k >= sunk) {
+          const home = fn.blocks.find((x) => x.ops.includes(at))!;
+          home.ops.splice(home.ops.indexOf(at) + 1, 0, ...(k === sunk ? stores.slice(0, k + 1).flat() : stores[k]));
+        }
       });
     }
     b.ops.splice(b.ops.indexOf(before), before.opcode === 'store' ? 1 : 0, ...(inPlace ? [] : stores.flat()));
