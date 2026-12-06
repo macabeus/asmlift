@@ -518,6 +518,158 @@ const T_SR2 = `t_sr2:
 \t.word\tgR
 `;
 
+// AN ACCESS OF ANOTHER OBJECT counts as one that may be the element where the source may have
+// written it at the element's type: agbcc tells an indexed element from no member of another
+// struct and no escaped frame word by their addresses. Its assembly for
+//   struct Q { struct N *p; int n; };  extern struct Q gP1;  extern struct N *gCur;
+//   extern int gI[4];  extern struct N *const gC[4];  void HN(struct N **);
+//   int a_mem(int i, struct N *n) { gHeads[i] = n; gP1.p = 0; return (int)gHeads[i]; }
+//   int a_frame(int i) { struct N *loc[2]; HN(loc); gHeads[i] = loc[0]; loc[1] = 0; return (int)gHeads[i]; }
+//   int a_scal(int i, struct N *n) { gHeads[i] = n; gCur = 0; return (int)gHeads[i]; }
+//   int a_int(int i, struct N *n, int j) { gHeads[i] = n; gI[j] = 0; return (int)gHeads[i]; }
+//   int a_one(int i, struct N *n) { gHeads[i] = n; return (int)gP1.p; }
+//   void a_loop(int n) { int i; for (i = 0; i < n; i++) gHeads[i] = gP1.p; }
+//   void c_st(int i, struct N *e) { *(struct N **)&gC[i] = e; }
+//   int c_rd(int i) { return (int)gC[i] + (int)gC[i + 1]; }
+// reloads the element after the store to `gP1.p` and to `loc[1]`, and forwards it across the
+// stores to the scalar `gCur` and to the integer array.
+const A_MEM = `a_mem:
+\tldr\tr2, .L3
+\tlsl\tr0, r0, #0x2
+\tadd\tr0, r0, r2
+\tstr\tr1, [r0]
+\tldr\tr2, .L3+0x4
+\tmov\tr1, #0x0
+\tstr\tr1, [r2]
+\tldr\tr0, [r0]
+\tbx\tlr
+.L4:
+.L3:
+\t.word\tgHeads
+\t.word\tgP1
+`;
+
+const A_SCAL = `a_scal:
+\tldr\tr2, .L12
+\tlsl\tr0, r0, #0x2
+\tadd\tr0, r0, r2
+\tstr\tr1, [r0]
+\tldr\tr2, .L12+0x4
+\tmov\tr0, #0x0
+\tstr\tr0, [r2]
+\tadd\tr0, r1, #0
+\tbx\tlr
+.L13:
+.L12:
+\t.word\tgHeads
+\t.word\tgCur
+`;
+
+const A_FRAME = `a_frame:
+\tpush\t{r4, lr}
+\tadd\tsp, sp, #-0x8
+\tadd\tr4, r0, #0
+\tmov\tr0, sp
+\tbl\tHN
+\tldr\tr0, .L33
+\tlsl\tr4, r4, #0x2
+\tadd\tr4, r4, r0
+\tldr\tr0, [sp]
+\tstr\tr0, [r4]
+\tmov\tr0, #0x0
+\tstr\tr0, [sp, #0x4]
+\tldr\tr0, [r4]
+\tadd\tsp, sp, #0x8
+\tpop\t{r4}
+\tpop\t{r1}
+\tbx\tr1
+.L34:
+.L33:
+\t.word\tgHeads
+`;
+
+const A_INT = `a_int:
+\tldr\tr3, .L6
+\tlsl\tr0, r0, #0x2
+\tadd\tr0, r0, r3
+\tstr\tr1, [r0]
+\tldr\tr0, .L6+0x4
+\tlsl\tr2, r2, #0x2
+\tadd\tr2, r2, r0
+\tmov\tr0, #0x0
+\tstr\tr0, [r2]
+\tadd\tr0, r1, #0
+\tbx\tlr
+.L7:
+.L6:
+\t.word\tgHeads
+\t.word\tgI
+`;
+
+const A_ONE = `a_one:
+\tldr\tr2, .L6
+\tlsl\tr0, r0, #0x2
+\tadd\tr0, r0, r2
+\tstr\tr1, [r0]
+\tldr\tr0, .L6+0x4
+\tldr\tr0, [r0]
+\tbx\tlr
+.L7:
+.L6:
+\t.word\tgHeads
+\t.word\tgP1
+`;
+
+const A_LOOP = `a_loop:
+\tpush\t{lr}
+\tcmp\tr0, #0
+\tble\t.L13
+\tldr\tr2, .L17
+\tldr\tr3, .L17+0x4
+\tadd\tr1, r0, #0
+.L15:
+\tldr\tr0, [r2]
+\tstmia\tr3!, {r0}
+\tsub\tr1, r1, #0x1
+\tcmp\tr1, #0
+\tbne\t.L15
+.L13:
+\tpop\t{r0}
+\tbx\tr0
+.L18:
+.L17:
+\t.word\tgP1
+\t.word\tgHeads
+`;
+
+const C_ST = `c_st:
+\tlsl\tr0, r0, #0x2
+\tldr\tr2, .L128
+\tadd\tr0, r0, r2
+\tstr\tr1, [r0]
+\tbx\tlr
+.L129:
+.L128:
+\t.word\tgC
+`;
+
+const C_RD = `c_rd:
+\tldr\tr2, .L134
+\tlsl\tr1, r0, #0x2
+\tadd\tr1, r1, r2
+\tadd\tr0, r0, #0x1
+\tlsl\tr0, r0, #0x2
+\tadd\tr0, r0, r2
+\tldr\tr1, [r1]
+\tldr\tr0, [r0]
+\tadd\tr1, r1, r0
+\tadd\tr0, r1, #0
+\tbx\tlr
+.L135:
+.L134:
+\t.word\tgC
+`;
+
 const ALIAS_DECLS =
   POINTERS +
   'struct N { struct N *next; int v; };\nextern struct N *gHeads[4];\nstruct P { struct E *p; int n; };\n' +
@@ -526,31 +678,91 @@ const ALIAS_DECLS =
   'void t_sr2(int r, int i, int x);\n';
 const ALIAS_MAP: SymbolMap = new Map([...MAP, [0x3000040, [array('gHeads', [4])]]]);
 
+const OTHER_DECLS =
+  'struct N { struct N *next; int v; };\nextern struct N *gHeads[4];\nstruct Q { struct N *p; int n; };\n' +
+  'extern struct Q gP1;\nextern struct N *gCur;\nextern int gI[4];\nextern struct N *const gC[4];\n' +
+  'void HN(struct N **);\nint a_mem(int i, struct N *n);\nint a_frame(int i);\nint a_scal(int i, struct N *n);\n' +
+  'int a_int(int i, struct N *n, int j);\nint a_one(int i, struct N *n);\nvoid a_loop(int n);\n' +
+  'void c_st(int i, struct N *e);\nint c_rd(int i);\n';
+const OTHER_MAP: SymbolMap = new Map([
+  [0x3000040, [array('gHeads', [4])]],
+  [0x3000050, [array('gI', [4], { elemSigned: true })]],
+  [0x3000060, [array('gC', [4])]],
+]);
+
 describe('a word access that may be the element under another type', () => {
-  const subscript = /\b(?:gArr|gHeads|gR)\[/;
+  const subscript = /\b(?:gArr|gHeads|gR|gC)\[/;
   const everySpelling = (name: string, asm: string): string[] =>
     [ALIAS_MAP, null].flatMap((symbols) => [
       lift(name, asm, ALIAS_DECLS, symbols),
       ...enumerateCandidates(name, asm, ARMV4T_AGBCC, optsFor(ALIAS_DECLS, symbols)).map((c) => c.source),
     ]);
 
-  test('through a pointer no name places keeps the array cast, where a store is among them', () => {
+  test('through a pointer no name places keeps the array cast, where a load is carried across a store', () => {
     // a store through the parameter between a store of the element and its reload
     expect(lift('n_push', N_PUSH, ALIAS_DECLS, ALIAS_MAP)).toMatch(
       /p0 = \(s32 \*\)&gHeads;\n {4}p0\[a1\] = \(s32\)a0;\n {4}\*a0 = 0;\n {4}return p0\[a1\];/,
     );
-    // a read through it stored into the element, and the element stored through it
-    expect(lift('t_ld', T_LD, ALIAS_DECLS, ALIAS_MAP)).toContain('((s32 *)&gArr)[a0] = *a1;');
-    expect(lift('t_out', T_OUT, ALIAS_DECLS, ALIAS_MAP)).toContain('*a1 = ((s32 *)&gArr)[a0];');
+    for (const source of everySpelling('n_push', N_PUSH)) {
+      expect(source).not.toMatch(subscript);
+    }
+  });
+
+  test('through one that is read once, or stored once, leaves the subscript: nothing is carried', () => {
+    expect(lift('t_ld', T_LD, ALIAS_DECLS, ALIAS_MAP)).toContain('gArr[a0] = (void *)*a1;');
+    expect(lift('t_out', T_OUT, ALIAS_DECLS, ALIAS_MAP)).toContain('*a1 = (s32)gArr[a0];');
+  });
+
+  test('of a member of another global or of the frame keeps the cast, where a load is carried across', () => {
     for (const [name, asm] of [
-      ['n_push', N_PUSH],
-      ['t_ld', T_LD],
-      ['t_out', T_OUT],
+      ['a_mem', A_MEM],
+      ['a_frame', A_FRAME],
+      // one read of the member, repeated by the loop
+      ['a_loop', A_LOOP],
     ]) {
-      for (const source of everySpelling(name, asm)) {
-        expect(source, name).not.toMatch(subscript);
+      for (const symbols of [OTHER_MAP, null]) {
+        const sources = [
+          lift(name, asm, OTHER_DECLS, symbols),
+          ...enumerateCandidates(name, asm, ARMV4T_AGBCC, optsFor(OTHER_DECLS, symbols)).map((c) => c.source),
+        ];
+        for (const source of sources) {
+          expect(source, name).not.toMatch(subscript);
+        }
       }
     }
+    // one read of the member in a function with no loop is carried across nothing
+    expect(lift('a_one', A_ONE, OTHER_DECLS, null)).toContain('gHeads[a0] = (void *)a1;');
+  });
+
+  test('of a global the context declares a scalar or an array of integers leaves the subscript', () => {
+    for (const symbols of [OTHER_MAP, null]) {
+      expect(lift('a_scal', A_SCAL, OTHER_DECLS, symbols)).toMatch(/gHeads\[a0\] = \(void \*\)a1;\n {4}gCur = 0;/);
+      expect(lift('a_int', A_INT, OTHER_DECLS, symbols)).toMatch(/gHeads\[a0\] = \(void \*\)a1;\n {4}gI\[a2\] = 0;/);
+    }
+  });
+
+  test('a store into an element the context declares const keeps the cast, a read of it the subscript', () => {
+    expect(globalsFromContext(OTHER_DECLS, 'c').arrayElementStorage?.get('gC')).toEqual({
+      storage: { kind: 'unread' },
+      pointer: true,
+      constant: true,
+      dims: [4],
+    });
+    for (const element of [
+      'typedef struct N *const CP;\nextern CP gT[4];\n',
+      'typedef struct N *NP;\nextern const NP gT[4];\n',
+    ]) {
+      expect(globalsFromContext('struct N;\n' + element, 'c').arrayElementStorage?.get('gT')?.constant, element).toBe(
+        true,
+      );
+    }
+    expect(
+      globalsFromContext('extern const char *gT[4];\n', 'c').arrayElementStorage?.get('gT')?.constant,
+    ).toBeUndefined();
+    for (const symbols of [OTHER_MAP, null]) {
+      expect(lift('c_st', C_ST, OTHER_DECLS, symbols)).toContain('((s32 *)&gC)[a0] = a1;');
+    }
+    expect(lift('c_rd', C_RD, OTHER_DECLS, OTHER_MAP)).toContain('(s32)gC[a0]');
   });
 
   test('a read through one, with no store in the function, leaves the subscript', () => {

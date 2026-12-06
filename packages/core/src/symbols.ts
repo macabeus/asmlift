@@ -160,8 +160,9 @@ export interface SymbolInfo {
   elemSigned?: boolean;
   /** the element of a `shape:'array'` is a POINTER by the declaration the output compiles against.
    *  No map states it: the structurer sets it on the shape it reads where the declaration context
-   *  declares the array of pointers (structure/declared-storage.ts `contextPointerElement`) and no
-   *  word access of the function may be the element under another type (`wordAliasesElement`). The
+   *  declares the array of pointers (structure/declared-storage.ts `contextPointerElement`), no
+   *  word access of the function may be the element under another type (`wordAliasesElement`) and
+   *  the function stores into no `const` element (`storesConstElement`). The
    *  bare `gSym[i]` is then a pointer value, read through a cast to the integer the assembly reads
    *  (`(s32)gSym[i]`) and stored through `(void *)` (structure/globalaccess.ts `bareArrayElement`) */
   elemPointer?: true;

@@ -200,7 +200,7 @@ describe('an array the context declares, spelled by an index the assembly eviden
     );
     const at = (name: string) => g.arrayElementStorage?.get(name);
     expect(at('gP')).toEqual({ storage: { kind: 'unread' }, pointer: true, dims: [4] });
-    expect(at('gC')).toEqual({ storage: { kind: 'unread' }, pointer: true, dims: [null] });
+    expect(at('gC')).toEqual({ storage: { kind: 'unread' }, pointer: true, constant: true, dims: [null] });
     expect(at('gQ')).toEqual({ storage: { kind: 'unread' }, pointer: true, dims: [2] });
     expect(at('gA')).toEqual({ storage: { kind: 'unread' }, pointer: true, dims: [2] });
     expect(at('gT')).toEqual({ storage: { kind: 'unread' }, pointer: true, dims: [4] });

@@ -4,9 +4,10 @@
 // (`extensionImmaterial`). structure.ts's declaration-shape override reads these to decide when a
 // bare global name would read or write something other than what the assembly does.
 import { type DemandedBitsIndex, demandedBits } from '../ir/bits';
-import { Fn, Op, Value, defOpMap } from '../ir/core';
+import { Block, Fn, Op, Value, defOpMap, successorsOf } from '../ir/core';
 import { qualifiedBy } from '../ir/discipline';
-import type { DeclaredArrayStorage, DeclaredStorage } from '../proto-context';
+import type { IrType } from '../ir/types';
+import type { ContextGlobals, DeclaredArrayStorage, DeclaredStorage } from '../proto-context';
 import type { SymbolInfo } from '../symbols';
 import type { UseSite } from './analysis';
 
@@ -150,46 +151,63 @@ export function contextPointerElement(
 }
 
 /** The word accesses of a function that decide whether an array of pointers may be spelled by its
- *  declared subscript ({@link contextPointerElement}): the globals a four-byte access reaches by
- *  name, and whether one reaches memory NO NAME PLACES.
+ *  declared subscript ({@link contextPointerElement}), counted per object: each global a four-byte
+ *  access reaches by name, and the ones NO GLOBAL'S NAME PLACES.
  *
  *  The declared subscript reads and writes the element at its DECLARED type, a pointer, where every
- *  other word access of a lift is an `s32`. Those are two alias sets to a compiler that analyses
- *  aliasing by type (agbcc at -O2, each pointer type a set of its own), which then forwards an
- *  element across an `s32` store and an `s32` read across an element store: over
+ *  word access the lift spells through a cast is an `s32`. Those are two alias sets to a compiler
+ *  that analyses aliasing by type (agbcc at -O2, each pointer type a set of its own), which then
+ *  forwards an element across an `s32` store and an `s32` read across an element store: over
  *  `extern struct N *gHeads[4];`, `gHeads[a1] = (void *)a0; *a0 = 0; return (s32)gHeads[a1];`
  *  returns `a0` with no reload, where the assembly reloads the slot and the cast spelling
- *  `((s32 *)&gHeads)[a1]`, an `s32` like the store between, does too. So the subscript stands only
- *  in a function where no word access under another type can be the element, or none of them
- *  stores ({@link wordAliasesElement}). Two kinds can be:
+ *  `((s32 *)&gHeads)[a1]`, an `s32` like the store between, does too. The source may have written
+ *  that other access at the element's own type, and where it did the compiler kept the reload. It
+ *  does so whatever object the other access names: agbcc tells an indexed element from no member
+ *  of another struct, no element of another array and no escaped frame word by their addresses
+ *  (`gHeads[i] = n; gP1.p = 0; return (int)gHeads[i];` reloads, and so does a store to a local
+ *  `struct N *loc[2]` a callee was handed). So the subscript stands only where no LOAD can be
+ *  carried across a STORE of the other spelling ({@link wordAliasesElement}).
  *
- *  - one the names do not place: through a parameter, a loaded pointer, a call's result or a join
- *    of addresses (a walk over the array itself is one);
- *  - one of the array's own that the subscript may not spell: a constant cell past the declared
- *    extent, a struct view of a row, a qualified access. Which of them it spells is the
- *    structurer's, so the array's accesses are trusted to one spelling only where each is the
- *    indexed element access of the name itself (`subscripted`).
+ *  Two kinds of object are never the other spelling, whatever is stored through them:
  *
- *  An access of ANOTHER named global, of the frame or of a literal address is a different object
- *  whatever its type, and an access narrower than a word was never in the `s32` set the cast
- *  spelling reads through. Not asked in program order: the read that precedes the store is refused
- *  with the one that follows it. */
+ *  - a global the context declares a SCALAR (`extern struct N *gCur;`, `extern int gS;`): agbcc
+ *    forwards an indexed element across a store to one whatever its type
+ *    (`gHeads[i] = n; gCur = 0; return (int)gHeads[i];` returns `n` with no reload), as the lift
+ *    does;
+ *  - a global the context declares an ARRAY OF INTEGERS, floats or enums: its element is no
+ *    pointer in the source either.
+ *
+ *  And an array's own accesses are trusted to one spelling only where each is the indexed element
+ *  access of the name itself (`subscripted`): which of the others the subscript spells (a constant
+ *  cell past the declared extent, a struct view of a row, a qualified access) is the structurer's.
+ *
+ *  An access narrower than a word was never in the `s32` set the cast spelling reads through. */
 export interface WordAccesses {
-  /** per named global a four-byte access reaches: how many reach it, whether a store is among
-   *  them, and whether every one is `aload`/`astore` of the bare name, unqualified */
-  named: ReadonlyMap<string, { count: number; stored: boolean; subscripted: boolean }>;
-  /** the four-byte accesses no name, frame object or literal address places: `none`, `read` only,
-   *  or `stored` where a store is among them */
-  unplaced: 'none' | 'read' | 'stored';
+  /** per named global a four-byte access reaches: how many reach it, how many of them load,
+   *  whether a store is among them, and whether every one is `aload`/`astore` of the bare name,
+   *  unqualified */
+  named: ReadonlyMap<string, WordCount & { subscripted: boolean }>;
+  /** the four-byte accesses no global's name places: through a parameter, a loaded pointer, a
+   *  call's result or a join of addresses (a walk over the array itself is one), of the frame, and
+   *  of a literal address */
+  unplaced: WordCount;
+  /** whether the function has a loop: a load in one is repeated, so it can be carried across a
+   *  store with no second access of its object in sight */
+  loops: boolean;
 }
 
-const FRAME = '';
+/** The four-byte accesses of one object ({@link WordAccesses}). */
+interface WordCount {
+  count: number;
+  loads: number;
+  stored: boolean;
+}
+
 const LITERAL = '#';
 
 export function wordAccesses(fn: Fn): WordAccesses {
   const defs = defOpMap(fn);
-  // the object an address is derived from: a global's name, FRAME, LITERAL for a constant, null
-  // where nothing places it
+  // the global an address is derived from, or null where no name places it
   const rootOf = (v: Value, depth = 0): string | null => {
     const d = defs.get(v);
     if (d === undefined || depth > 64) {
@@ -198,8 +216,6 @@ export function wordAccesses(fn: Fn): WordAccesses {
     switch (d.opcode) {
       case 'gaddr':
         return d.attrs.sym as string;
-      case 'laddr':
-        return FRAME;
       case 'const':
         return LITERAL;
       case 'sub': {
@@ -221,52 +237,123 @@ export function wordAccesses(fn: Fn): WordAccesses {
         return null;
     }
   };
-  const named = new Map<string, { count: number; stored: boolean; subscripted: boolean }>();
-  let unplacedRead = false;
-  let unplacedStored = false;
+  const named = new Map<string, WordCount & { subscripted: boolean }>();
+  const unplaced: WordCount = { count: 0, loads: 0, stored: false };
   for (const b of fn.blocks) {
     for (const op of b.ops) {
       const flat = op.opcode === 'load' || op.opcode === 'store';
       if (!flat && op.opcode !== 'aload' && op.opcode !== 'astore') {
         continue;
       }
-      // a struct-array element's `elemSize` is its stride, and its member's width is not asked
-      const word = flat ? op.attrs.width === 4 : op.attrs.fieldOff !== undefined || op.attrs.elemSize === 4;
+      // a struct-array element's `elemSize` is its stride: the width is its member's, which the
+      // recovered element states (raise/struct-arrays.ts), and a member it does not is a word
+      const word = flat
+        ? op.attrs.width === 4
+        : op.attrs.fieldOff !== undefined
+          ? !narrowMember(op.operands[0].type, op.attrs.fieldOff as number)
+          : op.attrs.elemSize === 4;
       if (!word) {
         continue;
       }
       const stored = op.opcode === 'store' || op.opcode === 'astore';
       const root = rootOf(op.operands[0]);
-      if (root === null) {
-        unplacedRead ||= !stored;
-        unplacedStored ||= stored;
-      } else if (root !== FRAME && root !== LITERAL) {
-        const seen = named.get(root) ?? { count: 0, stored: false, subscripted: true };
-        named.set(root, {
-          count: seen.count + 1,
-          stored: seen.stored || stored,
-          subscripted:
-            seen.subscripted &&
-            !flat &&
-            op.attrs.fieldOff === undefined &&
-            defs.get(op.operands[0])?.opcode === 'gaddr' &&
-            qualifiedBy(op) === null,
-        });
+      if (root === null || root === LITERAL) {
+        unplaced.count++;
+        unplaced.loads += stored ? 0 : 1;
+        unplaced.stored ||= stored;
+        continue;
       }
+      const seen = named.get(root) ?? { count: 0, loads: 0, stored: false, subscripted: true };
+      named.set(root, {
+        count: seen.count + 1,
+        loads: seen.loads + (stored ? 0 : 1),
+        stored: seen.stored || stored,
+        subscripted:
+          seen.subscripted &&
+          !flat &&
+          op.attrs.fieldOff === undefined &&
+          defs.get(op.operands[0])?.opcode === 'gaddr' &&
+          qualifiedBy(op) === null,
+      });
     }
   }
-  return { named, unplaced: unplacedStored ? 'stored' : unplacedRead ? 'read' : 'none' };
+  return { named, unplaced, loops: hasCycle(fn) };
+}
+
+/** Whether the member at `off` of the struct `base` points at is an integer narrower than a word. */
+function narrowMember(base: IrType, off: number): boolean {
+  const member =
+    base.kind === 'ptr' && base.to.kind === 'struct' ? base.to.fields.find((f) => f.off === off) : undefined;
+  return member?.type.kind === 'int' && member.type.width < 32;
+}
+
+/** Whether a block of the function reaches itself. */
+function hasCycle(fn: Fn): boolean {
+  const done = new Set<Block>();
+  const open = new Set<Block>();
+  const visit = (b: Block): boolean => {
+    if (open.has(b)) {
+      return true;
+    }
+    if (done.has(b)) {
+      return false;
+    }
+    open.add(b);
+    const cyclic = successorsOf(b).some(visit);
+    open.delete(b);
+    done.add(b);
+    return cyclic;
+  };
+  return fn.blocks.length > 0 && visit(fn.blocks[0]);
 }
 
 /** Whether a word access of the function may be an element of the array `name` under another type
- *  than the declared subscript's ({@link WordAccesses}): one no name places, or one of the array's
- *  own where they are not known to share a spelling, with a store among those and the array's. */
-export function wordAliasesElement(words: WordAccesses, name: string): boolean {
+ *  than the declared subscript's ({@link WordAccesses}), with a load one spelling makes carried
+ *  across a store the other makes. `apart` names the globals whose accesses are never the other
+ *  spelling. Three cases:
+ *
+ *  - the array's own accesses are not known to share a spelling, and one stores;
+ *  - an element is loaded where another object is stored through;
+ *  - an element is stored where another object is loaded.
+ *
+ *  A load is carried only where something repeats it: a second access of its object, or a loop.
+ *  `gSel[b] = &script;` beside one read of `gMons[b].status` in a function with no loop is spelled
+ *  by the subscript. Not asked in program order: the read that precedes the store is refused with
+ *  the one that follows it. */
+export function wordAliasesElement(words: WordAccesses, name: string, apart: (name: string) => boolean): boolean {
   const own = words.named.get(name);
-  if (words.unplaced !== 'stored' && own?.stored !== true) {
+  if (own === undefined) {
     return false;
   }
-  return words.unplaced !== 'none' || (own !== undefined && own.count > 1 && !own.subscripted);
+  if (own.stored && own.count > 1 && !own.subscripted) {
+    return true;
+  }
+  const carried = (o: WordCount): boolean => o.loads > 0 && (words.loops || o.count > 1);
+  const others = [words.unplaced, ...[...words.named].flatMap(([n, o]) => (n === name || apart(n) ? [] : [o]))];
+  return (carried(own) && others.some((o) => o.stored)) || (own.stored && others.some((o) => carried(o)));
+}
+
+/** Whether the function stores into an element the context declares `const`
+ *  (`extern struct E *const gC[4];`): the declared subscript would assign to it, which IDO and mwcc
+ *  refuse where agbcc and gcc warn, and the cast `((s32 *)&gC)[i] = v` compiles on all of them. */
+export function storesConstElement(words: WordAccesses, name: string, declared: DeclaredArrayStorage): boolean {
+  return declared.constant === true && words.named.get(name)?.stored === true;
+}
+
+/** Whether a global the context declares is never the element of an array of pointers under
+ *  another type ({@link WordAccesses}): a scalar, or an array of integers, floats or enums. A type
+ *  the context cannot read is neither. */
+export function declaredApartFromPointerElements(
+  context: Pick<ContextGlobals, 'declared' | 'storage' | 'arrayElementStorage'>,
+  name: string,
+): boolean {
+  if (!context.declared.has(name)) {
+    return false;
+  }
+  const plain = (s: DeclaredStorage | undefined): boolean =>
+    s?.kind === 'integer' || s?.kind === 'float' || s?.kind === 'enum';
+  const element = context.arrayElementStorage?.get(name);
+  return element !== undefined ? element.pointer !== true && plain(element.storage) : plain(context.storage.get(name));
 }
 
 /** Whether the array a context declares states something a map's array shape does not: another

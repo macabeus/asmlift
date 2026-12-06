@@ -173,6 +173,9 @@ export interface DeclaredArrayStorage {
    *  attributed one too, as {@link ContextGlobals.pointers} reads an object). Its `storage` stays
    *  `unread`: the bare `gArr[i]` is a pointer value, which no integer shape reads. */
   pointer?: true;
+  /** the pointer element is itself `const` (`extern struct E *const gC[4];`, or through a typedef):
+   *  an assignment to the bare `gC[i]` is one a compiler may refuse */
+  constant?: true;
   /** outermost first: `null` where unsized, `undefined` where no constant this reads */
   dims: (number | null | undefined)[];
 }
@@ -322,6 +325,8 @@ function arrayScalarElement(
 ): DeclaredArrayStorage | undefined {
   const dims: (number | null | undefined)[] = [];
   let cur = t;
+  // a qualifier on a type with no derivation but arrays left qualifies the element
+  let constant = false;
   for (let hops = 0; hops < 16; hops++) {
     let k = 0;
     for (; cur.derivations[k]?.kind === 'array'; k++) {
@@ -337,6 +342,7 @@ function arrayScalarElement(
       break;
     }
     // no derivation left: the element is the base type, which may name an array typedef
+    constant ||= cur.qualifiers.includes('const');
     const name = nameOf(cur);
     const next = name === undefined ? undefined : (table.typedefs.get(name) ?? written.get(name));
     if (
@@ -359,8 +365,31 @@ function arrayScalarElement(
   return {
     storage: plain ? declaredStorage(element, table, written, tokens) : { kind: 'unread' },
     ...(pointer ? { pointer: true as const } : {}),
+    ...(pointer && (constant || constPointer(element, written)) ? { constant: true as const } : {}),
     dims,
   };
+}
+
+/** Whether the pointer `t` declares is `const` itself: on its own derivation, or on a typedef name
+ *  or the pointer derivation the typedefs reach as written (`writtenDerivation`). */
+function constPointer(t: DeclaredType, written: ReadonlyMap<string, DeclaredType>): boolean {
+  let cur = t;
+  for (let hops = 0; hops < 16; hops++) {
+    const [first] = cur.derivations;
+    if (first !== undefined) {
+      return first.kind === 'pointer' && first.qualifiers.includes('const');
+    }
+    if (cur.qualifiers.includes('const')) {
+      return true;
+    }
+    const name = nameOf(cur);
+    const next = name === undefined ? undefined : written.get(name);
+    if (next === undefined || nameOf(next) === name) {
+      return false;
+    }
+    cur = next;
+  }
+  return false;
 }
 
 /** The struct or union element of an object declared `t`, where its declarator makes it an array of

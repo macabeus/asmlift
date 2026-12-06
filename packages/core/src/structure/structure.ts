@@ -173,9 +173,11 @@ import {
   contextPointerElement,
   contextShapeAgrees,
   contextShapeContradicts,
+  declaredApartFromPointerElements,
   extensionImmaterial,
   mappedStorage,
   storageDisagrees,
+  storesConstElement,
   wordAccesses,
   wordAliasesElement,
 } from './declared-storage';
@@ -1093,20 +1095,32 @@ function structureRanked(
   // index is scaled. Not under C++, which converts `void *` into no typed pointer element.
   //
   // AND ONLY WHERE NO OTHER WORD ACCESS MAY BE THE ELEMENT. The declared subscript is typed the
-  // pointer the context declares, every other word access of the lift an `s32`, and agbcc at -O2
-  // forwards across a store of another alias set: `gHeads[a1] = (void *)a0; *a0 = 0;
-  // return (s32)gHeads[a1];` loses the reload the assembly makes. A function with a word access
-  // no name places, or with accesses of the array the subscript may not all spell, and a store
-  // among those and the array's own, keeps the array cast for that array (declared-storage.ts
-  // `wordAliasesElement`). Asked once per structuring and only where a context array of pointers
-  // is reached.
+  // pointer the context declares, a word access the lift spells through a cast an `s32`, and agbcc
+  // at -O2 forwards across a store of another alias set: `gHeads[a1] = (void *)a0; *a0 = 0;
+  // return (s32)gHeads[a1];` loses the reload the assembly makes. A function where a load of one
+  // spelling can be carried across a store of the other keeps the array cast for that array:
+  // through a pointer no name places, a member of another global, an escaped frame word, or the
+  // array's own accesses where the subscript may not spell them all (declared-storage.ts
+  // `wordAliasesElement`). A global the context declares a scalar or an array of integers is never
+  // the other spelling (`declaredApartFromPointerElements`).
+  //
+  // NOR WHERE THE FUNCTION STORES INTO A `const` ELEMENT (`extern struct E *const gC[4];`): the
+  // bare `gC[i] = v` is an assignment IDO and mwcc refuse (`storesConstElement`).
+  //
+  // Asked once per structuring and only where a context array of pointers is reached.
   const pointerElements = dialect !== 'c++';
   let words: WordAccesses | undefined;
-  const declaredPointerElement = (n: string, si: SymbolInfo, extentsRead: boolean): boolean =>
-    pointerElements &&
-    contextGlobals?.declared.has(n) === true &&
-    contextPointerElement(contextGlobals.arrayElementStorage?.get(n), si, extentsRead) &&
-    !wordAliasesElement((words ??= wordAccesses(fn)), n);
+  const declaredPointerElement = (n: string, si: SymbolInfo, extentsRead: boolean): boolean => {
+    const declared = contextGlobals?.declared.has(n) === true ? contextGlobals.arrayElementStorage?.get(n) : undefined;
+    if (!pointerElements || contextGlobals === undefined || !contextPointerElement(declared, si, extentsRead)) {
+      return false;
+    }
+    words ??= wordAccesses(fn);
+    return (
+      !storesConstElement(words, n, declared!) &&
+      !wordAliasesElement(words, n, (g) => declaredApartFromPointerElements(contextGlobals, g))
+    );
+  };
   const agrees = (n: string, si: SymbolInfo): boolean =>
     contextGlobals === undefined ||
     !contextGlobals.declared.has(n) ||
