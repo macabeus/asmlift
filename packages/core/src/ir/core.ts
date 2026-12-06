@@ -247,6 +247,10 @@ export interface ParamObservation {
   deadHome: boolean;
   /** the first entry-block write to this parameter's own register is a value the parameter feeds */
   selfRedefined: boolean;
+  /** the machine read this parameter behind entry-block code the lift has since deleted
+   *  (frontend/own-struct-return.ts `storeInsertedMembers`), so an extension of it that now leads
+   *  the function did not lead the machine's */
+  behindDeleted?: true;
 }
 
 export type ParamEvidence = ReadonlyMap<Value, ParamObservation>;

@@ -10,12 +10,14 @@ import {
   type WordCtx,
   constMask,
   constWord,
+  demandedBits,
   mayAlwaysHold,
   overwrittenReads,
+  possibleBits,
   provableBits,
   storeForwards,
 } from '../src/ir/bits';
-import { type Block, type Op, type Value, mkOp, mkValue } from '../src/ir/core';
+import { type Block, type Fn, type Op, type Value, mkOp, mkValue } from '../src/ir/core';
 import { T } from '../src/ir/types';
 
 const v = (): Value => mkValue(T.s(32));
@@ -110,6 +112,87 @@ describe('provableBits — what the instruction itself proves', () => {
     expect(provableBits(ctx(defs), def(defs, 'or', { imm: 0x4000 }, [byte]))).toBe(15);
     expect(provableBits(ctx(defs), def(defs, 'or', {}, [byte, def(defs, 'const', { value: -2 })]))).toBe(32);
     expect(provableBits(ctx(defs), def(defs, 'xor', {}, [byte, v()]))).toBe(32);
+  });
+});
+
+describe('possibleBits — the bits a value may set', () => {
+  test('a value nothing narrows may set all 32', () => {
+    const defs = new Map<Value, Op>();
+    expect(possibleBits(ctx(defs), v())).toBe(-1);
+    expect(possibleBits(ctx(defs), def(defs, 'shr_s', { imm: 8 }, [v()]))).toBe(-1);
+  });
+
+  test('an and keeps what every operand may set, an or what any may, and a shift moves it', () => {
+    const defs = new Map<Value, Op>();
+    const byte1 = def(defs, 'and', {}, [v(), def(defs, 'shl', { imm: 8 }, [def(defs, 'const', { value: 0xff })])]);
+    expect(possibleBits(ctx(defs), byte1)).toBe(0xff00);
+    expect(possibleBits(ctx(defs), def(defs, 'shr_u', { imm: 8 }, [byte1]))).toBe(0xff);
+    expect(possibleBits(ctx(defs), def(defs, 'shl', { imm: 16 }, [byte1]))).toBe(0xff000000 | 0);
+    const loaded = def(defs, 'load', { width: 1, off: 0, signed: false }, [v()]);
+    expect(possibleBits(ctx(defs), def(defs, 'or', {}, [loaded, def(defs, 'const', { value: 0x100 })]))).toBe(0x1ff);
+    expect(possibleBits(ctx(defs), def(defs, 'zext', { width: 8 }, [v()]))).toBe(0xff);
+    // a sign-extending load sets the high bits
+    const signed = def(defs, 'load', { width: 1, off: 0, signed: true }, [v()]);
+    expect(possibleBits(ctx(defs), def(defs, 'shl', { imm: 16 }, [signed]))).toBe(0xffff0000 | 0);
+  });
+
+  test('a block parameter may set what any in-edge passes, and all 32 round a loop', () => {
+    const defs = new Map<Value, Op>();
+    const [flag, carried, entry] = [v(), v(), v()];
+    const incoming = new Map<Value, (Value | undefined)[]>([
+      [flag, [def(defs, 'const', { value: 0 }), def(defs, 'const', { value: 1 })]],
+      [carried, [def(defs, 'const', { value: 1 }), def(defs, 'shl', { imm: 1 }, [carried])]],
+      [entry, []],
+    ]);
+    expect(possibleBits({ defs, incoming }, flag)).toBe(1);
+    expect(possibleBits({ defs, incoming }, def(defs, 'shl', { imm: 16 }, [flag]))).toBe(0x10000);
+    expect(possibleBits({ defs, incoming }, carried)).toBe(-1);
+    // a parameter no edge passes (the function's own) and an edge that passes nothing are unbounded
+    expect(possibleBits({ defs, incoming }, entry)).toBe(-1);
+    expect(possibleBits({ defs, incoming: new Map([[flag, [undefined]]]) }, flag)).toBe(-1);
+  });
+});
+
+describe('demandedBits — the bits of a value any reader needs', () => {
+  // one block of `ops`, the last a whole-word store of `stored`
+  const fnOf = (defs: Map<Value, Op>, stored: Value): Fn => {
+    const store = mkOp('store', { operands: [v(), stored], attrs: { off: 0, width: 4 } });
+    return { name: 'f', blocks: [{ id: 0, params: [], ops: [...defs.values(), store] }] } as unknown as Fn;
+  };
+
+  test('an and with a constant needs what the constant keeps, an or what it leaves clear', () => {
+    const defs = new Map<Value, Op>();
+    const [root, x] = [v(), v()];
+    const low = def(defs, 'and', {}, [root, def(defs, 'const', { value: 0xffff })]);
+    expect(demandedBits(fnOf(defs, low), root, false)).toBe(0xffff);
+    const set = def(defs, 'or', {}, [low, def(defs, 'const', { value: 0xff })]);
+    expect(demandedBits(fnOf(defs, set), root, false)).toBe(0xff00);
+    // an or with a value that varies passes every bit on
+    expect(demandedBits(fnOf(defs, def(defs, 'or', {}, [low, x])), root, false)).toBe(0xffff);
+  });
+
+  test('the constant may be built: a shift of one, or the complement of one', () => {
+    const defs = new Map<Value, Op>();
+    const root = v();
+    const top = def(defs, 'shl', { imm: 24 }, [def(defs, 'const', { value: 0xff })]);
+    const set = def(defs, 'or', {}, [root, top]);
+    expect(demandedBits(fnOf(defs, set), root, false)).toBe(0x00ffffff);
+    const cleared = def(defs, 'and', {}, [set, def(defs, 'not', {}, [def(defs, 'const', { value: 0xffff })])]);
+    expect(demandedBits(fnOf(defs, cleared), root, false)).toBe(0x00ff0000);
+  });
+
+  test('inserts that between them replace every bit leave none needed, through every reader', () => {
+    const defs = new Map<Value, Op>();
+    const [root, a, b] = [v(), v(), v()];
+    const insert = (word: Value, keep: number, x: Value) =>
+      def(defs, 'or', {}, [def(defs, 'and', {}, [word, def(defs, 'const', { value: keep })]), x]);
+    const one = insert(insert(root, -0x10000, a), 0xffff, b);
+    const other = insert(insert(root, 0xffff, b), -0x10000, a);
+    const fn = fnOf(defs, one);
+    fn.blocks[0].ops.push(mkOp('store', { operands: [v(), other], attrs: { off: 0, width: 4 } }));
+    expect(demandedBits(fn, root, false)).toBe(0);
+    // one member left out is its bits needed
+    expect(demandedBits(fnOf(defs, insert(root, -0x10000, a)), root, false)).toBe(0xffff0000);
   });
 });
 

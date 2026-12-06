@@ -938,6 +938,563 @@ test('a struct with floating members copied whole as words reads those members a
 // gW = s.a; gW2 = s.b;` is `mov r0, sp / bl mk8 / ldr r1, [sp] / ldr r2, [sp, #0x4]`. The callee
 // declared to return the struct through memory owns `[0, sizeof)` of the address it is handed, so
 // the word at [sp,#4] is the temp's member, not an SSA slot beside it.
+// THE WORD BUILT IN A REGISTER (frontend/own-struct-return.ts `storeInsertedMembers`). agbcc keeps
+// `struct R { u16 a; u8 b; u8 pad; } r;` in a register it never sets, writes each member as an
+// `and`/`orr` insert on it and stores the word through r0. Every fixture not marked otherwise is
+// agbcc's output at the corpus flags for the source above it.
+describe('a returned struct built in a register by member inserts', () => {
+  const members = [
+    { name: 'a', type: 'u16' },
+    { name: 'b', type: 'u8' },
+    { name: 'pad', type: 'u8' },
+  ];
+  const R = (...params: string[]) => ({
+    params,
+    returns: 'struct R',
+    returnLayout: { kind: 'struct' as const, members },
+  });
+  const USE = { params: ['s32'], returnsVoid: true };
+  const lift = (name: string, asm: string, proto: object, target = ARMV4T_AGBCC) =>
+    decompile(name, asm, target, { prototypes: { [name]: proto, use: USE } } as DecompileOptions).source;
+
+  // `struct R q1(u16 x, u8 y) { struct R r; r.a = x; r.b = y; return r; }`
+  const Q1 =
+    'q1:\n\tpush\t{r4, lr}\n\tlsl\tr1, r1, #0x10\n\tlsr\tr1, r1, #0x10\n\tlsl\tr2, r2, #0x18\n' +
+    '\tldr\tr3, .L3\n\tand\tr4, r4, r3\n\torr\tr4, r4, r1\n\tlsr\tr2, r2, #0x8\n\tldr\tr1, .L3+0x4\n' +
+    '\tand\tr4, r4, r1\n\torr\tr4, r4, r2\n\tstr\tr4, [r0]\n\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n.L4:\n' +
+    '\t.align\t2, 0\n.L3:\n\t.word\t-0x10000\n\t.word\t-0xff0001\n\t.align\t2, 0\n';
+  test('each insert is a store to the member whose bits it replaces', () => {
+    const source = lift('q1', Q1, R('u16', 'u8'));
+    expect(source).toMatch(
+      /struct R q1\(u16 a0, u8 a1\) \{\n\s+struct R ret;\n\s+ret\.a = a0;\n\s+ret\.b = a1;\n\s+return ret;\n\}/,
+    );
+  });
+
+  // `extern s32 gX; struct R q2(u32 z, u32 w, u8 y) { struct R r; r.a = 0; r.b = y; gX = z + w;
+  //  return r; }` — the `and` alone
+  const Q2 =
+    'q2:\n\tpush\t{r4, r5, lr}\n\tlsl\tr3, r3, #0x18\n\tldr\tr4, .L3\n\tand\tr5, r5, r4\n' +
+    '\tlsr\tr3, r3, #0x8\n\tldr\tr4, .L3+0x4\n\tand\tr5, r5, r4\n\torr\tr5, r5, r3\n\tldr\tr3, .L3+0x8\n' +
+    '\tadd\tr1, r1, r2\n\tstr\tr1, [r3]\n\tstr\tr5, [r0]\n\tpop\t{r4, r5}\n\tpop\t{r1}\n\tbx\tr1\n.L4:\n' +
+    '\t.align\t2, 0\n.L3:\n\t.word\t-0x10000\n\t.word\t-0xff0001\n\t.word\tgX\n';
+  // `… q3(u32 z, u32 w, u16 x) { … r.a = x; r.b = 5; gX = z + w; … }` — `mov r3, #0xa0; lsl r3, #0xb`
+  const Q3 =
+    'q3:\n\tpush\t{r4, r5, lr}\n\tlsl\tr3, r3, #0x10\n\tlsr\tr3, r3, #0x10\n\tldr\tr4, .L6\n' +
+    '\tand\tr5, r5, r4\n\torr\tr5, r5, r3\n\tldr\tr3, .L6+0x4\n\tand\tr5, r5, r3\n\tmov\tr3, #0xa0\n' +
+    '\tlsl\tr3, r3, #0xb\n\torr\tr5, r5, r3\n\tldr\tr3, .L6+0x8\n\tadd\tr1, r1, r2\n\tstr\tr1, [r3]\n' +
+    '\tstr\tr5, [r0]\n\tpop\t{r4, r5}\n\tpop\t{r1}\n\tbx\tr1\n.L7:\n\t.align\t2, 0\n.L6:\n' +
+    '\t.word\t-0x10000\n\t.word\t-0xff0001\n\t.word\tgX\n';
+  // `… q4(u32 z, u32 w, u16 x) { … r.a = 0xffff; r.pad = x; gX = z + w; … }` — the `orr` alone,
+  // and a member that ends the word, whose value nothing truncates
+  const Q4 =
+    'q4:\n\tpush\t{r4, r5, lr}\n\tldr\tr4, .L9\n\torr\tr5, r5, r4\n\tlsl\tr3, r3, #0x18\n' +
+    '\tldr\tr4, .L9+0x4\n\tand\tr5, r5, r4\n\torr\tr5, r5, r3\n\tldr\tr3, .L9+0x8\n\tadd\tr1, r1, r2\n' +
+    '\tstr\tr1, [r3]\n\tstr\tr5, [r0]\n\tpop\t{r4, r5}\n\tpop\t{r1}\n\tbx\tr1\n.L10:\n\t.align\t2, 0\n' +
+    '.L9:\n\t.word\t0xffff\n\t.word\t0xffffff\n\t.word\tgX\n';
+  test('a member cleared, set to a constant, or set to all ones is that constant stored', () => {
+    expect(lift('q2', Q2, R('u32', 'u32', 'u8'))).toMatch(/ret\.a = 0;\n\s+ret\.b = a2;\n\s+gX = /);
+    expect(lift('q3', Q3, R('u32', 'u32', 'u16'))).toMatch(/ret\.a = a2;\n\s+ret\.b = 5;\n\s+gX = /);
+    expect(lift('q4', Q4, R('u32', 'u32', 'u16'))).toMatch(/ret\.a = 65535;\n\s+ret\.pad = a2;\n\s+gX = /);
+  });
+
+  // `struct R q5(s32 x) { struct R r; r.a = x; r.b = x >> 3; return r; }` — `asr #3; lsl #24; lsr #8`
+  const Q5 =
+    'q5:\n\tpush\t{r4, lr}\n\tlsl\tr2, r1, #0x10\n\tlsr\tr2, r2, #0x10\n\tldr\tr3, .L15\n' +
+    '\tand\tr4, r4, r3\n\torr\tr4, r4, r2\n\tasr\tr1, r1, #0x3\n\tlsl\tr1, r1, #0x18\n' +
+    '\tlsr\tr1, r1, #0x8\n\tldr\tr2, .L15+0x4\n\tand\tr4, r4, r2\n\torr\tr4, r4, r1\n\tstr\tr4, [r0]\n' +
+    '\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n.L16:\n\t.align\t2, 0\n.L15:\n\t.word\t-0x10000\n' +
+    '\t.word\t-0xff0001\n\t.align\t2, 0\n';
+  test('a value truncated onto the member is stored as the truncation', () => {
+    expect(lift('q5', Q5, R('s32'))).toMatch(
+      /struct R ret;\n\s+ret\.a = \(u16\)a0;\n\s+ret\.b = \(u8\)\(a0 >> 3\);\n\s+return ret;/,
+    );
+  });
+
+  // `struct RQ { u8 a; u8 b; u8 c; u8 d; }; struct RQ q6(u32 x, u32 y, u32 z) { struct RQ r;
+  //  r.a = x; r.b = y; r.c = z; r.d = x + y; return r; }` — z is read by its truncation alone, as
+  // q1's `u8 y` is, but its `lsl r3, #0x18` is behind the inserts of `a` and `b`
+  const Q6 =
+    'q6:\n\tpush\t{r4, r5, r6, lr}\n\tlsl\tr4, r1, #0x18\n\tlsr\tr4, r4, #0x18\n\tldr\tr5, .L101\n' +
+    '\tand\tr6, r6, r5\n\torr\tr6, r6, r4\n\tlsl\tr4, r2, #0x18\n\tlsr\tr4, r4, #0x10\n' +
+    '\tldr\tr5, .L101+0x4\n\tand\tr6, r6, r5\n\torr\tr6, r6, r4\n\tlsl\tr3, r3, #0x18\n' +
+    '\tlsr\tr3, r3, #0x8\n\tldr\tr4, .L101+0x8\n\tand\tr6, r6, r4\n\torr\tr6, r6, r3\n\tadd\tr1, r1, r2\n' +
+    '\tlsl\tr1, r1, #0x18\n\tldr\tr2, .L101+0xc\n\tand\tr6, r6, r2\n\torr\tr6, r6, r1\n\tstr\tr6, [r0]\n' +
+    '\tpop\t{r4, r5, r6}\n\tpop\t{r1}\n\tbx\tr1\n.L102:\n\t.align\t2, 0\n.L101:\n\t.word\t-0x100\n' +
+    '\t.word\t-0xff01\n\t.word\t-0xff0001\n\t.word\t0xffffff\n';
+  test('a parameter truncated behind an earlier insert keeps its width', () => {
+    const quad = {
+      returns: 'struct RQ',
+      returnLayout: { kind: 'struct' as const, members: ['a', 'b', 'c', 'd'].map((name) => ({ name, type: 'u8' })) },
+    };
+    const source = lift('q6', Q6, quad);
+    expect(source).toMatch(/q6\(s32 a0, s32 a1, s32 a2\)/);
+    expect(source).toMatch(/ret\.b = \(u8\)a1;\n\s+ret\.c = \(u8\)a2;\n\s+ret\.d = a0 \+ a1;/);
+  });
+
+  const kept = /\*\(s32 \*\)&ret = /;
+
+  // `struct R q8(struct R *p, u16 x) { struct R r = *p; r.a = x; return r; }` — the word is `*p`'s
+  const Q8 =
+    'q8:\n\tlsl\tr2, r2, #0x10\n\tlsr\tr2, r2, #0x10\n\tldr\tr1, [r1]\n\tldr\tr3, .L3\n' +
+    '\tand\tr1, r1, r3\n\torr\tr1, r1, r2\n\tstr\tr1, [r0]\n\tbx\tlr\n.L4:\n\t.align\t2, 0\n.L3:\n' +
+    '\t.word\t-0x10000\n\t.align\t2, 0\n';
+  test('a word rooted at anything but a register never set stays the word', () => {
+    expect(lift('q8', Q8, R('struct R *', 'u16'))).toMatch(kept);
+  });
+
+  // `struct R wth(u32 x, u32 y, struct R r) { r.a = x; r.b = y; return r; }` — the word is the
+  // by-value argument in r3. Under a declaration that leaves that argument out, r3 is never set
+  const WTH =
+    'wth:\n\tpush\t{r4, lr}\n\tlsl\tr1, r1, #0x10\n\tlsr\tr1, r1, #0x10\n\tldr\tr4, .L3\n' +
+    '\tand\tr4, r4, r3\n\torr\tr1, r1, r4\n\tlsl\tr2, r2, #0x18\n\tlsr\tr2, r2, #0x8\n\tldr\tr3, .L3+0x4\n' +
+    '\tand\tr3, r3, r1\n\torr\tr2, r2, r3\n\tstr\tr2, [r0]\n\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n.L4:\n' +
+    '\t.align\t2, 0\n.L3:\n\t.word\t-0x10000\n\t.word\t-0xff0001\n';
+  // `struct R q12(u8 y) { struct R r; r.a = 0; r.b = y; return r; }` — a local agbcc put in r3,
+  // which the machine code does not tell from that argument
+  const Q12 =
+    'q12:\n\tlsl\tr1, r1, #0x18\n\tldr\tr2, .L6\n\tand\tr3, r3, r2\n\tlsr\tr1, r1, #0x8\n' +
+    '\tldr\tr2, .L6+0x4\n\tand\tr3, r3, r2\n\torr\tr3, r3, r1\n\tstr\tr3, [r0]\n\tbx\tlr\n.L7:\n' +
+    '\t.align\t2, 0\n.L6:\n\t.word\t-0x10000\n\t.word\t-0xff0001\n\t.align\t2, 0\n';
+  // `struct R w2(u32 x, u32 y, struct R r) { struct R t; if (x) { t = r; use(1); } t.a = y;
+  //  t.b = x; return t; }` — r3 is copied into r7 on one path only, so the word's root is the join
+  // of two registers never set, which collapses to one keyed r7
+  const W2 =
+    'w2:\n\tpush\t{r4, r5, r6, r7, lr}\n\tadd\tr6, r0, #0\n\tadd\tr5, r1, #0\n\tadd\tr4, r2, #0\n' +
+    '\tcmp\tr5, #0\n\tbeq\t.L7\n\tadd\tr7, r3, #0\n\tmov\tr0, #0x1\n\tbl\tuse\n.L7:\n' +
+    '\tlsl\tr2, r4, #0x10\n\tlsr\tr2, r2, #0x10\n\tldr\tr0, .L8\n\tand\tr0, r0, r7\n' +
+    '\torr\tr2, r2, r0\n\tlsl\tr1, r5, #0x18\n\tlsr\tr1, r1, #0x8\n\tldr\tr0, .L8+0x4\n' +
+    '\tand\tr0, r0, r2\n\torr\tr1, r1, r0\n\tstr\tr1, [r6]\n\tadd\tr0, r6, #0\n' +
+    '\tpop\t{r4, r5, r6, r7}\n\tpop\t{r1}\n\tbx\tr1\n.L9:\n\t.align\t2, 0\n.L8:\n' +
+    '\t.word\t-0x10000\n\t.word\t-0xff0001\n';
+  test('a word rooted at an argument register never set stays the word, with its marker', () => {
+    const short = lift('wth', WTH, R('u32', 'u32'));
+    expect(short).toMatch(kept);
+    expect(short).toMatch(/uninit_r3/);
+    expect(lift('q12', Q12, R('u8'))).toMatch(/uninit_r3[^]*\*\(s32 \*\)&ret = /);
+    // the argument register a collapsed join absorbed
+    expect(lift('w2', W2, R('u32', 'u32'))).toMatch(/uninit_r7[^]*\*\(s32 \*\)&ret = /);
+  });
+
+  // `struct RQ l0(void) { struct RQ r; r.a = gX; r.b = 1; r.c = 2; r.d = 3; return r; }` — a leaf's
+  // word is in r3, and the four inserts leave none of its bits
+  const L0 =
+    'l0:\n\tldr\tr1, .L24\n\tldrb\tr2, [r1]\n\tldr\tr1, .L24+0x4\n\tand\tr3, r3, r1\n' +
+    '\torr\tr3, r3, r2\n\tldr\tr1, .L24+0x8\n\tand\tr3, r3, r1\n\tmov\tr1, #0x80\n' +
+    '\tlsl\tr1, r1, #0x1\n\torr\tr3, r3, r1\n\tldr\tr1, .L24+0xc\n\tand\tr3, r3, r1\n' +
+    '\tmov\tr1, #0x80\n\tlsl\tr1, r1, #0xa\n\torr\tr3, r3, r1\n\tldr\tr1, .L24+0x10\n' +
+    '\tand\tr3, r3, r1\n\tmov\tr1, #0xc0\n\tlsl\tr1, r1, #0x12\n\torr\tr3, r3, r1\n' +
+    '\tstr\tr3, [r0]\n\tbx\tlr\n.L25:\n\t.align\t2, 0\n.L24:\n\t.word\tgX\n\t.word\t-0x100\n' +
+    '\t.word\t-0xff01\n\t.word\t-0xff0001\n\t.word\t0xffffff\n';
+  test('a word over an argument register whose every bit the inserts replace is the member stores', () => {
+    const quad = {
+      params: [],
+      returns: 'struct RQ',
+      returnLayout: { kind: 'struct' as const, members: ['a', 'b', 'c', 'd'].map((name) => ({ name, type: 'u8' })) },
+    };
+    const stores = /struct RQ l0\(void\) \{[^]*ret\.b = 1;\n\s+ret\.c = 2;\n\s+ret\.d = 3;\n\s+return ret;/;
+    expect(lift('l0', L0, quad)).toMatch(stores);
+    // under a context declaration r3 is no parameter either: nothing of it is read
+    const context = decompile('l0', L0, ARMV4T_AGBCC, { ownContextProto: quad } as DecompileOptions);
+    expect(context.source).toMatch(stores);
+    expect(context.ownArityNotes).toEqual([]);
+    // three of the four members written leave r3's last byte in the word
+    const three = L0.replace(
+      '\tldr\tr1, .L24+0x10\n\tand\tr3, r3, r1\n\tmov\tr1, #0xc0\n\tlsl\tr1, r1, #0x12\n\torr\tr3, r3, r1\n',
+      '',
+    );
+    expect(three).not.toBe(L0);
+    expect(lift('l0', three, quad)).toMatch(/uninit_r3[^]*\*\(s32 \*\)&ret = /);
+    expect(decompile('l0', three, ARMV4T_AGBCC, { ownContextProto: quad } as DecompileOptions).ownArityNotes).toEqual([
+      expect.stringMatching(/the body reads r3 past it/),
+    ]);
+  });
+
+  // `struct R o1(u32 x, u32 y, u32 z) { struct R r; r.a = x; r.b = y; r.pad = 0xff; return r; }` —
+  // the member's all-ones is built, `mov r1, #0xff; lsl r1, r1, #0x18`, where 0xffff is a pool word
+  const O1 =
+    'o1:\n\tpush\t{r4, lr}\n\tlsl\tr1, r1, #0x10\n\tlsr\tr1, r1, #0x10\n\tldr\tr3, .L24\n' +
+    '\tand\tr4, r4, r3\n\torr\tr4, r4, r1\n\tlsl\tr2, r2, #0x18\n\tlsr\tr2, r2, #0x8\n' +
+    '\tldr\tr1, .L24+0x4\n\tand\tr4, r4, r1\n\torr\tr4, r4, r2\n\tmov\tr1, #0xff\n' +
+    '\tlsl\tr1, r1, #0x18\n\torr\tr4, r4, r1\n\tstr\tr4, [r0]\n\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n' +
+    '.L25:\n\t.align\t2, 0\n.L24:\n\t.word\t-0x10000\n\t.word\t-0xff0001\n';
+  // `struct RQ j2(void) { struct RQ r; r.a = gX; r.b = 1; r.c = 2; r.d = 0xff; return r; }` — a leaf,
+  // its word in r3, whose last byte the built all-ones replaces
+  const J2 =
+    'j2:\n\tldr\tr1, .L45\n\tldrb\tr2, [r1]\n\tldr\tr1, .L45+0x4\n\tand\tr3, r3, r1\n' +
+    '\torr\tr3, r3, r2\n\tldr\tr1, .L45+0x8\n\tand\tr3, r3, r1\n\tmov\tr1, #0x80\n\tlsl\tr1, r1, #0x1\n' +
+    '\torr\tr3, r3, r1\n\tldr\tr1, .L45+0xc\n\tand\tr3, r3, r1\n\tmov\tr1, #0x80\n\tlsl\tr1, r1, #0xa\n' +
+    '\torr\tr3, r3, r1\n\tmov\tr1, #0xff\n\tlsl\tr1, r1, #0x18\n\torr\tr3, r3, r1\n\tstr\tr3, [r0]\n' +
+    '\tbx\tlr\n.L46:\n\t.align\t2, 0\n.L45:\n\t.word\tgX\n\t.word\t-0x100\n\t.word\t-0xff01\n' +
+    '\t.word\t-0xff0001\n';
+  // `extern u8 gB[]; struct RQ j1(void) { struct RQ r; if (gX) { r.a = 1; r.b = 2; r.c = 3;
+  //  r.d = gB[0]; return r; } r.a = gB[1]; r.b = 5; r.c = 6; r.d = 7; return r; }` — a leaf whose two
+  // arms both read r2 and meet at `orr r2, r2, r0; str r2, [r3]`
+  const J1 =
+    'j1:\n\tadd\tr3, r0, #0\n\tldr\tr0, .L40\n\tldr\tr0, [r0]\n\tcmp\tr0, #0\n\tbeq\t.L38\n' +
+    '\tldr\tr0, .L40+0x4\n\tand\tr2, r2, r0\n\tmov\tr0, #0x1\n\torr\tr2, r2, r0\n\tldr\tr0, .L40+0x8\n' +
+    '\tand\tr2, r2, r0\n\tmov\tr0, #0x80\n\tlsl\tr0, r0, #0x2\n\torr\tr2, r2, r0\n\tldr\tr0, .L40+0xc\n' +
+    '\tand\tr2, r2, r0\n\tmov\tr0, #0xc0\n\tlsl\tr0, r0, #0xa\n\torr\tr2, r2, r0\n' +
+    '\tldr\tr0, .L40+0x10\n\tldrb\tr0, [r0]\n\tlsl\tr0, r0, #0x18\n\tldr\tr1, .L40+0x14\n' +
+    '\tand\tr2, r2, r1\n\tb\t.L39\n.L41:\n\t.align\t2, 0\n.L40:\n\t.word\tgX\n\t.word\t-0x100\n' +
+    '\t.word\t-0xff01\n\t.word\t-0xff0001\n\t.word\tgB\n\t.word\t0xffffff\n.L38:\n\tldr\tr0, .L42\n' +
+    '\tldrb\tr1, [r0, #0x1]\n\tldr\tr0, .L42+0x4\n\tand\tr2, r2, r0\n\torr\tr2, r2, r1\n' +
+    '\tldr\tr0, .L42+0x8\n\tand\tr2, r2, r0\n\tmov\tr0, #0xa0\n\tlsl\tr0, r0, #0x3\n\torr\tr2, r2, r0\n' +
+    '\tldr\tr0, .L42+0xc\n\tand\tr2, r2, r0\n\tmov\tr0, #0xc0\n\tlsl\tr0, r0, #0xb\n\torr\tr2, r2, r0\n' +
+    '\tldr\tr0, .L42+0x10\n\tand\tr2, r2, r0\n\tmov\tr0, #0xe0\n\tlsl\tr0, r0, #0x13\n.L39:\n' +
+    '\torr\tr2, r2, r0\n\tstr\tr2, [r3]\n\tadd\tr0, r3, #0\n\tbx\tlr\n.L43:\n\t.align\t2, 0\n.L42:\n' +
+    '\t.word\tgB\n\t.word\t-0x100\n\t.word\t-0xff01\n\t.word\t-0xff0001\n\t.word\t0xffffff\n';
+  test('all ones built by a shift is the member set to all ones, and replaces its bits of the word', () => {
+    expect(lift('o1', O1, R('u32', 'u32', 'u32'))).toMatch(
+      /ret\.a = \(u16\)a0;\n\s+ret\.b = \(u8\)a1;\n\s+ret\.pad = 255;\n\s+return ret;/,
+    );
+    const quad = {
+      params: [],
+      returns: 'struct RQ',
+      returnLayout: { kind: 'struct' as const, members: ['a', 'b', 'c', 'd'].map((name) => ({ name, type: 'u8' })) },
+    };
+    const j2 = decompile('j2', J2, ARMV4T_AGBCC, { ownContextProto: quad } as DecompileOptions);
+    expect(j2.source).toMatch(/struct RQ j2\(void\) \{[^]*ret\.c = 2;\n\s+ret\.d = 255;\n\s+return ret;/);
+    expect(j2.ownArityNotes).toEqual([]);
+    const j1 = decompile('j1', J1, ARMV4T_AGBCC, { ownContextProto: quad } as DecompileOptions);
+    expect(j1.source).toMatch(
+      /struct RQ j1\(void\) \{[^]*ret\.c = 3;\n\s+ret\.d = \*p0;\n\s+\} else \{\n\s+ret\.a = p0\[1\];[^]*ret\.d = 7;\n\s+\}\n\s+return ret;/,
+    );
+    expect(j1.source).not.toMatch(/uninit|&ret/);
+    expect(j1.ownArityNotes).toEqual([]);
+  });
+
+  // `extern s32 gX; extern u8 gB[]; struct R d5(u32 x, u32 y, u32 z) { struct R r; gX = x; r.a = y;
+  //  r.pad = z; gB[(u8)z] = y; return r; }` — the inserts sit between the two global stores
+  const D5 =
+    'd5:\n\tpush\t{r4, r5, lr}\n\tldr\tr4, .L15\n\tstr\tr1, [r4]\n\tlsl\tr1, r2, #0x10\n' +
+    '\tlsr\tr1, r1, #0x10\n\tldr\tr4, .L15+0x4\n\tand\tr5, r5, r4\n\torr\tr5, r5, r1\n' +
+    '\tlsl\tr3, r3, #0x18\n\tlsr\tr4, r3, #0x18\n\tldr\tr1, .L15+0x8\n\tand\tr5, r5, r1\n' +
+    '\torr\tr5, r5, r3\n\tldr\tr1, .L15+0xc\n\tadd\tr4, r4, r1\n\tstrb\tr2, [r4]\n' +
+    '\tstr\tr5, [r0]\n\tpop\t{r4, r5}\n\tpop\t{r1}\n\tbx\tr1\n.L16:\n\t.align\t2, 0\n.L15:\n' +
+    '\t.word\tgX\n\t.word\t-0x10000\n\t.word\t0xffffff\n\t.word\tgB\n';
+  // `struct R e1(u32 x, u32 y, u32 z) { struct R r; r.a = x; if (z) use(1); r.b = y; return r; }`
+  // — the insert of `a` is a block ahead of the one that stores the word
+  const E1 =
+    'e1:\n\tpush\t{r4, r5, r6, lr}\n\tadd\tr6, r0, #0\n\tadd\tr5, r2, #0\n\tlsl\tr1, r1, #0x10\n' +
+    '\tlsr\tr1, r1, #0x10\n\tldr\tr0, .L4\n\tand\tr4, r4, r0\n\torr\tr4, r4, r1\n\tcmp\tr3, #0\n' +
+    '\tbeq\t.L3\n\tmov\tr0, #0x1\n\tbl\tuse\n.L3:\n\tlsl\tr0, r5, #0x18\n\tlsr\tr0, r0, #0x8\n' +
+    '\tldr\tr1, .L4+0x4\n\tand\tr4, r4, r1\n\torr\tr4, r4, r0\n\tstr\tr4, [r6]\n' +
+    '\tadd\tr0, r6, #0\n\tpop\t{r4, r5, r6}\n\tpop\t{r1}\n\tbx\tr1\n.L5:\n\t.align\t2, 0\n.L4:\n' +
+    '\t.word\t-0x10000\n\t.word\t-0xff0001\n';
+  test('each member store sits where its insert did, among the other statements', () => {
+    expect(lift('d5', D5, R('u32', 'u32', 'u32'))).toMatch(
+      /gX = a0;\n\s+ret\.a = \(u16\)a1;\n\s+ret\.pad = a2;\n\s+[^\n]*gB[^\n]* = a1;\n\s+return ret;/,
+    );
+    expect(lift('e1', E1, R('u32', 'u32', 'u32'))).toMatch(
+      /ret\.a = [^\n]*a0;\n\s+if \(a2 != 0\) use\(1\);\n\s+ret\.b = \(u8\)a1;\n\s+return ret;/,
+    );
+  });
+
+  // `extern u16 gA; extern s32 gX; struct R q7(u32 z, u16 x, u8 y) { struct R r; gX = z; r.a = x;
+  //  if (y) { r.b = y; gA = r.a; } return r; }` — the word with `a` inserted is read back by
+  // `gA = r.a` and joins at the store
+  const Q7 =
+    'q7:\n\tpush\t{r4, r5, lr}\n\tadd\tr5, r0, #0\n\tlsl\tr2, r2, #0x10\n\tlsr\tr2, r2, #0x10\n' +
+    '\tlsl\tr3, r3, #0x18\n\tlsr\tr3, r3, #0x18\n\tldr\tr0, .L4\n\tstr\tr1, [r0]\n\tldr\tr0, .L4+0x4\n' +
+    '\tand\tr4, r4, r0\n\torr\tr4, r4, r2\n\tcmp\tr3, #0\n\tbeq\t.L3\n\tlsl\tr0, r3, #0x10\n' +
+    '\tldr\tr1, .L4+0x8\n\tand\tr4, r4, r1\n\torr\tr4, r4, r0\n\tldr\tr0, .L4+0xc\n\tstrh\tr4, [r0]\n' +
+    '.L3:\n\tstr\tr4, [r5]\n\tadd\tr0, r5, #0\n\tpop\t{r4, r5}\n\tpop\t{r1}\n\tbx\tr1\n.L5:\n' +
+    '\t.align\t2, 0\n.L4:\n\t.word\tgX\n\t.word\t-0x10000\n\t.word\t-0xff0001\n\t.word\tgA\n';
+  test('a word something else reads, or that reaches its store through a join, stays the word', () => {
+    const q7 = lift('q7', Q7, R('u32', 'u16', 'u8'));
+    expect(q7).toMatch(kept);
+    expect(q7).toMatch(/uninit_r4/);
+  });
+
+  // `extern s32 gX; struct R q9(u32 z, u16 x, u8 y) { struct R r; if (y) { r.a = x; r.b = y;
+  //  return r; } r.a = 0xffff; gX = z; return r; }` — cross-jumping leaves one `str` where the two
+  // arms meet
+  const Q9 =
+    'q9:\n\tpush\t{r4, r5, r6, lr}\n\tadd\tr5, r0, #0\n\tadd\tr6, r1, #0\n\tlsl\tr2, r2, #0x10\n' +
+    '\tlsr\tr2, r2, #0x10\n\tlsl\tr3, r3, #0x18\n\tlsr\tr1, r3, #0x18\n\tcmp\tr1, #0\n\tbeq\t.L3\n' +
+    '\tldr\tr0, .L5\n\tand\tr4, r4, r0\n\torr\tr4, r4, r2\n\tlsl\tr1, r1, #0x10\n\tldr\tr0, .L5+0x4\n' +
+    '\tand\tr4, r4, r0\n\torr\tr4, r4, r1\n\tb\t.L4\n.L6:\n\t.align\t2, 0\n.L5:\n\t.word\t-0x10000\n' +
+    '\t.word\t-0xff0001\n.L3:\n\tldr\tr0, .L7\n\torr\tr4, r4, r0\n\tldr\tr0, .L7+0x4\n\tstr\tr6, [r0]\n' +
+    '.L4:\n\tstr\tr4, [r5]\n\tadd\tr0, r5, #0\n\tpop\t{r4, r5, r6}\n\tpop\t{r1}\n\tbx\tr1\n.L8:\n' +
+    '\t.align\t2, 0\n.L7:\n\t.word\t0xffff\n\t.word\tgX\n';
+  // `struct E { u16 lo; u16 hi; u8 kind; }; struct R q10(struct E *e, u32 n, u16 x) { struct R r;
+  //  u32 i; for (i = 0; i < n; i++) { if (x >= e[i].lo && x <= e[i].hi) { r.a = e[i].lo;
+  //  r.b = e[i].kind; return r; } } r.a = 0xffff; return r; }`
+  const Q10 =
+    'q10:\n\tpush\t{r4, r5, r6, r7, lr}\n\tadd\tr6, r0, #0\n\tadd\tr5, r2, #0\n\tlsl\tr3, r3, #0x10\n' +
+    '\tlsr\tr3, r3, #0x10\n\tmov\tr2, #0x0\n\tcmp\tr2, r5\n\tbcs\t.L4\n\tldr\tr0, .L10\n\tmov\tip, r0\n' +
+    '.L6:\n\tldrh\tr0, [r1]\n\tcmp\tr3, r0\n\tbcc\t.L5\n\tldrh\tr7, [r1, #0x2]\n\tcmp\tr3, r7\n' +
+    '\tbhi\t.L5\n\tmov\tr2, ip\n\tand\tr4, r4, r2\n\torr\tr4, r4, r0\n\tldrb\tr1, [r1, #0x4]\n' +
+    '\tlsl\tr1, r1, #0x10\n\tldr\tr0, .L10+0x4\n\tand\tr4, r4, r0\n\torr\tr4, r4, r1\n\tb\t.L9\n.L11:\n' +
+    '\t.align\t2, 0\n.L10:\n\t.word\t-0x10000\n\t.word\t-0xff0001\n.L5:\n\tadd\tr1, r1, #0x8\n' +
+    '\tadd\tr2, r2, #0x1\n\tcmp\tr2, r5\n\tbcc\t.L6\n.L4:\n\tldr\tr0, .L12\n\torr\tr4, r4, r0\n.L9:\n' +
+    '\tstr\tr4, [r6]\n\tadd\tr0, r6, #0\n\tpop\t{r4, r5, r6, r7}\n\tpop\t{r1}\n\tbx\tr1\n.L13:\n' +
+    '\t.align\t2, 0\n.L12:\n\t.word\t0xffff\n';
+  test('one store where two arms meet is each arm storing its own members', () => {
+    expect(lift('q9', Q9, R('u32', 'u16', 'u8'))).toMatch(
+      /if \(a2 != 0\) \{\n\s+ret\.a = a1;\n\s+ret\.b = a2;\n\s+\} else \{\n\s+ret\.a = 65535;\n\s+gX = a0;\n\s+\}\n\s+return ret;/,
+    );
+    const q10 = lift('q10', Q10, R('struct E *', 'u32', 'u16'));
+    expect(q10).toMatch(
+      /ret\.a = v0->field_0;\n\s+ret\.b = v0->field_4;\n\s+return ret;[^]*ret\.a = 65535;\n\s+return ret;/,
+    );
+    expect(q10).not.toMatch(/uninit|&ret/);
+  });
+
+  // `struct R t1(u32 x, u32 y, u32 z) { struct R r; if (x) { r.a = y; r.b = 1; r.pad = z; return r; }
+  //  r.a = z; r.b = 2; r.pad = y; return r; }` — the arms end in the same `and; orr`, so
+  // cross-jumping merged the insert of `pad` with the `str` and each arm passes the value it takes
+  const T1 =
+    't1:\n\tpush\t{r4, r5, lr}\n\tadd\tr5, r0, #0\n\tcmp\tr1, #0\n\tbeq\t.L3\n\tlsl\tr0, r2, #0x10\n' +
+    '\tlsr\tr0, r0, #0x10\n\tldr\tr1, .L5\n\tand\tr4, r4, r1\n\torr\tr4, r4, r0\n\tldr\tr0, .L5+0x4\n' +
+    '\tand\tr4, r4, r0\n\tmov\tr0, #0x80\n\tlsl\tr0, r0, #0x9\n\torr\tr4, r4, r0\n' +
+    '\tlsl\tr1, r3, #0x18\n\tb\t.L4\n.L6:\n\t.align\t2, 0\n.L5:\n\t.word\t-0x10000\n' +
+    '\t.word\t-0xff0001\n.L3:\n\tlsl\tr0, r3, #0x10\n\tlsr\tr0, r0, #0x10\n\tldr\tr1, .L7\n' +
+    '\tand\tr4, r4, r1\n\torr\tr4, r4, r0\n\tldr\tr0, .L7+0x4\n\tand\tr4, r4, r0\n\tmov\tr0, #0x80\n' +
+    '\tlsl\tr0, r0, #0xa\n\torr\tr4, r4, r0\n\tlsl\tr1, r2, #0x18\n.L4:\n\tldr\tr0, .L7+0x8\n' +
+    '\tand\tr4, r4, r0\n\torr\tr4, r4, r1\n\tstr\tr4, [r5]\n\tadd\tr0, r5, #0\n\tpop\t{r4, r5}\n' +
+    '\tpop\t{r1}\n\tbx\tr1\n.L8:\n\t.align\t2, 0\n.L7:\n\t.word\t-0x10000\n\t.word\t-0xff0001\n' +
+    '\t.word\t0xffffff\n';
+  // `extern u8 gB[]; … t4(…) { … if (x) { r.a = y; r.b = gB[z]; return r; } r.a = 0xffff; return r; }`
+  // — the shared `orr` is the insert of `b` in one arm and of `a`, all ones, in the other
+  const T4 =
+    't4:\n\tpush\t{r4, r5, lr}\n\tadd\tr5, r0, #0\n\tcmp\tr1, #0\n\tbeq\t.L17\n\tlsl\tr0, r2, #0x10\n' +
+    '\tlsr\tr0, r0, #0x10\n\tldr\tr1, .L19\n\tand\tr4, r4, r1\n\torr\tr4, r4, r0\n\tldr\tr0, .L19+0x4\n' +
+    '\tadd\tr0, r3, r0\n\tldrb\tr0, [r0]\n\tlsl\tr0, r0, #0x10\n\tldr\tr1, .L19+0x8\n' +
+    '\tand\tr4, r4, r1\n\tb\t.L18\n.L20:\n\t.align\t2, 0\n.L19:\n\t.word\t-0x10000\n\t.word\tgB\n' +
+    '\t.word\t-0xff0001\n.L17:\n\tldr\tr0, .L21\n.L18:\n\torr\tr4, r4, r0\n\tstr\tr4, [r5]\n' +
+    '\tadd\tr0, r5, #0\n\tpop\t{r4, r5}\n\tpop\t{r1}\n\tbx\tr1\n.L22:\n\t.align\t2, 0\n.L21:\n' +
+    '\t.word\t0xffff\n';
+  // `… t7(…) { … if (x) { r.a = y; r.b = 1; r.pad = z; gX = y; return r; } r.a = z; r.b = 2;
+  //  r.pad = y; gX = y; return r; }` — the store to gX is merged too, and stays where the arms meet
+  const T7 =
+    't7:\n\tpush\t{r4, r5, lr}\n\tadd\tr5, r0, #0\n\tcmp\tr1, #0\n\tbeq\t.L73\n\tlsl\tr0, r2, #0x10\n' +
+    '\tlsr\tr0, r0, #0x10\n\tldr\tr1, .L75\n\tand\tr4, r4, r1\n\torr\tr4, r4, r0\n\tldr\tr0, .L75+0x4\n' +
+    '\tand\tr4, r4, r0\n\tmov\tr0, #0x80\n\tlsl\tr0, r0, #0x9\n\torr\tr4, r4, r0\n' +
+    '\tlsl\tr1, r3, #0x18\n\tb\t.L74\n.L76:\n\t.align\t2, 0\n.L75:\n\t.word\t-0x10000\n' +
+    '\t.word\t-0xff0001\n.L73:\n\tlsl\tr0, r3, #0x10\n\tlsr\tr0, r0, #0x10\n\tldr\tr1, .L77\n' +
+    '\tand\tr4, r4, r1\n\torr\tr4, r4, r0\n\tldr\tr0, .L77+0x4\n\tand\tr4, r4, r0\n\tmov\tr0, #0x80\n' +
+    '\tlsl\tr0, r0, #0xa\n\torr\tr4, r4, r0\n\tlsl\tr1, r2, #0x18\n.L74:\n\tldr\tr0, .L77+0x8\n' +
+    '\tand\tr4, r4, r0\n\torr\tr4, r4, r1\n\tldr\tr0, .L77+0xc\n\tstr\tr2, [r0]\n\tstr\tr4, [r5]\n' +
+    '\tadd\tr0, r5, #0\n\tpop\t{r4, r5}\n\tpop\t{r1}\n\tbx\tr1\n.L78:\n\t.align\t2, 0\n.L77:\n' +
+    '\t.word\t-0x10000\n\t.word\t-0xff0001\n\t.word\t0xffffff\n\t.word\tgX\n';
+  // `… t5(…) { … if (x) { r.a = y; r.b = 1; gX = 1; r.pad = 7; return r; } r.a = z; r.b = 2; gX = 1;
+  //  r.pad = 7; return r; }` — the merged tail is the `orr` of `b`, the store to gX and the insert
+  // of `pad`, whose constant is computed where the arms meet
+  const T5 =
+    't5:\n\tpush\t{r4, r5, lr}\n\tadd\tr5, r0, #0\n\tcmp\tr1, #0\n\tbeq\t.L59\n\tlsl\tr0, r2, #0x10\n' +
+    '\tlsr\tr0, r0, #0x10\n\tldr\tr1, .L61\n\tand\tr4, r4, r1\n\torr\tr4, r4, r0\n\tldr\tr0, .L61+0x4\n' +
+    '\tand\tr4, r4, r0\n\tmov\tr0, #0x80\n\tlsl\tr0, r0, #0x9\n\tb\t.L60\n.L62:\n\t.align\t2, 0\n' +
+    '.L61:\n\t.word\t-0x10000\n\t.word\t-0xff0001\n.L59:\n\tlsl\tr0, r3, #0x10\n\tlsr\tr0, r0, #0x10\n' +
+    '\tldr\tr1, .L63\n\tand\tr4, r4, r1\n\torr\tr4, r4, r0\n\tldr\tr0, .L63+0x4\n\tand\tr4, r4, r0\n' +
+    '\tmov\tr0, #0x80\n\tlsl\tr0, r0, #0xa\n.L60:\n\torr\tr4, r4, r0\n\tldr\tr1, .L63+0x8\n' +
+    '\tmov\tr0, #0x1\n\tstr\tr0, [r1]\n\tldr\tr0, .L63+0xc\n\tand\tr4, r4, r0\n\tmov\tr0, #0xe0\n' +
+    '\tlsl\tr0, r0, #0x13\n\torr\tr4, r4, r0\n\tstr\tr4, [r5]\n\tadd\tr0, r5, #0\n\tpop\t{r4, r5}\n' +
+    '\tpop\t{r1}\n\tbx\tr1\n.L64:\n\t.align\t2, 0\n.L63:\n\t.word\t-0x10000\n\t.word\t-0xff0001\n' +
+    '\t.word\tgX\n\t.word\t0xffffff\n';
+  test('a store the arms share their last inserts with is still each arm storing its own members', () => {
+    const three = R('u32', 'u32', 'u32');
+    expect(lift('t1', T1, three)).toMatch(
+      /if \(a0 != 0\) \{\n\s+ret\.a = \(u16\)a1;\n\s+ret\.b = 1;\n\s+ret\.pad = a2;\n\s+\} else \{\n\s+ret\.a = \(u16\)a2;\n\s+ret\.b = 2;\n\s+ret\.pad = a1;\n\s+\}\n\s+return ret;/,
+    );
+    expect(lift('t4', T4, three)).toMatch(
+      /if \(a0 != 0\) \{\n\s+ret\.a = \(u16\)a1;\n\s+ret\.b = \(\(u8 \*\)&gB\)\[a2\];\n\s+\} else \{\n\s+ret\.a = 65535;\n\s+\}\n\s+return ret;/,
+    );
+    expect(lift('t7', T7, three)).toMatch(/ret\.pad = a1;\n\s+\}\n\s+gX = a1;\n\s+return ret;/);
+    expect(lift('t5', T5, three)).toMatch(/ret\.b = 2;\n\s+\}\n\s+ret\.pad = 7;\n\s+gX = 1;\n\s+return ret;/);
+    for (const [name, asm] of [
+      ['t1', T1],
+      ['t4', T4],
+      ['t7', T7],
+      ['t5', T5],
+    ]) {
+      expect(lift(name, asm, three)).not.toMatch(/uninit|&ret/);
+    }
+  });
+
+  // `struct R q11(u32 z, u16 x, u8 y) { struct R r; gX = z; r.a = x; if (y) r.b = y; return r; }`
+  // — the word with `a` inserted reaches the join on the branch that skips the insert of `b`
+  const Q11 =
+    'q11:\n\tpush\t{r4, r5, lr}\n\tadd\tr5, r0, #0\n\tlsl\tr2, r2, #0x10\n\tlsr\tr2, r2, #0x10\n' +
+    '\tlsl\tr3, r3, #0x18\n\tlsr\tr3, r3, #0x18\n\tldr\tr0, .L8\n\tstr\tr1, [r0]\n\tldr\tr0, .L8+0x4\n' +
+    '\tand\tr4, r4, r0\n\torr\tr4, r4, r2\n\tcmp\tr3, #0\n\tbeq\t.L7\n\tlsl\tr1, r3, #0x10\n' +
+    '\tldr\tr0, .L8+0x8\n\tand\tr4, r4, r0\n\torr\tr4, r4, r1\n.L7:\n\tstr\tr4, [r5]\n\tadd\tr0, r5, #0\n' +
+    '\tpop\t{r4, r5}\n\tpop\t{r1}\n\tbx\tr1\n.L9:\n\t.align\t2, 0\n.L8:\n\t.word\tgX\n\t.word\t-0x10000\n' +
+    '\t.word\t-0xff0001\n';
+  test('a join one arm reaches on a conditional branch stays the word', () => {
+    const q11 = lift('q11', Q11, R('u32', 'u16', 'u8'));
+    expect(q11).toMatch(kept);
+    expect(q11).toMatch(/uninit_r4/);
+  });
+
+  test('an insert over bits no integer member declares stays the word', () => {
+    // the declarations here are not the compiled ones: `pad` an array, and `b` a wider member
+    const array = {
+      ...R('u16'),
+      returnLayout: {
+        kind: 'struct' as const,
+        members: [...members.slice(0, 2), { name: 'pad', type: 'u8', dims: [1] }],
+      },
+    };
+    expect(lift('q4', Q4, array)).toMatch(kept);
+    const wide = {
+      ...R('u16', 'u8'),
+      returnLayout: { kind: 'struct' as const, members: [members[0], { name: 'b', type: 'u16' }] },
+    };
+    expect(lift('q1', Q1, wide)).toMatch(kept);
+  });
+
+  // `extern s32 gX; struct RH { u16 a; u16 b; }; struct RH g1(void) { struct RH r; s32 x = gX;
+  //  r.b = 0x7f; r.a = x & 0xffff; return r; }` — gX's address is formed where the source read
+  // it, and the halfword loaded where the insert uses it
+  const G1 =
+    'g1:\n\tldr\tr2, .L3\n\tldr\tr1, .L3+0x4\n\tand\tr3, r3, r1\n\tmov\tr1, #0xfe\n' +
+    '\tlsl\tr1, r1, #0xf\n\torr\tr3, r3, r1\n\tldrh\tr2, [r2]\n\tldr\tr1, .L3+0x8\n' +
+    '\tand\tr3, r3, r1\n\torr\tr3, r3, r2\n\tstr\tr3, [r0]\n\tbx\tlr\n.L4:\n\t.align\t2, 0\n' +
+    '.L3:\n\t.word\tgX\n\t.word\t0xffff\n\t.word\t-0x10000\n';
+  // `struct RH g2(void) { struct RH r; r.b = 0x7f; r.a = gX; return r; }` — the address beside the load
+  const G2 =
+    'g2:\n\tldr\tr1, .L6\n\tand\tr3, r3, r1\n\tmov\tr1, #0xfe\n\tlsl\tr1, r1, #0xf\n' +
+    '\torr\tr3, r3, r1\n\tldr\tr1, .L6+0x4\n\tldrh\tr2, [r1]\n\tldr\tr1, .L6+0x8\n' +
+    '\tand\tr3, r3, r1\n\torr\tr3, r3, r2\n\tstr\tr3, [r0]\n\tbx\tlr\n.L7:\n\t.align\t2, 0\n' +
+    '.L6:\n\t.word\t0xffff\n\t.word\tgX\n\t.word\t-0x10000\n';
+  test('a member read the compiler sank from ahead of the inserts keeps its read ahead of them', () => {
+    const pair = {
+      params: [],
+      returns: 'struct RH',
+      returnLayout: { kind: 'struct' as const, members: ['a', 'b'].map((name) => ({ name, type: 'u16' })) },
+    };
+    expect(lift('g1', G1, pair)).toMatch(/v0 = gX;\n\s+ret\.b = 127;\n\s+ret\.a = v0;\n\s+return ret;/);
+    expect(lift('g2', G2, pair)).toMatch(/ret\.b = 127;\n\s+ret\.a = gX;\n\s+return ret;/);
+  });
+
+  // `extern u8 gB[]; struct RH h8(u32 i) { struct RH r; s32 x = gB[i]; r.b = 0x7f; r.a = x; return r; }`
+  // — the element's address is computed where the source read it
+  const H8 =
+    'h8:\n\tldr\tr2, .L39\n\tadd\tr1, r1, r2\n\tldr\tr2, .L39+0x4\n\tand\tr3, r3, r2\n' +
+    '\tmov\tr2, #0xfe\n\tlsl\tr2, r2, #0xf\n\torr\tr3, r3, r2\n\tldrb\tr2, [r1]\n\tldr\tr1, .L39+0x8\n' +
+    '\tand\tr3, r3, r1\n\torr\tr3, r3, r2\n\tstr\tr3, [r0]\n\tbx\tlr\n.L40:\n\t.align\t2, 0\n.L39:\n' +
+    '\t.word\tgB\n\t.word\t0xffff\n\t.word\t-0x10000\n';
+  // `extern s32 *gPA; struct RH h14(u32 i) { struct RH r; s32 x = gPA[i]; r.b = 0x7f; r.a = x;
+  //  return r; }` — the pointer is loaded and indexed ahead of the inserts
+  const H14 =
+    'h14:\n\tldr\tr2, .L15\n\tldr\tr2, [r2]\n\tlsl\tr1, r1, #0x2\n\tadd\tr1, r1, r2\n' +
+    '\tldr\tr2, .L15+0x4\n\tand\tr3, r3, r2\n\tmov\tr2, #0xfe\n\tlsl\tr2, r2, #0xf\n\torr\tr3, r3, r2\n' +
+    '\tldrh\tr2, [r1]\n\tldr\tr1, .L15+0x8\n\tand\tr3, r3, r1\n\torr\tr3, r3, r2\n\tstr\tr3, [r0]\n' +
+    '\tbx\tlr\n.L16:\n\t.align\t2, 0\n.L15:\n\t.word\tgPA\n\t.word\t0xffff\n\t.word\t-0x10000\n';
+  // `struct RH h15(u32 i) { struct RH r; r.b = 0x7f; r.a = gPA[i]; return r; }` — and here beside
+  // the load
+  const H15 =
+    'h15:\n\tldr\tr2, .L18\n\tand\tr3, r3, r2\n\tmov\tr2, #0xfe\n\tlsl\tr2, r2, #0xf\n' +
+    '\torr\tr3, r3, r2\n\tldr\tr2, .L18+0x4\n\tldr\tr2, [r2]\n\tlsl\tr1, r1, #0x2\n\tadd\tr1, r1, r2\n' +
+    '\tldrh\tr2, [r1]\n\tldr\tr1, .L18+0x8\n\tand\tr3, r3, r1\n\torr\tr3, r3, r2\n\tstr\tr3, [r0]\n' +
+    '\tbx\tlr\n.L19:\n\t.align\t2, 0\n.L18:\n\t.word\t0xffff\n\t.word\tgPA\n\t.word\t-0x10000\n';
+  test('so does a read through an address computed ahead of the inserts', () => {
+    const pair = {
+      params: ['u32'],
+      returns: 'struct RH',
+      returnLayout: { kind: 'struct' as const, members: ['a', 'b'].map((name) => ({ name, type: 'u16' })) },
+    };
+    expect(lift('h8', H8, pair)).toMatch(
+      /v0 = \(\(u8 \*\)&gB\)\[a0\];\n\s+ret\.b = 127;\n\s+ret\.a = v0;\n\s+return ret;/,
+    );
+    expect(lift('h14', H14, pair)).toMatch(/v0 = [^;]*gPA\)\[a0\]\.field_0;\n\s+ret\.b = 127;\n\s+ret\.a = v0;\n/);
+    expect(lift('h15', H15, pair)).toMatch(/ret\.b = 127;\n\s+ret\.a = [^;]*gPA\)\[a0\]\.field_0;\n\s+return ret;/);
+  });
+
+  // `extern s32 gA[], gY; struct RH r17(u32 i) { struct RH r; s32 x = gA[i]; r.b = 0x7f; r.a = x;
+  //  gY = 2; return r; }` — the store of gY is behind both inserts and ahead of the word's
+  const R17 =
+    'r17:\n\tldr\tr2, .L12\n\tlsl\tr1, r1, #0x2\n\tadd\tr1, r1, r2\n\tldr\tr2, .L12+0x4\n' +
+    '\tand\tr3, r3, r2\n\tmov\tr2, #0xfe\n\tlsl\tr2, r2, #0xf\n\torr\tr3, r3, r2\n' +
+    '\tldrh\tr2, [r1]\n\tldr\tr1, .L12+0x8\n\tand\tr3, r3, r1\n\torr\tr3, r3, r2\n' +
+    '\tldr\tr2, .L12+0xc\n\tmov\tr1, #0x2\n\tstr\tr1, [r2]\n\tstr\tr3, [r0]\n\tbx\tlr\n' +
+    '.L13:\n\t.align\t2, 0\n.L12:\n\t.word\tgA\n\t.word\t0xffff\n\t.word\t-0x10000\n' +
+    '\t.word\tgY\n';
+  // `struct RQ r10(u32 i, u32 j) { struct RQ r; s32 x = gA[i]; r.a = 1; r.b = x; r.c = j; gY = 2;
+  //  r.d = 5; return r; }` — a member written behind the read's own
+  const R10 =
+    'r10:\n\tpush\t{r4, lr}\n\tldr\tr3, .L33\n\tlsl\tr1, r1, #0x2\n\tadd\tr1, r1, r3\n' +
+    '\tldr\tr3, .L33+0x4\n\tand\tr4, r4, r3\n\tmov\tr3, #0x1\n\torr\tr4, r4, r3\n' +
+    '\tldrb\tr1, [r1]\n\tlsl\tr1, r1, #0x8\n\tldr\tr3, .L33+0x8\n\tand\tr4, r4, r3\n' +
+    '\torr\tr4, r4, r1\n\tlsl\tr2, r2, #0x18\n\tlsr\tr2, r2, #0x8\n\tldr\tr1, .L33+0xc\n' +
+    '\tand\tr4, r4, r1\n\torr\tr4, r4, r2\n\tldr\tr2, .L33+0x10\n\tmov\tr1, #0x2\n' +
+    '\tstr\tr1, [r2]\n\tldr\tr1, .L33+0x14\n\tand\tr4, r4, r1\n\tmov\tr1, #0xa0\n' +
+    '\tlsl\tr1, r1, #0x13\n\torr\tr4, r4, r1\n\tstr\tr4, [r0]\n\tpop\t{r4}\n\tpop\t{r1}\n' +
+    '\tbx\tr1\n.L34:\n\t.align\t2, 0\n.L33:\n\t.word\tgA\n\t.word\t-0x100\n\t.word\t-0xff01\n' +
+    '\t.word\t-0xff0001\n\t.word\tgY\n\t.word\t0xffffff\n';
+  test('and what the source did after the members stays after them', () => {
+    const pair = {
+      params: ['u32'],
+      returns: 'struct RH',
+      returnLayout: { kind: 'struct' as const, members: ['a', 'b'].map((name) => ({ name, type: 'u16' })) },
+    };
+    expect(lift('r17', R17, pair)).toMatch(
+      /v0 = [^;]*gA\)\[a0\]\.field_0;\n\s+ret\.b = 127;\n\s+ret\.a = v0;\n\s+gY = 2;\n\s+return ret;/,
+    );
+    const quad = {
+      params: ['u32', 'u32'],
+      returns: 'struct RQ',
+      returnLayout: { kind: 'struct' as const, members: ['a', 'b', 'c', 'd'].map((name) => ({ name, type: 'u8' })) },
+    };
+    expect(lift('r10', R10, quad)).toMatch(
+      /v0 = [^;]*;\n\s+ret\.a = 1;\n\s+ret\.b = v0;\n\s+ret\.c = [^;]*a1;\n\s+gY = 2;\n\s+ret\.d = 5;\n\s+return ret;/,
+    );
+  });
+
+  // `struct RQ c3(u32 x, u32 y, u32 z) { struct RQ r; r.a = x; r.b = x >> 8; r.c = x >> 16;
+  //  r.d = x >> 24; gX = y + z; return r; }` — a byte already at its place is `x & 0xff00`
+  const C3 =
+    'c3:\n\tpush\t{r4, r5, r6, lr}\n\tlsl\tr4, r1, #0x18\n\tlsr\tr4, r4, #0x18\n\tldr\tr5, .L9\n' +
+    '\tand\tr6, r6, r5\n\torr\tr6, r6, r4\n\tmov\tr4, #0xff\n\tlsl\tr4, r4, #0x8\n' +
+    '\tand\tr4, r4, r1\n\tldr\tr5, .L9+0x4\n\tand\tr6, r6, r5\n\torr\tr6, r6, r4\n' +
+    '\tmov\tr4, #0xff\n\tlsl\tr4, r4, #0x10\n\tand\tr4, r4, r1\n\tldr\tr5, .L9+0x8\n' +
+    '\tand\tr6, r6, r5\n\torr\tr6, r6, r4\n\tlsr\tr1, r1, #0x18\n\tlsl\tr1, r1, #0x18\n' +
+    '\tldr\tr4, .L9+0xc\n\tand\tr6, r6, r4\n\torr\tr6, r6, r1\n\tldr\tr1, .L9+0x10\n' +
+    '\tadd\tr2, r2, r3\n\tstr\tr2, [r1]\n\tstr\tr6, [r0]\n\tpop\t{r4, r5, r6}\n\tpop\t{r1}\n' +
+    '\tbx\tr1\n.L10:\n\t.align\t2, 0\n.L9:\n\t.word\t-0x100\n\t.word\t-0xff01\n' +
+    '\t.word\t-0xff0001\n\t.word\t0xffffff\n\t.word\tgX\n';
+  // `struct R c4(u32 x, u32 y, u32 z) { struct R r; r.a = x; r.b = (x == y); r.pad = z;
+  //  return r; }` — the 0 or 1 joins ahead of its shift
+  const C4 =
+    'c4:\n\tpush\t{r4, r5, r6, lr}\n\tadd\tr6, r0, #0\n\tadd\tr5, r3, #0\n\tlsl\tr0, r1, #0x10\n' +
+    '\tlsr\tr0, r0, #0x10\n\tldr\tr3, .L13\n\tand\tr4, r4, r3\n\torr\tr4, r4, r0\n' +
+    '\tmov\tr0, #0x0\n\tcmp\tr1, r2\n\tbne\t.L12\n\tmov\tr0, #0x1\n.L12:\n\tlsl\tr1, r0, #0x10\n' +
+    '\tldr\tr0, .L13+0x4\n\tand\tr4, r4, r0\n\torr\tr4, r4, r1\n\tlsl\tr1, r5, #0x18\n' +
+    '\tldr\tr0, .L13+0x8\n\tand\tr4, r4, r0\n\torr\tr4, r4, r1\n\tstr\tr4, [r6]\n' +
+    '\tadd\tr0, r6, #0\n\tpop\t{r4, r5, r6}\n\tpop\t{r1}\n\tbx\tr1\n.L14:\n\t.align\t2, 0\n' +
+    '.L13:\n\t.word\t-0x10000\n\t.word\t-0xff0001\n\t.word\t0xffffff\n';
+  test('a value that can set no bit outside the member is stored shifted down', () => {
+    const quad = {
+      params: ['u32', 'u32', 'u32'],
+      returns: 'struct RQ',
+      returnLayout: { kind: 'struct' as const, members: ['a', 'b', 'c', 'd'].map((name) => ({ name, type: 'u8' })) },
+    };
+    expect(lift('c3', C3, quad)).toMatch(
+      /ret\.a = \(u8\)a0;\n\s+ret\.b = \(u32\)a0 >> 8;\n\s+ret\.c = \(u32\)a0 >> 16;\n\s+ret\.d = \(u32\)a0 >> 24;\n\s+gX = /,
+    );
+    const c4 = lift('c4', C4, R('u32', 'u32', 'u32'));
+    expect(c4).toMatch(/ret\.b = v0;\n\s+ret\.pad = a2;\n\s+return ret;/);
+    expect(c4).not.toMatch(/uninit|&ret/);
+    // hand-written: the mask one bit wider than the member, so the `and` does not prove the fit
+    const wide = C3.replace('\tmov\tr4, #0xff\n\tlsl\tr4, r4, #0x8\n', '\tmov\tr4, #0xff\n\tlsl\tr4, r4, #0x9\n');
+    expect(wide).not.toBe(C3);
+    expect(lift('c3', wide, quad)).toMatch(kept);
+  });
+
+  test('a value not proved to fit the member stays the word', () => {
+    // hand-written: `q1` without the `lsl`/`lsr` that truncates x to 16 bits
+    const raw = Q1.replace('\tlsl\tr1, r1, #0x10\n\tlsr\tr1, r1, #0x10\n', '');
+    expect(raw).not.toBe(Q1);
+    expect(lift('q1', raw, R('s32', 'u8'))).toMatch(kept);
+  });
+
+  test('on a big-endian target the word stays the word', () => {
+    const big = { ...ARMV4T_AGBCC, capabilities: { ...ARMV4T_AGBCC.capabilities, endianness: 'big' as const } };
+    expect(lift('q1', Q1, R('u16', 'u8'), big)).toMatch(kept);
+  });
+});
+
 describe('the words of a sized struct-return temp are the temp’s', () => {
   const SRET8 =
     'f:\n\tpush\t{lr}\n\tadd\tsp, sp, #-0x8\n\tadd\tr1, r0, #0\n\tmov\tr0, sp\n\tbl\tmk8\n' +

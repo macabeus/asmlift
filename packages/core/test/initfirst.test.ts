@@ -1,13 +1,17 @@
 // The /initfirst variation (l3/initfirst.ts): a loop init moves above its guard and the guard reads
 // the initialized variable. Both source forms lift to the same IR — a const has no position, and
 // an adjacent pure-read pair collapses to one load either way — so the differ referees between
-// them. The read case's refusals (volatile, un-owned names, raw-address derefs, compare-meaning)
-// are pinned below alongside the const case's deadness rules.
+// them. The read case's refusals (volatile, un-owned names the declaration context does not declare
+// plain, raw-address derefs, compare-meaning) are pinned below alongside the const case's deadness
+// rules.
 import { expect, test } from 'vitest';
 
 import type { Expr, SFn, Stmt } from '../src/l3/ast';
 import { initFirstGuards } from '../src/l3/initfirst';
 import { signedOverUnsignedCompare } from '../src/l3/typing';
+import { type ContextGlobals, globalsFromContext } from '../src/proto-context';
+import { enumerateCandidates } from '../src/rank';
+import { ARMV4T_AGBCC } from '../src/target';
 import { c, s32, v } from './helpers';
 
 const assign = (name: string, value: Expr): Stmt => ({ k: 'assign', name, value });
@@ -172,6 +176,67 @@ test('refused: an X mentioning a name the function does not own (a global could 
     ]),
   );
   expect(r).toBeNull();
+});
+
+const globalGuard = (read: Expr): Stmt => ({
+  k: 'if',
+  cond: bin('<', read, v('a0')),
+  then: [assign('v0', read), dowhile(bin('<', v('v0'), v('a0')), [])],
+  else: [],
+});
+
+test('a read through a global the context declares plain moves, and one it does not declare stays', () => {
+  const read = deref(v('gP'));
+  const r = initFirstGuards({ ...fn([globalGuard(read)]), plainGlobals: ['gP'] });
+  expect(r).not.toBeNull();
+  expect(r!.body[0]).toEqual(assign('v0', read));
+  expect((r!.body[1] as Extract<Stmt, { k: 'if' }>).cond).toEqual(bin('<', v('v0'), v('a0')));
+  expect(initFirstGuards(fn([globalGuard(read)]))).toBeNull();
+  expect(initFirstGuards({ ...fn([globalGuard(read)]), plainGlobals: ['gOther'] })).toBeNull();
+});
+
+test('refused: a read through a plain-declared global that a volatile cast qualifies', () => {
+  const u16p = { kind: 'ptr', to: { kind: 'int', width: 16, signed: false } } as const;
+  const read = deref({ k: 'cast', to: u16p, e: v('gP'), volatile: true });
+  expect(initFirstGuards({ ...fn([globalGuard(read)]), plainGlobals: ['gP'] })).toBeNull();
+});
+
+test('refused: a local of the function that carries a plain global’s name keeps its own rule', () => {
+  const shadow = { name: 'gP', type: { kind: 'ptr', to: { kind: 'int', width: 16, signed: false } } as const };
+  const sfn = fnWith(
+    [
+      { name: 'v0', type: s32 },
+      { ...shadow, pointeeVolatile: true },
+    ],
+    [globalGuard(deref(v('gP')))],
+  );
+  expect(initFirstGuards({ ...sfn, plainGlobals: ['gP'] })).toBeNull();
+});
+
+// agbcc -O2 of `struct T { u16 n; u16 first; s32 *data; }; extern struct T *gT; s32 w(void) { s32 s
+// = 0; u32 i; for (i = gT->first; i < gT->n; i++) s += gT->data[i]; return s; }`
+const W =
+  'w:\n\tpush\t{r4, lr}\n\tmov\tr4, #0x0\n\tldr\tr0, .L8\n\tldr\tr0, [r0]\n\tldrh\tr2, [r0, #0x2]\n' +
+  '\tldrh\tr3, [r0]\n\tcmp\tr2, r3\n\tbcs\t.L4\n\tldr\tr1, [r0, #0x4]\n\tlsl\tr0, r2, #0x2\n' +
+  '\tadd\tr1, r0, r1\n.L6:\n\tldmia\tr1!, {r0}\n\tadd\tr4, r4, r0\n\tadd\tr2, r2, #0x1\n\tcmp\tr2, r3\n' +
+  '\tbcc\t.L6\n.L4:\n\tadd\tr0, r4, #0\n\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n.L9:\n\t.align\t2, 0\n' +
+  '.L8:\n\t.word\tgT\n';
+
+test('the structurer names the plain globals from the declaration context, so /reread-globals inits first', () => {
+  const hdr = (q: string) =>
+    `typedef unsigned short u16; typedef int s32; struct T { u16 n; u16 first; s32 *data; }; extern ${q}struct T *gT;`;
+  const initFirst = (contextGlobals: ContextGlobals | undefined) =>
+    enumerateCandidates('w', W, ARMV4T_AGBCC, { contextGlobals, prototypes: { w: { params: [], returns: 's32' } } })
+      .filter((cand) => cand.variations.includes('reread-globals') && cand.variations.includes('initfirst'))
+      .map((cand) => cand.source);
+  const hoisted = /v2 = \(\(struct Struct0 \*\)gT\)->field_2;\n\s+if \(v2 < \(\(struct Struct0 \*\)gT\)->field_0\)/;
+  const plain = initFirst(globalsFromContext(hdr(''), 'c'));
+  expect(plain.length).toBeGreaterThan(0);
+  expect(plain.every((source) => hoisted.test(source))).toBe(true);
+  // nothing declares it: the read stays behind the guard
+  expect(initFirst(undefined).some((source) => hoisted.test(source))).toBe(false);
+  // its pointee is volatile: the read is never the plain one
+  expect(initFirst(globalsFromContext(hdr('volatile '), 'c')).some((source) => hoisted.test(source))).toBe(false);
 });
 
 test('refused: the swap would flip the compare signedness (u32 variable into a signed compare)', () => {

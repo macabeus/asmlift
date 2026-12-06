@@ -15039,6 +15039,284 @@ export const SYNTHETIC: SynthSpec[] = [
       },
     },
   },
+  // Two arms that each build the returned struct in a register and return: agbcc cross-jumps their
+  // `str` into one at the head of the block they meet in (jump.c:2687 `find_cross_jump`), so the
+  // stored word is that block's parameter and each arm passes its own chain of member inserts
+  // (frontend/own-struct-return.ts `storeInsertedMembers`, THE STORE AT A JOIN). sretloop1ret
+  // above differs by one fact: its `p.at = 0xFFFF` is ahead of the loop, so the word reaches the
+  // join on the loop's conditional exits and stays the word store.
+  {
+    sym: 'sretjoin',
+    src:
+      'struct Pick { u16 at; u8 kind; };\nstruct Seg { u16 lo, hi; u8 kind; };\n' +
+      'struct Pick sretjoin(struct Seg *e, u32 n, u16 x)\n{\n    struct Pick p;\n    u32 i;\n\n' +
+      '    for (i = 0; i < n; i++) {\n        if (x >= e[i].lo && x <= e[i].hi) {\n' +
+      '            p.at = e[i].lo;\n            p.kind = e[i].kind;\n            return p;\n        }\n' +
+      '    }\n    p.at = 0xFFFF;\n    return p;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx:
+      'struct Pick { u16 at; u8 kind; };\nstruct Seg { u16 lo, hi; u8 kind; };\n' +
+      'struct Pick sretjoin(struct Seg *e, u32 n, u16 x);',
+    proto: {
+      sretjoin: {
+        params: ['struct Seg *', 'u32', 'u16'],
+        returns: 'struct Pick',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'at', type: 'u16' },
+            { name: 'kind', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
+  // The returned struct agbcc builds in a register: each member insert is the store to its member
+  // (`storeInsertedMembers`). sretmembers is the straight chain, whose `u32 z` is truncated behind
+  // the inserts of `a` and `b`, where a narrow declaration's extension would not be
+  // (`ParamObservation.behindDeleted`).
+  {
+    sym: 'sretmembers',
+    src:
+      'struct Quad { u8 a, b, c, d; };\n' +
+      'struct Quad sretmembers(u32 x, u32 y, u32 z)\n{\n    struct Quad r;\n\n' +
+      '    r.a = x;\n    r.b = y;\n    r.c = z;\n    r.d = x + y;\n    return r;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Quad { u8 a, b, c, d; };\nstruct Quad sretmembers(u32 x, u32 y, u32 z);',
+    proto: {
+      sretmembers: {
+        params: ['u32', 'u32', 'u32'],
+        returns: 'struct Quad',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u8' },
+            { name: 'b', type: 'u8' },
+            { name: 'c', type: 'u8' },
+            { name: 'd', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
+  // The inserts sit between two other statements, and so do the member stores: placed where the
+  // word is stored instead, past the byte store, the function compiles to another order.
+  {
+    sym: 'sretorder',
+    src:
+      'struct Pick { u16 at; u8 kind; u8 tag; };\nextern s32 gSeen;\nextern u8 gLog[];\n' +
+      'struct Pick sretorder(u32 x, u32 y, u32 z)\n{\n    struct Pick p;\n\n' +
+      '    gSeen = x;\n    p.at = y;\n    p.tag = z;\n    gLog[(u8)z] = y;\n    return p;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx:
+      'struct Pick { u16 at; u8 kind; u8 tag; };\nextern s32 gSeen;\nextern u8 gLog[];\n' +
+      'struct Pick sretorder(u32 x, u32 y, u32 z);',
+    proto: {
+      sretorder: {
+        params: ['u32', 'u32', 'u32'],
+        returns: 'struct Pick',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'at', type: 'u16' },
+            { name: 'kind', type: 'u8' },
+            { name: 'tag', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
+  // A word unpacked into bytes: agbcc keeps byte 1 at its place as `x & 0xff00`, which is the
+  // member's value only because it can set no bit outside the member (ir/bits.ts `possibleBits`).
+  {
+    sym: 'sretbytes',
+    src:
+      'struct Quad { u8 a, b, c, d; };\nextern s32 gSeen;\n' +
+      'struct Quad sretbytes(u32 x, u32 y, u32 z)\n{\n    struct Quad r;\n\n' +
+      '    r.a = x;\n    r.b = x >> 8;\n    r.c = x >> 16;\n    r.d = x >> 24;\n    gSeen = y + z;\n    return r;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Quad { u8 a, b, c, d; };\nextern s32 gSeen;\nstruct Quad sretbytes(u32 x, u32 y, u32 z);',
+    proto: {
+      sretbytes: {
+        params: ['u32', 'u32', 'u32'],
+        returns: 'struct Quad',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u8' },
+            { name: 'b', type: 'u8' },
+            { name: 'c', type: 'u8' },
+            { name: 'd', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
+  // A leaf's word is in r3, an argument register, which the machine code does not tell from a
+  // fourth argument — save that the four inserts replace every bit of it (`demandedBits`), so
+  // nothing of r3 is read and the declaration's `(void)` stands.
+  {
+    sym: 'sretleaf',
+    src:
+      'struct Quad { u8 a, b, c, d; };\nextern s32 gSeen;\n' +
+      'struct Quad sretleaf(void)\n{\n    struct Quad r;\n\n' +
+      '    r.a = gSeen;\n    r.b = 1;\n    r.c = 2;\n    r.d = 3;\n    return r;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Quad { u8 a, b, c, d; };\nextern s32 gSeen;\nstruct Quad sretleaf(void);',
+    proto: {
+      sretleaf: {
+        params: [],
+        returns: 'struct Quad',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u8' },
+            { name: 'b', type: 'u8' },
+            { name: 'c', type: 'u8' },
+            { name: 'd', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
+  // A member read ahead of the member writes: agbcc forms the global's address where the source
+  // read it and folds the load into the insert that uses it, so the read lifts as a temp ahead
+  // of the member stores only while those stay where the word is stored. `r.a = gSeen;` read in
+  // place forms the address beside the load, and is sretleaf's shape.
+  {
+    sym: 'sretread',
+    src:
+      'struct Pair { u16 a, b; };\nextern s32 gSeen;\n' +
+      'struct Pair sretread(void)\n{\n    struct Pair r;\n    s32 x = gSeen;\n\n' +
+      '    r.b = 0x7F;\n    r.a = x & 0xFFFF;\n    return r;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Pair { u16 a, b; };\nextern s32 gSeen;\nstruct Pair sretread(void);',
+    proto: {
+      sretread: {
+        params: [],
+        returns: 'struct Pair',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u16' },
+            { name: 'b', type: 'u16' },
+          ],
+        },
+      },
+    },
+  },
+  // Two returning arms whose last instructions are the same: cross-jumping merges those too, so the
+  // arms meet at `orr r4, r4, r0; str r4, [r5]` and the stored word is computed there from what
+  // each arm passes — the insert of `b` in one arm, of `a`'s all-ones in the other (`joinTail`).
+  // sretjoin above meets at the `str` alone, because its arms' last inserts use different registers.
+  {
+    sym: 'srettail',
+    src:
+      'struct Trio { u16 a; u8 b; u8 c; };\nextern u8 gBytes[];\n' +
+      'struct Trio srettail(u32 x, u32 y, u32 z)\n{\n    struct Trio r;\n\n' +
+      '    if (x) {\n        r.a = y;\n        r.b = gBytes[z];\n        return r;\n    }\n' +
+      '    r.a = 0xFFFF;\n    return r;\n}',
+    features: ['struct-return', 'field', 'branch'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Trio { u16 a; u8 b; u8 c; };\nextern u8 gBytes[];\nstruct Trio srettail(u32 x, u32 y, u32 z);',
+    proto: {
+      srettail: {
+        params: ['u32', 'u32', 'u32'],
+        returns: 'struct Trio',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u16' },
+            { name: 'b', type: 'u8' },
+            { name: 'c', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
+  // A `u8` member past byte 0 set to 0xFF: agbcc builds the member's all-ones, `mov r1, #0xff; lsl
+  // r1, r1, #0x18`, where a `u16` member's 0xFFFF is a pool word, and `orr`s it in with no clear.
+  {
+    sym: 'sretones',
+    src:
+      'struct Trio { u16 a; u8 b; u8 c; };\n' +
+      'struct Trio sretones(u32 x, u32 y, u32 z)\n{\n    struct Trio r;\n\n' +
+      '    r.a = x;\n    r.b = y;\n    r.c = 0xFF;\n    return r;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Trio { u16 a; u8 b; u8 c; };\nstruct Trio sretones(u32 x, u32 y, u32 z);',
+    proto: {
+      sretones: {
+        params: ['u32', 'u32', 'u32'],
+        returns: 'struct Trio',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u16' },
+            { name: 'b', type: 'u8' },
+            { name: 'c', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
+  // sretread with an indexed read: the element's address (`ldr; add`) is computed where the
+  // source read it and the byte is loaded where the insert uses it, so the read is a temp ahead
+  // of the member stores here too.
+  {
+    sym: 'sretreadidx',
+    src:
+      'struct Pair { u16 a, b; };\nextern u8 gBytes[];\n' +
+      'struct Pair sretreadidx(u32 i)\n{\n    struct Pair r;\n    s32 x = gBytes[i];\n\n' +
+      '    r.b = 0x7F;\n    r.a = x;\n    return r;\n}',
+    features: ['struct-return', 'field', 'array'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Pair { u16 a, b; };\nextern u8 gBytes[];\nstruct Pair sretreadidx(u32 i);',
+    proto: {
+      sretreadidx: {
+        params: ['u32'],
+        returns: 'struct Pair',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u16' },
+            { name: 'b', type: 'u16' },
+          ],
+        },
+      },
+    },
+  },
+  // sretreadidx with a statement after the member writes: the stores go behind the read, at the
+  // insert that uses it, and the store to gDone stays behind them as the source had it.
+  {
+    sym: 'sretreadtail',
+    src:
+      'struct Pair { u16 a, b; };\nextern u8 gBytes[];\nextern s32 gDone;\n' +
+      'struct Pair sretreadtail(u32 i)\n{\n    struct Pair r;\n    s32 x = gBytes[i];\n\n' +
+      '    r.b = 0x7F;\n    r.a = x;\n    gDone = 2;\n    return r;\n}',
+    features: ['struct-return', 'field', 'array'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Pair { u16 a, b; };\nextern u8 gBytes[];\nextern s32 gDone;\nstruct Pair sretreadtail(u32 i);',
+    proto: {
+      sretreadtail: {
+        params: ['u32'],
+        returns: 'struct Pair',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u16' },
+            { name: 'b', type: 'u16' },
+          ],
+        },
+      },
+    },
+  },
   {
     sym: 'break_elsetail',
     src:

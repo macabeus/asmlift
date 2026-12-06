@@ -1434,6 +1434,36 @@ write to it is on a path into a copy, ahead of it. It folds one whole copy per b
 that holds the struct alone: where IDO repeats the copy at each of several `return r;`s, each copy
 block returns the struct itself (`returnAtEachCopy`); an object the frontend shares with another
 address-taken local keeps the copy as member stores — the same function, one copy too many.
+A struct of one word that agbcc keeps in a register is a third lowering: each `ret.a = x;` is a
+bit insert on a register the function never set (`and r4, r4, ~mask; orr r4, r4, x`) and the word
+is stored through the pointer whole, which lifts as `*(s32 *)&ret = (uninit_r4 & -65536 | x) & …`
+and recompiles to one word expression. Where every store to the object is such a chain, each
+insert is the store to the member whose bits it replaces (`storeInsertedMembers`), and so is each
+arm's chain where two returning arms were cross-jumped into one `str` at the block they meet in.
+Cross-jumping merges as many trailing instructions as the arms share, so that block may hold the
+arms' last inserts as well (`orr r4, r4, r0; str r4, [r5]`): the ops there that compute the word
+from the block's parameters are read once per arm, each parameter as what the arm's edge passes
+(`joinTail`), and leave the block with the store.
+The chain must be rooted at a register that is no argument register, and that absorbed none where
+a join of never-set registers collapsed into it — under a stated declaration that leaves an
+argument out, a struct passed by value there is the same chain, and its other members would be
+dropped — unless the inserts replace every bit of the word (`ir/bits.ts` `demandedBits` answers
+that no bit of the register reaches anything), which reads nothing of the register: agbcc builds
+a leaf's struct in r3, and the same fact is why the context bound does not count that r3 as a
+parameter. Every insert must cover exactly one integer member with a value that can set no bit
+outside it (`ir/bits.ts` `possibleBits`), and nothing else may read the word; any other shape
+keeps the word store, with its `uninit_<reg>` local. An insert sits where
+its source statement was, so each member store takes its insert's place — where the chain is all
+in the block that stores the word, or the function stores one word in a block every return is
+dominated by — and otherwise all of them go where the word was stored. Where a member's value
+is read through an address the block computed ahead of the first insert (a global's, an indexed
+element's), the stores up to that member's go together at its insert: `s32 x = gX; r.b = 0x7f;
+r.a = x;` forms the address at the read and agbcc's combine folds the load into the insert, so
+the read was ahead of the members and lifts as the temp, and what the source did after them
+stays after them. The inserts deleted from the entry block sat between a wide parameter's
+truncation and the head of the function, where a narrow declaration's extension goes, so the
+parameters read behind them are recorded (`ParamObservation.behindDeleted`) and
+`raise/paramwidth.ts` keeps them wide.
 Where the check fails, a stated declaration refuses and a context's keeps the pointer function with
 an `[own-return]` note, the soft policy of its arity bound. A stated return the context lays out —
 `struct S`, or a typedef of one — is read with that layout (`proto-context.ts`
