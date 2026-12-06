@@ -24,7 +24,7 @@ import {
 } from './frontend/callee-body';
 import { FrontendUnsupportedError } from './frontend/errors';
 import type { LiftOptions } from './frontend/frontend';
-import { liftOwnRegisterStruct, liftOwnStructReturn } from './frontend/own-struct-return';
+import { liftOwnRegisterStruct, liftOwnStructReturn, replacedWhole } from './frontend/own-struct-return';
 import { liftRegisterStructCalls } from './frontend/register-struct-call';
 import { frontendFor } from './frontend/registry';
 import { ABSORBED_KEYS, HOMED_UNDEF } from './frontend/ssa';
@@ -903,16 +903,20 @@ function liftWithinContextBound(
 
 /** The dropped argument registers whose undefined value the lift still reads: an `undef` keyed by
  *  one, or that absorbed one when its join collapsed (frontend/ssa.ts `ABSORBED_KEYS`), which is
- *  not dead (`deadOps`, the definition `dce` deletes by) or which the machine stored to a slot
+ *  not dead (`deadOps`, the definition `dce` deletes by) and has a bit that reaches something
+ *  (own-struct-return.ts `replacedWhole`: agbcc builds a leaf's returned struct over r3, and where
+ *  the member inserts replace the whole word r3 is no argument), or which the machine stored to a slot
  *  nothing reads back (`HOMED_UNDEF`). That store reaches no op, and it is still a read: IDO -g3 and
  *  -O0 home every argument register the definition declares, so a header naming fewer contradicts
  *  the asm, and the main lift's `(a0, a1)` is the one that recompiles to the same words. */
 function readDroppedArgRegs(fn: Fn, dropped: readonly string[]): string[] {
   const dead = deadOps(fn.blocks);
+  const replaced = replacedWhole(fn);
   const read = new Set<string>();
   for (const b of fn.blocks) {
     for (const op of b.ops) {
-      if (op.opcode === 'undef' && (!dead.has(op) || op.attrs[HOMED_UNDEF] === true)) {
+      const unread = dead.has(op) || replaced(op.results[0]);
+      if (op.opcode === 'undef' && (!unread || op.attrs[HOMED_UNDEF] === true)) {
         for (const k of [String(op.attrs.key), ...String(op.attrs[ABSORBED_KEYS] ?? '').split(',')]) {
           read.add(k);
         }
