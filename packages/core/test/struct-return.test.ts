@@ -1274,6 +1274,40 @@ describe('a returned struct built in a register by member inserts', () => {
     expect(lift('g2', G2, pair)).toMatch(/ret\.b = 127;\n\s+ret\.a = gX;\n\s+return ret;/);
   });
 
+  // `extern u8 gB[]; struct RH h8(u32 i) { struct RH r; s32 x = gB[i]; r.b = 0x7f; r.a = x; return r; }`
+  // — the element's address is computed where the source read it
+  const H8 =
+    'h8:\n\tldr\tr2, .L39\n\tadd\tr1, r1, r2\n\tldr\tr2, .L39+0x4\n\tand\tr3, r3, r2\n' +
+    '\tmov\tr2, #0xfe\n\tlsl\tr2, r2, #0xf\n\torr\tr3, r3, r2\n\tldrb\tr2, [r1]\n\tldr\tr1, .L39+0x8\n' +
+    '\tand\tr3, r3, r1\n\torr\tr3, r3, r2\n\tstr\tr3, [r0]\n\tbx\tlr\n.L40:\n\t.align\t2, 0\n.L39:\n' +
+    '\t.word\tgB\n\t.word\t0xffff\n\t.word\t-0x10000\n';
+  // `extern s32 *gPA; struct RH h14(u32 i) { struct RH r; s32 x = gPA[i]; r.b = 0x7f; r.a = x;
+  //  return r; }` — the pointer is loaded and indexed ahead of the inserts
+  const H14 =
+    'h14:\n\tldr\tr2, .L15\n\tldr\tr2, [r2]\n\tlsl\tr1, r1, #0x2\n\tadd\tr1, r1, r2\n' +
+    '\tldr\tr2, .L15+0x4\n\tand\tr3, r3, r2\n\tmov\tr2, #0xfe\n\tlsl\tr2, r2, #0xf\n\torr\tr3, r3, r2\n' +
+    '\tldrh\tr2, [r1]\n\tldr\tr1, .L15+0x8\n\tand\tr3, r3, r1\n\torr\tr3, r3, r2\n\tstr\tr3, [r0]\n' +
+    '\tbx\tlr\n.L16:\n\t.align\t2, 0\n.L15:\n\t.word\tgPA\n\t.word\t0xffff\n\t.word\t-0x10000\n';
+  // `struct RH h15(u32 i) { struct RH r; r.b = 0x7f; r.a = gPA[i]; return r; }` — and here beside
+  // the load
+  const H15 =
+    'h15:\n\tldr\tr2, .L18\n\tand\tr3, r3, r2\n\tmov\tr2, #0xfe\n\tlsl\tr2, r2, #0xf\n' +
+    '\torr\tr3, r3, r2\n\tldr\tr2, .L18+0x4\n\tldr\tr2, [r2]\n\tlsl\tr1, r1, #0x2\n\tadd\tr1, r1, r2\n' +
+    '\tldrh\tr2, [r1]\n\tldr\tr1, .L18+0x8\n\tand\tr3, r3, r1\n\torr\tr3, r3, r2\n\tstr\tr3, [r0]\n' +
+    '\tbx\tlr\n.L19:\n\t.align\t2, 0\n.L18:\n\t.word\t0xffff\n\t.word\tgPA\n\t.word\t-0x10000\n';
+  test('so does a read through an address computed ahead of the inserts', () => {
+    const pair = {
+      params: ['u32'],
+      returns: 'struct RH',
+      returnLayout: { kind: 'struct' as const, members: ['a', 'b'].map((name) => ({ name, type: 'u16' })) },
+    };
+    expect(lift('h8', H8, pair)).toMatch(
+      /v0 = \(\(u8 \*\)&gB\)\[a0\];\n\s+ret\.b = 127;\n\s+ret\.a = v0;\n\s+return ret;/,
+    );
+    expect(lift('h14', H14, pair)).toMatch(/v0 = [^;]*gPA\)\[a0\]\.field_0;\n\s+ret\.b = 127;\n\s+ret\.a = v0;\n/);
+    expect(lift('h15', H15, pair)).toMatch(/ret\.b = 127;\n\s+ret\.a = [^;]*gPA\)\[a0\]\.field_0;\n\s+return ret;/);
+  });
+
   // `struct RQ c3(u32 x, u32 y, u32 z) { struct RQ r; r.a = x; r.b = x >> 8; r.c = x >> 16;
   //  r.d = x >> 24; gX = y + z; return r; }` — a byte already at its place is `x & 0xff00`
   const C3 =

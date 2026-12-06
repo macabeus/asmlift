@@ -1452,9 +1452,10 @@ word; any other shape keeps the word store, with its `uninit_<reg>` local. An in
 its source statement was, so each member store takes its insert's place — where the chain is all
 in the block that stores the word, or the function stores one word in a block every return is
 dominated by — and otherwise all of them go where the word was stored. They stay there too
-where a member's value is a global read through an address the block formed ahead of the first
-insert: `s32 x = gX; r.b = 0x7f; r.a = x;` forms the address at the read and agbcc's combine
-folds the load into the insert, so the read was ahead of the members and lifts as the temp. The
+where a member's value is read through an address the block computed ahead of the first insert
+(a global's, an indexed element's): `s32 x = gX; r.b = 0x7f; r.a = x;` forms the address at the
+read and agbcc's combine folds the load into the insert, so the read was ahead of the members and
+lifts as the temp. The
 inserts deleted from the entry block sat between a wide parameter's truncation and the head of
 the function, where a narrow declaration's extension goes, so the parameters read behind them are
 recorded (`ParamObservation.behindDeleted`) and `raise/paramwidth.ts` keeps them wide.
