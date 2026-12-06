@@ -1118,6 +1118,44 @@ describe('assertEffectsPreserved — a declared volatile access through a joined
     );
   });
 
+  // `if (e) x = *(s16 *)&gS + *(volatile u8 *)&gS; if (c) y = gS; else y = gRegB;`: agbcc
+  // cross-jumps the two arms' reads into one through the joined address, and `/unmerge` copies it
+  // back into its arms, where the `gS` arm is one more qualified render of the skipped object.
+  describe('a join that may be a skipped object', () => {
+    /** the join of `&gS` and `&gRegB`, read once, beside a plain and a declared read of `gS` */
+    const irJoiningGS = (): Fn => {
+      const fn = irJoined('load');
+      fn.blocks[0]!.ops.find((op) => op.attrs.sym === 'gRegA')!.attrs.sym = 'gS';
+      return alsoReadingGS(fn);
+    };
+    const arm = (name: string): Stmt => ({ k: 'exprstmt', value: through({ k: 'addr', name }) });
+    const copied: Stmt = { k: 'if', cond: { k: 'var', name: 'c' }, then: [arm('gS')], else: [arm('gRegB')] };
+
+    test('the join copied into its arms renders the object once more than its own accesses', () => {
+      expect(() => check(irJoiningGS(), [byte, copied])).not.toThrow();
+      expect(() => check(irJoiningGS(), [byte, read])).not.toThrow();
+      expect(() => check(irJoiningGS(), [byName, copied])).not.toThrow();
+    });
+
+    test('a third qualified render of the object on one path fails', () => {
+      expect(() => check(irJoiningGS(), [byte, byte, copied])).toThrow(
+        /emitted 3 qualified reads of the volatile object 'gS' on one path in 'F', where the asm makes 2/,
+      );
+    });
+
+    test('the copied arm does not leave the join a render of its own on the same path', () => {
+      expect(() => check(irJoiningGS(), [byte, arm('gS'), read])).toThrow(
+        /emitted 3 qualified reads of device registers or volatile objects on one path in 'F', where the asm makes 2/,
+      );
+    });
+
+    test('a join that cannot be the object adds nothing to its bound', () => {
+      expect(() => check(alsoReadingGS(irJoined('load')), [byte, arm('gS'), arm('gRegB')])).toThrow(
+        /emitted 2 qualified reads of the volatile object 'gS' on one path in 'F', where the asm makes 1/,
+      );
+    });
+  });
+
   // `*(volatile u16 *)((u8 *)gP + i) = v;`: the offset is a parameter, which no op defines.
   test('a pointer global’s pointee moved by a parameter still owes a render', () => {
     const gp = mkValue(T.ptr(T.ptr(T.u(16))));

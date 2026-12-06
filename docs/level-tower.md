@@ -1532,7 +1532,11 @@ localized _there_ instead of surfacing three stages later as mysterious wrong C.
   renders apart; where pinned accesses are judged, the renders of that object through a qualified
   cast of its address are counted under `skipped:r:<object>` or `skipped:w:<object>`, and on a
   path are at most its skipped accesses plus the pinned accesses through its name, which leave
-  the `?` count for that one. None of them is owed, as each may render by the object's name. The
+  the `?` count for that one, plus the accesses through a join of named globals that may be that
+  object's, which a tree that copies the join into its arms spells so. None of them is owed, as
+  each may render by the object's name. Such a copy spends the join's unit, so every qualified
+  render of one direction on a path is also counted under one key (`qualified:r`,
+  `qualified:w`), and is at most the pinned and skipped accesses of that direction together. The
   `opaque` ops standing in for unmodelled instructions are checked as never dropped. It is the odd
   one out and worth the attention: the other four check L3 against _itself_, so they catch a tree
   that is ill-formed. This one checks L3 against the L2 graph it came from, which is the only way to

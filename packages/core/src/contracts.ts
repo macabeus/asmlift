@@ -166,8 +166,12 @@ export function assertResolved(sfn: SFn): void {
 //   • A skipped access the tree spells through a qualified cast of the object's address is one
 //     execution of that object's. So where pinned accesses are judged, the qualified renders of a
 //     skipped object on a path are at most its skipped accesses plus the pinned accesses through
-//     its name, which leave the count at `?` for that one. None is owed: each may render by the
-//     object's name, so that many qualified renders pass whichever of them they are.
+//     its name, which leave the count at `?` for that one, plus the accesses through a join of
+//     named globals that may be that object's, which a tree that copies the join into its arms
+//     spells so. None is owed: each may render by the object's name, so that many qualified
+//     renders pass whichever of them they are. A copied join's render spends the join's unit, so
+//     every qualified render of one direction on a path, a skipped object's or not, is counted
+//     under one key too, and is at most the accesses those bounds are made of.
 //   • A declared access whose address names no one object — a join of two globals' addresses, a
 //     pointer a loop steps along the object, a pointer global's pointee — has no name to render by:
 //     the tree spells it through a qualified cast of that address. So it is counted as a pinned
@@ -181,7 +185,8 @@ export function assertResolved(sfn: SFn): void {
 /** Executions per key: `call:<target>`, or `call:(*pointer)` for every call through a register;
  *  `device:r:<0xaddress>` for a pinned read and `device:w:<0xaddress>` for a pinned write, with `?`
  *  for the address where the counting side cannot read one; `declared:<object>`; or, on the tree
- *  side, `skipped:r:<object>` and `skipped:w:<object>` for a qualified render of a skipped object. */
+ *  side, `skipped:r:<object>` and `skipped:w:<object>` for a qualified render of a skipped object,
+ *  and `qualified:r` and `qualified:w` for every render one of those or a `device:` key counts. */
 type EffectCounts = Map<string, number>;
 
 /** per-key combine of two count maps (`sum` for sequence, `max` for exclusive alternatives) */
@@ -203,6 +208,8 @@ const deviceKey = (dir: Direction, addr: number | null): string =>
   `device:${dir}:${addr === null ? '?' : `0x${addr.toString(16)}`}`;
 /** A qualified render of an object some of whose accesses the count skips, read or write. */
 const skippedKey = (dir: Direction, object: string): string => `skipped:${dir}:${object}`;
+/** Every qualified render no declaration places, a skipped object's or a pinned access's. */
+const qualifiedKey = (dir: Direction): string => `qualified:${dir}`;
 
 /** Is this access spelled through a `volatile` pointee? A dot member qualifies through the element
  *  or member it selects from, any other access through its own base's cast chain. */
@@ -297,8 +304,12 @@ function effectsInExpr(
     const dir = target ? 'w' : 'r';
     if (object !== null && ctx.skipped.has(skippedKey(dir, object))) {
       bump(skippedKey(dir, object));
+      bump(qualifiedKey(dir));
+    } else if (ofDeclared) {
+      bump(`${DECLARED}${object}`);
     } else if (!writesDeclared) {
-      bump(ofDeclared ? `${DECLARED}${object}` : deviceKey(dir, cellAddress(e)));
+      bump(deviceKey(dir, cellAddress(e)));
+      bump(qualifiedKey(dir));
     }
   } else if (!selected && target && access) {
     if (writesDeclared && castOffDeclaration(e, ctx.typeOf)) {
@@ -904,6 +915,8 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
   const irDeclared: EffectCounts = new Map();
   // Declared accesses whose address names no one object, by the `irDevices` key they are counted under.
   const irJoined: EffectCounts = new Map();
+  // …and those of them through a join of named globals, by each object the join may be.
+  const joinedThrough: Record<Direction, EffectCounts> = { r: new Map(), w: new Map() };
   // Objects some unplaced read reads too, whose renders the tree side cannot tell from a declared one.
   const plainlyRead = new Set<string>();
   // Objects a declared store writes, and those some unplaced store writes too.
@@ -924,7 +937,8 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
   // Of the unplaced qualified accesses, those whose address may be a stack object the frame audit
   // qualified, so a refusal names that object rather than a device register.
   const stackUnplaced: Record<Direction, StackUnplaced> = { r: { may: 0, only: 0 }, w: { may: 0, only: 0 } };
-  const reachOf = addressReach(fn, defs);
+  const incoming = phiIncoming(fn);
+  const reachOf = addressReach(defs, incoming);
   for (const b of seen) {
     for (const op of b.ops) {
       const reads = op.opcode === 'load' || op.opcode === 'aload';
@@ -968,6 +982,9 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
             const reach = reachOf(op.operands[0]);
             if (!reach.stack && !reach.other) {
               bump(namedDevices, key);
+              for (const name of namedGlobalsAt(defs, incoming, op.operands[0])) {
+                bump(joinedThrough[reads ? 'r' : 'w'], name);
+              }
             }
           }
           break;
@@ -991,11 +1008,13 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
     }
   }
   // The declared accesses of each object the asm also accesses unplaced, and the pinned accesses
-  // through its name with them: what a qualified render of that object may be.
-  const irSkipped: { dir: Direction; object: string; made: number }[] = [];
+  // through its name with them (`own`); with the accesses through a join that may be that object,
+  // what a qualified render of it may be (`made`).
+  const irSkipped: { dir: Direction; object: string; own: number; made: number }[] = [];
   const skip = (dir: Direction, object: string, n: number) => {
     if (n > 0) {
-      irSkipped.push({ dir, object, made: n + (pinnedThrough[dir].get(object) ?? 0) });
+      const own = n + (pinnedThrough[dir].get(object) ?? 0);
+      irSkipped.push({ dir, object, own, made: own + (joinedThrough[dir].get(object) ?? 0) });
     }
   };
   for (const object of plainlyRead) {
@@ -1095,6 +1114,17 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
         );
       }
     }
+    // A join's access rendered under an object's key and at `?` on one path is rendered twice.
+    for (const dir of ['r', 'w'] as const) {
+      const p = path.get(qualifiedKey(dir)) ?? 0;
+      const made = oneDirection(irDevices, dir).all + irSkipped.reduce((n, s) => n + (s.dir === dir ? s.own : 0), 0);
+      if (p > made) {
+        throw new ContractError(
+          `structuring emitted ${p} qualified ${NOUNS[dir].many} device registers or volatile objects on one ` +
+            `path in '${sfn.name}', where the asm makes ${made}`,
+        );
+      }
+    }
   }
   for (const object of declaredWritten) {
     if (total.has(`${STRIPPED_WRITE}${object}`)) {
@@ -1142,17 +1172,8 @@ function oneDirection(m: EffectCounts, dir: Direction): { at: Map<string, number
   return { at, unplaced, all };
 }
 
-/** What an address may be: a stack object, something else, or either; neither is a named global. */
-interface AddressReach {
-  stack: boolean;
-  other: boolean;
-}
-
-/** What each address may be: a stack object (a `laddr`, moved by `add`/`sub`), anything but a named
- *  global, or — through a phi whose incoming values differ — either; neither, where every address
- *  it may be is a named global's. A fixpoint, so a loop phi stepped from a `laddr` is a stack
- *  object only. */
-function addressReach(fn: Fn, defs: ReadonlyMap<Value, Op>): (addr: Value) => AddressReach {
+/** The values each block parameter takes, over every edge into its block. */
+function phiIncoming(fn: Fn): Map<Value, Value[]> {
   const incoming = new Map<Value, Value[]>();
   for (const b of fn.blocks) {
     for (const op of b.ops) {
@@ -1166,6 +1187,52 @@ function addressReach(fn: Fn, defs: ReadonlyMap<Value, Op>): (addr: Value) => Ad
       }
     }
   }
+  return incoming;
+}
+
+/** The named globals an address may be an address of: through the phis it joins, and the base an
+ *  `add` or `sub` moves, as {@link addressReach} follows them. */
+function namedGlobalsAt(
+  defs: ReadonlyMap<Value, Op>,
+  incoming: ReadonlyMap<Value, readonly Value[]>,
+  addr: Value,
+  seen = new Set<Value>(),
+  names = new Set<string>(),
+): Set<string> {
+  if (seen.has(addr)) {
+    return names;
+  }
+  seen.add(addr);
+  const d = defs.get(addr);
+  const from =
+    d === undefined
+      ? (incoming.get(addr) ?? [])
+      : d.opcode === 'add'
+        ? d.operands
+        : d.opcode === 'sub'
+          ? d.operands.slice(0, 1)
+          : [];
+  if (d?.opcode === 'gaddr') {
+    names.add(d.attrs.sym as string);
+  }
+  from.forEach((v) => namedGlobalsAt(defs, incoming, v, seen, names));
+  return names;
+}
+
+/** What an address may be: a stack object, something else, or either; neither is a named global. */
+interface AddressReach {
+  stack: boolean;
+  other: boolean;
+}
+
+/** What each address may be: a stack object (a `laddr`, moved by `add`/`sub`), anything but a named
+ *  global, or — through a phi whose incoming values differ — either; neither, where every address
+ *  it may be is a named global's. A fixpoint, so a loop phi stepped from a `laddr` is a stack
+ *  object only. */
+function addressReach(
+  defs: ReadonlyMap<Value, Op>,
+  incoming: ReadonlyMap<Value, readonly Value[]>,
+): (addr: Value) => AddressReach {
   const NONE: AddressReach = { stack: false, other: false };
   const OTHER: AddressReach = { stack: false, other: true };
   const known = new Map<Value, AddressReach>();
