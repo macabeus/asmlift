@@ -739,6 +739,51 @@ export function provableBits(ctx: BitsCtx, v: Value): number {
   return m !== null && m >= 0 ? 32 - Math.clz32(m) : 32;
 }
 
+/** THE BITS A VALUE MAY SET: a mask no execution's word has a bit outside, or all 32 where nothing
+ *  narrows it. Where `provableBits` bounds the top bit, this keeps the bottom too, which is what a
+ *  value already seated at its place in a word needs (`x & 0xff00` sets nothing outside byte 1):
+ *    · a constant is itself; an `and` leaves what every operand may set, an `or` or `xor` what any may;
+ *    · a shift by a constant moves the mask, zero-filled; a zero extension cuts it to its width;
+ *    · a block parameter in `incoming` (`incomingArgs`) is what any of its in-edges passes — one that
+ *      is reached again while being read is a loop, and is all 32;
+ *    · anything else is the low bits `provableBits` bounds it to. */
+export function possibleBits(
+  ctx: BitsCtx & { incoming?: ReadonlyMap<Value, readonly (Value | undefined)[]> },
+  v: Value,
+  reading: ReadonlySet<Value> = new Set(),
+): number {
+  const d = ctx.defs.get(v);
+  const of = (o: Value) => possibleBits(ctx, o, reading);
+  const imm = d !== undefined && typeof d.attrs.imm === 'number' ? (d.attrs.imm as number) : undefined;
+  if (d === undefined) {
+    const edges = ctx.incoming?.get(v);
+    if (edges !== undefined && edges.length > 0 && !reading.has(v)) {
+      const inner = new Set(reading).add(v);
+      return edges.reduce((m, a) => m | (a === undefined ? -1 : possibleBits(ctx, a, inner)), 0);
+    }
+  } else if (!ctx.materialize?.has(d) && (ctx.bound?.(d) ?? null) === null) {
+    const k = constMask(ctx, v);
+    if (k !== null) {
+      return k;
+    }
+    if (d.opcode === 'and' && d.operands.length > 0) {
+      return d.operands.reduce((m, o) => m & of(o), imm ?? -1);
+    }
+    if ((d.opcode === 'or' || d.opcode === 'xor') && d.operands.length > 0) {
+      return d.operands.reduce((m, o) => m | of(o), imm ?? 0);
+    }
+    if ((d.opcode === 'shl' || d.opcode === 'shr_u') && d.operands.length === 1 && imm !== undefined) {
+      return imm < 0 || imm > 31 ? -1 : d.opcode === 'shl' ? of(d.operands[0]) << imm : of(d.operands[0]) >>> imm;
+    }
+    if (d.opcode === 'zext' && d.operands.length === 1 && typeof d.attrs.width === 'number') {
+      const w = d.attrs.width as number;
+      return of(d.operands[0]) & (w >= 32 ? -1 : 2 ** w - 1);
+    }
+  }
+  const n = provableBits(ctx, v);
+  return n >= 32 ? -1 : 2 ** n - 1;
+}
+
 // LINEAR FORMS AND STRIDED RANGES — "which words may this value be", for a caller that asks
 // whether a computed address can land on one register (frontend/frame-objects.ts: a store after a
 // DMA arming that may hit the channel's control halfword, a word store that hands an address to a

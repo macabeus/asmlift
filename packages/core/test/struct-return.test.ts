@@ -1219,6 +1219,46 @@ describe('a returned struct built in a register by member inserts', () => {
     expect(lift('q1', Q1, wide)).toMatch(kept);
   });
 
+  // `struct RQ c3(u32 x, u32 y, u32 z) { struct RQ r; r.a = x; r.b = x >> 8; r.c = x >> 16;
+  //  r.d = x >> 24; gX = y + z; return r; }` — a byte already at its place is `x & 0xff00`
+  const C3 =
+    'c3:\n\tpush\t{r4, r5, r6, lr}\n\tlsl\tr4, r1, #0x18\n\tlsr\tr4, r4, #0x18\n\tldr\tr5, .L9\n' +
+    '\tand\tr6, r6, r5\n\torr\tr6, r6, r4\n\tmov\tr4, #0xff\n\tlsl\tr4, r4, #0x8\n' +
+    '\tand\tr4, r4, r1\n\tldr\tr5, .L9+0x4\n\tand\tr6, r6, r5\n\torr\tr6, r6, r4\n' +
+    '\tmov\tr4, #0xff\n\tlsl\tr4, r4, #0x10\n\tand\tr4, r4, r1\n\tldr\tr5, .L9+0x8\n' +
+    '\tand\tr6, r6, r5\n\torr\tr6, r6, r4\n\tlsr\tr1, r1, #0x18\n\tlsl\tr1, r1, #0x18\n' +
+    '\tldr\tr4, .L9+0xc\n\tand\tr6, r6, r4\n\torr\tr6, r6, r1\n\tldr\tr1, .L9+0x10\n' +
+    '\tadd\tr2, r2, r3\n\tstr\tr2, [r1]\n\tstr\tr6, [r0]\n\tpop\t{r4, r5, r6}\n\tpop\t{r1}\n' +
+    '\tbx\tr1\n.L10:\n\t.align\t2, 0\n.L9:\n\t.word\t-0x100\n\t.word\t-0xff01\n' +
+    '\t.word\t-0xff0001\n\t.word\t0xffffff\n\t.word\tgX\n';
+  // `struct R c4(u32 x, u32 y, u32 z) { struct R r; r.a = x; r.b = (x == y); r.pad = z;
+  //  return r; }` — the 0 or 1 joins ahead of its shift
+  const C4 =
+    'c4:\n\tpush\t{r4, r5, r6, lr}\n\tadd\tr6, r0, #0\n\tadd\tr5, r3, #0\n\tlsl\tr0, r1, #0x10\n' +
+    '\tlsr\tr0, r0, #0x10\n\tldr\tr3, .L13\n\tand\tr4, r4, r3\n\torr\tr4, r4, r0\n' +
+    '\tmov\tr0, #0x0\n\tcmp\tr1, r2\n\tbne\t.L12\n\tmov\tr0, #0x1\n.L12:\n\tlsl\tr1, r0, #0x10\n' +
+    '\tldr\tr0, .L13+0x4\n\tand\tr4, r4, r0\n\torr\tr4, r4, r1\n\tlsl\tr1, r5, #0x18\n' +
+    '\tldr\tr0, .L13+0x8\n\tand\tr4, r4, r0\n\torr\tr4, r4, r1\n\tstr\tr4, [r6]\n' +
+    '\tadd\tr0, r6, #0\n\tpop\t{r4, r5, r6}\n\tpop\t{r1}\n\tbx\tr1\n.L14:\n\t.align\t2, 0\n' +
+    '.L13:\n\t.word\t-0x10000\n\t.word\t-0xff0001\n\t.word\t0xffffff\n';
+  test('a value that can set no bit outside the member is stored shifted down', () => {
+    const quad = {
+      params: ['u32', 'u32', 'u32'],
+      returns: 'struct RQ',
+      returnLayout: { kind: 'struct' as const, members: ['a', 'b', 'c', 'd'].map((name) => ({ name, type: 'u8' })) },
+    };
+    expect(lift('c3', C3, quad)).toMatch(
+      /ret\.a = \(u8\)a0;\n\s+ret\.b = \(u32\)a0 >> 8;\n\s+ret\.c = \(u32\)a0 >> 16;\n\s+ret\.d = \(u32\)a0 >> 24;\n\s+gX = /,
+    );
+    const c4 = lift('c4', C4, R('u32', 'u32', 'u32'));
+    expect(c4).toMatch(/ret\.b = v0;\n\s+ret\.pad = a2;\n\s+return ret;/);
+    expect(c4).not.toMatch(/uninit|&ret/);
+    // hand-written: the mask one bit wider than the member, which the `and` no longer proves
+    const wide = C3.replace('\tmov\tr4, #0xff\n\tlsl\tr4, r4, #0x8\n', '\tmov\tr4, #0xff\n\tlsl\tr4, r4, #0x9\n');
+    expect(wide).not.toBe(C3);
+    expect(lift('c3', wide, quad)).toMatch(kept);
+  });
+
   test('a value not proved to fit the member stays the word', () => {
     // hand-written: `q1` without the `lsl`/`lsr` that truncates x to 16 bits
     const raw = Q1.replace('\tlsl\tr1, r1, #0x10\n\tlsr\tr1, r1, #0x10\n', '');

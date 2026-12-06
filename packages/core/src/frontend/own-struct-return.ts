@@ -54,7 +54,7 @@
 // cases are spelled as the struct (`liftOwnRegisterStruct`): one word that is all one integer
 // member, and a call's struct of the same type handed back with its one sub-word member written
 // (`liftModifiedCallImage`).
-import { constMask, constWord, provableBits } from '../ir/bits';
+import { constMask, constWord, incomingArgs, possibleBits, provableBits } from '../ir/bits';
 import {
   type Block,
   CALL_RETURN_OBJECT,
@@ -346,6 +346,7 @@ function storeInsertedMembers(
     }
   }
   const replaced = replacedWhole(fn);
+  const incoming = incomingArgs(fn.blocks);
   /** the integer member whose bits in the word stored at byte `at` are exactly `mask` */
   const memberOfMask = (at: number, mask: number): StructField | undefined =>
     type.fields.find(
@@ -382,7 +383,8 @@ function storeInsertedMembers(
           for (const j of [0, 1]) {
             const m = constMask({ defs }, cleared.operands[j]);
             const field = m === null ? undefined : memberOfMask(at, ~m);
-            const value = field === undefined ? undefined : memberValue(defs, x, (field.off - at) * 8, field);
+            const value =
+              field === undefined ? undefined : memberValue({ defs, incoming }, x, (field.off - at) * 8, field);
             const inner = value === undefined ? undefined : chain(at, cleared.operands[1 - j]);
             if (inner !== undefined) {
               return [...inner, { field: field!, at: d, ...value! }];
@@ -559,35 +561,52 @@ const WIDENING_OPS: ReadonlySet<string> = new Set(['shl', 'shr_u', 'shr_s', 'zex
 /** The value a store to `field` writes where the word insert `or`s in `x`, whose member bits start
  *  at bit `shift` — undefined unless `x` provably sets no bit outside the member:
  *    · a constant with no bit outside it is the constant shifted down;
- *    · at bit 0, a value of no more bits than the member (`provableBits`) is itself;
- *    · `y << shift` is `y`, where `y` has no more bits than the member or the member ends the word;
  *    · `(y << (32 - width)) >> (32 - width - shift)`, zero-filled, is `y` truncated to the member:
  *      agbcc's `lsl`/`lsr` truncation with the second shift landing it on the member's bits. It
  *      is stored as that truncation, shifted all the way down beside the `lsl`: where the pair
- *      heads the function it is a parameter's declared width (raise/paramwidth.ts). */
-function memberValue(defs: ReadonlyMap<Value, Op>, x: Value, shift: number, field: StructField): Stored | undefined {
+ *      heads the function it is a parameter's declared width (raise/paramwidth.ts);
+ *    · any other value that may set no bit outside the member (ir/bits.ts `possibleBits`, block
+ *      parameters read through `incoming`) is that value shifted down: itself at bit 0, `y` for `y
+ *      << shift`, and `y >> shift` for `y & mask` (agbcc's `r.b = x >> 8` is `x & 0xff00`), which
+ *      the store truncates to the same bits the `and` kept. */
+function memberValue(
+  ctx: { defs: ReadonlyMap<Value, Op>; incoming: ReadonlyMap<Value, readonly (Value | undefined)[]> },
+  x: Value,
+  shift: number,
+  field: StructField,
+): Stored | undefined {
+  const { defs } = ctx;
   const width = (field.type as { width: number }).width;
   const mask = ((2 ** width - 1) << shift) | 0;
   const word = constWord({ defs }, x);
   if (word !== null) {
     return (word & ~mask) === 0 ? literal((word >>> shift) & (2 ** width - 1)) : undefined;
   }
-  if (shift === 0) {
-    return provableBits({ defs }, x) <= width ? { value: x, ops: [] } : undefined;
-  }
   const imm = (op: Op | undefined, opcode: string): number | undefined =>
     op?.opcode === opcode && op.operands.length === 1 && typeof op.attrs.imm === 'number' ? op.attrs.imm : undefined;
+  const down = (y: Value): Stored => {
+    const low = mkOp('shr_u', { operands: [y], results: [mkValue(T.unk())], attrs: { imm: shift } });
+    return { value: low.results[0], ops: [low] };
+  };
   const d = defs.get(x);
-  if (imm(d, 'shl') === shift) {
-    const y = d!.operands[0];
-    return shift + width === 32 || provableBits({ defs }, y) <= width ? { value: y, ops: [] } : undefined;
-  }
   const up = imm(d, 'shr_u') === undefined ? undefined : defs.get(d!.operands[0]);
-  if (imm(up, 'shl') === 32 - width && imm(up, 'shl')! - imm(d, 'shr_u')! === shift) {
+  if (shift > 0 && imm(up, 'shl') === 32 - width && imm(up, 'shl')! - imm(d, 'shr_u')! === shift) {
     const low = mkOp('shr_u', { operands: [up!.results[0]], results: [mkValue(T.unk())], attrs: { imm: 32 - width } });
     return { value: low.results[0], ops: [low], after: up };
   }
-  return undefined;
+  if ((possibleBits(ctx, x) & ~mask) !== 0) {
+    return undefined;
+  }
+  if (shift === 0) {
+    return { value: x, ops: [] };
+  }
+  if (imm(d, 'shl') === shift) {
+    return { value: d!.operands[0], ops: [] };
+  }
+  // `y & c`, where `c` keeps every bit of the member: the store's truncation is the `and`
+  const kept = d?.opcode === 'and' && d.operands.length === 2 ? d.operands.map((o) => constWord({ defs }, o)) : [];
+  const k = kept.findIndex((c) => c !== null && (c & mask) === mask);
+  return down(k < 0 ? x : d!.operands[1 - k]);
 }
 
 /** The incoming pointer `hidden` and every address derived from it by adding a constant (O32's
