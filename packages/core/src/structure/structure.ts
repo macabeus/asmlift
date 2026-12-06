@@ -173,7 +173,7 @@ import {
   contextPointerElement,
   contextShapeAgrees,
   contextShapeContradicts,
-  declaredScalar,
+  declaredWordScalar,
   extensionImmaterial,
   mappedStorage,
   storageDisagrees,
@@ -1101,8 +1101,8 @@ function structureRanked(
   // spelling can be carried across a store of the other keeps the array cast for that array:
   // through a pointer no name places, a member of another global, an escaped frame word, or the
   // array's own accesses where the subscript may not spell them all (declared-storage.ts
-  // `wordAliasesElement`). The fixed cell of a global the context declares a scalar is never the
-  // other spelling (`declaredScalar`).
+  // `wordAliasesElement`). The fixed cell of a global the context declares a scalar of one word,
+  // reached by no other access, is never the other spelling (`declaredWordScalar`).
   //
   // NOR WHERE THE FUNCTION STORES INTO A `const` ELEMENT (`extern struct E *const gC[4];`): the
   // bare `gC[i] = v` is an assignment IDO and mwcc refuse (`storesConstElement`).
@@ -1118,7 +1118,7 @@ function structureRanked(
     words ??= wordAccesses(fn);
     return (
       !storesConstElement(words, n, declared!) &&
-      !wordAliasesElement(words, n, (g) => declaredScalar(contextGlobals, g))
+      !wordAliasesElement(words, n, (g) => declaredWordScalar(contextGlobals, g))
     );
   };
   const agrees = (n: string, si: SymbolInfo): boolean =>

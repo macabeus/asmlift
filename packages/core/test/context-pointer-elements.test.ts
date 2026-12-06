@@ -536,6 +536,13 @@ const T_SR2 = `t_sr2:
 // at the element's type, which the assembly shows by the load it keeps:
 //   int a_intp(int i, int j, struct N *n) { gHeads[i] = n; ((struct N **)gI)[j] = 0; return (int)gHeads[i]; }
 //   int a_scali(int i, int j, struct N *n) { gHeads[i] = n; (&gCur)[j] = 0; return (int)gHeads[i]; }
+// and so it does at a scalar's own address where the lift spells the word through a cast: a cell
+// displaced from the name sharing its base, a float, and a word beside a narrower access:
+//   extern float gFl;  extern int gS;
+//   int a_scald(int i, struct N *n) { gHeads[i] = n; gCur = n; (&gCur)[1] = 0; return (int)gHeads[i]; }
+//   int a_flt(int i, struct N *n) { gHeads[i] = n; *(struct N **)&gFl = 0; return (int)gHeads[i]; }
+//   int a_narrow(int i, struct N *n) { struct N *o = gHeads[i]; *(struct N **)&gS = n;
+//     return (int)o + (int)gHeads[i] + *(u16 *)&gS; }
 const A_MEM = `a_mem:
 \tldr\tr2, .L3
 \tlsl\tr0, r0, #0x2
@@ -645,6 +652,58 @@ const A_SCALI = `a_scali:
 \t.word\tgCur
 `;
 
+const A_SCALD = `a_scald:
+\tldr\tr2, .L6
+\tlsl\tr0, r0, #0x2
+\tadd\tr0, r0, r2
+\tstr\tr1, [r0]
+\tldr\tr2, .L6+0x4
+\tstr\tr1, [r2]
+\tmov\tr1, #0x0
+\tstr\tr1, [r2, #0x4]
+\tldr\tr0, [r0]
+\tbx\tlr
+.L7:
+.L6:
+\t.word\tgHeads
+\t.word\tgCur
+`;
+
+const A_FLT = `a_flt:
+\tldr\tr2, .L9
+\tlsl\tr0, r0, #0x2
+\tadd\tr0, r0, r2
+\tstr\tr1, [r0]
+\tldr\tr2, .L9+0x4
+\tmov\tr1, #0x0
+\tstr\tr1, [r2]
+\tldr\tr0, [r0]
+\tbx\tlr
+.L10:
+.L9:
+\t.word\tgHeads
+\t.word\tgFl
+`;
+
+const A_NARROW = `a_narrow:
+\tadd\tr2, r0, #0
+\tldr\tr0, .L6
+\tlsl\tr2, r2, #0x2
+\tadd\tr2, r2, r0
+\tldr\tr0, [r2]
+\tldr\tr3, .L6+0x4
+\tstr\tr1, [r3]
+\tldr\tr1, [r2]
+\tadd\tr0, r0, r1
+\tldrh\tr3, [r3]
+\tadd\tr0, r0, r3
+\tbx\tlr
+.L7:
+.L6:
+\t.word\tgHeads
+\t.word\tgS
+`;
+
 const A_ONE = `a_one:
 \tldr\tr2, .L6
 \tlsl\tr0, r0, #0x2
@@ -723,6 +782,8 @@ const OTHER_DECLS =
   'void HN(struct N **);\nint a_mem(int i, struct N *n);\nint a_frame(int i);\nint a_scal(int i, struct N *n);\n' +
   'int a_int(int i, struct N *n, int j);\nint a_one(int i, struct N *n);\nvoid a_loop(int n);\n' +
   'int a_intp(int i, int j, struct N *n);\nint a_scali(int i, int j, struct N *n);\n' +
+  'extern float gFl;\nextern int gS;\nint a_scald(int i, struct N *n);\nint a_flt(int i, struct N *n);\n' +
+  'int a_narrow(int i, struct N *n);\n' +
   'void c_st(int i, struct N *e);\nint c_rd(int i);\n';
 const OTHER_MAP: SymbolMap = new Map([
   [0x3000040, [array('gHeads', [4])]],
@@ -782,10 +843,15 @@ describe('a word access that may be the element under another type', () => {
     }
   });
 
-  test('of an integer array, or indexed from a scalar, keeps the cast where the assembly reloads', () => {
+  test('of an integer array, or of a scalar the lift spells through a cast, keeps the cast where the assembly reloads', () => {
     for (const [name, asm] of [
       ['a_intp', A_INTP],
       ['a_scali', A_SCALI],
+      // a scalar's own address, where the word is not the bare name's: a displaced cell sharing the
+      // base, a float's word, and a word beside a narrower access of the same scalar
+      ['a_scald', A_SCALD],
+      ['a_flt', A_FLT],
+      ['a_narrow', A_NARROW],
     ]) {
       for (const symbols of [OTHER_MAP, null]) {
         const sources = [
