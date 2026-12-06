@@ -953,8 +953,9 @@ describe('a returned struct built in a register by member inserts', () => {
     returns: 'struct R',
     returnLayout: { kind: 'struct' as const, members },
   });
+  const USE = { params: ['s32'], returnsVoid: true };
   const lift = (name: string, asm: string, proto: object, target = ARMV4T_AGBCC) =>
-    decompile(name, asm, target, { prototypes: { [name]: proto } } as DecompileOptions).source;
+    decompile(name, asm, target, { prototypes: { [name]: proto, use: USE } } as DecompileOptions).source;
 
   // `struct R q1(u16 x, u8 y) { struct R r; r.a = x; r.b = y; return r; }`
   const Q1 =
@@ -1054,11 +1055,24 @@ describe('a returned struct built in a register by member inserts', () => {
     'q12:\n\tlsl\tr1, r1, #0x18\n\tldr\tr2, .L6\n\tand\tr3, r3, r2\n\tlsr\tr1, r1, #0x8\n' +
     '\tldr\tr2, .L6+0x4\n\tand\tr3, r3, r2\n\torr\tr3, r3, r1\n\tstr\tr3, [r0]\n\tbx\tlr\n.L7:\n' +
     '\t.align\t2, 0\n.L6:\n\t.word\t-0x10000\n\t.word\t-0xff0001\n\t.align\t2, 0\n';
+  // `struct R w2(u32 x, u32 y, struct R r) { struct R t; if (x) { t = r; use(1); } t.a = y;
+  //  t.b = x; return t; }` — r3 is copied into r7 on one path only, so the word's root is the join
+  // of two registers never set, which collapses to one keyed r7
+  const W2 =
+    'w2:\n\tpush\t{r4, r5, r6, r7, lr}\n\tadd\tr6, r0, #0\n\tadd\tr5, r1, #0\n\tadd\tr4, r2, #0\n' +
+    '\tcmp\tr5, #0\n\tbeq\t.L7\n\tadd\tr7, r3, #0\n\tmov\tr0, #0x1\n\tbl\tuse\n.L7:\n' +
+    '\tlsl\tr2, r4, #0x10\n\tlsr\tr2, r2, #0x10\n\tldr\tr0, .L8\n\tand\tr0, r0, r7\n' +
+    '\torr\tr2, r2, r0\n\tlsl\tr1, r5, #0x18\n\tlsr\tr1, r1, #0x8\n\tldr\tr0, .L8+0x4\n' +
+    '\tand\tr0, r0, r2\n\torr\tr1, r1, r0\n\tstr\tr1, [r6]\n\tadd\tr0, r6, #0\n' +
+    '\tpop\t{r4, r5, r6, r7}\n\tpop\t{r1}\n\tbx\tr1\n.L9:\n\t.align\t2, 0\n.L8:\n' +
+    '\t.word\t-0x10000\n\t.word\t-0xff0001\n';
   test('a word rooted at an argument register never set stays the word, with its marker', () => {
     const short = lift('wth', WTH, R('u32', 'u32'));
     expect(short).toMatch(kept);
     expect(short).toMatch(/uninit_r3/);
     expect(lift('q12', Q12, R('u8'))).toMatch(/uninit_r3[^]*\*\(s32 \*\)&ret = /);
+    // the argument register a collapsed join absorbed
+    expect(lift('w2', W2, R('u32', 'u32'))).toMatch(/uninit_r7[^]*\*\(s32 \*\)&ret = /);
   });
 
   // `extern u16 gA; extern s32 gX; struct R q7(u32 z, u16 x, u8 y) { struct R r; gX = z; r.a = x;

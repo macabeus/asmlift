@@ -683,6 +683,7 @@ export function liftStamped(
     returnOwnStruct(fn, name, target, ownReturn, notes, deferred, calls.readsCallStruct);
     verify(fn);
   }
+  forgetAbsorbedKeys(fn);
   refuseNarrowReturnsOfWideDeclaration(fn, name, own);
   stampDeclaredVolatileUnder(fn, symbols, stampBehaviorsFor(target, contextGlobals));
   return fn;
@@ -847,12 +848,10 @@ function liftWithinContextBound(
       ? {}
       : { contextOwnProto: { proto: ownContext, proves } };
   const unbounded = () =>
-    forgetAbsorbedKeys(
-      frontend.lift(name, asm, target, prototypes, asmData, symbols, contextGlobals, {
-        ...liftOptions,
-        ...context(false),
-      }),
-    );
+    frontend.lift(name, asm, target, prototypes, asmData, symbols, contextGlobals, {
+      ...liftOptions,
+      ...context(false),
+    });
   let words =
     ownContext === undefined || Object.hasOwn(prototypes, name)
       ? undefined
@@ -860,12 +859,10 @@ function liftWithinContextBound(
   if (words === undefined || words >= target.argRegs.length) {
     return words === undefined
       ? unbounded()
-      : forgetAbsorbedKeys(
-          frontend.lift(name, asm, target, prototypes, asmData, symbols, contextGlobals, {
-            ...liftOptions,
-            ...context(true),
-          }),
-        );
+      : frontend.lift(name, asm, target, prototypes, asmData, symbols, contextGlobals, {
+          ...liftOptions,
+          ...context(true),
+        });
   }
   const declared = spelledDeclaration(name, ownContext!);
   const declaredWords = words;
@@ -890,7 +887,7 @@ function liftWithinContextBound(
     }
     const read = readDroppedArgRegs(fn, target.argRegs.slice(words));
     if (read.length === 0) {
-      return forgetAbsorbedKeys(fn);
+      return fn;
     }
     notes?.push(
       `${name}: its context declaration \`${declared}\` fills ${words} argument word${words === 1 ? '' : 's'}, ` +
@@ -926,7 +923,7 @@ function readDroppedArgRegs(fn: Fn, dropped: readonly string[]): string[] {
 }
 
 /** `fn` with no `undef` carrying `ABSORBED_KEYS` or `HOMED_UNDEF`, which nothing past the own-entry
- *  bound reads. */
+ *  bound and the struct-return lift (`returnOwnStruct`) reads. */
 function forgetAbsorbedKeys(fn: Fn): Fn {
   for (const b of fn.blocks) {
     for (const op of b.ops) {

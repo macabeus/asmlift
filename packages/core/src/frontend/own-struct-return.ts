@@ -75,6 +75,7 @@ import { deadOps, qualified } from '../ir/discipline';
 import { MATERIALIZING_OPS } from '../ir/opcodes';
 import { type IrType, type StructField, T, intFieldAt, typeEquals } from '../ir/types';
 import type { TargetDescription } from '../target';
+import { ABSORBED_KEYS } from './ssa';
 
 type StructType = Extract<IrType, { kind: 'struct' }>;
 
@@ -295,10 +296,12 @@ function literal(value: number): Stored {
  *     any other);
  *   - its value — at a join, each arm's — is rooted at an `undef` through inserts only, at least
  *     one;
- *   - that `undef` is of no argument register: under a stated declaration that fills fewer
- *     registers than the function reads, one is the argument the declaration left out (a struct
- *     passed by value in r3, whose other members the word keeps), which the machine code does not
- *     tell from a local agbcc put there — and `uninit_r3` in the word store says so;
+ *   - that `undef` is of no argument register, and absorbed none where a join of undefined values
+ *     collapsed to it (frontend/ssa.ts `ABSORBED_KEYS`: `if (x) t = r;` copies r3 on one path only):
+ *     under a stated declaration that fills fewer registers than the function reads, one is the
+ *     argument the declaration left out (a struct passed by value in r3, whose other members the
+ *     word keeps), which the machine code does not tell from a local agbcc put there — and
+ *     `uninit_r3` in the word store says so;
  *   - each insert's bits are exactly one member the struct declares as an integer narrower than
  *     the word (no padding, array, float or nested aggregate — aggregate.ts `aggregateType` gives
  *     those no integer field);
@@ -337,7 +340,9 @@ function storeInsertedMembers(
   const chain = (at: number, v: Value): MemberInsert[] | undefined => {
     const d = defs.get(v);
     if (d?.opcode === 'undef') {
-      return target.argRegs.includes(String(d.attrs.key)) ? undefined : [];
+      // a join of undefined values collapsed to this one carries the registers it absorbed
+      const keys = [String(d.attrs.key), ...String(d.attrs[ABSORBED_KEYS] ?? '').split(',')];
+      return keys.some((k) => target.argRegs.includes(k)) ? undefined : [];
     }
     if (d === undefined || d.operands.length !== 2 || uses.get(v) !== 1) {
       return undefined;
