@@ -1440,6 +1440,10 @@ is stored through the pointer whole, which lifts as `*(s32 *)&ret = (uninit_r4 &
 and recompiles to one word expression. Where every store to the object is such a chain, each
 insert is the store to the member whose bits it replaces (`storeInsertedMembers`), and so is each
 arm's chain where two returning arms were cross-jumped into one `str` at the block they meet in.
+Cross-jumping merges as many trailing instructions as the arms share, so that block may hold the
+arms' last inserts as well (`orr r4, r4, r0; str r4, [r5]`): the ops there that compute the word
+from the block's parameters are read once per arm, each parameter as what the arm's edge passes
+(`joinTail`), and leave the block with the store.
 The chain must be rooted at a register that is no argument register, and that absorbed none where
 a join of never-set registers collapsed into it — under a stated declaration that leaves an
 argument out, a struct passed by value there is the same chain, and its other members would be

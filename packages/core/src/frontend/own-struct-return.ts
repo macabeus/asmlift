@@ -80,8 +80,8 @@ import {
   predecessors,
   successorsOf,
 } from '../ir/core';
-import { deadOps, orderSensitive, qualified } from '../ir/discipline';
-import { MATERIALIZING_OPS } from '../ir/opcodes';
+import { deadOps, effectful, orderSensitive, qualified } from '../ir/discipline';
+import { MATERIALIZING_OPS, type Opcode } from '../ir/opcodes';
 import { type IrType, type StructField, T, intFieldAt, typeEquals } from '../ir/types';
 import type { TargetDescription } from '../target';
 import { ABSORBED_KEYS } from './ssa';
@@ -317,12 +317,21 @@ function literal(value: number): Stored {
  *  that is itself a read (`gP->w`) or a parameter says nothing of where the source read.
  *
  *  THE STORE AT A JOIN. Where two arms each build the word and return, agbcc's cross-jumping
- *  (jump.c:2687 `find_cross_jump`) leaves one `str` at the head of the block they meet in, so the
- *  stored value is that block's parameter and each arm passes its own chain. Such a store is each
- *  arm's member stores, placed at the end of the arm — which needs the store to head its block
- *  (nothing the block does runs ahead of it), the parameter to be read by the store alone, and
- *  every edge in to be an arm's unconditional branch, so the stores run exactly where the edge is
- *  taken.
+ *  (jump.c:2687 `find_cross_jump`) merges the instructions the arms end in, as many as are the
+ *  same in both: the `str` alone where their last inserts differ, and the `orr` ahead of it, or
+ *  `and; orr`, or a whole last insert, where they do not (`if (x) { r.a = y; r.b = gB[z]; return
+ *  r; } r.a = 0xffff; return r;` meets at `orr r4, r4, r0; str r4, [r5]`). The block the arms meet
+ *  in then computes the stored word from its parameters, and each arm passes its own unfinished
+ *  chain and the value its last insert takes. Such a store is each arm's member stores: the ops
+ *  of the join that compute the word (`joinTail`) are read once per arm, each parameter as what
+ *  that arm's edge passes for it, and placed at the end of the arm, where its member stores go by
+ *  the rule above; the store and those ops leave the join with the parameters nothing else reads.
+ *  It needs every edge in to be an arm's unconditional branch, so the arm's end runs exactly when
+ *  the edge is taken; each of those ops to be read by nothing but the next and the store (a
+ *  constant something else reads stays as well); none of them to be an effect, the never-set
+ *  register itself, or a read behind an effect of the join, which moving it to the arm would put
+ *  it ahead of. What else the join does ahead of the store stays there, behind the member stores,
+ *  which nothing can tell while the local is read by nothing.
  *
  *  Nothing changes unless EVERY store to `ret` is such a chain, which needs every one of:
  *   - the target is little-endian, so a member's bits in the word are at 8 × its byte offset;
@@ -343,7 +352,7 @@ function literal(value: number): Stored {
  *     those no integer field);
  *   - the inserted value is proved to set no bit outside the member (`memberValue`);
  *   - no chain value past the `undef` is read by anything but the next insert, the store, or the
- *     branch that passes it to the join. */
+ *     branch that passes it to the join, whose parameter the join's own inserts read once. */
 function storeInsertedMembers(
   fn: Fn,
   ret: Value,
@@ -355,14 +364,15 @@ function storeInsertedMembers(
     return;
   }
   const defs = defOpMap(fn);
-  const uses = new Map<Value, number>();
+  const readers = new Map<Value, Op[]>();
   for (const b of fn.blocks) {
     for (const op of b.ops) {
       for (const v of [...op.operands, ...op.successors.flatMap((s) => s.args)]) {
-        uses.set(v, (uses.get(v) ?? 0) + 1);
+        (readers.get(v) ?? readers.set(v, []).get(v)!).push(op);
       }
     }
   }
+  const uses = new Map([...readers].map(([v, ops]) => [v, ops.length]));
   const bitsIndex = demandedBitsIndex(fn);
   const incoming = incomingArgs(fn.blocks);
   /** the integer member whose bits in the word stored at byte `at` are exactly `mask` */
@@ -423,7 +433,9 @@ function storeInsertedMembers(
   };
   // the member stores to place in `block` ahead of its op `before`
   const plans: { block: Block; before: Op; inserts: MemberInsert[] }[] = [];
-  const joined: { block: Block; store: Op; param: number }[] = [];
+  // a join's store with the ops and parameters that go with it, and each arm's copy of its tail
+  const joined: { block: Block; gone: ReadonlySet<Op>; params: ReadonlySet<Value> }[] = [];
+  const copies: { block: Block; before: Op; ops: Op[] }[] = [];
   const preds = predecessors(fn);
   for (const b of fn.blocks) {
     for (const op of b.ops) {
@@ -434,32 +446,72 @@ function storeInsertedMembers(
         return;
       }
       const at = op.attrs.off as number;
-      const param = b === fn.blocks[0] ? -1 : b.params.indexOf(op.operands[1]);
-      // one chain, stored where it ends; or one per arm, stored once at the head of their join
-      const arms =
-        param < 0
-          ? [{ block: b, before: op, word: op.operands[1] }]
-          : op === b.ops[0] && uses.get(op.operands[1]) === 1
-            ? (preds.get(b) ?? []).map((p) => {
-                const br = p.ops[p.ops.length - 1];
-                const only = br?.opcode === 'br' && br.successors.length === 1;
-                return { block: p, before: br, word: only ? br.successors[0].args[param] : undefined };
-              })
-            : [];
-      if (arms.length === 0) {
+      // one chain, stored where it ends
+      const whole = chain(at, op.operands[1]);
+      if (whole !== undefined && whole.length > 0) {
+        plans.push({ block: b, before: op, inserts: whole });
+        continue;
+      }
+      // or one per arm, stored once where the arms meet: the ops of this block that compute the
+      // word from its parameters leave it with the store, save a constant something else reads too
+      const tail = joinTail(b, op, defs);
+      if (tail === undefined) {
         return;
       }
-      for (const { block, before, word } of arms) {
-        const inserts = word === undefined ? undefined : chain(at, word);
+      const inTail = (r: Op): boolean => r === op || tail.includes(r);
+      const gone = new Set<Op>([op]);
+      for (const t of tail) {
+        if ((readers.get(t.results[0]) ?? []).every(inTail)) {
+          gone.add(t);
+        } else if (!MATERIALIZING_OPS.has(t.opcode)) {
+          return;
+        }
+      }
+      const ahead = b.ops.slice(0, b.ops.indexOf(op));
+      const movable = (t: Op): boolean =>
+        t.opcode !== 'undef' &&
+        t.results.length === 1 &&
+        !effectful(t) &&
+        !(orderSensitive(t) && ahead.slice(0, ahead.indexOf(t)).some(effectful));
+      const arms = preds.get(b) ?? [];
+      if (arms.length === 0 || !tail.every(movable)) {
+        return;
+      }
+      const readIn = (q: Value): number => (readers.get(q) ?? []).filter((r) => gone.has(r)).length;
+      const dropped = new Set(b.params.filter((q) => readIn(q) > 0 && readIn(q) === readers.get(q)!.length));
+      for (const arm of arms) {
+        const br = arm.ops[arm.ops.length - 1];
+        if (br?.opcode !== 'br' || br.successors.length !== 1) {
+          return;
+        }
+        // the tail as this arm runs it: each parameter is what the arm's edge passes for it
+        const own = new Map<Value, Value>(b.params.map((q, k) => [q, br.successors[0].args[k]]));
+        for (const [q, x] of own) {
+          uses.set(x, (uses.get(x) ?? 0) + readIn(q) - (dropped.has(q) ? 1 : 0));
+        }
+        const ops = tail.map((t) => {
+          const copy = mkOp(t.opcode as Opcode, {
+            operands: t.operands.map((v) => own.get(v) ?? v),
+            results: [mkValue(t.results[0].type)],
+            attrs: { ...t.attrs },
+          });
+          own.set(t.results[0], copy.results[0]);
+          defs.set(copy.results[0], copy);
+          uses.set(copy.results[0], (readers.get(t.results[0]) ?? []).filter(inTail).length);
+          return copy;
+        });
+        const inserts = chain(at, own.get(op.operands[1])!);
         if (inserts === undefined || inserts.length === 0) {
           return;
         }
-        plans.push({ block, before, inserts });
+        plans.push({ block: arm, before: br, inserts });
+        copies.push({ block: arm, before: br, ops });
       }
-      if (param >= 0) {
-        joined.push({ block: b, store: op, param });
-      }
+      joined.push({ block: b, gone, params: dropped });
     }
+  }
+  for (const { block, before, ops } of copies) {
+    block.ops.splice(block.ops.indexOf(before), 0, ...ops);
   }
   const dominates = dominance(fn);
   const returning = fn.blocks.filter((b) => b.ops[b.ops.length - 1]?.opcode === 'ret');
@@ -503,12 +555,13 @@ function storeInsertedMembers(
     }
     b.ops.splice(b.ops.indexOf(before), before.opcode === 'store' ? 1 : 0, ...(inPlace ? [] : stores.flat()));
   }
-  for (const { block: b, store, param } of joined) {
-    b.ops = b.ops.filter((op) => op !== store);
-    b.params = b.params.filter((_, k) => k !== param);
+  for (const { block: b, gone, params } of joined) {
+    b.ops = b.ops.filter((op) => !gone.has(op));
+    const keep = b.params.map((q) => !params.has(q));
+    b.params = b.params.filter((_, k) => keep[k]);
     for (const p of preds.get(b) ?? []) {
       const edge = p.ops[p.ops.length - 1].successors[0];
-      edge.args = edge.args.filter((_, k) => k !== param);
+      edge.args = edge.args.filter((_, k) => keep[k]);
     }
   }
   // the chains go here, not at `dce`: a parameter's truncation is read as its declared width only
@@ -518,6 +571,25 @@ function storeInsertedMembers(
   for (const b of fn.blocks) {
     b.ops = b.ops.filter((op) => !unread.has(op) || dead.has(op));
   }
+}
+
+/** The ops of `b` ahead of its op `store` that compute the stored word from a parameter of `b`, in
+ *  the block's order — undefined where the word comes through no parameter (`b` is where its chain
+ *  ends), empty where it is the parameter. */
+function joinTail(b: Block, store: Op, defs: ReadonlyMap<Value, Op>): Op[] | undefined {
+  const ahead = new Set(b.ops.slice(0, b.ops.indexOf(store)));
+  const tail = new Set<Op>();
+  let joins = false;
+  const walk = (v: Value): void => {
+    const d = defs.get(v);
+    joins ||= b.params.includes(v);
+    if (d !== undefined && ahead.has(d) && !tail.has(d)) {
+      tail.add(d);
+      d.operands.forEach(walk);
+    }
+  };
+  walk(store.operands[1]);
+  return joins ? b.ops.filter((op) => tail.has(op)) : undefined;
 }
 
 /** RECORDS THE PARAMETERS THE MACHINE READ BEHIND CODE ABOUT TO BE DELETED (`deleted`), as
