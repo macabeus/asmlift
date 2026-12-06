@@ -1075,6 +1075,40 @@ describe('a returned struct built in a register by member inserts', () => {
     expect(lift('w2', W2, R('u32', 'u32'))).toMatch(/uninit_r7[^]*\*\(s32 \*\)&ret = /);
   });
 
+  // `struct RQ l0(void) { struct RQ r; r.a = gX; r.b = 1; r.c = 2; r.d = 3; return r; }` — a leaf's
+  // word is in r3, and the four inserts leave none of its bits
+  const L0 =
+    'l0:\n\tldr\tr1, .L24\n\tldrb\tr2, [r1]\n\tldr\tr1, .L24+0x4\n\tand\tr3, r3, r1\n' +
+    '\torr\tr3, r3, r2\n\tldr\tr1, .L24+0x8\n\tand\tr3, r3, r1\n\tmov\tr1, #0x80\n' +
+    '\tlsl\tr1, r1, #0x1\n\torr\tr3, r3, r1\n\tldr\tr1, .L24+0xc\n\tand\tr3, r3, r1\n' +
+    '\tmov\tr1, #0x80\n\tlsl\tr1, r1, #0xa\n\torr\tr3, r3, r1\n\tldr\tr1, .L24+0x10\n' +
+    '\tand\tr3, r3, r1\n\tmov\tr1, #0xc0\n\tlsl\tr1, r1, #0x12\n\torr\tr3, r3, r1\n' +
+    '\tstr\tr3, [r0]\n\tbx\tlr\n.L25:\n\t.align\t2, 0\n.L24:\n\t.word\tgX\n\t.word\t-0x100\n' +
+    '\t.word\t-0xff01\n\t.word\t-0xff0001\n\t.word\t0xffffff\n';
+  test('a word over an argument register whose every bit the inserts replace is the member stores', () => {
+    const quad = {
+      params: [],
+      returns: 'struct RQ',
+      returnLayout: { kind: 'struct' as const, members: ['a', 'b', 'c', 'd'].map((name) => ({ name, type: 'u8' })) },
+    };
+    const stores = /struct RQ l0\(void\) \{[^]*ret\.b = 1;\n\s+ret\.c = 2;\n\s+ret\.d = 3;\n\s+return ret;/;
+    expect(lift('l0', L0, quad)).toMatch(stores);
+    // under a context declaration r3 is no parameter either: nothing of it is read
+    const context = decompile('l0', L0, ARMV4T_AGBCC, { ownContextProto: quad } as DecompileOptions);
+    expect(context.source).toMatch(stores);
+    expect(context.ownArityNotes).toEqual([]);
+    // three of the four members written leave r3's last byte in the word
+    const three = L0.replace(
+      '\tldr\tr1, .L24+0x10\n\tand\tr3, r3, r1\n\tmov\tr1, #0xc0\n\tlsl\tr1, r1, #0x12\n\torr\tr3, r3, r1\n',
+      '',
+    );
+    expect(three).not.toBe(L0);
+    expect(lift('l0', three, quad)).toMatch(/uninit_r3[^]*\*\(s32 \*\)&ret = /);
+    expect(decompile('l0', three, ARMV4T_AGBCC, { ownContextProto: quad } as DecompileOptions).ownArityNotes).toEqual([
+      expect.stringMatching(/the body reads r3 past it/),
+    ]);
+  });
+
   // `extern s32 gX; extern u8 gB[]; struct R d5(u32 x, u32 y, u32 z) { struct R r; gX = x; r.a = y;
   //  r.pad = z; gB[(u8)z] = y; return r; }` — the inserts sit between the two global stores
   const D5 =
