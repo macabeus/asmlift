@@ -1219,6 +1219,30 @@ describe('a returned struct built in a register by member inserts', () => {
     expect(lift('q1', Q1, wide)).toMatch(kept);
   });
 
+  // `extern s32 gX; struct RH { u16 a; u16 b; }; struct RH g1(void) { struct RH r; s32 x = gX;
+  //  r.b = 0x7f; r.a = x & 0xffff; return r; }` — gX's address is formed where the source read
+  // it, and the halfword loaded where the insert uses it
+  const G1 =
+    'g1:\n\tldr\tr2, .L3\n\tldr\tr1, .L3+0x4\n\tand\tr3, r3, r1\n\tmov\tr1, #0xfe\n' +
+    '\tlsl\tr1, r1, #0xf\n\torr\tr3, r3, r1\n\tldrh\tr2, [r2]\n\tldr\tr1, .L3+0x8\n' +
+    '\tand\tr3, r3, r1\n\torr\tr3, r3, r2\n\tstr\tr3, [r0]\n\tbx\tlr\n.L4:\n\t.align\t2, 0\n' +
+    '.L3:\n\t.word\tgX\n\t.word\t0xffff\n\t.word\t-0x10000\n';
+  // `struct RH g2(void) { struct RH r; r.b = 0x7f; r.a = gX; return r; }` — the address beside the load
+  const G2 =
+    'g2:\n\tldr\tr1, .L6\n\tand\tr3, r3, r1\n\tmov\tr1, #0xfe\n\tlsl\tr1, r1, #0xf\n' +
+    '\torr\tr3, r3, r1\n\tldr\tr1, .L6+0x4\n\tldrh\tr2, [r1]\n\tldr\tr1, .L6+0x8\n' +
+    '\tand\tr3, r3, r1\n\torr\tr3, r3, r2\n\tstr\tr3, [r0]\n\tbx\tlr\n.L7:\n\t.align\t2, 0\n' +
+    '.L6:\n\t.word\t0xffff\n\t.word\tgX\n\t.word\t-0x10000\n';
+  test('a member read the compiler sank from ahead of the inserts keeps its read ahead of them', () => {
+    const pair = {
+      params: [],
+      returns: 'struct RH',
+      returnLayout: { kind: 'struct' as const, members: ['a', 'b'].map((name) => ({ name, type: 'u16' })) },
+    };
+    expect(lift('g1', G1, pair)).toMatch(/v0 = gX;\n\s+ret\.b = 127;\n\s+ret\.a = v0;\n\s+return ret;/);
+    expect(lift('g2', G2, pair)).toMatch(/ret\.b = 127;\n\s+ret\.a = gX;\n\s+return ret;/);
+  });
+
   // `struct RQ c3(u32 x, u32 y, u32 z) { struct RQ r; r.a = x; r.b = x >> 8; r.c = x >> 16;
   //  r.d = x >> 24; gX = y + z; return r; }` — a byte already at its place is `x & 0xff00`
   const C3 =

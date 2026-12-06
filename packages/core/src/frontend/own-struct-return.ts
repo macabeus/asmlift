@@ -299,6 +299,13 @@ function literal(value: number): Stored {
  *     of the chain before the store is reached, since each dominates it.
  *  Any other chain has all its member stores where the word was stored, in the chain's order.
  *
+ *  A READ THE COMPILER SANK keeps them there too. `s32 x = gX; r.b = 0x7f; r.a = x;` forms gX's
+ *  address where the source read it and loads the halfword where the insert uses it (combine
+ *  folds the load into its one use), while `r.b = 0x7f; r.a = gX;` forms the address beside the
+ *  load. So a member whose value is a load through an address the block formed ahead of the
+ *  chain's first insert, for nothing that runs ahead of it, was read ahead of the members: the
+ *  stores stay at the word store, behind the load, which lifts as the temp the source had.
+ *
  *  THE STORE AT A JOIN. Where two arms each build the word and return, agbcc's cross-jumping
  *  (jump.c:2687 `find_cross_jump`) leaves one `str` at the head of the block they meet in, so the
  *  stored value is that block's parameter and each arm passes its own chain. Such a store is each
@@ -444,6 +451,21 @@ function storeInsertedMembers(
   }
   const dominates = dominance(fn);
   const returning = fn.blocks.filter((b) => b.ops[b.ops.length - 1]?.opcode === 'ret');
+  // a member read from a global whose address the block formed ahead of the chain's first insert,
+  // for nothing that runs ahead of it: the read the compiler sank to its use (see the note above)
+  const readAhead = (inserts: readonly MemberInsert[]): boolean => {
+    const home = fn.blocks.find((x) => x.ops.includes(inserts[0].at))!;
+    const ahead = home.ops.slice(0, home.ops.indexOf(inserts[0].at));
+    return inserts.some(({ value }) => {
+      const load = defs.get(value);
+      const address = load?.opcode === 'load' ? defs.get(load.operands[0]) : undefined;
+      return (
+        address?.opcode === 'gaddr' &&
+        ahead.includes(address) &&
+        !ahead.some((op) => op.operands.includes(address.results[0]))
+      );
+    });
+  };
   for (const { block: b, before, inserts } of plans) {
     for (const { ops, after } of inserts) {
       const at = after === undefined ? undefined : fn.blocks.find((x) => x.ops.includes(after));
@@ -457,8 +479,9 @@ function storeInsertedMembers(
       }),
     ]);
     const inPlace =
-      (plans.filter((p) => p.block === b).length === 1 && inserts.every(({ at }) => b.ops.includes(at))) ||
-      (plans.length === 1 && before.opcode === 'store' && returning.every((r) => dominates(b, r)));
+      !readAhead(inserts) &&
+      ((plans.filter((p) => p.block === b).length === 1 && inserts.every(({ at }) => b.ops.includes(at))) ||
+        (plans.length === 1 && before.opcode === 'store' && returning.every((r) => dominates(b, r))));
     if (inPlace) {
       inserts.forEach(({ at }, k) => {
         const home = fn.blocks.find((x) => x.ops.includes(at))!;
