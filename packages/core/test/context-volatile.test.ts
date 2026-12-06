@@ -256,6 +256,12 @@ describe('a context-declared pointer to volatile', () => {
     expect(pointees('typedef struct V *VP; extern VP gQ;')).toEqual(['gQ']);
     expect(pointees('typedef vu16 *RegP; typedef RegP Reg; extern Reg gQ;')).toEqual(['gQ']);
     expect(pointees('typedef struct V * const CVP; extern CVP gQ;')).toEqual(['gQ']);
+    // a pointee named by the type of an expression is not read, so it is read as volatile
+    expect(pointees('extern struct V gObj; extern __typeof__(gObj) *gQ;')).toEqual(['gQ']);
+    expect(pointees('extern u16 gPlain; extern __typeof__(gPlain) *gQ;')).toEqual(['gQ']);
+    // the object so named is left as the declaration reader has it: no byte of it is read as volatile
+    const objects = globalsFromContext(`${pre} extern struct V gObj; extern __typeof__(gObj) gCopy;`, 'c');
+    expect([...objects.volatiles]).toEqual(['gObj']);
     // a plain pointee, a pointer to a pointer to volatile, and an array of such pointers are none
     expect(
       pointees('typedef u16 *P; extern P gQ; typedef vu16 **PP; extern PP gR; typedef vu16 *RegP; extern RegP gS[4];'),
