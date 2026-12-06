@@ -1035,6 +1035,62 @@ describe('assertEffectsPreserved — a declared volatile access through a joined
     expect(() => check(irJoined('store', false, true), [])).toThrow(/dropped a write to a device register in 'F'/);
   });
 
+  // `x = *(s16 *)&gS; x += *(volatile u8 *)&gS;` over `extern volatile s16 gS;`: agbcc's `ldrsh`
+  // is a read the lift cannot stamp, so `gS`'s declared byte read is skipped under its own key,
+  // and its qualified render is one more execution at no constant address.
+  test('a declared read of an object the asm also reads plain may render qualified beside the join', () => {
+    const fn = irJoined('load');
+    const gs = mkValue(T.ptr(T.s(16)));
+    const off = { off: 0, signed: false };
+    fn.blocks[0]!.ops.unshift(
+      mkOp('gaddr', { results: [gs], attrs: { sym: 'gS' } }),
+      mkOp('load', { operands: [gs], results: [mkValue(T.s(16))], attrs: { ...off, width: 2, signed: true } }),
+      mkOp('load', {
+        operands: [gs],
+        results: [mkValue(T.u(8))],
+        attrs: { ...off, width: 1, declaredVolatile: true },
+      }),
+    );
+    const byte: Stmt = {
+      k: 'exprstmt',
+      value: {
+        k: 'index',
+        base: { k: 'cast', to: T.ptr(T.u(8)), e: { k: 'addr', name: 'gS' }, volatile: true },
+        idx: { k: 'const', value: 0 },
+        width: 1,
+        signed: false,
+      },
+    };
+    expect(() => check(fn, [byte, read])).not.toThrow();
+    expect(() => check(fn, [read])).not.toThrow();
+    expect(() => check(fn, [byte, byte, read])).toThrow(
+      /emitted 3 reads of device registers on one path in 'F', where the asm makes 2/,
+    );
+  });
+
+  // `*(volatile u16 *)((u8 *)gP + i) = v;`: the offset is a parameter, which no op defines.
+  test('a pointer global’s pointee moved by a parameter still owes a render', () => {
+    const gp = mkValue(T.ptr(T.ptr(T.u(16))));
+    const base = mkValue(T.ptr(T.u(16)));
+    const addr = mkValue(T.ptr(T.u(16)));
+    const entry: Block = {
+      params: [],
+      ops: [
+        mkOp('gaddr', { results: [gp], attrs: { sym: 'gP' } }),
+        mkOp('load', { operands: [gp], results: [base], attrs: { off: 0, width: 4, signed: false } }),
+        mkOp('add', { operands: [base, mkValue(T.s(32))], results: [addr] }),
+        mkOp('store', {
+          operands: [addr, mkValue(T.u(16))],
+          attrs: { off: 0, width: 2, declaredVolatile: true },
+        }),
+        mkOp('ret', {}),
+      ],
+    };
+    const fn: Fn = { ...irJoined('store'), blocks: [entry] };
+    expect(() => check(fn, [store])).not.toThrow();
+    expect(() => check(fn, [])).toThrow(/dropped a write to a device register in 'F'/);
+  });
+
   // `while (*(volatile u16 *)p != 160) gCount = 5;`: agbcc keeps the byte store in the loop where
   // the poll goes through a joined pointer, and `sunkStore` has no keep for it.
   test('a poll loop is judged only where the function counts something else', () => {

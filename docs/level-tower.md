@@ -1527,7 +1527,10 @@ localized _there_ instead of surfacing three stages later as mysterious wrong C.
   stepped along the object, a pointer global's pointee) is spelled through a qualified cast of that
   address, so it is counted as a pinned access at `?` is, read or write: for both rules where some
   address it may be is no named global's, and for re-runs only where every one is, since a tree
-  that copies the join into its arms reaches each object by name. The
+  that copies the join into its arms reaches each object by name. A declared access of an object
+  the asm also accesses unstamped is skipped under its object's key, since nothing tells the
+  renders apart; where pinned accesses are judged it is counted with them at `?`, for re-runs
+  only, because a qualified cast of the object's address is one of the renders there. The
   `opaque` ops standing in for unmodelled instructions are checked as never dropped. It is the odd
   one out and worth the attention: the other four check L3 against _itself_, so they catch a tree
   that is ill-formed. This one checks L3 against the L2 graph it came from, which is the only way to

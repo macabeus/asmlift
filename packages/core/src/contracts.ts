@@ -163,6 +163,9 @@ export function assertResolved(sfn: SFn): void {
 //   • A declared store is not counted: it renders at its own position, once. One spelled through a
 //     cast with no `volatile` is a plain store the compiler may delete or sink, and is refused, as
 //     the read is. Objects the asm also writes unstamped are skipped, as for reads.
+//   • A skipped access the tree spells through a qualified cast of the object's address is an
+//     execution at no constant address. So where pinned accesses are judged, each skipped access is
+//     counted with them for re-runs, and never as dropped: it may render by the object's name.
 //   • A declared access whose address names no one object — a join of two globals' addresses, a
 //     pointer a loop steps along the object, a pointer global's pointee — has no name to render by:
 //     the tree spells it through a qualified cast of that address. So it is counted as a pinned
@@ -894,6 +897,8 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
   // Objects a declared store writes, and those some unplaced store writes too.
   const declaredWritten = new Set<string>();
   const plainlyWritten = new Set<string>();
+  // The declared stores of each object, which `declaredWritten` does not count.
+  const declaredWrites: EffectCounts = new Map();
   // Unmodelled instructions, by the mnemonic the frontend stamped. Same "never dropped" property as
   // a call, and it needs its own tally because an `opaque` carries no `target`.
   const irOpaques = new Set<string>();
@@ -946,6 +951,7 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
             bump(irDeclared, `${DECLARED}${object}`);
           } else if (object !== null) {
             declaredWritten.add(object);
+            bump(declaredWrites, object);
           } else {
             const key = deviceKey(reads ? 'r' : 'w', null);
             bump(irJoined, key);
@@ -974,11 +980,22 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
       }
     }
   }
+  // Declared accesses of an object the asm also accesses unplaced, by the `irDevices` key the tree
+  // side counts a qualified render of one under.
+  const irSkipped: EffectCounts = new Map();
+  const skip = (dir: Direction, n: number) => {
+    if (n > 0) {
+      irSkipped.set(deviceKey(dir, null), (irSkipped.get(deviceKey(dir, null)) ?? 0) + n);
+    }
+  };
   for (const object of plainlyRead) {
+    skip('r', irDeclared.get(`${DECLARED}${object}`) ?? 0);
     irDeclared.delete(`${DECLARED}${object}`);
   }
   for (const object of plainlyWritten) {
-    declaredWritten.delete(object);
+    if (declaredWritten.delete(object)) {
+      skip('w', declaredWrites.get(object) ?? 0);
+    }
   }
   // DROPPED only, not the RE-RUN half: a gap rendered twice is a diagnostic printed twice, which
   // costs nothing because nothing recompiles it, and structuring legitimately duplicates a shared
@@ -1003,11 +1020,19 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
     }
   }
   const judgesPolls = irCalls.size > 0 || irDevices.size > 0 || irDeclared.size > 0 || declaredWritten.size > 0;
+  if (!judgesPolls && !irJoined.size) {
+    return;
+  }
   for (const [key, n] of irJoined) {
     irDevices.set(key, (irDevices.get(key) ?? 0) + n);
   }
-  if (!irCalls.size && !irDevices.size && !irDeclared.size && !declaredWritten.size) {
-    return;
+  // A skipped access switches no rule on: where pinned accesses are judged, each may be one of the
+  // renders at no constant address, and none is owed, as it may render by its object's name.
+  if (irDevices.size) {
+    for (const [key, n] of irSkipped) {
+      irDevices.set(key, (irDevices.get(key) ?? 0) + n);
+      namedDevices.set(key, (namedDevices.get(key) ?? 0) + n);
+    }
   }
   const unreached: Stmt[] = [];
   const vt = declaredTypes(sfn);
@@ -1121,9 +1146,11 @@ function addressReach(fn: Fn, defs: ReadonlyMap<Value, Op>): (addr: Value) => Ad
     }
   }
   const NONE: AddressReach = { stack: false, other: false };
+  const OTHER: AddressReach = { stack: false, other: true };
   const known = new Map<Value, AddressReach>();
-  const at = (v: Value) => known.get(v) ?? NONE;
   // A value not yet reached stays NONE, so an `add` waiting on one does not call itself `other`.
+  // One the fixpoint never steps, a parameter of the function, is no named global's address.
+  const at = (v: Value) => known.get(v) ?? (defs.has(v) || incoming.has(v) ? NONE : OTHER);
   const step = (v: Value): AddressReach => {
     const d = defs.get(v);
     if (d === undefined) {
@@ -1163,7 +1190,7 @@ function addressReach(fn: Fn, defs: ReadonlyMap<Value, Op>): (addr: Value) => Ad
       }
     }
   }
-  return (addr) => known.get(addr) ?? (defs.has(addr) || incoming.has(addr) ? NONE : { stack: false, other: true });
+  return at;
 }
 
 /** How many unplaced qualified accesses may be a stack object, and how many can be nothing else. */
