@@ -163,6 +163,10 @@ export function assertResolved(sfn: SFn): void {
 //   • A declared store is not counted: it renders at its own position, once. One spelled through a
 //     cast with no `volatile` is a plain store the compiler may delete or sink, and is refused, as
 //     the read is. Objects the asm also writes unstamped are skipped, as for reads.
+//   • A declared access whose address names no one object — a join of two globals' addresses, a
+//     pointer a loop steps along the object, a pointer global's pointee — has no name to render by:
+//     the tree spells it through a qualified cast of that address. So it is counted as a pinned
+//     access at no constant address is, read or write, for both rules.
 /** Executions per key: `call:<target>`, or `call:(*pointer)` for every call through a register;
  *  `device:r:<0xaddress>` for a pinned read and `device:w:<0xaddress>` for a pinned write, with `?`
  *  for the address where the counting side cannot read one; or `declared:<object>`. */
@@ -934,6 +938,8 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
             bump(irDeclared, `${DECLARED}${object}`);
           } else if (object !== null) {
             declaredWritten.add(object);
+          } else {
+            bump(irDevices, deviceKey(reads ? 'r' : 'w', null));
           }
           break;
         }

@@ -908,3 +908,115 @@ describe('assertEffectsPreserved — a write to a declared volatile object', () 
     expect(() => check(irWriting([true, false]), [write(false), write(false)])).not.toThrow();
   });
 });
+
+// A declared access whose address is a join names no one object: the compiler cross-jumps a store
+// two arms make to two different volatile globals into one store through the joined address, and a
+// loop walks a pointer along a volatile array. The tree spells it through a qualified cast of the
+// joined pointer, which is an execution at no constant address.
+describe('assertEffectsPreserved — a declared volatile access through a joined address', () => {
+  /** `p = c ? &gRegA : &gRegB;`, then one access through `p` stamped declared: a store, or a read.
+   *  `pinned` puts a read the lift pinned at a constant address ahead of it. */
+  const irJoined = (kind: 'store' | 'load', pinned = false): Fn => {
+    const a = mkValue(T.ptr(T.u(16)));
+    const b = mkValue(T.ptr(T.u(16)));
+    const p = mkValue(T.ptr(T.u(16)));
+    const reg = mkValue(T.ptr(T.u(16)));
+    const attrs = { off: 0, width: 2, declaredVolatile: true };
+    const join: Block = {
+      params: [p],
+      ops: [
+        kind === 'store'
+          ? mkOp('store', { operands: [p, mkValue(T.u(16))], attrs })
+          : mkOp('load', { operands: [p], results: [mkValue(T.u(16))], attrs: { ...attrs, signed: false } }),
+        mkOp('ret', {}),
+      ],
+    };
+    const entry: Block = {
+      params: [],
+      ops: [
+        ...(pinned
+          ? [
+              mkOp('const', { results: [reg], attrs: { value: 0x4000006 } }),
+              mkOp('load', {
+                operands: [reg],
+                results: [mkValue(T.u(16))],
+                attrs: { off: 0, width: 2, signed: false, volatile: true },
+              }),
+            ]
+          : []),
+        mkOp('gaddr', { results: [a], attrs: { sym: 'gRegA' } }),
+        mkOp('gaddr', { results: [b], attrs: { sym: 'gRegB' } }),
+        mkOp('cond_br', {
+          operands: [mkValue(T.s(32))],
+          successors: [
+            { block: join, args: [a] },
+            { block: join, args: [b] },
+          ],
+        }),
+      ],
+    };
+    return {
+      name: 'F',
+      blocks: [entry, join],
+      writeOrder: undefined,
+      slotHomes: undefined,
+      paramEvidence: undefined,
+      localObjects: undefined,
+      asmLayout: undefined,
+    };
+  };
+  const through = (addr: Expr): Expr => ({
+    k: 'index',
+    base: { k: 'cast', to: T.ptr(T.u(16)), e: addr, volatile: true },
+    idx: { k: 'const', value: 0 },
+    width: 2,
+    signed: false,
+  });
+  // `*(volatile u16 *)0x4000006;`, `*(volatile u16 *)p = 1;` and `*(volatile u16 *)p;`
+  const poll: Stmt = { k: 'exprstmt', value: through({ k: 'const', value: 0x4000006 }) };
+  const store: Stmt = { k: 'store', lval: through({ k: 'var', name: 'p' }), value: { k: 'const', value: 1 } };
+  const read: Stmt = { k: 'exprstmt', value: through({ k: 'var', name: 'p' }) };
+  const check = (fn: Fn, body: Stmt[]) =>
+    assertEffectsPreserved(fn, { ...sfnWith(body), locals: [{ name: 'p', type: T.ptr(T.u(16)) }] });
+
+  test('a store through the join rendered once passes, beside a pinned read', () => {
+    expect(() => check(irJoined('store', true), [poll, store])).not.toThrow();
+  });
+
+  test('a read through the join rendered once passes, beside a pinned read', () => {
+    expect(() => check(irJoined('load', true), [poll, read])).not.toThrow();
+  });
+
+  test('one store through the join rendered twice in sequence fails', () => {
+    expect(() => check(irJoined('store', true), [poll, store, store])).toThrow(
+      /emitted 2 writes to device registers on one path in 'F', where the asm makes 1/,
+    );
+  });
+
+  test('one read through the join rendered twice in sequence fails', () => {
+    expect(() => check(irJoined('load', true), [poll, read, read])).toThrow(/on one path in 'F'/);
+  });
+
+  test('a store through the join rendered once in each of two exclusive arms passes', () => {
+    const arms: Stmt = { k: 'if', cond: { k: 'var', name: 'c' }, then: [store], else: [store] };
+    expect(() => check(irJoined('store', true), [poll, arms])).not.toThrow();
+  });
+
+  test('an access through the join with no qualified render fails as dropped', () => {
+    expect(() => check(irJoined('store', true), [poll])).toThrow(/dropped a write to a device register in 'F'/);
+    expect(() => check(irJoined('load', true), [poll])).toThrow(/dropped a read of a device register in 'F'/);
+  });
+
+  test('the store does not stand for a read, nor the read for a store', () => {
+    expect(() => check(irJoined('store', true), [poll, read])).toThrow(/in 'F'/);
+    expect(() => check(irJoined('load', true), [poll, store])).toThrow(/in 'F'/);
+  });
+
+  test('the access is counted where the lift pinned nothing', () => {
+    expect(() => check(irJoined('store'), [store])).not.toThrow();
+    expect(() => check(irJoined('store'), [store, store])).toThrow(
+      /emitted 2 writes to device registers on one path in 'F', where the asm makes 1/,
+    );
+    expect(() => check(irJoined('store'), [])).toThrow(/dropped a write to a device register in 'F'/);
+  });
+});
