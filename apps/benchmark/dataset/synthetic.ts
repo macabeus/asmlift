@@ -15292,6 +15292,31 @@ export const SYNTHETIC: SynthSpec[] = [
       },
     },
   },
+  // sretreadidx with a statement after the member writes: the stores go behind the read, at the
+  // insert that uses it, and the store to gDone stays behind them as the source had it.
+  {
+    sym: 'sretreadtail',
+    src:
+      'struct Pair { u16 a, b; };\nextern u8 gBytes[];\nextern s32 gDone;\n' +
+      'struct Pair sretreadtail(u32 i)\n{\n    struct Pair r;\n    s32 x = gBytes[i];\n\n' +
+      '    r.b = 0x7F;\n    r.a = x;\n    gDone = 2;\n    return r;\n}',
+    features: ['struct-return', 'field', 'array'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Pair { u16 a, b; };\nextern u8 gBytes[];\nextern s32 gDone;\nstruct Pair sretreadtail(u32 i);',
+    proto: {
+      sretreadtail: {
+        params: ['u32'],
+        returns: 'struct Pair',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u16' },
+            { name: 'b', type: 'u16' },
+          ],
+        },
+      },
+    },
+  },
   {
     sym: 'break_elsetail',
     src:
