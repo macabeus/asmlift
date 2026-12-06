@@ -1728,9 +1728,9 @@ export function demandedBitsIndex(fn: Fn): DemandedBitsIndex {
  *  and its sign bit where they need any bit above, an `and` with a constant passes its readers'
  *  bits the constant keeps and an `or` with one those it leaves clear (the constant is whatever
  *  `constWord` reads: a pool word, agbcc's `mov r1, #0xff; lsl r1, #0x18`), the other bitwise ops
- *  pass their readers' bits through, a shift by a constant moves them, an add, a subtract or a multiply needs
- *  every bit up to its readers' highest, since a carry only travels up, and a join needs what its
- *  parameter's readers need. Every other reader — a compare, a call, an address, a shift's count —
+ *  pass their readers' bits through, a shift by a constant moves them, an add, a subtract or a
+ *  multiply needs every bit up to its readers' highest, since a carry only travels up, and a join
+ *  needs what its parameter's readers need. Every other reader — a compare, a call, an address, a shift's count —
  *  needs all 32, and so does a join that reaches itself again. A `ret` needs none where the
  *  function's own declaration returns nothing (`voidOwn`), all 32 otherwise. A value nothing reads
  *  needs none: a caller for which an unseen reader may exist checks for a use itself.

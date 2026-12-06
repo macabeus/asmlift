@@ -344,7 +344,7 @@ export function declaredPlain(
 
 /** DO THE DECLARATIONS ADD NO QUALIFIER TO ANY READ OF THE GLOBAL `sym`, OR THROUGH IT? The
  *  whole-object sibling of `declaredPlain`, for a reader that merges two reads spelled alike
- *  (l3/initfirst.ts, through `SFn.plainGlobals`) where `declaredPlain`'s only declines to pin one.
+ *  (l3/initfirst.ts, through `SFn.plainGlobals`) where `declaredPlain` only declines to pin one.
  *  It differs on purpose:
  *   - it asks of every byte of the object and, where the object is a pointer, of what it points
  *     at, since the merged read may be one through the pointer's value;

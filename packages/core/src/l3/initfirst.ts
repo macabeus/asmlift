@@ -43,13 +43,10 @@
 //
 // ONE ANSWER FOR THE WHOLE FUNCTION, so what X may be is not an additive rule: every hoist the
 // rule admits is applied at once, and a function with two guards has no candidate that moves one
-// init and leaves the other. Admitting one more kind of X therefore re-spells the /initfirst
-// candidates of every function that already had a hoist, and their earlier spelling leaves the
-// fan. `synthetic:bidxx_comb:agbcc` has an init that needs no global and a plain global's read
-// (`for (k = gS; k < gN; k++)`): moving both scores one line worse than moving the first alone,
-// on a row that matches under neither, and the both-moved form is the source's. A match that
-// turns on one hoist without the other would need the hoists split by kind into tokens of their
-// own.
+// init and leaves the other. `synthetic:bidxx_comb:agbcc` has an init that needs no global and a
+// plain global's read (`for (k = gS; k < gN; k++)`), and its only /initfirst spelling moves both,
+// which is the source's form. A match that turns on one hoist without the other would need the
+// hoists split by kind into tokens of their own.
 import type { Expr, SFn, Stmt } from './ast';
 import {
   NEGATE_REL,
