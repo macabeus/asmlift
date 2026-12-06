@@ -992,9 +992,9 @@ describe('a returned struct built in a register by member inserts', () => {
     '\tstr\tr1, [r3]\n\tstr\tr5, [r0]\n\tpop\t{r4, r5}\n\tpop\t{r1}\n\tbx\tr1\n.L10:\n\t.align\t2, 0\n' +
     '.L9:\n\t.word\t0xffff\n\t.word\t0xffffff\n\t.word\tgX\n';
   test('a member cleared, set to a constant, or set to all ones is that constant stored', () => {
-    expect(lift('q2', Q2, R('u32', 'u32', 'u8'))).toMatch(/ret\.a = 0;\n\s+ret\.b = a2;\n\s+return ret;/);
-    expect(lift('q3', Q3, R('u32', 'u32', 'u16'))).toMatch(/ret\.a = a2;\n\s+ret\.b = 5;\n\s+return ret;/);
-    expect(lift('q4', Q4, R('u32', 'u32', 'u16'))).toMatch(/ret\.a = 65535;\n\s+ret\.pad = a2;\n\s+return ret;/);
+    expect(lift('q2', Q2, R('u32', 'u32', 'u8'))).toMatch(/ret\.a = 0;\n\s+ret\.b = a2;\n\s+gX = /);
+    expect(lift('q3', Q3, R('u32', 'u32', 'u16'))).toMatch(/ret\.a = a2;\n\s+ret\.b = 5;\n\s+gX = /);
+    expect(lift('q4', Q4, R('u32', 'u32', 'u16'))).toMatch(/ret\.a = 65535;\n\s+ret\.pad = a2;\n\s+gX = /);
   });
 
   // `struct R q5(s32 x) { struct R r; r.a = x; r.b = x >> 3; return r; }` — `asr #3; lsl #24; lsr #8`
@@ -1075,6 +1075,33 @@ describe('a returned struct built in a register by member inserts', () => {
     expect(lift('w2', W2, R('u32', 'u32'))).toMatch(/uninit_r7[^]*\*\(s32 \*\)&ret = /);
   });
 
+  // `extern s32 gX; extern u8 gB[]; struct R d5(u32 x, u32 y, u32 z) { struct R r; gX = x; r.a = y;
+  //  r.pad = z; gB[(u8)z] = y; return r; }` — the inserts sit between the two global stores
+  const D5 =
+    'd5:\n\tpush\t{r4, r5, lr}\n\tldr\tr4, .L15\n\tstr\tr1, [r4]\n\tlsl\tr1, r2, #0x10\n' +
+    '\tlsr\tr1, r1, #0x10\n\tldr\tr4, .L15+0x4\n\tand\tr5, r5, r4\n\torr\tr5, r5, r1\n' +
+    '\tlsl\tr3, r3, #0x18\n\tlsr\tr4, r3, #0x18\n\tldr\tr1, .L15+0x8\n\tand\tr5, r5, r1\n' +
+    '\torr\tr5, r5, r3\n\tldr\tr1, .L15+0xc\n\tadd\tr4, r4, r1\n\tstrb\tr2, [r4]\n' +
+    '\tstr\tr5, [r0]\n\tpop\t{r4, r5}\n\tpop\t{r1}\n\tbx\tr1\n.L16:\n\t.align\t2, 0\n.L15:\n' +
+    '\t.word\tgX\n\t.word\t-0x10000\n\t.word\t0xffffff\n\t.word\tgB\n';
+  // `struct R e1(u32 x, u32 y, u32 z) { struct R r; r.a = x; if (z) use(1); r.b = y; return r; }`
+  // — the insert of `a` is a block ahead of the one that stores the word
+  const E1 =
+    'e1:\n\tpush\t{r4, r5, r6, lr}\n\tadd\tr6, r0, #0\n\tadd\tr5, r2, #0\n\tlsl\tr1, r1, #0x10\n' +
+    '\tlsr\tr1, r1, #0x10\n\tldr\tr0, .L4\n\tand\tr4, r4, r0\n\torr\tr4, r4, r1\n\tcmp\tr3, #0\n' +
+    '\tbeq\t.L3\n\tmov\tr0, #0x1\n\tbl\tuse\n.L3:\n\tlsl\tr0, r5, #0x18\n\tlsr\tr0, r0, #0x8\n' +
+    '\tldr\tr1, .L4+0x4\n\tand\tr4, r4, r1\n\torr\tr4, r4, r0\n\tstr\tr4, [r6]\n' +
+    '\tadd\tr0, r6, #0\n\tpop\t{r4, r5, r6}\n\tpop\t{r1}\n\tbx\tr1\n.L5:\n\t.align\t2, 0\n.L4:\n' +
+    '\t.word\t-0x10000\n\t.word\t-0xff0001\n';
+  test('each member store sits where its insert did, among the other statements', () => {
+    expect(lift('d5', D5, R('u32', 'u32', 'u32'))).toMatch(
+      /gX = a0;\n\s+ret\.a = \(u16\)a1;\n\s+ret\.pad = a2;\n\s+[^\n]*gB[^\n]* = a1;\n\s+return ret;/,
+    );
+    expect(lift('e1', E1, R('u32', 'u32', 'u32'))).toMatch(
+      /ret\.a = [^\n]*a0;\n\s+if \(a2 != 0\) use\(1\);\n\s+ret\.b = \(u8\)a1;\n\s+return ret;/,
+    );
+  });
+
   // `extern u16 gA; extern s32 gX; struct R q7(u32 z, u16 x, u8 y) { struct R r; gX = z; r.a = x;
   //  if (y) { r.b = y; gA = r.a; } return r; }` — the word with `a` inserted is read back by
   // `gA = r.a` and joins at the store
@@ -1117,10 +1144,12 @@ describe('a returned struct built in a register by member inserts', () => {
     '\t.align\t2, 0\n.L12:\n\t.word\t0xffff\n';
   test('one store where two arms meet is each arm storing its own members', () => {
     expect(lift('q9', Q9, R('u32', 'u16', 'u8'))).toMatch(
-      /if \(a2 != 0\) \{\n\s+ret\.a = a1;\n\s+ret\.b = a2;\n\s+\} else \{\n\s+gX = a0;\n\s+ret\.a = 65535;\n\s+\}\n\s+return ret;/,
+      /if \(a2 != 0\) \{\n\s+ret\.a = a1;\n\s+ret\.b = a2;\n\s+\} else \{\n\s+ret\.a = 65535;\n\s+gX = a0;\n\s+\}\n\s+return ret;/,
     );
     const q10 = lift('q10', Q10, R('struct E *', 'u32', 'u16'));
-    expect(q10).toMatch(/ret\.a = v1->field_0;\n\s+ret\.b = v0;\n\s+return ret;[^]*ret\.a = 65535;\n\s+return ret;/);
+    expect(q10).toMatch(
+      /ret\.a = v0->field_0;\n\s+ret\.b = v0->field_4;\n\s+return ret;[^]*ret\.a = 65535;\n\s+return ret;/,
+    );
     expect(q10).not.toMatch(/uninit|&ret/);
   });
 

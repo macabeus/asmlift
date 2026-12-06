@@ -64,6 +64,7 @@ import {
   RETURNS_OBJECT,
   type Value,
   defOpMap,
+  dominance,
   fallThroughOf,
   mergeClasses,
   mkOp,
@@ -260,9 +261,11 @@ interface Stored {
   after?: Op;
 }
 
-/** One member insert of a word built in a register: the declared member and what is stored to it. */
+/** One member insert of a word built in a register: the declared member, what is stored to it, and
+ *  the op that put it in the word (`at`), which sits where the source statement was. */
 interface MemberInsert extends Stored {
   field: StructField;
+  at: Op;
 }
 
 /** The constant `value`, as an op to place. */
@@ -281,6 +284,20 @@ function literal(value: number): Stored {
  *  member store. Each whole-word store of such a chain becomes one narrow store per insert, in the
  *  chain's order, the bytes no insert writes — the `undef`'s — stay unwritten in the local, and the
  *  chain is deleted. `dead` are the ops that were dead before, which stay.
+ *
+ *  WHERE EACH STORE GOES. An insert is a register op, so it sits where its source statement was,
+ *  among the function's other statements, while the word is stored once at the end: `gX = x; r.a =
+ *  y; gB[z] = y; return r;` has the insert between the two global stores. Each member store takes
+ *  its insert's place, which nothing can tell from the store at the end while the local is read
+ *  by nothing (the proof above) and the chain's values by nothing else, where one of two holds:
+ *   - every insert of the chain is in the block that stores the word (at a join, in the arm), and
+ *     that block stores one such word: each insert runs exactly when the store does, and no second
+ *     chain's inserts sit among them to end up ahead of an earlier word's;
+ *   - the function stores one word, not at a join, in a block every return is dominated by: an
+ *     insert in an earlier block (`r.a = x; if (z) use(1); r.b = y;`) then runs on no path that
+ *     returns without the store, and an insert a loop runs again is followed by every later one
+ *     of the chain before the store is reached, since each dominates it.
+ *  Any other chain has all its member stores where the word was stored, in the chain's order.
  *
  *  THE STORE AT A JOIN. Where two arms each build the word and return, agbcc's cross-jumping
  *  (jump.c:2687 `find_cross_jump`) leaves one `str` at the head of the block they meet in, so the
@@ -355,7 +372,7 @@ function storeInsertedMembers(
         const field = c === null ? undefined : memberOfMask(at, ~c);
         const inner = field === undefined ? undefined : chain(at, rest);
         if (inner !== undefined) {
-          return [...inner, { field: field!, ...literal(0) }];
+          return [...inner, { field: field!, at: d, ...literal(0) }];
         }
       } else if (d.opcode === 'or') {
         const cleared = defs.get(rest);
@@ -366,7 +383,7 @@ function storeInsertedMembers(
             const value = field === undefined ? undefined : memberValue(defs, x, (field.off - at) * 8, field);
             const inner = value === undefined ? undefined : chain(at, cleared.operands[1 - j]);
             if (inner !== undefined) {
-              return [...inner, { field: field!, ...value! }];
+              return [...inner, { field: field!, at: d, ...value! }];
             }
           }
         }
@@ -374,7 +391,8 @@ function storeInsertedMembers(
         const field = c === null ? undefined : memberOfMask(at, c);
         const inner = field === undefined ? undefined : chain(at, rest);
         if (inner !== undefined) {
-          return [...inner, { field: field!, ...literal(2 ** (field!.type as { width: number }).width - 1) }];
+          const ones = literal(2 ** (field!.type as { width: number }).width - 1);
+          return [...inner, { field: field!, at: d, ...ones }];
         }
       }
     }
@@ -420,19 +438,30 @@ function storeInsertedMembers(
       }
     }
   }
+  const dominates = dominance(fn);
+  const returning = fn.blocks.filter((b) => b.ops[b.ops.length - 1]?.opcode === 'ret');
   for (const { block: b, before, inserts } of plans) {
     for (const { ops, after } of inserts) {
       const at = after === undefined ? undefined : fn.blocks.find((x) => x.ops.includes(after));
       at?.ops.splice(at.ops.indexOf(after!) + 1, 0, ...ops);
     }
-    const ops = inserts.flatMap(({ field, value, ops, after }) => [
+    const stores = inserts.map(({ field, value, ops, after }) => [
       ...(after === undefined ? ops : []),
       mkOp('store', {
         operands: [ret, value],
         attrs: { off: field.off, width: (field.type as { width: number }).width / 8 },
       }),
     ]);
-    b.ops.splice(b.ops.indexOf(before), before.opcode === 'store' ? 1 : 0, ...ops);
+    const inPlace =
+      (plans.filter((p) => p.block === b).length === 1 && inserts.every(({ at }) => b.ops.includes(at))) ||
+      (plans.length === 1 && before.opcode === 'store' && returning.every((r) => dominates(b, r)));
+    if (inPlace) {
+      inserts.forEach(({ at }, k) => {
+        const home = fn.blocks.find((x) => x.ops.includes(at))!;
+        home.ops.splice(home.ops.indexOf(at) + 1, 0, ...stores[k]);
+      });
+    }
+    b.ops.splice(b.ops.indexOf(before), before.opcode === 'store' ? 1 : 0, ...(inPlace ? [] : stores.flat()));
   }
   for (const { block: b, store, param } of joined) {
     b.ops = b.ops.filter((op) => op !== store);
