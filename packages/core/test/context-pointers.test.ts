@@ -186,6 +186,38 @@ describe('an array the context declares, spelled by an index the assembly eviden
     expect(g.arrayElementStorage?.has('gN')).toBe(false);
   });
 
+  test('an element that is a pointer is stated one, however the array or the pointer is written', () => {
+    const g = globalsFromContext(
+      'typedef unsigned char u8;\ntypedef unsigned int u32;\nstruct E { int a; int b; };\n' +
+        'typedef struct E *EP;\ntypedef u8 *P8 __attribute__((aligned(4)));\n' +
+        'typedef struct E *EArr[4];\ntypedef struct E EVal[4];\nenum { N = 4 };\n' +
+        'extern struct E *gP[4];\nextern const u8 *const gC[];\nextern EP gQ[2];\nextern P8 gA[2];\n' +
+        'extern EArr gT;\nextern void (*gF[3])(int);\nextern struct E *gR[2][4];\nextern struct E *gN[N];\n' +
+        'extern u8 (*gRows[4])[8];\n' +
+        'extern struct E gS[2];\nextern EVal gV;\nextern u32 gW[4];\nextern u8 gB[2][4];\nextern UNREAD gM[4];\n' +
+        'extern struct E *gPtr;\n',
+      'c',
+    );
+    const at = (name: string) => g.arrayElementStorage?.get(name);
+    expect(at('gP')).toEqual({ storage: { kind: 'unread' }, pointer: true, dims: [4] });
+    expect(at('gC')).toEqual({ storage: { kind: 'unread' }, pointer: true, dims: [null] });
+    expect(at('gQ')).toEqual({ storage: { kind: 'unread' }, pointer: true, dims: [2] });
+    expect(at('gA')).toEqual({ storage: { kind: 'unread' }, pointer: true, dims: [2] });
+    expect(at('gT')).toEqual({ storage: { kind: 'unread' }, pointer: true, dims: [4] });
+    expect(at('gF')).toEqual({ storage: { kind: 'unread' }, pointer: true, dims: [3] });
+    expect(at('gR')).toEqual({ storage: { kind: 'unread' }, pointer: true, dims: [2, 4] });
+    expect(at('gN')).toEqual({ storage: { kind: 'unread' }, pointer: true, dims: [undefined] });
+    expect(at('gRows')).toEqual({ storage: { kind: 'unread' }, pointer: true, dims: [4] });
+    // a struct element is unread too, and no pointer; an integer or an unread element is none
+    for (const name of ['gS', 'gV', 'gW', 'gB', 'gM']) {
+      expect(at(name)?.pointer, name).toBeUndefined();
+    }
+    expect(at('gS')?.storage).toEqual({ kind: 'unread' });
+    expect(at('gM')?.storage).toEqual({ kind: 'unread' });
+    // a pointer object is no array
+    expect(at('gPtr')).toBeUndefined();
+  });
+
   test('an element that is a pointer is read through a cast, its byte offset added in integers', () => {
     // spelled by the shape the assembly evidences (`s32 gArr[]`), the bare `gArr[a0] + 8` compiled
     // against the context adds eight `struct E`s: agbcc emits `add r0, #0x40`
