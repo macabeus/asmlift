@@ -15072,6 +15072,118 @@ export const SYNTHETIC: SynthSpec[] = [
       },
     },
   },
+  // The returned struct agbcc builds in a register, in the forms that match (sretjoin above does
+  // not): each member insert is the store to its member (`storeInsertedMembers`). sretmembers is
+  // the straight chain, whose `u32 z` is truncated behind the inserts of `a` and `b`, where a
+  // narrow declaration's extension would not be (`ParamObservation.behindDeleted`).
+  {
+    sym: 'sretmembers',
+    src:
+      'struct Quad { u8 a, b, c, d; };\n' +
+      'struct Quad sretmembers(u32 x, u32 y, u32 z)\n{\n    struct Quad r;\n\n' +
+      '    r.a = x;\n    r.b = y;\n    r.c = z;\n    r.d = x + y;\n    return r;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Quad { u8 a, b, c, d; };\nstruct Quad sretmembers(u32 x, u32 y, u32 z);',
+    proto: {
+      sretmembers: {
+        params: ['u32', 'u32', 'u32'],
+        returns: 'struct Quad',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u8' },
+            { name: 'b', type: 'u8' },
+            { name: 'c', type: 'u8' },
+            { name: 'd', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
+  // The inserts sit between two other statements, and so do the member stores: placed where the
+  // word is stored instead, past the byte store, the function compiles to another order.
+  {
+    sym: 'sretorder',
+    src:
+      'struct Pick { u16 at; u8 kind; u8 tag; };\nextern s32 gSeen;\nextern u8 gLog[];\n' +
+      'struct Pick sretorder(u32 x, u32 y, u32 z)\n{\n    struct Pick p;\n\n' +
+      '    gSeen = x;\n    p.at = y;\n    p.tag = z;\n    gLog[(u8)z] = y;\n    return p;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx:
+      'struct Pick { u16 at; u8 kind; u8 tag; };\nextern s32 gSeen;\nextern u8 gLog[];\n' +
+      'struct Pick sretorder(u32 x, u32 y, u32 z);',
+    proto: {
+      sretorder: {
+        params: ['u32', 'u32', 'u32'],
+        returns: 'struct Pick',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'at', type: 'u16' },
+            { name: 'kind', type: 'u8' },
+            { name: 'tag', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
+  // A word unpacked into bytes: agbcc keeps byte 1 at its place as `x & 0xff00`, which is the
+  // member's value only because it can set no bit outside the member (ir/bits.ts `possibleBits`).
+  {
+    sym: 'sretbytes',
+    src:
+      'struct Quad { u8 a, b, c, d; };\nextern s32 gSeen;\n' +
+      'struct Quad sretbytes(u32 x, u32 y, u32 z)\n{\n    struct Quad r;\n\n' +
+      '    r.a = x;\n    r.b = x >> 8;\n    r.c = x >> 16;\n    r.d = x >> 24;\n    gSeen = y + z;\n    return r;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Quad { u8 a, b, c, d; };\nextern s32 gSeen;\nstruct Quad sretbytes(u32 x, u32 y, u32 z);',
+    proto: {
+      sretbytes: {
+        params: ['u32', 'u32', 'u32'],
+        returns: 'struct Quad',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u8' },
+            { name: 'b', type: 'u8' },
+            { name: 'c', type: 'u8' },
+            { name: 'd', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
+  // A leaf's word is in r3, an argument register, which the machine code does not tell from a
+  // fourth argument — save that the four inserts replace every bit of it (`replacedWhole`), so
+  // nothing of r3 is read and the declaration's `(void)` stands.
+  {
+    sym: 'sretleaf',
+    src:
+      'struct Quad { u8 a, b, c, d; };\nextern s32 gSeen;\n' +
+      'struct Quad sretleaf(void)\n{\n    struct Quad r;\n\n' +
+      '    r.a = gSeen;\n    r.b = 1;\n    r.c = 2;\n    r.d = 3;\n    return r;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Quad { u8 a, b, c, d; };\nextern s32 gSeen;\nstruct Quad sretleaf(void);',
+    proto: {
+      sretleaf: {
+        params: [],
+        returns: 'struct Quad',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u8' },
+            { name: 'b', type: 'u8' },
+            { name: 'c', type: 'u8' },
+            { name: 'd', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
   {
     sym: 'break_elsetail',
     src:
