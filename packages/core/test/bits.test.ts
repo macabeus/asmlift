@@ -12,6 +12,7 @@ import {
   constWord,
   mayAlwaysHold,
   overwrittenReads,
+  possibleBits,
   provableBits,
   storeForwards,
 } from '../src/ir/bits';
@@ -110,6 +111,44 @@ describe('provableBits — what the instruction itself proves', () => {
     expect(provableBits(ctx(defs), def(defs, 'or', { imm: 0x4000 }, [byte]))).toBe(15);
     expect(provableBits(ctx(defs), def(defs, 'or', {}, [byte, def(defs, 'const', { value: -2 })]))).toBe(32);
     expect(provableBits(ctx(defs), def(defs, 'xor', {}, [byte, v()]))).toBe(32);
+  });
+});
+
+describe('possibleBits — the bits a value may set', () => {
+  test('a value nothing narrows may set all 32', () => {
+    const defs = new Map<Value, Op>();
+    expect(possibleBits(ctx(defs), v())).toBe(-1);
+    expect(possibleBits(ctx(defs), def(defs, 'shr_s', { imm: 8 }, [v()]))).toBe(-1);
+  });
+
+  test('an and keeps what every operand may set, an or what any may, and a shift moves it', () => {
+    const defs = new Map<Value, Op>();
+    const byte1 = def(defs, 'and', {}, [v(), def(defs, 'shl', { imm: 8 }, [def(defs, 'const', { value: 0xff })])]);
+    expect(possibleBits(ctx(defs), byte1)).toBe(0xff00);
+    expect(possibleBits(ctx(defs), def(defs, 'shr_u', { imm: 8 }, [byte1]))).toBe(0xff);
+    expect(possibleBits(ctx(defs), def(defs, 'shl', { imm: 16 }, [byte1]))).toBe(0xff000000 | 0);
+    const loaded = def(defs, 'load', { width: 1, off: 0, signed: false }, [v()]);
+    expect(possibleBits(ctx(defs), def(defs, 'or', {}, [loaded, def(defs, 'const', { value: 0x100 })]))).toBe(0x1ff);
+    expect(possibleBits(ctx(defs), def(defs, 'zext', { width: 8 }, [v()]))).toBe(0xff);
+    // a sign-extending load sets the high bits
+    const signed = def(defs, 'load', { width: 1, off: 0, signed: true }, [v()]);
+    expect(possibleBits(ctx(defs), def(defs, 'shl', { imm: 16 }, [signed]))).toBe(0xffff0000 | 0);
+  });
+
+  test('a block parameter may set what any in-edge passes, and all 32 round a loop', () => {
+    const defs = new Map<Value, Op>();
+    const [flag, carried, entry] = [v(), v(), v()];
+    const incoming = new Map<Value, (Value | undefined)[]>([
+      [flag, [def(defs, 'const', { value: 0 }), def(defs, 'const', { value: 1 })]],
+      [carried, [def(defs, 'const', { value: 1 }), def(defs, 'shl', { imm: 1 }, [carried])]],
+      [entry, []],
+    ]);
+    expect(possibleBits({ defs, incoming }, flag)).toBe(1);
+    expect(possibleBits({ defs, incoming }, def(defs, 'shl', { imm: 16 }, [flag]))).toBe(0x10000);
+    expect(possibleBits({ defs, incoming }, carried)).toBe(-1);
+    // a parameter no edge passes (the function's own) and an edge that passes nothing are unbounded
+    expect(possibleBits({ defs, incoming }, entry)).toBe(-1);
+    expect(possibleBits({ defs, incoming: new Map([[flag, [undefined]]]) }, flag)).toBe(-1);
   });
 });
 
