@@ -1436,7 +1436,7 @@ describe('a returned struct built in a register by member inserts', () => {
     const c4 = lift('c4', C4, R('u32', 'u32', 'u32'));
     expect(c4).toMatch(/ret\.b = v0;\n\s+ret\.pad = a2;\n\s+return ret;/);
     expect(c4).not.toMatch(/uninit|&ret/);
-    // hand-written: the mask one bit wider than the member, which the `and` no longer proves
+    // hand-written: the mask one bit wider than the member, so the `and` does not prove the fit
     const wide = C3.replace('\tmov\tr4, #0xff\n\tlsl\tr4, r4, #0x8\n', '\tmov\tr4, #0xff\n\tlsl\tr4, r4, #0x9\n');
     expect(wide).not.toBe(C3);
     expect(lift('c3', wide, quad)).toMatch(kept);

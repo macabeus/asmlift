@@ -15072,10 +15072,10 @@ export const SYNTHETIC: SynthSpec[] = [
       },
     },
   },
-  // The returned struct agbcc builds in a register, in the forms that match (sretjoin above does
-  // not): each member insert is the store to its member (`storeInsertedMembers`). sretmembers is
-  // the straight chain, whose `u32 z` is truncated behind the inserts of `a` and `b`, where a
-  // narrow declaration's extension would not be (`ParamObservation.behindDeleted`).
+  // The returned struct agbcc builds in a register: each member insert is the store to its member
+  // (`storeInsertedMembers`). sretmembers is the straight chain, whose `u32 z` is truncated behind
+  // the inserts of `a` and `b`, where a narrow declaration's extension would not be
+  // (`ParamObservation.behindDeleted`).
   {
     sym: 'sretmembers',
     src:

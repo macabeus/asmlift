@@ -1450,19 +1450,19 @@ argument out, a struct passed by value there is the same chain, and its other me
 dropped — unless the inserts replace every bit of the word (`ir/bits.ts` `demandedBits` answers
 that no bit of the register reaches anything), which reads nothing of the register: agbcc builds
 a leaf's struct in r3, and the same fact is why the context bound does not count that r3 as a
-parameter. Every insert must cover exactly one integer member with a
-value that can set no bit outside it (`ir/bits.ts` `possibleBits`), and nothing else may read the
-word; any other shape keeps the word store, with its `uninit_<reg>` local. An insert sits where
+parameter. Every insert must cover exactly one integer member with a value that can set no bit
+outside it (`ir/bits.ts` `possibleBits`), and nothing else may read the word; any other shape
+keeps the word store, with its `uninit_<reg>` local. An insert sits where
 its source statement was, so each member store takes its insert's place — where the chain is all
 in the block that stores the word, or the function stores one word in a block every return is
 dominated by — and otherwise all of them go where the word was stored. They stay there too
 where a member's value is read through an address the block computed ahead of the first insert
 (a global's, an indexed element's): `s32 x = gX; r.b = 0x7f; r.a = x;` forms the address at the
 read and agbcc's combine folds the load into the insert, so the read was ahead of the members and
-lifts as the temp. The
-inserts deleted from the entry block sat between a wide parameter's truncation and the head of
-the function, where a narrow declaration's extension goes, so the parameters read behind them are
-recorded (`ParamObservation.behindDeleted`) and `raise/paramwidth.ts` keeps them wide.
+lifts as the temp. The inserts deleted from the entry block sat between a wide parameter's
+truncation and the head of the function, where a narrow declaration's extension goes, so the
+parameters read behind them are recorded (`ParamObservation.behindDeleted`) and
+`raise/paramwidth.ts` keeps them wide.
 Where the check fails, a stated declaration refuses and a context's keeps the pointer function with
 an `[own-return]` note, the soft policy of its arity bound. A stated return the context lays out —
 `struct S`, or a typedef of one — is read with that layout (`proto-context.ts`
