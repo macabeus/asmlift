@@ -175,15 +175,19 @@ export function contextPointerElement(
  *  `gCur = 0` does beside either spelling of the element. What the lift spells through a cast is
  *  not that: `*(struct N **)&gFl = 0` over `extern float gFl;` reloads the element, and the lift's
  *  `*(s32 *)&gFl = 0` beside the declared subscript forwards. So the cell is exempt only where
+ *  the structurer spells the bare name (structure.ts `scalarGlobals`, whose conditions these are):
  *  every access of the global, of any width, is a word at the name's own address with no
- *  displacement (`fixed`) and the declaration is a word integer or pointer
+ *  displacement, the function does no arithmetic on its address (`fixed`), and the context
+ *  declares a word integer or pointer that a symbol map does not describe otherwise
  *  ({@link declaredWordScalar}):
  *
  *  - an access indexed from the scalar's name is another cell (`(&gCur)[j] = 0` reloads), and so
  *    is one displaced by a constant, which shares the name's address where the function reaches
  *    the cell beside it too (`gCur = n; (&gCur)[1] = 0;` is `str r1, [r2]; str r1, [r2, #4]`);
  *  - a narrower access of the same scalar makes the lift spell the word through a cast
- *    (`*(s32 *)&gS = v` beside `*(u16 *)&gS`), as a declaration of another width or a float does;
+ *    (`*(s32 *)&gS = v` beside `*(u16 *)&gS`), as a declaration of another width or a float does,
+ *    the context's or a map's, and as a sum on the name's address does even where nothing is
+ *    accessed through it (`return (int)(&gS + 1);`);
  *  - an element of an array the context declares of integers is never exempt:
  *    `((struct N **)gU)[j] = 0` over `extern u32 gU[4];` reloads the element too, where the lift's
  *    `((s32 *)&gU)[a1] = 0` beside the declared subscript forwards.
@@ -197,7 +201,8 @@ export interface WordAccesses {
   /** per named global a four-byte access reaches: how many reach it, how many of them load,
    *  whether a store is among them, whether every one is `aload`/`astore` of the bare name,
    *  unqualified (`subscripted`), and whether every access of the global, the narrower ones too, is
-   *  a word `load`/`store` at the name's own address, undisplaced (`fixed`) */
+   *  a word `load`/`store` at the name's own address, undisplaced, every load extended alike, with
+   *  no sum or difference on that address anywhere in the function (`fixed`) */
   named: ReadonlyMap<string, WordCount & { subscripted: boolean; fixed: boolean }>;
   /** the four-byte accesses no global's name places: through a parameter, a loaded pointer, a
    *  call's result or a join of addresses (a walk over the array itself is one), of the frame, and
@@ -251,11 +256,21 @@ export function wordAccesses(fn: Fn): WordAccesses {
   };
   const named = new Map<string, WordCount & { subscripted: boolean; fixed: boolean }>();
   const unplaced: WordCount = { count: 0, loads: 0, stored: false };
-  // the globals an access narrower than a word reaches: no word access, and no fixed cell either
-  const narrowed = new Set<string>();
+  // the globals the structurer spells through a cast for a reason no word access of them shows: a
+  // narrower access, arithmetic on the name's address, word loads extended two ways
+  const unfixed = new Set<string>();
+  const loadSign = new Map<string, unknown>();
   for (const b of fn.blocks) {
     for (const op of b.ops) {
       const flat = op.opcode === 'load' || op.opcode === 'store';
+      if (op.opcode === 'add' || op.opcode === 'sub') {
+        for (const o of op.operands) {
+          const d = defs.get(o);
+          if (d?.opcode === 'gaddr') {
+            unfixed.add(d.attrs.sym as string);
+          }
+        }
+      }
       if (!flat && op.opcode !== 'aload' && op.opcode !== 'astore') {
         continue;
       }
@@ -269,7 +284,7 @@ export function wordAccesses(fn: Fn): WordAccesses {
       const root = rootOf(op.operands[0]);
       if (!word) {
         if (root !== null && root !== LITERAL) {
-          narrowed.add(root);
+          unfixed.add(root);
         }
         continue;
       }
@@ -282,6 +297,12 @@ export function wordAccesses(fn: Fn): WordAccesses {
       }
       const seen = named.get(root) ?? { count: 0, loads: 0, stored: false, subscripted: true, fixed: true };
       const atName = defs.get(op.operands[0])?.opcode === 'gaddr';
+      if (op.opcode === 'load' && atName) {
+        if (loadSign.has(root) && loadSign.get(root) !== op.attrs.signed) {
+          unfixed.add(root);
+        }
+        loadSign.set(root, op.attrs.signed);
+      }
       named.set(root, {
         count: seen.count + 1,
         loads: seen.loads + (stored ? 0 : 1),
@@ -291,7 +312,7 @@ export function wordAccesses(fn: Fn): WordAccesses {
       });
     }
   }
-  for (const n of narrowed) {
+  for (const n of unfixed) {
     const seen = named.get(n);
     if (seen !== undefined) {
       named.set(n, { ...seen, fixed: false });
@@ -363,18 +384,30 @@ export function storesConstElement(words: WordAccesses, name: string, declared: 
 
 /** Whether the context declares the global a scalar integer or pointer of one word, whose fixed
  *  cell the lift spells by the bare name and is then never the element of an array of pointers
- *  under another type ({@link WordAccesses}). A float, an enum, a scalar of another width and a
- *  type the context cannot read are none: the lift may spell a word of one through a cast. */
+ *  under another type ({@link WordAccesses}). A float, an enum, a scalar of another width, an
+ *  aggregate and a type the context cannot read are none: the lift may spell a word of one through
+ *  a cast. Nor is one that `info`, what a symbol map or a shape the assembly evidences says of the
+ *  name, describes as an array, a struct or a scalar of another width, which takes the bare name
+ *  away the same (structure.ts `scalarGlobals`). */
 export function declaredWordScalar(
-  context: Pick<ContextGlobals, 'declared' | 'storage' | 'arrayElementStorage'>,
+  context: Pick<ContextGlobals, 'declared' | 'storage' | 'aggregates' | 'arrayElementStorage'>,
   name: string,
+  info: SymbolInfo | undefined,
 ): boolean {
   const storage = context.storage.get(name);
   return (
     context.declared.has(name) &&
+    !context.aggregates.has(name) &&
     context.arrayElementStorage?.get(name) === undefined &&
     storage?.kind === 'integer' &&
-    storage.bytes === 4
+    storage.bytes === 4 &&
+    info?.shape !== 'array' &&
+    info?.shape !== 'struct' &&
+    !storageDisagrees(
+      mappedStorage(info),
+      { width: 4, signed: undefined },
+      { enumBytes: undefined, plainCharSigned: undefined },
+    )
   );
 }
 

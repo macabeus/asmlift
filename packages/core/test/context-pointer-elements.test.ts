@@ -543,6 +543,9 @@ const T_SR2 = `t_sr2:
 //   int a_flt(int i, struct N *n) { gHeads[i] = n; *(struct N **)&gFl = 0; return (int)gHeads[i]; }
 //   int a_narrow(int i, struct N *n) { struct N *o = gHeads[i]; *(struct N **)&gS = n;
 //     return (int)o + (int)gHeads[i] + *(u16 *)&gS; }
+//   int a_sum(int i, struct N *n) { gHeads[i] = n; *(struct N **)&gS = 0; return (int)gHeads[i] + (int)(&gS + 1); }
+// and where a symbol map describes the `int` scalar otherwise (a u16, a struct, an array):
+//   int a_mapped(int i, struct N *n) { gHeads[i] = n; *(struct N **)&gS = 0; return (int)gHeads[i]; }
 const A_MEM = `a_mem:
 \tldr\tr2, .L3
 \tlsl\tr0, r0, #0x2
@@ -704,6 +707,39 @@ const A_NARROW = `a_narrow:
 \t.word\tgS
 `;
 
+const A_SUM = `a_sum:
+\tldr\tr2, .L6
+\tlsl\tr0, r0, #0x2
+\tadd\tr0, r0, r2
+\tstr\tr1, [r0]
+\tldr\tr2, .L6+0x4
+\tmov\tr1, #0x0
+\tstmia\tr2!, {r1}
+\tldr\tr0, [r0]
+\tadd\tr0, r0, r2
+\tbx\tlr
+.L7:
+.L6:
+\t.word\tgHeads
+\t.word\tgS
+`;
+
+const A_MAPPED = `a_mapped:
+\tldr\tr2, .L53
+\tlsl\tr0, r0, #0x2
+\tadd\tr0, r0, r2
+\tstr\tr1, [r0]
+\tldr\tr2, .L53+0x4
+\tmov\tr1, #0x0
+\tstr\tr1, [r2]
+\tldr\tr0, [r0]
+\tbx\tlr
+.L54:
+.L53:
+\t.word\tgHeads
+\t.word\tgS
+`;
+
 const A_ONE = `a_one:
 \tldr\tr2, .L6
 \tlsl\tr0, r0, #0x2
@@ -783,7 +819,7 @@ const OTHER_DECLS =
   'int a_int(int i, struct N *n, int j);\nint a_one(int i, struct N *n);\nvoid a_loop(int n);\n' +
   'int a_intp(int i, int j, struct N *n);\nint a_scali(int i, int j, struct N *n);\n' +
   'extern float gFl;\nextern int gS;\nint a_scald(int i, struct N *n);\nint a_flt(int i, struct N *n);\n' +
-  'int a_narrow(int i, struct N *n);\n' +
+  'int a_narrow(int i, struct N *n);\nint a_sum(int i, struct N *n);\nint a_mapped(int i, struct N *n);\n' +
   'void c_st(int i, struct N *e);\nint c_rd(int i);\n';
 const OTHER_MAP: SymbolMap = new Map([
   [0x3000040, [array('gHeads', [4])]],
@@ -852,6 +888,8 @@ describe('a word access that may be the element under another type', () => {
       ['a_scald', A_SCALD],
       ['a_flt', A_FLT],
       ['a_narrow', A_NARROW],
+      // a sum on the scalar's address, through which nothing is accessed
+      ['a_sum', A_SUM],
     ]) {
       for (const symbols of [OTHER_MAP, null]) {
         const sources = [
@@ -863,6 +901,31 @@ describe('a word access that may be the element under another type', () => {
         }
       }
     }
+  });
+
+  test('of a scalar a symbol map describes otherwise than the context keeps the cast', () => {
+    const scalar = (more: Partial<SymbolInfo>): SymbolMap =>
+      new Map([
+        [0x3000040, [array('gHeads', [4])]],
+        [0x3000050, [{ name: 'gS', kind: 'data', declared: true, ...more }]],
+      ]);
+    for (const symbols of [
+      scalar({ size: 2, shape: 'scalar', signed: false }),
+      scalar({ size: 8, shape: 'struct' }),
+      scalar({ size: 8, shape: 'array', elemSize: 4, dims: [2] }),
+    ]) {
+      const sources = [
+        lift('a_mapped', A_MAPPED, OTHER_DECLS, symbols),
+        ...enumerateCandidates('a_mapped', A_MAPPED, ARMV4T_AGBCC, optsFor(OTHER_DECLS, symbols)).map((c) => c.source),
+      ];
+      for (const source of sources) {
+        expect(source).not.toMatch(subscript);
+      }
+    }
+    // the map agreeing with the context leaves the bare name, which forwards beside either spelling
+    expect(lift('a_mapped', A_MAPPED, OTHER_DECLS, scalar({ size: 4, shape: 'scalar', signed: true }))).toMatch(
+      /gHeads\[a0\] = \(void \*\)a1;\n {4}gS = 0;/,
+    );
   });
 
   test('a store into an element the context declares const keeps the cast, a read of it the subscript', () => {
