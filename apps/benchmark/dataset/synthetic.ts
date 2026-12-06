@@ -15237,6 +15237,32 @@ export const SYNTHETIC: SynthSpec[] = [
       },
     },
   },
+  // sretread with an indexed read: the element's address (`ldr; add`) is computed where the
+  // source read it and the byte is loaded where the insert uses it, so the read is a temp ahead
+  // of the member stores here too.
+  {
+    sym: 'sretreadidx',
+    src:
+      'struct Pair { u16 a, b; };\nextern u8 gBytes[];\n' +
+      'struct Pair sretreadidx(u32 i)\n{\n    struct Pair r;\n    s32 x = gBytes[i];\n\n' +
+      '    r.b = 0x7F;\n    r.a = x;\n    return r;\n}',
+    features: ['struct-return', 'field', 'array'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Pair { u16 a, b; };\nextern u8 gBytes[];\nstruct Pair sretreadidx(u32 i);',
+    proto: {
+      sretreadidx: {
+        params: ['u32'],
+        returns: 'struct Pair',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u16' },
+            { name: 'b', type: 'u16' },
+          ],
+        },
+      },
+    },
+  },
   {
     sym: 'break_elsetail',
     src:

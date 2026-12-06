@@ -80,7 +80,7 @@ import {
   predecessors,
   successorsOf,
 } from '../ir/core';
-import { deadOps, qualified } from '../ir/discipline';
+import { deadOps, orderSensitive, qualified } from '../ir/discipline';
 import { MATERIALIZING_OPS } from '../ir/opcodes';
 import { type IrType, type StructField, T, intFieldAt, typeEquals } from '../ir/types';
 import type { TargetDescription } from '../target';
@@ -310,9 +310,11 @@ function literal(value: number): Stored {
  *  A READ THE COMPILER SANK keeps them there too. `s32 x = gX; r.b = 0x7f; r.a = x;` forms gX's
  *  address where the source read it and loads the halfword where the insert uses it (combine
  *  folds the load into its one use), while `r.b = 0x7f; r.a = gX;` forms the address beside the
- *  load. So a member whose value is a load through an address the block formed ahead of the
- *  chain's first insert, for nothing that runs ahead of it, was read ahead of the members: the
- *  stores stay at the word store, behind the load, which lifts as the temp the source had.
+ *  load — and so for any address the read computes: `gA[i]`'s `lsl; add`, `p[i]`'s, `gE[i].w`'s.
+ *  So a member whose value is a load through an address the block computed ahead of the chain's
+ *  first insert, for nothing that runs ahead of it, was read ahead of the members: the stores
+ *  stay at the word store, behind the load, which lifts as the temp the source had. An address
+ *  that is itself a read (`gP->w`) or a parameter says nothing of where the source read.
  *
  *  THE STORE AT A JOIN. Where two arms each build the word and return, agbcc's cross-jumping
  *  (jump.c:2687 `find_cross_jump`) leaves one `str` at the head of the block they meet in, so the
@@ -461,8 +463,8 @@ function storeInsertedMembers(
   }
   const dominates = dominance(fn);
   const returning = fn.blocks.filter((b) => b.ops[b.ops.length - 1]?.opcode === 'ret');
-  // a member read from a global whose address the block formed ahead of the chain's first insert,
-  // for nothing that runs ahead of it: the read the compiler sank to its use (see the note above)
+  // a member read through an address the block computed ahead of the chain's first insert, for
+  // nothing that runs ahead of it: the read the compiler sank to its use (see the note above)
   const readAhead = (inserts: readonly MemberInsert[]): boolean => {
     const home = fn.blocks.find((x) => x.ops.includes(inserts[0].at))!;
     const ahead = home.ops.slice(0, home.ops.indexOf(inserts[0].at));
@@ -470,7 +472,8 @@ function storeInsertedMembers(
       const load = defs.get(value);
       const address = load?.opcode === 'load' ? defs.get(load.operands[0]) : undefined;
       return (
-        address?.opcode === 'gaddr' &&
+        address !== undefined &&
+        !orderSensitive(address) &&
         ahead.includes(address) &&
         !ahead.some((op) => op.operands.includes(address.results[0]))
       );
