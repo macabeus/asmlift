@@ -8754,6 +8754,24 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern volatile u16 gVjA;\nextern volatile u16 gVjB;\nvoid vjoindead(s32 c, u8 *p);',
     proto: { vjoindead: { params: ['s32', 'u8 *'], returnsVoid: true } },
   },
+  // ONE READ OF EITHER OF TWO VOLATILE GLOBALS, ONE OF THEM ALSO READ PLAIN. The `ldrsh` through
+  // a cast that drops the qualifier is a read nothing stamps, so `gVjA`'s declared reads are
+  // counted under the object's own key; the cross-jumped `ldrh` is one read through the joined
+  // address. The matching text copies it into its arms (`/unmerge`), where the `gVjA` arm is a
+  // third qualified render of that object on the path that also reads it twice above.
+  {
+    sym: 'vjoinskip',
+    src:
+      'extern volatile u16 gVjA;\nextern volatile u16 gVjB;\nextern u16 gVjP;\nextern s32 gVjM;\n' +
+      'void vjoinskip(s32 c, s32 e)\n{\n    if (e) {\n        gVjM = *(s16 *)&gVjA + *(volatile u8 *)&gVjA;\n    }\n' +
+      '    if (c)\n        gVjP = gVjA;\n    else\n        gVjP = gVjB;\n}',
+    features: ['device-access', 'global', 'branch'],
+    toolchains: ['agbcc'],
+    ctx:
+      'extern volatile u16 gVjA;\nextern volatile u16 gVjB;\nextern u16 gVjP;\nextern s32 gVjM;\n' +
+      'void vjoinskip(s32 c, s32 e);',
+    proto: { vjoinskip: { params: ['s32', 's32'], returnsVoid: true } },
+  },
   // What the discard register does NOT say. `dvnarrow` is the control for a load that leaves it:
   // CodeWarrior at -O0,p reads the plain `s8 x; x = p[5];` as `lwz r0` + `extsb r31,r0`, a home,
   // which stays unstamped (the volatile twin is the same code). `dvdword` is IDO's doubleword
