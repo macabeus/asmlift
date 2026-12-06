@@ -270,27 +270,30 @@ function literal(value: number): Stored {
 }
 
 /** SPELLS A WORD OF THE RETURN OBJECT BUILT BY MEMBER INSERTS AS THE MEMBER STORES. agbcc keeps a
- *  struct local of one word in a register and lowers `ret.a = x;` to a bit insert on it (expmed.c
- *  `store_fixed_bit_field`): `and` with the complement of the member's mask, then `or` of `x`
- *  shifted to the member's bits — the `and` alone where `x` is 0, the `or` alone where `x` is the
- *  member's all-ones. The register is never set first, so the lifted word is a chain of inserts
- *  over an `undef`, stored whole: `*(s32 *)&ret = (uninit_r4 & -65536 | x) & -16711681 | y << 16`,
- *  which compiled is one word expression and no member store. Each whole-word store of such a chain
- *  becomes one narrow store per insert, in the chain's order, the bytes no insert writes — the
- *  `undef`'s — stay unwritten in the local, and the chain is deleted. `dead` are the ops that were
- *  dead before, which stay.
+ *  struct local of one word in a register and lowers `ret.a = x;` to a bit insert on it
+ *  (expmed.c:460 `store_fixed_bit_field`): `and` with the complement of the member's mask, then
+ *  `or` of `x` shifted to the member's bits — the `and` alone where `x` is 0 (`all_zero`, :606),
+ *  the `or` alone where `x` is the member's all-ones (`all_one`, :594). The register is never set
+ *  first, so the lifted word is a chain of inserts over an `undef`, stored whole: `*(s32 *)&ret =
+ *  (uninit_r4 & -65536 | x) & -16711681 | y << 16`, which compiled is one word expression and no
+ *  member store. Each whole-word store of such a chain becomes one narrow store per insert, in the
+ *  chain's order, the bytes no insert writes — the `undef`'s — stay unwritten in the local, and the
+ *  chain is deleted. `dead` are the ops that were dead before, which stay.
  *
- *  THE STORE AT A JOIN. Where two arms each build the word and return, agbcc's cross-jumping leaves
- *  one `str` at the head of the block they meet in, so the stored value is that block's parameter
- *  and each arm passes its own chain. Such a store is each arm's member stores, placed at the end
- *  of the arm — which needs the store to head its block (nothing the block does runs ahead of it),
- *  the parameter to be read by the store alone, and every edge in to be an arm's unconditional
- *  branch, so the stores run exactly where the edge is taken.
+ *  THE STORE AT A JOIN. Where two arms each build the word and return, agbcc's cross-jumping
+ *  (jump.c:2687 `find_cross_jump`) leaves one `str` at the head of the block they meet in, so the
+ *  stored value is that block's parameter and each arm passes its own chain. Such a store is each
+ *  arm's member stores, placed at the end of the arm — which needs the store to head its block
+ *  (nothing the block does runs ahead of it), the parameter to be read by the store alone, and
+ *  every edge in to be an arm's unconditional branch, so the stores run exactly where the edge is
+ *  taken.
  *
  *  Nothing changes unless EVERY store to `ret` is such a chain, which needs every one of:
  *   - the target is little-endian, so a member's bits in the word are at 8 × its byte offset;
- *   - the store is 4 bytes wide (it is unqualified: the proof above and the frame fold refuse any other);
- *   - its value — at a join, each arm's — is rooted at an `undef` through inserts only, at least one;
+ *   - the store is 4 bytes wide (it is unqualified: the proof above and the frame fold refuse
+ *     any other);
+ *   - its value — at a join, each arm's — is rooted at an `undef` through inserts only, at least
+ *     one;
  *   - each insert's bits are exactly one member the struct declares as an integer narrower than
  *     the word (no padding, array, float or nested aggregate — aggregate.ts `aggregateType` gives
  *     those no integer field);
