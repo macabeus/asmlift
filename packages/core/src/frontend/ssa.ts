@@ -2328,8 +2328,9 @@ export function makeSsaBuilder(
 // ── shared frontend tail helpers ──
 
 /** The `undef` attribute naming the other keys whose undefined values a collapsed join absorbed
- *  (`collapseUndefinedJoins`), comma-separated. Read once, by the own-entry bound (pipeline.ts `readDroppedArgRegs`),
- *  and removed before anything else sees the lift. */
+ *  (`collapseUndefinedJoins`), comma-separated. Read by the own-entry bound (pipeline.ts
+ *  `readDroppedArgRegs`) and by the root test of a returned struct's word (own-struct-return.ts
+ *  `storeInsertedMembers`), and removed before anything past the frontend sees the lift. */
 export const ABSORBED_KEYS = 'absorbed';
 
 /** The `undef` attribute marking an undefined value the machine stored to a stack slot nothing reads
