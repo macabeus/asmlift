@@ -15184,6 +15184,33 @@ export const SYNTHETIC: SynthSpec[] = [
       },
     },
   },
+  // A member read ahead of the member writes: agbcc forms the global's address where the source
+  // read it and folds the load into the insert that uses it, so the read lifts as a temp ahead
+  // of the member stores only while those stay where the word is stored. `r.a = gSeen;` read in
+  // place forms the address beside the load, and is sretleaf's shape.
+  {
+    sym: 'sretread',
+    src:
+      'struct Pair { u16 a, b; };\nextern s32 gSeen;\n' +
+      'struct Pair sretread(void)\n{\n    struct Pair r;\n    s32 x = gSeen;\n\n' +
+      '    r.b = 0x7F;\n    r.a = x & 0xFFFF;\n    return r;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Pair { u16 a, b; };\nextern s32 gSeen;\nstruct Pair sretread(void);',
+    proto: {
+      sretread: {
+        params: [],
+        returns: 'struct Pair',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u16' },
+            { name: 'b', type: 'u16' },
+          ],
+        },
+      },
+    },
+  },
   {
     sym: 'break_elsetail',
     src:
