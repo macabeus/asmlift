@@ -1522,7 +1522,12 @@ localized _there_ instead of surfacing three stages later as mysterious wrong C.
   for a read of an object the symbol map or the declaration context declares volatile. A pinned access through a named global
   and a declared read are counted for re-runs only, because their qualifier may be the declaration,
   which leaves nothing in the tree to find; a declared read or store that reaches its object through
-  a cast with no `volatile` is refused, since the cast's pointee drops the declaration's qualifier. The
+  a cast with no `volatile` is refused, since the cast's pointee drops the declaration's qualifier. A
+  declared access whose address names no one object (a join of two globals' addresses, a pointer
+  stepped along the object, a pointer global's pointee) is spelled through a qualified cast of that
+  address, so it is counted as a pinned access at `?` is, read or write: for both rules where some
+  address it may be is no named global's, and for re-runs only where every one is, since a tree
+  that copies the join into its arms reaches each object by name. The
   `opaque` ops standing in for unmodelled instructions are checked as never dropped. It is the odd
   one out and worth the attention: the other four check L3 against _itself_, so they catch a tree
   that is ill-formed. This one checks L3 against the L2 graph it came from, which is the only way to
@@ -1546,7 +1551,10 @@ localized _there_ instead of surfacing three stages later as mysterious wrong C.
   loop changes, or a second cell's write IDO cannot tell apart from it keeps it (a constant
   address's beside any other, a symbol's only beside a pointer's, a pointer's beside any but one
   through the same pointer). A level that keeps loop-invariant code
-  (`keepsLoopInvariantReads`) moves neither.
+  (`keepsLoopInvariantReads`) moves neither. A function that counts nothing but declared accesses
+  with no one object is not judged: the allowlist has no keep for a poll through a pointer read
+  from memory or a join of symbols, beside which agbcc keeps a byte store in the loop, and it
+  refuses that loop wherever the function counts anything else (a known gap).
 
 **What the effect contract counts is decided once, below it.** Whether an op must run where, and
 as often as, the asm ran it is a fact about the OP, and

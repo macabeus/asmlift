@@ -166,7 +166,13 @@ export function assertResolved(sfn: SFn): void {
 //   • A declared access whose address names no one object — a join of two globals' addresses, a
 //     pointer a loop steps along the object, a pointer global's pointee — has no name to render by:
 //     the tree spells it through a qualified cast of that address. So it is counted as a pinned
-//     access at no constant address is, read or write, for both rules.
+//     access at no constant address is, read or write. Where every address it may be is a named
+//     global's, it is counted for re-runs only, as a pinned access through a named global is: a
+//     tree that copies the join into its arms (`/unmerge`) reaches each object by its name. A
+//     function that counts nothing but such accesses is not judged for poll stores. KNOWN GAP:
+//     `sunkStore` has no keep for a poll through a pointer read from memory or a join of symbols,
+//     beside which agbcc keeps a byte store in the loop (`while (*gP != 160) gCount = 5;`), and
+//     refuses that loop in a function that counts anything else.
 /** Executions per key: `call:<target>`, or `call:(*pointer)` for every call through a register;
  *  `device:r:<0xaddress>` for a pinned read and `device:w:<0xaddress>` for a pinned write, with `?`
  *  for the address where the counting side cannot read one; or `declared:<object>`. */
@@ -881,6 +887,8 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
   // …and the reads among them by the object they name, whose renders may be counted as its reads.
   const pinnedReadsOf: EffectCounts = new Map();
   const irDeclared: EffectCounts = new Map();
+  // Declared accesses whose address names no one object, by the `irDevices` key they are counted under.
+  const irJoined: EffectCounts = new Map();
   // Objects some unplaced read reads too, whose renders the tree side cannot tell from a declared one.
   const plainlyRead = new Set<string>();
   // Objects a declared store writes, and those some unplaced store writes too.
@@ -939,7 +947,12 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
           } else if (object !== null) {
             declaredWritten.add(object);
           } else {
-            bump(irDevices, deviceKey(reads ? 'r' : 'w', null));
+            const key = deviceKey(reads ? 'r' : 'w', null);
+            bump(irJoined, key);
+            const reach = reachOf(op.operands[0]);
+            if (!reach.stack && !reach.other) {
+              bump(namedDevices, key);
+            }
           }
           break;
         }
@@ -989,6 +1002,10 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
       }
     }
   }
+  const judgesPolls = irCalls.size > 0 || irDevices.size > 0 || irDeclared.size > 0 || declaredWritten.size > 0;
+  for (const [key, n] of irJoined) {
+    irDevices.set(key, (irDevices.get(key) ?? 0) + n);
+  }
   if (!irCalls.size && !irDevices.size && !irDeclared.size && !declaredWritten.size) {
     return;
   }
@@ -1008,7 +1025,7 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
     ]),
     fusedCopies: new Map(),
     literalLocals: literalLocalsOf(sfn),
-    motion: pollStoreMotionAt(behaviors),
+    motion: judgesPolls ? pollStoreMotionAt(behaviors) : undefined,
   };
   const counted = countEffects(sfn.body, ctx, unreached);
   const paths = counted.paths;
@@ -1079,15 +1096,16 @@ function oneDirection(m: EffectCounts, dir: Direction): { at: Map<string, number
   return { at, unplaced, all };
 }
 
-/** What an address may be: a stack object, something else, or either. */
+/** What an address may be: a stack object, something else, or either; neither is a named global. */
 interface AddressReach {
   stack: boolean;
   other: boolean;
 }
 
 /** What each address may be: a stack object (a `laddr`, moved by `add`/`sub`), anything but a named
- *  global, or — through a phi whose incoming values differ — either. A fixpoint, so a loop phi
- *  stepped from a `laddr` is a stack object only. */
+ *  global, or — through a phi whose incoming values differ — either; neither, where every address
+ *  it may be is a named global's. A fixpoint, so a loop phi stepped from a `laddr` is a stack
+ *  object only. */
 function addressReach(fn: Fn, defs: ReadonlyMap<Value, Op>): (addr: Value) => AddressReach {
   const incoming = new Map<Value, Value[]>();
   for (const b of fn.blocks) {
@@ -1145,7 +1163,7 @@ function addressReach(fn: Fn, defs: ReadonlyMap<Value, Op>): (addr: Value) => Ad
       }
     }
   }
-  return (addr) => (known.has(addr) ? at(addr) : { stack: false, other: true });
+  return (addr) => known.get(addr) ?? (defs.has(addr) || incoming.has(addr) ? NONE : { stack: false, other: true });
 }
 
 /** How many unplaced qualified accesses may be a stack object, and how many can be nothing else. */

@@ -915,10 +915,12 @@ describe('assertEffectsPreserved — a write to a declared volatile object', () 
 // joined pointer, which is an execution at no constant address.
 describe('assertEffectsPreserved — a declared volatile access through a joined address', () => {
   /** `p = c ? &gRegA : &gRegB;`, then one access through `p` stamped declared: a store, or a read.
-   *  `pinned` puts a read the lift pinned at a constant address ahead of it. */
-  const irJoined = (kind: 'store' | 'load', pinned = false): Fn => {
+   *  `pinned` puts a read the lift pinned at a constant address ahead of it. `pointee` joins the
+   *  pointer global `gP`'s value in place of `&gRegB`, an address no name spells. */
+  const irJoined = (kind: 'store' | 'load', pinned = false, pointee = false): Fn => {
     const a = mkValue(T.ptr(T.u(16)));
     const b = mkValue(T.ptr(T.u(16)));
+    const gp = mkValue(T.ptr(T.ptr(T.u(16))));
     const p = mkValue(T.ptr(T.u(16)));
     const reg = mkValue(T.ptr(T.u(16)));
     const attrs = { off: 0, width: 2, declaredVolatile: true };
@@ -945,7 +947,12 @@ describe('assertEffectsPreserved — a declared volatile access through a joined
             ]
           : []),
         mkOp('gaddr', { results: [a], attrs: { sym: 'gRegA' } }),
-        mkOp('gaddr', { results: [b], attrs: { sym: 'gRegB' } }),
+        ...(pointee
+          ? [
+              mkOp('gaddr', { results: [gp], attrs: { sym: 'gP' } }),
+              mkOp('load', { operands: [gp], results: [b], attrs: { off: 0, width: 4, signed: false } }),
+            ]
+          : [mkOp('gaddr', { results: [b], attrs: { sym: 'gRegB' } })]),
         mkOp('cond_br', {
           operands: [mkValue(T.s(32))],
           successors: [
@@ -976,8 +983,8 @@ describe('assertEffectsPreserved — a declared volatile access through a joined
   const poll: Stmt = { k: 'exprstmt', value: through({ k: 'const', value: 0x4000006 }) };
   const store: Stmt = { k: 'store', lval: through({ k: 'var', name: 'p' }), value: { k: 'const', value: 1 } };
   const read: Stmt = { k: 'exprstmt', value: through({ k: 'var', name: 'p' }) };
-  const check = (fn: Fn, body: Stmt[]) =>
-    assertEffectsPreserved(fn, { ...sfnWith(body), locals: [{ name: 'p', type: T.ptr(T.u(16)) }] });
+  const check = (fn: Fn, body: Stmt[], behaviors: Parameters<typeof assertEffectsPreserved>[2] = {}) =>
+    assertEffectsPreserved(fn, { ...sfnWith(body), locals: [{ name: 'p', type: T.ptr(T.u(16)) }] }, behaviors);
 
   test('a store through the join rendered once passes, beside a pinned read', () => {
     expect(() => check(irJoined('store', true), [poll, store])).not.toThrow();
@@ -1002,9 +1009,17 @@ describe('assertEffectsPreserved — a declared volatile access through a joined
     expect(() => check(irJoined('store', true), [poll, arms])).not.toThrow();
   });
 
-  test('an access through the join with no qualified render fails as dropped', () => {
-    expect(() => check(irJoined('store', true), [poll])).toThrow(/dropped a write to a device register in 'F'/);
-    expect(() => check(irJoined('load', true), [poll])).toThrow(/dropped a read of a device register in 'F'/);
+  test('an access through a join no name spells fails as dropped with no qualified render', () => {
+    expect(() => check(irJoined('store', true, true), [poll])).toThrow(/dropped a write to a device register in 'F'/);
+    expect(() => check(irJoined('load', true, true), [poll])).toThrow(/dropped a read of a device register in 'F'/);
+  });
+
+  // `/unmerge` copies the join into its arms, where each store reaches its object by name, and a
+  // store by name to an object the function writes declared is not counted.
+  test('an access through a join of two named globals needs no qualified render', () => {
+    expect(() => check(irJoined('store', true), [poll])).not.toThrow();
+    expect(() => check(irJoined('load', true), [poll])).not.toThrow();
+    expect(() => check(irJoined('store', true), [poll, store, store])).toThrow(/on one path in 'F'/);
   });
 
   test('the store does not stand for a read, nor the read for a store', () => {
@@ -1017,6 +1032,19 @@ describe('assertEffectsPreserved — a declared volatile access through a joined
     expect(() => check(irJoined('store'), [store, store])).toThrow(
       /emitted 2 writes to device registers on one path in 'F', where the asm makes 1/,
     );
-    expect(() => check(irJoined('store'), [])).toThrow(/dropped a write to a device register in 'F'/);
+    expect(() => check(irJoined('store', false, true), [])).toThrow(/dropped a write to a device register in 'F'/);
+  });
+
+  // `while (*(volatile u16 *)p != 160) gCount = 5;`: agbcc keeps the byte store in the loop where
+  // the poll goes through a joined pointer, and `sunkStore` has no keep for it.
+  test('a poll loop is judged only where the function counts something else', () => {
+    const loop: Stmt = {
+      k: 'while',
+      cond: { k: 'bin', op: '!=', l: through({ k: 'var', name: 'p' }), r: { k: 'const', value: 160 } },
+      body: [{ k: 'assign', name: 'gCount', value: { k: 'const', value: 5 } }],
+    };
+    const sinks = { pollStoreMotion: 'sinks' } as const;
+    expect(() => check(irJoined('load'), [loop], sinks)).not.toThrow();
+    expect(() => check(irJoined('load', true), [poll, loop], sinks)).toThrow(/a loop that polls a device register/);
   });
 });
