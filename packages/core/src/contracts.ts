@@ -1654,9 +1654,37 @@ export function assertDerefsTyped(sfn: SFn): void {
   // subtree-SHARING pass (CSE-style) would leak the exemption to aliased bare uses — trees are
   // freshly built per node today (structure.ts), which this relies on.
   const structElem = new Set<Expr>();
+  // AN ELEMENT OF AN ARRAY OF POINTERS, subscripted by the array's own name (a global the
+  // structurer typed a pointer to pointers: structure/globalaccess.ts `bareElementType`), is a
+  // POINTER in the emitted C, and the machine read and wrote a word. Its value is therefore read
+  // only through a cast (`(s32)gArr[i]`, structure.ts `pointerElementRead`) and written only as
+  // the whole target of a store: bare under `+` it adds pointees where the asm added bytes, bare
+  // under a compare it compares unsigned whatever the asm's branch was, and neither is ill-formed
+  // C a compiler would reject. A pass that rebuilds such a read without its cast is refused here
+  // rather than published. Collected before the walk reaches the node, like `structElem`.
+  const shadowed = new Set([...sfn.params, ...sfn.locals].map((v) => v.name));
+  const pointerArrays = new Set(
+    (sfn.globals ?? [])
+      .filter((g) => g.type.kind === 'ptr' && g.type.to.kind === 'ptr' && !shadowed.has(g.name))
+      .map((g) => g.name),
+  );
+  const pointerElementSpelled = new Set<Expr>();
+  if (pointerArrays.size > 0) {
+    for (const s of everyStmt(sfn.body)) {
+      if (s.k === 'store') {
+        pointerElementSpelled.add(s.lval);
+      }
+    }
+  }
   for (const e of walkExprs(sfn.body)) {
     if (e.k === 'index' && !structElem.has(e) && !SCALAR_WIDTHS.has(e.width)) {
       bad.push(`index width ${e.width} is not a C scalar width`);
+    }
+    if (e.k === 'cast') {
+      pointerElementSpelled.add(e.e);
+    }
+    if (e.k === 'index' && e.base.k === 'var' && pointerArrays.has(e.base.name) && !pointerElementSpelled.has(e)) {
+      bad.push(`pointer element '${e.base.name}[…]' read with no cast to the integer the assembly read`);
     }
     // The emitter legalizes pointer operands away from these ops (structure/pointer-spelling.ts
     // `ARITH_ROWS`, its `bitwise` row); a pointer surviving here is ill-typed C the compiler will

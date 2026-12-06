@@ -218,11 +218,12 @@ describe('an array the context declares, spelled by an index the assembly eviden
     expect(at('gPtr')).toBeUndefined();
   });
 
-  test('an element that is a pointer is read through a cast, its byte offset added in integers', () => {
+  test('an element that is a pointer is read under a cast, its byte offset added in integers', () => {
     // spelled by the shape the assembly evidences (`s32 gArr[]`), the bare `gArr[a0] + 8` compiled
-    // against the context adds eight `struct E`s: agbcc emits `add r0, #0x40`
+    // against the context adds eight `struct E`s: agbcc emits `add r0, #0x40`. The declared
+    // subscript is read as the integer it holds (context-pointer-elements.test.ts)
     const r = lift(PTR_ELEMENT, 'q_arr', 'struct E { int a; int b; };\nextern struct E *gArr[4];\n');
-    expect(r).toContain('((s32 *)&gArr)[a0] + 8');
+    expect(r).toContain('G((s32)gArr[a0] + 8)');
     expect(r).not.toContain('G(gArr[');
   });
 
@@ -253,17 +254,20 @@ describe('an array the context declares, spelled by an index the assembly eviden
     ]);
   const ctxArr = 'struct E { int a; int b; };\nextern struct E *gArr[4];\n';
 
-  test('a map array the context declares of pointers degrades to the name, and every candidate keeps the cast', () => {
-    // kept, a map that states an integer element beside the context's pointer element spells the
+  /** `gArr[…]` read as the pointer it is declared: with no integer cast on the subscript. */
+  const BARE_ELEMENT = /(?<!\((?:s32|u32)\))\bgArr\[/;
+
+  test('a map array the context declares of pointers reads its element under a cast in every candidate', () => {
+    // read as the map states it, an integer element beside the context's pointer element spells the
     // bare `gArr[a0] + 8`, which adds eight `struct E`s against the declaration the output compiles with
     const opts = {
       symbols: mapOf(false),
       contextGlobals: globalsFromContext(ctxArr, 'c'),
       prototypes: protos,
     };
-    expect(decompile('q_arr', PTR_ELEMENT, ARMV4T_AGBCC, opts).source).toContain('((s32 *)&gArr)[a0] + 8');
+    expect(decompile('q_arr', PTR_ELEMENT, ARMV4T_AGBCC, opts).source).toContain('G((s32)gArr[a0] + 8)');
     for (const c of enumerateCandidates('q_arr', PTR_ELEMENT, ARMV4T_AGBCC, opts)) {
-      expect(c.source, c.variations.join('/')).not.toMatch(/[^&(]gArr\[/);
+      expect(c.source, c.variations.join('/')).not.toMatch(BARE_ELEMENT);
     }
   });
 
@@ -286,9 +290,9 @@ describe('an array the context declares, spelled by an index the assembly eviden
     ).toContain('G(gH[a0])');
   });
 
-  test('a map array the context declares of pointers degrades however the extent or the array is written', () => {
+  test('a map array the context declares of pointers is read under a cast however the extent or the array is written', () => {
     // an extent this reads no constant of still states the element, and so does an array typedef:
-    // kept, the map's bare `gArr[a0] + 8` adds eight `struct E`s (agbcc `add r0, #0x40`)
+    // read as the map's integer, the bare `gArr[a0] + 8` adds eight `struct E`s (agbcc `add r0, #0x40`)
     const S = 'struct E { int a; int b; };\n';
     for (const ctx of [
       `${S}enum { N = 4 };\nextern struct E *gArr[N];\n`,
@@ -299,9 +303,9 @@ describe('an array the context declares, spelled by an index the assembly eviden
       const contextGlobals = globalsFromContext(ctx, 'c');
       expect(contextGlobals.arrayElementStorage?.get('gArr')?.storage, ctx).toEqual({ kind: 'unread' });
       const opts = { symbols: mapOf(false), contextGlobals, prototypes: protos };
-      expect(decompile('q_arr', PTR_ELEMENT, ARMV4T_AGBCC, opts).source, ctx).toContain('((s32 *)&gArr)[a0] + 8');
+      expect(decompile('q_arr', PTR_ELEMENT, ARMV4T_AGBCC, opts).source, ctx).toContain('G((s32)gArr[a0] + 8)');
       for (const c of enumerateCandidates('q_arr', PTR_ELEMENT, ARMV4T_AGBCC, opts)) {
-        expect(c.source, c.variations.join('/')).not.toMatch(/[^&(]gArr\[/);
+        expect(c.source, c.variations.join('/')).not.toMatch(BARE_ELEMENT);
       }
     }
     // the integer array a typedef states agrees with the map, and another rank contradicts it
@@ -324,14 +328,18 @@ describe('an array the context declares, spelled by an index the assembly eviden
     ).toContain('((s32 *)&gArr)[a0] + 8');
   });
 
-  test('a map array whose element is no base type is never spelled bare, with or without a context', () => {
+  test('a map array whose element is no base type is never read bare, with or without a context', () => {
     // DWARF states no sign for a pointer element (gba-kit `variableShape`), and `struct E *gArr[4]`
     // is a 4-byte element like a u32's: read as one, `gArr[a0] + 8` scaled by the pointee
+    // with no context the element may be a struct or an enum as well, and keeps the array cast;
+    // one the context declares a pointer is read by its subscript, under the integer cast
     for (const contextGlobals of [undefined, globalsFromContext(ctxArr, 'c')]) {
       const opts = { symbols: mapOf(undefined), prototypes: protos, ...(contextGlobals ? { contextGlobals } : {}) };
-      expect(decompile('q_arr', PTR_ELEMENT, ARMV4T_AGBCC, opts).source).toContain('((s32 *)&gArr)[a0] + 8');
+      expect(decompile('q_arr', PTR_ELEMENT, ARMV4T_AGBCC, opts).source).toContain(
+        contextGlobals ? 'G((s32)gArr[a0] + 8)' : '((s32 *)&gArr)[a0] + 8',
+      );
       for (const c of enumerateCandidates('q_arr', PTR_ELEMENT, ARMV4T_AGBCC, opts)) {
-        expect(c.source, c.variations.join('/')).not.toMatch(/[^&(]gArr\[/);
+        expect(c.source, c.variations.join('/')).not.toMatch(BARE_ELEMENT);
       }
     }
     // …and one that states its integer element is, where no context says otherwise

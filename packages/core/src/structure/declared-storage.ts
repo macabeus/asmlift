@@ -121,6 +121,33 @@ export function contextShapeAgrees(
   );
 }
 
+/** Whether the array a context declares OF POINTERS is the array `shape` states: an element of a
+ *  pointer's four bytes, the same rank and the same inner extents. The bare `gArr[i]` compiled
+ *  against the context then addresses the element the shape does, and its value is a pointer, which
+ *  the structurer reads through a cast to the integer the assembly reads (`(s32)gArr[i]`): the cast
+ *  sits outside the subscript, so arithmetic and compares on it are the integer ones, where the
+ *  bare `gArr[i] + 8` over `extern struct E *gArr[4];` adds eight `struct E`s. Whatever sign the
+ *  shape states for its word is no contradiction: a word read extends nothing. `extentsRead` asks
+ *  every extent of the context be a constant it reads, as {@link contextShapeAgrees} asks of a shape
+ *  the assembly evidences; a map's shape stands on an extent the context does not read, as in
+ *  {@link contextShapeContradicts}. */
+export function contextPointerElement(
+  declared: DeclaredArrayStorage | undefined,
+  shape: SymbolInfo,
+  extentsRead: boolean,
+): boolean {
+  if (declared?.pointer !== true || shape.shape !== 'array' || shape.elemSize !== 4) {
+    return false;
+  }
+  const rank = shape.dims?.length ?? 1;
+  const inner = (shape.dims ?? [null]).slice(1);
+  return (
+    declared.dims.length === rank &&
+    !(extentsRead && declared.dims.some((n) => n === undefined)) &&
+    !declared.dims.slice(1).some((n, k) => n !== undefined && n !== inner[k])
+  );
+}
+
 /** Whether the array a context declares states something a map's array shape does not: another
  *  rank, an inner extent this reads that differs, or an element of another storage (a pointer, a
  *  struct, another width or sign). An extent this does not read states nothing, so
