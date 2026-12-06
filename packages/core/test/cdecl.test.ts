@@ -417,6 +417,17 @@ describe('what the top level reads, descends into and skips', () => {
     // a body in a parameter's declaration is not the function's
     const tagged = parseDeclarations('int k(a, b) struct S { int x; } *a; int b; { return b; }\nint after;', 'c');
     expect(read(tagged)).toEqual(['after: int']);
+    // the identifier list behind a parenthesised name, and inside a parenthesised declarator
+    for (const declarator of ['(k)(a, gA)', '*(k(a, gA))', '(*k(a, gA))()', '(*k(a, gA))(int)']) {
+      const nested = parseDeclarations(
+        `extern float gA[4];\nint ${declarator} int a; int *gA[4]; { return 0; }\nint after;`,
+        'c',
+      );
+      expect(read(nested), declarator).toEqual(['gA: [4] → float', 'after: int']);
+    }
+    // a prototype whose parameter is a function of unnamed types lists no names
+    const proto = parseDeclarations('void f(int (*cb)(A, B));\nint x;\nint after;', 'c');
+    expect(read(proto).slice(-2)).toEqual(['x: int', 'after: int']);
     // C++ has no old-style definition
     const cxx = parseDeclarations('int k(a, b) int a; int b; { return a; }\nint after;', 'c++');
     expect(read(cxx)).toEqual(['b: int', 'after: int']);

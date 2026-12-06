@@ -389,7 +389,11 @@ class Parser {
    *  global of that name as an array of pointers. The shape is an identifier list in parentheses,
    *  then at most one `;`-ended statement per name, then the body's `{`: no other top-level
    *  statement ends in a `;` that a `{` follows. A `{` inside one of those statements is a tag's
-   *  body, and is stepped over. */
+   *  body, and is stepped over.
+   *
+   *  The identifier list is the declarator's own, wherever the declarator puts it: behind a
+   *  parenthesised name, `int (k)(a, gA)`, where `(k)` lists one name and is the declarator, and
+   *  inside a parenthesised declarator, `int (*k(a, gA))()` and `int *(k(a, gA))`. */
   oldStyleDefinitionEnd(k: number, to: number): number {
     let j = k;
     let names = 0;
@@ -400,7 +404,7 @@ class Parser {
       }
       const close = this.t.match(j);
       if (c === OPEN_PAREN && close > j && close < to) {
-        names = this.identifierList(j + 1, close);
+        names = this.oldStyleNames(j, close);
         j = close;
       } else if (c === OPEN_BRACKET && close > j && close < to) {
         j = close;
@@ -423,6 +427,27 @@ class Parser {
     }
     const close = this.t.match(j);
     return j < to && this.t.char(j) === OPEN_BRACE && close > j && close < to ? close + 1 : -1;
+  }
+
+  /** How many names the parenthesis group at `open` lists as an old-style definition's parameters,
+   *  itself or in a group nested in it, or 0 where none does. A list a `(` follows is a
+   *  parenthesised declarator name, `(k)(a, gA)`, and is no parameter list. */
+  oldStyleNames(open: number, close: number): number {
+    const own = this.t.char(close + 1) === OPEN_PAREN ? 0 : this.identifierList(open + 1, close);
+    if (own > 0) {
+      return own;
+    }
+    for (let j = open + 1; j < close; j++) {
+      const inner = this.t.match(j);
+      if (this.t.char(j) === OPEN_PAREN && inner > j && inner < close) {
+        const names = this.oldStyleNames(j, inner);
+        if (names > 0) {
+          return names;
+        }
+        j = inner;
+      }
+    }
+    return 0;
   }
 
   /** How many names the tokens of `[from, to)` list, `a, gA`, or 0 where they are anything else. */

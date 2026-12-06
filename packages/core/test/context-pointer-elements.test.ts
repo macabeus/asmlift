@@ -403,6 +403,25 @@ describe('an element of an array the context declares of pointers', () => {
   });
 });
 
+describe('an old-style definition behind a parenthesised declarator', () => {
+  test('declares no global by its parameter declarations', () => {
+    for (const definition of [
+      'int (k)(a, gArr) int a; int *gArr[4]; { return 0; }\n',
+      'int *(k(a, gArr)) int a; int *gArr[4]; { return 0; }\n',
+      'int (*k(a, gArr))() int a; int *gArr[4]; { return 0; }\n',
+      'int (*k(a, gArr))(int) int a; int *gArr[4]; { return 0; }\n',
+    ]) {
+      const context = 'extern float gArr[4];\n' + definition;
+      expect(globalsFromContext(context, 'c').arrayElementStorage?.get('gArr'), definition).toEqual({
+        storage: { kind: 'float', bytes: 4 },
+        dims: [4],
+      });
+      // `(s32)gArr[a0]` over the float array converts a float
+      expect(lift('q_pass', Q_PASS, context), definition).toContain('G(((s32 *)&gArr)[a0]);');
+    }
+  });
+});
+
 describe('the deref contract on a pointer element', () => {
   const element: Expr = {
     k: 'index',
