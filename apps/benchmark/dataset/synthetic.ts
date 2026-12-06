@@ -8724,6 +8724,36 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 's32 pollentry(s32 s);',
     proto: { pollentry: { params: ['s32'], returns: 's32' } },
   },
+  // ONE STORE TO EITHER OF TWO VOLATILE GLOBALS (contracts.ts `assertEffectsPreserved`, the
+  // `declared` case). agbcc cross-jumps the two arms' `strh` into one store through the joined
+  // address, which names neither object, so it is spelled through a qualified cast of that address
+  // and counted as one write at no constant address. `vjoinpoll` has it beside a loop whose plain
+  // `u8` bound the poll-read pin stamps; `vjoindead` beside a dead read the lift pins.
+  {
+    sym: 'vjoinpoll',
+    src:
+      'extern volatile u16 gVjA;\nextern volatile u16 gVjB;\nextern u8 gVjN;\n' +
+      'struct VjE { u32 a; u8 prio; u8 pad[3]; };\nextern struct VjE gVjE[];\n' +
+      'void vjoinpoll(s32 c)\n{\n    s32 i;\n    for (i = 0; i < gVjN; i++)\n        gVjE[i].prio += 1;\n' +
+      '    if (c) {\n        gVjA = 213;\n    } else {\n        gVjB = 214;\n    }\n}',
+    features: ['global', 'array', 'branch'],
+    toolchains: ['agbcc'],
+    ctx:
+      'extern volatile u16 gVjA;\nextern volatile u16 gVjB;\nextern u8 gVjN;\n' +
+      'struct VjE { u32 a; u8 prio; u8 pad[3]; };\nextern struct VjE gVjE[];\nvoid vjoinpoll(s32 c);',
+    proto: { vjoinpoll: { params: ['s32'], returnsVoid: true } },
+  },
+  {
+    sym: 'vjoindead',
+    src:
+      'extern volatile u16 gVjA;\nextern volatile u16 gVjB;\n' +
+      'void vjoindead(s32 c, u8 *p)\n{\n    *(volatile u8 *)p;\n' +
+      '    if (c) {\n        gVjA = 213;\n    } else {\n        gVjB = 214;\n    }\n}',
+    features: ['device-access', 'global', 'branch'],
+    toolchains: ['agbcc'],
+    ctx: 'extern volatile u16 gVjA;\nextern volatile u16 gVjB;\nvoid vjoindead(s32 c, u8 *p);',
+    proto: { vjoindead: { params: ['s32', 'u8 *'], returnsVoid: true } },
+  },
   // What the discard register does NOT say. `dvnarrow` is the control for a load that leaves it:
   // CodeWarrior at -O0,p reads the plain `s8 x; x = p[5];` as `lwz r0` + `extsb r31,r0`, a home,
   // which stays unstamped (the volatile twin is the same code). `dvdword` is IDO's doubleword
