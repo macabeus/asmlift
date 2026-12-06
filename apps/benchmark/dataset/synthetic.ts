@@ -15157,7 +15157,7 @@ export const SYNTHETIC: SynthSpec[] = [
     },
   },
   // A leaf's word is in r3, an argument register, which the machine code does not tell from a
-  // fourth argument — save that the four inserts replace every bit of it (`replacedWhole`), so
+  // fourth argument — save that the four inserts replace every bit of it (`demandedBits`), so
   // nothing of r3 is read and the declaration's `(void)` stands.
   {
     sym: 'sretleaf',
@@ -15206,6 +15206,32 @@ export const SYNTHETIC: SynthSpec[] = [
           members: [
             { name: 'a', type: 'u16' },
             { name: 'b', type: 'u16' },
+          ],
+        },
+      },
+    },
+  },
+  // A `u8` member past byte 0 set to 0xFF: agbcc builds the member's all-ones, `mov r1, #0xff; lsl
+  // r1, r1, #0x18`, where a `u16` member's 0xFFFF is a pool word, and `orr`s it in with no clear.
+  {
+    sym: 'sretones',
+    src:
+      'struct Trio { u16 a; u8 b; u8 c; };\n' +
+      'struct Trio sretones(u32 x, u32 y, u32 z)\n{\n    struct Trio r;\n\n' +
+      '    r.a = x;\n    r.b = y;\n    r.c = 0xFF;\n    return r;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Trio { u16 a; u8 b; u8 c; };\nstruct Trio sretones(u32 x, u32 y, u32 z);',
+    proto: {
+      sretones: {
+        params: ['u32', 'u32', 'u32'],
+        returns: 'struct Trio',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u16' },
+            { name: 'b', type: 'u8' },
+            { name: 'c', type: 'u8' },
           ],
         },
       },

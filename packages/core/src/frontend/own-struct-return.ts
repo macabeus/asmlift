@@ -54,7 +54,15 @@
 // cases are spelled as the struct (`liftOwnRegisterStruct`): one word that is all one integer
 // member, and a call's struct of the same type handed back with its one sub-word member written
 // (`liftModifiedCallImage`).
-import { constMask, constWord, incomingArgs, possibleBits, provableBits } from '../ir/bits';
+import {
+  constMask,
+  constWord,
+  demandedBits,
+  demandedBitsIndex,
+  incomingArgs,
+  possibleBits,
+  provableBits,
+} from '../ir/bits';
 import {
   type Block,
   CALL_RETURN_OBJECT,
@@ -325,8 +333,9 @@ function literal(value: number): Stored {
  *     under a stated declaration that fills fewer registers than the function reads, one is the
  *     argument the declaration left out (a struct passed by value in r3, whose other members the
  *     word keeps), which the machine code does not tell from a local agbcc put there — and
- *     `uninit_r3` in the word store says so. The inserts that replace every bit of the word
- *     (`replacedWhole`: four `u8` members written) read nothing of it, so there it may be either;
+ *     `uninit_r3` in the word store says so. Where no bit of it reaches anything (ir/bits.ts
+ *     `demandedBits`: the inserts of four `u8` members replace every bit of the word), nothing
+ *     reads it, so there it may be either;
  *   - each insert's bits are exactly one member the struct declares as an integer narrower than
  *     the word (no padding, array, float or nested aggregate — aggregate.ts `aggregateType` gives
  *     those no integer field);
@@ -352,7 +361,7 @@ function storeInsertedMembers(
       }
     }
   }
-  const replaced = replacedWhole(fn);
+  const bitsIndex = demandedBitsIndex(fn);
   const incoming = incomingArgs(fn.blocks);
   /** the integer member whose bits in the word stored at byte `at` are exactly `mask` */
   const memberOfMask = (at: number, mask: number): StructField | undefined =>
@@ -369,14 +378,15 @@ function storeInsertedMembers(
     if (d?.opcode === 'undef') {
       // a join of undefined values collapsed to this one carries the registers it absorbed
       const keys = [String(d.attrs.key), ...String(d.attrs[ABSORBED_KEYS] ?? '').split(',')];
-      return keys.some((k) => target.argRegs.includes(k)) && !replaced(v) ? undefined : [];
+      const argument = keys.some((k) => target.argRegs.includes(k));
+      return argument && demandedBits(fn, v, false, bitsIndex) !== 0 ? undefined : [];
     }
     if (d === undefined || d.operands.length !== 2 || uses.get(v) !== 1) {
       return undefined;
     }
     for (const k of [0, 1]) {
       const [x, rest] = [d.operands[k], d.operands[1 - k]];
-      const c = constMask({ defs }, x);
+      const c = constWord({ defs }, x);
       if (d.opcode === 'and') {
         // `ret.a = 0`: the member's bits cleared, and nothing set
         const field = c === null ? undefined : memberOfMask(at, ~c);
@@ -388,7 +398,7 @@ function storeInsertedMembers(
         const cleared = defs.get(rest);
         if (cleared?.opcode === 'and' && cleared.operands.length === 2 && uses.get(rest) === 1) {
           for (const j of [0, 1]) {
-            const m = constMask({ defs }, cleared.operands[j]);
+            const m = constWord({ defs }, cleared.operands[j]);
             const field = m === null ? undefined : memberOfMask(at, ~m);
             const value =
               field === undefined ? undefined : memberValue({ defs, incoming }, x, (field.off - at) * 8, field);
@@ -505,44 +515,6 @@ function storeInsertedMembers(
   for (const b of fn.blocks) {
     b.ops = b.ops.filter((op) => !unread.has(op) || dead.has(op));
   }
-}
-
-/** Answers, for a value of `fn`, whether NO BIT OF IT REACHES ANYTHING: it is read once, by an `and`
- *  with a constant or an `or`, whose result is read once the same way, and so on until the `and`
- *  masks and the `or`ed constants have between them replaced all 32 bits. What the value held then
- *  changes nothing the function computes — a register struct's word once inserts have written every
- *  member, which is how a never-set argument register under it is known to be no argument
- *  (pipeline.ts `readDroppedArgRegs`). */
-export function replacedWhole(fn: Fn): (v: Value) => boolean {
-  const defs = defOpMap(fn);
-  const readers = new Map<Value, Op[]>();
-  for (const b of fn.blocks) {
-    for (const op of b.ops) {
-      for (const v of [...op.operands, ...op.successors.flatMap((s) => s.args)]) {
-        (readers.get(v) ?? readers.set(v, []).get(v)!).push(op);
-      }
-    }
-  }
-  return (v) => {
-    let live = -1;
-    for (let cur = v; live !== 0;) {
-      const [op, ...more] = readers.get(cur) ?? [];
-      const k = op?.operands.indexOf(cur) ?? -1;
-      if (op === undefined || more.length > 0 || k < 0 || op.operands.length !== 2) {
-        return false;
-      }
-      const c = constMask({ defs }, op.operands[1 - k]);
-      if (op.opcode === 'and' && c !== null) {
-        live &= c;
-      } else if (op.opcode === 'or') {
-        live &= ~(c ?? 0);
-      } else {
-        return false;
-      }
-      cur = op.results[0];
-    }
-    return true;
-  };
 }
 
 /** RECORDS THE PARAMETERS THE MACHINE READ BEHIND CODE ABOUT TO BE DELETED (`deleted`), as

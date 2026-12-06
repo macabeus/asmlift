@@ -1443,9 +1443,10 @@ arm's chain where two returning arms were cross-jumped into one `str` at the blo
 The chain must be rooted at a register that is no argument register, and that absorbed none where
 a join of never-set registers collapsed into it — under a stated declaration that leaves an
 argument out, a struct passed by value there is the same chain, and its other members would be
-dropped — unless the inserts replace every bit of the word (`replacedWhole`), which reads nothing
-of the register: agbcc builds a leaf's struct in r3, and the same fact is why the context bound
-does not count that r3 as a parameter. Every insert must cover exactly one integer member with a
+dropped — unless the inserts replace every bit of the word (`ir/bits.ts` `demandedBits` answers
+that no bit of the register reaches anything), which reads nothing of the register: agbcc builds
+a leaf's struct in r3, and the same fact is why the context bound does not count that r3 as a
+parameter. Every insert must cover exactly one integer member with a
 value that can set no bit outside it (`ir/bits.ts` `possibleBits`), and nothing else may read the
 word; any other shape keeps the word store, with its `uninit_<reg>` local. An insert sits where
 its source statement was, so each member store takes its insert's place — where the chain is all
