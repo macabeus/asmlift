@@ -15039,6 +15039,39 @@ export const SYNTHETIC: SynthSpec[] = [
       },
     },
   },
+  // Two arms that each build the returned struct in a register and return: agbcc cross-jumps their
+  // `str` into one at the head of the block they meet in (jump.c:2687 `find_cross_jump`), so the
+  // stored word is that block's parameter and each arm passes its own chain of member inserts
+  // (frontend/own-struct-return.ts `storeInsertedMembers`, THE STORE AT A JOIN). sretloop1ret
+  // above differs by one fact: its `p.at = 0xFFFF` is ahead of the loop, so the word reaches the
+  // join on the loop's conditional exits and stays the word store.
+  {
+    sym: 'sretjoin',
+    src:
+      'struct Pick { u16 at; u8 kind; };\nstruct Seg { u16 lo, hi; u8 kind; };\n' +
+      'struct Pick sretjoin(struct Seg *e, u32 n, u16 x)\n{\n    struct Pick p;\n    u32 i;\n\n' +
+      '    for (i = 0; i < n; i++) {\n        if (x >= e[i].lo && x <= e[i].hi) {\n' +
+      '            p.at = e[i].lo;\n            p.kind = e[i].kind;\n            return p;\n        }\n' +
+      '    }\n    p.at = 0xFFFF;\n    return p;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx:
+      'struct Pick { u16 at; u8 kind; };\nstruct Seg { u16 lo, hi; u8 kind; };\n' +
+      'struct Pick sretjoin(struct Seg *e, u32 n, u16 x);',
+    proto: {
+      sretjoin: {
+        params: ['struct Seg *', 'u32', 'u16'],
+        returns: 'struct Pick',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'at', type: 'u16' },
+            { name: 'kind', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
   {
     sym: 'break_elsetail',
     src:
