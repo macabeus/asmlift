@@ -273,12 +273,9 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
       if (hasVolatileStorage(t, scope, 0)) {
         volatiles.add(x.name);
       }
-      // derivations run outermost first: the object is a pointer, and what it points at is the rest
-      if (t.derivations[0]?.kind === 'pointer') {
-        const pointee = { ...t, derivations: t.derivations.slice(1) };
-        if (hasVolatileStorage(pointee, scope, 0)) {
-          pointeeVolatiles.add(x.name);
-        }
+      const pointee = pointeeOf(t, scope.typedefs);
+      if (pointee !== undefined && hasVolatileStorage(pointee, scope, 0)) {
+        pointeeVolatiles.add(x.name);
       }
     }
   }
@@ -301,6 +298,21 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
     pointers,
     arrayElementStorage,
   };
+}
+
+/** What the object `t` declares points at, where it is a pointer: derivations run outermost first,
+ *  so the pointee is the rest. The pointer may be behind typedef names (`extern VP gQ;` over
+ *  `typedef struct V *VP;`), followed as written. Undefined for any other object. */
+function pointeeOf(t: DeclaredType, written: ReadonlyMap<string, DeclaredType>): DeclaredType | undefined {
+  let cur = t;
+  for (let hops = 0; hops < 32 && cur.derivations.length === 0; hops++) {
+    const next = cur.type.kind === 'words' && cur.type.words.length === 1 ? written.get(cur.type.words[0]) : undefined;
+    if (next === undefined) {
+      return undefined;
+    }
+    cur = next;
+  }
+  return cur.derivations[0]?.kind === 'pointer' ? { ...cur, derivations: cur.derivations.slice(1) } : undefined;
 }
 
 /** One element of an object declared as an array ({@link ContextGlobals.arrayElementStorage}): its

@@ -250,6 +250,18 @@ describe('a context-declared pointer to volatile', () => {
     expect([...ctx.volatiles]).toEqual([]);
   });
 
+  test('a pointer behind a typedef name is read the same way', () => {
+    const pre = 'typedef unsigned short u16; typedef volatile u16 vu16; struct V { vu16 a; u16 b; };';
+    const pointees = (decls: string) => [...globalsFromContext(`${pre} ${decls}`, 'c').pointeeVolatiles];
+    expect(pointees('typedef struct V *VP; extern VP gQ;')).toEqual(['gQ']);
+    expect(pointees('typedef vu16 *RegP; typedef RegP Reg; extern Reg gQ;')).toEqual(['gQ']);
+    expect(pointees('typedef struct V * const CVP; extern CVP gQ;')).toEqual(['gQ']);
+    // a plain pointee, a pointer to a pointer to volatile, and an array of such pointers are none
+    expect(
+      pointees('typedef u16 *P; extern P gQ; typedef vu16 **PP; extern PP gR; typedef vu16 *RegP; extern RegP gS[4];'),
+    ).toEqual([]);
+  });
+
   test('an access through its value reads through a qualified cast, and the pointer read stays plain', () => {
     const src = decompile('pvq', PVQ, ARMV4T_AGBCC, { prototypes: VOIDQ, contextGlobals: ctx }).source;
     expect(src).toContain('while (((volatile u16 *)gQ)[1] == 0)');
