@@ -403,6 +403,181 @@ describe('an element of an array the context declares of pointers', () => {
   });
 });
 
+// A WORD ACCESS THAT MAY BE THE ELEMENT UNDER ANOTHER TYPE (structure/declared-storage.ts
+// `wordAccesses`, `wordAliasesElement`). The declared subscript is typed the pointer the context
+// declares and every other word access of a lift an `s32`: two alias sets to agbcc at -O2, which
+// forwards across a store of the other. agbcc's own assembly for
+//   struct N { struct N *next; int v; };  extern struct N *gHeads[4];
+//   int n_push(struct N *n, int i) { gHeads[i] = n; n->next = 0; return (int)gHeads[i]; }
+// reloads the slot after the store through `n`; `gHeads[a1] = (void *)a0; *a0 = 0;
+// return (s32)gHeads[a1];` compiles to no reload and returns `n`.
+//   void t_ld(int i, struct E **q) { gArr[i] = *q; }
+//   void t_out(int i, struct E **q) { *q = gArr[i]; }
+//   void t_mixs(int i, struct E *v) { gArr[i] = v; gArr[5] = v; gArr[6] = gArr[i + 1]; }
+//   struct P { struct E *p; int n; };  struct P mk(int);
+//   void t_sr1(int i, int x) { struct P s = mk(x); gArr[i] = s.p; }
+//   void t_sr2(int r, int i, int x) { struct P s = mk(x); gR[r][i] = s.p; }
+const N_PUSH = `n_push:
+\tldr\tr2, .L3
+\tlsl\tr1, r1, #0x2
+\tadd\tr1, r1, r2
+\tstr\tr0, [r1]
+\tmov\tr2, #0x0
+\tstr\tr2, [r0]
+\tldr\tr0, [r1]
+\tbx\tlr
+.L4:
+.L3:
+\t.word\tgHeads
+`;
+
+const T_LD = `t_ld:
+\tldr\tr2, .L6
+\tlsl\tr0, r0, #0x2
+\tadd\tr0, r0, r2
+\tldr\tr1, [r1]
+\tstr\tr1, [r0]
+\tbx\tlr
+.L7:
+.L6:
+\t.word\tgArr
+`;
+
+const T_OUT = `t_out:
+\tldr\tr2, .L9
+\tlsl\tr0, r0, #0x2
+\tadd\tr0, r0, r2
+\tldr\tr0, [r0]
+\tstr\tr0, [r1]
+\tbx\tlr
+.L10:
+.L9:
+\t.word\tgArr
+`;
+
+const T_MIXS = `t_mixs:
+\tldr\tr3, .L12
+\tlsl\tr2, r0, #0x2
+\tadd\tr2, r2, r3
+\tstr\tr1, [r2]
+\tstr\tr1, [r3, #0x14]
+\tadd\tr0, r0, #0x1
+\tlsl\tr0, r0, #0x2
+\tadd\tr0, r0, r3
+\tldr\tr0, [r0]
+\tstr\tr0, [r3, #0x18]
+\tbx\tlr
+.L13:
+.L12:
+\t.word\tgArr
+`;
+
+const T_SR1 = `t_sr1:
+\tpush\t{r4, lr}
+\tadd\tsp, sp, #-0x8
+\tadd\tr4, r0, #0
+\tmov\tr0, sp
+\tbl\tmk
+\tldr\tr0, [sp]
+\tldr\tr1, [sp, #0x4]
+\tldr\tr2, .L15
+\tlsl\tr4, r4, #0x2
+\tadd\tr4, r4, r2
+\tstr\tr0, [r4]
+\tadd\tsp, sp, #0x8
+\tpop\t{r4}
+\tpop\t{r0}
+\tbx\tr0
+.L16:
+.L15:
+\t.word\tgArr
+`;
+
+const T_SR2 = `t_sr2:
+\tpush\t{r4, r5, lr}
+\tadd\tsp, sp, #-0x8
+\tadd\tr5, r0, #0
+\tadd\tr4, r1, #0
+\tadd\tr1, r2, #0
+\tmov\tr0, sp
+\tbl\tmk
+\tldr\tr0, [sp]
+\tldr\tr1, [sp, #0x4]
+\tldr\tr2, .L18
+\tlsl\tr4, r4, #0x2
+\tlsl\tr5, r5, #0x4
+\tadd\tr4, r4, r5
+\tadd\tr4, r4, r2
+\tstr\tr0, [r4]
+\tadd\tsp, sp, #0x8
+\tpop\t{r4, r5}
+\tpop\t{r0}
+\tbx\tr0
+.L19:
+.L18:
+\t.word\tgR
+`;
+
+const ALIAS_DECLS =
+  POINTERS +
+  'struct N { struct N *next; int v; };\nextern struct N *gHeads[4];\nstruct P { struct E *p; int n; };\n' +
+  'struct P mk(int);\nint n_push(struct N *n, int i);\nvoid t_ld(int i, struct E **q);\n' +
+  'void t_out(int i, struct E **q);\nvoid t_mixs(int i, struct E *v);\nvoid t_sr1(int i, int x);\n' +
+  'void t_sr2(int r, int i, int x);\n';
+const ALIAS_MAP: SymbolMap = new Map([...MAP, [0x3000040, [array('gHeads', [4])]]]);
+
+describe('a word access that may be the element under another type', () => {
+  const subscript = /\b(?:gArr|gHeads|gR)\[/;
+  const everySpelling = (name: string, asm: string): string[] =>
+    [ALIAS_MAP, null].flatMap((symbols) => [
+      lift(name, asm, ALIAS_DECLS, symbols),
+      ...enumerateCandidates(name, asm, ARMV4T_AGBCC, optsFor(ALIAS_DECLS, symbols)).map((c) => c.source),
+    ]);
+
+  test('through a pointer no name places keeps the array cast, where a store is among them', () => {
+    // a store through the parameter between a store of the element and its reload
+    expect(lift('n_push', N_PUSH, ALIAS_DECLS, ALIAS_MAP)).toMatch(
+      /p0 = \(s32 \*\)&gHeads;\n {4}p0\[a1\] = \(s32\)a0;\n {4}\*a0 = 0;\n {4}return p0\[a1\];/,
+    );
+    // a read through it stored into the element, and the element stored through it
+    expect(lift('t_ld', T_LD, ALIAS_DECLS, ALIAS_MAP)).toContain('((s32 *)&gArr)[a0] = *a1;');
+    expect(lift('t_out', T_OUT, ALIAS_DECLS, ALIAS_MAP)).toContain('*a1 = ((s32 *)&gArr)[a0];');
+    for (const [name, asm] of [
+      ['n_push', N_PUSH],
+      ['t_ld', T_LD],
+      ['t_out', T_OUT],
+    ]) {
+      for (const source of everySpelling(name, asm)) {
+        expect(source, name).not.toMatch(subscript);
+      }
+    }
+  });
+
+  test('a read through one, with no store in the function, leaves the subscript', () => {
+    expect(lift('q_mem', Q_MEM, ALIAS_DECLS, ALIAS_MAP)).toContain('H(((s32 *)(s32)gArr[a0])[1]);');
+  });
+
+  test('of the array itself, which the subscript does not spell, keeps the cast for all of them', () => {
+    // `gArr[5]` is past the four declared elements, so it is spelled through the cast: the
+    // subscript beside it would be the same array under two types, with stores among them
+    for (const source of everySpelling('t_mixs', T_MIXS)) {
+      expect(source).not.toMatch(subscript);
+    }
+    // with no store among them the two spellings read what the assembly read
+    expect(lift('q_c2', Q_C2, ALIAS_DECLS, ALIAS_MAP)).toContain('G((s32)gArr[2] + 8);');
+  });
+
+  test("a struct local's bytes are stored into the element by its subscript, a row subscript too", () => {
+    for (const symbols of [ALIAS_MAP, null]) {
+      expect(lift('t_sr1', T_SR1, ALIAS_DECLS, symbols)).toContain('gArr[a0] = (void *)*(s32 *)&sp0;');
+      expect(lift('t_sr2', T_SR2, ALIAS_DECLS, symbols)).toContain('gR[a0][a1] = (void *)*(s32 *)&sp0;');
+      expect(enumerateCandidates('t_sr2', T_SR2, ARMV4T_AGBCC, optsFor(ALIAS_DECLS, symbols)).length).toBeGreaterThan(
+        0,
+      );
+    }
+  });
+});
+
 describe('an old-style definition behind a parenthesised declarator', () => {
   test('declares no global by its parameter declarations', () => {
     for (const definition of [

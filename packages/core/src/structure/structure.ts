@@ -169,12 +169,15 @@ import {
 } from './carrier-gates';
 import { inEdgeRecords, isGuardShapedPred, postDominators, reachesAvoiding, successorTo } from './cfg';
 import {
+  type WordAccesses,
   contextPointerElement,
   contextShapeAgrees,
   contextShapeContradicts,
   extensionImmaterial,
   mappedStorage,
   storageDisagrees,
+  wordAccesses,
+  wordAliasesElement,
 } from './declared-storage';
 import { DefaultAcceptsMemo } from './default-accepts-memo';
 import { NO_RECORD, NO_WRITTEN_DESTINATIONS, copySetIsCyclic, sequentialize } from './edge-copies';
@@ -1088,11 +1091,22 @@ function structureRanked(
   // object on agbcc, whose subscript of a declared array is an ARRAY_REF and of any cast base a
   // pointer sum (c-typeck.c `build_array_ref`): `((s32 *)&gArr)[a0]` loads the base after the
   // index is scaled. Not under C++, which converts `void *` into no typed pointer element.
+  //
+  // AND ONLY WHERE NO OTHER WORD ACCESS MAY BE THE ELEMENT. The declared subscript is typed the
+  // pointer the context declares, every other word access of the lift an `s32`, and agbcc at -O2
+  // forwards across a store of another alias set: `gHeads[a1] = (void *)a0; *a0 = 0;
+  // return (s32)gHeads[a1];` loses the reload the assembly makes. A function with a word access
+  // no name places, or with accesses of the array the subscript may not all spell, and a store
+  // among those and the array's own, keeps the array cast for that array (declared-storage.ts
+  // `wordAliasesElement`). Asked once per structuring and only where a context array of pointers
+  // is reached.
   const pointerElements = dialect !== 'c++';
+  let words: WordAccesses | undefined;
   const declaredPointerElement = (n: string, si: SymbolInfo, extentsRead: boolean): boolean =>
     pointerElements &&
     contextGlobals?.declared.has(n) === true &&
-    contextPointerElement(contextGlobals.arrayElementStorage?.get(n), si, extentsRead);
+    contextPointerElement(contextGlobals.arrayElementStorage?.get(n), si, extentsRead) &&
+    !wordAliasesElement((words ??= wordAccesses(fn)), n);
   const agrees = (n: string, si: SymbolInfo): boolean =>
     contextGlobals === undefined ||
     !contextGlobals.declared.has(n) ||
@@ -3786,6 +3800,13 @@ function structureRanked(
       varType.has(lval.base.name) ||
       symCtx?.info(lval.base.name)?.shape !== 'array'
     ) {
+      return lval;
+    }
+    // An element the context declares a POINTER takes the bytes as the word they are, by its
+    // declared subscript: `gR[a0][a1] = (void *)*(s32 *)&sp0;` (`intoPointerElement`). No struct
+    // element is assigned an int there, and the array's other accesses keep the one spelling the
+    // subscript was admitted on (declared-storage.ts `WordAccesses`).
+    if (symCtx?.info(lval.base.name)?.elemPointer === true) {
       return lval;
     }
     if (lval.lead?.some((l) => l.k !== 'const' || l.value !== 0)) {
