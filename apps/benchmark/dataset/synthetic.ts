@@ -15211,6 +15211,35 @@ export const SYNTHETIC: SynthSpec[] = [
       },
     },
   },
+  // Two returning arms whose last instructions are the same: cross-jumping merges those too, so the
+  // arms meet at `orr r4, r4, r0; str r4, [r5]` and the stored word is computed there from what
+  // each arm passes — the insert of `b` in one arm, of `a`'s all-ones in the other (`joinTail`).
+  // sretjoin above meets at the `str` alone, because its arms' last inserts use different registers.
+  {
+    sym: 'srettail',
+    src:
+      'struct Trio { u16 a; u8 b; u8 c; };\nextern u8 gBytes[];\n' +
+      'struct Trio srettail(u32 x, u32 y, u32 z)\n{\n    struct Trio r;\n\n' +
+      '    if (x) {\n        r.a = y;\n        r.b = gBytes[z];\n        return r;\n    }\n' +
+      '    r.a = 0xFFFF;\n    return r;\n}',
+    features: ['struct-return', 'field', 'branch'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Trio { u16 a; u8 b; u8 c; };\nextern u8 gBytes[];\nstruct Trio srettail(u32 x, u32 y, u32 z);',
+    proto: {
+      srettail: {
+        params: ['u32', 'u32', 'u32'],
+        returns: 'struct Trio',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u16' },
+            { name: 'b', type: 'u8' },
+            { name: 'c', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
   // A `u8` member past byte 0 set to 0xFF: agbcc builds the member's all-ones, `mov r1, #0xff; lsl
   // r1, r1, #0x18`, where a `u16` member's 0xFFFF is a pool word, and `orr`s it in with no clear.
   {
