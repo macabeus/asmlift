@@ -1440,10 +1440,17 @@ is stored through the pointer whole, which lifts as `*(s32 *)&ret = (uninit_r4 &
 and recompiles to one word expression. Where every store to the object is such a chain, each
 insert is the store to the member whose bits it replaces (`storeInsertedMembers`), and so is each
 arm's chain where two returning arms were cross-jumped into one `str` at the block they meet in.
-The chain must be rooted at a register that is no argument register — under a stated declaration
-that leaves an argument out, a struct passed by value there is the same chain, and its other
-members would be dropped — every insert must cover exactly one integer member, and nothing else
-may read the word; any other shape keeps the word store, with its `uninit_<reg>` local. The
+The chain must be rooted at a register that is no argument register, and that absorbed none where
+a join of never-set registers collapsed into it — under a stated declaration that leaves an
+argument out, a struct passed by value there is the same chain, and its other members would be
+dropped — unless the inserts replace every bit of the word (`replacedWhole`), which reads nothing
+of the register: agbcc builds a leaf's struct in r3, and the same fact is why the context bound
+does not count that r3 as a parameter. Every insert must cover exactly one integer member with a
+value that can set no bit outside it (`ir/bits.ts` `possibleBits`), and nothing else may read the
+word; any other shape keeps the word store, with its `uninit_<reg>` local. An insert sits where
+its source statement was, so each member store takes its insert's place — where the chain is all
+in the block that stores the word, or the function stores one word in a block every return is
+dominated by — and otherwise all of them go where the word was stored. The
 inserts deleted from the entry block sat between a wide parameter's truncation and the head of
 the function, where a narrow declaration's extension goes, so the parameters read behind them are
 recorded (`ParamObservation.behindDeleted`) and `raise/paramwidth.ts` keeps them wide.
