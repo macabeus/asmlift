@@ -45,11 +45,16 @@
 // see its own note — and otherwise leaves the stores of the copied words, which is the same
 // function spelled with one copy too many.
 //
+// THE WORD BUILT IN A REGISTER. Where the struct is small enough for a register, the compiler keeps
+// the local there, writes each member as a bit insert on it and stores the word out whole (agbcc's
+// `and r4, r4, ~mask; orr r4, r4, x; str r4, [r0]` over an r4 it never set). `storeInsertedMembers`
+// spells each insert as the member store it is — see its own note.
+//
 // A STRUCT RETURNED IN THE RETURN REGISTER is the other half of the target's rule, and only two
 // cases are spelled as the struct (`liftOwnRegisterStruct`): one word that is all one integer
 // member, and a call's struct of the same type handed back with its one sub-word member written
 // (`liftModifiedCallImage`).
-import { constMask, provableBits } from '../ir/bits';
+import { constMask, constWord, provableBits } from '../ir/bits';
 import {
   type Block,
   CALL_RETURN_OBJECT,
@@ -67,7 +72,7 @@ import {
   successorsOf,
 } from '../ir/core';
 import { deadOps, qualified } from '../ir/discipline';
-import { type IrType, T, intFieldAt, typeEquals } from '../ir/types';
+import { type IrType, type StructField, T, intFieldAt, typeEquals } from '../ir/types';
 import type { TargetDescription } from '../target';
 
 type StructType = Extract<IrType, { kind: 'struct' }>;
@@ -113,6 +118,7 @@ export function liftOwnStructReturn(fn: Fn, type: StructType, target: TargetDesc
   entry.params = entry.params.slice(1);
   entry.ops.unshift(object);
   foldFrameCopy(fn, local, size, dead);
+  storeInsertedMembers(fn, local, type, target, dead);
   return undefined;
 }
 
@@ -242,6 +248,185 @@ function liftWrittenMember(fn: Fn, type: StructType, width: number): boolean {
     ret.attrs = { ...ret.attrs, [RETURNS_OBJECT]: true };
   }
   return true;
+}
+
+/** A value a member store writes, with the ops that compute it where the function has none: placed
+ *  right after the op `after`, or ahead of the store where there is none. */
+interface Stored {
+  value: Value;
+  ops: Op[];
+  after?: Op;
+}
+
+/** One member insert of a word built in a register: the declared member and what is stored to it. */
+interface MemberInsert extends Stored {
+  field: StructField;
+}
+
+/** The constant `value`, as an op to place. */
+function literal(value: number): Stored {
+  const op = mkOp('const', { results: [mkValue(T.unk())], attrs: { value } });
+  return { value: op.results[0], ops: [op] };
+}
+
+/** SPELLS A WORD OF THE RETURN OBJECT BUILT BY MEMBER INSERTS AS THE MEMBER STORES. agbcc keeps a
+ *  struct local of one word in a register and lowers `ret.a = x;` to a bit insert on it (expmed.c
+ *  `store_fixed_bit_field`): `and` with the complement of the member's mask, then `or` of `x`
+ *  shifted to the member's bits — the `and` alone where `x` is 0, the `or` alone where `x` is the
+ *  member's all-ones. The register is never set first, so the lifted word is a chain of inserts
+ *  over an `undef`, stored whole: `*(s32 *)&ret = (uninit_r4 & -65536 | x) & -16711681 | y << 16`,
+ *  which compiled is one word expression and no member store. Each whole-word store of such a chain
+ *  becomes one narrow store per insert, in the chain's order, the bytes no insert writes — the
+ *  `undef`'s — stay unwritten in the local, and the chain is deleted. `dead` are the ops that were
+ *  dead before, which stay.
+ *
+ *  Nothing changes unless EVERY store to `ret` is such a chain, which needs every one of:
+ *   - the target is little-endian, so a member's bits in the word are at 8 × its byte offset;
+ *   - the store is 4 bytes wide (it is unqualified: the proof above and the frame fold refuse any other);
+ *   - its value is rooted at an `undef` through inserts only, at least one;
+ *   - each insert's bits are exactly one member the struct declares as an integer narrower than
+ *     the word (no padding, array, float or nested aggregate — aggregate.ts `aggregateType` gives
+ *     those no integer field);
+ *   - the inserted value is proved to set no bit outside the member (`memberValue`);
+ *   - no chain value past the `undef` is read by anything but the next insert or the store. */
+function storeInsertedMembers(
+  fn: Fn,
+  ret: Value,
+  type: StructType,
+  target: TargetDescription,
+  dead: ReadonlySet<Op>,
+): void {
+  if (target.capabilities.endianness === 'big') {
+    return;
+  }
+  const defs = defOpMap(fn);
+  const uses = new Map<Value, number>();
+  for (const b of fn.blocks) {
+    for (const op of b.ops) {
+      for (const v of [...op.operands, ...op.successors.flatMap((s) => s.args)]) {
+        uses.set(v, (uses.get(v) ?? 0) + 1);
+      }
+    }
+  }
+  /** the integer member whose bits in the word stored at byte `at` are exactly `mask` */
+  const memberOfMask = (at: number, mask: number): StructField | undefined =>
+    type.fields.find(
+      (f) =>
+        f.type.kind === 'int' &&
+        f.type.width < 32 &&
+        f.off >= at &&
+        f.off * 8 + f.type.width <= (at + 4) * 8 &&
+        (((2 ** f.type.width - 1) << ((f.off - at) * 8)) | 0) === mask,
+    );
+  const chain = (at: number, v: Value): MemberInsert[] | undefined => {
+    const d = defs.get(v);
+    if (d?.opcode === 'undef') {
+      return [];
+    }
+    if (d === undefined || d.operands.length !== 2 || uses.get(v) !== 1) {
+      return undefined;
+    }
+    for (const k of [0, 1]) {
+      const [x, rest] = [d.operands[k], d.operands[1 - k]];
+      const c = constMask({ defs }, x);
+      if (d.opcode === 'and') {
+        // `ret.a = 0`: the member's bits cleared, and nothing set
+        const field = c === null ? undefined : memberOfMask(at, ~c);
+        const inner = field === undefined ? undefined : chain(at, rest);
+        if (inner !== undefined) {
+          return [...inner, { field: field!, ...literal(0) }];
+        }
+      } else if (d.opcode === 'or') {
+        const cleared = defs.get(rest);
+        if (cleared?.opcode === 'and' && cleared.operands.length === 2 && uses.get(rest) === 1) {
+          for (const j of [0, 1]) {
+            const m = constMask({ defs }, cleared.operands[j]);
+            const field = m === null ? undefined : memberOfMask(at, ~m);
+            const value = field === undefined ? undefined : memberValue(defs, x, (field.off - at) * 8, field);
+            const inner = value === undefined ? undefined : chain(at, cleared.operands[1 - j]);
+            if (inner !== undefined) {
+              return [...inner, { field: field!, ...value! }];
+            }
+          }
+        }
+        // `ret.a = 0xffff`: every bit of the member set, and nothing cleared
+        const field = c === null ? undefined : memberOfMask(at, c);
+        const inner = field === undefined ? undefined : chain(at, rest);
+        if (inner !== undefined) {
+          return [...inner, { field: field!, ...literal(2 ** (field!.type as { width: number }).width - 1) }];
+        }
+      }
+    }
+    return undefined;
+  };
+  const plans: { store: Op; inserts: MemberInsert[] }[] = [];
+  for (const b of fn.blocks) {
+    for (const op of b.ops) {
+      if (op.opcode !== 'store' || op.operands[0] !== ret) {
+        continue;
+      }
+      const inserts = op.attrs.width !== 4 ? undefined : chain(op.attrs.off as number, op.operands[1]);
+      if (inserts === undefined || inserts.length === 0) {
+        return;
+      }
+      plans.push({ store: op, inserts });
+    }
+  }
+  for (const { store, inserts } of plans) {
+    const b = fn.blocks.find((x) => x.ops.includes(store))!;
+    for (const { ops, after } of inserts) {
+      const at = after === undefined ? undefined : fn.blocks.find((x) => x.ops.includes(after));
+      at?.ops.splice(at.ops.indexOf(after!) + 1, 0, ...ops);
+    }
+    const ops = inserts.flatMap(({ field, value, ops, after }) => [
+      ...(after === undefined ? ops : []),
+      mkOp('store', {
+        operands: [ret, value],
+        attrs: { off: field.off, width: (field.type as { width: number }).width / 8 },
+      }),
+    ]);
+    b.ops.splice(b.ops.indexOf(store), 1, ...ops);
+  }
+  // the chains go here, not at `dce`: a parameter's truncation is read as its declared width only
+  // while nothing else reads the parameter (raise/paramwidth.ts), and a dead insert's shift does
+  const unread = deadOps(fn.blocks);
+  for (const b of fn.blocks) {
+    b.ops = b.ops.filter((op) => !unread.has(op) || dead.has(op));
+  }
+}
+
+/** The value a store to `field` writes where the word insert `or`s in `x`, whose member bits start
+ *  at bit `shift` — undefined unless `x` provably sets no bit outside the member:
+ *    · a constant with no bit outside it is the constant shifted down;
+ *    · at bit 0, a value of no more bits than the member (`provableBits`) is itself;
+ *    · `y << shift` is `y`, where `y` has no more bits than the member or the member ends the word;
+ *    · `(y << (32 - width)) >> (32 - width - shift)`, zero-filled, is `y` truncated to the member:
+ *      agbcc's `lsl`/`lsr` truncation with the second shift landing it on the member's bits. It
+ *      is stored as that truncation, shifted all the way down beside the `lsl`: where the pair
+ *      heads the function it is a parameter's declared width (raise/paramwidth.ts). */
+function memberValue(defs: ReadonlyMap<Value, Op>, x: Value, shift: number, field: StructField): Stored | undefined {
+  const width = (field.type as { width: number }).width;
+  const mask = ((2 ** width - 1) << shift) | 0;
+  const word = constWord({ defs }, x);
+  if (word !== null) {
+    return (word & ~mask) === 0 ? literal((word >>> shift) & (2 ** width - 1)) : undefined;
+  }
+  if (shift === 0) {
+    return provableBits({ defs }, x) <= width ? { value: x, ops: [] } : undefined;
+  }
+  const imm = (op: Op | undefined, opcode: string): number | undefined =>
+    op?.opcode === opcode && op.operands.length === 1 && typeof op.attrs.imm === 'number' ? op.attrs.imm : undefined;
+  const d = defs.get(x);
+  if (imm(d, 'shl') === shift) {
+    const y = d!.operands[0];
+    return shift + width === 32 || provableBits({ defs }, y) <= width ? { value: y, ops: [] } : undefined;
+  }
+  const up = imm(d, 'shr_u') === undefined ? undefined : defs.get(d!.operands[0]);
+  if (imm(up, 'shl') === 32 - width && imm(up, 'shl')! - imm(d, 'shr_u')! === shift) {
+    const low = mkOp('shr_u', { operands: [up!.results[0]], results: [mkValue(T.unk())], attrs: { imm: 32 - width } });
+    return { value: low.results[0], ops: [low], after: up };
+  }
+  return undefined;
 }
 
 /** The incoming pointer `hidden` and every address derived from it by adding a constant (O32's

@@ -938,6 +938,127 @@ test('a struct with floating members copied whole as words reads those members a
 // gW = s.a; gW2 = s.b;` is `mov r0, sp / bl mk8 / ldr r1, [sp] / ldr r2, [sp, #0x4]`. The callee
 // declared to return the struct through memory owns `[0, sizeof)` of the address it is handed, so
 // the word at [sp,#4] is the temp's member, not an SSA slot beside it.
+// THE WORD BUILT IN A REGISTER (frontend/own-struct-return.ts `storeInsertedMembers`). agbcc keeps
+// `struct R { u16 a; u8 b; u8 pad; } r;` in a register it never sets, writes each member as an
+// `and`/`orr` insert on it and stores the word through r0. Every fixture not marked otherwise is
+// agbcc's output at the corpus flags for the source above it.
+describe('a returned struct built in a register by member inserts', () => {
+  const members = [
+    { name: 'a', type: 'u16' },
+    { name: 'b', type: 'u8' },
+    { name: 'pad', type: 'u8' },
+  ];
+  const R = (...params: string[]) => ({
+    params,
+    returns: 'struct R',
+    returnLayout: { kind: 'struct' as const, members },
+  });
+  const lift = (name: string, asm: string, proto: object, target = ARMV4T_AGBCC) =>
+    decompile(name, asm, target, { prototypes: { [name]: proto } } as DecompileOptions).source;
+
+  // `struct R q1(u16 x, u8 y) { struct R r; r.a = x; r.b = y; return r; }`
+  const Q1 =
+    'q1:\n\tpush\t{r4, lr}\n\tlsl\tr1, r1, #0x10\n\tlsr\tr1, r1, #0x10\n\tlsl\tr2, r2, #0x18\n' +
+    '\tldr\tr3, .L3\n\tand\tr4, r4, r3\n\torr\tr4, r4, r1\n\tlsr\tr2, r2, #0x8\n\tldr\tr1, .L3+0x4\n' +
+    '\tand\tr4, r4, r1\n\torr\tr4, r4, r2\n\tstr\tr4, [r0]\n\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n.L4:\n' +
+    '\t.align\t2, 0\n.L3:\n\t.word\t-0x10000\n\t.word\t-0xff0001\n\t.align\t2, 0\n';
+  test('each insert is a store to the member whose bits it replaces', () => {
+    const source = lift('q1', Q1, R('u16', 'u8'));
+    expect(source).toMatch(
+      /struct R q1\(u16 a0, u8 a1\) \{\n\s+struct R ret;\n\s+ret\.a = a0;\n\s+ret\.b = a1;\n\s+return ret;\n\}/,
+    );
+  });
+
+  // `struct R q2(u8 y) { struct R r; r.a = 0; r.b = y; return r; }` — the `and` alone
+  const Q2 =
+    'q2:\n\tlsl\tr1, r1, #0x18\n\tldr\tr2, .L6\n\tand\tr3, r3, r2\n\tlsr\tr1, r1, #0x8\n' +
+    '\tldr\tr2, .L6+0x4\n\tand\tr3, r3, r2\n\torr\tr3, r3, r1\n\tstr\tr3, [r0]\n\tbx\tlr\n.L7:\n' +
+    '\t.align\t2, 0\n.L6:\n\t.word\t-0x10000\n\t.word\t-0xff0001\n\t.align\t2, 0\n';
+  // `struct R q3(u16 x) { struct R r; r.a = x; r.b = 5; return r; }` — `mov r1, #0xa0; lsl r1, #0xb`
+  const Q3 =
+    'q3:\n\tlsl\tr1, r1, #0x10\n\tlsr\tr1, r1, #0x10\n\tldr\tr2, .L9\n\tand\tr3, r3, r2\n' +
+    '\torr\tr3, r3, r1\n\tldr\tr1, .L9+0x4\n\tand\tr3, r3, r1\n\tmov\tr1, #0xa0\n\tlsl\tr1, r1, #0xb\n' +
+    '\torr\tr3, r3, r1\n\tstr\tr3, [r0]\n\tbx\tlr\n.L10:\n\t.align\t2, 0\n.L9:\n\t.word\t-0x10000\n' +
+    '\t.word\t-0xff0001\n\t.align\t2, 0\n';
+  // `struct R q4(u16 x) { struct R r; r.a = 0xffff; r.pad = x; return r; }` — the `orr` alone, and
+  // a member that ends the word, whose value nothing truncates
+  const Q4 =
+    'q4:\n\tldr\tr2, .L12\n\torr\tr3, r3, r2\n\tlsl\tr1, r1, #0x18\n\tldr\tr2, .L12+0x4\n' +
+    '\tand\tr3, r3, r2\n\torr\tr3, r3, r1\n\tstr\tr3, [r0]\n\tbx\tlr\n.L13:\n\t.align\t2, 0\n.L12:\n' +
+    '\t.word\t0xffff\n\t.word\t0xffffff\n\t.align\t2, 0\n';
+  test('a member cleared, set to a constant, or set to all ones is that constant stored', () => {
+    expect(lift('q2', Q2, R('u8'))).toMatch(/struct R ret;\n\s+ret\.a = 0;\n\s+ret\.b = a0;\n\s+return ret;/);
+    expect(lift('q3', Q3, R('u16'))).toMatch(/struct R ret;\n\s+ret\.a = a0;\n\s+ret\.b = 5;\n\s+return ret;/);
+    expect(lift('q4', Q4, R('u16'))).toMatch(/struct R ret;\n\s+ret\.a = 65535;\n\s+ret\.pad = a0;\n\s+return ret;/);
+  });
+
+  // `struct R q5(s32 x) { struct R r; r.a = x; r.b = x >> 3; return r; }` — `asr #3; lsl #24; lsr #8`
+  const Q5 =
+    'q5:\n\tpush\t{r4, lr}\n\tlsl\tr2, r1, #0x10\n\tlsr\tr2, r2, #0x10\n\tldr\tr3, .L15\n' +
+    '\tand\tr4, r4, r3\n\torr\tr4, r4, r2\n\tasr\tr1, r1, #0x3\n\tlsl\tr1, r1, #0x18\n' +
+    '\tlsr\tr1, r1, #0x8\n\tldr\tr2, .L15+0x4\n\tand\tr4, r4, r2\n\torr\tr4, r4, r1\n\tstr\tr4, [r0]\n' +
+    '\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n.L16:\n\t.align\t2, 0\n.L15:\n\t.word\t-0x10000\n' +
+    '\t.word\t-0xff0001\n\t.align\t2, 0\n';
+  test('a value truncated onto the member is stored as the truncation', () => {
+    expect(lift('q5', Q5, R('s32'))).toMatch(
+      /struct R ret;\n\s+ret\.a = \(u16\)a0;\n\s+ret\.b = \(u8\)\(a0 >> 3\);\n\s+return ret;/,
+    );
+  });
+
+  const kept = /\*\(s32 \*\)&ret = /;
+
+  // `struct R q8(struct R *p, u16 x) { struct R r = *p; r.a = x; return r; }` — the word is `*p`'s
+  const Q8 =
+    'q8:\n\tlsl\tr2, r2, #0x10\n\tlsr\tr2, r2, #0x10\n\tldr\tr1, [r1]\n\tldr\tr3, .L3\n' +
+    '\tand\tr1, r1, r3\n\torr\tr1, r1, r2\n\tstr\tr1, [r0]\n\tbx\tlr\n.L4:\n\t.align\t2, 0\n.L3:\n' +
+    '\t.word\t-0x10000\n\t.align\t2, 0\n';
+  test('a word rooted at anything but a register never set stays the word', () => {
+    expect(lift('q8', Q8, R('struct R *', 'u16'))).toMatch(kept);
+  });
+
+  // `extern u16 gA; struct R q7(u16 x, u8 y) { struct R r; r.a = x; if (y) { r.b = y; gA = r.a; }
+  //  return r; }` — the word with `a` inserted is read back by `gA = r.a` and joins at the store
+  const Q7 =
+    'q7:\n\tpush\t{r4, lr}\n\tadd\tr4, r0, #0\n\tlsl\tr1, r1, #0x10\n\tlsr\tr1, r1, #0x10\n' +
+    '\tlsl\tr2, r2, #0x18\n\tlsr\tr2, r2, #0x18\n\tldr\tr0, .L22\n\tand\tr3, r3, r0\n\torr\tr3, r3, r1\n' +
+    '\tcmp\tr2, #0\n\tbeq\t.L21\n\tlsl\tr0, r2, #0x10\n\tldr\tr1, .L22+0x4\n\tand\tr3, r3, r1\n' +
+    '\torr\tr3, r3, r0\n\tldr\tr0, .L22+0x8\n\tstrh\tr3, [r0]\n.L21:\n\tstr\tr3, [r4]\n' +
+    '\tadd\tr0, r4, #0\n\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n.L23:\n\t.align\t2, 0\n.L22:\n' +
+    '\t.word\t-0x10000\n\t.word\t-0xff0001\n\t.word\tgA\n';
+  test('a word something else reads, or that reaches its store through a join, stays the word', () => {
+    expect(lift('q7', Q7, R('u16', 'u8'))).toMatch(kept);
+  });
+
+  test('an insert over bits no integer member declares stays the word', () => {
+    // the declarations here are not the compiled ones: `pad` an array, and `b` a wider member
+    const array = {
+      ...R('u16'),
+      returnLayout: {
+        kind: 'struct' as const,
+        members: [...members.slice(0, 2), { name: 'pad', type: 'u8', dims: [1] }],
+      },
+    };
+    expect(lift('q4', Q4, array)).toMatch(kept);
+    const wide = {
+      ...R('u16', 'u8'),
+      returnLayout: { kind: 'struct' as const, members: [members[0], { name: 'b', type: 'u16' }] },
+    };
+    expect(lift('q1', Q1, wide)).toMatch(kept);
+  });
+
+  test('a value not proved to fit the member stays the word', () => {
+    // hand-written: `q1` without the `lsl`/`lsr` that truncates x to 16 bits
+    const raw = Q1.replace('\tlsl\tr1, r1, #0x10\n\tlsr\tr1, r1, #0x10\n', '');
+    expect(raw).not.toBe(Q1);
+    expect(lift('q1', raw, R('s32', 'u8'))).toMatch(kept);
+  });
+
+  test('on a big-endian target the word stays the word', () => {
+    const big = { ...ARMV4T_AGBCC, capabilities: { ...ARMV4T_AGBCC.capabilities, endianness: 'big' as const } };
+    expect(lift('q1', Q1, R('u16', 'u8'), big)).toMatch(kept);
+  });
+});
+
 describe('the words of a sized struct-return temp are the temp’s', () => {
   const SRET8 =
     'f:\n\tpush\t{lr}\n\tadd\tsp, sp, #-0x8\n\tadd\tr1, r0, #0\n\tmov\tr0, sp\n\tbl\tmk8\n' +
