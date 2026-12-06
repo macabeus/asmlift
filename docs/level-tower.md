@@ -1434,6 +1434,19 @@ write to it is on a path into a copy, ahead of it. It folds one whole copy per b
 that holds the struct alone: where IDO repeats the copy at each of several `return r;`s, each copy
 block returns the struct itself (`returnAtEachCopy`); an object the frontend shares with another
 address-taken local keeps the copy as member stores — the same function, one copy too many.
+A struct of one word that agbcc keeps in a register is a third lowering: each `ret.a = x;` is a
+bit insert on a register the function never set (`and r4, r4, ~mask; orr r4, r4, x`) and the word
+is stored through the pointer whole, which lifts as `*(s32 *)&ret = (uninit_r4 & -65536 | x) & …`
+and recompiles to one word expression. Where every store to the object is such a chain, each
+insert is the store to the member whose bits it replaces (`storeInsertedMembers`), and so is each
+arm's chain where two returning arms were cross-jumped into one `str` at the block they meet in.
+The chain must be rooted at a register that is no argument register — under a stated declaration
+that leaves an argument out, a struct passed by value there is the same chain, and its other
+members would be dropped — every insert must cover exactly one integer member, and nothing else
+may read the word; any other shape keeps the word store, with its `uninit_<reg>` local. The
+inserts deleted from the entry block sat between a wide parameter's truncation and the head of
+the function, where a narrow declaration's extension goes, so the parameters read behind them are
+recorded (`ParamObservation.behindDeleted`) and `raise/paramwidth.ts` keeps them wide.
 Where the check fails, a stated declaration refuses and a context's keeps the pointer function with
 an `[own-return]` note, the soft policy of its arity bound. A stated return the context lays out —
 `struct S`, or a typedef of one — is read with that layout (`proto-context.ts`
