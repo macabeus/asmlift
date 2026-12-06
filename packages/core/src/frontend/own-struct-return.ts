@@ -294,6 +294,10 @@ function literal(value: number): Stored {
  *     any other);
  *   - its value — at a join, each arm's — is rooted at an `undef` through inserts only, at least
  *     one;
+ *   - that `undef` is of no argument register: under a stated declaration that fills fewer
+ *     registers than the function reads, one is the argument the declaration left out (a struct
+ *     passed by value in r3, whose other members the word keeps), which the machine code does not
+ *     tell from a local agbcc put there — and `uninit_r3` in the word store says so;
  *   - each insert's bits are exactly one member the struct declares as an integer narrower than
  *     the word (no padding, array, float or nested aggregate — aggregate.ts `aggregateType` gives
  *     those no integer field);
@@ -332,7 +336,7 @@ function storeInsertedMembers(
   const chain = (at: number, v: Value): MemberInsert[] | undefined => {
     const d = defs.get(v);
     if (d?.opcode === 'undef') {
-      return [];
+      return target.argRegs.includes(String(d.attrs.key)) ? undefined : [];
     }
     if (d === undefined || d.operands.length !== 2 || uses.get(v) !== 1) {
       return undefined;
