@@ -532,7 +532,10 @@ const T_SR2 = `t_sr2:
 //   void c_st(int i, struct N *e) { *(struct N **)&gC[i] = e; }
 //   int c_rd(int i) { return (int)gC[i] + (int)gC[i + 1]; }
 // reloads the element after the store to `gP1.p` and to `loc[1]`, and forwards it across the
-// stores to the scalar `gCur` and to the integer array.
+// stores to the scalar `gCur` and to the integer array. It reloads where the source writes either
+// at the element's type, which the assembly shows by the load it keeps:
+//   int a_intp(int i, int j, struct N *n) { gHeads[i] = n; ((struct N **)gI)[j] = 0; return (int)gHeads[i]; }
+//   int a_scali(int i, int j, struct N *n) { gHeads[i] = n; (&gCur)[j] = 0; return (int)gHeads[i]; }
 const A_MEM = `a_mem:
 \tldr\tr2, .L3
 \tlsl\tr0, r0, #0x2
@@ -604,6 +607,42 @@ const A_INT = `a_int:
 .L6:
 \t.word\tgHeads
 \t.word\tgI
+`;
+
+const A_INTP = `a_intp:
+\tldr\tr3, .L3
+\tlsl\tr0, r0, #0x2
+\tadd\tr0, r0, r3
+\tstr\tr2, [r0]
+\tlsl\tr1, r1, #0x2
+\tldr\tr2, .L3+0x4
+\tadd\tr1, r1, r2
+\tmov\tr2, #0x0
+\tstr\tr2, [r1]
+\tldr\tr0, [r0]
+\tbx\tlr
+.L4:
+.L3:
+\t.word\tgHeads
+\t.word\tgI
+`;
+
+const A_SCALI = `a_scali:
+\tldr\tr3, .L18
+\tlsl\tr0, r0, #0x2
+\tadd\tr0, r0, r3
+\tstr\tr2, [r0]
+\tlsl\tr1, r1, #0x2
+\tldr\tr2, .L18+0x4
+\tadd\tr1, r1, r2
+\tmov\tr2, #0x0
+\tstr\tr2, [r1]
+\tldr\tr0, [r0]
+\tbx\tlr
+.L19:
+.L18:
+\t.word\tgHeads
+\t.word\tgCur
 `;
 
 const A_ONE = `a_one:
@@ -683,6 +722,7 @@ const OTHER_DECLS =
   'extern struct Q gP1;\nextern struct N *gCur;\nextern int gI[4];\nextern struct N *const gC[4];\n' +
   'void HN(struct N **);\nint a_mem(int i, struct N *n);\nint a_frame(int i);\nint a_scal(int i, struct N *n);\n' +
   'int a_int(int i, struct N *n, int j);\nint a_one(int i, struct N *n);\nvoid a_loop(int n);\n' +
+  'int a_intp(int i, int j, struct N *n);\nint a_scali(int i, int j, struct N *n);\n' +
   'void c_st(int i, struct N *e);\nint c_rd(int i);\n';
 const OTHER_MAP: SymbolMap = new Map([
   [0x3000040, [array('gHeads', [4])]],
@@ -734,10 +774,28 @@ describe('a word access that may be the element under another type', () => {
     expect(lift('a_one', A_ONE, OTHER_DECLS, null)).toContain('gHeads[a0] = (void *)a1;');
   });
 
-  test('of a global the context declares a scalar or an array of integers leaves the subscript', () => {
+  test('of a global the context declares a scalar, at its fixed cell, leaves the subscript', () => {
     for (const symbols of [OTHER_MAP, null]) {
       expect(lift('a_scal', A_SCAL, OTHER_DECLS, symbols)).toMatch(/gHeads\[a0\] = \(void \*\)a1;\n {4}gCur = 0;/);
+      // the element is forwarded in the assembly: no load of it is left to carry
       expect(lift('a_int', A_INT, OTHER_DECLS, symbols)).toMatch(/gHeads\[a0\] = \(void \*\)a1;\n {4}gI\[a2\] = 0;/);
+    }
+  });
+
+  test('of an integer array, or indexed from a scalar, keeps the cast where the assembly reloads', () => {
+    for (const [name, asm] of [
+      ['a_intp', A_INTP],
+      ['a_scali', A_SCALI],
+    ]) {
+      for (const symbols of [OTHER_MAP, null]) {
+        const sources = [
+          lift(name, asm, OTHER_DECLS, symbols),
+          ...enumerateCandidates(name, asm, ARMV4T_AGBCC, optsFor(OTHER_DECLS, symbols)).map((c) => c.source),
+        ];
+        for (const source of sources) {
+          expect(source, name).not.toMatch(subscript);
+        }
+      }
     }
   });
 

@@ -168,14 +168,14 @@ export function contextPointerElement(
  *  `struct N *loc[2]` a callee was handed). So the subscript stands only where no LOAD can be
  *  carried across a STORE of the other spelling ({@link wordAliasesElement}).
  *
- *  Two kinds of object are never the other spelling, whatever is stored through them:
- *
- *  - a global the context declares a SCALAR (`extern struct N *gCur;`, `extern int gS;`): agbcc
- *    forwards an indexed element across a store to one whatever its type
- *    (`gHeads[i] = n; gCur = 0; return (int)gHeads[i];` returns `n` with no reload), as the lift
- *    does;
- *  - a global the context declares an ARRAY OF INTEGERS, floats or enums: its element is no
- *    pointer in the source either.
+ *  One kind of access is never the other spelling, whatever is stored through it: the FIXED CELL of
+ *  a global the context declares a SCALAR (`extern struct N *gCur;`, `extern int gS;`). agbcc
+ *  forwards an indexed element across a store to one whatever its type
+ *  (`gHeads[i] = n; gCur = 0; return (int)gHeads[i];` returns `n` with no reload), as the lift
+ *  does. An access indexed or displaced from the scalar's name is not that cell
+ *  (`(&gCur)[j] = 0` reloads the element), and neither is an element of an array the context
+ *  declares of integers: `((struct N **)gU)[j] = 0` over `extern u32 gU[4];` reloads it too, where
+ *  the lift's `((s32 *)&gU)[a1] = 0` beside the declared subscript forwards.
  *
  *  And an array's own accesses are trusted to one spelling only where each is the indexed element
  *  access of the name itself (`subscripted`): which of the others the subscript spells (a constant
@@ -184,9 +184,10 @@ export function contextPointerElement(
  *  An access narrower than a word was never in the `s32` set the cast spelling reads through. */
 export interface WordAccesses {
   /** per named global a four-byte access reaches: how many reach it, how many of them load,
-   *  whether a store is among them, and whether every one is `aload`/`astore` of the bare name,
-   *  unqualified */
-  named: ReadonlyMap<string, WordCount & { subscripted: boolean }>;
+   *  whether a store is among them, whether every one is `aload`/`astore` of the bare name,
+   *  unqualified (`subscripted`), and whether every one is a `load`/`store` at the name's own
+   *  address (`fixed`) */
+  named: ReadonlyMap<string, WordCount & { subscripted: boolean; fixed: boolean }>;
   /** the four-byte accesses no global's name places: through a parameter, a loaded pointer, a
    *  call's result or a join of addresses (a walk over the array itself is one), of the frame, and
    *  of a literal address */
@@ -237,7 +238,7 @@ export function wordAccesses(fn: Fn): WordAccesses {
         return null;
     }
   };
-  const named = new Map<string, WordCount & { subscripted: boolean }>();
+  const named = new Map<string, WordCount & { subscripted: boolean; fixed: boolean }>();
   const unplaced: WordCount = { count: 0, loads: 0, stored: false };
   for (const b of fn.blocks) {
     for (const op of b.ops) {
@@ -263,17 +264,14 @@ export function wordAccesses(fn: Fn): WordAccesses {
         unplaced.stored ||= stored;
         continue;
       }
-      const seen = named.get(root) ?? { count: 0, loads: 0, stored: false, subscripted: true };
+      const seen = named.get(root) ?? { count: 0, loads: 0, stored: false, subscripted: true, fixed: true };
+      const atName = defs.get(op.operands[0])?.opcode === 'gaddr';
       named.set(root, {
         count: seen.count + 1,
         loads: seen.loads + (stored ? 0 : 1),
         stored: seen.stored || stored,
-        subscripted:
-          seen.subscripted &&
-          !flat &&
-          op.attrs.fieldOff === undefined &&
-          defs.get(op.operands[0])?.opcode === 'gaddr' &&
-          qualifiedBy(op) === null,
+        subscripted: seen.subscripted && !flat && op.attrs.fieldOff === undefined && atName && qualifiedBy(op) === null,
+        fixed: seen.fixed && flat && atName,
       });
     }
   }
@@ -309,8 +307,8 @@ function hasCycle(fn: Fn): boolean {
 
 /** Whether a word access of the function may be an element of the array `name` under another type
  *  than the declared subscript's ({@link WordAccesses}), with a load one spelling makes carried
- *  across a store the other makes. `apart` names the globals whose accesses are never the other
- *  spelling. Three cases:
+ *  across a store the other makes. `scalar` names the globals the context declares scalars: one
+ *  reached at its fixed cell only is never the other spelling. Three cases:
  *
  *  - the array's own accesses are not known to share a spelling, and one stores;
  *  - an element is loaded where another object is stored through;
@@ -320,7 +318,7 @@ function hasCycle(fn: Fn): boolean {
  *  `gSel[b] = &script;` beside one read of `gMons[b].status` in a function with no loop is spelled
  *  by the subscript. Not asked in program order: the read that precedes the store is refused with
  *  the one that follows it. */
-export function wordAliasesElement(words: WordAccesses, name: string, apart: (name: string) => boolean): boolean {
+export function wordAliasesElement(words: WordAccesses, name: string, scalar: (name: string) => boolean): boolean {
   const own = words.named.get(name);
   if (own === undefined) {
     return false;
@@ -329,7 +327,8 @@ export function wordAliasesElement(words: WordAccesses, name: string, apart: (na
     return true;
   }
   const carried = (o: WordCount): boolean => o.loads > 0 && (words.loops || o.count > 1);
-  const others = [words.unplaced, ...[...words.named].flatMap(([n, o]) => (n === name || apart(n) ? [] : [o]))];
+  const apart = (n: string, o: { fixed: boolean }): boolean => n === name || (o.fixed && scalar(n));
+  const others = [words.unplaced, ...[...words.named].flatMap(([n, o]) => (apart(n, o) ? [] : [o]))];
   return (carried(own) && others.some((o) => o.stored)) || (own.stored && others.some((o) => carried(o)));
 }
 
@@ -340,20 +339,19 @@ export function storesConstElement(words: WordAccesses, name: string, declared: 
   return declared.constant === true && words.named.get(name)?.stored === true;
 }
 
-/** Whether a global the context declares is never the element of an array of pointers under
- *  another type ({@link WordAccesses}): a scalar, or an array of integers, floats or enums. A type
- *  the context cannot read is neither. */
-export function declaredApartFromPointerElements(
+/** Whether the context declares the global a scalar integer, pointer, float or enum, whose fixed
+ *  cell is never the element of an array of pointers under another type ({@link WordAccesses}). A
+ *  type the context cannot read is none. */
+export function declaredScalar(
   context: Pick<ContextGlobals, 'declared' | 'storage' | 'arrayElementStorage'>,
   name: string,
 ): boolean {
-  if (!context.declared.has(name)) {
-    return false;
-  }
-  const plain = (s: DeclaredStorage | undefined): boolean =>
-    s?.kind === 'integer' || s?.kind === 'float' || s?.kind === 'enum';
-  const element = context.arrayElementStorage?.get(name);
-  return element !== undefined ? element.pointer !== true && plain(element.storage) : plain(context.storage.get(name));
+  const storage = context.storage.get(name);
+  return (
+    context.declared.has(name) &&
+    context.arrayElementStorage?.get(name) === undefined &&
+    (storage?.kind === 'integer' || storage?.kind === 'float' || storage?.kind === 'enum')
+  );
 }
 
 /** Whether the array a context declares states something a map's array shape does not: another
