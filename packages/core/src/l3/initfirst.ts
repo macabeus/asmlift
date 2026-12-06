@@ -23,11 +23,12 @@
 // escaped DMA scratch), and a local whose ADDRESS is taken anywhere can be read through the
 // pointer where no name betrays it — all three stay put. The common-arm hoist carries pure
 // CONST values only. A guard re-spell's X must be call-free and marker-free, may mention only
-// the function's own non-volatile params/locals and the globals the declaration context declares
-// with no volatile byte in them or in what they point at (`SFn.plainGlobals`; any other global, or
-// `&gSym`, could be project-declared volatile, and a volatile read may not be deduplicated), and
-// the substitution must PRESERVE THE COMPARE'S MEANING: the variable's declared type can differ
-// from X's rendered type, so the
+// the function's own non-volatile params/locals and the globals whose declarations add no
+// qualifier to a read of them or through them (`SFn.plainGlobals`; any other global, or `&gSym`,
+// could be project-declared volatile, and a volatile read may not be deduplicated) — and a read
+// rooted at such a global must spell no `volatile` itself, so the guard's read and the init's are
+// one read as printed — and the substitution must PRESERVE THE COMPARE'S MEANING: the variable's
+// declared type can differ from X's rendered type, so the
 // swap is admitted only when both sides were provably non-negative (every signedness reading
 // agrees there) or the compare's rendered signedness is unchanged — anything indeterminate
 // refuses. The condition must not read the variable (its pre-assign value dies in the move)
@@ -39,6 +40,16 @@
 // Under a loop or switch ancestor the tails stop describing what runs next (a back edge
 // re-enters everything, a case can fall through), so there the variable must appear nowhere
 // outside the rewritten `if` at all. Declines (null) when nothing changes.
+//
+// ONE ANSWER FOR THE WHOLE FUNCTION, so what X may be is not an additive rule: every hoist the
+// rule admits is applied at once, and a function with two guards has no candidate that moves one
+// init and leaves the other. Admitting one more kind of X therefore re-spells the /initfirst
+// candidates of every function that already had a hoist, and their earlier spelling leaves the
+// fan. `synthetic:bidxx_comb:agbcc` has an init that needs no global and a plain global's read
+// (`for (k = gS; k < gN; k++)`): moving both scores one line worse than moving the first alone,
+// on a row that matches under neither, and the both-moved form is the source's. A match that
+// turns on one hoist without the other would need the hoists split by kind into tokens of their
+// own.
 import type { Expr, SFn, Stmt } from './ast';
 import {
   NEGATE_REL,
@@ -89,8 +100,9 @@ const stripWideIntCast = (e: Expr): Expr =>
 const varRooted = (e: Expr): boolean => (e.k === 'var' ? true : e.k === 'cast' ? varRooted(e.e) : false);
 
 /** A guard re-spell's X: call/marker/post-increment-free, every named leaf a non-volatile param/local
- *  of THIS function or a global in `plainGlobals` (any other global, or `&gSym`, could be
- *  project-declared volatile), and every deref `varRooted`. */
+ *  of THIS function or a global in `plainGlobals`, whose declarations qualify no read of it or
+ *  through it (any other global, or `&gSym`, could be project-declared volatile), and every deref
+ *  `varRooted`. */
 const hoistableRead = (
   e: Expr,
   ownNames: ReadonlySet<string>,
