@@ -554,7 +554,11 @@ export interface SFn {
   globals?: { name: string; type: IrType }[];
   /** The globals this function names that the declaration context declares with no volatile byte
    *  — in the object, and in what it points at where it is a pointer — and that the symbol map
-   *  does not qualify either: a read of one, or through one, is a read the source wrote plain.
+   *  does not qualify either (symbols.ts `declaredPlainThroughout`): the declarations add no
+   *  qualifier to a read of one, or through one, beyond what the expression spells. The source may
+   *  still have read through a cast of one as volatile (`((volatile struct T *)gT)->n` over
+   *  `extern void *gT;`), so a reader that merges two reads asks the expressions too
+   *  (`exprReadsVolatile`): two printed with no qualifier are one read in C.
    *  Absent with no context: a global no declaration covers may be volatile in a header this lift
    *  never read. Sorted by name. */
   plainGlobals?: string[];

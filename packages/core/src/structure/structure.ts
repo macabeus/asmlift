@@ -155,7 +155,7 @@ import { returnType } from '../raise/recover';
 import { storeSigned } from '../raise/storesign';
 import { collectStructs } from '../raise/structs';
 import { type StrideDerived, strideDerivedParams } from '../raise/unpre';
-import type { SymbolInfo } from '../symbols';
+import { type SymbolInfo, declaredPlainThroughout } from '../symbols';
 import { shortCircuitGuardedValues } from './analysis';
 import { ARITH_TO_BIN, CMP_TO_BIN, COMMUTATIVE_BIN, FCMP_TO_BIN, FLOAT_TO_BIN } from './arith-ops';
 import { exprVars, mkIf, recognizeForLoops, spellUpdateInCond, stampOrderedBases } from './ast-rewrites';
@@ -9319,15 +9319,6 @@ function structureRanked(
     lastLaddrOf.set(laddrName.get(op)!, op);
   }
   const structs = collectStructs(fn);
-  // what the context and the map both declare plain, of the globals this function names
-  const mapQualifies = (n: string): boolean => {
-    const info = symbols?.get(n);
-    return (
-      info?.volatile === true ||
-      info?.pointee?.volatile === true ||
-      [...(info?.layout ?? []), ...(info?.pointee?.layout ?? [])].some((f) => f.volatile === true)
-    );
-  };
   const plainGlobals = [
     ...new Set(
       fn.blocks
@@ -9335,13 +9326,7 @@ function structureRanked(
         .flatMap((op) => (op.opcode === 'gaddr' && typeof op.attrs.sym === 'string' ? [op.attrs.sym] : [])),
     ),
   ]
-    .filter(
-      (n) =>
-        contextGlobals?.declared.has(n) === true &&
-        !contextGlobals.volatiles.has(n) &&
-        !contextGlobals.pointeeVolatiles.has(n) &&
-        !mapQualifies(n),
-    )
+    .filter((n) => declaredPlainThroughout(n, symbols?.get(n), contextGlobals))
     .sort();
   const tree: SFn = {
     name: fn.name,
