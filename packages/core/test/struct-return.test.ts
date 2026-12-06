@@ -1109,6 +1109,37 @@ describe('a returned struct built in a register by member inserts', () => {
     ]);
   });
 
+  // `struct R o1(u32 x, u32 y, u32 z) { struct R r; r.a = x; r.b = y; r.pad = 0xff; return r; }` —
+  // the member's all-ones is built, `mov r1, #0xff; lsl r1, r1, #0x18`, where 0xffff is a pool word
+  const O1 =
+    'o1:\n\tpush\t{r4, lr}\n\tlsl\tr1, r1, #0x10\n\tlsr\tr1, r1, #0x10\n\tldr\tr3, .L24\n' +
+    '\tand\tr4, r4, r3\n\torr\tr4, r4, r1\n\tlsl\tr2, r2, #0x18\n\tlsr\tr2, r2, #0x8\n' +
+    '\tldr\tr1, .L24+0x4\n\tand\tr4, r4, r1\n\torr\tr4, r4, r2\n\tmov\tr1, #0xff\n' +
+    '\tlsl\tr1, r1, #0x18\n\torr\tr4, r4, r1\n\tstr\tr4, [r0]\n\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n' +
+    '.L25:\n\t.align\t2, 0\n.L24:\n\t.word\t-0x10000\n\t.word\t-0xff0001\n';
+  // `struct RQ j2(void) { struct RQ r; r.a = gX; r.b = 1; r.c = 2; r.d = 0xff; return r; }` — a leaf,
+  // its word in r3, whose last byte the built all-ones replaces
+  const J2 =
+    'j2:\n\tldr\tr1, .L45\n\tldrb\tr2, [r1]\n\tldr\tr1, .L45+0x4\n\tand\tr3, r3, r1\n' +
+    '\torr\tr3, r3, r2\n\tldr\tr1, .L45+0x8\n\tand\tr3, r3, r1\n\tmov\tr1, #0x80\n\tlsl\tr1, r1, #0x1\n' +
+    '\torr\tr3, r3, r1\n\tldr\tr1, .L45+0xc\n\tand\tr3, r3, r1\n\tmov\tr1, #0x80\n\tlsl\tr1, r1, #0xa\n' +
+    '\torr\tr3, r3, r1\n\tmov\tr1, #0xff\n\tlsl\tr1, r1, #0x18\n\torr\tr3, r3, r1\n\tstr\tr3, [r0]\n' +
+    '\tbx\tlr\n.L46:\n\t.align\t2, 0\n.L45:\n\t.word\tgX\n\t.word\t-0x100\n\t.word\t-0xff01\n' +
+    '\t.word\t-0xff0001\n';
+  test('all ones built by a shift is the member set to all ones, and replaces its bits of the word', () => {
+    expect(lift('o1', O1, R('u32', 'u32', 'u32'))).toMatch(
+      /ret\.a = \(u16\)a0;\n\s+ret\.b = \(u8\)a1;\n\s+ret\.pad = 255;\n\s+return ret;/,
+    );
+    const quad = {
+      params: [],
+      returns: 'struct RQ',
+      returnLayout: { kind: 'struct' as const, members: ['a', 'b', 'c', 'd'].map((name) => ({ name, type: 'u8' })) },
+    };
+    const j2 = decompile('j2', J2, ARMV4T_AGBCC, { ownContextProto: quad } as DecompileOptions);
+    expect(j2.source).toMatch(/struct RQ j2\(void\) \{[^]*ret\.c = 2;\n\s+ret\.d = 255;\n\s+return ret;/);
+    expect(j2.ownArityNotes).toEqual([]);
+  });
+
   // `extern s32 gX; extern u8 gB[]; struct R d5(u32 x, u32 y, u32 z) { struct R r; gX = x; r.a = y;
   //  r.pad = z; gB[(u8)z] = y; return r; }` — the inserts sit between the two global stores
   const D5 =
