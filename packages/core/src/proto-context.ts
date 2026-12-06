@@ -313,10 +313,11 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
 
 /** One element of an object declared as an array ({@link ContextGlobals.arrayElementStorage}): its
  *  storage, `unread` for a pointer (stated `pointer` beside it), a struct or anything else no
- *  integer shape reads, and the extents, `undefined` for one that is no constant. The extents are the declarator's own and then
- *  those of the array typedefs its element names, followed as written as `isAggregate` follows
- *  them: `extern EArr gArr;` over `typedef struct E *EArr[4];` is four pointers. Undefined where
- *  neither makes it an array, or an extent is a constant no array can have. */
+ *  integer shape reads, and the extents, `undefined` for one that is no constant. The extents are
+ *  the declarator's own and then those of the array typedefs its element names, followed as written
+ *  as `isAggregate` follows them: `extern EArr gArr;` over `typedef struct E *EArr[4];` is four
+ *  pointers. Undefined where neither makes it an array, or an extent is a constant no array can
+ *  have. */
 function arrayScalarElement(
   t: DeclaredType,
   table: TypeTable,

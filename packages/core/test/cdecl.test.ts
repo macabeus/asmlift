@@ -411,7 +411,7 @@ describe('what the top level reads, descends into and skips', () => {
     );
     expect(ctx.unread.map((k) => ctx.tokens.text(k))).toEqual(['int', 'int']);
     expect(read(ctx)).toEqual(['gA: [4] → float', 'after: int']);
-    // no body after the declarations: each statement is skipped apart, as before
+    // no body after the declarations: each statement is skipped apart
     const loose = parseDeclarations('int k(a, b) int a; int b;\nint after;', 'c');
     expect(read(loose)).toEqual(['b: int', 'after: int']);
     // a body in a parameter's declaration is not the function's

@@ -23387,7 +23387,7 @@ export const SYNTHETIC: SynthSpec[] = [
   // eight `struct E`s over the context's own declaration (`add r0, #0x40`); the element is read
   // by its declared subscript under an integer cast, `(s32)gArr[a0] + 8`, the source's own
   // ARRAY_REF, where the array cast `((s32 *)&gArr)[a0] + 8` loads the base after the index is
-  // scaled and matched only through `/orderbase`. The other four evidence no shape and spell the
+  // scaled and matches only through `/orderbase`. The other four evidence no shape and spell the
   // array cast, and are control cells.
   {
     sym: 'ctxparrp',
@@ -23478,7 +23478,7 @@ export const SYNTHETIC: SynthSpec[] = [
   // (pokeemerald:DrawKeyboardPageOnDeck:agbcc reads `sNextKeyboardPageTilemaps[page]` this way):
   // `G((s32)gArr[a0])`, the declared subscript under the integer cast. agbcc's array cast
   // `G(((s32 *)&gArr)[a0])` loads `gArr` after the `lsl`, the subscript before it as the target
-  // does, so the cast matched only through `/orderbase`. The other four score the same under
+  // does, so the cast matches only through `/orderbase`. The other four score the same under
   // either spelling and are control cells: gcc2.7.2 and gcc2.7.2kmc match, ido7.1 is nonmatch
   // 2/12, and mwcc_242_81 compiles neither (it converts no `int` argument to `void *`).
   {
@@ -23514,7 +23514,7 @@ export const SYNTHETIC: SynthSpec[] = [
   // (pokeemerald:TrySetCantSelectMoveBattleScript:agbcc stores ten battle scripts into
   // `gSelectionBattleScripts[gActiveBattler]` this way): `gArr[a0] = (void *)&gE`, which every
   // pointer element takes. agbcc's array cast `((s32 *)&gArr)[a0] = &gE` loads `gArr` after the
-  // `lsl`, the subscript before it as the target does, so the cast matched only through a hoisted
+  // `lsl`, the subscript before it as the target does, so the cast matches only through a hoisted
   // base; mwcc_242_81 refuses that cast's store of a pointer into an `s32` and matches on the
   // declared subscript. ido7.1, gcc2.7.2 and gcc2.7.2kmc match under either spelling.
   {
