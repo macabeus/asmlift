@@ -45,11 +45,24 @@
 // see its own note — and otherwise leaves the stores of the copied words, which is the same
 // function spelled with one copy too many.
 //
+// THE WORD BUILT IN A REGISTER. Where the struct is small enough for a register, the compiler keeps
+// the local there, writes each member as a bit insert on it and stores the word out whole (agbcc's
+// `and r4, r4, ~mask; orr r4, r4, x; str r4, [r0]` over an r4 it never set). `storeInsertedMembers`
+// spells each insert as the member store it is — see its own note.
+//
 // A STRUCT RETURNED IN THE RETURN REGISTER is the other half of the target's rule, and only two
 // cases are spelled as the struct (`liftOwnRegisterStruct`): one word that is all one integer
 // member, and a call's struct of the same type handed back with its one sub-word member written
 // (`liftModifiedCallImage`).
-import { constMask, provableBits } from '../ir/bits';
+import {
+  constMask,
+  constWord,
+  demandedBits,
+  demandedBitsIndex,
+  incomingArgs,
+  possibleBits,
+  provableBits,
+} from '../ir/bits';
 import {
   type Block,
   CALL_RETURN_OBJECT,
@@ -59,6 +72,7 @@ import {
   RETURNS_OBJECT,
   type Value,
   defOpMap,
+  dominance,
   fallThroughOf,
   mergeClasses,
   mkOp,
@@ -66,9 +80,11 @@ import {
   predecessors,
   successorsOf,
 } from '../ir/core';
-import { deadOps, qualified } from '../ir/discipline';
-import { type IrType, T, intFieldAt, typeEquals } from '../ir/types';
+import { deadOps, effectful, orderSensitive, qualified } from '../ir/discipline';
+import { MATERIALIZING_OPS, type Opcode } from '../ir/opcodes';
+import { type IrType, type StructField, T, intFieldAt, typeEquals } from '../ir/types';
 import type { TargetDescription } from '../target';
+import { ABSORBED_KEYS } from './ssa';
 
 type StructType = Extract<IrType, { kind: 'struct' }>;
 
@@ -113,6 +129,7 @@ export function liftOwnStructReturn(fn: Fn, type: StructType, target: TargetDesc
   entry.params = entry.params.slice(1);
   entry.ops.unshift(object);
   foldFrameCopy(fn, local, size, dead);
+  storeInsertedMembers(fn, local, type, target, dead);
   return undefined;
 }
 
@@ -242,6 +259,432 @@ function liftWrittenMember(fn: Fn, type: StructType, width: number): boolean {
     ret.attrs = { ...ret.attrs, [RETURNS_OBJECT]: true };
   }
   return true;
+}
+
+/** A value a member store writes, with the ops that compute it where the function has none: placed
+ *  right after the op `after`, or ahead of the store where there is none. */
+interface Stored {
+  value: Value;
+  ops: Op[];
+  after?: Op;
+}
+
+/** One member insert of a word built in a register: the declared member, what is stored to it, and
+ *  the op that put it in the word (`at`), which sits where the source statement was. */
+interface MemberInsert extends Stored {
+  field: StructField;
+  at: Op;
+}
+
+/** The constant `value`, as an op to place. */
+function literal(value: number): Stored {
+  const op = mkOp('const', { results: [mkValue(T.unk())], attrs: { value } });
+  return { value: op.results[0], ops: [op] };
+}
+
+/** SPELLS A WORD OF THE RETURN OBJECT BUILT BY MEMBER INSERTS AS THE MEMBER STORES. agbcc keeps a
+ *  struct local of one word in a register and lowers `ret.a = x;` to a bit insert on it
+ *  (expmed.c:460 `store_fixed_bit_field`): `and` with the complement of the member's mask, then
+ *  `or` of `x` shifted to the member's bits — the `and` alone where `x` is 0 (`all_zero`, :606),
+ *  the `or` alone where `x` is the member's all-ones (`all_one`, :594). The register is never set
+ *  first, so the lifted word is a chain of inserts over an `undef`, stored whole: `*(s32 *)&ret =
+ *  (uninit_r4 & -65536 | x) & -16711681 | y << 16`, which compiled is one word expression and no
+ *  member store. Each whole-word store of such a chain becomes one narrow store per insert, in the
+ *  chain's order, the bytes no insert writes — the `undef`'s — stay unwritten in the local, and the
+ *  chain is deleted. `dead` are the ops that were dead before, which stay.
+ *
+ *  WHERE EACH STORE GOES. An insert is a register op, so it sits where its source statement was,
+ *  among the function's other statements, while the word is stored once at the end: `gX = x; r.a =
+ *  y; gB[z] = y; return r;` has the insert between the two global stores. Each member store takes
+ *  its insert's place, which nothing can tell from the store at the end while the local is read
+ *  by nothing (the proof above) and the chain's values by nothing else, where one of two holds:
+ *   - every insert of the chain is in the block that stores the word (at a join, in the arm), and
+ *     that block stores one such word: each insert runs exactly when the store does, and no second
+ *     chain's inserts sit among them to end up ahead of an earlier word's;
+ *   - the function stores one word, not at a join, in a block every return is dominated by: an
+ *     insert in an earlier block (`r.a = x; if (z) use(1); r.b = y;`) then runs on no path that
+ *     returns without the store, and an insert a loop runs again is followed by every later one
+ *     of the chain before the store is reached, since each dominates it.
+ *  Any other chain has all its member stores where the word was stored, in the chain's order.
+ *
+ *  A READ THE COMPILER SANK holds the stores ahead of it back. `s32 x = gX; r.b = 0x7f; r.a = x;` forms gX's
+ *  address where the source read it and loads the halfword where the insert uses it (combine
+ *  folds the load into its one use), while `r.b = 0x7f; r.a = gX;` forms the address beside the
+ *  load — and so for any address the read computes: `gA[i]`'s `lsl; add`, `p[i]`'s, `gE[i].w`'s.
+ *  So a member whose value is a load through an address the block computed ahead of the chain's
+ *  first insert, for nothing that runs ahead of it, was read ahead of the members: the stores of
+ *  the members written up to that one go behind the load, at its insert, in the chain's order,
+ *  and the load lifts as the temp the source had. Those written after it keep their own place,
+ *  and so does what the source did after the last (`r.b = 0x7f; r.a = x; gY = 2;`). An address
+ *  that is itself a read (`gP->w`) or a parameter says nothing of where the source read.
+ *
+ *  THE STORE AT A JOIN. Where two arms each build the word and return, agbcc's cross-jumping
+ *  (jump.c:2687 `find_cross_jump`) merges the instructions the arms end in, as many as are the
+ *  same in both: the `str` alone where their last inserts differ, and the `orr` ahead of it, or
+ *  `and; orr`, or a whole last insert, where they do not (`if (x) { r.a = y; r.b = gB[z]; return
+ *  r; } r.a = 0xffff; return r;` meets at `orr r4, r4, r0; str r4, [r5]`). The block the arms meet
+ *  in then computes the stored word from its parameters, and each arm passes its own unfinished
+ *  chain and the value its last insert takes. Such a store is each arm's member stores: the ops
+ *  of the join that compute the word (`joinTail`) are read once per arm, each parameter as what
+ *  that arm's edge passes for it, and placed at the end of the arm, where its member stores go by
+ *  the rule above; the store and those ops leave the join with the parameters nothing else reads.
+ *  It needs every edge in to be an arm's unconditional branch, so the arm's end runs exactly when
+ *  the edge is taken; each of those ops to be read by nothing but the next and the store (a
+ *  constant something else reads stays as well); none of them to be an effect, the never-set
+ *  register itself, or a read behind an effect of the join, which moving it to the arm would put
+ *  it ahead of. What else the join does ahead of the store stays there, behind the member stores,
+ *  which nothing can tell while the local is read by nothing.
+ *
+ *  Nothing changes unless EVERY store to `ret` is such a chain, which needs every one of:
+ *   - the target is little-endian, so a member's bits in the word are at 8 × its byte offset;
+ *   - the store is 4 bytes wide (it is unqualified: the proof above and the frame fold refuse
+ *     any other);
+ *   - its value — at a join, each arm's — is rooted at an `undef` through inserts only, at least
+ *     one;
+ *   - that `undef` is of no argument register, and absorbed none where a join of undefined values
+ *     collapsed to it (frontend/ssa.ts `ABSORBED_KEYS`: `if (x) t = r;` copies r3 on one path only):
+ *     under a stated declaration that fills fewer registers than the function reads, one is the
+ *     argument the declaration left out (a struct passed by value in r3, whose other members the
+ *     word keeps), which the machine code does not tell from a local agbcc put there — and
+ *     `uninit_r3` in the word store says so. Where no bit of it reaches anything (ir/bits.ts
+ *     `demandedBits`: the inserts of four `u8` members replace every bit of the word), nothing
+ *     reads it, so there it may be either;
+ *   - each insert's bits are exactly one member the struct declares as an integer narrower than
+ *     the word (no padding, array, float or nested aggregate — aggregate.ts `aggregateType` gives
+ *     those no integer field);
+ *   - the inserted value is proved to set no bit outside the member (`memberValue`);
+ *   - no chain value past the `undef` is read by anything but the next insert, the store, or the
+ *     branch that passes it to the join, whose parameter the join's own inserts read once. */
+function storeInsertedMembers(
+  fn: Fn,
+  ret: Value,
+  type: StructType,
+  target: TargetDescription,
+  dead: ReadonlySet<Op>,
+): void {
+  if (target.capabilities.endianness === 'big') {
+    return;
+  }
+  const defs = defOpMap(fn);
+  const readers = new Map<Value, Op[]>();
+  for (const b of fn.blocks) {
+    for (const op of b.ops) {
+      for (const v of [...op.operands, ...op.successors.flatMap((s) => s.args)]) {
+        (readers.get(v) ?? readers.set(v, []).get(v)!).push(op);
+      }
+    }
+  }
+  const uses = new Map([...readers].map(([v, ops]) => [v, ops.length]));
+  const bitsIndex = demandedBitsIndex(fn);
+  const incoming = incomingArgs(fn.blocks);
+  /** the integer member whose bits in the word stored at byte `at` are exactly `mask` */
+  const memberOfMask = (at: number, mask: number): StructField | undefined =>
+    type.fields.find(
+      (f) =>
+        f.type.kind === 'int' &&
+        f.type.width < 32 &&
+        f.off >= at &&
+        f.off * 8 + f.type.width <= (at + 4) * 8 &&
+        (((2 ** f.type.width - 1) << ((f.off - at) * 8)) | 0) === mask,
+    );
+  const chain = (at: number, v: Value): MemberInsert[] | undefined => {
+    const d = defs.get(v);
+    if (d?.opcode === 'undef') {
+      // a join of undefined values collapsed to this one carries the registers it absorbed
+      const keys = [String(d.attrs.key), ...String(d.attrs[ABSORBED_KEYS] ?? '').split(',')];
+      const argument = keys.some((k) => target.argRegs.includes(k));
+      return argument && demandedBits(fn, v, false, bitsIndex) !== 0 ? undefined : [];
+    }
+    if (d === undefined || d.operands.length !== 2 || uses.get(v) !== 1) {
+      return undefined;
+    }
+    for (const k of [0, 1]) {
+      const [x, rest] = [d.operands[k], d.operands[1 - k]];
+      const c = constWord({ defs }, x);
+      if (d.opcode === 'and') {
+        // `ret.a = 0`: the member's bits cleared, and nothing set
+        const field = c === null ? undefined : memberOfMask(at, ~c);
+        const inner = field === undefined ? undefined : chain(at, rest);
+        if (inner !== undefined) {
+          return [...inner, { field: field!, at: d, ...literal(0) }];
+        }
+      } else if (d.opcode === 'or') {
+        const cleared = defs.get(rest);
+        if (cleared?.opcode === 'and' && cleared.operands.length === 2 && uses.get(rest) === 1) {
+          for (const j of [0, 1]) {
+            const m = constWord({ defs }, cleared.operands[j]);
+            const field = m === null ? undefined : memberOfMask(at, ~m);
+            const value =
+              field === undefined ? undefined : memberValue({ defs, incoming }, x, (field.off - at) * 8, field);
+            const inner = value === undefined ? undefined : chain(at, cleared.operands[1 - j]);
+            if (inner !== undefined) {
+              return [...inner, { field: field!, at: d, ...value! }];
+            }
+          }
+        }
+        // `ret.a = 0xffff`: every bit of the member set, and nothing cleared
+        const field = c === null ? undefined : memberOfMask(at, c);
+        const inner = field === undefined ? undefined : chain(at, rest);
+        if (inner !== undefined) {
+          const ones = literal(2 ** (field!.type as { width: number }).width - 1);
+          return [...inner, { field: field!, at: d, ...ones }];
+        }
+      }
+    }
+    return undefined;
+  };
+  // the member stores to place in `block` ahead of its op `before`
+  const plans: { block: Block; before: Op; inserts: MemberInsert[] }[] = [];
+  // a join's store with the ops and parameters that go with it, and each arm's copy of its tail
+  const joined: { block: Block; gone: ReadonlySet<Op>; params: ReadonlySet<Value> }[] = [];
+  const copies: { block: Block; before: Op; ops: Op[] }[] = [];
+  const preds = predecessors(fn);
+  for (const b of fn.blocks) {
+    for (const op of b.ops) {
+      if (op.opcode !== 'store' || op.operands[0] !== ret) {
+        continue;
+      }
+      if (op.attrs.width !== 4) {
+        return;
+      }
+      const at = op.attrs.off as number;
+      // one chain, stored where it ends
+      const whole = chain(at, op.operands[1]);
+      if (whole !== undefined && whole.length > 0) {
+        plans.push({ block: b, before: op, inserts: whole });
+        continue;
+      }
+      // or one per arm, stored once where the arms meet: the ops of this block that compute the
+      // word from its parameters leave it with the store, save a constant something else reads too
+      const tail = joinTail(b, op, defs);
+      if (tail === undefined) {
+        return;
+      }
+      const inTail = (r: Op): boolean => r === op || tail.includes(r);
+      const gone = new Set<Op>([op]);
+      for (const t of tail) {
+        if ((readers.get(t.results[0]) ?? []).every(inTail)) {
+          gone.add(t);
+        } else if (!MATERIALIZING_OPS.has(t.opcode)) {
+          return;
+        }
+      }
+      const ahead = b.ops.slice(0, b.ops.indexOf(op));
+      const movable = (t: Op): boolean =>
+        t.opcode !== 'undef' &&
+        t.results.length === 1 &&
+        !effectful(t) &&
+        !(orderSensitive(t) && ahead.slice(0, ahead.indexOf(t)).some(effectful));
+      const arms = preds.get(b) ?? [];
+      if (arms.length === 0 || !tail.every(movable)) {
+        return;
+      }
+      const readIn = (q: Value): number => (readers.get(q) ?? []).filter((r) => gone.has(r)).length;
+      const dropped = new Set(b.params.filter((q) => readIn(q) > 0 && readIn(q) === readers.get(q)!.length));
+      for (const arm of arms) {
+        const br = arm.ops[arm.ops.length - 1];
+        if (br?.opcode !== 'br' || br.successors.length !== 1) {
+          return;
+        }
+        // the tail as this arm runs it: each parameter is what the arm's edge passes for it
+        const own = new Map<Value, Value>(b.params.map((q, k) => [q, br.successors[0].args[k]]));
+        for (const [q, x] of own) {
+          uses.set(x, (uses.get(x) ?? 0) + readIn(q) - (dropped.has(q) ? 1 : 0));
+        }
+        const ops = tail.map((t) => {
+          const copy = mkOp(t.opcode as Opcode, {
+            operands: t.operands.map((v) => own.get(v) ?? v),
+            results: [mkValue(t.results[0].type)],
+            attrs: { ...t.attrs },
+          });
+          own.set(t.results[0], copy.results[0]);
+          defs.set(copy.results[0], copy);
+          uses.set(copy.results[0], (readers.get(t.results[0]) ?? []).filter(inTail).length);
+          return copy;
+        });
+        const inserts = chain(at, own.get(op.operands[1])!);
+        if (inserts === undefined || inserts.length === 0) {
+          return;
+        }
+        plans.push({ block: arm, before: br, inserts });
+        copies.push({ block: arm, before: br, ops });
+      }
+      joined.push({ block: b, gone, params: dropped });
+    }
+  }
+  for (const { block, before, ops } of copies) {
+    block.ops.splice(block.ops.indexOf(before), 0, ...ops);
+  }
+  const dominates = dominance(fn);
+  const returning = fn.blocks.filter((b) => b.ops[b.ops.length - 1]?.opcode === 'ret');
+  // a member read through an address the block computed ahead of the chain's first insert, for
+  // nothing that runs ahead of it: the read the compiler sank to its use (see the note above)
+  // — the index of the last such member, -1 where there is none
+  const readAhead = (inserts: readonly MemberInsert[]): number => {
+    const home = fn.blocks.find((x) => x.ops.includes(inserts[0].at))!;
+    const ahead = home.ops.slice(0, home.ops.indexOf(inserts[0].at));
+    const sunk = inserts.map(({ value }) => {
+      const load = defs.get(value);
+      const address = load?.opcode === 'load' ? defs.get(load.operands[0]) : undefined;
+      return (
+        address !== undefined &&
+        !orderSensitive(address) &&
+        ahead.includes(address) &&
+        !ahead.some((op) => op.operands.includes(address.results[0]))
+      );
+    });
+    return sunk.lastIndexOf(true);
+  };
+  for (const { block: b, before, inserts } of plans) {
+    for (const { ops, after } of inserts) {
+      const at = after === undefined ? undefined : fn.blocks.find((x) => x.ops.includes(after));
+      at?.ops.splice(at.ops.indexOf(after!) + 1, 0, ...ops);
+    }
+    const stores = inserts.map(({ field, value, ops, after }) => [
+      ...(after === undefined ? ops : []),
+      mkOp('store', {
+        operands: [ret, value],
+        attrs: { off: field.off, width: (field.type as { width: number }).width / 8 },
+      }),
+    ]);
+    const inPlace =
+      (plans.filter((p) => p.block === b).length === 1 && inserts.every(({ at }) => b.ops.includes(at))) ||
+      (plans.length === 1 && before.opcode === 'store' && returning.every((r) => dominates(b, r)));
+    if (inPlace) {
+      // the stores up to a sunk read's go at its insert together: each later insert of a chain
+      // runs behind the earlier ones and ahead of the word store, so the local ends the same
+      const sunk = readAhead(inserts);
+      inserts.forEach(({ at }, k) => {
+        if (k >= sunk) {
+          const home = fn.blocks.find((x) => x.ops.includes(at))!;
+          home.ops.splice(home.ops.indexOf(at) + 1, 0, ...(k === sunk ? stores.slice(0, k + 1).flat() : stores[k]));
+        }
+      });
+    }
+    b.ops.splice(b.ops.indexOf(before), before.opcode === 'store' ? 1 : 0, ...(inPlace ? [] : stores.flat()));
+  }
+  for (const { block: b, gone, params } of joined) {
+    b.ops = b.ops.filter((op) => !gone.has(op));
+    const keep = b.params.map((q) => !params.has(q));
+    b.params = b.params.filter((_, k) => keep[k]);
+    for (const p of preds.get(b) ?? []) {
+      const edge = p.ops[p.ops.length - 1].successors[0];
+      edge.args = edge.args.filter((_, k) => keep[k]);
+    }
+  }
+  // the chains go here, not at `dce`: a parameter's truncation is read as its declared width only
+  // while nothing else reads the parameter (raise/paramwidth.ts), and a dead insert's shift does
+  const unread = deadOps(fn.blocks);
+  readBehind(fn, (op) => unread.has(op) && !dead.has(op));
+  for (const b of fn.blocks) {
+    b.ops = b.ops.filter((op) => !unread.has(op) || dead.has(op));
+  }
+}
+
+/** The ops of `b` ahead of its op `store` that compute the stored word from a parameter of `b`, in
+ *  the block's order — undefined where the word comes through no parameter (`b` is where its chain
+ *  ends), empty where it is the parameter. */
+function joinTail(b: Block, store: Op, defs: ReadonlyMap<Value, Op>): Op[] | undefined {
+  const ahead = new Set(b.ops.slice(0, b.ops.indexOf(store)));
+  const tail = new Set<Op>();
+  let joins = false;
+  const walk = (v: Value): void => {
+    const d = defs.get(v);
+    joins ||= b.params.includes(v);
+    if (d !== undefined && ahead.has(d) && !tail.has(d)) {
+      tail.add(d);
+      d.operands.forEach(walk);
+    }
+  };
+  walk(store.operands[1]);
+  return joins ? b.ops.filter((op) => tail.has(op)) : undefined;
+}
+
+/** RECORDS THE PARAMETERS THE MACHINE READ BEHIND CODE ABOUT TO BE DELETED (`deleted`), as
+ *  `ParamObservation.behindDeleted`. agbcc extends a parameter declared narrow at the head of the
+ *  function and a wide one's cast where the body reads it (raise/paramwidth.ts), so `struct RQ
+ *  q(u32 x, u32 y, u32 z) { r.a = x; r.b = y; r.c = z; … }` has z's `lsl r3, #0x18` behind the
+ *  inserts of `a` and `b` and `u8 z` has it ahead of them. With the inserts gone the two are one
+ *  entry block, so the first op deleted there that is body code — neither a materialization nor a
+ *  shift of a parameter, which the prologue is made of — is where the body began, and a parameter
+ *  read from there on was not read in the prologue. */
+function readBehind(fn: Fn, deleted: (op: Op) => boolean): void {
+  const entry = fn.blocks[0];
+  const params = new Set(entry.params);
+  const widening = new Set<Value>(params);
+  let body = false;
+  const behind = new Set<Value>();
+  for (const op of entry.ops) {
+    const widens = WIDENING_OPS.has(op.opcode) && op.operands.length === 1 && widening.has(op.operands[0]);
+    if (widens) {
+      widening.add(op.results[0]);
+    }
+    body ||= deleted(op) && !widens && !MATERIALIZING_OPS.has(op.opcode);
+    for (const v of body ? op.operands : []) {
+      if (params.has(v)) {
+        behind.add(v);
+      }
+    }
+  }
+  if (behind.size > 0 && fn.paramEvidence !== undefined) {
+    fn.paramEvidence = new Map(
+      [...fn.paramEvidence].map(([p, seen]) => [p, behind.has(p) ? { ...seen, behindDeleted: true } : seen]),
+    );
+  }
+}
+
+/** The shifts and extensions a prologue widens a parameter with. */
+const WIDENING_OPS: ReadonlySet<string> = new Set(['shl', 'shr_u', 'shr_s', 'zext', 'sext']);
+
+/** The value a store to `field` writes where the word insert `or`s in `x`, whose member bits start
+ *  at bit `shift` — undefined unless `x` provably sets no bit outside the member:
+ *    · a constant with no bit outside it is the constant shifted down;
+ *    · `(y << (32 - width)) >> (32 - width - shift)`, zero-filled, is `y` truncated to the member:
+ *      agbcc's `lsl`/`lsr` truncation with the second shift landing it on the member's bits. It
+ *      is stored as that truncation, shifted all the way down beside the `lsl`: where the pair
+ *      heads the function it is a parameter's declared width (raise/paramwidth.ts);
+ *    · any other value that may set no bit outside the member (ir/bits.ts `possibleBits`, block
+ *      parameters read through `incoming`) is that value shifted down: itself at bit 0, `y` for `y
+ *      << shift`, and `y >> shift` for `y & mask` (agbcc's `r.b = x >> 8` is `x & 0xff00`), which
+ *      the store truncates to the same bits the `and` kept. */
+function memberValue(
+  ctx: { defs: ReadonlyMap<Value, Op>; incoming: ReadonlyMap<Value, readonly (Value | undefined)[]> },
+  x: Value,
+  shift: number,
+  field: StructField,
+): Stored | undefined {
+  const { defs } = ctx;
+  const width = (field.type as { width: number }).width;
+  const mask = ((2 ** width - 1) << shift) | 0;
+  const word = constWord({ defs }, x);
+  if (word !== null) {
+    return (word & ~mask) === 0 ? literal((word >>> shift) & (2 ** width - 1)) : undefined;
+  }
+  const imm = (op: Op | undefined, opcode: string): number | undefined =>
+    op?.opcode === opcode && op.operands.length === 1 && typeof op.attrs.imm === 'number' ? op.attrs.imm : undefined;
+  const down = (y: Value): Stored => {
+    const low = mkOp('shr_u', { operands: [y], results: [mkValue(T.unk())], attrs: { imm: shift } });
+    return { value: low.results[0], ops: [low] };
+  };
+  const d = defs.get(x);
+  const up = imm(d, 'shr_u') === undefined ? undefined : defs.get(d!.operands[0]);
+  if (shift > 0 && imm(up, 'shl') === 32 - width && imm(up, 'shl')! - imm(d, 'shr_u')! === shift) {
+    const low = mkOp('shr_u', { operands: [up!.results[0]], results: [mkValue(T.unk())], attrs: { imm: 32 - width } });
+    return { value: low.results[0], ops: [low], after: up };
+  }
+  if ((possibleBits(ctx, x) & ~mask) !== 0) {
+    return undefined;
+  }
+  if (shift === 0) {
+    return { value: x, ops: [] };
+  }
+  if (imm(d, 'shl') === shift) {
+    return { value: d!.operands[0], ops: [] };
+  }
+  // `y & c`, where `c` keeps every bit of the member: the store's truncation is the `and`
+  const kept = d?.opcode === 'and' && d.operands.length === 2 ? d.operands.map((o) => constWord({ defs }, o)) : [];
+  const k = kept.findIndex((c) => c !== null && (c & mask) === mask);
+  return down(k < 0 ? x : d!.operands[1 - k]);
 }
 
 /** The incoming pointer `hidden` and every address derived from it by adding a constant (O32's

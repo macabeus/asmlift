@@ -8724,6 +8724,54 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 's32 pollentry(s32 s);',
     proto: { pollentry: { params: ['s32'], returns: 's32' } },
   },
+  // ONE STORE TO EITHER OF TWO VOLATILE GLOBALS (contracts.ts `assertEffectsPreserved`, the
+  // `declared` case). agbcc cross-jumps the two arms' `strh` into one store through the joined
+  // address, which names neither object, so it is spelled through a qualified cast of that address
+  // and counted as one write at no constant address. `vjoinpoll` has it beside a loop whose plain
+  // `u8` bound the poll-read pin stamps; `vjoindead` beside a dead read the lift pins.
+  {
+    sym: 'vjoinpoll',
+    src:
+      'extern volatile u16 gVjA;\nextern volatile u16 gVjB;\nextern u8 gVjN;\n' +
+      'struct VjE { u32 a; u8 prio; u8 pad[3]; };\nextern struct VjE gVjE[];\n' +
+      'void vjoinpoll(s32 c)\n{\n    s32 i;\n    for (i = 0; i < gVjN; i++)\n        gVjE[i].prio += 1;\n' +
+      '    if (c) {\n        gVjA = 213;\n    } else {\n        gVjB = 214;\n    }\n}',
+    features: ['global', 'array', 'branch'],
+    toolchains: ['agbcc'],
+    ctx:
+      'extern volatile u16 gVjA;\nextern volatile u16 gVjB;\nextern u8 gVjN;\n' +
+      'struct VjE { u32 a; u8 prio; u8 pad[3]; };\nextern struct VjE gVjE[];\nvoid vjoinpoll(s32 c);',
+    proto: { vjoinpoll: { params: ['s32'], returnsVoid: true } },
+  },
+  {
+    sym: 'vjoindead',
+    src:
+      'extern volatile u16 gVjA;\nextern volatile u16 gVjB;\n' +
+      'void vjoindead(s32 c, u8 *p)\n{\n    *(volatile u8 *)p;\n' +
+      '    if (c) {\n        gVjA = 213;\n    } else {\n        gVjB = 214;\n    }\n}',
+    features: ['device-access', 'global', 'branch'],
+    toolchains: ['agbcc'],
+    ctx: 'extern volatile u16 gVjA;\nextern volatile u16 gVjB;\nvoid vjoindead(s32 c, u8 *p);',
+    proto: { vjoindead: { params: ['s32', 'u8 *'], returnsVoid: true } },
+  },
+  // ONE READ OF EITHER OF TWO VOLATILE GLOBALS, ONE OF THEM ALSO READ PLAIN. The `ldrsh` through
+  // a cast that drops the qualifier is a read nothing stamps, so `gVjA`'s declared reads are
+  // counted under the object's own key; the cross-jumped `ldrh` is one read through the joined
+  // address. The matching text copies it into its arms (`/unmerge`), where the `gVjA` arm is a
+  // third qualified render of that object on the path that also reads it twice above.
+  {
+    sym: 'vjoinskip',
+    src:
+      'extern volatile u16 gVjA;\nextern volatile u16 gVjB;\nextern u16 gVjP;\nextern s32 gVjM;\n' +
+      'void vjoinskip(s32 c, s32 e)\n{\n    if (e) {\n        gVjM = *(s16 *)&gVjA + *(volatile u8 *)&gVjA;\n    }\n' +
+      '    if (c)\n        gVjP = gVjA;\n    else\n        gVjP = gVjB;\n}',
+    features: ['device-access', 'global', 'branch'],
+    toolchains: ['agbcc'],
+    ctx:
+      'extern volatile u16 gVjA;\nextern volatile u16 gVjB;\nextern u16 gVjP;\nextern s32 gVjM;\n' +
+      'void vjoinskip(s32 c, s32 e);',
+    proto: { vjoinskip: { params: ['s32', 's32'], returnsVoid: true } },
+  },
   // What the discard register does NOT say. `dvnarrow` is the control for a load that leaves it:
   // CodeWarrior at -O0,p reads the plain `s8 x; x = p[5];` as `lwz r0` + `extsb r31,r0`, a home,
   // which stays unstamped (the volatile twin is the same code). `dvdword` is IDO's doubleword
@@ -15034,6 +15082,284 @@ export const SYNTHETIC: SynthSpec[] = [
           members: [
             { name: 'at', type: 'u16' },
             { name: 'kind', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
+  // Two arms that each build the returned struct in a register and return: agbcc cross-jumps their
+  // `str` into one at the head of the block they meet in (jump.c:2687 `find_cross_jump`), so the
+  // stored word is that block's parameter and each arm passes its own chain of member inserts
+  // (frontend/own-struct-return.ts `storeInsertedMembers`, THE STORE AT A JOIN). sretloop1ret
+  // above differs by one fact: its `p.at = 0xFFFF` is ahead of the loop, so the word reaches the
+  // join on the loop's conditional exits and stays the word store.
+  {
+    sym: 'sretjoin',
+    src:
+      'struct Pick { u16 at; u8 kind; };\nstruct Seg { u16 lo, hi; u8 kind; };\n' +
+      'struct Pick sretjoin(struct Seg *e, u32 n, u16 x)\n{\n    struct Pick p;\n    u32 i;\n\n' +
+      '    for (i = 0; i < n; i++) {\n        if (x >= e[i].lo && x <= e[i].hi) {\n' +
+      '            p.at = e[i].lo;\n            p.kind = e[i].kind;\n            return p;\n        }\n' +
+      '    }\n    p.at = 0xFFFF;\n    return p;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx:
+      'struct Pick { u16 at; u8 kind; };\nstruct Seg { u16 lo, hi; u8 kind; };\n' +
+      'struct Pick sretjoin(struct Seg *e, u32 n, u16 x);',
+    proto: {
+      sretjoin: {
+        params: ['struct Seg *', 'u32', 'u16'],
+        returns: 'struct Pick',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'at', type: 'u16' },
+            { name: 'kind', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
+  // The returned struct agbcc builds in a register: each member insert is the store to its member
+  // (`storeInsertedMembers`). sretmembers is the straight chain, whose `u32 z` is truncated behind
+  // the inserts of `a` and `b`, where a narrow declaration's extension would not be
+  // (`ParamObservation.behindDeleted`).
+  {
+    sym: 'sretmembers',
+    src:
+      'struct Quad { u8 a, b, c, d; };\n' +
+      'struct Quad sretmembers(u32 x, u32 y, u32 z)\n{\n    struct Quad r;\n\n' +
+      '    r.a = x;\n    r.b = y;\n    r.c = z;\n    r.d = x + y;\n    return r;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Quad { u8 a, b, c, d; };\nstruct Quad sretmembers(u32 x, u32 y, u32 z);',
+    proto: {
+      sretmembers: {
+        params: ['u32', 'u32', 'u32'],
+        returns: 'struct Quad',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u8' },
+            { name: 'b', type: 'u8' },
+            { name: 'c', type: 'u8' },
+            { name: 'd', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
+  // The inserts sit between two other statements, and so do the member stores: placed where the
+  // word is stored instead, past the byte store, the function compiles to another order.
+  {
+    sym: 'sretorder',
+    src:
+      'struct Pick { u16 at; u8 kind; u8 tag; };\nextern s32 gSeen;\nextern u8 gLog[];\n' +
+      'struct Pick sretorder(u32 x, u32 y, u32 z)\n{\n    struct Pick p;\n\n' +
+      '    gSeen = x;\n    p.at = y;\n    p.tag = z;\n    gLog[(u8)z] = y;\n    return p;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx:
+      'struct Pick { u16 at; u8 kind; u8 tag; };\nextern s32 gSeen;\nextern u8 gLog[];\n' +
+      'struct Pick sretorder(u32 x, u32 y, u32 z);',
+    proto: {
+      sretorder: {
+        params: ['u32', 'u32', 'u32'],
+        returns: 'struct Pick',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'at', type: 'u16' },
+            { name: 'kind', type: 'u8' },
+            { name: 'tag', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
+  // A word unpacked into bytes: agbcc keeps byte 1 at its place as `x & 0xff00`, which is the
+  // member's value only because it can set no bit outside the member (ir/bits.ts `possibleBits`).
+  {
+    sym: 'sretbytes',
+    src:
+      'struct Quad { u8 a, b, c, d; };\nextern s32 gSeen;\n' +
+      'struct Quad sretbytes(u32 x, u32 y, u32 z)\n{\n    struct Quad r;\n\n' +
+      '    r.a = x;\n    r.b = x >> 8;\n    r.c = x >> 16;\n    r.d = x >> 24;\n    gSeen = y + z;\n    return r;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Quad { u8 a, b, c, d; };\nextern s32 gSeen;\nstruct Quad sretbytes(u32 x, u32 y, u32 z);',
+    proto: {
+      sretbytes: {
+        params: ['u32', 'u32', 'u32'],
+        returns: 'struct Quad',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u8' },
+            { name: 'b', type: 'u8' },
+            { name: 'c', type: 'u8' },
+            { name: 'd', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
+  // A leaf's word is in r3, an argument register, which the machine code does not tell from a
+  // fourth argument — save that the four inserts replace every bit of it (`demandedBits`), so
+  // nothing of r3 is read and the declaration's `(void)` stands.
+  {
+    sym: 'sretleaf',
+    src:
+      'struct Quad { u8 a, b, c, d; };\nextern s32 gSeen;\n' +
+      'struct Quad sretleaf(void)\n{\n    struct Quad r;\n\n' +
+      '    r.a = gSeen;\n    r.b = 1;\n    r.c = 2;\n    r.d = 3;\n    return r;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Quad { u8 a, b, c, d; };\nextern s32 gSeen;\nstruct Quad sretleaf(void);',
+    proto: {
+      sretleaf: {
+        params: [],
+        returns: 'struct Quad',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u8' },
+            { name: 'b', type: 'u8' },
+            { name: 'c', type: 'u8' },
+            { name: 'd', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
+  // A member read ahead of the member writes: agbcc forms the global's address where the source
+  // read it and folds the load into the insert that uses it, so the read lifts as a temp ahead
+  // of the member stores only while those stay where the word is stored. `r.a = gSeen;` read in
+  // place forms the address beside the load, and is sretleaf's shape.
+  {
+    sym: 'sretread',
+    src:
+      'struct Pair { u16 a, b; };\nextern s32 gSeen;\n' +
+      'struct Pair sretread(void)\n{\n    struct Pair r;\n    s32 x = gSeen;\n\n' +
+      '    r.b = 0x7F;\n    r.a = x & 0xFFFF;\n    return r;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Pair { u16 a, b; };\nextern s32 gSeen;\nstruct Pair sretread(void);',
+    proto: {
+      sretread: {
+        params: [],
+        returns: 'struct Pair',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u16' },
+            { name: 'b', type: 'u16' },
+          ],
+        },
+      },
+    },
+  },
+  // Two returning arms whose last instructions are the same: cross-jumping merges those too, so the
+  // arms meet at `orr r4, r4, r0; str r4, [r5]` and the stored word is computed there from what
+  // each arm passes — the insert of `b` in one arm, of `a`'s all-ones in the other (`joinTail`).
+  // sretjoin above meets at the `str` alone, because its arms' last inserts use different registers.
+  {
+    sym: 'srettail',
+    src:
+      'struct Trio { u16 a; u8 b; u8 c; };\nextern u8 gBytes[];\n' +
+      'struct Trio srettail(u32 x, u32 y, u32 z)\n{\n    struct Trio r;\n\n' +
+      '    if (x) {\n        r.a = y;\n        r.b = gBytes[z];\n        return r;\n    }\n' +
+      '    r.a = 0xFFFF;\n    return r;\n}',
+    features: ['struct-return', 'field', 'branch'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Trio { u16 a; u8 b; u8 c; };\nextern u8 gBytes[];\nstruct Trio srettail(u32 x, u32 y, u32 z);',
+    proto: {
+      srettail: {
+        params: ['u32', 'u32', 'u32'],
+        returns: 'struct Trio',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u16' },
+            { name: 'b', type: 'u8' },
+            { name: 'c', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
+  // A `u8` member past byte 0 set to 0xFF: agbcc builds the member's all-ones, `mov r1, #0xff; lsl
+  // r1, r1, #0x18`, where a `u16` member's 0xFFFF is a pool word, and `orr`s it in with no clear.
+  {
+    sym: 'sretones',
+    src:
+      'struct Trio { u16 a; u8 b; u8 c; };\n' +
+      'struct Trio sretones(u32 x, u32 y, u32 z)\n{\n    struct Trio r;\n\n' +
+      '    r.a = x;\n    r.b = y;\n    r.c = 0xFF;\n    return r;\n}',
+    features: ['struct-return', 'field'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Trio { u16 a; u8 b; u8 c; };\nstruct Trio sretones(u32 x, u32 y, u32 z);',
+    proto: {
+      sretones: {
+        params: ['u32', 'u32', 'u32'],
+        returns: 'struct Trio',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u16' },
+            { name: 'b', type: 'u8' },
+            { name: 'c', type: 'u8' },
+          ],
+        },
+      },
+    },
+  },
+  // sretread with an indexed read: the element's address (`ldr; add`) is computed where the
+  // source read it and the byte is loaded where the insert uses it, so the read is a temp ahead
+  // of the member stores here too.
+  {
+    sym: 'sretreadidx',
+    src:
+      'struct Pair { u16 a, b; };\nextern u8 gBytes[];\n' +
+      'struct Pair sretreadidx(u32 i)\n{\n    struct Pair r;\n    s32 x = gBytes[i];\n\n' +
+      '    r.b = 0x7F;\n    r.a = x;\n    return r;\n}',
+    features: ['struct-return', 'field', 'array'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Pair { u16 a, b; };\nextern u8 gBytes[];\nstruct Pair sretreadidx(u32 i);',
+    proto: {
+      sretreadidx: {
+        params: ['u32'],
+        returns: 'struct Pair',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u16' },
+            { name: 'b', type: 'u16' },
+          ],
+        },
+      },
+    },
+  },
+  // sretreadidx with a statement after the member writes: the stores go behind the read, at the
+  // insert that uses it, and the store to gDone stays behind them as the source had it.
+  {
+    sym: 'sretreadtail',
+    src:
+      'struct Pair { u16 a, b; };\nextern u8 gBytes[];\nextern s32 gDone;\n' +
+      'struct Pair sretreadtail(u32 i)\n{\n    struct Pair r;\n    s32 x = gBytes[i];\n\n' +
+      '    r.b = 0x7F;\n    r.a = x;\n    gDone = 2;\n    return r;\n}',
+    features: ['struct-return', 'field', 'array'],
+    toolchains: ['agbcc'],
+    ctx: 'struct Pair { u16 a, b; };\nextern u8 gBytes[];\nextern s32 gDone;\nstruct Pair sretreadtail(u32 i);',
+    proto: {
+      sretreadtail: {
+        params: ['u32'],
+        returns: 'struct Pair',
+        returnLayout: {
+          kind: 'struct',
+          members: [
+            { name: 'a', type: 'u16' },
+            { name: 'b', type: 'u16' },
           ],
         },
       },
@@ -23385,8 +23711,10 @@ export const SYNTHETIC: SynthSpec[] = [
   // An ARRAY of pointers the context declares, one element of which takes a pointer's arithmetic.
   // Spelled by the shape agbcc's stride evidences, `s32 gArr[]`, the bare `G(gArr[a0] + 8)` adds
   // eight `struct E`s over the context's own declaration (`add r0, #0x40`); the element is read
-  // through a cast, `((s32 *)&gArr)[a0] + 8`. The other four spell the
-  // cast already, and are control cells.
+  // by its declared subscript under an integer cast, `(s32)gArr[a0] + 8`, the source's own
+  // ARRAY_REF, where the array cast `((s32 *)&gArr)[a0] + 8` loads the base after the index is
+  // scaled and matches only through `/orderbase`. The other four evidence no shape and spell the
+  // array cast, and are control cells.
   {
     sym: 'ctxparrp',
     src:
@@ -23402,8 +23730,9 @@ export const SYNTHETIC: SynthSpec[] = [
   // The same array of pointers described by a MAP as DWARF describes it: shape `array` of 4-byte
   // elements with no sign, since the element is no base type. Read as an integer array, the bare
   // `G(gArr[a0] + 8)` compiled against the project's declaration adds eight `struct E`s (agbcc
-  // `add r0, #0x40`, the O32 compilers `addiu 64`); an element the map states no sign for keeps the
-  // cast. The candidates compile against the real declaration (`candidateContext`): against
+  // `add r0, #0x40`, the O32 compilers `addiu 64`); an element the map states no sign for is read
+  // as the pointer the context declares it, `G((s32)gArr[a0] + 8)`, on all five. The candidates
+  // compile against the real declaration (`candidateContext`): against
   // the `u32 gArr[]` a map-only candidate declares for itself the bare spelling adds 8, so the
   // self-declared world cannot see the defect, and the row states the context it compiles in.
   {
@@ -23437,8 +23766,9 @@ export const SYNTHETIC: SynthSpec[] = [
   },
   // The same array of pointers, described by a map that states an unsigned integer element and
   // declared over an enum constant extent, which the context reader reads no constant of. The
-  // element is stated all the same: kept, the map's bare `G(gArr[a0] + 8)` adds eight `struct E`s
-  // against the declaration the candidates compile with, so the map degrades to the name.
+  // element is stated all the same: read as the map's integer, the bare `G(gArr[a0] + 8)` adds
+  // eight `struct E`s against the declaration the candidates compile with, so the element is read
+  // as the context's pointer, `G((s32)gArr[a0] + 8)`.
   {
     sym: 'maparrpn',
     src:
@@ -23469,6 +23799,78 @@ export const SYNTHETIC: SynthSpec[] = [
       ],
     ]),
     candidateContext: 'struct E { int a; int b; };\nenum { NARR = 4 };\nextern struct E *gArr[NARR];\nvoid G(int);',
+  },
+  // An element of that array passed straight to a call, with no arithmetic on it
+  // (pokeemerald:DrawKeyboardPageOnDeck:agbcc reads `sNextKeyboardPageTilemaps[page]` this way):
+  // `G((s32)gArr[a0])`, the declared subscript under the integer cast. agbcc's array cast
+  // `G(((s32 *)&gArr)[a0])` loads `gArr` after the `lsl`, the subscript before it as the target
+  // does, so the cast matches only through `/orderbase`. The other four score the same under
+  // either spelling and are control cells: gcc2.7.2 and gcc2.7.2kmc match, ido7.1 is nonmatch
+  // 2/12, and mwcc_242_81 compiles neither (it converts no `int` argument to `void *`).
+  {
+    sym: 'maparrpass',
+    src:
+      'struct E { int a; int b; };\n' +
+      'extern struct E *gArr[4];\n' +
+      'extern void G(void *);\n' +
+      'void maparrpass(int i){ G(gArr[i]); }',
+    features: ['global', 'pointer', 'array'],
+    toolchains: FIVE,
+    ctx: 'struct E { int a; int b; };\nextern struct E *gArr[4];\nvoid G(void *);\nvoid maparrpass(int i);',
+    proto: { maparrpass: { returnsVoid: true }, G: { params: 1, returnsVoid: true } },
+    symbols: new Map([
+      [
+        0x03000000,
+        [
+          {
+            name: 'gArr',
+            kind: 'data' as const,
+            declared: true,
+            size: 16,
+            shape: 'array' as const,
+            elemSize: 4,
+            dims: [4],
+          },
+        ],
+      ],
+    ]),
+    candidateContext: 'struct E { int a; int b; };\nextern struct E *gArr[4];\nvoid G(void *);',
+  },
+  // An address stored into an element of that array under a branch
+  // (pokeemerald:TrySetCantSelectMoveBattleScript:agbcc stores ten battle scripts into
+  // `gSelectionBattleScripts[gActiveBattler]` this way): `gArr[a0] = (void *)&gE`, which every
+  // pointer element takes. agbcc's array cast `((s32 *)&gArr)[a0] = &gE` loads `gArr` after the
+  // `lsl`, the subscript before it as the target does, so the cast matches only through a hoisted
+  // base; mwcc_242_81 refuses that cast's store of a pointer into an `s32` and matches on the
+  // declared subscript. ido7.1, gcc2.7.2 and gcc2.7.2kmc match under either spelling.
+  {
+    sym: 'maparrst',
+    src:
+      'struct E { int a; int b; };\n' +
+      'extern struct E *gArr[4];\n' +
+      'extern struct E gE;\n' +
+      'void maparrst(int i, int c){ if (c) gArr[i] = &gE; }',
+    features: ['global', 'pointer', 'array', 'store', 'branch'],
+    toolchains: FIVE,
+    ctx: 'struct E { int a; int b; };\nextern struct E *gArr[4];\nextern struct E gE;\nvoid maparrst(int i, int c);',
+    proto: { maparrst: { returnsVoid: true } },
+    symbols: new Map([
+      [
+        0x03000000,
+        [
+          {
+            name: 'gArr',
+            kind: 'data' as const,
+            declared: true,
+            size: 16,
+            shape: 'array' as const,
+            elemSize: 4,
+            dims: [4],
+          },
+        ],
+      ],
+    ]),
+    candidateContext: 'struct E { int a; int b; };\nextern struct E *gArr[4];\nextern struct E gE;',
   },
   // A call nothing declares, whose c and d pass through a2/a3 unwritten, so the a0..a3 guess reads
   // fewer than four registers, with a word staged for it at 16(sp): that word is argument 5. On the

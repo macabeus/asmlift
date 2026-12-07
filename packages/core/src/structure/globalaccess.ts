@@ -9,6 +9,7 @@
 // `bareArrayElement`, so the two cannot disagree about what a bare element spelling is. The same
 // holds for what the map declares a named member to be (`ptrMemberDecl`), which the access folds
 // and the pointer spelling (pointer-spelling.ts) both read.
+import { type IrType, T } from '../ir/types';
 import type { Expr } from '../l3/ast';
 import {
   type DeclaredField,
@@ -153,6 +154,15 @@ export function bareArrayElement(si: SymbolInfo, width: number, signed: boolean)
   if (si.shape !== 'array' || si.elemSize !== width) {
     return false;
   }
+  // An element the declaration context declares a POINTER (`elemPointer`, structure.ts) is read
+  // whole by a word access, and its bare subscript is spelled as the pointer it is: the caller
+  // casts a read of it to the integer the assembly reads and a value stored into it to `void *`
+  // (structure.ts `pointerElementRead`, `intoPointerElement`), and types the name an array of
+  // pointers (`bareElementType`), which the deref contract holds every reader to
+  // (contracts.ts `assertDerefsTyped`).
+  if (si.elemPointer === true) {
+    return true;
+  }
   // …and the element must be an INTEGER, `elemSigned` being the witness, as it is for a struct's
   // array member (symbols.ts `symbolFieldType`): DWARF states no signedness for an element that is no
   // base type, and the one such element of an integer's width that compiles bare is a POINTER.
@@ -170,6 +180,15 @@ export function bareArrayElement(si: SymbolInfo, width: number, signed: boolean)
   //
   // The caller then falls through to `((T *)&gSym)[i]`, byte-identical under any declaration.
   return !(width < 4 && (si.elemSigned ?? false) !== signed);
+}
+
+/** The type a bare-array global is registered with for the type walk (`SymRenderCtx.noteGlobal`),
+ *  as the pointer its name decays to: to the integer element, the sign defaulted as
+ *  `bareArrayElement` reads it, or to a pointer where the element is one (`elemPointer`). `void *`
+ *  stands for every pointer element: the walk reads no pointee off it, a read of it is cast to an
+ *  integer and a store into it takes `(void *)`. */
+export function bareElementType(si: SymbolInfo, width: number): IrType {
+  return T.ptr(si.elemPointer === true ? T.ptr(T.void()) : T.int(width * 8, si.elemSigned ?? false));
 }
 
 // ── the DECLARED subscripts, recovered from the address arithmetic ───────────────────────────

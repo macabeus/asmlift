@@ -10,6 +10,7 @@
 // leftovers, deliberate typed views of one RAM region), hence `SymbolInfo[]` per address with
 // the provider's canonical pick at index 0.
 import { type IrType, T } from './ir/types';
+import type { ContextGlobals } from './proto-context';
 
 /** One field of a struct-shaped global, from the sidecar DWARF layout. */
 export interface SymbolStructField {
@@ -158,6 +159,14 @@ export interface SymbolInfo {
    *  never reads as an integer (structure/globalaccess.ts `bareArrayElement`); a synthesized
    *  declaration still reads it unsigned */
   elemSigned?: boolean;
+  /** the element of a `shape:'array'` is a POINTER by the declaration the output compiles against.
+   *  No map states it: the structurer sets it on the shape it reads where the declaration context
+   *  declares the array of pointers (structure/declared-storage.ts `contextPointerElement`), no
+   *  word access of the function may be the element under another type (`wordAliasesElement`) and
+   *  the function stores into no `const` element (`storesConstElement`). The bare `gSym[i]` is
+   *  then a pointer value, read through a cast to the integer the assembly reads (`(s32)gSym[i]`)
+   *  and stored through `(void *)` (structure/globalaccess.ts `bareArrayElement`) */
+  elemPointer?: true;
   /** ARRAY RANK for `shape:'array'` — the per-dimension extents, outermost first (`u16
    *  g[4][0x400]` → `[4, 1024]`), `null` for an unbounded one. It is NOT `size`/`elemSize`
    *  restated: those size the object, this says how many subscripts reach an ELEMENT. `gSym[i]`
@@ -296,6 +305,71 @@ export function declaresVolatile(info: SymbolInfo | undefined, byte: number | nu
     return layout.every(qualified);
   }
   return layout.some((f) => qualified(f) && byte >= f.offset && (f.size === null || byte < f.offset + f.size));
+}
+
+/** IS THE GLOBAL `sym` DECLARED WITH NO VOLATILE BYTE AT `byte`? (`declared-plain`) `null` is an
+ *  access that names no byte, which is plain only where no byte of the object is qualified. The map
+ *  answers before the context where it lays the object out, as raise/declared-volatile.ts reads them;
+ *  a struct the map names with no layout, and an object neither declares, answer no — nothing is in
+ *  evidence. So does an array whose element the map does not name a base type (no `elemSigned`):
+ *  the map carries the qualifiers of the array's element chain and no element layout, so klonoa's
+ *  `struct EntityAnimationInfo gEntityAnimationInfo[]`, whose `frame` member is `volatile u8`,
+ *  reads as an array with no volatile byte. A struct member that nests a struct holding a volatile
+ *  field is still judged by the member's own qualifier: the map's member facts do not tell it from
+ *  an enum, and calling every enum member unknown would stamp the merged-arm reads this gate
+ *  refuses. */
+export function declaredPlain(
+  sym: string,
+  byte: number | null,
+  info: SymbolInfo | undefined,
+  context: ContextGlobals | undefined,
+): boolean {
+  const layout = Array.isArray(info?.layout) ? info.layout : [];
+  if (layout.length > 0) {
+    return byte === null
+      ? info?.volatile !== true && !layout.some((f) => f.volatile === true)
+      : !declaresVolatile(info, byte);
+  }
+  if (context?.volatiles.has(sym) === true) {
+    return false;
+  }
+  if (info?.declared === true && info.shape !== undefined && info.shape !== 'struct') {
+    if (info.shape === 'array' && typeof info.elemSigned !== 'boolean') {
+      return info.volatile !== true && context?.declared.has(sym) === true;
+    }
+    return info.volatile !== true;
+  }
+  return context?.declared.has(sym) === true;
+}
+
+/** DO THE DECLARATIONS ADD NO QUALIFIER TO ANY READ OF THE GLOBAL `sym`, OR THROUGH IT? The
+ *  whole-object sibling of `declaredPlain`, for a reader that merges two reads spelled alike
+ *  (l3/initfirst.ts, through `SFn.plainGlobals`) where `declaredPlain` only declines to pin one.
+ *  It differs on purpose:
+ *   - it asks of every byte of the object and, where the object is a pointer, of what it points
+ *     at, since the merged read may be one through the pointer's value;
+ *   - the context must declare the object — the map alone is not enough, as it is there for a
+ *     scalar or an array it shapes — and neither the context nor the map may qualify a byte,
+ *     where `declaredPlain` lets a map layout answer alone.
+ *  The map's member facts miss a volatile field inside a nested struct (`declaredPlain`'s note);
+ *  the context reads members through, and here it must declare the object. */
+export function declaredPlainThroughout(
+  sym: string,
+  info: SymbolInfo | undefined,
+  context: ContextGlobals | undefined,
+): boolean {
+  // a map is public input: a layout this cannot read is not in evidence, so it answers no
+  const layouts: unknown[] = [info?.layout, info?.pointee?.layout].filter((l) => l !== undefined);
+  const mapQualifies =
+    info?.volatile === true ||
+    info?.pointee?.volatile === true ||
+    layouts.some((l) => !Array.isArray(l) || l.some((f: unknown) => !wellFormedField(f) || f.volatile === true));
+  return (
+    context?.declared.has(sym) === true &&
+    !context.volatiles.has(sym) &&
+    !context.pointeeVolatiles.has(sym) &&
+    !mapQualifies
+  );
 }
 
 /** Does the map declare a bitfield member anywhere, in a symbol's own layout or its pointee's? */

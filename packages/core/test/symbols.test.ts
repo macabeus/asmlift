@@ -10,12 +10,13 @@ import { describe, expect, test } from 'vitest';
 import { renderDeclarations } from '../src/declare';
 import type { SymbolRef } from '../src/l3/symbol-refs';
 import { decompile } from '../src/pipeline';
-import { prototypesFromContext } from '../src/proto-context';
+import { globalsFromContext, prototypesFromContext } from '../src/proto-context';
 import { enumerateCandidates, rankBy } from '../src/rank';
 import {
   type SymbolInfo,
   type SymbolMap,
   asIfUndecompiled,
+  declaredPlainThroughout,
   lookupInterior,
   lookupSymbol,
   symbolsByName,
@@ -1705,5 +1706,41 @@ describe('shift-direction fidelity — `shr_u` must not recompile as `asr`', () 
     );
     expect(src).toContain('(u32)');
     expect(src).toContain('>> 4');
+  });
+});
+
+describe('a global the declarations qualify no read of or through (`declaredPlainThroughout`)', () => {
+  const context = globalsFromContext(
+    'typedef unsigned short u16; struct T { u16 n; }; extern struct T *gT; extern volatile struct T *gV; extern u16 gN;',
+    'c',
+  );
+  const pointer = (pointee: object): SymbolInfo => ({ kind: 'data', shape: 'pointer', pointee }) as SymbolInfo;
+
+  test('needs the context to declare it, with no volatile byte in it or in what it points at', () => {
+    expect(declaredPlainThroughout('gT', undefined, context)).toBe(true);
+    expect(declaredPlainThroughout('gN', undefined, context)).toBe(true);
+    expect(declaredPlainThroughout('gV', undefined, context)).toBe(false);
+    expect(declaredPlainThroughout('gOther', undefined, context)).toBe(false);
+    // the map alone is not enough
+    expect(declaredPlainThroughout('gT', { kind: 'data', declared: true } as SymbolInfo, undefined)).toBe(false);
+  });
+
+  test('a map that qualifies the object, its pointee or a member of either answers no', () => {
+    const member = (volatile: boolean) => [{ name: 'n', offset: 0, size: 2, volatile }];
+    expect(declaredPlainThroughout('gT', pointer({ structName: 'T', size: 2, layout: member(false) }), context)).toBe(
+      true,
+    );
+    expect(declaredPlainThroughout('gT', pointer({ structName: 'T', size: 2, layout: member(true) }), context)).toBe(
+      false,
+    );
+    expect(declaredPlainThroughout('gT', pointer({ structName: 'T', size: 2, volatile: true }), context)).toBe(false);
+    expect(declaredPlainThroughout('gN', { kind: 'data', volatile: true } as SymbolInfo, context)).toBe(false);
+  });
+
+  test('a layout the map states and this cannot read answers no, and never throws', () => {
+    for (const layout of [42, 'nope', null, [null], [{ name: 'x' }]]) {
+      expect(declaredPlainThroughout('gT', pointer({ structName: 'T', size: 2, layout }), context)).toBe(false);
+      expect(declaredPlainThroughout('gT', { kind: 'data', layout } as unknown as SymbolInfo, context)).toBe(false);
+    }
   });
 });

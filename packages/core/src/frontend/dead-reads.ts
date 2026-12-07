@@ -24,7 +24,9 @@
  *  own folds orphan is never counted — save one the frontend orphans itself by dropping a spill
  *  nothing reloads, which `spilled` refuses. One use the pass counts is not one here: the operand of the
  *  `ret` of a function its OWN declaration says is void, which the structurer suppresses — the
- *  read-back that ends `void f(int b) { REG = b; REG; }` is in the return register at `bx lr`.
+ *  read-back that ends `void f(int b) { REG = b; REG; }` is in the return register at `bx lr`. Nor
+ *  is a join that carries a value nowhere else: `void f(int d) { if (d) { gN = 1; REG; } else gN =
+ *  2; }` reaches that `ret` through a block parameter, which nothing but the `ret` reads.
  *
  *  THE READS ARE DECIDED OUTERMOST FIRST. A dead read whose value, through dead ops, is the address
  *  of another dead read waits until that one is decided: kept, it is a use, and the inner read is
@@ -153,7 +155,7 @@ import { OPCODES, type OpSig } from '../ir/opcodes';
 import { type Gate, firstRejection } from '../l3/gates';
 import { type FnProto, declaresVoidReturn, ownReturnWidth } from '../proto';
 import type { ContextGlobals } from '../proto-context';
-import { type SymbolInfo, type SymbolMap, declaresVolatile, symbolsByName } from '../symbols';
+import { type SymbolInfo, type SymbolMap, declaredPlain, symbolsByName } from '../symbols';
 import { type TargetDescription, readCouldBeVolatile } from '../target';
 import { FrontendUnsupportedError } from './errors';
 import type { SsaBuilder } from './ssa';
@@ -365,41 +367,6 @@ export interface Declarations {
   readonly context?: ContextGlobals;
 }
 
-/** IS THE GLOBAL `sym` DECLARED WITH NO VOLATILE BYTE AT `byte`? (`declared-plain`) `null` is an
- *  access that names no byte, which is plain only where no byte of the object is qualified. The map
- *  answers before the context where it lays the object out, as raise/declared-volatile.ts reads them;
- *  a struct the map names with no layout, and an object neither declares, answer no — nothing is in
- *  evidence. So does an array whose element the map does not name a base type (no `elemSigned`):
- *  the map carries the qualifiers of the array's element chain and no element layout, so klonoa's
- *  `struct EntityAnimationInfo gEntityAnimationInfo[]`, whose `frame` member is `volatile u8`,
- *  reads as an array with no volatile byte. A struct member that nests a struct holding a volatile
- *  field is still judged by the member's own qualifier: the map's member facts do not tell it from
- *  an enum, and calling every enum member unknown would stamp the merged-arm reads this gate
- *  refuses. */
-export function declaredPlain(
-  sym: string,
-  byte: number | null,
-  info: SymbolInfo | undefined,
-  context: ContextGlobals | undefined,
-): boolean {
-  const layout = Array.isArray(info?.layout) ? info.layout : [];
-  if (layout.length > 0) {
-    return byte === null
-      ? info?.volatile !== true && !layout.some((f) => f.volatile === true)
-      : !declaresVolatile(info, byte);
-  }
-  if (context?.volatiles.has(sym) === true) {
-    return false;
-  }
-  if (info?.declared === true && info.shape !== undefined && info.shape !== 'struct') {
-    if (info.shape === 'array' && typeof info.elemSigned !== 'boolean') {
-      return info.volatile !== true && context?.declared.has(sym) === true;
-    }
-    return info.volatile !== true;
-  }
-  return context?.declared.has(sym) === true;
-}
-
 /** THE RETURN PAIR'S SECOND REGISTER AT A WORD RETURN, gathered by a frontend as it emits a `ret`
  *  of one word (`held-at-word-return`): every value `pairReg` may hold at the end of block `bi`,
  *  added to `into` — asked through `holdsValue`, which reads no register (a read of one some path
@@ -603,19 +570,52 @@ export function pinDeadReads(
     op.successors[0].args.length === op.successors[1].args.length &&
     op.successors[0].args.every((a, i) => a === op.successors[1].args[i]);
   const usesOperands = (op: Op): boolean => !(voidReturn && op.opcode === 'ret') && !choosesNothing(op);
+  // The joins that carry a value to a void function's `ret`: a block parameter that is its operand,
+  // or one passed to such a parameter. None is a use of its arguments unless something else reads
+  // it (`deadOps`), and what a gate asks of a value is asked of the values it joins.
+  const joinedFrom = new Map<Value, Value[]>();
+  const joinsOf = new Map<Value, Value[]>();
+  for (const b of irBlocks) {
+    for (const op of b.ops) {
+      for (const s of op.successors) {
+        s.args.forEach((a, i) => {
+          const param = s.block.params[i] as Value | undefined;
+          if (param !== undefined) {
+            joinedFrom.set(param, [...(joinedFrom.get(param) ?? []), a]);
+            joinsOf.set(a, [...(joinsOf.get(a) ?? []), param]);
+          }
+        });
+      }
+    }
+  }
+  const toVoidRet = new Set<Value>();
+  const carry = (v: Value): void => {
+    if (joinedFrom.has(v) && !toVoidRet.has(v)) {
+      toVoidRet.add(v);
+      joinedFrom.get(v)!.forEach(carry);
+    }
+  };
+  if (voidReturn) {
+    irBlocks.forEach((b) => b.ops.forEach((op) => op.opcode === 'ret' && op.operands.forEach(carry)));
+  }
+  const joinUses = (param: Value): boolean => !toVoidRet.has(param);
   const isRead = (op: Op): boolean => op.opcode === 'load' || op.opcode === 'aload';
   const decided = new Set<Op>();
   for (;;) {
-    const dead = deadOps(irBlocks, usesOperands);
+    const dead = deadOps(irBlocks, usesOperands, joinUses);
     // The dead ops whose value reaches one of `values`, through the dead ops it feeds: an extension
     // of the read a register holds is the read held.
     const reaching = (values: ReadonlySet<Value> | undefined): Set<Op> => {
       const out = new Set<Op>();
+      const joins = new Set<Value>();
       const walk = (v: Value): void => {
         const d = defOf.get(v);
         if (d !== undefined && dead.has(d) && !out.has(d)) {
           out.add(d);
           d.operands.forEach(walk);
+        } else if (toVoidRet.has(v) && !joins.has(v)) {
+          joins.add(v);
+          joinedFrom.get(v)!.forEach(walk);
         }
       };
       values?.forEach(walk);
@@ -624,6 +624,7 @@ export function pinDeadReads(
     const open = [...dead].filter((op) => isRead(op) && !decided.has(op));
     // A read that, through dead ops, computes another open read's address waits for it.
     const feeds = new Set<Op>();
+    const fedJoins = new Set<Value>();
     const feed = (v: Value): void => {
       const d = defOf.get(v);
       if (d !== undefined && dead.has(d) && !feeds.has(d)) {
@@ -631,6 +632,9 @@ export function pinDeadReads(
         if (!isRead(d)) {
           d.operands.forEach(feed);
         }
+      } else if (toVoidRet.has(v) && !fedJoins.has(v)) {
+        fedJoins.add(v);
+        joinedFrom.get(v)!.forEach(feed);
       }
     };
     open.forEach((r) => r.operands.forEach(feed));
@@ -662,6 +666,11 @@ export function pinDeadReads(
           out.addresses = true;
         } else {
           out.computed = true;
+        }
+      }
+      for (const join of joinsOf.get(v) ?? []) {
+        if (toVoidRet.has(join) && depth < 8) {
+          usesOf(join, out, depth + 1);
         }
       }
       return out;

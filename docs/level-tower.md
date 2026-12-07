@@ -1434,6 +1434,36 @@ write to it is on a path into a copy, ahead of it. It folds one whole copy per b
 that holds the struct alone: where IDO repeats the copy at each of several `return r;`s, each copy
 block returns the struct itself (`returnAtEachCopy`); an object the frontend shares with another
 address-taken local keeps the copy as member stores — the same function, one copy too many.
+A struct of one word that agbcc keeps in a register is a third lowering: each `ret.a = x;` is a
+bit insert on a register the function never set (`and r4, r4, ~mask; orr r4, r4, x`) and the word
+is stored through the pointer whole, which lifts as `*(s32 *)&ret = (uninit_r4 & -65536 | x) & …`
+and recompiles to one word expression. Where every store to the object is such a chain, each
+insert is the store to the member whose bits it replaces (`storeInsertedMembers`), and so is each
+arm's chain where two returning arms were cross-jumped into one `str` at the block they meet in.
+Cross-jumping merges as many trailing instructions as the arms share, so that block may hold the
+arms' last inserts as well (`orr r4, r4, r0; str r4, [r5]`): the ops there that compute the word
+from the block's parameters are read once per arm, each parameter as what the arm's edge passes
+(`joinTail`), and leave the block with the store.
+The chain must be rooted at a register that is no argument register, and that absorbed none where
+a join of never-set registers collapsed into it — under a stated declaration that leaves an
+argument out, a struct passed by value there is the same chain, and its other members would be
+dropped — unless the inserts replace every bit of the word (`ir/bits.ts` `demandedBits` answers
+that no bit of the register reaches anything), which reads nothing of the register: agbcc builds
+a leaf's struct in r3, and the same fact is why the context bound does not count that r3 as a
+parameter. Every insert must cover exactly one integer member with a value that can set no bit
+outside it (`ir/bits.ts` `possibleBits`), and nothing else may read the word; any other shape
+keeps the word store, with its `uninit_<reg>` local. An insert sits where
+its source statement was, so each member store takes its insert's place — where the chain is all
+in the block that stores the word, or the function stores one word in a block every return is
+dominated by — and otherwise all of them go where the word was stored. Where a member's value
+is read through an address the block computed ahead of the first insert (a global's, an indexed
+element's), the stores up to that member's go together at its insert: `s32 x = gX; r.b = 0x7f;
+r.a = x;` forms the address at the read and agbcc's combine folds the load into the insert, so
+the read was ahead of the members and lifts as the temp, and what the source did after them
+stays after them. The inserts deleted from the entry block sat between a wide parameter's
+truncation and the head of the function, where a narrow declaration's extension goes, so the
+parameters read behind them are recorded (`ParamObservation.behindDeleted`) and
+`raise/paramwidth.ts` keeps them wide.
 Where the check fails, a stated declaration refuses and a context's keeps the pointer function with
 an `[own-return]` note, the soft policy of its arity bound. A stated return the context lays out —
 `struct S`, or a typedef of one — is read with that layout (`proto-context.ts`
@@ -1468,7 +1498,14 @@ localized _there_ instead of surfacing three stages later as mysterious wrong C.
   `s64` IS in the typedef vocabulary, that COMPILES, which makes this rule more load-bearing rather
   than less. The 8-byte ACCESS is what does not exist: nothing recognises a pair of word loads as
   one 64-bit read, so a width-8 index is a claim no pass makes. `contracts.ts` says the same at the
-  rule itself.
+  rule itself. One rule here is about C that is well-formed and WRONG, not unspellable: an element
+  of an array the declaration context declares of pointers, subscripted by the array's own name
+  (`gArr[i]` over `extern struct E *gArr[4];`), is a pointer in the emitted C where the machine
+  read a word. Bare, `gArr[i] + 8` adds eight pointees and `gArr[i] < v` compares unsigned, and
+  both compile. So the element may sit only under a cast (`(s32)gArr[i]`) or as the whole target of
+  a store, counted per position so a node shared with a bare use is refused too. The signal is the
+  global's type in `sfn.globals`: the structurer registers such an array as a pointer to pointers
+  (`structure/globalaccess.ts` `bareElementType`), and no other global is typed that way.
 - **`assertLocalsWritten`** (also after structuring): every declared local is written somewhere
   before it is read, unless its declaration says why not — an `uninit` local stands on an `undef`,
   a `frame` local is the machine's own slot. It catches a materialized def whose assignment no
@@ -1485,7 +1522,21 @@ localized _there_ instead of surfacing three stages later as mysterious wrong C.
   for a read of an object the symbol map or the declaration context declares volatile. A pinned access through a named global
   and a declared read are counted for re-runs only, because their qualifier may be the declaration,
   which leaves nothing in the tree to find; a declared read or store that reaches its object through
-  a cast with no `volatile` is refused, since the cast's pointee drops the declaration's qualifier. The
+  a cast with no `volatile` is refused, since the cast's pointee drops the declaration's qualifier. A
+  declared access whose address names no one object (a join of two globals' addresses, a pointer
+  stepped along the object, a pointer global's pointee) is spelled through a qualified cast of that
+  address, so it is counted as a pinned access at `?` is, read or write: for both rules where some
+  address it may be is no named global's, and for re-runs only where every one is, since a tree
+  that copies the join into its arms reaches each object by name. A declared access of an object
+  the asm also accesses unstamped is skipped under its object's key, since nothing tells the
+  renders apart; where pinned accesses are judged, the renders of that object through a qualified
+  cast of its address are counted under `skipped:r:<object>` or `skipped:w:<object>`, and on a
+  path are at most its skipped accesses plus the pinned accesses through its name, which leave
+  the `?` count for that one, plus the accesses through a join of named globals that may be that
+  object's, which a tree that copies the join into its arms spells so. None of them is owed, as
+  each may render by the object's name. Such a copy spends the join's unit, so every qualified
+  render of one direction on a path is also counted under one key (`qualified:r`,
+  `qualified:w`), and is at most the pinned and skipped accesses of that direction together. The
   `opaque` ops standing in for unmodelled instructions are checked as never dropped. It is the odd
   one out and worth the attention: the other four check L3 against _itself_, so they catch a tree
   that is ill-formed. This one checks L3 against the L2 graph it came from, which is the only way to
@@ -1509,7 +1560,10 @@ localized _there_ instead of surfacing three stages later as mysterious wrong C.
   loop changes, or a second cell's write IDO cannot tell apart from it keeps it (a constant
   address's beside any other, a symbol's only beside a pointer's, a pointer's beside any but one
   through the same pointer). A level that keeps loop-invariant code
-  (`keepsLoopInvariantReads`) moves neither.
+  (`keepsLoopInvariantReads`) moves neither. A function that counts nothing but declared accesses
+  with no one object is not judged: the allowlist has no keep for a poll through a pointer read
+  from memory or a join of symbols, beside which agbcc keeps a byte store in the loop, and it
+  refuses that loop wherever the function counts anything else (a known gap).
 
 **What the effect contract counts is decided once, below it.** Whether an op must run where, and
 as often as, the asm ran it is a fact about the OP, and

@@ -28,6 +28,7 @@ import { liftOwnRegisterStruct, liftOwnStructReturn } from './frontend/own-struc
 import { liftRegisterStructCalls } from './frontend/register-struct-call';
 import { frontendFor } from './frontend/registry';
 import { ABSORBED_KEYS, HOMED_UNDEF } from './frontend/ssa';
+import { type DemandedBitsIndex, demandedBits, demandedBitsIndex } from './ir/bits';
 import { type Fn, reachableBlocks } from './ir/core';
 import { deadOps } from './ir/discipline';
 import { print } from './ir/print';
@@ -683,6 +684,7 @@ export function liftStamped(
     returnOwnStruct(fn, name, target, ownReturn, notes, deferred, calls.readsCallStruct);
     verify(fn);
   }
+  forgetAbsorbedKeys(fn);
   refuseNarrowReturnsOfWideDeclaration(fn, name, own);
   stampDeclaredVolatileUnder(fn, symbols, stampBehaviorsFor(target, contextGlobals));
   return fn;
@@ -847,12 +849,10 @@ function liftWithinContextBound(
       ? {}
       : { contextOwnProto: { proto: ownContext, proves } };
   const unbounded = () =>
-    forgetAbsorbedKeys(
-      frontend.lift(name, asm, target, prototypes, asmData, symbols, contextGlobals, {
-        ...liftOptions,
-        ...context(false),
-      }),
-    );
+    frontend.lift(name, asm, target, prototypes, asmData, symbols, contextGlobals, {
+      ...liftOptions,
+      ...context(false),
+    });
   let words =
     ownContext === undefined || Object.hasOwn(prototypes, name)
       ? undefined
@@ -860,12 +860,10 @@ function liftWithinContextBound(
   if (words === undefined || words >= target.argRegs.length) {
     return words === undefined
       ? unbounded()
-      : forgetAbsorbedKeys(
-          frontend.lift(name, asm, target, prototypes, asmData, symbols, contextGlobals, {
-            ...liftOptions,
-            ...context(true),
-          }),
-        );
+      : frontend.lift(name, asm, target, prototypes, asmData, symbols, contextGlobals, {
+          ...liftOptions,
+          ...context(true),
+        });
   }
   const declared = spelledDeclaration(name, ownContext!);
   const declaredWords = words;
@@ -890,7 +888,7 @@ function liftWithinContextBound(
     }
     const read = readDroppedArgRegs(fn, target.argRegs.slice(words));
     if (read.length === 0) {
-      return forgetAbsorbedKeys(fn);
+      return fn;
     }
     notes?.push(
       `${name}: its context declaration \`${declared}\` fills ${words} argument word${words === 1 ? '' : 's'}, ` +
@@ -906,16 +904,23 @@ function liftWithinContextBound(
 
 /** The dropped argument registers whose undefined value the lift still reads: an `undef` keyed by
  *  one, or that absorbed one when its join collapsed (frontend/ssa.ts `ABSORBED_KEYS`), which is
- *  not dead (`deadOps`, the definition `dce` deletes by) or which the machine stored to a slot
+ *  not dead (`deadOps`, the definition `dce` deletes by) and has a bit that reaches something
+ *  (ir/bits.ts `demandedBits`: agbcc builds a leaf's returned struct over r3, and where the member
+ *  inserts replace the whole word r3 is no argument), or which the machine stored to a slot
  *  nothing reads back (`HOMED_UNDEF`). That store reaches no op, and it is still a read: IDO -g3 and
  *  -O0 home every argument register the definition declares, so a header naming fewer contradicts
  *  the asm, and the main lift's `(a0, a1)` is the one that recompiles to the same words. */
 function readDroppedArgRegs(fn: Fn, dropped: readonly string[]): string[] {
   const dead = deadOps(fn.blocks);
+  let index: DemandedBitsIndex | undefined;
   const read = new Set<string>();
   for (const b of fn.blocks) {
     for (const op of b.ops) {
-      if (op.opcode === 'undef' && (!dead.has(op) || op.attrs[HOMED_UNDEF] === true)) {
+      if (op.opcode !== 'undef') {
+        continue;
+      }
+      const unread = dead.has(op) || demandedBits(fn, op.results[0], false, (index ??= demandedBitsIndex(fn))) === 0;
+      if (!unread || op.attrs[HOMED_UNDEF] === true) {
         for (const k of [String(op.attrs.key), ...String(op.attrs[ABSORBED_KEYS] ?? '').split(',')]) {
           read.add(k);
         }
@@ -926,7 +931,7 @@ function readDroppedArgRegs(fn: Fn, dropped: readonly string[]): string[] {
 }
 
 /** `fn` with no `undef` carrying `ABSORBED_KEYS` or `HOMED_UNDEF`, which nothing past the own-entry
- *  bound reads. */
+ *  bound and the struct-return lift (`returnOwnStruct`) reads. */
 function forgetAbsorbedKeys(fn: Fn): Fn {
   for (const b of fn.blocks) {
     for (const op of b.ops) {

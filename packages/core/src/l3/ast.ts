@@ -552,6 +552,16 @@ export interface SFn {
    *  legalization env (exprCType) but NEVER declared by a backend: the project's own headers
    *  declare them, exactly like every other global name asmlift emits. */
   globals?: { name: string; type: IrType }[];
+  /** The globals this function names that the declaration context declares with no volatile byte
+   *  — in the object, and in what it points at where it is a pointer — and that the symbol map
+   *  does not qualify either (symbols.ts `declaredPlainThroughout`): the declarations add no
+   *  qualifier to a read of one, or through one, beyond what the expression spells. The source may
+   *  still have read through a cast of one as volatile (`((volatile struct T *)gT)->n` over
+   *  `extern void *gT;`), so a reader that merges two reads asks the expressions too
+   *  (`exprReadsVolatile`): two printed with no qualifier are one read in C.
+   *  Absent with no context: a global no declaration covers may be volatile in a header this lift
+   *  never read. Sorted by name. */
+  plainGlobals?: string[];
   /** The function-scope statics this function DEFINES (structure/local-statics.ts), declared at
    *  the top of its body ahead of the locals. Unlike `globals`, the backend declares these: no
    *  header does, because the source defined them here. */

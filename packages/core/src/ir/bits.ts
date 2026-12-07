@@ -739,6 +739,51 @@ export function provableBits(ctx: BitsCtx, v: Value): number {
   return m !== null && m >= 0 ? 32 - Math.clz32(m) : 32;
 }
 
+/** THE BITS A VALUE MAY SET: a mask no execution's word has a bit outside, or all 32 where nothing
+ *  narrows it. Where `provableBits` bounds the top bit, this keeps the bottom too, which is what a
+ *  value already seated at its place in a word needs (`x & 0xff00` sets nothing outside byte 1):
+ *    · a constant is itself; an `and` leaves what every operand may set, an `or` or `xor` what any may;
+ *    · a shift by a constant moves the mask, zero-filled; a zero extension cuts it to its width;
+ *    · a block parameter in `incoming` (`incomingArgs`) is what any of its in-edges passes — one that
+ *      is reached again while being read is a loop, and is all 32;
+ *    · anything else is the low bits `provableBits` bounds it to. */
+export function possibleBits(
+  ctx: BitsCtx & { incoming?: ReadonlyMap<Value, readonly (Value | undefined)[]> },
+  v: Value,
+  reading: ReadonlySet<Value> = new Set(),
+): number {
+  const d = ctx.defs.get(v);
+  const of = (o: Value) => possibleBits(ctx, o, reading);
+  const imm = d !== undefined && typeof d.attrs.imm === 'number' ? (d.attrs.imm as number) : undefined;
+  if (d === undefined) {
+    const edges = ctx.incoming?.get(v);
+    if (edges !== undefined && edges.length > 0 && !reading.has(v)) {
+      const inner = new Set(reading).add(v);
+      return edges.reduce((m, a) => m | (a === undefined ? -1 : possibleBits(ctx, a, inner)), 0);
+    }
+  } else if (!ctx.materialize?.has(d) && (ctx.bound?.(d) ?? null) === null) {
+    const k = constMask(ctx, v);
+    if (k !== null) {
+      return k;
+    }
+    if (d.opcode === 'and' && d.operands.length > 0) {
+      return d.operands.reduce((m, o) => m & of(o), imm ?? -1);
+    }
+    if ((d.opcode === 'or' || d.opcode === 'xor') && d.operands.length > 0) {
+      return d.operands.reduce((m, o) => m | of(o), imm ?? 0);
+    }
+    if ((d.opcode === 'shl' || d.opcode === 'shr_u') && d.operands.length === 1 && imm !== undefined) {
+      return imm < 0 || imm > 31 ? -1 : d.opcode === 'shl' ? of(d.operands[0]) << imm : of(d.operands[0]) >>> imm;
+    }
+    if (d.opcode === 'zext' && d.operands.length === 1 && typeof d.attrs.width === 'number') {
+      const w = d.attrs.width as number;
+      return of(d.operands[0]) & (w >= 32 ? -1 : 2 ** w - 1);
+    }
+  }
+  const n = provableBits(ctx, v);
+  return n >= 32 ? -1 : 2 ** n - 1;
+}
+
 // LINEAR FORMS AND STRIDED RANGES — "which words may this value be", for a caller that asks
 // whether a computed address can land on one register (frontend/frame-objects.ts: a store after a
 // DMA arming that may hit the channel's control halfword, a word store that hands an address to a
@@ -1656,6 +1701,8 @@ export interface DemandedBitsIndex {
   readonly defs: ReadonlyMap<Value, Op>;
   readonly readers: ReadonlyMap<Value, readonly Op[]>;
   readonly params: ReadonlyMap<Value, readonly Value[]>;
+  /** the word each mask operand asked about always holds (`constWord`), or null */
+  readonly masks: Map<Value, number | null>;
 }
 
 export function demandedBitsIndex(fn: Fn): DemandedBitsIndex {
@@ -1673,22 +1720,27 @@ export function demandedBitsIndex(fn: Fn): DemandedBitsIndex {
       }
     }
   }
-  return { defs, readers, params };
+  return { defs, readers, params, masks: new Map() };
 }
 
 /** THE BITS OF `root` ANY READER NEEDS, as a mask: a store of W bytes needs the low 8W bits of the
  *  value it stores, a `zext` of W bits its operand's low W bits its own readers need, a `sext` those
- *  and its sign bit where they need any bit above, a constant mask and the bitwise ops pass their
- *  readers' bits through, a shift by a constant moves them, an add, a subtract or a multiply needs
- *  every bit up to its readers' highest, since a carry only travels up, and a join needs what its
- *  parameter's readers need. Every other reader — a compare, a call, an address, a shift's count —
+ *  and its sign bit where they need any bit above, an `and` with a constant passes its readers'
+ *  bits the constant keeps and an `or` with one those it leaves clear (the constant is whatever
+ *  `constWord` reads: a pool word, agbcc's `mov r1, #0xff; lsl r1, #0x18`), the other bitwise ops
+ *  pass their readers' bits through, a shift by a constant moves them, an add, a subtract or a
+ *  multiply needs every bit up to its readers' highest, since a carry only travels up, and a join
+ *  needs what its parameter's readers need. Every other reader — a compare, a call, an address, a shift's count —
  *  needs all 32, and so does a join that reaches itself again. A `ret` needs none where the
  *  function's own declaration returns nothing (`voidOwn`), all 32 otherwise. A value nothing reads
  *  needs none: a caller for which an unseen reader may exist checks for a use itself.
  *
  *  Asked whether a caller reads a register-returned struct's word past the struct
- *  (frontend/register-struct-call.ts), and whether any use of a narrow load reads the bits its
- *  extension fills (structure/declared-storage.ts `extensionImmaterial`). */
+ *  (frontend/register-struct-call.ts), whether any use of a narrow load reads the bits its
+ *  extension fills (structure/declared-storage.ts `extensionImmaterial`), and whether a never-set
+ *  register reaches anything at all: the word agbcc builds a returned struct in, once member
+ *  inserts have replaced every bit of it (frontend/own-struct-return.ts `storeInsertedMembers`,
+ *  pipeline.ts `readDroppedArgRegs`). */
 export function demandedBits(
   fn: Fn,
   root: Value,
@@ -1731,10 +1783,23 @@ export function demandedBitsAt(
 }
 
 /** The bits of `v` the reader `op` needs, given what its result's readers need (`out`). */
-function readerNeed({ defs }: DemandedBitsIndex, op: Op, v: Value, voidOwn: boolean, of: (r: Value) => number): number {
+function readerNeed(index: DemandedBitsIndex, op: Op, v: Value, voidOwn: boolean, of: (r: Value) => number): number {
+  const { defs, masks } = index;
   const constOf = (x: Value | undefined): number | undefined => {
     const d = x === undefined ? undefined : defs.get(x);
     return d?.opcode === 'const' && typeof d.attrs.value === 'number' ? d.attrs.value >>> 0 : undefined;
+  };
+  // the constant the other operand of an `and` or an `or` always is, as an unsigned word
+  const mask = (): number | undefined => {
+    if (other === undefined || other === v) {
+      return undefined;
+    }
+    let c = masks.get(other);
+    if (c === undefined) {
+      c = constWord(index, other);
+      masks.set(other, c);
+    }
+    return c === null ? undefined : c >>> 0;
   };
   const upTo = (d: number): number => (d === 0 ? 0 : d >= 0x80000000 ? FULL : lowBits(32 - Math.clz32(d)));
   const out = () => (op.results.length === 1 ? of(op.results[0]) : FULL);
@@ -1758,10 +1823,13 @@ function readerNeed({ defs }: DemandedBitsIndex, op: Op, v: Value, voidOwn: bool
       return ((d & lowBits(width)) | ((d & ~lowBits(width)) >>> 0 !== 0 ? 2 ** (width - 1) : 0)) >>> 0;
     }
     case 'and': {
-      const c = other === v ? undefined : (imm ?? constOf(other));
+      const c = imm ?? mask();
       return c === undefined ? out() : (out() & c) >>> 0;
     }
-    case 'or':
+    case 'or': {
+      const c = mask();
+      return other === v ? FULL : c === undefined ? out() : (out() & ~c) >>> 0;
+    }
     case 'xor':
     case 'not':
       return other === v ? FULL : out();

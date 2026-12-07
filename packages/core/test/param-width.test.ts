@@ -328,6 +328,15 @@ describe('the declaration witness', () => {
     expect(ARMV4T_AGBCC.compilerBehaviors.narrowParamWitness).toBe('prologue-extension');
   });
 
+  test('…but not where the lift deleted body code the machine ran ahead of the extension', () => {
+    // frontend/own-struct-return.ts `readBehind`: the member inserts ahead of a wide parameter's cast
+    const fn = parse(PROLOGUE_SEXT);
+    fn.paramEvidence = new Map([
+      [fn.blocks[0].params[0], { deadHome: false, selfRedefined: false, behindDeleted: true }],
+    ]);
+    expect(narrowEntryParams(fn, 'prologue-extension')).toBe(0);
+  });
+
   test('a homing compiler narrows the parameter it HOMED and widened in place', () => {
     expect(narrowEntryParams(declared(), 'home-store-and-in-place')).toBe(1);
     expect(MIPS_IDO.compilerBehaviors.narrowParamWitness).toBe('home-store-and-in-place');
