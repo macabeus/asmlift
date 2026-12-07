@@ -24,7 +24,9 @@
  *  own folds orphan is never counted — save one the frontend orphans itself by dropping a spill
  *  nothing reloads, which `spilled` refuses. One use the pass counts is not one here: the operand of the
  *  `ret` of a function its OWN declaration says is void, which the structurer suppresses — the
- *  read-back that ends `void f(int b) { REG = b; REG; }` is in the return register at `bx lr`.
+ *  read-back that ends `void f(int b) { REG = b; REG; }` is in the return register at `bx lr`. Nor
+ *  is a join that carries a value nowhere else: `void f(int d) { if (d) { gN = 1; REG; } else gN =
+ *  2; }` reaches that `ret` through a block parameter, which nothing but the `ret` reads.
  *
  *  THE READS ARE DECIDED OUTERMOST FIRST. A dead read whose value, through dead ops, is the address
  *  of another dead read waits until that one is decided: kept, it is a use, and the inner read is
@@ -568,19 +570,52 @@ export function pinDeadReads(
     op.successors[0].args.length === op.successors[1].args.length &&
     op.successors[0].args.every((a, i) => a === op.successors[1].args[i]);
   const usesOperands = (op: Op): boolean => !(voidReturn && op.opcode === 'ret') && !choosesNothing(op);
+  // The joins that carry a value to a void function's `ret`: a block parameter that is its operand,
+  // or one passed to such a parameter. None is a use of its arguments unless something else reads
+  // it (`deadOps`), and what a gate asks of a value is asked of the values it joins.
+  const joinedFrom = new Map<Value, Value[]>();
+  const joinsOf = new Map<Value, Value[]>();
+  for (const b of irBlocks) {
+    for (const op of b.ops) {
+      for (const s of op.successors) {
+        s.args.forEach((a, i) => {
+          const param = s.block.params[i] as Value | undefined;
+          if (param !== undefined) {
+            joinedFrom.set(param, [...(joinedFrom.get(param) ?? []), a]);
+            joinsOf.set(a, [...(joinsOf.get(a) ?? []), param]);
+          }
+        });
+      }
+    }
+  }
+  const toVoidRet = new Set<Value>();
+  const carry = (v: Value): void => {
+    if (joinedFrom.has(v) && !toVoidRet.has(v)) {
+      toVoidRet.add(v);
+      joinedFrom.get(v)!.forEach(carry);
+    }
+  };
+  if (voidReturn) {
+    irBlocks.forEach((b) => b.ops.forEach((op) => op.opcode === 'ret' && op.operands.forEach(carry)));
+  }
+  const joinUses = (param: Value): boolean => !toVoidRet.has(param);
   const isRead = (op: Op): boolean => op.opcode === 'load' || op.opcode === 'aload';
   const decided = new Set<Op>();
   for (;;) {
-    const dead = deadOps(irBlocks, usesOperands);
+    const dead = deadOps(irBlocks, usesOperands, joinUses);
     // The dead ops whose value reaches one of `values`, through the dead ops it feeds: an extension
     // of the read a register holds is the read held.
     const reaching = (values: ReadonlySet<Value> | undefined): Set<Op> => {
       const out = new Set<Op>();
+      const joins = new Set<Value>();
       const walk = (v: Value): void => {
         const d = defOf.get(v);
         if (d !== undefined && dead.has(d) && !out.has(d)) {
           out.add(d);
           d.operands.forEach(walk);
+        } else if (toVoidRet.has(v) && !joins.has(v)) {
+          joins.add(v);
+          joinedFrom.get(v)!.forEach(walk);
         }
       };
       values?.forEach(walk);
@@ -589,6 +624,7 @@ export function pinDeadReads(
     const open = [...dead].filter((op) => isRead(op) && !decided.has(op));
     // A read that, through dead ops, computes another open read's address waits for it.
     const feeds = new Set<Op>();
+    const fedJoins = new Set<Value>();
     const feed = (v: Value): void => {
       const d = defOf.get(v);
       if (d !== undefined && dead.has(d) && !feeds.has(d)) {
@@ -596,6 +632,9 @@ export function pinDeadReads(
         if (!isRead(d)) {
           d.operands.forEach(feed);
         }
+      } else if (toVoidRet.has(v) && !fedJoins.has(v)) {
+        fedJoins.add(v);
+        joinedFrom.get(v)!.forEach(feed);
       }
     };
     open.forEach((r) => r.operands.forEach(feed));
@@ -627,6 +666,11 @@ export function pinDeadReads(
           out.addresses = true;
         } else {
           out.computed = true;
+        }
+      }
+      for (const join of joinsOf.get(v) ?? []) {
+        if (toVoidRet.has(join) && depth < 8) {
+          usesOf(join, out, depth + 1);
         }
       }
       return out;

@@ -1522,7 +1522,21 @@ localized _there_ instead of surfacing three stages later as mysterious wrong C.
   for a read of an object the symbol map or the declaration context declares volatile. A pinned access through a named global
   and a declared read are counted for re-runs only, because their qualifier may be the declaration,
   which leaves nothing in the tree to find; a declared read or store that reaches its object through
-  a cast with no `volatile` is refused, since the cast's pointee drops the declaration's qualifier. The
+  a cast with no `volatile` is refused, since the cast's pointee drops the declaration's qualifier. A
+  declared access whose address names no one object (a join of two globals' addresses, a pointer
+  stepped along the object, a pointer global's pointee) is spelled through a qualified cast of that
+  address, so it is counted as a pinned access at `?` is, read or write: for both rules where some
+  address it may be is no named global's, and for re-runs only where every one is, since a tree
+  that copies the join into its arms reaches each object by name. A declared access of an object
+  the asm also accesses unstamped is skipped under its object's key, since nothing tells the
+  renders apart; where pinned accesses are judged, the renders of that object through a qualified
+  cast of its address are counted under `skipped:r:<object>` or `skipped:w:<object>`, and on a
+  path are at most its skipped accesses plus the pinned accesses through its name, which leave
+  the `?` count for that one, plus the accesses through a join of named globals that may be that
+  object's, which a tree that copies the join into its arms spells so. None of them is owed, as
+  each may render by the object's name. Such a copy spends the join's unit, so every qualified
+  render of one direction on a path is also counted under one key (`qualified:r`,
+  `qualified:w`), and is at most the pinned and skipped accesses of that direction together. The
   `opaque` ops standing in for unmodelled instructions are checked as never dropped. It is the odd
   one out and worth the attention: the other four check L3 against _itself_, so they catch a tree
   that is ill-formed. This one checks L3 against the L2 graph it came from, which is the only way to
@@ -1546,7 +1560,10 @@ localized _there_ instead of surfacing three stages later as mysterious wrong C.
   loop changes, or a second cell's write IDO cannot tell apart from it keeps it (a constant
   address's beside any other, a symbol's only beside a pointer's, a pointer's beside any but one
   through the same pointer). A level that keeps loop-invariant code
-  (`keepsLoopInvariantReads`) moves neither.
+  (`keepsLoopInvariantReads`) moves neither. A function that counts nothing but declared accesses
+  with no one object is not judged: the allowlist has no keep for a poll through a pointer read
+  from memory or a join of symbols, beside which agbcc keeps a byte store in the loop, and it
+  refuses that loop wherever the function counts anything else (a known gap).
 
 **What the effect contract counts is decided once, below it.** Whether an op must run where, and
 as often as, the asm ran it is a fact about the OP, and

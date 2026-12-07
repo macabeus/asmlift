@@ -198,13 +198,23 @@ export function deletableWhenDead(op: Op): boolean {
  *
  *  `usesOperands` says whether an op's operands are uses at all. Every op's are, for `dce`; the pin
  *  passes the one exception a declaration makes: the `ret` of a function its own prototype declares
- *  void, whose operand the structurer suppresses (structure/analysis.ts `indexUses`). */
-export function deadOps(blocks: readonly Block[], usesOperands: (op: Op) => boolean = () => true): Set<Op> {
+ *  void, whose operand the structurer suppresses (structure/analysis.ts `indexUses`).
+ *
+ *  `joinUses` says whether a block parameter uses the arguments it is passed whatever reads it.
+ *  Each does, for `dce`, which deletes no parameter. One that does not uses them only where a kept
+ *  op reads it, as an operand that counts or as an argument to a parameter that is used: the pin
+ *  passes the joins that carry a value to that unused `ret` operand. */
+export function deadOps(
+  blocks: readonly Block[],
+  usesOperands: (op: Op) => boolean = () => true,
+  joinUses: (param: Value) => boolean = () => true,
+): Set<Op> {
   const dead = new Set<Op>();
   let changed = true;
   while (changed) {
     changed = false;
     const used = new Set<Value>();
+    const feeds: [Value, Value][] = [];
     for (const b of blocks) {
       for (const op of b.ops) {
         if (dead.has(op)) {
@@ -216,9 +226,24 @@ export function deadOps(blocks: readonly Block[], usesOperands: (op: Op) => bool
           }
         }
         for (const s of op.successors) {
-          for (const a of s.args) {
-            used.add(a);
-          }
+          s.args.forEach((a, i) => {
+            const param = s.block.params[i] as Value | undefined;
+            if (param === undefined || joinUses(param)) {
+              used.add(a);
+            } else {
+              feeds.push([param, a]);
+            }
+          });
+        }
+      }
+    }
+    // An argument is used where its parameter is, to a fixed point over the joins.
+    for (let grew = feeds.length > 0; grew;) {
+      grew = false;
+      for (const [param, a] of feeds) {
+        if (used.has(param) && !used.has(a)) {
+          used.add(a);
+          grew = true;
         }
       }
     }

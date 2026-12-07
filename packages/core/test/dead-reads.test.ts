@@ -790,6 +790,101 @@ describe('the gates', () => {
     expect(run()).toBeUndefined();
   });
 
+  // agbcc of `extern unsigned char gCount; void f(int d) { if (d) { gCount = 1; *(volatile unsigned
+  // short *)0x4000006; } else { gCount = 2; } }`: the read is in r0 on one path to the `bx lr` and a
+  // constant on the other, so the `ret` reads the join of the two.
+  describe('a read carried to a declared void return through a join', () => {
+    const joined = (also: (carried: ReturnType<typeof mkValue>) => Op[]) => {
+      const base = constAt(0x04000006);
+      const v = mkValue(T.unk(32));
+      const two = mkOp('const', { results: [mkValue(T.unk(32))], attrs: { value: 2 } });
+      const carried = mkValue(T.unk(32));
+      const load = mkOp('load', { operands: [base.results[0]], results: [v], attrs: { off: 0, width: 2 } });
+      const exit: Block = { params: [carried], ops: [...also(carried), mkOp('ret', { operands: [carried] })] };
+      const arm: Block = { params: [], ops: [base, load, mkOp('br', { successors: [{ block: exit, args: [v] }] })] };
+      const other: Block = { params: [], ops: [two, mkOp('br', { successors: [{ block: exit, args: two.results }] })] };
+      const entry: Block = {
+        params: [],
+        ops: [
+          mkOp('cond_br', {
+            operands: [mkValue(T.unk(32))],
+            successors: [
+              { block: arm, args: [] },
+              { block: other, args: [] },
+            ],
+          }),
+        ],
+      };
+      return { blocks: [entry, arm, other, exit], load };
+    };
+
+    test('the join is no use, and the read is stamped', () => {
+      const run = (own?: { returnsVoid: true }) => {
+        const { blocks, load } = joined(() => []);
+        pinDeadReads(blocks, ARMV4T_AGBCC, { own });
+        return load.attrs.volatile;
+      };
+      expect(run({ returnsVoid: true })).toBe(true);
+      expect(run()).toBeUndefined();
+    });
+
+    test('a join an effect reads too is a use', () => {
+      const { blocks, load } = joined((carried) => [
+        mkOp('store', { operands: [mkValue(T.unk(32)), carried], attrs: { off: 0, width: 4 } }),
+      ]);
+      pinDeadReads(blocks, ARMV4T_AGBCC, { own: { returnsVoid: true } });
+      expect(load.attrs.volatile).toBeUndefined();
+    });
+
+    test('what a gate asks of the join is asked of the read: one the machine computed with stays plain', () => {
+      const { blocks, load } = joined((carried) => [
+        mkOp('add', { operands: [carried, carried], results: [mkValue(T.unk(32))] }),
+      ]);
+      pinDeadReads(blocks, ARMV4T_AGBCC, { own: { returnsVoid: true } });
+      expect(load.attrs.volatile).toBeUndefined();
+    });
+
+    test('a join a compare consumed leaves the read plain', () => {
+      const { blocks, load } = joined(() => []);
+      const carried = blocks[3].params[0];
+      pinDeadReads(blocks, ARMV4T_AGBCC, { own: { returnsVoid: true }, compared: new Set([carried]) });
+      expect(load.attrs.volatile).toBeUndefined();
+    });
+
+    test('compiled: the read is spelled on its own path', () => {
+      const asm = [
+        '\t.code\t16',
+        '\t.thumb_func',
+        'e4:',
+        '\tcmp\tr0, #0',
+        '\tbeq\t.L3',
+        '\tldr\tr1, .L5',
+        '\tmov\tr0, #0x1',
+        '\tstrb\tr0, [r1]',
+        '\tldr\tr0, .L5+0x4',
+        '\tldrh\tr0, [r0]',
+        '\tb\t.L4',
+        '\t.align\t2, 0',
+        '.L5:',
+        '\t.word\tgCount',
+        '\t.word\t0x4000006',
+        '.L3:',
+        '\tldr\tr1, .L7',
+        '\tmov\tr0, #0x2',
+        '\tstrb\tr0, [r1]',
+        '.L4:',
+        '\tbx\tlr',
+        '\t.align\t2, 0',
+        '.L7:',
+        '\t.word\tgCount',
+      ].join('\n');
+      const source = decompile('e4', asm, ARMV4T_AGBCC, {
+        prototypes: { e4: { params: ['s32'], returnsVoid: true } },
+      }).source;
+      expect(source).toMatch(/gCount = 1;\n\s*\*\(volatile u16 \*\)(0x4000006|67108870);\n\s*} else {/);
+    });
+  });
+
   test('the refusals are REPORTED: a tallied table counts each one by its gate', () => {
     const t = tallying(DEAD_READ_GATES);
     const frame = mkOp('laddr', {
