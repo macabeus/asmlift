@@ -393,3 +393,43 @@ describe('a pointer stepped up from a capture before the loop', () => {
     expect(() => decompile('walkcall', src, ARMV4T_AGBCC, { prototypes: untyped })).toThrow(/the store to \[sp,#0\]/);
   });
 });
+
+// agbcc prints a constant move down as `sub` (thumb.md addsi3 prints `(plus rD (const_int -k))` as
+// `sub %0, %0, #%n2`), so a pointer the source forms below an array at [sp,#0) is a frame address
+// below sp: `mov r5, sp / sub r5, #0x4` for `a - 1`, and `(b - 3)[i]` an index sum moved down after
+// the index is added. The Thumb frontend follows the `sub` as it follows an `add` (`thumb.ts`
+// `frameAddressDefined`), and the frame audit folds it (`foldMovedCaptures`), so the base is a
+// capture at [sp,#-4), where no word of this frame lies.
+describe('a base agbcc forms below sp', () => {
+  const PROTOS = {
+    use: { params: ['u32', 's32'], returnsVoid: true },
+    use1: { params: ['u32'], returnsVoid: true },
+    usep: { params: ['u32 *'], returnsVoid: true },
+    kr: { returns: 'int' },
+  };
+  const noRebase = {
+    ...ARMV4T_AGBCC,
+    compilerBehaviors: { ...ARMV4T_AGBCC.compilerBehaviors, captureBelowLocalsRebases: undefined },
+  };
+
+  test('agbcc forms it with `sub`, moving a capture or an index sum down', () => {
+    expect(lines('subhand')).toEqual(expect.arrayContaining(['mov\tr5, sp', 'sub\tr5, r5, #0x4', 'add\tr4, r4, r5']));
+    expect(lines('subst')).toEqual(expect.arrayContaining(['mov\tr2, sp', 'sub\tr2, r2, #0x4', 'str\tr1, [r0]']));
+    expect(lines('subbm3')).toEqual(
+      expect.arrayContaining(['add\tr1, sp, #0x8', 'add\tr1, r0, r1', 'sub\tr1, r1, #0xc']),
+    );
+    expect(lines('subkr3')).toEqual(
+      expect.arrayContaining(['add\tr0, r0, sp', 'add\tr0, r0, #0x4', 'sub\tr0, r0, #0xc', 'str\tr0, [sp]']),
+    );
+  });
+
+  test('the frontend follows the `sub` to a capture below sp, which no per-object frame holds', () => {
+    // subhand hands the base to `usep` before reading through it: the escape is the frame from
+    // [sp,#0] up, so the outgoing-argument analysis takes neither stored word for an argument
+    for (const fn of ['subhand', 'subprew', 'subbm3', 'subst']) {
+      expect(() => decompile(fn, source(fn), noRebase, { prototypes: PROTOS })).toThrow(
+        'the captured address at [sp,#-4) is below the reserved local area',
+      );
+    }
+  });
+});

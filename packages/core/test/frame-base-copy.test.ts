@@ -125,7 +125,7 @@ describe('a `mov rD, sp` addressed through is a frame base, not a capture', () =
     // also a source. That is address arithmetic on the frame base — the shape a computed `add rD,
     // sp, #k` is refused for — and it must not pass as a plain redefinition of rD.
     expect(() => lift(SPILL)).not.toThrow();
-    expect(() => lift(edit('\tldr\tr3, [r0, #0x4]\n', '\tsub\tr3, #0x4\n'))).toThrow(CAPTURE);
+    expect(() => lift(edit('\tldr\tr3, [r0, #0x4]\n', '\tsub\tr3, r1\n'))).toThrow(CAPTURE);
     expect(() => lift(edit('\tldr\tr3, [r0, #0x4]\n', '\tand\tr3, r1\n'))).toThrow(CAPTURE);
   });
 
@@ -145,8 +145,11 @@ describe('a `mov rD, sp` addressed through is a frame base, not a capture', () =
     expect(() => liftUndeclared(moved('\tadd\tr2, #0x4\n'))).toThrow(
       /the call 'bl g' in block 'f' has no prototype, r2 holds a value and r1 holds none/,
     );
-    // a move DOWN is not one: nothing spells a negative frame offset, and `sub` stays arithmetic
-    expect(() => lift(moved('\tsub\tr2, #0x4\n'))).toThrow(/the captured address flows into `sub`/);
+    // a move DOWN is one too, agbcc's `sub rD, #k` (thumb.md addsi3 prints a negative constant so):
+    // here it lands below sp, beneath every word of this frame, and the access through it refuses
+    expect(() => lift(moved('\tsub\tr2, #0x4\n'))).toThrow(
+      /the captured address at \[sp,#-4\) is below the reserved local area/,
+    );
   });
 
   test('a WORD access through a capture is not this shape — the outgoing arguments live there', () => {

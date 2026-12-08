@@ -1128,3 +1128,251 @@ walkbefore:
 	.word	gI
 .Lfe23:
 	.size	 walkbefore,.Lfe23-walkbefore
+	.align	2, 0
+	.globl	subhand
+	.type	 subhand,function
+	.thumb_func
+subhand:
+	push	{r4, r5, lr}
+	add	sp, sp, #-0x8
+	add	r4, r0, #0
+	mov	r5, sp
+	sub	r5, r5, #0x4
+	ldr	r0, .L116
+	ldr	r0, [r0]
+	str	r0, [sp]
+	ldr	r0, .L116+0x4
+	ldr	r0, [r0]
+	str	r0, [sp, #0x4]
+	add	r0, r5, #0
+	bl	usep
+	lsl	r4, r4, #0x2
+	add	r4, r4, r5
+	ldr	r0, [r4]
+	bl	use1
+	add	sp, sp, #0x8
+	pop	{r4, r5}
+	pop	{r0}
+	bx	r0
+.L117:
+	.align	2, 0
+.L116:
+	.word	gA
+	.word	gB
+.Lfe24:
+	.size	 subhand,.Lfe24-subhand
+	.align	2, 0
+	.globl	subprew
+	.type	 subprew,function
+	.thumb_func
+subprew:
+	push	{lr}
+	add	sp, sp, #-0xc
+	mov	r2, sp
+	sub	r2, r2, #0x4
+	mov	r1, #0x0
+	ldr	r0, .L124
+	ldr	r3, [r0]
+.L122:
+	add	r2, r2, #0x4
+	add	r0, r3, r1
+	str	r0, [r2]
+	add	r1, r1, #0x1
+	cmp	r1, #0x2
+	ble	.L122	@cond_branch
+	ldr	r0, [sp]
+	ldr	r1, [sp, #0x4]
+	add	r0, r0, r1
+	ldr	r1, [sp, #0x8]
+	bl	use
+	add	sp, sp, #0xc
+	pop	{r0}
+	bx	r0
+.L125:
+	.align	2, 0
+.L124:
+	.word	gA
+.Lfe25:
+	.size	 subprew,.Lfe25-subprew
+	.align	2, 0
+	.globl	subbm3
+	.type	 subbm3,function
+	.thumb_func
+subbm3:
+	push	{lr}
+	add	sp, sp, #-0x10
+	ldr	r1, .L127
+	ldr	r1, [r1]
+	str	r1, [sp]
+	ldr	r1, .L127+0x4
+	ldr	r1, [r1]
+	str	r1, [sp, #0x4]
+	ldr	r1, .L127+0x8
+	ldr	r1, [r1]
+	str	r1, [sp, #0x8]
+	ldr	r1, .L127+0xc
+	ldr	r2, [r1]
+	add	r1, sp, #0x8
+	str	r2, [r1, #0x4]
+	lsl	r0, r0, #0x2
+	add	r1, r0, r1
+	sub	r1, r1, #0xc
+	ldr	r2, [r1]
+	add	r0, r0, sp
+	ldr	r1, [r0]
+	add	r0, r2, #0
+	bl	use
+	add	sp, sp, #0x10
+	pop	{r0}
+	bx	r0
+.L128:
+	.align	2, 0
+.L127:
+	.word	gA
+	.word	gB
+	.word	gC
+	.word	gD
+.Lfe26:
+	.size	 subbm3,.Lfe26-subbm3
+	.align	2, 0
+	.globl	subst
+	.type	 subst,function
+	.thumb_func
+subst:
+	push	{lr}
+	add	sp, sp, #-0x8
+	mov	r2, sp
+	sub	r2, r2, #0x4
+	ldr	r1, .L130
+	ldr	r1, [r1]
+	str	r1, [sp]
+	ldr	r1, .L130+0x4
+	ldr	r1, [r1]
+	str	r1, [sp, #0x4]
+	lsl	r0, r0, #0x2
+	add	r0, r0, r2
+	ldr	r1, .L130+0x8
+	ldr	r1, [r1]
+	str	r1, [r0]
+	ldr	r0, [sp]
+	ldr	r1, [sp, #0x4]
+	bl	use
+	add	sp, sp, #0x8
+	pop	{r0}
+	bx	r0
+.L131:
+	.align	2, 0
+.L130:
+	.word	gA
+	.word	gB
+	.word	gC
+.Lfe27:
+	.size	 subst,.Lfe27-subst
+	.align	2, 0
+	.globl	subkr2
+	.type	 subkr2,function
+	.thumb_func
+subkr2:
+	push	{lr}
+	add	sp, sp, #-0x10
+	mov	r2, sp
+	sub	r2, r2, #0x4
+	ldr	r1, .L133
+	ldr	r1, [r1]
+	str	r1, [sp, #0x4]
+	ldr	r1, .L133+0x4
+	ldr	r1, [r1]
+	str	r1, [sp, #0x8]
+	ldr	r1, .L133+0x8
+	ldr	r1, [r1]
+	str	r1, [sp, #0xc]
+	lsl	r0, r0, #0x2
+	add	r0, r0, r2
+	ldr	r0, [r0]
+	str	r0, [sp]
+	mov	r0, #0x1
+	mov	r1, #0x2
+	mov	r2, #0x3
+	mov	r3, #0x4
+	bl	kr
+	add	sp, sp, #0x10
+	pop	{r1}
+	bx	r1
+.L134:
+	.align	2, 0
+.L133:
+	.word	gA
+	.word	gB
+	.word	gC
+.Lfe28:
+	.size	 subkr2,.Lfe28-subkr2
+	.align	2, 0
+	.globl	subkr3
+	.type	 subkr3,function
+	.thumb_func
+subkr3:
+	push	{lr}
+	add	sp, sp, #-0x10
+	ldr	r1, .L136
+	ldr	r1, [r1]
+	str	r1, [sp, #0x4]
+	ldr	r1, .L136+0x4
+	ldr	r1, [r1]
+	str	r1, [sp, #0x8]
+	ldr	r1, .L136+0x8
+	ldr	r1, [r1]
+	str	r1, [sp, #0xc]
+	lsl	r0, r0, #0x2
+	add	r0, r0, sp
+	add	r0, r0, #0x4
+	sub	r0, r0, #0xc
+	ldr	r0, [r0]
+	str	r0, [sp]
+	mov	r0, #0x1
+	mov	r1, #0x2
+	mov	r2, #0x3
+	mov	r3, #0x4
+	bl	kr
+	add	sp, sp, #0x10
+	pop	{r1}
+	bx	r1
+.L137:
+	.align	2, 0
+.L136:
+	.word	gA
+	.word	gB
+	.word	gC
+.Lfe29:
+	.size	 subkr3,.Lfe29-subkr3
+	.align	2, 0
+	.globl	subkrh
+	.type	 subkrh,function
+	.thumb_func
+subkrh:
+	push	{r4, r5, lr}
+	add	sp, sp, #-0x8
+	add	r4, r0, #0
+	mov	r5, sp
+	sub	r5, r5, #0x4
+	ldr	r0, .L139
+	ldr	r0, [r0]
+	str	r0, [sp]
+	ldr	r0, .L139+0x4
+	ldr	r0, [r0]
+	str	r0, [sp, #0x4]
+	add	r0, r5, #0
+	bl	kr
+	lsl	r4, r4, #0x2
+	add	r4, r4, r5
+	ldr	r0, [r4]
+	add	sp, sp, #0x8
+	pop	{r4, r5}
+	pop	{r1}
+	bx	r1
+.L140:
+	.align	2, 0
+.L139:
+	.word	gA
+	.word	gB
+.Lfe30:
+	.size	 subkrh,.Lfe30-subkrh
