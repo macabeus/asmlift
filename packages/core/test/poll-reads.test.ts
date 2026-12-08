@@ -748,7 +748,7 @@ const E6_RELOCS = relocs([
 
 const AGBCC = targetFor('agbcc', ['-mthumb-interwork', '-O2', '-fhex-asm']).target;
 const prototypes = { g: { params: [], returnsVoid: true }, h: { params: ['u32'], returnsVoid: true } };
-const SINKS = 'a loop that polls a device register writes memory plain at an address the loop never changes';
+const SINKS = 'a loop that drives a device register writes memory plain at an address the loop never changes';
 
 describe('a poll read the compiler would move out of its loop is pinned volatile', () => {
   test('agbcc: a store-free DMA wait reads its register volatile', () => {
