@@ -472,7 +472,7 @@ export const DECLINE_CLASSES: DeclineClass[] = [
     // `dvrotpoll` on agbcc.
     key: 'poll-store',
     label: 'A device poll that writes memory plain where a recompile would write it once',
-    pattern: /a loop that polls a device register writes memory plain/,
+    pattern: /a loop that drives a device register writes memory plain/,
   },
   {
     // The effect contract's count of device-register accesses (contracts.ts, the `device` placement):
