@@ -1142,7 +1142,7 @@ describe('a class may not outlive the message it classifies', () => {
       'a read nothing uses at a level that keeps plain ones',
       'packages/core/src/frontend/dead-reads.ts',
     ],
-    ['poll-store', 'a loop that polls a device register writes memory plain', 'packages/core/src/contracts.ts'],
+    ['poll-store', 'a loop that drives a device register writes memory plain', 'packages/core/src/contracts.ts'],
     ['device-access-count', 'the machine made it and the source does not', 'packages/core/src/contracts.ts'],
     ['far-jump', 'would drop the lr write a', 'packages/core/src/frontend/thumb.ts'],
     ['far-jump', 'does not target a code label of this function', 'packages/core/src/frontend/thumb.ts'],

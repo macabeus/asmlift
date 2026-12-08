@@ -570,7 +570,7 @@ describe('a guard-fused wait on a pinned register', () => {
 
   test('a fused wait whose body stores plain where agbcc would sink it declines', () => {
     expect(() => decompile('p15', P15, ARMV4T_AGBCC, { prototypes })).toThrow(
-      "a loop that polls a device register writes memory plain at an address the loop never changes in 'p15'",
+      "a loop that drives a device register writes memory plain at an address the loop never changes in 'p15'",
     );
   });
 
@@ -584,7 +584,7 @@ describe('a guard-fused wait on a pinned register', () => {
 
   test('a jump-to-test wait whose body stores plain where agbcc would sink it declines', () => {
     expect(() => decompile('p17', P17, ARMV4T_AGBCC, { prototypes })).toThrow(
-      "a loop that polls a device register writes memory plain at an address the loop never changes in 'p17'",
+      "a loop that drives a device register writes memory plain at an address the loop never changes in 'p17'",
     );
   });
 

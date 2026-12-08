@@ -433,15 +433,15 @@ const plainWrite = (s: Stmt, ctx: TreeContext): s is Write =>
  *  the loop, or never on a run that does not go round, and its read counts are unchanged.
  *
  *  Judged over the tree as the recompile would read it, and REFUSED UNLESS THE TREE PROVES THE
- *  WRITE KEPT ({@link movedWrite}). Only a loop that renders a pinned device read is judged: a
- *  poll, the family the device pin exists for, whether its condition reads the register or its own
- *  body reads it into a local the condition tests (a rotated `v0 = REG; while (v0 & M) { …; v0 =
- *  REG; }`). Where the compiler hoists (`'hoists'`), which moves the write whatever the polled
- *  read's qualifier, a condition that reads a global is a poll too: IDO's `while (gF == 0) ((s32
- *  *)B)[5] = a0;` writes once ahead of the loop compiled against `extern volatile s32 gF;`, the
- *  declaration the lift's bare `gF` is printed for. A loop whose body only holds a device read, or
- *  a nested poll, is no poll: its writes are not judged here. A plain write at a fixed address in
- *  any other loop is the same hazard where its source was `volatile`, and is not judged here. */
+ *  WRITE KEPT ({@link movedWrite}). Only a loop that drives a device is judged, the family the
+ *  device pin exists for: a poll, whether its condition reads the register or its own body reads it
+ *  into a local the condition tests (a rotated `v0 = REG; while (v0 & M) { …; v0 = REG; }`), and a
+ *  loop whose own body renders a pinned access ({@link drivesDevice}), whatever its condition
+ *  tests. Where the compiler hoists (`'hoists'`), which moves the write whatever the polled read's
+ *  qualifier, a condition that reads a global is a poll too: IDO's `while (gF == 0) ((s32 *)B)[5]
+ *  = a0;` writes once ahead of the loop compiled against `extern volatile s32 gF;`, the declaration
+ *  the lift's bare `gF` is printed for. A plain write at a fixed address in a loop that drives no
+ *  device is the same hazard where its source was `volatile`, and is not judged here. */
 function sunkPollStore(s: Loop, ctx: TreeContext): Write | undefined {
   if (ctx.motion === undefined) {
     return undefined;
@@ -464,7 +464,25 @@ function sunkPollStore(s: Loop, ctx: TreeContext): Write | undefined {
   }
   const global = (k: string) => k.startsWith(DECLARED) && !ctx.locals.has(k.slice(DECLARED.length));
   const polls = deviceReads(polled).size > 0 || (ctx.motion === 'hoists' && [...polled.keys()].some(global));
-  return polls ? movedWrite(s, ctx.motion, ctx) : undefined;
+  return polls || drivesDevice(s, ctx) ? movedWrite(s, ctx.motion, ctx) : undefined;
+}
+
+/** Does the loop's own body (not a nested loop's, which is judged as its own loop) render a pinned
+ *  access, read or write, a device register's or a skipped volatile object's? Such a loop drives a
+ *  device whatever its condition tests: sa3's `ProcessOamBuffers` copies with `DmaCopy16` in a
+ *  `while (k >= 0)` loop, whose `dmaRegs[2];` read the dead-read pin keeps, and agbcc sinks its
+ *  three plain DMA stores out of that loop and serves the read from the last of them. */
+function drivesDevice(s: Loop, ctx: TreeContext): boolean {
+  const own: EffectCounts = new Map();
+  for (const st of ownStmts(loopStmts(s))) {
+    stmtEffects(st, own, ctx);
+  }
+  return [...own.keys()].some((k) => k.startsWith('device:') || k.startsWith('skipped:'));
+}
+
+/** The effects `s`'s own expressions render (not its nested statements'), into `into`. */
+function stmtEffects(s: Stmt, into: EffectCounts, ctx: TreeContext): void {
+  stmtExprs(s).forEach((e) => effectsInExpr(e, into, ctx, false, false, s.k === 'store' && e === s.lval));
 }
 
 /** The statements of `stmts` and those nested in them, short of a nested loop's. */
@@ -750,11 +768,11 @@ function countEffects(
       unreached.push(s);
     }
     const own: EffectCounts = new Map();
-    stmtExprs(s).forEach((e) => effectsInExpr(e, own, ctx, false, false, s.k === 'store' && e === s.lval));
+    stmtEffects(s, own, ctx);
     total = sum(total, own);
     if ((s.k === 'while' || s.k === 'dowhile' || s.k === 'for') && sunkPollStore(s, ctx) !== undefined) {
       throw new ContractError(
-        `a loop that polls a device register writes memory plain at an address the loop never changes ` +
+        `a loop that drives a device register writes memory plain at an address the loop never changes ` +
           `in '${ctx.name}' — the machine made that write each time round, and a recompile may keep ` +
           'the cell in a register and write it once outside the loop',
       );
