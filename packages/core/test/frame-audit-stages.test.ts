@@ -127,6 +127,46 @@ describe('foldMovedCaptures', () => {
     expect(blk.ops).not.toContain(a);
   });
 
+  // agbcc's `mov r2, sp / sub r2, #4` for `u32 *p = a - 1` (thumb.md addsi3 prints a negative
+  // constant as `sub`), and bm3's `add r1, sp, #8 / add r1, r0, r1 / sub r1, #12` for `(b - 3)[i]`
+  test('reads a `sub` of a constant from a capture as the capture at the difference', () => {
+    const a = laddr(0);
+    const k = konst(4);
+    const moved = mkOp('sub', { operands: [a.results[0], k.results[0]], results: [value()] });
+    const blk: Block = { params: [], ops: [a, k, moved, load(moved.results[0], 4, 4), ret()] };
+    const { laddrs, foldedHere } = foldMovedCaptures([blk], new Set());
+    expect(laddrs.map((op) => op.attrs.off)).toEqual([-4]);
+    expect(laddrs[0].results).toEqual(moved.results);
+    expect(foldedHere.has(laddrs[0])).toBe(true);
+    expect(blk.ops).not.toContain(a);
+  });
+
+  test('reads a `sub` of a constant from an index into a capture as the same index into the capture at the difference', () => {
+    const i = value();
+    const a = laddr(8);
+    const k = konst(12);
+    const sum = mkOp('add', { operands: [i, a.results[0]], results: [value()] });
+    const moved = mkOp('sub', { operands: [sum.results[0], k.results[0]], results: [value()] });
+    const read = load(moved.results[0], 0, 4);
+    const blk: Block = { params: [i], ops: [a, sum, k, moved, read, ret()] };
+    const { laddrs } = foldMovedCaptures([blk], new Set());
+    expect(laddrs.map((op) => op.attrs.off)).toEqual([-4]);
+    const def = blk.ops.find((op) => op.results[0] === read.operands[0])!;
+    expect(def.opcode).toBe('add');
+    expect(def.operands).toEqual([laddrs[0].results[0], i]);
+    expect(blk.ops).not.toContain(sum);
+  });
+
+  test('leaves a capture subtracted FROM a constant, which moves nothing', () => {
+    const a = laddr(4);
+    const k = konst(8);
+    const diff = mkOp('sub', { operands: [k.results[0], a.results[0]], results: [value()] });
+    const blk: Block = { params: [], ops: [a, k, diff, ret()] };
+    const { laddrs } = foldMovedCaptures([blk], new Set());
+    expect(laddrs).toEqual([a]);
+    expect(blk.ops).toContain(diff);
+  });
+
   test('keeps a capture nothing reads that no constant moved', () => {
     const a = laddr(0);
     const { laddrs, foldedHere } = foldMovedCaptures([{ params: [], ops: [a, ret()] }], new Set());

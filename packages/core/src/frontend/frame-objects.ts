@@ -1111,6 +1111,12 @@ function declaredStructs(irBlocks: readonly Block[]): FrameRange[] {
  *  the access is re-pointed at `add(laddr@(a+d), i)` with displacement 0, and the verdict does not
  *  depend on where the literal sits.
  *
+ *  A `sub` of a `const` from a capture or such a sum is the same move by the negated constant:
+ *  agbcc prints `(plus rD (const_int -k))` as `sub rD, #k` (thumb.md addsi3), so `u32 *p = a - 1`
+ *  is `mov r2, sp / sub r2, #0x4` and `(b - 3)[i]` with `b` at [sp,#8) is `add r1, sp, #0x8 / add
+ *  r1, r0, r1 / sub r1, #0xc`, a capture and an index at [sp,#-4). Where that lands is the
+ *  objects' rules' question (`belowRebaseRefusal`), not this fold's.
+ *
  *  Returns every `laddr` that survives, in block order. */
 function foldMovedCaptures(
   irBlocks: Block[],
@@ -1159,11 +1165,17 @@ function foldMovedCaptures(
           changed = true;
           return [object, moves, op];
         }
-        if (op.opcode !== 'add' || op.operands.length !== 2) {
+        // A `sub` of a `const` is the move by its negation: agbcc's `sub rD, #k` (`mov r2, sp / sub
+        // r2, #4` for `a - 1`) is thumb.md addsi3 printing `(plus rD (const_int -k))`. Only the
+        // minuend may be the capture or the sum.
+        const subtracted = op.opcode === 'sub' && op.operands.length === 2 ? constOf.get(y) : undefined;
+        if ((op.opcode !== 'add' && subtracted === undefined) || op.operands.length !== 2) {
           return [op];
         }
-        const base = laddrOf.get(x) ?? laddrOf.get(y);
-        const by = constOf.get(laddrOf.has(x) ? y : x);
+        const constAt = (v: Value): number | undefined =>
+          subtracted === undefined ? constOf.get(v) : v === y ? -subtracted : undefined;
+        const base = laddrOf.get(x) ?? (subtracted === undefined ? laddrOf.get(y) : undefined);
+        const by = constAt(laddrOf.has(x) ? y : x);
         if (base !== undefined && by !== undefined) {
           const off = ((base.attrs.off as number) + by) | 0;
           const object = mkOp('laddr', { results: op.results, attrs: { off } });
@@ -1173,7 +1185,7 @@ function foldMovedCaptures(
           changed = true;
           return [object];
         }
-        const index = base === undefined ? undefined : laddrOf.has(x) ? y : x;
+        const index = base === undefined || subtracted !== undefined ? undefined : laddrOf.has(x) ? y : x;
         if (base !== undefined && index !== undefined && !laddrOf.has(index)) {
           // a sum first seen here takes another pass: a use laid out in an EARLIER block was
           // visited before the sum was known, and is moved only on the next one
@@ -1183,8 +1195,8 @@ function foldMovedCaptures(
           }
           return [op];
         }
-        const sum = indexOf.get(x) ?? indexOf.get(y);
-        const k = constOf.get(indexOf.has(x) ? y : x);
+        const sum = indexOf.get(x) ?? (subtracted === undefined ? indexOf.get(y) : undefined);
+        const k = constAt(indexOf.has(x) ? y : x);
         if (sum === undefined || k === undefined || k === 0) {
           return [op];
         }
