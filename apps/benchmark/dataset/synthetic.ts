@@ -8846,6 +8846,62 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'void grv_dmaloop(int n, unsigned int src);',
     proto: { grv_dmaloop: { params: ['int', 'unsigned int'], returnsVoid: true } },
   },
+  // A READ WHOSE VALUE ONLY LEAVES A STORING POLL (frontend/poll-reads.ts `leavingReads`): the
+  // machine reads 0x3000104 each time round and the value is used only past the loop. Plain, the
+  // structurer would read it once where it is used; KMC gcc 2.7.2 loads it once ahead of the loop and
+  // IDO 7.1 reads it after the poll's, so it is pinned. mwcc keeps such a read beside a store and
+  // pins nothing in a storing loop (target.ts `keepsInvariantReadsBesideStores`), so its lift reads
+  // it once past the loop, as main's does.
+  {
+    sym: 'pollrd_last',
+    src:
+      'u32 pollrd_last(u32 a)\n{\n    u32 v;\n    do {\n        *(volatile u32 *)0x3000100 = a;\n' +
+      '        v = *(volatile u32 *)0x3000104;\n    } while (*(volatile u32 *)0x40000dc & 0x80000000);\n' +
+      '    return v + 1;\n}',
+    features: ['device-access', 'do-while'],
+    toolchains: [...ALL],
+    ctx: 'u32 pollrd_last(u32 a);',
+    proto: { pollrd_last: { params: ['u32'], returns: 'u32' } },
+  },
+  // …through a parameter, read ahead of the store the loop makes beside it: KMC schedules the read
+  // first, at a different offset of the same pointer, and nothing bars it from the use past the loop.
+  {
+    sym: 'pollrd_ptr',
+    src:
+      'u32 pollrd_ptr(u32 a, u32 *p)\n{\n    u32 v;\n    do {\n        p[0] = a;\n' +
+      '        v = ((volatile u32 *)p)[1];\n    } while (*(volatile u32 *)0x40000dc & 0x80000000);\n' +
+      '    return v;\n}',
+    features: ['device-access', 'pointer'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc'],
+    ctx: 'u32 pollrd_ptr(u32 a, u32 *p);',
+    proto: { pollrd_ptr: { params: ['u32', 'u32 *'], returns: 'u32' } },
+  },
+  // …a member read summed in a do-while no label ends, beside a member store agbcc keeps there
+  // (contracts.ts `unlabelledExitsOf`): the store stays plain to the poll-store rule, and the read
+  // beside it is still pinned, since `scan_loop` hoists it when plain.
+  {
+    sym: 'pollrd_member',
+    src:
+      'struct PollS { u32 w; u16 h; u8 b; u8 c; s32 v; };\n' +
+      's32 pollrd_member(struct PollS *p, u32 a)\n{\n    s32 s = 0;\n    do {\n' +
+      '        ((volatile struct PollS *)p)->v = a;\n        s += ((volatile struct PollS *)p)->h;\n' +
+      '    } while (*(volatile u16 *)0x4000006 != 160);\n    return s;\n}',
+    features: ['device-access', 'struct'],
+    toolchains: ['agbcc'],
+    ctx: 'struct PollS { u32 w; u16 h; u8 b; u8 c; s32 v; };\ns32 pollrd_member(struct PollS *p, u32 a);',
+    proto: { pollrd_member: { params: ['struct PollS *', 'u32'], returns: 's32' } },
+  },
+  // …and the store-free control: a header read of a loop that stores nothing is pinned as before.
+  {
+    sym: 'pollrd_nostore',
+    src:
+      'u32 pollrd_nostore(u32 a)\n{\n    u32 v;\n    do {\n        v = *(volatile u32 *)0x3000104;\n' +
+      '    } while (*(volatile u32 *)0x40000dc & 0x80000000);\n    return v;\n}',
+    features: ['device-access', 'do-while'],
+    toolchains: [...ALL],
+    ctx: 'u32 pollrd_nostore(u32 a);',
+    proto: { pollrd_nostore: { params: ['u32'], returns: 'u32' } },
+  },
   {
     sym: 'pollentry',
     src:
