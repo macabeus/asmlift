@@ -194,15 +194,22 @@ describe('a frame union is accessed only through its views', () => {
       width: 2,
       signed: false,
     };
-    const beside = (store: SFn['body'][number]): SFn =>
-      withRead(
-        read,
-        [{ k: 'assign', name: 'p0', value: { k: 'cast', to: T.ptr(T.u(16)), e: { k: 'addr', name: 'sp0' } } }, store],
-        [
-          { name: 'p0', type: T.ptr(T.u(16)) },
-          { name: 'pp', type: T.ptr(T.ptr(T.u(8))) },
-        ],
-      );
+    // the pointer the phi carries: the union's bytes on one path, a global's on the other
+    const toFrame: SFn['body'][number] = {
+      k: 'assign',
+      name: 'p0',
+      value: { k: 'cast', to: T.ptr(T.u(16)), e: { k: 'addr', name: 'sp0' } },
+    };
+    const toGlobal: SFn['body'][number] = {
+      k: 'assign',
+      name: 'p0',
+      value: { k: 'cast', to: T.ptr(T.u(16)), e: { k: 'addr', name: 'gHalf' } },
+    };
+    const locals: SFn['locals'] = [
+      { name: 'p0', type: T.ptr(T.u(16)) },
+      { name: 'pp', type: T.ptr(T.ptr(T.u(8))) },
+    ];
+    const beside = (store: SFn['body'][number]): SFn => withRead(read, [toFrame, toGlobal, store], locals);
     const atGlobal = (width: number): Expr => ({
       k: 'index',
       base: { k: 'addr', name: 'gU' },
@@ -234,5 +241,42 @@ describe('a frame union is accessed only through its views', () => {
     expect(() =>
       assertFrameUnionsViewed(beside({ k: 'store', lval: viaLocal, value: { k: 'var', name: 'a0' } })),
     ).toThrow(/at a type that may not share/);
+  });
+
+  // …but a pointer that holds the union's address on EVERY path (a phi of the frame on each edge,
+  // frame-objects.ts `frameOnEveryPath`) reaches no other object, so nothing beside it is held to
+  // its type: compiled, `gHalf = j` by its bare name beside `s += *p`, `p` only ever `&sp0.h[4]`,
+  // keeps the store and the read in the loop
+  test('a pointer that holds the frame union on every path holds nothing beside it to its type', () => {
+    const read: Expr = {
+      k: 'index',
+      base: { k: 'var', name: 'p0' },
+      idx: { k: 'const', value: 0 },
+      width: 2,
+      signed: false,
+    };
+    const toFrame = (k: number, name = 'p0'): SFn['body'][number] => ({
+      k: 'assign',
+      name,
+      value: {
+        k: 'cast',
+        to: T.ptr(T.u(16)),
+        e: {
+          k: 'bin',
+          op: '+',
+          l: { k: 'cast', to: T.u(32), e: { k: 'addr', name: 'sp0' } },
+          r: { k: 'const', value: k },
+        },
+      },
+    });
+    const store: SFn['body'][number] = { k: 'assign', name: 'gU', value: { k: 'var', name: 'a0' } };
+    const p0: SFn['locals'] = [{ name: 'p0', type: T.ptr(T.u(16)) }];
+    expect(() => assertFrameUnionsViewed(withRead(read, [toFrame(0), store, toFrame(2)], p0))).not.toThrow();
+    // a parameter holds its caller's value before any assignment, so it is never only the frame
+    const param: SFn = {
+      ...withRead({ ...read, base: { k: 'var', name: 'a0' } }, [toFrame(0, 'a0'), store]),
+      params: [{ name: 'a0', type: T.ptr(T.u(16)) }],
+    };
+    expect(() => assertFrameUnionsViewed(param)).toThrow(/at the type a declaration gives it/);
   });
 });

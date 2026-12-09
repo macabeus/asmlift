@@ -961,8 +961,24 @@ declares the storage as that union — every view an array tiling it — and spe
 its view on the object itself (`sp0.half[1]`). Element 0 is subscripted, never dereferenced:
 `*u.half` is an INDIRECT_REF agbcc types by its pointee, and compiled it reads stale exactly as the
 cast does, where `u.half[0]` reloads. `contracts.ts` `assertFrameUnionsViewed` holds the default and
-every respelled tree to that. Where no view names an access — misaligned to its width, a runtime
-index, a qualifier the accesses need — the two widths still refuse.
+every respelled tree to that. A store is spelled at the view's own type, never through a cast on
+it (`((u16 *)sp0.half)[0]` is an INDIRECT_REF in u16's set, which agbcc reorders), and a load
+whose sign no view declares reads the other-sign view and casts the value (`(s8)sp0.byte[i]`). A
+BYTE at a runtime index is a subscript of the byte view, `sp0.byte[i + 4]` (structure.ts
+`frameUnionByte`). An access a phi carries there as a pointer (`v0 = c ? (u16 *)((u32)&sp0 + 8) :
+&gHalf; … *v0`) names no view: it is read through the pointer at its own width, which
+frame-objects.ts `pointerAccessRefusal` admits only at one width through pointers and beside no
+store (or, where the pointer writes, no access) of another width the pointer may reach by another
+name. Where that pointer may hold another object's address — not the frame on every path
+(`frameOnly`) — the audit stamps `throughPointer` on the union's `laddr`, structure spells every
+global wider than a byte through its cast so the store is in the read's integer alias set
+(`*(s32 *)&gMode = j`, where `extern enum E gMode` or a `long` or a pointer would be a disjoint
+set at one width), and `contracts.ts` `frameUnionPointerRefusal` judges the printed types: a
+member or an element whose type a declaration gives refuses as a structure decline. A pointer
+that holds the union on every path reaches no other object, so nothing beside it is held to its
+type. Where no view names an access otherwise — misaligned to its width, a runtime index wider
+than a byte, a qualifier the accesses need — the two widths still refuse, and the narrowing
+(`narrowReadsOfWords`) takes the frames it can.
 
 **Not built:** a declared address (a named global, a literal) read at two widths keeps the cast
 spelling, and the aliasing argument above applies to it too; no row has a narrow re-read across a

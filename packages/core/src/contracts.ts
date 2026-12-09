@@ -1571,11 +1571,18 @@ export function assertLocalStorageStaysInteger(before: SFn, after: SFn): void {
 }
 
 /** The frame unions `sfn` declares (frontend/frame-objects.ts `unionViews`, structure/memory-access.ts
- *  `laddrType`), and whether an expression is an address into one: `&u` under casts and `+`/`-`,
- *  or a local ever assigned such a value. None where it declares no union. */
-function frameUnionAddresses(
-  sfn: SFn,
-): { unions: ReadonlyMap<string, IrType>; reaches: (e: Expr) => boolean; isView: (e: Expr) => boolean } | undefined {
+ *  `laddrType`), whether an expression is an address into one (`reaches`: `&u` under casts and
+ *  `+`/`-`, or a local ever assigned such a value), and whether it is one on EVERY path
+ *  (`onlyFrame`: a local every assignment of which is such an address, as frame-objects.ts
+ *  `frameOnEveryPath` reads a phi of the frame on every edge). None where it declares no union. */
+function frameUnionAddresses(sfn: SFn):
+  | {
+      unions: ReadonlyMap<string, IrType>;
+      reaches: (e: Expr) => boolean;
+      onlyFrame: (e: Expr) => boolean;
+      isView: (e: Expr) => boolean;
+    }
+  | undefined {
   const unions = new Map(sfn.locals.filter((l) => l.type.kind === 'union').map((l) => [l.name, l.type]));
   if (unions.size === 0) {
     return undefined;
@@ -1594,10 +1601,39 @@ function frameUnionAddresses(
         return false;
     }
   };
-  const held = taintOverAssigns(assignsIn(sfn.body), [], (a, t) => reaches(a.value, t));
+  const assigns = assignsIn(sfn.body);
+  const held = taintOverAssigns(assigns, [], (a, t) => reaches(a.value, t));
+  const onlyFrame = (e: Expr, only: ReadonlySet<string>): boolean => {
+    switch (e.k) {
+      case 'addr':
+        return unions.has(e.name);
+      case 'var':
+        return only.has(e.name);
+      case 'cast':
+        return onlyFrame(e.e, only);
+      case 'bin':
+        return (e.op === '+' || e.op === '-') && (onlyFrame(e.l, only) || onlyFrame(e.r, only));
+      default:
+        return false;
+    }
+  };
+  // the greatest set of held locals every assignment of which is a frame address given the set:
+  // a parameter holds its caller's value before any assignment, so it is never one
+  const params = new Set(sfn.params.map((p) => p.name));
+  const only = new Set([...held].filter((n) => !params.has(n)));
+  for (let shrank = true; shrank;) {
+    shrank = false;
+    for (const a of assigns) {
+      if (only.has(a.name) && !onlyFrame(a.value, only)) {
+        only.delete(a.name);
+        shrank = true;
+      }
+    }
+  }
   return {
     unions,
     reaches: (e) => reaches(e, held),
+    onlyFrame: (e) => onlyFrame(e, only),
     isView: (e) => e.k === 'field' && e.dot === true && e.base.k === 'var' && unions.has(e.base.name),
   };
 }
@@ -1617,7 +1653,9 @@ function frameUnionAddresses(
  *      pointer's width (compiled, a `u8 *` store, an `enum` store and a `long` store each let the
  *      `s32` read be hoisted). The structurer spells every global through its cast where this
  *      applies (structure.ts, beside the declaration-shape override).
- *  The pointer accesses themselves are one width and an integer type. Judged on the printed tree
+ *  A pointer that holds the union's address on every path (`onlyFrame`) reaches no other object,
+ *  so the accesses beside it are held to nothing. The pointer accesses themselves are one width
+ *  and an integer type. Judged on the printed tree
  *  because the types are the printer's: the frame audit's width rule (`pointerAccessRefusal`)
  *  only tells which frames may reach here. */
 export function frameUnionPointerRefusal(sfn: SFn): string | null {
@@ -1704,7 +1742,15 @@ export function frameUnionPointerRefusal(sfn: SFn): string | null {
         return false;
     }
   };
-  const writes = through.some(({ store }) => store);
+  // only a pointer that may hold another object's address meets that object's accesses: one that
+  // holds the union on every path reaches its bytes alone, beside views and bytes of set 0 and the
+  // other pointer accesses held to its width above (frame-objects.ts stamps `throughPointer`, and
+  // structure.ts casts the globals, on the same reading)
+  const escaping = through.filter(({ e }) => !at.onlyFrame(e.base));
+  if (escaping.length === 0) {
+    return null;
+  }
+  const writes = escaping.some(({ store }) => store);
   for (const { e, store } of others) {
     if (!store && !writes) {
       continue;
