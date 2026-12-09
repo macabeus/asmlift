@@ -3379,7 +3379,8 @@ function keepAsOneObject({
   // read again reloads through the union and returns the stale value through casts. So the object
   // is stamped with the views its accesses use (`unionViews`) and declared as that union
   // (structure/memory-access.ts `laddrType`), where every access to it is a fixed offset on the object itself,
-  // aligned to its own width — the cases `unionRefusal` names refuse as before.
+  // aligned to its own width, or a byte at a runtime index off it — the cases `unionRefusal` names
+  // refuse as before.
   for (const m of uses.members) {
     if (m.at < from || m.at + m.width > to) {
       fail(`an access of ${m.width} bytes at [sp,#${m.at}) reaches past ${kept}`);
@@ -3387,23 +3388,25 @@ function keepAsOneObject({
   }
   let { widthAt, twoWidths } = memberWidths(uses.members);
   if (twoWidths !== undefined) {
-    // any runtime index, a byte one too, and wherever its reach lies: `indexedWidth` leaves width
-    // 1 out because a char access agrees with every width, but a union view is spelled for fixed
-    // offsets on the object alone, and an indexed access is not one (the rewrite below refuses it)
-    const why = unionRefusal({ from, to, uses, indexed: uses.indexed.size > 0 });
+    const why = unionRefusal({ from, to, uses });
     // …and where no union is spelled, a narrow read of a word is read as that word, narrowed
-    // (`narrowReadsOfWords`), wherever that leaves one width at every byte
-    const narrowed = why === null ? undefined : narrowReadsOfWords(uses.fixed, bigEndian);
+    // (`narrowReadsOfWords`), wherever that leaves one width at every byte. Beside a runtime index
+    // the narrowing is asked first even where a union could be spelled: it is the spelling such a
+    // frame lifted with before a byte index had a view (`frspill_inl`), so the union takes only the
+    // frames the narrowing leaves two widths in.
+    const narrowed = why === null && uses.indexed.size === 0 ? undefined : narrowReadsOfWords(uses.fixed, bigEndian);
     const after = narrowed === undefined ? undefined : memberWidths(narrowed.members);
-    if (why !== null && (after === undefined || after.twoWidths !== undefined)) {
+    const narrowing =
+      narrowed !== undefined && after !== undefined && after.twoWidths === undefined ? { narrowed, after } : undefined;
+    if (why !== null && narrowing === undefined) {
       fail(
         `the byte at [sp,#${twoWidths.b}] of ${kept} is accessed ${twoWidths.had} and ${twoWidths.width} bytes ` +
           `wide, ${STALE_ACROSS_TYPES}, and ${why}`,
       );
     }
-    if (narrowed !== undefined && after !== undefined) {
-      narrowed.rewrite(irBlocks);
-      ({ widthAt, twoWidths } = after);
+    if (narrowing !== undefined) {
+      narrowing.narrowed.rewrite(irBlocks);
+      ({ widthAt, twoWidths } = narrowing.after);
     }
   }
   for (const [b, had] of widthAt) {
@@ -3520,11 +3523,16 @@ function keepAsOneObject({
     });
   }
   if (twoWidths !== undefined) {
-    // …every access is now a fixed offset on the object itself, which is what a view spells; one
-    // that is not was carried there by a phi, as a pointer, and a pointer to the union's bytes is
-    // read through a cast again
+    // …every access is now a fixed offset on the object itself, which is what a view spells, or a
+    // byte at a runtime index off it, which the byte view spells (`sp0.byte[i + 4]`); one that is
+    // neither was carried there by a phi, as a pointer, and a pointer to the union's bytes is read
+    // through a cast again
+    const viewed = unionViewed(
+      irBlocks.flatMap((b) => b.ops),
+      base,
+    );
     for (const op of uses.accessOps.keys()) {
-      if (op.operands[0] !== base) {
+      if (!viewed(op)) {
         fail(
           `the bytes [sp,#${from}) to [sp,#${to}) are accessed at two widths, which only a union of views ` +
             'spells without a stale read — and an access reaches them through a pointer a phi carries, which ' +
@@ -3532,7 +3540,7 @@ function keepAsOneObject({
         );
       }
     }
-    object.attrs = { ...object.attrs, views: unionViews(irBlocks, base) };
+    object.attrs = { ...object.attrs, views: unionViews([...uses.accessOps.keys()]) };
   }
   if (laddrs.length > 1) {
     stampPartElements(irBlocks, laddrs, uses.accessOps);
@@ -3584,7 +3592,8 @@ function memberWidths(members: readonly { readonly at: number; readonly width: n
  *  Thumb having no sp-relative halfword load, reads it back through `mov rX, sp / ldrh rY, [rX,#k]`
  *  — the low half of the word it stored, at the word's own address on a little-endian target (at
  *  `k + 2` on a big-endian one). In the one object those are two widths at one byte, which only a
- *  union spells, and a union is spelled for no runtime index (`unionRefusal`). But the halfword read
+ *  union spells, and a union is spelled for no runtime index wider than a byte (`unionRefusal`), and
+ *  beside a byte one is asked only after this narrowing (`keepAsOneObject`). But the halfword read
  *  IS the word's low half: `(u16)((s32 *)sp0)[k / 4]` reads the bytes the machine read, at the type
  *  every other access there makes, so type-based alias analysis has no second type to reorder
  *  across. A word qualifies where every fixed access wider than a byte that touches it is a
@@ -3756,23 +3765,14 @@ function provenParts(
 
 /** Why the one object's bytes, accessed at two widths, cannot be spelled as a union of per-width
  *  views, or null. A view names an ELEMENT, so every access must sit at a multiple of its own width
- *  from the object's start and every view must tile the object; and it names it at a constant
- *  index, so a runtime index into the object — whose element width a view could carry, but whose
- *  spelling nothing here builds — keeps the refusal, and so does a qualifier on the accesses
- *  (`publishedToWriter`), which a member access of an unqualified union cannot carry. */
-function unionRefusal({
-  from,
-  to,
-  uses,
-  indexed,
-}: {
-  from: number;
-  to: number;
-  uses: FrameUses;
-  indexed: boolean;
-}): string | null {
-  if (indexed) {
-    return 'a runtime index reaches them too, which no view of a union is spelled for';
+ *  from the object's start and every view must tile the object. A runtime index is spelled as a
+ *  subscript of the byte view, `sp0.byte[i + 4]` (structure.ts `frameUnionAccess`), where the
+ *  index is a byte's: an index wider than a byte would have to be divided back into elements of
+ *  its view, which nothing here builds, so it keeps the refusal. So does a qualifier on the
+ *  accesses (`publishedToWriter`), which a member access of an unqualified union cannot carry. */
+function unionRefusal({ from, to, uses }: { from: number; to: number; uses: FrameUses }): string | null {
+  if ([...uses.indexed.values()].flat().some((x) => x.width !== 1)) {
+    return 'a runtime index wider than a byte reaches them too, which no view of a union is spelled for';
   }
   if (uses.publishedToWriter.size > 0) {
     return 'the address is stored where a writer may hold it, and a view of a union carries no per-access qualifier';
@@ -3788,15 +3788,28 @@ function unionRefusal({
   return null;
 }
 
+/** Which accesses of the union object at `base` a view names: one at a fixed offset on the object
+ *  itself, and a BYTE whose address is the object plus terms through `add`s alone — a runtime
+ *  index, spelled as a subscript of the byte view (`sp0.byte[i + 4]`, structure.ts
+ *  `frameUnionAccess`). Any other was carried there by a phi, as a pointer, which no view names. */
+function unionViewed(ops: readonly Op[], base: Value): (op: Op) => boolean {
+  const defs = new Map(ops.flatMap((op) => op.results.map((r) => [r, op] as const)));
+  const offObject = (v: Value): boolean => {
+    const d = defs.get(v);
+    return v === base || (d?.opcode === 'add' && d.operands.filter(offObject).length === 1);
+  };
+  return (op) => op.operands[0] === base || ((op.attrs.width as number) === 1 && offObject(op.operands[0]));
+}
+
 /** The views a union object's accesses use, as `laddr`'s `views` attr: one entry per view, its
  *  element width in bytes, NEGATIVE for a signed narrow view — which views, by the rule
  *  raise/structs.ts declares a struct member's union by (ir/types.ts `unionViewSigns`). A word's
  *  one view is `s32` whichever sign it carries, so it is entered unsigned. Widest first, unsigned
- *  before signed. */
-function unionViews(irBlocks: readonly Block[], base: Value): number[] {
+ *  before signed. Every access counts, a byte at a runtime index too: the byte view is its. */
+function unionViews(accesses: readonly Op[]): number[] {
   const byWidth = new Map<number, { isLoad: boolean; signed: boolean; stamped: boolean }[]>();
-  for (const op of irBlocks.flatMap((b) => b.ops)) {
-    if ((op.opcode === 'load' || op.opcode === 'store') && op.operands[0] === base) {
+  for (const op of accesses) {
+    if (op.opcode === 'load' || op.opcode === 'store') {
       const w = op.attrs.width as number;
       (byWidth.get(w) ?? byWidth.set(w, []).get(w)!).push({
         isLoad: op.opcode === 'load',

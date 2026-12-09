@@ -936,19 +936,30 @@ describe('a frame nothing escapes from is one object where the slot model and an
     );
   });
 
-  test('two widths and a byte runtime index read the low half as its word, narrowed, and refuse the high half', () => {
+  test('two widths and a byte runtime index read the low half as its word, narrowed, and the high half through a union', () => {
     // `struct P { u16 a, b; u8 c[8]; }; int f(struct P p, int i){ return p.a + p.c[i]; }` — a char
-    // index agrees with every width (`indexedWidth`), but no view of a union is spelled for one; the
-    // halfword at the word's own address is that word's low half (frame-objects.ts
-    // `narrowReadsOfWords`), read as the word and narrowed
+    // index agrees with every width (`indexedWidth`); the halfword at the word's own address is that
+    // word's low half (frame-objects.ts `narrowReadsOfWords`), read as the word and narrowed, which
+    // is asked first beside an index
     const indexed = (half: number) =>
       byValue(
         `\tmov\tr0, sp\n\tldrh\tr0, [r0, #${half}]\n\tadd\tr1, sp, #0x4\n\tadd\tr1, r1, r3\n\tldrb\tr1, [r1]\n` +
           '\tadd\tr0, r0, r1\n',
       );
     expect(lift(indexed(0)).source).toContain('return (u16)*(s32 *)sp0 + *(u8 *)((u32)sp0 + 4 + a3);');
-    // …and `p.b`, the high half, is no word's low half on a little-endian target
-    expect(() => lift(indexed(2))).toThrow(/accessed 4 and 2 bytes wide, .* and a runtime index reaches them too/);
+    // …and `p.b`, the high half, is no word's low half on a little-endian target: the bytes are the
+    // views of one union, the index a subscript of its byte view
+    expect(lift(indexed(2)).source).toContain(
+      '    union { s32 word[3]; u16 half[6]; u8 byte[12]; } sp0;\n' +
+        '    sp0.word[0] = a0;\n    sp0.word[1] = a1;\n    sp0.word[2] = a2;\n' +
+        '    return sp0.half[1] + sp0.byte[a3 + 4];\n',
+    );
+    // …where a halfword index has no such subscript, and refuses as before
+    const wide = byValue(
+      '\tmov\tr0, sp\n\tldrh\tr0, [r0, #2]\n\tadd\tr1, sp, #0x4\n\tlsl\tr3, r3, #0x1\n\tadd\tr1, r1, r3\n' +
+        '\tldrh\tr1, [r1]\n\tadd\tr0, r0, r1\n',
+    );
+    expect(() => lift(wide)).toThrow(/accessed 4 and 2 bytes wide, .* and a runtime index wider than a byte reaches/);
   });
 
   // EVERY PER-OBJECT REFUSAL, not only the overlap: with nothing escaping, the one-object answer is

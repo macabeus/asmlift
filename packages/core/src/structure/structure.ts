@@ -3678,10 +3678,72 @@ function structureRanked(
   // union is declared because it does not. The audit admitted only accesses at a fixed offset on
   // the object and aligned to their own width (frame-objects.ts `unionRefusal`), so a view names
   // each one; an access with none is an internal error, not a decline to fall back from.
-  const frameUnionAccess = (base: Value, off: number, width: number, signed: boolean, isStore: boolean) => {
+  //
+  // …and a BYTE at a runtime index off the object, its address the object plus terms through
+  // `add`s alone, is a subscript of the byte view: `sp0.byte[i + 4]`, the terms in their order and
+  // the constants summed last. A byte is alias set 0 under any spelling; the view keeps the union's
+  // name the base of every access the audit admitted (contracts.ts `assertFrameUnionsViewed`).
+  const frameUnionByte = (
+    base: Value,
+    off: number,
+    width: number,
+    signed: boolean,
+    isStore: boolean,
+    e: (v: Value) => Expr,
+  ): Expr | null => {
+    if (width !== 1 || defs.get(base)?.opcode !== 'add') {
+      return null;
+    }
+    const leaves: Value[] = [];
+    const walk = (v: Value): void => {
+      const a = defs.get(v);
+      if (a?.opcode === 'add') {
+        a.operands.forEach(walk);
+      } else {
+        leaves.push(v);
+      }
+    };
+    walk(base);
+    const objects = leaves.filter((v) => defs.get(v)?.opcode === 'laddr');
+    const d = objects.length === 1 ? defs.get(objects[0])! : undefined;
+    if (d === undefined || d.attrs.views === undefined) {
+      return null;
+    }
+    const u = laddrType(d);
+    const view = u.kind === 'union' ? unionView(u, 0, 1, signed, isStore).view : undefined;
+    if (view === undefined) {
+      throw new Error(`internal: the frame union '${laddrName.get(d)}' has no byte view for a runtime index`);
+    }
+    let k = off;
+    const terms: Expr[] = [];
+    for (const v of leaves) {
+      const c = defs.get(v);
+      if (v === objects[0]) {
+        continue;
+      }
+      if (c?.opcode === 'const') {
+        k += c.attrs.value as number;
+      } else {
+        terms.push(e(v));
+      }
+    }
+    const idx = [...terms, ...(k !== 0 || terms.length === 0 ? [{ k: 'const', value: k } as const] : [])].reduce(
+      (l, r): Expr => ({ k: 'bin', op: '+', l, r }),
+    );
+    const cell: Expr = { k: 'field', base: { k: 'var', name: laddrName.get(d)! }, name: view.name, dot: true };
+    return { k: 'index', base: cell, idx, width: 1, signed, subscript: true };
+  };
+  const frameUnionAccess = (
+    base: Value,
+    off: number,
+    width: number,
+    signed: boolean,
+    isStore: boolean,
+    e?: (v: Value) => Expr,
+  ) => {
     const d = defs.get(base);
     if (d?.opcode !== 'laddr' || d.attrs.views === undefined) {
-      return null;
+      return e === undefined ? null : frameUnionByte(base, off, width, signed, isStore, e);
     }
     const u = laddrType(d);
     const { view, index } =
@@ -3899,7 +3961,7 @@ function structureRanked(
   // sign-extension of it states: see `declaredExtendedRead`).
   const lowerRead = (d: Op, e: (v: Value) => Expr, signed: boolean): Expr => {
     if (d.opcode === 'load') {
-      const viewed = frameUnionAccess(d.operands[0], d.attrs.off as number, d.attrs.width as number, signed, false);
+      const viewed = frameUnionAccess(d.operands[0], d.attrs.off as number, d.attrs.width as number, signed, false, e);
       if (viewed !== null) {
         return unqualifiedView(d, viewed);
       }
@@ -5171,7 +5233,7 @@ function structureRanked(
         const width = op.attrs.width as number;
         const off = op.attrs.off as number;
         const stamp = op.attrs.signed as boolean | undefined;
-        const viewed = frameUnionAccess(op.operands[0], off, width, storeView(op, width), true);
+        const viewed = frameUnionAccess(op.operands[0], off, width, storeView(op, width), true, expr);
         if (viewed !== null) {
           const lval = unqualifiedView(op, viewed);
           floatBitsStoreTarget(op.operands[1], lval);

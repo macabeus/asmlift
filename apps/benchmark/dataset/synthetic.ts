@@ -24337,6 +24337,17 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: FIVE,
     ctx: 'extern u32 gA[16];\nextern u8 gN;\nextern u16 gHalf;\nu32 frspill_phi(u32 c, u32 i, u32 n);',
   },
+  // …and a struct passed by value read at a halfword the word spill's high half holds, beside a byte
+  // index into it, with no phi: on agbcc the spill is the word `str`, so the bytes are read at two
+  // widths, and the halfword is no word's low half (`narrowReadsOfWords`) — the views of one union,
+  // the index a subscript of its byte view (`sp0.byte[i + 4]`, frame-objects.ts `unionRefusal`).
+  {
+    sym: 'frspill_uix',
+    src: 'struct P { u16 a, b; u8 c[8]; };\nu32 frspill_uix(struct P p, u32 i){ return p.b + p.c[i]; }',
+    features: ['struct', 'variable-index', 'union'],
+    toolchains: FIVE,
+    ctx: 'struct P { u16 a, b; u8 c[8]; };\nu32 frspill_uix(struct P p, u32 i);',
+  },
   // …and a narrow read of a word the source spells as a union, `u.h[1]` of `union { u32 w; u16
   // h[2]; }` beside a byte index: on a big-endian target that is the word's low half, at its
   // highest address, read as the word narrowed (`narrowReadsOfWords`, `lowAt`) where the union

@@ -1292,10 +1292,26 @@ describe('a narrow read of a word in the one object', () => {
     expect(narrowed.attrs.width).toBe(16);
   });
 
-  test('keeps the refusal for the high half, a narrow store, and the other end of a big-endian word', () => {
-    expect(() => kept(spill(['load', 0], ['load', 2, 2]))).toThrow(twoWidths);
-    expect(() => kept(spill(['load', 0], ['store', 2, 0]))).toThrow(twoWidths);
-    expect(() => kept(spill(['load', 0], ['load', 2, 0]), MIPS_GCC)).toThrow(twoWidths);
+  // …which none of these is, so the word stays two widths: the views of one union, the byte index a
+  // subscript of its byte view
+  test('leaves the high half, a narrow store, and the other end of a big-endian word to a union', () => {
+    const cases: [Block, TargetDescription][] = [
+      [spill(['load', 0], ['load', 2, 2]), ARMV4T_AGBCC],
+      [spill(['load', 0], ['store', 2, 0]), ARMV4T_AGBCC],
+      [spill(['load', 0], ['load', 2, 0]), MIPS_GCC],
+    ];
+    for (const [blk, target] of cases) {
+      expect(kept(blk, target)).toEqual({ policy: 'one-object', sinks: [] });
+      expect(blk.ops[0].attrs.views).toEqual([4, 2, 1]);
+      expect(blk.ops.some((op) => op.opcode === 'zext')).toBe(false);
+    }
+  });
+
+  test('keeps the refusal beside a halfword index, which no view is spelled for', () => {
+    const blk = spill(['load', 0], ['load', 2, 2]);
+    const index = blk.ops.find((op) => op.opcode === 'load' && op.attrs.width === 1)!;
+    index.attrs = { ...index.attrs, width: 2 };
+    expect(() => kept(blk)).toThrow(twoWidths);
   });
 
   // `u16 *p = c ? &u.h : &gHalf; ... *p`: the halfword is read through a phi that holds the word
@@ -1315,7 +1331,7 @@ describe('a narrow read of a word in the one object', () => {
       const ops = [a, w1, w2, at, load(at.results[0], 0, 1), store(w1.results[0], v, 0, 4), branch];
       return [{ params: [i, v, c, g], ops }, join];
     };
-    expect(() => kept(through(true))).toThrow(twoWidths);
+    expect(() => kept(through(true))).toThrow('an access reaches them through a pointer a phi carries');
     expect(kept(through(false))).toEqual({ policy: 'one-object', sinks: [] });
   });
 

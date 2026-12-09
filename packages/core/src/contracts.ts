@@ -1405,9 +1405,16 @@ export function assertLocalsWritten(sfn: SFn): void {
     }
     exprChildren(e).forEach(walkExpr);
   };
-  // A store to a member of a local struct (`ret.a = v`) writes that local.
+  // A store to a member of a local struct (`ret.a = v`) writes that local, and so does a store to
+  // a subscripted element of an array member of one (`sp0.word[1] = v`, a frame union's view).
   const memberOf = (e: Expr): string | undefined =>
-    e.k === 'field' && e.dot === true ? (e.base.k === 'var' ? e.base.name : memberOf(e.base)) : undefined;
+    e.k === 'field' && e.dot === true
+      ? e.base.k === 'var'
+        ? e.base.name
+        : memberOf(e.base)
+      : e.k === 'index' && e.subscript === true && e.base.k === 'field' && e.base.dot === true
+        ? memberOf(e.base)
+        : undefined;
   const walkStmt = (st: Stmt): void => {
     if (st.k === 'assign' && suspect.has(st.name)) {
       written.add(st.name);
