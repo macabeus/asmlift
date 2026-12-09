@@ -250,9 +250,10 @@ export function renderDeclarations(refs: SymbolRef[]): string {
     }
     // A CALL TARGET NOTHING DECLARES, fitted the declaration a `float` crossing it needs
     // (`SymbolRef.fitted`): `float g1(float);`, or `float g1();` with no list where only the return
-    // is one — the arguments then pass as the implicit declaration passes them.
+    // is one — the arguments then pass as the implicit declaration passes them. Marked `FITTED`,
+    // which is what keeps the line in the headers world (`declarationsKeptWithHeaders`).
     if (fitted !== undefined) {
-      lines.push(`${fitted.returns} ${name}(${fitted.params === null ? '' : fitted.params.join(', ')});`);
+      lines.push(`${fitted.returns} ${name}(${fitted.params === null ? '' : fitted.params.join(', ')});${FITTED}`);
       continue;
     }
     // A CALL TARGET no prototype spells, named ahead of its first call by an initializer — C's
@@ -378,23 +379,35 @@ export function renderDeclarations(refs: SymbolRef[]): string {
   return lines.length ? lines.join('\n') + '\n' : '';
 }
 
+/** The comment that ends a FITTED callee declaration's line (`SymbolRef.fitted`): the reader's
+ *  note that the line was fitted to the bytes, and the mark `declarationsKeptWithHeaders` keeps. */
+const FITTED = ' /* fitted */';
+
 /** THE LINES OF A RENDERED DECLARATION BLOCK THAT THE HEADERS WORLD KEEPS: its object-like
- *  `#define`s and its global register variables. Everything else there is owned by the injected
- *  headers (a duplicate typedef or struct definition is a C89 hard error), and these two are not:
+ *  `#define`s, its global register variables and its fitted callee declarations. Everything else
+ *  there is owned by the injected headers (a duplicate typedef or struct definition is a C89 hard
+ *  error), and these three are not:
  *
  *  - an address-cast macro, because a duplicate `#define` with an identical body is legal — and a
  *    PREPROCESSED project context has no macros left at all, so dropping these turns a macro-named
  *    candidate into an `undeclared identifier` rather than a spelling choice;
  *  - a global register variable (`register T greg_r8 __asm__("r8");`, SymbolInfo.globalRegister),
- *    because no header declares the name the lift made up for it.
+ *    because no header declares the name the lift made up for it;
+ *  - a fitted callee declaration (`float g1(float); /* fitted *\/`, SymbolRef.fitted), because it
+ *    is fitted only to a callee no declaration the lift was handed names — a header that declared
+ *    it would have put it in the prototype table — and without it the call compiles against C's
+ *    implicit declaration, which promotes the float the bytes pass bare.
  *
- *  Chosen by each line's leading keyword, which `renderDeclarations` prints for these two kinds
- *  only: a new kind of line it prints with either keyword rides into the headers world too. */
+ *  Chosen by each line's leading keyword, or the fitted line's closing mark, which
+ *  `renderDeclarations` prints for these three kinds only: a new kind of line it prints with
+ *  either rides into the headers world too. */
 export function declarationsKeptWithHeaders(declarations: string | undefined): string {
   if (!declarations) {
     return '';
   }
-  const lines = declarations.split('\n').filter((l) => l.startsWith('#define ') || l.startsWith('register '));
+  const lines = declarations
+    .split('\n')
+    .filter((l) => l.startsWith('#define ') || l.startsWith('register ') || l.endsWith(FITTED));
   return lines.length ? lines.join('\n') + '\n' : '';
 }
 

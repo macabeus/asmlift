@@ -12,7 +12,7 @@ import { describe, expect, test } from 'vitest';
 import { renderDeclarations } from '../src/declare';
 import { T } from '../src/ir/types';
 import type { SFn, Stmt } from '../src/l3/ast';
-import { collectSymbolRefs } from '../src/l3/symbol-refs';
+import { collectSymbolRefs, fittedDeclarations } from '../src/l3/symbol-refs';
 import { enumerateCandidates } from '../src/rank';
 import type { SymbolMap } from '../src/symbols';
 import { ARMV4T_AGBCC } from '../src/target';
@@ -184,17 +184,21 @@ describe('a fitted call target', () => {
     expect(g1).toMatchObject({ name: 'g1', fitted: { params: ['float'], returns: 'int' } });
     expect(g1).not.toHaveProperty('proto');
     expect(g1).not.toHaveProperty('implicitCall');
-    expect(renderDeclarations([g1]).trim()).toBe('int g1(float);');
-    expect(renderDeclarations(refs(tree(call({ params: null, returns: 'float' })))).trim()).toBe('float g1();');
+    expect(renderDeclarations([g1]).trim()).toBe('int g1(float); /* fitted */');
+    expect(renderDeclarations(refs(tree(call({ params: null, returns: 'float' })))).trim()).toBe(
+      'float g1(); /* fitted */',
+    );
   });
 
-  test('a call to it left implicit, or fitted apart, kills the spelling', () => {
-    expect(() => refs(tree(call({ params: ['float'], returns: 'int' }), call()))).toThrow(
-      "the calls to 'g1' were fitted different declarations",
-    );
-    expect(() =>
-      refs(tree(call({ params: ['float'], returns: 'int' }), call({ params: ['float'], returns: 'float' }))),
-    ).toThrow("the calls to 'g1' were fitted different declarations");
+  test('a call to it left implicit, or fitted apart, is a disagreement no declaration serves', () => {
+    const implicit = tree(call({ params: ['float'], returns: 'int' }), call());
+    const apart = tree(call({ params: ['float'], returns: 'int' }), call({ params: ['float'], returns: 'float' }));
+    // structure.ts declines such a tree on this answer…
+    expect(fittedDeclarations(implicit.body)).toEqual(new Map([['g1', undefined]]));
+    expect(fittedDeclarations(apart.body)).toEqual(new Map([['g1', undefined]]));
+    // …so the declaration block never meets one
+    expect(() => refs(implicit)).toThrow("internal: the calls to 'g1'");
+    expect(() => refs(apart)).toThrow("internal: the calls to 'g1'");
   });
 
   test('a prototype the project states wins', () => {

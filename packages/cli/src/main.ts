@@ -19,7 +19,6 @@ import { type AsmData, parseAsmData } from '@asmlift/core/frontend/asmdata';
 import { type CalleeBodies, type CalleeBody, definesLabel } from '@asmlift/core/frontend/callee-body';
 import type { LanguageBackend } from '@asmlift/core/l3/ast';
 import { polishFactsOf, polished } from '@asmlift/core/l3/polish/index';
-import { collectSymbolRefs } from '@asmlift/core/l3/symbol-refs';
 import { type CalleeBodyFact, type OnGap, calleeBodyNotesOf, decompile, ownArityNotesOf } from '@asmlift/core/pipeline';
 import { type FnProto, type Prototypes, validatePrototypes } from '@asmlift/core/proto';
 import {
@@ -251,9 +250,13 @@ function rankedStderr(a: {
   // manufacture agreement, so a published `(match)` that depends on one has to name it. Only
   // in the SELF-DECLARED world, which is the probe's verdict and nobody else's — in the
   // headers world the block is dropped and the project's own declarations did the work, so the
-  // COUNT is zero there whatever the fan named.
-  const assumed = (ranked.winner.symbolRefs ?? []).filter((r) => r.synthesized);
-  const synthesized = a.selfDeclared ? assumed.length : 0;
+  // COUNT there is only of the fitted callee declarations the headers world keeps
+  // (core declare.ts `declarationsKeptWithHeaders`): no header declares those, and the winner
+  // compiled to its score beside them.
+  const assumed = (ranked.winner.symbolRefs ?? []).filter(
+    (r) => r.synthesized && (a.selfDeclared || r.fitted !== undefined),
+  );
+  const synthesized = assumed.length;
   const declared = synthesized > 0 ? declaredBlock(assumed) : '';
   // The counts docs/ranked-repro.md requires beside every ranked score, as ONE line that is
   // ALWAYS PRESENT. AN ABSENT LINE IS NOT EVIDENCE: a clean run, a truncated log and a killed
@@ -1102,15 +1105,12 @@ export async function runCli(
     // raise/floathelpers.ts `fitUndeclaredCalls`): `g1(v0)` hands `v0` as the float it is only
     // beside `float g1(float);` — an implicit declaration promotes it to a double — and this path
     // prints no declarations, so it names them here as the ranked path's `[declared]` block does.
-    const fitted = collectSymbolRefs(result.sfn, new Map(), prototypes ?? {}, unitTarget).filter(
-      (r) => r.fitted !== undefined,
-    );
     const fittedNote =
-      fitted.length === 0
+      result.fittedCallees.length === 0
         ? ''
-        : `asmlift: [fitted] ${fitted.length} callee declaration(s) a float crossing the call needs, fitted to ` +
-          `this assembly — the source compiles to it only beside them; check them against your headers:\n` +
-          indentedDeclarations(fitted);
+        : `asmlift: [fitted] ${result.fittedCallees.length} callee declaration(s) a float crossing the call needs, ` +
+          `fitted to this assembly — the source compiles to it only beside them; check them against your headers:\n` +
+          indentedDeclarations(result.fittedCallees);
     const stderr =
       runTrace +
       warn +

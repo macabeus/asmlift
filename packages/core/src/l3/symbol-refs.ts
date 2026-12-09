@@ -20,7 +20,7 @@ import type { IrType } from '../ir/types';
 import { type AggregateLayout, type FnProto, type ParamType, type Prototypes, spellableProto } from '../proto';
 import type { SymbolInfo } from '../symbols';
 import type { TargetDescription } from '../target';
-import { Expr, SFn, Stmt, exprChildren, mentionedName, stmtChildren, stmtExprs } from './ast';
+import { Expr, SFn, Stmt, exprChildren, mentionedName, stmtChildren, stmtExprs, walkExprs } from './ast';
 import { pointerCellsOf, pointerPartners } from './ptrcell';
 
 /** One recorded VALUE reference — a name the tree references plus the facts to declare it. */
@@ -31,8 +31,10 @@ export interface SymbolRef {
    *  own IR — attached by the enumeration (rank.ts bareGlobalAccessFacts), consumed by the
    *  declaration synthesis (declare.ts) as the width/signedness authority for `extern T name;`. */
   access?: { width: number; signed: boolean };
-  /** NO SYMBOL MAP ACCOUNTS FOR THIS NAME — that is the whole predicate, and it is one fact with
-   *  two provenances the consumer must be able to tell apart.
+  /** NO SYMBOL MAP ACCOUNTS FOR THIS NAME'S DECLARATION — one fact with two provenances the
+   *  consumer must be able to tell apart. A map that names the symbol accounts for it, except for a
+   *  `fitted` callee declaration, which no map states (a map entry says `g1` is code, never that it
+   *  takes a `float`): that one is marked whatever the map says (rank-declare.ts).
    *
    *  WITHOUT `proto`, the declaration is a HYPOTHESIS: the name and (through `access`) its width
    *  and signedness were read out of the candidate's own asm — the very bytes the candidate is
@@ -61,7 +63,8 @@ export interface SymbolRef {
   /** A CALL TARGET NOTHING DECLARES, declared as a `float` crossing it needs (the call node's
    *  `fitted`, ir/core.ts `FITTED_FLOATS`): `float g1(float);`, or `float g1();` where only its
    *  return is a float (`params` null). FITTED to the target's own bytes — a bit pun through an
-   *  `int` callee is the same bytes — so it always comes `synthesized` and never with `proto`. */
+   *  `int` callee is the same bytes — so it always comes `synthesized` (a map that names the callee
+   *  included) and never with `proto`. */
   fitted?: { readonly params: readonly ParamType[] | null; readonly returns: ParamType };
   /** The struct a call target returns through memory — a type the project's headers own
    *  (ir/types.ts `declared`), so `declare.ts` defines it beside `proto`, whose `returns` spells it:
@@ -107,6 +110,34 @@ export function ownReturnDefinition(tree: SFn, own: FnProto | undefined): Symbol
   };
 }
 
+/** THE DECLARATION EACH CALL TARGET NOTHING DECLARES WAS FITTED (the call node's `fitted`, set by
+ *  raise/floathelpers.ts `fitUndeclaredCalls`), by name — `undefined` for a name whose calls do not
+ *  agree on it: two spellings, or one call fitted beside one left to C's implicit declaration. One
+ *  declaration serves every call to a name, so such a tree has no declaration block that compiles
+ *  each call to its bytes. floathelpers agrees the calls on their arity and float positions; the
+ *  other words are spelled at structuring (`int`, `void *`), which is why the agreement is read
+ *  back off the tree: structure.ts declines a tree with an `undefined` here, the declaration block
+ *  (`collectSymbolRefs`) prints the rest, and the cli's plain path names them (`[fitted]`). */
+export function fittedDeclarations(body: Stmt[]): Map<string, NonNullable<SymbolRef['fitted']> | undefined> {
+  const spellings = new Map<string, Set<string>>();
+  for (const e of walkExprs(body)) {
+    if (e.k === 'call' && typeof e.fn === 'string') {
+      const seen = spellings.get(e.fn) ?? spellings.set(e.fn, new Set()).get(e.fn)!;
+      seen.add(e.fitted === undefined ? '' : JSON.stringify(e.fitted));
+    }
+  }
+  const out = new Map<string, NonNullable<SymbolRef['fitted']> | undefined>();
+  for (const [n, seen] of spellings) {
+    const [only] = seen;
+    if (seen.size > 1) {
+      out.set(n, undefined);
+    } else if (only !== '') {
+      out.set(n, JSON.parse(only) as NonNullable<SymbolRef['fitted']>);
+    }
+  }
+  return out;
+}
+
 /** The declarable symbols a structured body references in a VALUE context — the input to the
  *  scoring layer's declaration synthesis. A name counts when it appears as a `var`/`addr` leaf
  *  and the caller's dictionary knows it (bare `gSym`, `&gSym`, `(u32)Func`, a `field` base — all reduce to
@@ -146,14 +177,10 @@ export function collectSymbolRefs(
   // …and the globals passed bare as one, by its spelling
   const passedAs = new Map<string, string>();
   const valueRefs = new Set<string>();
-  // …and the declaration each call to a callee nothing declares was fitted, by its spelling
-  const fittedAs = new Map<string, Set<string>>();
   const visitExpr = (e: Expr): void => {
     const named = mentionedName(e);
     if (e.k === 'call' && typeof e.fn === 'string') {
       called.add(e.fn);
-      const spellings = fittedAs.get(e.fn) ?? fittedAs.set(e.fn, new Set()).get(e.fn)!;
-      spellings.add(e.fitted === undefined ? '' : JSON.stringify(e.fitted));
       const struct = e.sret ?? e.returns;
       if (struct?.kind === 'struct') {
         returned.set(e.fn, struct);
@@ -215,19 +242,15 @@ export function collectSymbolRefs(
       proto.set(n, p);
     }
   }
-  // A FITTED DECLARATION SERVES EVERY CALL TO THE NAME, and raise/floathelpers.ts fits all of them or
-  // none: a call left implicit beside a fitted one, or two fitted apart, would compile against a
-  // declaration the bytes of one of them do not have — so the spelling dies loudly instead.
+  // A FITTED DECLARATION SERVES EVERY CALL TO THE NAME. A tree whose calls to one name disagree
+  // never gets here — structure.ts declines it (`fittedDeclarations`) — so one that does is a bug.
   const fitted = new Map<string, NonNullable<SymbolRef['fitted']>>();
-  for (const [n, spellings] of fittedAs) {
-    const [only] = spellings;
-    if (spellings.size > 1) {
-      throw new Error(
-        `cannot spell '${tree.name}': the calls to '${n}' were fitted different declarations, or only some of them one`,
-      );
+  for (const [n, f] of fittedDeclarations(tree.body)) {
+    if (f === undefined) {
+      throw new Error(`internal: the calls to '${n}' in '${tree.name}' were fitted different declarations`);
     }
-    if (only !== '' && !proto.has(n)) {
-      fitted.set(n, JSON.parse(only) as NonNullable<SymbolRef['fitted']>);
+    if (!proto.has(n)) {
+      fitted.set(n, f);
     }
   }
   return [...new Set([...valueRefs, ...proto.keys(), ...fitted.keys()])]

@@ -144,6 +144,7 @@ import {
 import { constantImageRefusal } from '../l3/constinit';
 import { firstRejection } from '../l3/gates';
 import { pointerCellValue } from '../l3/ptrcell';
+import { fittedDeclarations } from '../l3/symbol-refs';
 import {
   exprCType,
   exprIntWidth,
@@ -610,7 +611,20 @@ export function structure(
   memo?: DefaultAcceptsMemo,
   facts?: StructureFactsMemo,
 ): SFn {
-  return structureWithinBudget(fn, opts, hooks, memo, facts);
+  const sfn = structureWithinBudget(fn, opts, hooks, memo, facts);
+  // ONE FITTED DECLARATION SERVES EVERY CALL TO A NAME (l3/symbol-refs.ts `fittedDeclarations`):
+  // raise/floathelpers.ts agreed the calls on their floats, and a word beside them that one call
+  // hands as a pointer and another as an integer (`g1(p, f); g1(*p, f);`) leaves no declaration
+  // that compiles both, so the function declines rather than print a call against one it lacks.
+  for (const [name, fitted] of fittedDeclarations(sfn.body)) {
+    if (fitted === undefined) {
+      throw new StructureError(
+        `cannot structure '${fn.name}': the calls to '${name}', which nothing declares, hand it a float ` +
+          `beside words of different types, and one declaration fitted to them cannot serve them all`,
+      );
+    }
+  }
+  return sfn;
 }
 
 /** THE TWO RUNGS AROUND THE WHOLE LADDER: the copy budget, and the copies behind every rung of it.
@@ -4486,16 +4500,23 @@ function structureRanked(
       });
       // THE DECLARATION A FLOAT CROSSING AN UNDECLARED CALL WAS FITTED (`FITTED_FLOATS`): a `float`
       // where the call hands one, and every other word as C's implicit declaration passes it — an
-      // integer as `int`, a pointer as `void *` — so only the float changes what the call compiles
-      // to. With no float parameter the list is left unstated, as the implicit declaration leaves it.
+      // integer as `int`, a pointer as `void *`, by the type the argument PRINTS with (a merged
+      // variable can print as an integer though its value is typed a pointer) — so only the float
+      // changes what the call compiles to. With no float parameter the list is left unstated, as
+      // the implicit declaration leaves it. `structure()` declines where two calls disagree.
       const floats = floatOperands(d);
+      const pointer = (x: Expr, v: Value): boolean => {
+        const printed = ctype(x);
+        const kind = (printed === undefined || printed.kind === 'unknown' ? v.type : printed).kind;
+        return kind === 'ptr' || kind === 'array';
+      };
       const fitted =
         d.attrs[FITTED_FLOATS] === true
           ? {
               params:
                 floats.size === 0
                   ? null
-                  : callArgs(d).map((v, i) => (floats.has(i) ? 'float' : v.type.kind === 'ptr' ? 'void *' : 'int')),
+                  : callArgs(d).map((v, i) => (floats.has(i) ? 'float' : pointer(args[i], v) ? 'void *' : 'int')),
               returns: d.attrs.floatReturn === 'float' ? ('float' as const) : ('int' as const),
             }
           : undefined;

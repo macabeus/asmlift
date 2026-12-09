@@ -26,7 +26,7 @@ import {
 import { doubleBits, doubleOf } from '../ir/float-bits';
 import { type Opcode, fcmpOfTruth } from '../ir/opcodes';
 import { type IrType, T, intWidth } from '../ir/types';
-import { type FnProto, declaredCallArgs, declaresAggregateReturn, floatingSpelling } from '../proto';
+import { type FnProto, declarableName, declaredCallArgs, declaresAggregateReturn, floatingSpelling } from '../proto';
 import { arrivesAsDeclared, floatSidesOf, helperOp, isFloatHelper, lookupHelper } from '../runtime-helpers';
 import type { TargetDescription } from '../target';
 import { RaiseUnsupportedError } from './errors';
@@ -644,7 +644,9 @@ interface Fit {
  *  operands and a float at the same places, or none is fitted (`g1(a * b); g1(5);` would hand the 5
  *  to a `float` and convert it). The calls are plain word calls besides: no operand or result wider
  *  or other than a word, nothing passed by value or returned through memory, and not this function
- *  itself, which its own definition declares. The fit is a hypothesis the fold confirms
+ *  itself, which its own definition declares, nor a name no declaration can claim (`exit`, a
+ *  keyword, a non-identifier: proto.ts `declarableName`), whose call would compile against the
+ *  builtin or implicit declaration the block leaves in place. The fit is a hypothesis the fold confirms
  *  (`recognizeFloatHelpers`), and the declaration it implies is FITTED, not recovered: a bit pun
  *  through an `int` callee is the same bytes (l3/symbol-refs.ts `fitted`). */
 function fitUndeclaredCalls(
@@ -668,7 +670,7 @@ function fitUndeclaredCalls(
         op.operands.every((o) => word(o.type)) &&
         op.results.every((r) => word(r.type)),
     );
-    if (name === fn.name || !plain) {
+    if (name === fn.name || !plain || !declarableName(name)) {
       continue;
     }
     const params = ops.map((op) => op.operands.flatMap((o, i) => (at.single(o) ? [i] : [])).join(','));

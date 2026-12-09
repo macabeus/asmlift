@@ -862,6 +862,60 @@ export const PRELUDE_TYPEDEFS: ReadonlyMap<string, string> = new Map([
   ['u64', 'unsigned long long'],
 ]);
 
+/** Names a declaration must never claim, because `extern u32 <name>;` is not a declaration of
+ *  `<name>` at all for them. Four groups, and only the first two are guessed:
+ *
+ *    1. the prelude's own typedef names, derived FROM `PRELUDE_TYPEDEFS` (target.ts `C_TYPEDEFS` prints
+ *       them) rather than re-listed (a
+ *       prelude that grows a name grows this set) — `extern u32 u16;` redefines the type the
+ *       declaration is written in;
+ *    2. the C89 keywords;
+ *    3. the gnu89 keywords gcc-2.9 REJECTS in this position, and the two library objects it
+ *       refuses to have redeclared. MEASURED against the pinned agbcc — 72 plausible pool names
+ *       compiled as `extern u32 <name>;` at file scope, 18 exited non-zero: `syntax error before
+ *       'asm'` for the keyword class, ``'exit' redeclared as different kind of symbol`` for the
+ *       two built-ins;
+ *    4. the gnu89 declaration SPECIFIERS that PARSE and thereby declare nothing — `inline`,
+ *       `__const`, `__volatile__`, … are `warning: useless keyword or type name in empty
+ *       declaration`, exit 0, and the name is still undeclared. Emitting the line would be a
+ *       declaration that is not one.
+ *
+ *  WHAT REFUSING BUYS is less than a plain `'<name>' undeclared`, and the difference is the
+ *  reason the refusal is REPORTED rather than trusted to the compiler. A hard error in the block
+ *  kills that candidate's whole TU (its own — every candidate compiles alone) for a name it
+ *  merely mentioned, so refusing is right. But for a KEYWORD the body spells the same token
+ *  anyway and the candidate still fails: the refusal only moves the diagnostic. And for the two
+ *  BUILT-INS nothing fails — agbcc reads `&exit` as the address of its own builtin, exit 0 with
+ *  `warning: built-in function 'exit' used without declaration`, where the declaration would have
+ *  been exit 1. There the refusal trades a candidate that cannot build for one that builds
+ *  against the wrong object, which is the better half of a bad choice only because a target
+ *  naming a global `exit` has no honest spelling either way. */
+export const DECL_RESERVED = new Set<string>([
+  ...PRELUDE_TYPEDEFS.keys(),
+  ...(
+    'auto break case char const continue default do double else enum extern float for goto if int long ' +
+    'register return short signed sizeof static struct switch typedef union unsigned void volatile while'
+  ).split(' '),
+  // group 3 — measured hard errors (agbcc, `extern u32 <name>;` at file scope)
+  ...(
+    'asm __asm __asm__ typeof __typeof __typeof__ __attribute __attribute__ __extension__ __label__ ' +
+    '__alignof __alignof__ __real__ __imag__ __func__ __FUNCTION__ exit abort'
+  ).split(' '),
+  // group 4 — measured "useless keyword ... in empty declaration": parses, declares nothing
+  ...(
+    'inline __inline __inline__ __const __const__ __signed __signed__ __volatile __volatile__ ' +
+    '__restrict __restrict__ __complex__'
+  ).split(' '),
+]);
+
+/** A NAME A DECLARATION CAN DECLARE: an identifier, and none `DECL_RESERVED` holds. The two
+ *  refusals rank-declare.ts reports (`not-an-identifier`, `reserved`) as one question, for a pass
+ *  that would type a name only a printed declaration can carry (raise/floathelpers.ts
+ *  `fitUndeclaredCalls`): a declaration the block refuses leaves the call to C's implicit one. */
+export function declarableName(name: string): boolean {
+  return /^[A-Za-z_]\w*$/.test(name) && !DECL_RESERVED.has(name);
+}
+
 /** The floating typedefs a decomp project declares (`f32`, `f64`), and the C keyword each stands for.
  *  A candidate's prelude does not declare them: a candidate spells a float with the keyword
  *  (backend/cfamily.ts), so a project context that typedefs them cannot collide with it. They are

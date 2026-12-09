@@ -38,6 +38,7 @@ import { VerifyError, verify } from './ir/verify';
 import { LanguageBackend, SFn, emitDraft, gapReasonFor, walkExprs } from './l3/ast';
 import { BASECSE_GATES, hoistBaseLocals } from './l3/basecse';
 import { eliminateDeadStores } from './l3/dce';
+import { type SymbolRef, fittedDeclarations } from './l3/symbol-refs';
 import { mergeCommonTails } from './l3/tailmerge';
 import { dropUnspelledReturns } from './l3/tailret';
 import { DEFAULT_IDIOM_PATTERNS, RewritePattern, applyPattern, dce, patternApplies } from './pattern/engine';
@@ -184,6 +185,13 @@ export interface DecompileResult {
    *  `stage:offsetnames`), and it is also the only thing in a result that says a walk spelling
    *  stopped being enumerable here. Empty on every run with no symbol map. */
   walkedNames: string[];
+  /** THE CALLEE DECLARATIONS THIS SOURCE WAS FITTED (l3/symbol-refs.ts `fittedDeclarations`): a
+   *  float crosses a call to a name nothing declares, and `g1(v0)` hands `v0` as the float it is
+   *  only beside `float g1(float);` — C's implicit declaration promotes it to a double. Fitted to
+   *  the bytes, not recovered from them, and every path that shows the source shows these: the
+   *  ranked path's declaration block carries them, and the plain path's `[fitted]` block (main.ts)
+   *  reads them here. Empty where no call was fitted. */
+  fittedCallees: SymbolRef[];
   /** WHERE THE LIFT WENT PAST ITS CONTEXT DECLARATION (`liftStamped`'s `[own-arity]` notes): each
    *  names the declaration and either the argument registers the body reads past it, kept as
    *  parameters, or the refusal that made the lift drop the bound. A note is no gap, but the
@@ -378,6 +386,9 @@ function runTower(
     // does not have (raise/globalshape.ts `assumedShapes`).
     assumedSymbols: assumedShapes(inferredSymbols, sfn, mapSymbols),
     walkedNames,
+    fittedCallees: [...fittedDeclarations(sfn.body)].flatMap(([name, fitted]) =>
+      fitted === undefined ? [] : [{ name, info: { name, kind: 'code' as const }, fitted }],
+    ),
     ownArityNotes,
     calleeBodiesAsked: answeredBodies(bodiesAsked, opts.calleeBodies),
     calleeBodyFacts: handedInFacts(bodyFacts, opts.calleeBodies),
@@ -1697,6 +1708,7 @@ export function stubResult(name: string, asm: string, backend: LanguageBackend, 
     // A stub spells no global, so it assumes nothing about one and walked to none.
     assumedSymbols: [],
     walkedNames: [],
+    fittedCallees: [],
     ownArityNotes: [],
     calleeBodiesAsked: {},
     calleeBodyFacts: {},

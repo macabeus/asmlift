@@ -393,16 +393,17 @@ export function renderFan(ranked: RankedResult, a: { synthesized: SymbolRef[]; s
  *  `benchCompilerFor` hands back the bare compile function and drops the probe's verdict. The row
  *  itself answers instead, and the answer is the tier: a REAL row is compiled through
  *  `makeRealCompile`, whose every rung is a headers world ("the rest of the synthesized block
- *  stays dropped: the context owns it", compile/real.ts) — so no score there rests on an invented
- *  declaration, and the count is 0. A SYNTHETIC row has no project context, so the block is the
- *  only declaration its candidates have.
+ *  stays dropped: the context owns it", compile/real.ts) — so a score there rests on no invented
+ *  declaration but the ones that world keeps, of which only a FITTED callee declaration is a
+ *  `synthesized` ref (core declare.ts `declarationsKeptWithHeaders`). A SYNTHETIC row has no
+ *  project context, so the block is the only declaration its candidates have.
  *
  *  Wrong in ONE direction only, and deliberately: a synthetic toolchain whose prelude probe fails
  *  would make this over-report, which prints declarations to check that turn out to have been
  *  ignored. Under-reporting would publish a `(match)` resting on declarations nobody was told
  *  about. */
 export function synthesizedRefs(tier: Case['tier'], winner: RankedCandidate): SymbolRef[] {
-  return tier === 'real' ? [] : (winner.symbolRefs ?? []).filter((r) => r.synthesized);
+  return (winner.symbolRefs ?? []).filter((r) => r.synthesized && (tier !== 'real' || r.fitted !== undefined));
 }
 
 /** Is `c` the candidate `--show` named? Compared as the whole printed name — so `unsigned/defsite`
