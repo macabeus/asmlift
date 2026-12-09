@@ -2960,6 +2960,31 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['agbcc'],
     ctx: 'int fcallmix(int,float,float);',
   },
+  // The fit's other anchors, each a word only data flow makes a float: a declared float return
+  // handed to an undeclared callee (`fcallhr`, `int g3(int, float);`), an undeclared result read by a
+  // declared float parameter (`fcallpf`, `float g1();`), and the function's own declared float
+  // argument passed on (`fcallown`, `int g1(float);`).
+  {
+    sym: 'fcallhr',
+    src: 'float h(int);\nvoid g3(int,float);\nvoid fcallhr(int x){ g3(x, h(1)); }',
+    features: ['float', 'multi-arg'],
+    toolchains: ['agbcc'],
+    ctx: 'float h(int); void fcallhr(int);',
+  },
+  {
+    sym: 'fcallpf',
+    src: 'void pf(float);\nfloat g1();\nvoid fcallpf(void){ pf(g1()); }',
+    features: ['float'],
+    toolchains: ['agbcc'],
+    ctx: 'void pf(float); void fcallpf(void);',
+  },
+  {
+    sym: 'fcallown',
+    src: 'void g1(float);\nvoid fcallown(int x,float a){ g1(a); }',
+    features: ['float'],
+    toolchains: ['agbcc'],
+    ctx: 'void fcallown(int,float);',
+  },
   {
     sym: 'fcalldbl',
     src: 'void g(double);\nvoid fcalldbl(double a,double b){ g(a*b); }',
