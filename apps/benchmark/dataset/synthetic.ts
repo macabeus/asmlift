@@ -8523,14 +8523,15 @@ export const SYNTHETIC: SynthSpec[] = [
   // `hoistBaseLocals`), which re-spells the guard's test with the condition, so the credit stands
   // and the function lifts. `dvsunkwait` and `dvpollstore` are the store pin's (l3/pollpin.ts).
   // Each stores a `vu16` through the DMA base every time round, which the device pin leaves plain
-  // (device-pins.ts, the per-object policy). Plain, agbcc keeps that cell in a register for the loop and stores it once
-  // after it (loop.c `load_mems`), as nothing the loop reads, the s32 count, may alias a u16, so the
-  // store is printed volatile rather than spelled to write once. `dvsunkwait`'s guard fuses;
-  // `dvpollstore` is a jump-to-test loop with no guard to fuse, named by the poll-store rule alone
-  // (contracts.ts `sunkPollStore`). `dvtwostore` makes two such `vu16` stores at one base: neither
-  // keeps the other in the loop, so both are pinned. `dvrotpoll` reads the register in the loop's
-  // body and tests the value it read, and its store is pinned as a poll's. `dvdeclstore` assigns a scalar the context declares `volatile`,
-  // which the recompile writes every time round, so it lifts. agbcc only, as above.
+  // (device-pins.ts, the per-object policy). Plain, agbcc keeps that cell in a register for the
+  // loop and stores it once after it (loop.c `load_mems`), as nothing the loop reads, the s32
+  // count, may alias a u16, so the store is printed volatile rather than spelled to write once.
+  // `dvsunkwait`'s guard fuses; `dvpollstore` is a jump-to-test loop with no guard to fuse, named
+  // by the poll-store rule alone (contracts.ts `sunkPollStore`). `dvtwostore` makes two such `vu16`
+  // stores at one base: neither keeps the other in the loop, so both are pinned. `dvrotpoll` reads
+  // the register in the loop's body and tests the value it read, and its store is pinned as a
+  // poll's. `dvdeclstore` assigns a scalar the context declares `volatile`, which the recompile
+  // writes every time round, so it lifts. agbcc only, as above.
   {
     sym: 'dvhomedwait',
     src:
@@ -8609,14 +8610,15 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern u16 gDvI[];\nextern s32 *gDvP[];\nextern volatile u32 gDvW;\nvoid g(void);\nvoid dvdeclstore(u32 n);',
     proto: { dvdeclstore: { params: ['u32'], returnsVoid: true }, g: { params: [], returnsVoid: true } },
   },
-  // A POLL A RECOMPILE WOULD EMPTY (frontend/poll-reads.ts, contracts.ts `sunkPollStore`). `pollwait`
-  // waits on a register in a loop that stores nothing and calls nothing: plain, every compiler here
-  // loads it once ahead of the loop at its canonical flags and branches to itself, so the read the
-  // machine makes each time round is printed volatile. `pollsink` makes a plain store in such a
-  // poll that agbcc keeps there or moves out by register history the lift cannot see, so it is
-  // printed volatile; `pollsinkdma` is the same with the DMA base read through a pointer, whose plain store
-  // agbcc writes once after the loop. `pollhoist` is IDO's: a lone store of a value the loop does
-  // not change is written once ahead of it, so it is printed volatile too (l3/pollpin.ts).
+  // A POLL A RECOMPILE WOULD EMPTY (frontend/poll-reads.ts, contracts.ts `sunkPollStore`).
+  // `pollwait` waits on a register in a loop that stores nothing and calls nothing: plain, every
+  // compiler here loads it once ahead of the loop at its canonical flags and branches to itself, so
+  // the read the machine makes each time round is printed volatile. `pollsink` makes a plain store
+  // in such a poll that agbcc keeps there or moves out by register history the lift cannot see, so
+  // it is printed volatile; `pollsinkdma` is the same with the DMA base read through a pointer,
+  // whose plain store agbcc writes once after the loop. `pollhoist` is IDO's: a lone store of a
+  // value the loop does not change is written once ahead of it, so it is printed volatile too
+  // (l3/pollpin.ts).
   {
     sym: 'pollwait',
     src: 'void g(void);\nvoid pollwait(void)\n{\n    while (*(volatile u32 *)0x40000dc & 3)\n        ;\n    g();\n}',
@@ -8662,10 +8664,11 @@ export const SYNTHETIC: SynthSpec[] = [
   // store sits in a branch-free `for` nested in a poll: agbcc's `load_mems` runs on that inner loop
   // too and writes the cell once after it, so the store is printed volatile. `pollglobal` is IDO's
   // hoist under a poll of a global the project declares `volatile`: the lone store is written once
-  // ahead of the loop, so it is printed volatile too. `pollpair`'s two stores keep each other in IDO's loop,
-  // and the guard its rotated `while` copies the test into is fused and credited. `pollstep`'s `u16`
-  // read beside an `s32` store through a stepped pointer is in another alias set under agbcc's
-  // `-O2`, which loads it once ahead of the loop when plain, so it is printed volatile.
+  // ahead of the loop, so it is printed volatile too. `pollpair`'s two stores keep each other in
+  // IDO's loop, and the guard its rotated `while` copies the test into is fused and credited.
+  // `pollstep`'s `u16` read beside an `s32` store through a stepped pointer is in another alias set
+  // under agbcc's `-O2`, which loads it once ahead of the loop when plain, so it is printed
+  // volatile.
   {
     sym: 'pollnest',
     src:
@@ -8708,21 +8711,21 @@ export const SYNTHETIC: SynthSpec[] = [
     proto: { pollstep: { params: ['s32 *'], returnsVoid: true }, g: { params: [], returnsVoid: true } },
   },
   // The poll-store rule and the poll-read pin by each compiler's own rule. `pollkmc` is KMC gcc
-  // 2.7.2's hoist: a lone store of a value the loop does not change, beside a read through a stepped
-  // pointer, is written once ahead of the loop when plain, so it is printed volatile, and the poll read
-  // beside that moving read is pinned. `pollbranch` is IDO's hoist past an unrelated `if` of the
-  // loop, which keeps nothing there: printed volatile. `pollcell`'s loop writes its poll's own `u16` cell
-  // beside an `s32` store through a stepped pointer, which agbcc's alias sets tell apart, so the read
-  // and the write leave the loop together when plain: the store is printed volatile, and the qualified
-  // read met first keeps the cell in the loop. `pollover`'s two plain stores overlap,
-  // one a byte, which keeps both in agbcc's loop. `pollrot`'s read past the loop's first branch is
-  // the guard's again, which agbcc deletes when plain, so it is printed volatile; `pollor`'s second
-  // read, past the first one's branch, IDO loads once ahead of the loop when plain. `pollsym`'s
-  // store through a symbol beside one at a constant address is written once ahead of the loop by
-  // IDO when plain, which tells the two addresses apart: the symbol's store is printed
-  // `*(volatile s32 *)&gW`, beside which the constant address's is kept. `pollentry`'s read past the loop's
-  // first branch is of the cell its entry reads, which agbcc's and KMC's `cse` delete as the entry's
-  // read again when plain, so it is printed volatile.
+  // 2.7.2's hoist: a lone store of a value the loop does not change, beside a read through a
+  // stepped pointer, is written once ahead of the loop when plain, so it is printed volatile, and
+  // the poll read beside that moving read is pinned. `pollbranch` is IDO's hoist past an unrelated
+  // `if` of the loop, which keeps nothing there: printed volatile. `pollcell`'s loop writes its
+  // poll's own `u16` cell beside an `s32` store through a stepped pointer, which agbcc's alias sets
+  // tell apart, so the read and the write leave the loop together when plain: the store is printed
+  // volatile, and the qualified read met first keeps the cell in the loop. `pollover`'s two plain
+  // stores overlap, one a byte, which keeps both in agbcc's loop. `pollrot`'s read past the loop's
+  // first branch is the guard's again, which agbcc deletes when plain, so it is printed volatile;
+  // `pollor`'s second read, past the first one's branch, IDO loads once ahead of the loop when
+  // plain. `pollsym`'s store through a symbol beside one at a constant address is written once
+  // ahead of the loop by IDO when plain, which tells the two addresses apart: the symbol's store is
+  // printed `*(volatile s32 *)&gW`, beside which the constant address's is kept. `pollentry`'s read
+  // past the loop's first branch is of the cell its entry reads, which agbcc's and KMC's `cse`
+  // delete as the entry's read again when plain, so it is printed volatile.
   {
     sym: 'pollkmc',
     src:

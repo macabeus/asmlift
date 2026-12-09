@@ -598,8 +598,8 @@ describe('assertEffectsPreserved — a pinned device access', () => {
     ...(fused ? { fusedGuard: { site: 0, test: readAt(REG) } } : {}),
   });
 
-  // The credit is for loops the plain count refused; one that writes memory at an address keeps that
-  // refusal, whatever the write.
+  // The credit is for loops the plain count refused; one that writes memory at an address keeps
+  // that refusal, whatever the write.
   test('a fused loop that writes memory at an address is credited nothing', () => {
     expect(() =>
       checkReads(irReading([REG, REG], [], [0x4000010]), [pollWhile([write(0x4000010)], true)]),
@@ -611,7 +611,9 @@ describe('assertEffectsPreserved — a pinned device access', () => {
       lval: at({ k: 'const', value: 0x4000010 }, false),
       value: { k: 'const', value: 1 },
     };
-    expect(() => checkReads(irReading([REG, REG]), [pollWhile([plainHalf], true)])).toThrow(/writes memory at an address/);
+    expect(() => checkReads(irReading([REG, REG]), [pollWhile([plainHalf], true)])).toThrow(
+      /writes memory at an address/,
+    );
     // a local's assignment writes no memory
     const local: Stmt = { k: 'assign', name: 'x', value: readAt(REG) };
     expect(() => checkReads(irReading([REG, REG, REG]), [pollWhile([local], true)], ['x'])).not.toThrow();
@@ -648,11 +650,15 @@ describe('assertEffectsPreserved — a pinned device access', () => {
       /a loop that drives a device register writes memory at an address the loop never changes in 'F'/,
     );
     // the same element twice is one cell, which loop.c keeps in one register for both stores
-    expect(() => checkReads(irReading([REG]), [pollWhile([element(1), element(1)])])).toThrow(/writes memory at an address/);
+    expect(() => checkReads(irReading([REG]), [pollWhile([element(1), element(1)])])).toThrow(
+      /writes memory at an address/,
+    );
     // through two different bases, whether one keeps the other is the compiler's register history,
     // which the tree does not show: refused too
     const other = plainWord({ k: 'var', name: 'p' });
-    expect(() => checkReads(irReading([REG]), [pollWhile([element(5), other])], ['p'])).toThrow(/writes memory at an address/);
+    expect(() => checkReads(irReading([REG]), [pollWhile([element(5), other])], ['p'])).toThrow(
+      /writes memory at an address/,
+    );
   });
 
   // A rotated poll reads the register into a local in its body and tests the local.

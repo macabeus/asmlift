@@ -21,14 +21,12 @@
 // function is what frontend/device-pins.ts declines for the per-object policy, because a
 // qualified base refuses the variations that home it (`synthetic:dmastride`,
 // `synthetic:dmaptrsrc`). Each compiler's own motion decides what is named (contracts.ts
-// `movedWrite`), so a target that moves no store at its flags (mwcc, any `-O0`) pins nothing. A
-// write pinned alone is not kept where the loop also accesses its cell plain: agbcc merges the
-// qualified write into the plain access and moves both (contracts.ts `mergedWithPlain`). The
-// contract names every plain write and every plain read of such a cell too, so they are pinned
-// together, and the cell has no plain access left to merge into (sa3's `Sio32MultiLoadMain`, whose
-// `((s32 *)&g)[4] = ((s32 *)&g)[4] + …` takes the qualifier on both sides). The read pinned is
-// still the plain read the IR makes, and is counted as one (`loopPinned`). A bare global's name
-// read beside a store through its address has no access node to qualify, and stays refused.
+// `movedWrite`), so a target that moves no store at its flags (mwcc, any `-O0`) pins nothing.
+// agbcc moves a qualified write with a plain access of its cell (contracts.ts `mergedWithPlain`),
+// so the contract names that cell's plain reads too and they are pinned together (sa3's
+// `Sio32MultiLoadMain`: `((s32 *)&g)[4] = ((s32 *)&g)[4] + …` takes the qualifier on both sides).
+// A bare global's name read beside a store through its address has no access node to qualify, and
+// stays refused.
 //
 // HOW IT IS SPELLED. A store through an indexed access takes the qualifier on its deref cast
 // (volstore.ts `qualifiedAccess`), a struct member through the pointer it is reached by
@@ -68,11 +66,11 @@ import { qualifiedMemoryAccess } from './volstore';
 
 /**
  * `sfn` with every write the effect contract names as moved out of its loop spelled `volatile`,
- * with the plain reads moved with them, and the contract run over the result: what it returns has passed `assertEffectsPreserved` with
- * `behaviors`, and what it throws is that contract's refusal, a moved write's own where no
- * spelling can state the qualifier. Read-only: the input tree is not touched. `ir` gives `fn`'s
- * side of the contract (contracts.ts `irEffectsOnce`), read once for the query and the count, and
- * once for every tree of an unchanged `fn` a caller passes the same one with.
+ * with the plain reads moved with them, and the contract run over the result: what it returns has
+ * passed `assertEffectsPreserved` with `behaviors`, and what it throws is that contract's refusal,
+ * a moved write's own where no spelling can state the qualifier. Read-only: the input tree is not
+ * touched. `ir` is `fn`'s side of the contract (contracts.ts `irEffectsOnce`); a caller judging
+ * several trees of one unchanged `fn` passes the same one to each.
  */
 export function pinMovedWrites(
   fn: Fn,
