@@ -1376,3 +1376,36 @@ subkrh:
 	.word	gB
 .Lfe30:
 	.size	 subkrh,.Lfe30-subkrh
+	.align	2, 0
+	.globl	subesc
+	.type	 subesc,function
+	.thumb_func
+subesc:
+	push	{lr}
+	add	sp, sp, #-0xc
+	ldr	r0, .L142
+	ldr	r0, [r0]
+	str	r0, [sp, #0x4]
+	ldr	r0, .L142+0x4
+	ldr	r0, [r0]
+	str	r0, [sp, #0x8]
+	mov	r0, sp
+	sub	r0, r0, #0x4
+	ldr	r1, .L142+0x8
+	ldr	r1, [r1]
+	str	r1, [sp]
+	mov	r1, #0x2
+	mov	r2, #0x3
+	mov	r3, #0x4
+	bl	kr
+	add	sp, sp, #0xc
+	pop	{r1}
+	bx	r1
+.L143:
+	.align	2, 0
+.L142:
+	.word	gA
+	.word	gB
+	.word	gC
+.Lfe31:
+	.size	 subesc,.Lfe31-subesc

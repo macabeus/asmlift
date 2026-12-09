@@ -1031,7 +1031,7 @@ export interface FrameLayoutBehaviors {
   // area, so its first store lands beneath the locals and refuses.
   // On Thumb the locals start at sp (agbcc's outgoing words are [sp,#0) up, inside the area the
   // frontend owns), so "below the locals" is below sp itself: agbcc moves a capture down with `sub`
-  // (thumb.md addsi3 prints a negative constant so), `u32 *p = a - 1` with `a` at [sp,#0) as `mov
+  // (thumb.ts `frameAddressDefined`), `u32 *p = a - 1` with `a` at [sp,#0) as `mov
   // r5, sp / sub r5, #0x4`, and `(b - 3)[i]` as the index sum moved down after it
   // (`corpus/agbcc-indexed.s` `sub*`). Nothing of the frame lies there. A base formed beneath an
   // array higher up, at [sp,#0) or above, is no capture below the locals and stays with the

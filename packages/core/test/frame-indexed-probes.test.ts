@@ -455,12 +455,16 @@ describe('a base agbcc forms below sp', () => {
     }
   });
 
-  // `kr(a - 1)` stages no word: r0 alone carries the base, so what `kr` receives reaches the array
-  // from [sp,#0] up, the escape the outgoing-argument analysis reads, and the lifted call re-proves
-  // it with the capture below sp (`recheckEscapesReliedOn`)
-  test('handed to a K&R call that stages no word, it lifts', () => {
-    const krh = decompile('subkrh', source('subkrh'), ARMV4T_AGBCC, { prototypes: PROTOS }).source;
-    expect(krh).toContain('kr((u32)sp0 + -4);');
-    expect(krh).toContain('return ((s32 *)((u32)sp0 + -4))[a0];');
+  // Handed out, a base below sp reaches the frame from [sp,#0] up only where no call takes a stack
+  // word (`subhand`, above). `kr` sizes nothing, so [sp,#0] may be its staged fifth word, of which
+  // the address names nothing: `subesc` (`kr(a - 2, 2, 3, 4, gC)`) stages one, and `subkrh` (`kr(a -
+  // 1)`, which stages none) is the same bytes as far as the analysis reads them, so both decline
+  test('handed to a K&R call that nothing sizes, it declines', () => {
+    expect(lines('subesc')).toEqual(expect.arrayContaining(['mov\tr0, sp', 'sub\tr0, r0, #0x4', 'str\tr1, [sp]']));
+    for (const fn of ['subesc', 'subkrh']) {
+      expect(() => decompile(fn, source(fn), ARMV4T_AGBCC, { prototypes: PROTOS })).toThrow(
+        /the store to \[sp,#0\] is never reloaded/,
+      );
+    }
   });
 });

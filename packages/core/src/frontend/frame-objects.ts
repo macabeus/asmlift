@@ -1165,9 +1165,7 @@ function foldMovedCaptures(
           changed = true;
           return [object, moves, op];
         }
-        // A `sub` of a `const` is the move by its negation: agbcc's `sub rD, #k` (`mov r2, sp / sub
-        // r2, #4` for `a - 1`) is thumb.md addsi3 printing `(plus rD (const_int -k))`. Only the
-        // minuend may be the capture or the sum.
+        // a `sub` of a `const` is the move by its negation (the doc above); only the minuend moves
         const subtracted = op.opcode === 'sub' && op.operands.length === 2 ? constOf.get(y) : undefined;
         if ((op.opcode !== 'add' && subtracted === undefined) || op.operands.length !== 2) {
           return [op];
@@ -3150,12 +3148,11 @@ function recheckWholeFramePremise({
  *  without the escapes), each offset it read must reach a call operand or a word store outside the
  *  frame in the lifted function too. It catches an arity that shrinks after the event was read
  *  without passing the lowering's `CallSite.leftOut` question. Same two arms, same width as the
- *  licence they re-prove. A capture handed out BELOW the offset re-proves it as well, its receiver
- *  reaching from there up: the Thumb frontend reads one below sp (`mov r5, sp / sub r5, #0x4`, `a -
- *  1` with `a` at [sp,#0)) as an escape of the frame from [sp,#0] up, as no frame word lies
- *  beneath. */
+ *  licence they re-prove: a capture handed out below sp counts at [sp,#0], as the Thumb frontend
+ *  (the only one that hands this set over) reads it where no call takes a stack word. */
 function recheckEscapesReliedOn(offsets: ReadonlySet<number>, uses: FrameUses | undefined, fail: Refuse): void {
-  const reaches = (handed: ReadonlySet<number>, off: number): boolean => [...handed].some((k) => k <= off);
+  const reaches = (handed: ReadonlySet<number>, off: number): boolean =>
+    [...handed].some((k) => Math.max(0, k) === off);
   for (const off of offsets) {
     if (uses === undefined || (!reaches(uses.passedToCallee, off) && !reaches(uses.publishedOutward, off))) {
       fail(

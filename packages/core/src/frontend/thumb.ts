@@ -4663,6 +4663,23 @@ function measureThumbFrame({
   // `sub_8060940`), because the question here is what the receiver CAN read, and the outgoing-
   // argument analysis only lets it end a word's pending store (`escapeEvent`, below). Its receivers
   // are `handedOutRegs`, the rule the two licences above read too.
+  // Where every call's declaration places all of its arguments in registers (no call at all
+  // included), no frame word is any call's argument: an address handed out BELOW sp (`a - 1` with `a`
+  // at [sp,#0), `mov r5, sp / sub r5, #0x4`) then reaches the frame from [sp,#0] up, as nothing of it
+  // lies beneath. A call nothing sizes may take [sp,#0] as a staged word instead (`kr(a - 2, 2, 3, 4,
+  // gC)`), which such an address names nothing of, so there it hands out nothing.
+  const noCallTakesAStackWord = [...entryReachable].every((b) =>
+    asmBlocks[b].instrs.every((ins) => {
+      if (ins.mnemonic !== 'bl' && ins.mnemonic !== 'blx') {
+        return true;
+      }
+      const declared = calleeRegister(ins, target) === null ? calls.declaredCall(ins.ops[0] ?? '?') : null;
+      // the declaration alone, not `outgoingBlock`: a call whose arguments run past the registers
+      // takes a stack word whether or not the target claims agbcc's staging premise (the measured
+      // area is the published base's half of the licence, `frameBaseIsTheObject`, not this one's)
+      return declared !== null && wordsOf(declared.widths, target) <= target.argRegs.length;
+    }),
+  );
   const captureOffsetOf = new Map<Instr, number>();
   const escapedOffsetOf = new Map<Instr, number>();
   // …AND WHERE EACH DECLARED STRUCT-RETURN CALL'S TEMP LIVES: a callee declared to return a struct
@@ -4713,10 +4730,8 @@ function measureThumbFrame({
       returnStorage.push({ from: at, to: size !== undefined && size > 0 ? at + size : undefined });
     }
     const handed = handedOutRegs(ins);
-    // an address moved below sp (`a - 1` at [sp,#0)) reaches no word beneath it this frame holds,
-    // so what it hands out is the frame from its base up
     const offs = [...held]
-      .filter(([r, off]) => handed.includes(r) && Number.isFinite(off))
+      .filter(([r, off]) => handed.includes(r) && (off >= 0 || (noCallTakesAStackWord && Number.isFinite(off))))
       .map(([, off]) => Math.max(0, off));
     if (offs.length > 0) {
       escapedOffsetOf.set(ins, Math.min(...offs));
@@ -4755,18 +4770,6 @@ function measureThumbFrame({
   // memory once any frame address is taken, so a direct store at the frame base is already the
   // object's there.
   const frameBaseEscapes = [...escapedOffsetOf.values()].includes(0);
-  const noCallTakesAStackWord = [...entryReachable].every((b) =>
-    asmBlocks[b].instrs.every((ins) => {
-      if (ins.mnemonic !== 'bl' && ins.mnemonic !== 'blx') {
-        return true;
-      }
-      const declared = calleeRegister(ins, target) === null ? calls.declaredCall(ins.ops[0] ?? '?') : null;
-      // the declaration alone, not `outgoingBlock`: a call whose arguments run past the registers
-      // takes a stack word whether or not the target claims agbcc's staging premise (the measured
-      // area is the published base's half of the licence, `frameBaseIsTheObject`, not this one's)
-      return declared !== null && wordsOf(declared.widths, target) <= target.argRegs.length;
-    }),
-  );
 
   // A STRUCT PASSED BY VALUE, LOADED OFF THE FRAME A WORD AT A TIME. agbcc builds the argument in
   // the frame — through a copy of sp, Thumb having no sp-relative halfword or byte store — and
@@ -5751,7 +5754,6 @@ function frameAddressDefined(
     const base = indexedAt.get(reg(s1));
     return base === undefined ? [reg(d), held.get(reg(s1))!] : [reg(d), held.get(reg(s1))!, base];
   }
-  // agbcc prints `(plus rD (const_int -k))` as `sub rD, #k` (thumb.md addsi3): a move down
   const subtracts = /^subs?$/.test(ins.mnemonic);
   if (/^adds?$/.test(ins.mnemonic) || subtracts) {
     const [src, by] = s2 === undefined ? [d, s1] : [s1, s2];
@@ -7932,10 +7934,10 @@ function lowerAdd(fill: ThumbFill, cur: BlockCursor, ins: Instr, ii: number): vo
 }
 
 // …A CAPTURE MOVED by a constant is the capture of that other offset, which is how agbcc spells
-// one it cannot reach in a single `add rD, sp, #k`: `mov r2, sp / add r2, r2, #0x8`, and one below
-// it, `mov r2, sp / sub r2, #0x4` (thumb.md addsi3 prints a negative constant as `sub`). The
-// two-operand `add rD, #c` / `sub rD, #c` moves rD itself. Where `heldFrameWalk` says so and
-// nowhere else (`captureOffsetOf`); a move by 0 is the copy, one value, left to the caller.
+// one it cannot reach in a single `add rD, sp, #k`: `mov r2, sp / add r2, r2, #0x8`, or one below
+// sp, `mov r2, sp / sub r2, #0x4` (`frameAddressDefined` says why `sub`). The two-operand `add rD,
+// #c` / `sub rD, #c` moves rD itself. Where `heldFrameWalk` says so and nowhere else
+// (`captureOffsetOf`); a move by 0 is the copy, one value, left to the caller.
 function lowerCaptureMove(fill: ThumbFill, cur: BlockCursor, ins: Instr): boolean {
   const { readData, writeData } = fill.operands;
   const { bi, irb } = cur;
