@@ -224,12 +224,20 @@ describe('a struct passed by value in argument registers', () => {
   // `struct O { u32 t; struct A a; }; void ptr(struct O *o) { take2(o->a); }` (agbcc -O2): the words
   // start past byte 0, so the struct is the bytes there, off a byte pointer the parameter is, not
   // the parameter retyped as the struct's own pointer
-  test('words loaded past byte 0 of a pointer nothing else reads are the struct there', () => {
+  test('words loaded past byte 0 of a pointer are the struct there', () => {
     const past =
       'ptr:\n\tpush\t{lr}\n\tadd\tr2, r0, #0\n\tldr\tr0, [r2, #0x4]\n\tldr\tr1, [r2, #0x8]\n' +
       '\tldr\tr2, [r2, #0xc]\n\tbl\ttake2\n\tpop\t{r0}\n\tbx\tr0\n';
     expect(decompile('ptr', past, ARMV4T_AGBCC, { prototypes: { take2 } }).source).toBe(
       'void ptr(u8 *a0) {\n    take2(*(struct A *)(a0 + 4));\n}\n',
+    );
+    // `s32 ptr(struct O *o) { take2(o->a); return o->t; }`: the pointer is read again past the call,
+    // which types it, and the struct is the bytes cast off it; at byte 0 the same read declines
+    const after =
+      'ptr:\n\tpush\t{r4, lr}\n\tadd\tr4, r0, #0\n\tldr\tr0, [r4, #0x4]\n\tldr\tr1, [r4, #0x8]\n' +
+      '\tldr\tr2, [r4, #0xc]\n\tbl\ttake2\n\tldr\tr0, [r4]\n\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n';
+    expect(decompile('ptr', after, ARMV4T_AGBCC, { prototypes: { take2 } }).source).toBe(
+      's32 ptr(s32 *a0) {\n    take2(*(struct A *)((u8 *)a0 + 4));\n    return *a0;\n}\n',
     );
   });
 

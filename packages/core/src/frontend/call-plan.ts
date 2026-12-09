@@ -1645,19 +1645,20 @@ export function registerStructLocal(
  *    it (`bareStructRefusal`).
  *
  *  - THE POINTEE OF ONE POINTER — word loads at consecutive words from one word-aligned byte k of
- *    one incoming parameter that nothing else in the function reads (never a computed or loaded
- *    pointer, which prints as its own expression rather than as the name the retyping types).
- *    At byte 0 the value is retyped a pointer to the struct and the operand becomes it; past it
- *    (a member of an enclosing struct, `o->q`) the parameter is a byte pointer and the operand is
- *    its sum with k, typed a pointer to the struct. The call names each in `byValuePointee`
+ *    one incoming parameter (never a computed or loaded pointer, which prints as its own
+ *    expression rather than as the name the retyping types). At byte 0, where nothing else in the
+ *    function may read it, the value is retyped a pointer to the struct and the operand becomes
+ *    it; past it (a member of an enclosing struct, `o->q`) the parameter keeps the type its other
+ *    reads give it, or is a byte pointer if it has none, and the operand is its sum with k, typed
+ *    a pointer to the struct. The call names each in `byValuePointee`
  *    (by declared parameter), which structure.ts spells `*p`, or, reading k off the sum,
- *    `*(struct Q *)(p + k)`. A pointer read anywhere else keeps the type its other reads give it,
- *    so that one declines.
+ *    `*(struct Q *)((u8 *)p + k)`. A byte-0 pointer read anywhere else keeps the type its other
+ *    reads give it, so that one declines.
  *
  *  Every way, every access is unqualified and in the call's own block, and no store or call lies
  *  between the earliest of them and the call but those accesses themselves, so the object holds at
  *  the call what the words carry. Every other source — registers computed in place, words off two
- *  objects, off a pointer read elsewhere, before its byte 0 or off a word boundary, into a
+ *  objects, off a pointer's byte 0 it is read elsewhere for, before that byte or off a word boundary, into a
  *  global's interior, a store the call may not see last — refuses.
  *
  *  The operand's value is typed a pointer to the struct, and a global's `gaddr` is a fresh one that
@@ -1775,14 +1776,15 @@ export function foldByValueArgs(
           }
         }
         // THE POINTEE OF ONE POINTER, read whole: word loads at consecutive words from one
-        // word-aligned byte of one incoming parameter, which nothing else in the function reads, so
-        // the parameter is that struct's pointer and nothing else — typed so, it is passed as `*p`
-        // (structure.ts), and past byte 0 as the bytes there (below). ONLY A
+        // word-aligned byte of one incoming parameter. At byte 0 nothing else in the function may
+        // read it, so the parameter is that struct's pointer and nothing else — typed so, it is
+        // passed as `*p` (structure.ts). Past byte 0 it is never retyped, so other reads keep
+        // their own spelling and the struct is passed as the bytes there (below). ONLY A
         // PARAMETER: retyping the value retypes only the name it prints as, and a parameter prints
         // as its own name. A computed pointer (`p[i]`'s `add`, a `gaddr` plus an offset) or a
         // loaded one (`**pp`) prints as its defining expression, typed from that expression's own
         // operands, so `*` would dereference an integer or a `u8 *` — C that does not compile. A
-        // base read anywhere else keeps its own type and declines. EACH WORD READ ONLY BY THE CALL,
+        // byte-0 base read anywhere else keeps its own type and declines. EACH WORD READ ONLY BY THE CALL,
         // at its own place: a load whose word another reader shares (kmc CSEs `p->b` into the
         // argument and the struct's word) would survive the fold and print off the retyped
         // parameter as a recovered `field_<off>`, not as the declared member at that offset.
@@ -1798,7 +1800,7 @@ export function foldByValueArgs(
           start % 4 === 0 &&
           loads.every((d, i) => wordAt(d, i, base0, start)) &&
           settled(loads as Op[]) &&
-          onlyReadBy(irBlocks, base0, loads as Op[]) &&
+          (start !== 0 || onlyReadBy(irBlocks, base0, loads as Op[])) &&
           loads.every(
             (d) =>
               onlyReadBy(irBlocks, d!.results[0], [call]) &&
@@ -1812,10 +1814,10 @@ export function foldByValueArgs(
             // past byte 0 the call is handed the struct's own address: the parameter plus the
             // byte offset, typed a pointer to the struct, which structure.ts spells as a byte
             // offset cast to it, never as arithmetic on the parameter's type. The parameter points
-            // at whatever encloses the struct, which nothing here states, so it is a byte pointer
-            // rather than the struct's (raise/recover.ts `propagatePointers` would otherwise type
-            // it from the sum)
-            if (base0.type.kind === 'unknown') {
+            // at whatever encloses the struct, which nothing here states: read for nothing else,
+            // it is a byte pointer rather than the struct's (raise/recover.ts `propagatePointers`
+            // would otherwise type it from the sum); read elsewhere too, those reads type it
+            if (base0.type.kind === 'unknown' && onlyReadBy(irBlocks, base0, loads as Op[])) {
               base0.type = T.ptr(T.u(8));
             }
             const by = mkOp('const', { results: [mkValue(T.s())], attrs: { value: start } });

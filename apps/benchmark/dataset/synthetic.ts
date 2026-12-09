@@ -12143,12 +12143,13 @@ export const SYNTHETIC: SynthSpec[] = [
   //      address, `tbval`).
   //  11. bvwg, bvqg, bvtg, bvqp, bvcg: a struct passed by value straight from a global (one, two and
   //      three words), through a pointer, and a `u8[4]` struct; bvqpo and bvqpo8 through a pointer
-  //      past its byte 0, a member of an enclosing struct, with bvqpot and bvqpo2 as the controls
-  //      that decline (the pointer read elsewhere too). O32 passes the words in argument
+  //      past its byte 0, a member of an enclosing struct, and bvqpot and bvqpo2 with the pointer
+  //      read for more than that struct. O32 passes the words in argument
   //      registers (kmc through one `lui`/`lw` pair per word, IDO storing each into its home slot),
   //      which the call plan folds into the global passed whole. Through a pointer it is the
   //      pointer's pointee, `takeQ(k, *p)`, on agbcc and both MIPS ones, past byte 0 the bytes
-  //      there, `takeQ(k, *(struct Q *)(o + 4))` off a byte pointer, and the `u8[4]` struct
+  //      there, `takeQ(k, *(struct Q *)(o + 4))` off a byte pointer, or cast to one where other
+  //      reads type the pointer, and the `u8[4]` struct
   //      declines on both MIPS ones (IDO copies it with `lwl`/`swl`, gcc
   //      packs its bytes into a register). mwcc_242_81 passes a copy's address and declines; agbcc
   //      is the control. One statement per line: IDO schedules by source line. gcc2.7.2 is pinned
@@ -13472,8 +13473,8 @@ export const SYNTHETIC: SynthSpec[] = [
       bvqpo8: { returnsVoid: true },
     },
   },
-  // CONTROL: the pointer is also read for the scalar argument, `takeQ(o->t, o->q)`, so it is no
-  // byte pointer the struct alone is read through, and it declines
+  // the pointer is also read for the scalar argument, `takeQ(o->t, o->q)`: that read types it, and
+  // the struct is the bytes cast off it, `*(struct Q *)((u8 *)o + 4)`
   {
     sym: 'bvqpot',
     src:
@@ -13499,8 +13500,8 @@ export const SYNTHETIC: SynthSpec[] = [
       bvqpot: { returnsVoid: true },
     },
   },
-  // CONTROL: two structs passed by value off one pointer, `takeQQ(o->q, o->r)`: each struct's
-  // words are not all the pointer is read for, and it declines
+  // two structs passed by value off one pointer, `takeQQ(o->q, o->r)`: each is the bytes at its
+  // own offset, cast off the pointer the other is also read through
   {
     sym: 'bvqpo2',
     src:
