@@ -1632,6 +1632,16 @@ function structureRanked(
         scalarGlobals.delete(n);
       }
     }
+    // A NAME THE FUNCTION CALLS IS A FUNCTION, whatever it reads at its address: a bare `g1` is the
+    // function's address, never the word stored there (`*(int *)g1` is `ldr r0, =g1; ldr r0, [r0]`).
+    // The cast spelling states the access itself, as for a declaration that disagrees above.
+    for (const b of fn.blocks) {
+      for (const op of b.ops) {
+        if (op.opcode === 'call' && typeof op.attrs.target === 'string') {
+          scalarGlobals.delete(op.attrs.target);
+        }
+      }
+    }
   }
 
   // Symbol-map rendering context (memAccess/arrayAccess): shape lookups + the env registry for

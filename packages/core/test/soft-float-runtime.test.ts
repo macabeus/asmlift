@@ -317,6 +317,29 @@ describe('an undeclared callee a float crosses', () => {
     },
   );
 
+  // A CALLED NAME READ AS DATA is a function, so its bare name is its address: the word stored at it
+  // is read through a cast (structure.ts `scalarGlobals`), with the fit or without one.
+  // `void g1(float); int dr1(float a, float b){ g1(a * b); return *(int *)g1; }` and
+  // `void g1(); int dr3(void){ g1(); return *(int *)g1; }`
+  test.each([
+    [
+      'dr1',
+      '\tpush\t{lr}\n\tbl\t__mulsf3\n\tbl\tg1\n\tldr\tr0, .L3\n\tldr\tr0, [r0]\n\tpop\t{r1}\n\tbx\tr1\n' +
+        '\t.align\t2, 0\n.L3:\n\t.word\tg1\n',
+      { params: ['float', 'float'], returns: 'int' },
+      's32 dr1(float a0, float a1) {\n    g1(a0 * a1);\n    return *(s32 *)&g1;\n}\n',
+    ],
+    [
+      'dr3',
+      '\tpush\t{lr}\n\tbl\tg1\n\tldr\tr0, .L3\n\tldr\tr0, [r0]\n\tpop\t{r1}\n\tbx\tr1\n' +
+        '\t.align\t2, 0\n.L3:\n\t.word\tg1\n',
+      { params: [], returns: 'int' },
+      's32 dr3(void) {\n    g1();\n    return *(s32 *)&g1;\n}\n',
+    ],
+  ])('%s: a word read at a called name is read through its address', (name, body, own, want) => {
+    expect(decompile(name, at(name, body), ARMV4T_AGBCC, { ownContextProto: own }).source).toBe(want);
+  });
+
   // `void g1(); void pm2(float a, float b, int *p){ float c = a * b; ((void (*)(int *, float))g1)(p, c);
   // ((void (*)(int, float))g1)(*p, c); }`: the floats agree, the word beside them is a pointer at one
   // call and an integer at the other, and one fitted declaration cannot serve both — a structure
