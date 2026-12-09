@@ -11,7 +11,8 @@ import { decompile } from '../src/pipeline';
 import type { Prototypes } from '../src/proto';
 import { enumerateCandidates } from '../src/rank';
 import { UNSIGNED_TO_SINGLE } from '../src/runtime-helpers';
-import { ARMV4T_AGBCC, targetFor } from '../src/target';
+import { ARMV4T_AGBCC, TOOLCHAIN_TARGETS, targetFor } from '../src/target';
+import { decompileTraced } from '../src/trace';
 
 const asm = readFileSync(join(import.meta.dirname, 'corpus', 'agbcc-soft-float-rt.s'), 'utf8');
 const lift = (name: string) => decompile(name, asm, ARMV4T_AGBCC).source;
@@ -230,6 +231,25 @@ describe('an undeclared callee a float crosses', () => {
     expect(decompile('fcallv', at('fcallv', FCALLV), ARMV4T_AGBCC, { ownContextProto: own }).fittedCallees).toEqual([
       { name: 'g1', info: { name: 'g1', kind: 'code' }, fitted: { params: ['float'], returns: 'int' } },
     ]);
+  });
+
+  // THE PLAIN SOURCE WITH NO PROTOTYPE AT ALL — the web Playground's call (annotate, no context):
+  // the lift prints `g1(a0 * a1)` with no diagnostic, so the fitted declaration is the only thing
+  // that says the float crosses as a float, on the result AND on the trace report the Pipeline tab
+  // reads, never on one alone
+  test('the context-free annotate lift names the fitted declaration on the result and the trace', () => {
+    const target = at('fcallv', FCALLV);
+    const fitted = [{ name: 'g1', info: { name: 'g1', kind: 'code' }, fitted: { params: ['float'], returns: 'int' } }];
+    const r = decompile('fcallv', target, ARMV4T_AGBCC, { onGap: 'annotate' });
+    expect(r.source).toBe('void fcallv(float a0, float a1) {\n    g1(a0 * a1);\n}\n');
+    expect(r.diagnostics).toEqual([]);
+    expect(r.fittedCallees).toEqual(fitted);
+    const traced = decompileTraced('fcallv', target, targetFor('agbcc', TOOLCHAIN_TARGETS.agbcc.canonicalFlags), {
+      onGap: 'annotate',
+    });
+    expect(traced.source).toBe(r.source);
+    expect(traced.report.fittedCallees).toEqual(fitted);
+    expect(renderDeclarations(traced.report.fittedCallees)).toBe('int g1(float); /* fitted */\n');
   });
 
   // A MAP THAT NAMES THE CALLEE says nothing of its parameter types, so the fitted declaration is

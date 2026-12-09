@@ -12,6 +12,7 @@ import type { Fn } from './ir/core';
 import { print } from './ir/print';
 import { verify } from './ir/verify';
 import { type LanguageBackend, emitDraft } from './l3/ast';
+import { type SymbolRef, fittedCalleeRefs } from './l3/symbol-refs';
 import { DEFAULT_IDIOM_PATTERNS, RewritePattern, applyPattern, dce, patternApplies } from './pattern/engine';
 import {
   type OnGap,
@@ -86,6 +87,10 @@ export interface TraceReport {
    *  what the SOURCE rests on, and a shape the structurer refused or a name the caller's own map
    *  described is not an obligation the reader has (raise/globalshape.ts `assumedShapes`). */
   assumedSymbols: SymbolInfo[];
+  /** The callee declarations the emitted source was FITTED — pipeline.ts
+   *  `DecompileResult.fittedCallees`, and the same obligation: `g1(v0)` hands `v0` as the float it
+   *  is only beside `int g1(float);`, so a consumer showing the source must show these. */
+  fittedCallees: SymbolRef[];
 }
 
 /** `; dims [_][2]` for a derived rank, or '' for rank 1 — the trace note's tail. */
@@ -185,6 +190,7 @@ export function decompileTraced(
         trace: [],
         patternEvents: [],
         assumedSymbols: [],
+        fittedCallees: [],
         source: stub.source,
         declineReason: e instanceof Error ? e.message : String(e),
       },
@@ -390,6 +396,7 @@ function traceTower(
       // SOURCE rests on, and they differ wherever a consumer refused the shape or the caller's
       // own map already declared the name (raise/globalshape.ts `assumedShapes`).
       assumedSymbols: assumedShapes(inferredSymbols, sfn, mapSymbols),
+      fittedCallees: fittedCalleeRefs(sfn.body),
     },
   };
 }

@@ -138,6 +138,17 @@ export function fittedDeclarations(body: Stmt[]): Map<string, NonNullable<Symbol
   return out;
 }
 
+/** THE FITTED CALLEES AS DECLARATION REFS — what a caller showing the source alone must show
+ *  beside it (pipeline.ts `DecompileResult.fittedCallees`, trace.ts `TraceReport.fittedCallees`,
+ *  the cli's `[fitted]` block, the web Playground's plain view), rendered by declare.ts
+ *  `renderDeclarations` like any other ref. A name whose calls disagree has no entry: structure.ts
+ *  declines that tree before it gets here. */
+export function fittedCalleeRefs(body: Stmt[]): SymbolRef[] {
+  return [...fittedDeclarations(body)].flatMap(([name, fitted]) =>
+    fitted === undefined ? [] : [{ name, info: { name, kind: 'code' as const }, fitted }],
+  );
+}
+
 /** The declarable symbols a structured body references in a VALUE context — the input to the
  *  scoring layer's declaration synthesis. A name counts when it appears as a `var`/`addr` leaf
  *  and the caller's dictionary knows it (bare `gSym`, `&gSym`, `(u32)Func`, a `field` base — all reduce to
