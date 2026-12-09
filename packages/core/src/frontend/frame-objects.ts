@@ -485,7 +485,7 @@ function auditFrame({
   }
   const fail = frameRefusal(name);
   if (captures.length === 0 && escapesReliedOn.size > 0) {
-    recheckEscapesReliedOn(escapesReliedOn, undefined, fail);
+    recheckEscapesReliedOn(escapesReliedOn, undefined, owned.from, fail);
   }
   const facts = frameAddressFacts(irBlocks, symbols, target);
   const { laddrs, splitRefusal } = splitAddressingCopies(irBlocks, captures, foldedHere, declaredStructs(irBlocks));
@@ -542,7 +542,7 @@ function auditFrame({
     if (capturedObjectIsTheWholeFrame) {
       recheckWholeFramePremise({ uses, returnsWithoutHiddenPointer, fail });
     }
-    recheckEscapesReliedOn(escapesReliedOn, uses, fail);
+    recheckEscapesReliedOn(escapesReliedOn, uses, owned.from, fail);
     storedNeverRead(irBlocks, uses, loadedWords, target, fail);
     // The device pin's trigger: the `readOnlyAddressSinks` registers a frame address was stored to.
     const sinks = [...new Set([...uses.sourceStores.values()].flat().map((s) => s.sink))];
@@ -3148,11 +3148,17 @@ function recheckWholeFramePremise({
  *  without the escapes), each offset it read must reach a call operand or a word store outside the
  *  frame in the lifted function too. It catches an arity that shrinks after the event was read
  *  without passing the lowering's `CallSite.leftOut` question. Same two arms, same width as the
- *  licence they re-prove: a capture handed out below sp counts at [sp,#0], as the Thumb frontend
- *  (the only one that hands this set over) reads it where no call takes a stack word. */
-function recheckEscapesReliedOn(offsets: ReadonlySet<number>, uses: FrameUses | undefined, fail: Refuse): void {
+ *  licence they re-prove: a capture handed out below the locals counts at their start, `localsFrom`
+ *  (`ownedLocals.from`), as the Thumb frontend (the only one that hands this set over, its locals
+ *  starting at sp) reads it at [sp,#0] where no call takes a stack word. */
+function recheckEscapesReliedOn(
+  offsets: ReadonlySet<number>,
+  uses: FrameUses | undefined,
+  localsFrom: number,
+  fail: Refuse,
+): void {
   const reaches = (handed: ReadonlySet<number>, off: number): boolean =>
-    [...handed].some((k) => Math.max(0, k) === off);
+    [...handed].some((k) => Math.max(localsFrom, k) === off);
   for (const off of offsets) {
     if (uses === undefined || (!reaches(uses.passedToCallee, off) && !reaches(uses.publishedOutward, off))) {
       fail(
