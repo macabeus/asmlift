@@ -42,3 +42,7 @@ int subkr2(int i) { u32 a[3]; u32 *p = a - 2; a[0] = gA; a[1] = gB; a[2] = gC; r
 int subkr3(int i) { u32 a[3]; a[0] = gA; a[1] = gB; a[2] = gC; return kr(1, 2, 3, 4, (a - 3)[i]); }
 int subkrh(int i) { u32 a[2]; u32 *p = a - 1; a[0] = gA; a[1] = gB; kr(p); return p[i]; }
 int subesc(int i) { u32 a[2]; a[0] = gA; a[1] = gB; return kr(a - 2, 2, 3, 4, gC); }
+void fill(u32 *);
+u32 subfar(int i) { u32 a[100]; fill(a); return (a - 70)[i]; }
+void subfarh(int i) { u32 a[100]; fill(a); usep(a - 70); }
+void subfarst(int i) { u32 a[100]; fill(a); (a - 70)[i] = gC; use1(a[0]); }

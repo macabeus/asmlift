@@ -23352,6 +23352,24 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern u32 gA, gB, gC;\nint kr();\nint stkidx_kr3(s32 i);',
     proto: { stkidx_kr3: { params: ['s32'] }, kr: { returns: 'int' } },
   },
+  //  39k. stkidx_far — a base below the frame past the reach of an immediate. agbcc forms `a - 70`
+  //      as `ldr rK, =-0x118 / add rD, rK, sp`, from a literal-pool constant and no `sub`, and the
+  //      same rebase (target.ts `captureBelowLocalsRebases`) takes it as `a`'s address moved down.
+  {
+    sym: 'stkidx_far',
+    src:
+      'void fill(u32 *p);\n' +
+      'u32 stkidx_far(s32 i)\n' +
+      '{\n' +
+      '    u32 a[100];\n' +
+      '    fill(a);\n' +
+      '    return (a - 70)[i];\n' +
+      '}',
+    features: ['variable-index', 'pointer'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'],
+    ctx: 'void fill(u32 *p);\nu32 stkidx_far(s32 i);',
+    proto: { stkidx_far: { params: ['s32'], returns: 'u32' }, fill: { params: ['u32 *'], returnsVoid: true } },
+  },
   //  39b. stkidx_below — the CONTROL of item 39's bound, a soundness pin that declines. `u32 *p = a
   //      - 1` (the 1-based table idiom) with `u32 a[3]` at [sp,#4] bases `p[i]` at [sp,#0], beneath the
   //      array, and a K&R call takes a fifth argument staged there after the read. The read's base

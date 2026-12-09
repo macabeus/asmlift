@@ -445,6 +445,23 @@ describe('a base agbcc forms below sp', () => {
     expect(lifted('subprew')).toMatch(/v1 = \(s32 \*\)\(\(u32\)sp0 \+ -4\);[^]*\*\(v1 \+ 1\) = v0 \+ v2;/);
   });
 
+  // Past imm8 agbcc forms the base from a literal-pool constant, `ldr rK, =-k / add rD, rK, sp`, with
+  // no `sub`: the shared rebase takes any capture below sp, however it was formed
+  test('a base past imm8, formed from a literal-pool constant and no `sub`, rebases the same way', () => {
+    expect(lines('subfar')).toEqual(expect.arrayContaining(['add\tr4, r4, sp', 'add\tr0, r4, r1', '.word\t-0x118']));
+    expect(lines('subfarh')).toEqual(expect.arrayContaining(['add\tr0, r0, sp', '.word\t-0x118']));
+    const FAR = { ...PROTOS, fill: { params: ['u32 *'], returnsVoid: true } };
+    const lifted = (fn: string) => decompile(fn, source(fn), ARMV4T_AGBCC, { prototypes: FAR }).source;
+    expect(lifted('subfar')).toContain('return ((s32 *)((u32)sp0 + -280))[a0];');
+    expect(lifted('subfarh')).toContain('usep((u32)sp0 + -280);');
+    expect(lifted('subfarst')).toContain('((s32 *)((u32)sp0 + -280))[a0] = gC;');
+    for (const fn of ['subfar', 'subfarh', 'subfarst']) {
+      expect(() => decompile(fn, source(fn), noRebase, { prototypes: FAR })).toThrow(
+        'the captured address at [sp,#-280) is below the reserved local area',
+      );
+    }
+  });
+
   // `p = a - 2` and `(a - 3)[i]` with `a` at [sp,#4], beneath which `kr`'s fifth word is staged at
   // [sp,#0]: the read is based below sp, which proves no local at [sp,#0], and `kr` sizes nothing
   test('beside a word staged for a K&R call, it declines', () => {

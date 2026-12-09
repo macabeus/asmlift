@@ -1409,3 +1409,79 @@ subesc:
 	.word	gC
 .Lfe31:
 	.size	 subesc,.Lfe31-subesc
+	.align	2, 0
+	.globl	subfar
+	.type	 subfar,function
+	.thumb_func
+subfar:
+	push	{r4, lr}
+	add	sp, sp, #-0x190
+	add	r4, r0, #0
+	mov	r0, sp
+	bl	fill
+	lsl	r4, r4, #0x2
+	add	r4, r4, sp
+	ldr	r1, .L145
+	add	r0, r4, r1
+	ldr	r0, [r0]
+	add	sp, sp, #0x190
+	pop	{r4}
+	pop	{r1}
+	bx	r1
+.L146:
+	.align	2, 0
+.L145:
+	.word	-0x118
+.Lfe32:
+	.size	 subfar,.Lfe32-subfar
+	.align	2, 0
+	.globl	subfarh
+	.type	 subfarh,function
+	.thumb_func
+subfarh:
+	push	{lr}
+	add	sp, sp, #-0x190
+	mov	r0, sp
+	bl	fill
+	ldr	r0, .L148
+	add	r0, r0, sp
+	bl	usep
+	add	sp, sp, #0x190
+	pop	{r0}
+	bx	r0
+.L149:
+	.align	2, 0
+.L148:
+	.word	-0x118
+.Lfe33:
+	.size	 subfarh,.Lfe33-subfarh
+	.align	2, 0
+	.globl	subfarst
+	.type	 subfarst,function
+	.thumb_func
+subfarst:
+	push	{r4, lr}
+	add	sp, sp, #-0x190
+	add	r4, r0, #0
+	mov	r0, sp
+	bl	fill
+	lsl	r4, r4, #0x2
+	add	r4, r4, sp
+	ldr	r0, .L151
+	add	r1, r4, r0
+	ldr	r0, .L151+0x4
+	ldr	r0, [r0]
+	str	r0, [r1]
+	ldr	r0, [sp]
+	bl	use1
+	add	sp, sp, #0x190
+	pop	{r4}
+	pop	{r0}
+	bx	r0
+.L152:
+	.align	2, 0
+.L151:
+	.word	-0x118
+	.word	gC
+.Lfe34:
+	.size	 subfarst,.Lfe34-subfarst

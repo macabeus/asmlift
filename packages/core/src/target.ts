@@ -1033,8 +1033,10 @@ export interface FrameLayoutBehaviors {
   // frontend owns), so "below the locals" is below sp itself: agbcc moves a capture down with `sub`
   // (thumb.ts `frameAddressDefined`), `u32 *p = a - 1` with `a` at [sp,#0) as `mov
   // r5, sp / sub r5, #0x4`, and `(b - 3)[i]` as the index sum moved down after it
-  // (`corpus/agbcc-indexed.s` `sub*`). Nothing of the frame lies there. A base formed beneath an
-  // array higher up, at [sp,#0) or above, is no capture below the locals and stays with the
+  // (`corpus/agbcc-indexed.s` `sub*`). Past imm8 agbcc forms it from a literal-pool constant with no
+  // `sub`, `ldr rK, =-0x118 / add rD, rK, sp` for `a - 70` (`subfar*`, bench stkidx_far): the rebase
+  // covers ANY capture below sp, however it was formed. Nothing of the frame lies there. A base
+  // formed beneath an array higher up, at [sp,#0) or above, is no capture below the locals and stays with the
   // outgoing-argument analysis's indexed-read bound (`stagedStackWordReachesOnlyItsCall`), which
   // keeps a K&R call's word staged beside it (stkidx_below, and `subkr2`/`subkr3` below sp).
   // Absent => such a capture refuses.
@@ -1848,7 +1850,8 @@ export const ARMV4T_AGBCC: TargetDescription = {
     // off calls.c's staging order, measured by `test/corpus/agbcc-indexed.s` `below*` (see the field)
     stagedStackWordReachesOnlyItsCall: true,
     // compiled: `test/corpus/agbcc-indexed.s` `sub*` form `a - 1` as `mov rD, sp / sub rD, #0x4`
-    // and `(b - 3)[i]` as an index sum moved down (see the field)
+    // and `(b - 3)[i]` as an index sum moved down, and `subfar*` form `a - 70` from a literal-pool
+    // constant added to sp; every capture below sp rebases (see the field)
     captureBelowLocalsRebases: true,
     // agbcc's `*call_indirect` and `*call_value_indirect` emit `bl _call_via_%0` (gcc/thumb.md:997-1021),
     // and libgcc defines `_call_via_<reg>` as `bx <reg>` for r0-r9, sl, fp, ip, sp and lr
