@@ -1583,10 +1583,11 @@ localized _there_ instead of surfacing three stages later as mysterious wrong C.
   the field, and one that re-spells the condition's addresses re-spells the test with it
   (`mapFusedGuardTests`), or the credit is lost and the lift declines. And a loop that drives a
   device — it polls a pinned read, or its own body renders a pinned access — and stores, plain, at
-  an address it never changes is refused unless the compiler's own rule provably keeps the store in
+  an address it never changes, to memory (a global register variable is no memory), is refused unless the compiler's own rule provably keeps the store in
   the loop (`sunkPollStore`, an allowlist): by how the target's loop pass moves such a store
   (`compilerBehaviors.pollStoreMotion`). agbcc's `load_mems` keeps the cell in a register for the
-  loop and stores it once at the exit (`'sinks'`), unless a call, the loop's own control flow, an
+  loop and stores it once at the exit (`'sinks'`), unless the loop is a `do … while` whose end no
+  label follows (`prescan_loop` gives `load_mems` no cell of such a loop), a call, the loop's own control flow, an
   overlapping access one of whose two sides is a byte, or the store's own qualifier keeps it — and
   the qualifier keeps it only where the loop accesses that cell nowhere plain, since `load_mems`
   merges a qualified access into a plain one of the same address (`mergedWithPlain`); IDO 7.1 and KMC gcc 2.7.2 write a lone store of an invariant value

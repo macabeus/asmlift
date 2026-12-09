@@ -40,7 +40,14 @@
 // member of a named global (`gSym.f`, whose declaration owns its qualifiers), a member whose
 // pointer has no type to cast, and a global whose stores the IR makes at more than one width or at
 // none.
-import { type EffectBehaviors, type MemoryWrite, assertEffectsPreserved, movedWrites } from '../contracts';
+import {
+  type EffectBehaviors,
+  type IrEffects,
+  type MemoryWrite,
+  assertEffectsPreserved,
+  irEffectsOnce,
+  movedWrites,
+} from '../contracts';
 import { globalCellOf } from '../ir/alias';
 import type { Fn, Op, Value } from '../ir/core';
 import { type IrType, T, scalarTypeForAccess } from '../ir/types';
@@ -52,10 +59,17 @@ import { qualifiedMemoryAccess } from './volstore';
  * `sfn` with every write the effect contract names as moved out of its loop spelled `volatile`,
  * and the contract run over the result: what it returns has passed `assertEffectsPreserved` with
  * `behaviors`, and what it throws is that contract's refusal, a moved write's own where no
- * spelling can state the qualifier. Read-only: the input tree is not touched.
+ * spelling can state the qualifier. Read-only: the input tree is not touched. `ir` gives `fn`'s
+ * side of the contract (contracts.ts `irEffectsOnce`), read once for the query and the count, and
+ * once for every tree of an unchanged `fn` a caller passes the same one with.
  */
-export function pinMovedWrites(fn: Fn, sfn: SFn, behaviors: EffectBehaviors = {}): SFn {
-  const moved = movedWrites(fn, sfn, behaviors);
+export function pinMovedWrites(
+  fn: Fn,
+  sfn: SFn,
+  behaviors: EffectBehaviors = {},
+  ir: () => IrEffects = irEffectsOnce(fn),
+): SFn {
+  const moved = movedWrites(fn, sfn, behaviors, ir);
   const vt = declaredTypes(sfn);
   const typeOf = (x: Expr) => exprCType(x, vt);
   const pins = new Map<Stmt, Stmt>();
@@ -66,7 +80,7 @@ export function pinMovedWrites(fn: Fn, sfn: SFn, behaviors: EffectBehaviors = {}
     }
   }
   const tree = pins.size === 0 ? sfn : { ...sfn, body: replaced(sfn.body, pins) };
-  assertEffectsPreserved(fn, tree, behaviors);
+  assertEffectsPreserved(fn, tree, behaviors, ir());
   return tree;
 }
 

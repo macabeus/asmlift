@@ -6,7 +6,7 @@
 // Hand-built IR + hand-built AST, as effects-contract.test.ts builds them.
 import { describe, expect, test } from 'vitest';
 
-import { ContractError, assertEffectsPreserved, movedWrites } from '../src/contracts';
+import { ContractError, assertEffectsPreserved, irEffectsOnce, movedWrites } from '../src/contracts';
 import { type Fn, mkOp, mkValue } from '../src/ir/core';
 import { T } from '../src/ir/types';
 import type { Expr, SFn, Stmt } from '../src/l3/ast';
@@ -134,7 +134,7 @@ describe('pinMovedWrites', () => {
     // no store at the global's own address in the IR: no width to spell it by, so refused
     expect(() =>
       pinMovedWrites(ir(), sfn([poll([{ k: 'assign', name: 'gW', value: { k: 'const', value: 1 } }])]), sinks),
-    ).toThrow(/a loop that drives a device register writes memory plain/);
+    ).toThrow(/a loop that drives a device register writes memory at an address/);
   });
 
   test('every plain store to the cell is pinned with the one the contract names', () => {
@@ -197,7 +197,7 @@ describe('pinMovedWrites', () => {
     const pinned: Stmt = { k: 'store', lval: word(CELL, true), value: plus1, loopPinned: true };
     const tree = sfn(body(pinned), ['x']);
     expect(movedWrites(fn, tree, sinks)).toEqual([pinned]);
-    expect(() => assertEffectsPreserved(fn, tree, sinks)).toThrow(/drives a device register writes memory plain/);
+    expect(() => assertEffectsPreserved(fn, tree, sinks)).toThrow(/drives a device register writes memory at an address/);
     expect(() => pinMovedWrites(fn, sfn(body({ k: 'store', lval: word(CELL), value: plus1 }), ['x']), sinks)).toThrow(
       ContractError,
     );
@@ -219,5 +219,84 @@ describe('pinMovedWrites', () => {
     // the same qualified spelling unmarked is a device write the IR never made
     const unmarked = sfn([poll([store(word(CELL, true))])]);
     expect(() => assertEffectsPreserved(fn, unmarked, sinks)).toThrow(/emitted 1 writes to/);
+  });
+
+  // COMPILED on agbcc -O2: `do { *(s32 *)0x3000010 = a; } while (--n >= 0);` keeps the store in the
+  // loop followed by `gX = n;`, `x = a + 2;` (x read later), `return n;`, a trailing `return;`, or
+  // nothing at a function's end; it writes the cell once after the loop where the loop ends an `if`
+  // arm, ends a function an earlier `return` leaves, or is followed by another loop's top label.
+  // `prescan_loop` gives `load_mems` no cell where the insn after the loop is not a label.
+  test('agbcc moves nothing out of a do-while whose end no label follows', () => {
+    const OTHER = 0x4000020;
+    const fn = ir([CELL, OTHER]);
+    const loop = (): Stmt => ({ k: 'dowhile', cond: pollRead, body: [store(word(CELL))] });
+    const named = (body: Stmt[]) => movedWrites(fn, sfn(body, ['x']), sinks).length;
+    const x: Expr = { k: 'var', name: 'x' };
+    expect(named([loop(), store(word(OTHER))])).toBe(0);
+    // a local the function never reads may be deleted, and then what follows it follows the loop
+    const setX: Stmt = { k: 'assign', name: 'x', value: { k: 'const', value: 2 } };
+    expect(named([loop(), setX, store(word(OTHER))])).toBe(1);
+    expect(named([loop(), setX, { k: 'store', lval: word(OTHER), value: x }])).toBe(0);
+    expect(named([loop()])).toBe(0);
+    expect(named([loop(), { k: 'return' }])).toBe(0);
+    expect(named([{ k: 'if', cond: x, then: [{ k: 'return' }], else: [] }, loop()])).toBe(1);
+    expect(named([{ k: 'if', cond: x, then: [loop()], else: [] }, store(word(OTHER))])).toBe(1);
+    expect(named([loop(), loop()])).toBe(1);
+    // IDO and KMC hoist the store ahead of the loop whatever follows it
+    expect(movedWrites(fn, sfn([loop(), store(word(OTHER))]), hoists)).toHaveLength(1);
+  });
+
+  test('an assignment to a global register variable writes no memory a loop pass moves', () => {
+    const fn = ir([CELL]);
+    fn.blocks[0].ops.splice(
+      2,
+      0,
+      mkOp('gaddr', { results: [mkValue(T.ptr(T.u(32)))], attrs: { sym: 'greg_r8', globalRegister: 'r8' } }),
+    );
+    const bump: Stmt = { k: 'assign', name: 'greg_r8', value: { k: 'const', value: 3 } };
+    const tree = sfn([poll([bump])]);
+    expect(movedWrites(fn, tree, sinks)).toEqual([]);
+    expect(pinMovedWrites(fn, tree, sinks)).toBe(tree);
+    // nor does it keep IDO from hoisting a store beside it, as a write through a symbol would
+    expect(movedWrites(fn, sfn([poll([store(word(CELL)), bump])]), hoists)).toHaveLength(1);
+  });
+
+  test('the merge rule finds the cell of a global however its address is spelled', () => {
+    const fn = ir();
+    const u16At = (base: Expr, volatile: boolean): Extract<Expr, { k: 'index' }> => ({
+      k: 'index',
+      base: volatile ? { k: 'cast', to: T.ptr(T.u(16)), volatile: true, e: base } : base,
+      idx: { k: 'const', value: 1 },
+      width: 2,
+      signed: false,
+    });
+    const gA: Expr = { k: 'addr', name: 'gA' };
+    // `(u32)&gA + 2 - 2`, a base the printer casts to `u16 *`
+    const offset: Expr = {
+      k: 'bin',
+      op: '-',
+      l: { k: 'bin', op: '+', l: { k: 'cast', to: T.u(32), e: gA }, r: { k: 'const', value: 2 } },
+      r: { k: 'const', value: 2 },
+    };
+    const tree = sfn(
+      [
+        poll([
+          { k: 'store', lval: u16At(gA, true), value: { k: 'const', value: 1 }, loopPinned: true },
+          { k: 'assign', name: 'x', value: u16At(offset, false) },
+        ]),
+      ],
+      ['x'],
+    );
+    expect(() => assertEffectsPreserved(fn, tree, sinks)).toThrow(ContractError);
+  });
+
+  test('one read of the IR side serves the query and the count, and the count leaves it as it was', () => {
+    const fn = ir([CELL]);
+    const side = irEffectsOnce(fn);
+    expect(side()).toBe(side());
+    const devices = new Map(side().irDevices);
+    const out = pinMovedWrites(fn, sfn([poll([store(word(CELL))])]), sinks, side);
+    assertEffectsPreserved(fn, out, sinks, side());
+    expect(side().irDevices).toEqual(devices);
   });
 });
