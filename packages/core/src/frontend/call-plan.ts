@@ -1645,13 +1645,13 @@ export function registerStructLocal(
  *    it (`bareStructRefusal`).
  *
  *  - THE POINTEE OF ONE POINTER — word loads at consecutive words from one word-aligned byte k of
- *    one pointer value: a parameter, a loaded pointer or a computed one, never straight a frame or
- *    global address (the two ways above). A parameter at byte 0 that nothing else in the function reads is
- *    retyped a pointer to the struct and the operand becomes it, spelled `*p`. Any other is never
- *    retyped: the operand is its sum with k, typed a pointer to the struct, spelled as the bytes
- *    there off the pointer's own expression, `*(struct Q *)((u8 *)p + k)` (structure.ts reads k off
- *    the sum). A parameter read for nothing else is then a byte pointer. The call names each in
- *    `byValuePointee` (by declared parameter).
+ *    one pointer value: a parameter, a loaded, computed or constant pointer, never straight a frame
+ *    or global address (the two ways above). A parameter at byte 0 that nothing else in the
+ *    function reads is retyped a pointer to the struct and the operand becomes it, spelled `*p`.
+ *    Any other is never retyped: the operand is its sum with k, typed a pointer to the struct,
+ *    spelled as the bytes there off the pointer's own expression, `*(struct Q *)((u8 *)p + k)`
+ *    (structure.ts reads k off the sum). An untyped parameter read for nothing else is then a byte
+ *    pointer. The call names each in `byValuePointee` (by declared parameter).
  *
  *  Every way, every access is unqualified and in the call's own block, and no store or call lies
  *  between the earliest of them and the call but those accesses themselves, so the object holds at
@@ -1775,8 +1775,8 @@ export function foldByValueArgs(
         }
         // THE POINTEE OF ONE POINTER, read whole: word loads at consecutive words from one
         // word-aligned byte k of one pointer value — a parameter, a loaded pointer (`gp->q`,
-        // `(*pp)->q`) or a computed one (`o[i].q`, a member past the displacement range whose
-        // base the compiler adds first). The call is handed the struct's own address, the base
+        // `(*pp)->q`), a computed one (`o[i].q`, a member past the displacement range whose
+        // base the compiler adds first) or a constant address. The call is handed the struct's own address, the base
         // plus k typed a pointer to the struct, which structure.ts spells as the bytes there,
         // `*(struct Q *)((u8 *)p + k)`: a cast over the base's own expression, whatever it prints
         // as and whatever its type, so nothing is retyped. A PARAMETER AT BYTE 0 THAT NOTHING ELSE

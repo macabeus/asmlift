@@ -236,7 +236,7 @@ describe('a struct passed by value in argument registers', () => {
       'void ptr(u8 *a0) {\n    take2(*(struct A *)(a0 + 4));\n}\n',
     );
     // `s32 ptr(struct O *o) { take2(o->a); return o->t; }`: the pointer is read again past the call,
-    // which types it, and the struct is the bytes cast off it; at byte 0 the same read declines
+    // which types it, and the struct is the bytes cast off it
     const after =
       'ptr:\n\tpush\t{r4, lr}\n\tadd\tr4, r0, #0\n\tldr\tr0, [r4, #0x4]\n\tldr\tr1, [r4, #0x8]\n' +
       '\tldr\tr2, [r4, #0xc]\n\tbl\ttake2\n\tldr\tr0, [r4]\n\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n';

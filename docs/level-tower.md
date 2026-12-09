@@ -917,7 +917,7 @@ the pointee of a pointer they are loaded off whole from one word-aligned byte k 
 parameter at byte 0 that nothing else reads is typed a pointer to the struct and passed as `*p`.
 Any other pointer — a parameter read elsewhere, one past byte 0 (a member of an enclosing struct,
 `o->q`), a loaded one (`gp->q`, `(*pp)->q`) or a computed one (`o[i].q`, a member past the
-load-immediate range, whose base the compiler adds first) — is never retyped, and the struct is
+load-immediate range, whose base the compiler adds first) or a constant address — is never retyped, and the struct is
 passed as the bytes there, cast off the pointer's own expression, `*(struct Q *)((u8 *)p + k)`. A
 parameter nothing else reads past byte 0 is a byte pointer. Never straight off a frame or global
 address, which the two folds before it model as objects. And only words the call alone reads: kmc loads `p->b` once for an argument and
