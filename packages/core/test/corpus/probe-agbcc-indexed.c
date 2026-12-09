@@ -32,3 +32,17 @@ void walkkr(void) { u32 a[2]; int i; a[0] = gA; a[1] = gB; for (i = 0; i < gI; i
 void walkdn(void) { u32 a[2]; int i; a[0] = gA; a[1] = gB; for (i = gI; i >= 0; i--) use(a[i], i); }
 void walkbelow(void) { u32 a[3]; u32 *p = a - 1; int i; a[0] = gA; a[1] = gB; a[2] = gC; for (i = 0; i < gI; i++) use(*++p, i); five(1, 2, 3, 4, gC); }
 void walkbefore(void) { u32 a[2]; int i; a[0] = gA; a[1] = gB; kr(1, 2, 3, 4, gC); for (i = 0; i < gI; i++) use(a[i], i); }
+void use1(u32);
+void usep(u32 *);
+void subhand(int i) { u32 a[2]; u32 *p = a - 1; a[0] = gA; a[1] = gB; usep(p); use1(p[i]); }
+void subprew(void) { u32 a[3]; u32 *p = a - 1; int k; for (k = 0; k < 3; k++) *++p = gA + k; use(a[0] + a[1], a[2]); }
+void subbm3(int i) { u32 a[2]; u32 b[2]; a[0] = gA; a[1] = gB; b[0] = gC; b[1] = gD; use((b - 3)[i], a[i]); }
+void subst(int i) { u32 a[2]; u32 *p = a - 1; a[0] = gA; a[1] = gB; p[i] = gC; use(a[0], a[1]); }
+int subkr2(int i) { u32 a[3]; u32 *p = a - 2; a[0] = gA; a[1] = gB; a[2] = gC; return kr(1, 2, 3, 4, p[i]); }
+int subkr3(int i) { u32 a[3]; a[0] = gA; a[1] = gB; a[2] = gC; return kr(1, 2, 3, 4, (a - 3)[i]); }
+int subkrh(int i) { u32 a[2]; u32 *p = a - 1; a[0] = gA; a[1] = gB; kr(p); return p[i]; }
+int subesc(int i) { u32 a[2]; a[0] = gA; a[1] = gB; return kr(a - 2, 2, 3, 4, gC); }
+void fill(u32 *);
+u32 subfar(int i) { u32 a[100]; fill(a); return (a - 70)[i]; }
+void subfarh(int i) { u32 a[100]; fill(a); usep(a - 70); }
+void subfarst(int i) { u32 a[100]; fill(a); (a - 70)[i] = gC; use1(a[0]); }

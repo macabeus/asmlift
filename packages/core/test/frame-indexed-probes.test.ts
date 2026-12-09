@@ -393,3 +393,95 @@ describe('a pointer stepped up from a capture before the loop', () => {
     expect(() => decompile('walkcall', src, ARMV4T_AGBCC, { prototypes: untyped })).toThrow(/the store to \[sp,#0\]/);
   });
 });
+
+// agbcc prints a constant move down as `sub` (thumb.md addsi3 prints `(plus rD (const_int -k))` as
+// `sub %0, %0, #%n2`), so a pointer the source forms below an array at [sp,#0) is a frame address
+// below sp: `mov r5, sp / sub r5, #0x4` for `a - 1`, and `(b - 3)[i]` an index sum moved down after
+// the index is added. The Thumb frontend follows the `sub` as it follows an `add` (`thumb.ts`
+// `frameAddressDefined`), and the frame audit folds it (`foldMovedCaptures`), so the base is a
+// capture at [sp,#-4), where no word of this frame lies.
+describe('a base agbcc forms below sp', () => {
+  const PROTOS = {
+    use: { params: ['u32', 's32'], returnsVoid: true },
+    use1: { params: ['u32'], returnsVoid: true },
+    usep: { params: ['u32 *'], returnsVoid: true },
+    kr: { returns: 'int' },
+  };
+  const noRebase = {
+    ...ARMV4T_AGBCC,
+    compilerBehaviors: { ...ARMV4T_AGBCC.compilerBehaviors, captureBelowLocalsRebases: undefined },
+  };
+
+  test('agbcc forms it with `sub`, moving a capture or an index sum down', () => {
+    expect(lines('subhand')).toEqual(expect.arrayContaining(['mov\tr5, sp', 'sub\tr5, r5, #0x4', 'add\tr4, r4, r5']));
+    expect(lines('subst')).toEqual(expect.arrayContaining(['mov\tr2, sp', 'sub\tr2, r2, #0x4', 'str\tr1, [r0]']));
+    expect(lines('subbm3')).toEqual(
+      expect.arrayContaining(['add\tr1, sp, #0x8', 'add\tr1, r0, r1', 'sub\tr1, r1, #0xc']),
+    );
+    expect(lines('subkr3')).toEqual(
+      expect.arrayContaining(['add\tr0, r0, sp', 'add\tr0, r0, #0x4', 'sub\tr0, r0, #0xc', 'str\tr0, [sp]']),
+    );
+  });
+
+  test('the frontend follows the `sub` to a capture below sp, which no per-object frame holds', () => {
+    // subhand hands the base to `usep` before reading through it: the escape is the frame from
+    // [sp,#0] up, so the outgoing-argument analysis takes neither stored word for an argument
+    for (const fn of ['subhand', 'subprew', 'subbm3', 'subst']) {
+      expect(() => decompile(fn, source(fn), noRebase, { prototypes: PROTOS })).toThrow(
+        'the captured address at [sp,#-4) is below the reserved local area',
+      );
+    }
+  });
+
+  // Nothing of this frame lies below sp, so the base is the array's address moved down
+  // (`captureBelowLocalsRebases`): the locals are kept as one object and the capture rebased onto it
+  test('rebased onto the array above it, a read, a store, a walk and a hand-off through it lift', () => {
+    const lifted = (fn: string) => decompile(fn, source(fn), ARMV4T_AGBCC, { prototypes: PROTOS }).source;
+    const hand = lifted('subhand');
+    expect(hand).toContain('usep((u32)sp0 + -4);');
+    expect(hand).toContain('use1(((s32 *)((u32)sp0 + -4))[a0]);');
+    expect(lifted('subst')).toContain('((s32 *)((u32)sp0 + -4))[a0] = gC;');
+    expect(lifted('subbm3')).toContain('use(((s32 *)((u32)sp0 + -4))[a0], p0[a0]);');
+    expect(lifted('subprew')).toMatch(/v1 = \(s32 \*\)\(\(u32\)sp0 \+ -4\);[^]*\*\(v1 \+ 1\) = v0 \+ v2;/);
+  });
+
+  // Past imm8 agbcc forms the base from a literal-pool constant, `ldr rK, =-k / add rD, rK, sp`, with
+  // no `sub`: the shared rebase takes any capture below sp, however it was formed
+  test('a base past imm8, formed from a literal-pool constant and no `sub`, rebases the same way', () => {
+    expect(lines('subfar')).toEqual(expect.arrayContaining(['add\tr4, r4, sp', 'add\tr0, r4, r1', '.word\t-0x118']));
+    expect(lines('subfarh')).toEqual(expect.arrayContaining(['add\tr0, r0, sp', '.word\t-0x118']));
+    const FAR = { ...PROTOS, fill: { params: ['u32 *'], returnsVoid: true } };
+    const lifted = (fn: string) => decompile(fn, source(fn), ARMV4T_AGBCC, { prototypes: FAR }).source;
+    expect(lifted('subfar')).toContain('return ((s32 *)((u32)sp0 + -280))[a0];');
+    expect(lifted('subfarh')).toContain('usep((u32)sp0 + -280);');
+    expect(lifted('subfarst')).toContain('((s32 *)((u32)sp0 + -280))[a0] = gC;');
+    for (const fn of ['subfar', 'subfarh', 'subfarst']) {
+      expect(() => decompile(fn, source(fn), noRebase, { prototypes: FAR })).toThrow(
+        'the captured address at [sp,#-280) is below the reserved local area',
+      );
+    }
+  });
+
+  // `p = a - 2` and `(a - 3)[i]` with `a` at [sp,#4], beneath which `kr`'s fifth word is staged at
+  // [sp,#0]: the read is based below sp, which proves no local at [sp,#0], and `kr` sizes nothing
+  test('beside a word staged for a K&R call, it declines', () => {
+    for (const fn of ['subkr2', 'subkr3']) {
+      expect(() => decompile(fn, source(fn), ARMV4T_AGBCC, { prototypes: PROTOS })).toThrow(
+        /the store to \[sp,#0\] is never reloaded/,
+      );
+    }
+  });
+
+  // Handed out, a base below sp reaches the frame from [sp,#0] up only where no call takes a stack
+  // word (`subhand`, above). `kr` sizes nothing, so [sp,#0] may be its staged fifth word, of which
+  // the address names nothing: `subesc` (`kr(a - 2, 2, 3, 4, gC)`) stages one, and `subkrh` (`kr(a -
+  // 1)`, which stages none) is the same bytes as far as the analysis reads them, so both decline
+  test('handed to a K&R call that nothing sizes, it declines', () => {
+    expect(lines('subesc')).toEqual(expect.arrayContaining(['mov\tr0, sp', 'sub\tr0, r0, #0x4', 'str\tr1, [sp]']));
+    for (const fn of ['subesc', 'subkrh']) {
+      expect(() => decompile(fn, source(fn), ARMV4T_AGBCC, { prototypes: PROTOS })).toThrow(
+        /the store to \[sp,#0\] is never reloaded/,
+      );
+    }
+  });
+});

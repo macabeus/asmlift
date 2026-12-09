@@ -972,14 +972,15 @@ describe('THE ANCHOR — the committed artifact leaves nothing unclassified', ()
   // Five markers are agbcc controls of an undeclared call nothing sizes: `stkbody_more` (the
   // body loads fewer words than are staged), `stkbody_none` (no body), and the indexed-read
   // controls `stkidx_below`, `stkidx_byval` and `stkidx_fpspill`, whose read clears no staged word.
-  // Two are agbcc's `stkwalk_kr`, whose K&R call after the walk stages a word beneath the array the
-  // walk reads, and `stkidx_hand`, whose base below the array is handed on beside a staged word.
+  // Four are agbcc's `stkwalk_kr`, whose K&R call after the walk stages a word beneath the array the
+  // walk reads, and the below-sp controls `stkidx_kr2`, `stkidx_kr3` and `stkidx_krh`, whose base
+  // beneath the array is read or handed on beside a K&R call that may stage a word at [sp,#0].
   // Three are the agbcc control cells of `stkpass5`, `stkpass6` and `stkpass119`, an undeclared
   // call with a fifth argument staged at [sp,#0] beside arguments passed through unwritten. One is
   // agbcc's `stkword_short`, whose callee's body reads a stack word the call never stages, and one
   // agbcc's `stkword_adr`, whose callee hands its fifth argument's address on and so bounds nothing.
   const OVERLAPS: [chain: string, markers: number][] = [
-    ['outgoing-stack-args > stack-frames', 12],
+    ['outgoing-stack-args > stack-frames', 14],
     ['indirect-call > branch-form', 10],
     ['address-taken-local > stack-frames', 5],
   ];

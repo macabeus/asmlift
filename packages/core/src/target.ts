@@ -1029,9 +1029,14 @@ export interface FrameLayoutBehaviors {
   // update-form copy, `addi r5,r1,4 / stwu r0,8(r5)`; kmc's `*++p` from `a - 1`). An O32 copy of a
   // struct passed by value into the outgoing area steps a pointer too, but from a capture IN that
   // area, so its first store lands beneath the locals and refuses.
-  // Absent (Thumb) => such a capture refuses: agbcc adds an array's offset after the index, so it
-  // forms no such base (`corpus/agbcc-indexed.s`), and a pointer the source forms below its array
-  // is at a word an outgoing argument may own (`stagedStackWordReachesOnlyItsCall`).
+  // On Thumb the locals start at sp (agbcc's outgoing words are [sp,#0) up, inside the area the
+  // frontend owns), so "below the locals" is below sp, where nothing of the frame lies: `u32 *p =
+  // a - 1` with `a` at [sp,#0) is `mov r5, sp / sub r5, #0x4` (thumb.ts `frameAddressDefined`),
+  // and past imm8 `a - 70` is `ldr rK, =-0x118 / add rD, rK, sp` (`corpus/agbcc-indexed.s` `sub*`,
+  // `subfar*`). A base formed beneath an array higher up, at [sp,#0) or above, is no such capture:
+  // it stays with the indexed-read bound (`stagedStackWordReachesOnlyItsCall`), which keeps a K&R
+  // call's word staged beside it declined (stkidx_below, `subkr2`/`subkr3`).
+  // Absent => such a capture refuses.
   captureBelowLocalsRebases?: boolean;
   // WHERE AN O32 FUNCTION KEEPS ITS LOCALS in the one frame `addiu sp,sp,-N` reserves — the area
   // the MIPS frontend hands the frame-object audit as `ownedLocals`/`declaredLocals`. Below it
@@ -1841,6 +1846,10 @@ export const ARMV4T_AGBCC: TargetDescription = {
     escapedFrameAddressNamesALocal: true,
     // off calls.c's staging order, measured by `test/corpus/agbcc-indexed.s` `below*` (see the field)
     stagedStackWordReachesOnlyItsCall: true,
+    // compiled: `test/corpus/agbcc-indexed.s` `sub*` form `a - 1` as `mov rD, sp / sub rD, #0x4`
+    // and `(b - 3)[i]` as an index sum moved down, and `subfar*` form `a - 70` from a literal-pool
+    // constant added to sp; every capture below sp rebases (see the field)
+    captureBelowLocalsRebases: true,
     // agbcc's `*call_indirect` and `*call_value_indirect` emit `bl _call_via_%0` (gcc/thumb.md:997-1021),
     // and libgcc defines `_call_via_<reg>` as `bx <reg>` for r0-r9, sl, fp, ip, sp and lr
     // (libgcc/lib1thumb.asm:595-633). Neither `sp` (the frame) nor `lr` (which the `bl` itself

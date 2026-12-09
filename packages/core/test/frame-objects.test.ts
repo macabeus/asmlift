@@ -440,6 +440,32 @@ describe('an escape the outgoing-argument verdict leans on is re-proven', () => 
     );
   });
 
+  // Thumb hands an address below sp (agbcc's `mov r5, sp / sub r5, #0x4`) out as the frame from
+  // [sp,#0] up, so a capture at -4 re-proves 0 and nothing else: a call handed [sp,#0] says nothing
+  // of a separate local at [sp,#8] whose call lost it
+  const handed = (offs: readonly number[]): Block => {
+    const v = mkValue(T.unk(32));
+    const caps = offs.map((off) => mkOp('laddr', { results: [mkValue(T.unk(32))], attrs: { off } }));
+    return {
+      params: [v],
+      ops: [
+        ...caps,
+        ...caps.map((c) => mkOp('call', { operands: [c.results[0]], attrs: { target: 'g' } })),
+        mkOp('call', { operands: [v], attrs: { target: 'h' } }),
+        mkOp('ret'),
+      ],
+    };
+  };
+
+  test('a capture below sp re-proves [sp,#0]', () => {
+    expect(() => run(handed([-4]), new Set([0]))).not.toThrow();
+  });
+
+  test('a capture at a lower offset does not re-prove a higher one', () => {
+    expect(() => run(handed([0]), new Set([8]))).toThrow(/set aside the stores from \[sp,#8\] up/);
+    expect(() => run(handed([-4]), new Set([4]))).toThrow(/set aside the stores from \[sp,#4\] up/);
+  });
+
   test('with no capture left in the IR at all it declines too', () => {
     const v = mkValue(T.unk(32));
     const blk: Block = { params: [v], ops: [mkOp('call', { operands: [v], attrs: { target: 'g' } }), mkOp('ret')] };

@@ -4663,6 +4663,23 @@ function measureThumbFrame({
   // `sub_8060940`), because the question here is what the receiver CAN read, and the outgoing-
   // argument analysis only lets it end a word's pending store (`escapeEvent`, below). Its receivers
   // are `handedOutRegs`, the rule the two licences above read too.
+  // Where every call's declaration places all of its arguments in registers (no call at all
+  // included), no frame word is any call's argument: an address handed out BELOW sp (`a - 1` with `a`
+  // at [sp,#0), `mov r5, sp / sub r5, #0x4`) then reaches the frame from [sp,#0] up, as nothing of it
+  // lies beneath. A call nothing sizes may take [sp,#0] as a staged word instead (`kr(a - 2, 2, 3, 4,
+  // gC)`), which such an address names nothing of, so there it hands out nothing.
+  const noCallTakesAStackWord = [...entryReachable].every((b) =>
+    asmBlocks[b].instrs.every((ins) => {
+      if (ins.mnemonic !== 'bl' && ins.mnemonic !== 'blx') {
+        return true;
+      }
+      const declared = calleeRegister(ins, target) === null ? calls.declaredCall(ins.ops[0] ?? '?') : null;
+      // the declaration alone, not `outgoingBlock`: a call whose arguments run past the registers
+      // takes a stack word whether or not the target claims agbcc's staging premise (the measured
+      // area is the published base's half of the licence, `frameBaseIsTheObject`, not this one's)
+      return declared !== null && wordsOf(declared.widths, target) <= target.argRegs.length;
+    }),
+  );
   const captureOffsetOf = new Map<Instr, number>();
   const escapedOffsetOf = new Map<Instr, number>();
   // …AND WHERE EACH DECLARED STRUCT-RETURN CALL'S TEMP LIVES: a callee declared to return a struct
@@ -4713,7 +4730,9 @@ function measureThumbFrame({
       returnStorage.push({ from: at, to: size !== undefined && size > 0 ? at + size : undefined });
     }
     const handed = handedOutRegs(ins);
-    const offs = [...held].filter(([r, off]) => handed.includes(r) && off >= 0).map(([, off]) => off);
+    const offs = [...held]
+      .filter(([r, off]) => handed.includes(r) && (off >= 0 || (noCallTakesAStackWord && Number.isFinite(off))))
+      .map(([, off]) => Math.max(0, off));
     if (offs.length > 0) {
       escapedOffsetOf.set(ins, Math.min(...offs));
     }
@@ -4751,18 +4770,6 @@ function measureThumbFrame({
   // memory once any frame address is taken, so a direct store at the frame base is already the
   // object's there.
   const frameBaseEscapes = [...escapedOffsetOf.values()].includes(0);
-  const noCallTakesAStackWord = [...entryReachable].every((b) =>
-    asmBlocks[b].instrs.every((ins) => {
-      if (ins.mnemonic !== 'bl' && ins.mnemonic !== 'blx') {
-        return true;
-      }
-      const declared = calleeRegister(ins, target) === null ? calls.declaredCall(ins.ops[0] ?? '?') : null;
-      // the declaration alone, not `outgoingBlock`: a call whose arguments run past the registers
-      // takes a stack word whether or not the target claims agbcc's staging premise (the measured
-      // area is the published base's half of the licence, `frameBaseIsTheObject`, not this one's)
-      return declared !== null && wordsOf(declared.widths, target) <= target.argRegs.length;
-    }),
-  );
 
   // A STRUCT PASSED BY VALUE, LOADED OFF THE FRAME A WORD AT A TIME. agbcc builds the argument in
   // the frame — through a copy of sp, Thumb having no sp-relative halfword or byte store — and
@@ -5711,7 +5718,9 @@ function steppedFrameReads(
 // The register an instruction leaves holding a frame address, and that address's offset, or
 // null. The shapes that carry one: the capture itself (`mov rD, sp`, `add rD, sp, #k`), a copy
 // of a held register (`mov rD, rS`, and agbcc's `add rD, rS, #0`), and a held register moved by
-// a constant (`add rD, rS, #c`, `add rD, #c`). Everything else only kills.
+// a constant (`add rD, rS, #c`, `add rD, #c`, and `sub rD, rS, #c` / `sub rD, #c`, which is how
+// agbcc prints a negative one: thumb.md addsi3, `mov r5, sp / sub r5, #0x4` for `a - 1`). The
+// offset may then lie below sp, where nothing of this frame lives. Everything else only kills.
 //
 // …AND A FRAME ADDRESS MOVED BY A REGISTER, at an offset nothing here knows (NaN): sp or a held
 // register plus a runtime index, `add r2, r2, sp` — agbcc's `&buf[i]` — or `mov r1, sp / add r0,
@@ -5722,11 +5731,12 @@ function steppedFrameReads(
 //
 // …WITH THE OFFSET IT WAS BASED AT, the third element, where that is known (`indexedAt` holds the
 // sources'): sp or a held constant capture plus a register that holds no frame address, an indexed
-// address plus a further plain index, a copy, or a constant moved UP — agbcc adds an array's offset
-// after the index (`add r0, r0, sp / add r0, #8`), so the base is sp's offset at the index add plus
-// every constant added after it. A constant moved down, or two frame addresses summed, leaves it
-// unknown. The base is where the address was formed, not proof of an object there: a pointer the
-// source forms below its array (`a - 1`) is based beneath it (frontend/stackargs.ts
+// address plus a further plain index, a copy, or a constant move — agbcc adds an array's offset
+// after the index (`add r0, r0, sp / add r0, #8`), and moves `(b - 3)[i]`'s down after it (`add r1,
+// sp, #8 / add r1, r0, r1 / sub r1, #0xc`), so the base is sp's offset at the index add plus every
+// constant moved by after it. Two frame addresses summed leaves it unknown. The base is where the
+// address was formed, not proof of an object there: a pointer the source forms below its array (`a
+// - 1`) is based beneath it, below sp itself where the array is at [sp,#0) (frontend/stackargs.ts
 // `loadedWordBound` says what that costs).
 function frameAddressDefined(
   ins: Instr,
@@ -5744,9 +5754,10 @@ function frameAddressDefined(
     const base = indexedAt.get(reg(s1));
     return base === undefined ? [reg(d), held.get(reg(s1))!] : [reg(d), held.get(reg(s1))!, base];
   }
-  if (/^adds?$/.test(ins.mnemonic)) {
+  const subtracts = /^subs?$/.test(ins.mnemonic);
+  if (/^adds?$/.test(ins.mnemonic) || subtracts) {
     const [src, by] = s2 === undefined ? [d, s1] : [s1, s2];
-    if (src === undefined || by === undefined) {
+    if (src === undefined || by === undefined || (subtracts && !IMM_LITERAL.test(by))) {
       return null;
     }
     const at = (r: string): number | undefined => (isSpReg(r) ? 0 : held.get(reg(r)));
@@ -5767,8 +5778,9 @@ function frameAddressDefined(
     if (from === undefined) {
       return null;
     }
+    const k = subtracts ? -imm(by) : imm(by);
     const moved = Number.isFinite(from) ? undefined : indexedAt.get(reg(src));
-    return moved === undefined || imm(by) < 0 ? [reg(d), from + imm(by)] : [reg(d), NaN, moved + imm(by)];
+    return moved === undefined ? [reg(d), from + k] : [reg(d), NaN, moved + k];
   }
   return null;
 }
@@ -7837,7 +7849,6 @@ function writeNarrowCopyMarker(fill: ThumbFill, cur: BlockCursor, r: string): vo
  *  the copy idiom, or an add. */
 function lowerAdd(fill: ThumbFill, cur: BlockCursor, ins: Instr, ii: number): void {
   const { frame } = fill;
-  const { movedCaptures } = fill.frameUses;
   const { constVal, spAsDataError, readData, writeData } = fill.operands;
   const { ab, bi, irb } = cur;
   const [a, b, c] = ins.ops;
@@ -7889,20 +7900,8 @@ function lowerAdd(fill: ThumbFill, cur: BlockCursor, ins: Instr, ii: number): vo
       }
     }
   }
-  // …and a capture MOVED by a constant is the capture of that other offset, which is how
-  // agbcc spells one it cannot reach in a single `add rD, sp, #k`: `mov r2, sp / add r2,
-  // r2, #0x8`. The two-operand `add rD, #c` moves rD itself. Where `heldFrameWalk` says so
-  // and nowhere else (`captureOffsetOf`); a move by 0 is the copy below, one value.
-  {
-    const at = frame.captureOffsetOf.get(ins);
-    const [src, by] = c === undefined ? [a, b] : [b, c];
-    if (at !== undefined && src !== undefined && by !== undefined && !immEq(by, 0)) {
-      movedCaptures.add(readData(reg(src), bi));
-      const res = mkValue(T.unk(32));
-      irb.ops.push(mkOp('laddr', { results: [res], attrs: { off: at } }));
-      writeData(reg(a), bi, res);
-      return;
-    }
+  if (lowerCaptureMove(fill, cur, ins)) {
+    return;
   }
   // `add rD, rS, #0` is agbcc's low-register copy idiom (Thumb `mov rD, rS` between
   // low regs isn't always available). Model it as a pure copy — the SAME SSA VALUE — not
@@ -7934,7 +7933,29 @@ function lowerAdd(fill: ThumbFill, cur: BlockCursor, ins: Instr, ii: number): vo
   writeData(reg(a), bi, res);
 }
 
-/** `sub`: a frame adjustment, a 64-bit pair with the `sbc` after it, or a subtract. */
+// …A CAPTURE MOVED by a constant is the capture of that other offset, which is how agbcc spells
+// one it cannot reach in a single `add rD, sp, #k`: `mov r2, sp / add r2, r2, #0x8`, or one below
+// sp, `mov r2, sp / sub r2, #0x4` (`frameAddressDefined` says why `sub`). The two-operand `add rD,
+// #c` / `sub rD, #c` moves rD itself. Where `heldFrameWalk` says so and nowhere else
+// (`captureOffsetOf`); a move by 0 is the copy, one value, left to the caller.
+function lowerCaptureMove(fill: ThumbFill, cur: BlockCursor, ins: Instr): boolean {
+  const { readData, writeData } = fill.operands;
+  const { bi, irb } = cur;
+  const [a, b, c] = ins.ops;
+  const at = fill.frame.captureOffsetOf.get(ins);
+  const [src, by] = c === undefined ? [a, b] : [b, c];
+  if (at === undefined || a === undefined || src === undefined || by === undefined || immEq(by, 0)) {
+    return false;
+  }
+  fill.frameUses.movedCaptures.add(readData(reg(src), bi));
+  const res = mkValue(T.unk(32));
+  irb.ops.push(mkOp('laddr', { results: [res], attrs: { off: at } }));
+  writeData(reg(a), bi, res);
+  return true;
+}
+
+/** `sub`: a frame adjustment, a 64-bit pair with the `sbc` after it, a capture moved down, or a
+ *  subtract. */
 function lowerSub(fill: ThumbFill, cur: BlockCursor, ins: Instr, ii: number): void {
   const { constVal, readData, writeData } = fill.operands;
   const { ab, bi, irb } = cur;
@@ -7944,6 +7965,9 @@ function lowerSub(fill: ThumbFill, cur: BlockCursor, ins: Instr, ii: number): vo
   }
   if (carryPair(fill, cur, ins, ab.instrs[ii + 1])) {
     cur.consumed = ab.instrs[ii + 1];
+    return;
+  }
+  if (lowerCaptureMove(fill, cur, ins)) {
     return;
   }
   if (c === undefined) {

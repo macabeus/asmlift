@@ -17,6 +17,7 @@
  *  measured against; IDO, gcc 2.7.2 and mwcc reload past every store of another type (strict
  *  aliasing does not reorder there), so the cast and union refusals below are only more cautious on
  *  MIPS and PPC. */
+import { constLinkOf } from '../ir/alias';
 import { type StridedRange, linearFactor } from '../ir/bits';
 import { type Block, type Op, type Value, byValueOperands, calleeName, mkOp, mkValue, successorsOf } from '../ir/core';
 import { type IrType, T, structSpelling, typeEquals, typeToString, unionViewSigns } from '../ir/types';
@@ -485,7 +486,7 @@ function auditFrame({
   }
   const fail = frameRefusal(name);
   if (captures.length === 0 && escapesReliedOn.size > 0) {
-    recheckEscapesReliedOn(escapesReliedOn, undefined, fail);
+    recheckEscapesReliedOn(escapesReliedOn, undefined, owned.from, fail);
   }
   const facts = frameAddressFacts(irBlocks, symbols, target);
   const { laddrs, splitRefusal } = splitAddressingCopies(irBlocks, captures, foldedHere, declaredStructs(irBlocks));
@@ -542,7 +543,7 @@ function auditFrame({
     if (capturedObjectIsTheWholeFrame) {
       recheckWholeFramePremise({ uses, returnsWithoutHiddenPointer, fail });
     }
-    recheckEscapesReliedOn(escapesReliedOn, uses, fail);
+    recheckEscapesReliedOn(escapesReliedOn, uses, owned.from, fail);
     storedNeverRead(irBlocks, uses, loadedWords, target, fail);
     // The device pin's trigger: the `readOnlyAddressSinks` registers a frame address was stored to.
     const sinks = [...new Set([...uses.sourceStores.values()].flat().map((s) => s.sink))];
@@ -1111,6 +1112,12 @@ function declaredStructs(irBlocks: readonly Block[]): FrameRange[] {
  *  the access is re-pointed at `add(laddr@(a+d), i)` with displacement 0, and the verdict does not
  *  depend on where the literal sits.
  *
+ *  A `sub` of a `const` from a capture or such a sum is the same move by the negated constant:
+ *  agbcc prints `(plus rD (const_int -k))` as `sub rD, #k` (thumb.md addsi3), so `u32 *p = a - 1`
+ *  is `mov r2, sp / sub r2, #0x4` and `(b - 3)[i]` with `b` at [sp,#8) is `add r1, sp, #0x8 / add
+ *  r1, r0, r1 / sub r1, #0xc`, a capture and an index at [sp,#-4). Where that lands is the
+ *  objects' rules' question (`belowRebaseRefusal`), not this fold's.
+ *
  *  Returns every `laddr` that survives, in block order. */
 function foldMovedCaptures(
   irBlocks: Block[],
@@ -1159,13 +1166,14 @@ function foldMovedCaptures(
           changed = true;
           return [object, moves, op];
         }
-        if (op.opcode !== 'add' || op.operands.length !== 2) {
+        if ((op.opcode !== 'add' && op.opcode !== 'sub') || op.operands.length !== 2) {
           return [op];
         }
-        const base = laddrOf.get(x) ?? laddrOf.get(y);
-        const by = constOf.get(laddrOf.has(x) ? y : x);
-        if (base !== undefined && by !== undefined) {
-          const off = ((base.attrs.off as number) + by) | 0;
+        // moved by a constant, `constDisplacementOf`'s per-link rule (only a minuend moves)
+        const link = constLinkOf(op, (v) => constOf.get(v) ?? null);
+        const base = link === null ? undefined : laddrOf.get(link.from);
+        if (link !== null && base !== undefined) {
+          const off = ((base.attrs.off as number) + link.k) | 0;
           const object = mkOp('laddr', { results: op.results, attrs: { off } });
           laddrOf.set(op.results[0], object);
           moved.add(base.results[0]);
@@ -1173,21 +1181,22 @@ function foldMovedCaptures(
           changed = true;
           return [object];
         }
-        const index = base === undefined ? undefined : laddrOf.has(x) ? y : x;
-        if (base !== undefined && index !== undefined && !laddrOf.has(index)) {
+        const indexed = op.opcode === 'add' && link === null ? (laddrOf.get(x) ?? laddrOf.get(y)) : undefined;
+        const index = laddrOf.has(x) ? y : x;
+        if (indexed !== undefined && !laddrOf.has(index)) {
           // a sum first seen here takes another pass: a use laid out in an EARLIER block was
           // visited before the sum was known, and is moved only on the next one
           if (!indexOf.has(op.results[0])) {
-            indexOf.set(op.results[0], { base, index, sum: op });
+            indexOf.set(op.results[0], { base: indexed, index, sum: op });
             changed = true;
           }
           return [op];
         }
-        const sum = indexOf.get(x) ?? indexOf.get(y);
-        const k = constOf.get(indexOf.has(x) ? y : x);
-        if (sum === undefined || k === undefined || k === 0) {
+        const sum = link === null ? undefined : indexOf.get(link.from);
+        if (link === null || sum === undefined || link.k === 0) {
           return [op];
         }
+        const k = link.k;
         const object = mkOp('laddr', {
           results: [mkValue(sum.base.results[0].type)],
           attrs: { off: ((sum.base.attrs.off as number) + k) | 0 },
@@ -3138,10 +3147,19 @@ function recheckWholeFramePremise({
  *  without the escapes), each offset it read must reach a call operand or a word store outside the
  *  frame in the lifted function too. It catches an arity that shrinks after the event was read
  *  without passing the lowering's `CallSite.leftOut` question. Same two arms, same width as the
- *  licence they re-prove. */
-function recheckEscapesReliedOn(offsets: ReadonlySet<number>, uses: FrameUses | undefined, fail: Refuse): void {
+ *  licence they re-prove: a capture handed out below the locals counts at their start, `localsFrom`
+ *  (`ownedLocals.from`), as the Thumb frontend (the only one that hands this set over, its locals
+ *  starting at sp) reads it at [sp,#0] where no call takes a stack word. */
+function recheckEscapesReliedOn(
+  offsets: ReadonlySet<number>,
+  uses: FrameUses | undefined,
+  localsFrom: number,
+  fail: Refuse,
+): void {
+  const reaches = (handed: ReadonlySet<number>, off: number): boolean =>
+    [...handed].some((k) => Math.max(localsFrom, k) === off);
   for (const off of offsets) {
-    if (uses === undefined || (!uses.passedToCallee.has(off) && !uses.publishedOutward.has(off))) {
+    if (uses === undefined || (!reaches(uses.passedToCallee, off) && !reaches(uses.publishedOutward, off))) {
       fail(
         `the outgoing-argument analysis set aside the stores from [sp,#${off}] up on that address escaping, and in the ` +
           'lifted function no call takes it and no word store publishes it outside this frame — so nothing rules out ' +
