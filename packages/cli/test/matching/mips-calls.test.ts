@@ -196,6 +196,33 @@ describe('a struct passed by value from a global recompiles byte-exact', () => {
     },
     60_000,
   );
+
+  // …and off a pointer that is not a parameter, a global one or a loaded one, off its own expression
+  const LOADED = [
+    { sym: 'bvqgp', c: 'void bvqgp(void)\n{\n    takeQ(0, gp->q);\n}\n', call: '((u8 *)gp + 4)' },
+    { sym: 'bvqpp', c: 'void bvqpp(struct O **pp)\n{\n    takeQ(0, (*pp)->q);\n}\n', call: '((u8 *)*a0 + 4)' },
+  ];
+  const OUTER = 'struct O { u32 t; struct Q q; };\nextern struct O *gp;\n';
+
+  test.runIf(idoAvailable()).each(LOADED)('ido7.1: $sym passes the member', ({ sym, c, call }) => {
+    const flags = TOOLCHAIN_TARGETS['ido7.1'].canonicalFlags;
+    const { obj, asm } = compileMipsTarget(HEADER + OUTER + c, sym, flags);
+    const source = lift(sym, asm, obj, MIPS_IDO, prototypes);
+    expect(source).toContain(`    takeQ(0, *(struct Q *)${call});\n`);
+    expect(scoreCMips(HEADER + OUTER + source, sym, obj, flags).score).toBe(0);
+  });
+
+  test.runIf(gcc272Available()).each(LOADED)(
+    'gcc2.7.2: $sym passes the member',
+    ({ sym, c, call }) => {
+      const flags = TOOLCHAIN_TARGETS['gcc2.7.2'].canonicalFlags;
+      const { obj, asm } = compileMipsGcc272Target(HEADER + OUTER + c, sym, flags);
+      const source = lift(sym, asm, obj, MIPS_GCC, prototypes);
+      expect(source).toContain(`    takeQ(0, *(struct Q *)${call});\n`);
+      expect(scoreObjects(obj, compileMipsGcc272Target(HEADER + OUTER + source, sym, flags).obj, sym).score).toBe(0);
+    },
+    60_000,
+  );
 });
 
 // A conversion between a 64-bit integer and a double is a runtime call on all three toolchains, and

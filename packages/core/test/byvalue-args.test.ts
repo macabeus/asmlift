@@ -190,34 +190,38 @@ describe('a struct passed by value in argument registers', () => {
     expect(decompile('ptr', PTR, ARMV4T_AGBCC, { prototypes: { take2 } }).source).toBe(
       'void ptr(struct A *a0) {\n    take2(*a0);\n}\n',
     );
-    // `s32 ptr(struct A *p) { take2(*p); return *(s32 *)p; }`: the pointer is read again past the
-    // call, so its value is no struct's pointer alone
-    const after =
-      'ptr:\n\tpush\t{r4, lr}\n\tadd\tr4, r0, #0\n\tldr\tr0, [r4]\n\tldr\tr1, [r4, #0x4]\n\tldr\tr2, [r4, #0x8]\n' +
-      '\tbl\ttake2\n\tldr\tr0, [r4]\n\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n';
     // hand-edited: a store through it between the loads and the call
     const stored =
       'ptr:\n\tpush\t{lr}\n\tadd\tr3, r0, #0\n\tldr\tr0, [r3]\n\tldr\tr1, [r3, #0x4]\n\tldr\tr2, [r3, #0x8]\n' +
       '\tstr\tr1, [r3]\n\tbl\ttake2\n\tpop\t{r0}\n\tbx\tr0\n';
-    // `void ptr(struct A *p, s32 i) { take2(p[i]); }` (agbcc -O2): the words come off a computed
-    // pointer, which prints as its own `add`, and `*` over that dereferences an integer
+    expect(() => decompile('ptr', stored, ARMV4T_AGBCC, { prototypes: { take2 } })).toThrow(
+      /the call to `take2` passes struct A by value, and its words are not one frame object, one global/,
+    );
+  });
+
+  // Any other pointer is not retyped: the struct is the bytes it points at, cast off the pointer's
+  // own expression, whatever that prints as
+  test('words loaded off byte 0 of any other pointer are the bytes it points at', () => {
+    // `s32 ptr(struct A *p) { take2(*p); return *(s32 *)p; }`: the pointer is read again past the
+    // call, which types it
+    const after =
+      'ptr:\n\tpush\t{r4, lr}\n\tadd\tr4, r0, #0\n\tldr\tr0, [r4]\n\tldr\tr1, [r4, #0x4]\n\tldr\tr2, [r4, #0x8]\n' +
+      '\tbl\ttake2\n\tldr\tr0, [r4]\n\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n';
+    // `void ptr(struct A *p, s32 i) { take2(p[i]); }` (agbcc -O2): a computed pointer
     const indexed =
       'ptr:\n\tpush\t{lr}\n\tlsl\tr2, r1, #0x1\n\tadd\tr2, r2, r1\n\tlsl\tr2, r2, #0x2\n\tadd\tr2, r2, r0\n' +
       '\tldr\tr0, [r2]\n\tldr\tr1, [r2, #0x4]\n\tldr\tr2, [r2, #0x8]\n\tbl\ttake2\n\tpop\t{r0}\n\tbx\tr0\n';
-    // `void ptr(struct A **pp) { take2(**pp); }` (agbcc -O2): a loaded pointer prints as its load
+    // `void ptr(struct A **pp) { take2(**pp); }` (agbcc -O2): a loaded pointer
     const loaded =
       'ptr:\n\tpush\t{lr}\n\tldr\tr2, [r0]\n\tldr\tr0, [r2]\n\tldr\tr1, [r2, #0x4]\n\tldr\tr2, [r2, #0x8]\n' +
       '\tbl\ttake2\n\tpop\t{r0}\n\tbx\tr0\n';
     const own = { ptr: { params: ['struct A *'], returns: 's32' } };
-    for (const [asm, protos] of [
-      [after, own],
-      [stored, {}],
-      [indexed, {}],
-      [loaded, {}],
+    for (const [asm, protos, source] of [
+      [after, own, 's32 ptr(s32 *a0) {\n    take2(*(struct A *)a0);\n    return *a0;\n}\n'],
+      [indexed, {}, 'void ptr(s32 a0, s32 a1) {\n    take2(*(struct A *)(a1 * 12 + a0));\n}\n'],
+      [loaded, {}, 'void ptr(s32 *a0) {\n    take2(*(struct A *)*a0);\n}\n'],
     ] as const) {
-      expect(() => decompile('ptr', asm, ARMV4T_AGBCC, { prototypes: { take2, ...protos } })).toThrow(
-        /the call to `take2` passes struct A by value, and its words are not one frame object, one global/,
-      );
+      expect(decompile('ptr', asm, ARMV4T_AGBCC, { prototypes: { take2, ...protos } }).source).toBe(source);
     }
   });
 

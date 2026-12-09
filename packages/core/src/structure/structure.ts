@@ -4427,9 +4427,9 @@ function structureRanked(
       const through = calleeValue(d);
       // a struct passed by value is the object its operand addresses — a frame object stamped as
       // that struct, or a global — spelled bare (frontend/call-plan.ts `foldByValueArgs`)
-      // …or the pointee of a pointer read whole, `*p`, where the operand is that pointer, and past
-      // the pointer's byte k, `*(struct Q *)((u8 *)p + k)`, where the operand is `p + k` typed as
-      // the struct's pointer
+      // …or the pointee of a pointer read whole, `*p`, where the operand is that pointer, and
+      // otherwise the bytes at k off the pointer's own expression, `*(struct Q *)((u8 *)p + k)`
+      // (`*(struct Q *)p` at byte 0), where the operand is `p + k` typed as the struct's pointer
       const pointee = (d.attrs.byValuePointee as number[] | undefined) ?? [];
       const byValue = byValueOperands(d).map(({ at, param }) => {
         const o = defs.get(d.operands[at]);
@@ -4459,14 +4459,17 @@ function structureRanked(
               : {
                   k: 'cast',
                   to: T.ptr(passed.type),
-                  e: {
-                    k: 'bin',
-                    op: '+',
-                    l: typeEquals(sum.operands[0].type, T.ptr(T.u(8)))
+                  e:
+                    k === 0
                       ? e(sum.operands[0])
-                      : { k: 'cast', to: T.ptr(T.u(8)), e: e(sum.operands[0]) },
-                    r: { k: 'const', value: k },
-                  },
+                      : {
+                          k: 'bin',
+                          op: '+',
+                          l: typeEquals(sum.operands[0].type, T.ptr(T.u(8)))
+                            ? e(sum.operands[0])
+                            : { k: 'cast', to: T.ptr(T.u(8)), e: e(sum.operands[0]) },
+                          r: { k: 'const', value: k },
+                        },
                 };
           return { k: 'index', base, idx: { k: 'const', value: 0 }, width: 4, signed: false, whole: true };
         }

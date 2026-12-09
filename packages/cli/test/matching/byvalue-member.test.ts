@@ -2,8 +2,8 @@
 // real agbcc (core frontend/call-plan.ts `foldByValueArgs`). The words come off the parameter past
 // its byte 0, so the lift passes the struct at that byte off the parameter as bytes,
 // `*(struct Q *)(a1 + k)`, which compiles to the member's own words. A parameter also read for
-// anything else keeps the type those reads give it, and the bytes are cast off it; only at byte 0,
-// where the parameter is retyped the struct's pointer, does another read decline. The O32
+// anything else keeps the type those reads give it, and the bytes are cast off it; so does any
+// pointer that is not a parameter, a loaded or a computed one, off its own expression. The O32
 // toolchains are pinned in mips-calls.test.ts.
 import { decompile } from '@asmlift/core/pipeline';
 import { prototypesFromContext } from '@asmlift/core/proto-context';
@@ -14,7 +14,8 @@ import { describe, expect, test } from 'vitest';
 const FLAGS = TOOLCHAIN_TARGETS.agbcc.canonicalFlags;
 const H =
   'struct Q { u32 a, b; };\nstruct O { u32 t; struct Q q; };\nstruct O8 { u32 t, u; struct Q q; };\n' +
-  'struct O2 { u32 t; struct Q q, r; };\nvoid takeQ(s32 k, struct Q q);\nvoid takeQQ(struct Q q, struct Q r);\n';
+  'struct O2 { u32 t; struct Q q, r; };\nstruct OF { u32 t[64]; struct Q q; };\nextern struct O *gp;\n' +
+  'void takeQ(s32 k, struct Q q);\nvoid takeQQ(struct Q q, struct Q r);\n';
 const prototypes = prototypesFromContext(H, 'c');
 
 describe('a struct passed by value from a member of a pointed-at struct — real agbcc', () => {
@@ -46,13 +47,35 @@ describe('a struct passed by value from a member of a pointed-at struct — real
     expect(scoreC(H + source, sym, assembleTarget(asm), FLAGS).score, source).toBe(0);
   });
 
-  // the struct at byte 0 retypes the parameter as its own pointer, which the read past it for the
-  // second struct contradicts
-  test('a struct at byte 0 beside one past it declines', () => {
-    const sym = 'bvqp0o';
-    const asm = compileTargetAsm(H + `void ${sym}(struct O2 *o) { takeQQ(*(struct Q *)o, o->q); }`, FLAGS);
-    expect(() => decompile(sym, asm, ARMV4T_AGBCC, { prototypes })).toThrow(
-      /the call to `takeQQ` passes struct Q by value, and its words are not one frame object/,
-    );
+  // a pointer that is not a parameter prints as its own expression, and the bytes are cast off that:
+  // a struct at byte 0 beside one past it, off a global pointer, off an element, off a loaded
+  // pointer, and past the load-immediate range, where agbcc adds the offset first
+  test.each([
+    {
+      sym: 'bvqp0o',
+      c: 'void bvqp0o(struct O2 *o) { takeQQ(*(struct Q *)o, o->q); }',
+      call: 'takeQQ(*(struct Q *)a0, *(struct Q *)((u8 *)a0 + 4));',
+    },
+    { sym: 'bvqgp', c: 'void bvqgp(void) { takeQ(0, gp->q); }', call: 'takeQ(0, *(struct Q *)((u8 *)gp + 4));' },
+    {
+      sym: 'bvqoi',
+      c: 'void bvqoi(struct O *o, s32 i) { takeQ(0, o[i].q); }',
+      call: 'takeQ(0, *(struct Q *)((u8 *)(a1 * 12 + a0) + 4));',
+    },
+    {
+      sym: 'bvqpp',
+      c: 'void bvqpp(struct O **pp) { takeQ(0, (*pp)->q); }',
+      call: 'takeQ(0, *(struct Q *)((u8 *)*a0 + 4));',
+    },
+    {
+      sym: 'bvqfar',
+      c: 'void bvqfar(s32 k, struct OF *o) { takeQ(k, o->q); }',
+      call: 'takeQ(a0, *(struct Q *)(a1 + (128 << 1)));',
+    },
+  ])('$sym casts the bytes off the pointer it is', ({ sym, c, call }) => {
+    const asm = compileTargetAsm(H + c, FLAGS);
+    const { source } = decompile(sym, asm, ARMV4T_AGBCC, { prototypes });
+    expect(source).toContain(`    ${call}\n`);
+    expect(scoreC(H + source, sym, assembleTarget(asm), FLAGS).score, source).toBe(0);
   });
 });
