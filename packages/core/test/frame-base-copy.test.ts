@@ -936,17 +936,19 @@ describe('a frame nothing escapes from is one object where the slot model and an
     );
   });
 
-  test('two widths and a byte runtime index read the low half as its word, narrowed, and the high half through a union', () => {
+  test('two widths and a byte runtime index are the views of one union, either half', () => {
     // `struct P { u16 a, b; u8 c[8]; }; int f(struct P p, int i){ return p.a + p.c[i]; }` — a char
-    // index agrees with every width (`indexedWidth`); the halfword at the word's own address is that
-    // word's low half (frame-objects.ts `narrowReadsOfWords`), read as the word and narrowed, which
-    // is asked first beside an index
+    // index agrees with every width (`indexedWidth`), and is a subscript of the union's byte view.
+    // The low half is a union's view as it is with no index: the narrowed word read
+    // (frame-objects.ts `narrowReadsOfWords`) is the spelling only where no union is. Compiled
+    // (agbcc -O2), this differs from the target in the index add's operand order alone; the
+    // narrowed spelling forwards `a0`, and drops the `ldrh` for `lsl`/`lsr`
     const indexed = (half: number) =>
       byValue(
         `\tmov\tr0, sp\n\tldrh\tr0, [r0, #${half}]\n\tadd\tr1, sp, #0x4\n\tadd\tr1, r1, r3\n\tldrb\tr1, [r1]\n` +
           '\tadd\tr0, r0, r1\n',
       );
-    expect(lift(indexed(0)).source).toContain('return (u16)*(s32 *)sp0 + *(u8 *)((u32)sp0 + 4 + a3);');
+    expect(lift(indexed(0)).source).toContain('    return sp0.half[0] + sp0.byte[a3 + 4];\n');
     // …and `p.b`, the high half, is no word's low half on a little-endian target: the bytes are the
     // views of one union, the index a subscript of its byte view
     expect(lift(indexed(2)).source).toContain(

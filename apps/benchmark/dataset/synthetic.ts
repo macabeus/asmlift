@@ -24403,9 +24403,11 @@ export const SYNTHETIC: SynthSpec[] = [
   },
   // …and a narrow read of a word the source spells as a union, `u.h[1]` of `union { u32 w; u16
   // h[2]; }` beside a byte index: on a big-endian target that is the word's low half, at its
-  // highest address, read as the word narrowed (`narrowReadsOfWords`, `lowAt`) where the union
-  // stays in the frame (IDO 7.1 among them). agbcc keeps `u` in a register and reads `h[1]` as a
-  // shift, so the row there pins the frame without a union.
+  // highest address, and where the union stays in the frame (IDO 7.1 among them) the frame is the
+  // views of one union, `sp24.half[15]`, the index a subscript of its byte view — as it is with no
+  // index; the word read narrowed (`narrowReadsOfWords`, `lowAt`) is the spelling only where no
+  // union is (`framelist`). agbcc keeps `u` in a register and reads `h[1]` as a shift, so the row
+  // there pins the frame without a union.
   {
     sym: 'frspill_un',
     src:

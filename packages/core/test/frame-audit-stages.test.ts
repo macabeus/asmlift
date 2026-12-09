@@ -1249,19 +1249,19 @@ describe('a capture spilled into the one object', () => {
 // with `mov rX, sp / ldrh rY, [rX,#k]`: two widths at one byte of the one object, beside a runtime
 // index, which no union view is spelled for (frame-objects.ts `narrowReadsOfWords`).
 describe('a narrow read of a word in the one object', () => {
-  const kept = (blk: Block | Block[], target: TargetDescription = ARMV4T_AGBCC) =>
+  const kept = (blk: Block | Block[], target: TargetDescription = ARMV4T_AGBCC, to = 8) =>
     auditFrameObjects({
       name: 'f',
       irBlocks: Array.isArray(blk) ? blk : [blk],
-      ownedLocals: { from: 0, to: 8 },
-      declaredLocals: { from: 0, to: 8 },
+      ownedLocals: { from: 0, to },
+      declaredLocals: { from: 0, to },
       usedSlotOffsets: new Set(),
       capturedObjectIsTheWholeFrame: false,
       movedCaptures: new Set(),
       returnsWithoutHiddenPointer: declaresNoHiddenPointer,
       symbols: undefined,
       target,
-      oneObject: { from: 0, to: 8 },
+      oneObject: { from: 0, to },
     });
   // `u8 a[4]` read at a runtime index, and the word at 4 accessed as `word` then as `narrow`, each
   // an `[op, width, displacement]`
@@ -1277,9 +1277,10 @@ describe('a narrow read of a word in the one object', () => {
   };
   const twoWidths = 'is accessed 4 and 2 bytes wide';
 
+  // …where no union is spelled: in 10 bytes, which no view of words tiles
   test('reads a halfword load of a word low half as the word, narrowed', () => {
     const blk = spill(['load', 0], ['load', 2, 0]);
-    expect(kept(blk)).toEqual({ policy: 'one-object', sinks: [] });
+    expect(kept(blk, ARMV4T_AGBCC, 10)).toEqual({ policy: 'one-object', sinks: [] });
     const loads = blk.ops.filter((op) => op.opcode === 'load');
     expect(loads.map((op) => [op.attrs.off, op.attrs.width])).toEqual([
       [0, 1],
@@ -1292,10 +1293,12 @@ describe('a narrow read of a word in the one object', () => {
     expect(narrowed.attrs.width).toBe(16);
   });
 
-  // …which none of these is, so the word stays two widths: the views of one union, the byte index a
-  // subscript of its byte view
-  test('leaves the high half, a narrow store, and the other end of a big-endian word to a union', () => {
+  // …and where a union is spelled it is the spelling, a low half included, beside a byte index as
+  // without one; the word stays two widths, the views of one union, the byte index a subscript of
+  // its byte view
+  test('leaves the low half, the high half, a narrow store, and the other end of a big-endian word to a union', () => {
     const cases: [Block, TargetDescription][] = [
+      [spill(['load', 0], ['load', 2, 0]), ARMV4T_AGBCC],
       [spill(['load', 0], ['load', 2, 2]), ARMV4T_AGBCC],
       [spill(['load', 0], ['store', 2, 0]), ARMV4T_AGBCC],
       [spill(['load', 0], ['load', 2, 0]), MIPS_GCC],
@@ -1342,7 +1345,7 @@ describe('a narrow read of a word in the one object', () => {
 
   test('reads the low half of a big-endian word at its highest address', () => {
     const blk = spill(['load', 0], ['load', 2, 2]);
-    expect(kept(blk, MIPS_GCC)).toEqual({ policy: 'one-object', sinks: [] });
+    expect(kept(blk, MIPS_GCC, 10)).toEqual({ policy: 'one-object', sinks: [] });
     const loads = blk.ops.filter((op) => op.opcode === 'load');
     expect(loads.map((op) => [op.attrs.off, op.attrs.width])).toEqual([
       [0, 1],
