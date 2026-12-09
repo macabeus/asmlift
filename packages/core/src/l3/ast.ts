@@ -345,10 +345,10 @@ export type Stmt =
   // A memory write to an lvalue expression (`index` → `base[idx] = value` / `*base = value`;
   // `field` → `base->name = value`). Carrying the lvalue as an Expr keeps stores symmetric with
   // the load side, so the same leaf-hook / field spelling serves reads and writes alike.
-  // `kept` marks a store whose `volatile` qualifier l3/pollpin.ts put on a write the IR makes plain,
-  // to keep it in a loop the compiler would move it out of: the effect count reads its qualified
-  // render as that plain write, not as a pinned device access (contracts.ts `stmtEffects`).
-  | { k: 'store'; lval: Expr; value: Expr; kept?: true }
+  // `loopPinned` marks a store whose `volatile` qualifier l3/pollpin.ts put on a write the IR makes
+  // plain, to hold it in a loop the compiler would move it out of: the effect count reads its
+  // qualified render as that plain write, not as a pinned device access (contracts.ts `stmtEffects`).
+  | { k: 'store'; lval: Expr; value: Expr; loopPinned?: true }
   | { k: 'exprstmt'; value: Expr } // a side-effecting expression (e.g. a void call)
   | { k: 'if'; cond: Expr; then: Stmt[]; else: Stmt[] }
   // `fusedGuard` is set only by the structurer's guard fusion (the un-rotation of a guarded
