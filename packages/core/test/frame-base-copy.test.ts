@@ -5,8 +5,8 @@
 // capture into the objects its accesses name.
 //
 // Most of these tests are about ONE ROLE APPEARING TWICE. `str rD, [rD, #k]` is a base use and an
-// escape; `sub rD, #4` reads rD as a value even though rD is also its destination; an edge argument
-// is a use that is never an access. Each is a silent wrong answer to anything that decides what an
+// escape; `sub rD, rM` reads rD as a value even though rD is also its destination (`sub rD, #k` does
+// not: that is the capture moved down by k); an edge argument is a use that is never an access. Each is a silent wrong answer to anything that decides what an
 // instruction does from its base operand alone, and each is why the split enumerates every operand
 // and every edge argument instead.
 //
