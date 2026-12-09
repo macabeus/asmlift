@@ -1612,9 +1612,20 @@ function structureRanked(
     // `extern s32 gN;` a byte read spelled `gN` reads four bytes, and over `extern s8 gN;` it
     // sign-extends what an `ldrb` zero-extends. The cast spelling `*(u8 *)&gN` states the access
     // itself whatever the declaration, on either byte order.
+    // …and where a frame union is read or written through a pointer a phi carries there
+    // (frame-objects.ts `pointerAccessRefusal`), EVERY global accessed wider than a byte is spelled
+    // through its cast: the pointer may hold that global's address, and agbcc orders the two by
+    // their types' alias sets, which a declaration may make disjoint at one width (an enum, a
+    // pointer, a `long` beside the `s32` read through the phi — compiled, it hoists the read out of
+    // the loop the store is in). The cast names the integer of the access's width, the set the
+    // read through the pointer is in (contracts.ts `frameUnionPointerRefusal`).
+    const unionThroughPointer = fn.blocks.some((b) =>
+      b.ops.some((op) => op.opcode === 'laddr' && op.attrs.throughPointer === true),
+    );
     for (const n of [...scalarGlobals]) {
       const shape = symbols?.get(n)?.shape;
       if (
+        (unionThroughPointer && [...widths.get(n)!].some((w) => w > 1)) ||
         shape === 'array' ||
         shape === 'struct' ||
         contextGlobals?.aggregates.has(n) === true ||

@@ -181,4 +181,58 @@ describe('a frame union is accessed only through its views', () => {
     );
     expect(() => assertFrameUnionsViewed(bytes)).not.toThrow();
   });
+
+  // …and beside the read through such a pointer, every store it may be reordered across is at the
+  // read's width and at a type the tree states as an integer (`frameUnionPointerRefusal`). A global
+  // stored by its bare name is typed by its declaration: compiled, `gU = i` over `extern s32 gU;`
+  // beside a `u16` read through the phi hoists the read out of the loop and sinks the store.
+  test('a store beside a read through a pointer is held to its width and to a type the tree states', () => {
+    const read: Expr = {
+      k: 'index',
+      base: { k: 'var', name: 'p0' },
+      idx: { k: 'const', value: 0 },
+      width: 2,
+      signed: false,
+    };
+    const beside = (store: SFn['body'][number]): SFn =>
+      withRead(
+        read,
+        [{ k: 'assign', name: 'p0', value: { k: 'cast', to: T.ptr(T.u(16)), e: { k: 'addr', name: 'sp0' } } }, store],
+        [
+          { name: 'p0', type: T.ptr(T.u(16)) },
+          { name: 'pp', type: T.ptr(T.ptr(T.u(8))) },
+        ],
+      );
+    const atGlobal = (width: number): Expr => ({
+      k: 'index',
+      base: { k: 'addr', name: 'gU' },
+      idx: { k: 'const', value: 0 },
+      width,
+      signed: false,
+    });
+    expect(() =>
+      assertFrameUnionsViewed(beside({ k: 'store', lval: atGlobal(2), value: { k: 'var', name: 'a0' } })),
+    ).not.toThrow();
+    expect(() =>
+      assertFrameUnionsViewed(beside({ k: 'store', lval: atGlobal(4), value: { k: 'var', name: 'a0' } })),
+    ).toThrow(/4 bytes wide at a type that may not share the 2-byte pointer access's alias set/);
+    expect(() => assertFrameUnionsViewed(beside({ k: 'assign', name: 'gU', value: { k: 'var', name: 'a0' } }))).toThrow(
+      /at the type a declaration gives it/,
+    );
+    const member: Expr = { k: 'field', base: { k: 'var', name: 'gS' }, name: 'm', dot: true };
+    expect(() =>
+      assertFrameUnionsViewed(beside({ k: 'store', lval: member, value: { k: 'var', name: 'a0' } })),
+    ).toThrow(/at the type a declaration gives it/);
+    // a pointer stored through a local of pointer-to-pointer type is no integer
+    const viaLocal: Expr = {
+      k: 'index',
+      base: { k: 'var', name: 'pp' },
+      idx: { k: 'const', value: 0 },
+      width: 4,
+      signed: false,
+    };
+    expect(() =>
+      assertFrameUnionsViewed(beside({ k: 'store', lval: viaLocal, value: { k: 'var', name: 'a0' } })),
+    ).toThrow(/at a type that may not share/);
+  });
 });

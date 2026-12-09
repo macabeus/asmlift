@@ -17,6 +17,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { decompile } from '../src/pipeline';
+import { globalsFromContext } from '../src/proto-context';
 import { enumerateCandidates } from '../src/rank';
 import { ARMV4T_AGBCC } from '../src/target';
 
@@ -1328,7 +1329,7 @@ describe('a pointer a phi carries into a frame union reads it at its own type', 
     expect(src).toContain('union { s32 word; u16 half[2]; } sp0;');
     expect(src).toContain('sp0.word = v0;');
     expect(src).toContain('v3 = (u16 *)&sp0;');
-    expect(src).toContain('gHalf = v1;\n            v2 = v2 + *v3;');
+    expect(src).toContain('*(u16 *)&gHalf = v1;\n            v2 = v2 + *v3;');
   });
 
   test('a byte index beside the phi is the byte view, and a halfword store to the global lifts it', () => {
@@ -1390,6 +1391,127 @@ describe('a pointer a phi carries into a frame union reads it at its own type', 
     expect(src).toContain('union { s32 word; s16 half[2]; } sp0;');
     expect(src).toMatch(/\n {12}sp0\.half\[0\] = \w+;\n {12}\w+ = \w+ \+ \*\w+;\n/);
     expect(src).not.toContain('*)sp0.half');
+  });
+
+  // The global the pointer may hold is stored by its cast, at the read's own integer type, whatever
+  // a context declares it as: agbcc gives an enum, a pointer and a `long` an alias set of their own
+  // (c-common.c `c_get_alias_set`), and compiled, the bare `gMode = j` or `gPtr = *v1` beside the
+  // `s32` read through the phi hoists that read out of the loop the machine reloaded it in.
+  test('a global stored beside the read through the phi is spelled through its cast, whatever its declaration', () => {
+    // `u32 en(u32 c, u32 n, u32 i){ union { s32 w[3]; u16 h[6]; u8 b[12]; } sp0; enum E *p; u32 s = 0, j;
+    //  sp0.h[2] = gA[0]; sp0.b[i] = 1; p = &gMode; if (c) p = (enum E *)&sp0.w[1];
+    //  for (j = 0; j < n; j++) { gMode = j; s += *p; } return s + sp0.b[gN]; }`
+    const EN = `en:
+	push	{r4, r5, r6, lr}
+	add	sp, sp, #-0xc
+	add	r4, r1, #0
+	mov	r5, #0x0
+	mov	r3, sp
+	ldr	r1, .L9
+	ldr	r1, [r1]
+	strh	r1, [r3, #0x4]
+	add	r2, r2, sp
+	mov	r1, #0x1
+	strb	r1, [r2]
+	ldr	r2, .L9+0x4
+	cmp	r0, #0
+	beq	.L3
+	add	r2, sp, #0x4
+.L3:
+	mov	r1, #0x0
+	ldr	r6, .L9+0x8
+	cmp	r5, r4
+	bcs	.L5
+	ldr	r3, .L9+0x4
+.L7:
+	str	r1, [r3]
+	ldr	r0, [r2]
+	add	r5, r5, r0
+	add	r1, r1, #0x1
+	cmp	r1, r4
+	bcc	.L7
+.L5:
+	ldr	r0, [r6]
+	add	r0, r0, sp
+	ldrb	r0, [r0]
+	add	r0, r5, r0
+	add	sp, sp, #0xc
+	pop	{r4, r5, r6}
+	pop	{r1}
+	bx	r1
+.L10:
+.L9:
+	.word	gA
+	.word	gMode
+	.word	gN
+`;
+    const enumCtx = globalsFromContext(
+      'typedef unsigned int u32; enum E { E0, E1, E2 }; extern enum E gMode; extern u32 gA[16], gN;',
+      'c',
+    );
+    const en = decompile('en', EN, ARMV4T_AGBCC, { contextGlobals: enumCtx }).source;
+    expect(en).toMatch(
+      /\n {8}(\w+) = \(s32 \*\)&gMode;\n[^]*\n {12}\*\(s32 \*\)&gMode = \w+;\n {12}\w+ = \w+ \+ \*\1;\n/,
+    );
+    // `union PH { u8 *p; u16 h; }; u32 pp(u32 c, u32 i, u32 n){ u8 a[8]; union PH u; u32 s = 0, j;
+    //  u8 **p; u.p = gB[0]; a[i] = 1; p = c ? &u.p : &gPtr;
+    //  for (j = 0; j < n; j++) { gPtr = gB[j]; s += (u32)*p; } return s + a[gN] + u.h; }`
+    const PP = `pp:
+	push	{r4, r5, r6, r7, lr}
+	add	sp, sp, #-0xc
+	add	r4, r2, #0
+	mov	r5, #0x0
+	ldr	r7, .L10
+	ldr	r2, [r7]
+	str	r2, [sp, #0x8]
+	mov	r3, sp
+	add	r2, r3, r1
+	mov	r1, #0x1
+	strb	r1, [r2]
+	ldr	r2, .L10+0x4
+	add	r3, sp, #0x8
+	cmp	r0, #0
+	beq	.L3
+	add	r2, r3, #0
+.L3:
+	mov	r1, #0x0
+	ldr	r0, .L10+0x8
+	mov	ip, r0
+	cmp	r5, r4
+	bcs	.L6
+	ldr	r6, .L10+0x4
+.L8:
+	ldmia	r7!, {r0}
+	str	r0, [r6]
+	ldr	r0, [r2]
+	add	r5, r5, r0
+	add	r1, r1, #0x1
+	cmp	r1, r4
+	bcc	.L8
+.L6:
+	mov	r1, ip
+	ldrb	r0, [r1]
+	add	r0, r0, sp
+	ldrb	r0, [r0]
+	add	r0, r5, r0
+	ldrh	r3, [r3]
+	add	r0, r0, r3
+	add	sp, sp, #0xc
+	pop	{r4, r5, r6, r7}
+	pop	{r1}
+	bx	r1
+.L11:
+.L10:
+	.word	gB
+	.word	gPtr
+	.word	gN
+`;
+    const ptrCtx = globalsFromContext(
+      'typedef unsigned char u8; extern u8 *gB[16]; extern u8 gN; extern u8 *gPtr;',
+      'c',
+    );
+    const pp = decompile('pp', PP, ARMV4T_AGBCC, { contextGlobals: ptrCtx }).source;
+    expect(pp).toMatch(/\n {8}(\w+) = \(s32 \*\)&gPtr;\n[^]*\n {12}\*\(s32 \*\)&gPtr = \*\w+;\n[^]*\+ \*\1;\n/);
   });
 
   test('two widths through phis refuse', () => {

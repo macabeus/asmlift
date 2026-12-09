@@ -3533,8 +3533,15 @@ function keepAsOneObject({
   if (twoWidths !== undefined) {
     // …every access is now a fixed offset on the object itself, which is what a view spells, a
     // byte at a runtime index off it, which the byte view spells (`sp0.byte[i + 4]`), or one a phi
-    // carries there, which `pointerAccessRefusal` admitted above
-    object.attrs = { ...object.attrs, views: unionViews([...uses.accessOps.keys()]) };
+    // carries there, which `pointerAccessRefusal` admitted above. `throughPointer` marks the last:
+    // a pointer that may also hold another object's address (`frameOnly`: a phi of this frame on
+    // every path is the frame), whose type every other access must share (structure.ts)
+    const throughPointer = uses.fixed.some((a) => !a.frameOnly && a.width !== 1 && a.at >= from && a.at < to);
+    object.attrs = {
+      ...object.attrs,
+      views: unionViews([...uses.accessOps.keys()]),
+      ...(throughPointer ? { throughPointer: true } : {}),
+    };
   }
   if (laddrs.length > 1) {
     stampPartElements(irBlocks, laddrs, uses.accessOps);
@@ -3796,7 +3803,10 @@ function unionRefusal({ from, to, uses }: { from: number; to: number; uses: Fram
  *      names it by, which nothing here relates to the pointer (a `u16` read through `p` beside a
  *      `u32` store to the global `p` may hold: agbcc hoists the read out of the loop the machine
  *      reloaded it in), so every access a pointer access may be reordered across — every store
- *      beside a read, every access beside a store — is held to its width, views and bytes aside. */
+ *      beside a read, every access beside a store — is held to its width, views and bytes aside.
+ *  A width is not a type: one width may still be two alias sets (an enum, a pointer, a `long`
+ *  beside an `s32`), which only the printed tree tells, so this decides which frames may be a
+ *  union at all and contracts.ts `frameUnionPointerRefusal` judges the types. */
 function pointerAccessRefusal(
   ops: readonly Op[],
   onObject: (v: Value) => boolean,

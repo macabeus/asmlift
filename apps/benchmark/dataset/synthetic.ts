@@ -24321,7 +24321,8 @@ export const SYNTHETIC: SynthSpec[] = [
   // any byte) whose word is read at two widths, a union of views (frame-objects.ts
   // `unionViews`): `sp0.word[2] = gA[0]`, the index a subscript of the byte view (`sp0.byte[i]`),
   // and the read through the phi a `u16` read through the pointer (`pointerAccessRefusal`), which
-  // agbcc orders against the views (alias set 0) and against `gHalf = j` (its own set).
+  // agbcc orders against the views (alias set 0) and against the store to `gHalf`, spelled through
+  // its cast at the read's own type (contracts.ts `frameUnionPointerRefusal`).
   {
     sym: 'frspill_phi',
     src:
@@ -24389,6 +24390,30 @@ export const SYNTHETIC: SynthSpec[] = [
     features: ['array', 'variable-index', 'pointer', 'union'],
     toolchains: FIVE,
     ctx: 'extern u32 gA[16];\nunion WH { s32 w; u16 h; };\nextern union WH gU;\nu32 frspill_phiu(u32 c, u32 i, u32 n);',
+  },
+  // …and the pointer's other target an enum, stored by name beside the word read through the phi:
+  // agbcc gives an enum an alias set of its own, so the bare `gMode = j` would let the `s32` read be
+  // hoisted out of the loop the machine reloads it in. The store is spelled through its cast at the
+  // read's type (structure.ts, beside the declaration-shape override), which agbcc orders.
+  {
+    sym: 'frspill_phe',
+    src:
+      'enum E { E0, E1, E2 };\n' +
+      'extern enum E gMode;\n' +
+      'extern u32 gA[16], gN;\n' +
+      'u32 frspill_phe(u32 c, u32 n, u32 i)\n' +
+      '{\n' +
+      '    union { s32 w[3]; u16 h[6]; u8 b[12]; } u; enum E *p; u32 s = 0, j;\n' +
+      '    u.h[2] = gA[0];\n' +
+      '    u.b[i] = 1;\n' +
+      '    p = &gMode;\n' +
+      '    if (c) p = (enum E *)&u.w[1];\n' +
+      '    for (j = 0; j < n; j++) { gMode = j; s += *p; }\n' +
+      '    return s + u.b[gN];\n' +
+      '}',
+    features: ['array', 'variable-index', 'pointer', 'union'],
+    toolchains: FIVE,
+    ctx: 'enum E { E0, E1, E2 };\nextern enum E gMode;\nextern u32 gA[16], gN;\nu32 frspill_phe(u32 c, u32 n, u32 i);',
   },
   // …and a struct passed by value read at a halfword the word spill's high half holds, beside a byte
   // index into it, with no phi: on agbcc the spill is the word `str`, so the bytes are read at two

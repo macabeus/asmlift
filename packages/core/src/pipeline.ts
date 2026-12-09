@@ -11,6 +11,7 @@ import {
   assertPostIncrUnshared,
   assertResolved,
   assertTypesRecovered,
+  frameUnionPointerRefusal,
 } from './contracts';
 import type { AsmData, Reloc } from './frontend/asmdata';
 import { returnedStruct, structLocalType } from './frontend/call-plan';
@@ -1374,6 +1375,12 @@ export function structureChecked(
   // re-validate deref typing on the rewritten tree.
   const sfn = readabilityRewrites(raw);
   assertDerefsTyped(sfn);
+  // a frame union a pointer reaches is a decline where the printed types may let agbcc reorder an
+  // access past it, which only the printed tree tells (contracts.ts `frameUnionPointerRefusal`)
+  const reordered = frameUnionPointerRefusal(sfn);
+  if (reordered !== null) {
+    throw new StructureError(`cannot structure '${sfn.name}': it ${reordered}`);
+  }
   assertFrameUnionsViewed(sfn);
   assertPostIncrUnshared(sfn);
   // Re-checked after the readability rewrites for the same reason deref typing is: a pass that
