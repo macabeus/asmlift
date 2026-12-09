@@ -545,9 +545,18 @@ function movedWrite(s: Loop, motion: 'sinks' | 'hoists', ctx: TreeContext): Move
   // A `do … while` whose end no label follows keeps every cell from `load_mems`, but not its
   // invariant reads from `scan_loop`'s movables, which do not look at exit targets: COMPILED with
   // agbcc -O2, `do { p->v = a; s += p->h; } while (REG != 160); return s;` reads `p->h` once ahead
-  // of the loop when it is plain. So the store stays plain and the reads beside it are named alone.
+  // of the loop when it is plain. So the store stays plain and the reads beside it are named alone,
+  // but not a read of a cell the loop writes, which is no invariant (loop.c `invariant_p` over
+  // `loop_store_mems`): `do { …; gCount = gCount + 3; } while (--n >= 0);` keeps it beside its store.
   if (motion === 'sinks' && ctx.unlabelledExits.has(s)) {
-    return [...inner, ...(own.length > 0 ? invariantReads(exprs, stmts, assigned, ctx) : [])];
+    if (own.length === 0) {
+      return inner;
+    }
+    const written = everyStmt(stmts).flatMap((st) => (st.k === 'store' ? [st.lval] : []));
+    const reads = invariantReads(exprs, stmts, assigned, ctx).filter(
+      (e) => !(e.k === 'var' && assigned.has(e.name)) && !written.some((w) => plainOfCell(w, [e], ctx).length > 0),
+    );
+    return [...inner, ...reads];
   }
   return [...inner, ...new Set([...own, ...(own.length > 0 ? invariantReads(exprs, stmts, assigned, ctx) : [])])];
 }

@@ -292,6 +292,20 @@ describe('pinMovedWrites', () => {
     expect(s.k === 'assign' && pinnedAccess(s.value)).toBe(true);
   });
 
+  // COMPILED on agbcc -O2 (`synthetic:dmadoloop`): `do { DMA[0] = src; DMA[2] = M; DMA[2]; gC = gC +
+  // 3; } while (--n >= 0);` keeps the read of gC beside its store: a cell the loop writes is no
+  // invariant, so the read stays plain with the store.
+  test('a do-while whose end no label follows names no read of a cell it writes', () => {
+    const fn = ir([CELL, 'gC']);
+    const gC: Expr = { k: 'var', name: 'gC' };
+    const bump: Stmt = { k: 'assign', name: 'gC', value: { k: 'bin', op: '+', l: gC, r: { k: 'const', value: 3 } } };
+    const tree = sfn([{ k: 'dowhile', cond: pollRead, body: [store(word(CELL)), bump] }, store(word(0x4000020))]);
+    expect(movedAccesses(fn, tree, sinks)).toEqual([]);
+    const [st, as] = (pinMovedWrites(fn, tree, sinks).body[0] as Extract<Stmt, { k: 'dowhile' }>).body;
+    expect(st.k === 'store' && pinnedAccess(st.lval)).toBe(false);
+    expect(as).toEqual(bump);
+  });
+
   test('an assignment to a global register variable writes no memory a loop pass moves', () => {
     const fn = ir([CELL]);
     fn.blocks[0].ops.splice(
