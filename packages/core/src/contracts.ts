@@ -289,8 +289,8 @@ interface TreeContext {
  *  reaches a declared object through a cast that drops its qualifier. `selected` marks an element or member a dot
  *  member selects from: that is a part of the one access the member spells, not an access of its
  *  own. `named` marks the base of an access: a `gSym` there is the access's address, counted with
- *  it. `target` marks a store's target, which is a write, and `loopPinned` a `loopPinned` store's,
- *  which is the plain write the IR makes and no qualified access. */
+ *  it. `target` marks a store's target, which is a write. A `loopPinned` access (l3/ast.ts
+ *  `LoopPinned`) is the plain access the IR makes, and no qualified one. */
 function effectsInExpr(
   e: Expr,
   into: EffectCounts,
@@ -298,10 +298,10 @@ function effectsInExpr(
   selected = false,
   named = false,
   target = false,
-  loopPinned = false,
 ): void {
   const bump = (k: string) => into.set(k, (into.get(k) ?? 0) + 1);
   const access = e.k === 'index' || e.k === 'field';
+  const loopPinned = access && e.loopPinned === true;
   const inner = access && !selected ? dotSelectedAccess(e) : null;
   const object =
     inner === null ? null : accessedObject(inner.base, ctx.addresses, inner.k === 'field' && fieldSpellsDot(inner));
@@ -420,6 +420,11 @@ function everyStmt(stmts: readonly Stmt[]): Stmt[] {
 export type MemoryWrite = Extract<Stmt, { k: 'store' } | { k: 'assign' }>;
 type Write = MemoryWrite;
 
+/** What the loop pass moves out of a loop that drives a device ({@link sunkPollStore}): a write,
+ *  or a plain read of the cell a named store writes, which agbcc merges the store into and moves
+ *  with it ({@link sunkStore}). */
+export type MovedAccess = Write | Access;
+
 /** A write to memory the tree spells plain: a store through no qualified pointer, or an assignment
  *  to a global's bare name, which the qualifier its declaration may carry is not in the tree for.
  *  An assignment to an object every write of which the IR placed by its declaration
@@ -427,9 +432,7 @@ type Write = MemoryWrite;
  *  machine's store volatile, so the name is spelled qualified where the tree cannot show it. Nor
  *  is one to a global register variable, which sets a register and writes no memory. */
 const plainWrite = (s: Stmt, ctx: TreeContext): s is Write =>
-  s.k === 'store'
-    ? !qualifiedAccessChain(s.lval)
-    : s.k === 'assign' && globalWrite(s, ctx) && !ctx.written.has(s.name);
+  s.k === 'store' ? !qualifiedAccessChain(s.lval) : s.k === 'assign' && globalWrite(s, ctx) && !ctx.written.has(s.name);
 
 /** An assignment that writes a global's memory: to no local, and to no global register variable. */
 const globalWrite = (s: Extract<Stmt, { k: 'assign' }>, ctx: TreeContext): boolean =>
@@ -449,10 +452,10 @@ const globalWrite = (s: Extract<Stmt, { k: 'assign' }>, ctx: TreeContext): boole
  *  the loop, or never on a run that does not go round, and its read counts are unchanged.
  *
  *  Judged over the tree as the recompile would read it, and NAMED UNLESS THE TREE PROVES THE
- *  WRITE KEPT ({@link movedWrite}). The count refuses a tree with a named write; {@link movedWrites}
- *  is the same judgment as a query, which l3/pollpin.ts answers by spelling each named write
- *  `volatile` (`loopPinned`) before the count runs. Only a loop that drives a device is judged, the
- *  family the device pin exists for: a poll, whether its condition reads the register or its own body reads it
+ *  WRITE KEPT ({@link movedWrite}). The count refuses a tree with a named write; {@link
+ *  movedAccesses} is the same judgment as a query, which l3/pollpin.ts answers by spelling each
+ *  named write, and each plain read moved with one, `volatile` (`loopPinned`) before the count
+ *  runs. Only a loop that drives a device is judged, the family the device pin exists for: a poll, whether its condition reads the register or its own body reads it
  *  into a local the condition tests (a rotated `v0 = REG; while (v0 & M) { …; v0 = REG; }`), and a
  *  loop whose own body renders a pinned access ({@link drivesDevice}), whatever its condition
  *  tests. Where the compiler hoists (`'hoists'`), which moves the write whatever the polled read's
@@ -460,7 +463,7 @@ const globalWrite = (s: Extract<Stmt, { k: 'assign' }>, ctx: TreeContext): boole
  *  = a0;` writes once ahead of the loop compiled against `extern volatile s32 gF;`, the declaration
  *  the lift's bare `gF` is printed for. A plain write at a fixed address in a loop that drives no
  *  device is the same hazard where its source was `volatile`, and is not judged here. */
-function sunkPollStore(s: Loop, ctx: TreeContext): Write[] {
+function sunkPollStore(s: Loop, ctx: TreeContext): MovedAccess[] {
   if (ctx.motion === undefined) {
     return [];
   }
@@ -498,14 +501,9 @@ function drivesDevice(s: Loop, ctx: TreeContext): boolean {
   return [...own.keys()].some((k) => k.startsWith('device:') || k.startsWith('skipped:'));
 }
 
-/** The effects `s`'s own expressions render (not its nested statements'), into `into`. A
- *  `loopPinned` store's target is the plain write the IR makes, whatever its spelling's qualifier:
- *  it is counted as no pinned access. */
+/** The effects `s`'s own expressions render (not its nested statements'), into `into`. */
 function stmtEffects(s: Stmt, into: EffectCounts, ctx: TreeContext): void {
-  stmtExprs(s).forEach((e) => {
-    const target = s.k === 'store' && e === s.lval;
-    effectsInExpr(e, into, ctx, false, false, target, target && s.loopPinned === true);
-  });
+  stmtExprs(s).forEach((e) => effectsInExpr(e, into, ctx, false, false, s.k === 'store' && e === s.lval));
 }
 
 /** The statements of `stmts` and those nested in them, short of a nested loop's. */
@@ -532,7 +530,7 @@ function ownLoops(stmts: readonly Stmt[]): Loop[] {
  *  KEPT, by every compiler, whatever the loop's addresses: a call anywhere in the loop
  *  (loop.c:2444-2449; IDO and KMC gcc 2.7.2, measured, one under an `if` too). Past it, the
  *  compiler's own half: {@link sunkStore}, {@link hoistedStore}. */
-function movedWrite(s: Loop, motion: 'sinks' | 'hoists', ctx: TreeContext): Write[] {
+function movedWrite(s: Loop, motion: 'sinks' | 'hoists', ctx: TreeContext): MovedAccess[] {
   const stmts = loopStmts(s);
   const inner = ownLoops(stmts).flatMap((l) => movedWrite(l, motion, ctx));
   const exprs = [...walkExprs([{ k: 'exprstmt', value: s.cond }, ...stmts])];
@@ -547,7 +545,10 @@ function movedWrite(s: Loop, motion: 'sinks' | 'hoists', ctx: TreeContext): Writ
 }
 
 /** agbcc's half of {@link movedWrite}: the writes `load_mems` keeps in a register for the loop and
- *  writes once after it.
+ *  writes once after it, and the plain reads of each such store's cell ({@link plainOfCell}): a
+ *  store spelled `volatile` alone is merged into the first of them `load_mems` meets and moves with
+ *  it, so the pin qualifies them together. A qualified read only forbids motion, so the pair is
+ *  correct C, and with no plain access left in the cell the store is the cell's own and kept.
  *
  *  KEPT, the loop's every cell: a `do … while` whose end no label follows ({@link
  *  unlabelledExitsOf}), which {@link movedWrite} answers before this half runs. KEPT, whatever the
@@ -570,7 +571,7 @@ function sunkStore(
   exprs: readonly Expr[],
   assigned: ReadonlySet<string>,
   ctx: TreeContext,
-): Write[] {
+): MovedAccess[] {
   const straight = (st: Stmt): boolean => st.k === 'assign' || st.k === 'store' || st.k === 'exprstmt';
   if (!everyStmt(stmts).every(straight) || exprs.some((e) => e.k === 'bin' && (e.op === '&&' || e.op === '||'))) {
     return [];
@@ -632,7 +633,7 @@ function sunkStore(
   // the same loop reading through `s32 *p0 = (s32 *)0x40000d4` sinks it.
   const moves = (st: Stmt): st is Write =>
     (st.k === 'store' && mergedWithPlain(st.lval, exprs, ctx)) || plainWrite(st, ctx);
-  return everyStmt(stmts).filter((st): st is Write => {
+  const named = everyStmt(stmts).filter((st): st is Write => {
     if (!moves(st)) {
       return false;
     }
@@ -642,27 +643,40 @@ function sunkStore(
     const lval = st.lval;
     return (lval.k === 'index' || lval.k === 'field') && exprChildren(lval).every((c) => fixed(c)) && !overlapped(lval);
   });
+  // A store's target is no read: a plain store of the cell is named itself, as a write.
+  const targets = new Set(everyStmt(stmts).flatMap((st) => (st.k === 'store' ? [st.lval] : [])));
+  const reads = named.flatMap((w) => {
+    const pinned = w.k === 'store' ? qualifiedMemoryAccess(w.lval, ctx.typeOf) : null;
+    return pinned === null
+      ? []
+      : plainOfCell(pinned, exprs, ctx).filter((e): e is Access => e.k !== 'var' && !targets.has(e));
+  });
+  return [...named, ...new Set(reads)];
 }
 
 /** Does the loop whose expressions are `exprs` access the cell the qualified store target `lval`
- *  writes, plain? Then agbcc moves the qualified store as it would a plain one. `load_mems` takes the
- *  first access of a cell it meets as the cell's, merges every later one whose address is the same
- *  RTL into it, qualifier or not (loop.c:8766-8773, `rtx_equal_p`), and asks only that first one
- *  whether it is volatile (8934). COMPILED at -O2: `while (*(volatile s32 *)P & 1) ((volatile u16
- *  *)C)[0] = ((u16 *)C)[0] + a;` writes C once after the loop, as the plain spelling does. Judged
- *  whichever access comes first, which only refuses more: the plain access is the cell's, a read
- *  (`((u16 *)C)[0]`, or a global's bare name beside a store through its address) or another store
- *  that is plain. Same cell: the plain access spelled qualified is `lval`, or the two are elements at
- *  constant addresses, or at constant offsets into one global however the address is spelled
- *  (`((u16 *)((u32)&gA + 2 - 2))[1]` beside `((volatile u16 *)&gA)[1]`), whose bytes overlap. */
-function mergedWithPlain(lval: Expr, exprs: readonly Expr[], ctx: TreeContext): boolean {
-  if (!qualifiedAccessChain(lval)) {
-    return false;
-  }
+ *  writes, plain ({@link plainOfCell})? Then agbcc moves the qualified store as it would a plain
+ *  one. */
+const mergedWithPlain = (lval: Expr, exprs: readonly Expr[], ctx: TreeContext): boolean =>
+  qualifiedAccessChain(lval) && plainOfCell(lval, exprs, ctx).length > 0;
+
+/** The plain accesses in `exprs` of the cell the qualified store target `lval` writes. `load_mems`
+ *  takes the first access of a cell it meets as the cell's, merges every later one whose address
+ *  is the same RTL into it, qualifier or not (loop.c:8766-8773, `rtx_equal_p`), and asks only that
+ *  first one whether it is volatile (8934). COMPILED at -O2: `while (*(volatile s32 *)P & 1)
+ *  ((volatile u16 *)C)[0] = ((u16 *)C)[0] + a;` writes C once after the loop, as the plain
+ *  spelling does. Judged whichever access comes first, which only names more: the plain access is
+ *  the cell's, a read (`((u16 *)C)[0]`, or a global's bare name beside a store through its
+ *  address) or another store that is plain. Same cell: the plain access spelled qualified is
+ *  `lval`, or the two are elements of one width at one constant address, or at one constant offset
+ *  into one global however the address is spelled (`((u16 *)((u32)&gA + 2 - 2))[1]` beside
+ *  `((volatile u16 *)&gA)[1]`). An access of another width is another cell: `rtx_equal_p` compares
+ *  the MEM's mode, and a byte read inside the store's halfword conflicts with it and keeps it. */
+function plainOfCell(lval: Expr, exprs: readonly Expr[], ctx: TreeContext): Expr[] {
   const named = addressedGlobal(lval);
   const at = cellAddress(lval);
   const inGlobal = symbolCell(lval, ctx);
-  return exprs.some((e) => {
+  return exprs.filter((e) => {
     if (e.k === 'var') {
       return e.name === named && !ctx.locals.has(e.name) && !ctx.addresses.has(e.name);
     }
@@ -676,18 +690,15 @@ function mergedWithPlain(lval: Expr, exprs: readonly Expr[], ctx: TreeContext): 
     if (lval.k !== 'index' || e.k !== 'index') {
       return false;
     }
+    if (e.width !== lval.width) {
+      return false;
+    }
     const by = cellAddress(e);
     if (at !== null && by !== null) {
-      return at < by + e.width && by < at + lval.width;
+      return at === by;
     }
     const near = symbolCell(e, ctx);
-    return (
-      inGlobal !== null &&
-      near !== null &&
-      near.name === inGlobal.name &&
-      inGlobal.lo < near.lo + e.width &&
-      near.lo < inGlobal.lo + lval.width
-    );
+    return inGlobal !== null && near !== null && near.name === inGlobal.name && near.lo === inGlobal.lo;
   });
 }
 
@@ -1044,7 +1055,9 @@ function unlabelledExitsOf(sfn: SFn, locals: ReadonlySet<string>): Set<Stmt> {
       case 'store':
         return true;
       case 'exprstmt':
-        return s.value.k === 'call' || ((s.value.k === 'index' || s.value.k === 'field') && qualifiedAccessChain(s.value));
+        return (
+          s.value.k === 'call' || ((s.value.k === 'index' || s.value.k === 'field') && qualifiedAccessChain(s.value))
+        );
       case 'assign':
         return !locals.has(s.name) || read.has(s.name);
       case 'return':
@@ -1413,17 +1426,18 @@ function treeContext(
   };
 }
 
-/** The writes a compiler's loop pass would move out of a loop that drives a device in `sfn`
- *  ({@link sunkPollStore}): the same judgment the count makes when it refuses such a tree, as a
- *  query over every loop. Each is the very node of the tree, for l3/pollpin.ts to spell qualified;
+/** The writes a compiler's loop pass would move out of a loop that drives a device in `sfn`, and
+ *  the plain reads it would move with them ({@link sunkPollStore}): the same judgment the count
+ *  makes when it refuses such a tree, as a query over every loop. Each is the very node of the
+ *  tree, for l3/pollpin.ts to spell qualified;
  *  none where the target moves no store or the tree has no loop. `ir` gives `fn`'s side of the
  *  count, asked only where a loop is judged. */
-export function movedWrites(
+export function movedAccesses(
   fn: Fn,
   sfn: SFn,
   behaviors: EffectBehaviors = {},
   ir: () => IrEffects = () => irEffects(fn),
-): MemoryWrite[] {
+): MovedAccess[] {
   const loops = everyStmt(sfn.body).filter(isLoop);
   if (loops.length === 0 || pollStoreMotionAt(behaviors) === undefined) {
     return [];

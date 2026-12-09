@@ -1567,13 +1567,14 @@ localized _there_ instead of surfacing three stages later as mysterious wrong C.
   with no one object is not judged: the allowlist has no keep for a poll through a pointer read
   from memory or a join of symbols, beside which agbcc keeps a byte store in the loop, and it
   names that loop's store wherever the function counts anything else (a known gap). The same
-  judgment is a query, `movedWrites`, and the tree does not reach the count with the store plain:
+  judgment is a query, `movedAccesses`, and the tree does not reach the count with the store plain:
   the L3 pass [`l3/pollpin.ts`](../packages/core/src/l3/pollpin.ts) spells every write it names
-  `volatile`, in one map, before the count runs as its verifier — correct C, since the qualifier
-  only forbids the motion — and marks each such store `loopPinned`, a second tree field the count
-  reads: its qualified render is the plain write the IR makes, not a pinned device access. What the
-  pass cannot spell (a named global's member, a pointer with no type to cast) and a loop that also
-  reads the pinned cell plain stay refused.
+  `volatile`, and every plain read of a named store's cell (the access `load_mems` would merge the
+  store into), in one map, before the count runs as its verifier — correct C, since the qualifier
+  only forbids the motion — and marks each such access `loopPinned`, a tree field the count reads:
+  its qualified render is the plain access the IR makes, not a pinned device access. What the pass
+  cannot spell (a named global's member, a pointer with no type to cast, a global's bare name read
+  beside a store through its address) stays refused.
 
 **What the effect contract counts is decided once, below it.** Whether an op must run where, and
 as often as, the asm ran it is a fact about the OP, and
@@ -1626,7 +1627,7 @@ testing an opcode set, an L2 rebuilder carries the stamps through `carryDiscipli
 enforces the `counted` ones at L2→L3, and L3 keeps volatility only as a spelling. One spelling
 is no placement: a store `l3/pollpin.ts` qualifies to hold it in a loop that drives a device is a
 plain op below, and its tree node says so (`loopPinned`), so the count reads it as that plain
-write. A helper is
+write, and a read it qualifies beside that store as that plain read. A helper is
 placed but not counted: its value is pure, and agbcc computes one spelled twice once (`a / n + a / n`
 is one `bl __divsi3`). The module header names every site that still answers from the opcode registry alone,
 each marked deliberate or a gap, so a new placement's reach is read off one list.
