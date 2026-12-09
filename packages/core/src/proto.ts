@@ -908,12 +908,31 @@ export const DECL_RESERVED = new Set<string>([
   ).split(' '),
 ]);
 
-/** A NAME A DECLARATION CAN DECLARE: an identifier, and none `DECL_RESERVED` holds. The two
- *  refusals rank-declare.ts reports (`not-an-identifier`, `reserved`) as one question, for a pass
- *  that would type a name only a printed declaration can carry (raise/floathelpers.ts
- *  `fitUndeclaredCalls`): a declaration the block refuses leaves the call to C's implicit one. */
+/** The structurer's own NAME GRAMMAR for storage it invents: parameters `a0, a1, …` (structure.ts
+ *  names them positionally) and coalesced/temp locals `v0…`/`t0…` (structure.ts's `localNames`
+ *  accepts exactly `/^[vt]\d+$/`). This is the grammar of the TREE this module reads, not of the
+ *  printed C: the C-family printer renames parameters to their declared names and locals to role
+ *  names (`i`, `j`, `k`, `result`) at emit (l3/names.ts), after this check, refusing any name the
+ *  printed function already spells; so refusing a global spelled `aN` or `vN` here is
+ *  conservative where the rename would not print it.
+ *  A global the target names with one of these names cannot be declared beside the C that spells
+ *  it — see the refusal in rank-declare.ts `refsOf`, which is the one that kills the spelling rather than the line.
+ *
+ *  Checked as a grammar IN ADDITION to the tree's own bound names, because the collision that
+ *  matters is the one the tree cannot show: `localNames` DROPS a local whose name a written
+ *  global already claims, so where the global is stored `tree.locals` is silent about it. The
+ *  price is refusing a global the target names `v3` in a function that never mints one. A map
+ *  global the target does NOT name pays nothing: Pikmin's map holds `v0` and `v1`, the only
+ *  grammar names in any vendored map, and no Pikmin row references either. */
+export const EMITTER_NAME = /^[avt]\d+$/;
+
+/** A NAME A DECLARATION CAN DECLARE: an identifier, none `DECL_RESERVED` holds, and none in the
+ *  emitter's own grammar (`EMITTER_NAME`). The refusals rank-declare.ts reports
+ *  (`not-an-identifier`, `reserved`, `emitter-name`) as one question, for a pass that would type a
+ *  name only a printed declaration can carry (raise/floathelpers.ts `fitUndeclaredCalls`): a
+ *  declaration the block refuses leaves the call to C's implicit one. */
 export function declarableName(name: string): boolean {
-  return /^[A-Za-z_]\w*$/.test(name) && !DECL_RESERVED.has(name);
+  return /^[A-Za-z_]\w*$/.test(name) && !DECL_RESERVED.has(name) && !EMITTER_NAME.test(name);
 }
 
 /** The floating typedefs a decomp project declares (`f32`, `f64`), and the C keyword each stands for.

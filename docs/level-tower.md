@@ -1228,7 +1228,7 @@ a word that is a single by data flow alone (a helper's result, a declared `float
 function's own declared `float` argument) handed to it with no `__extendsfdf2` between, or its
 result read only where a single is taken, is FITTED a `float` there (`fitUndeclaredCalls`, the
 call's `fittedFloats`), every call to the name alike or none, and never a name no declaration can
-claim (`exit`, a keyword: `proto.ts` `declarableName`). The fold confirms the fit or drops it,
+claim (`exit`, a keyword, the emitter's own `v3`: `proto.ts` `declarableName`). The fold confirms the fit or drops it,
 and the candidate's declarations print the prototype it implies, shown as synthesized even where a
 symbol map names the callee, and kept in the headers world: a bit pun through an `int` callee is the
 same bytes, so it is a fitted declaration, not a recovered one. The words beside the float are

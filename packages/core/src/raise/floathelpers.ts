@@ -645,7 +645,7 @@ interface Fit {
  *  to a `float` and convert it). The calls are plain word calls besides: no operand or result wider
  *  or other than a word, nothing passed by value or returned through memory, and not this function
  *  itself, which its own definition declares, nor a name no declaration can claim (`exit`, a
- *  keyword, a non-identifier: proto.ts `declarableName`), whose call would compile against the
+ *  keyword, the emitter's own `v3`, a non-identifier: proto.ts `declarableName`), whose call would compile against the
  *  builtin or implicit declaration the block leaves in place. The fit is a hypothesis the fold confirms
  *  (`recognizeFloatHelpers`), and the declaration it implies is FITTED, not recovered: a bit pun
  *  through an `int` callee is the same bytes (l3/symbol-refs.ts `fitted`). */

@@ -301,6 +301,13 @@ describe('an undeclared callee a float crosses', () => {
       '\tpush\t{lr}\n\tbl\t__mulsf3\n\tbl\texit\n\tpop\t{r0}\n\tbx\tr0\n',
       { params: ['float', 'float'], returnsVoid: true },
     ],
+    // `void v3t(float a, float b){ ((void (*)(float))v3)(a * b); }`: nor one the emitter names its own
+    // locals with, whose declaration the block drops
+    [
+      'v3t',
+      '\tpush\t{lr}\n\tbl\t__mulsf3\n\tbl\tv3\n\tpop\t{r0}\n\tbx\tr0\n',
+      { params: ['float', 'float'], returnsVoid: true },
+    ],
   ])(
     '%s: a float the bytes also read as a word, or handed to an undeclarable name, is fitted nothing',
     (name, body, own) => {
