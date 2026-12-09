@@ -59,6 +59,25 @@ describe('prototypes from a declaration context', () => {
     expect(prototypesFromContext(src, 'c++').f).toEqual({ returns: 'int', params: [] });
   });
 
+  // `extern Fn g1;` declares g1 as surely as `void g1(float);`: left out, a call to it reads as one
+  // to a callee nothing declares, and a declaration fitted to it conflicts with the header's
+  test('a function declared through a function typedef, followed along a chain of them', () => {
+    const p = prototypesFromContext(
+      `typedef void Fn(float); typedef Fn Fn2; typedef const char *Fs(void); typedef int Fp(int);
+       extern Fn g1; Fn2 g2; extern Fs s1; Fp *gp; typedef void Fa(int) __attribute__((noreturn)); extern Fa ga;
+       void g4(int); extern Fn g4;`,
+      'c',
+    );
+    expect(p.g1).toEqual({ returnsVoid: true, params: ['float'] });
+    expect(p.g2).toEqual({ returnsVoid: true, params: ['float'] });
+    expect(p.s1).toEqual({ returns: 'const char *', params: [] });
+    // a pointer to one is an object, an attributed typedef names no type here, and two declarations
+    // of different types are a conflict
+    expect(p.gp).toBeUndefined();
+    expect(p.ga).toBeUndefined();
+    expect(p.g4).toBeUndefined();
+  });
+
   // `int k(V)` read as a list of one parameter spelled `void` would pass the first argument
   // register, and `k()` would lift as `k(a0)` on every toolchain
   test('a list of one `void` through a typedef is empty, and a pointer to it is a parameter', () => {

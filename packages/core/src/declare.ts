@@ -395,8 +395,10 @@ const FITTED = ' /* fitted */';
  *    because no header declares the name the lift made up for it;
  *  - a fitted callee declaration (`float g1(float); /* fitted *\/`, SymbolRef.fitted), because it
  *    is fitted only to a callee no declaration the lift was handed names — a header that declared
- *    it would have put it in the prototype table — and without it the call compiles against C's
- *    implicit declaration, which promotes the float the bytes pass bare.
+ *    it, spelled out or through a function typedef (`extern Fn g1;`), would have put it in the
+ *    prototype table (proto-context.ts) — and without it the call compiles against C's implicit
+ *    declaration, which promotes the float the bytes pass bare. A header the lift was not handed
+ *    that declares it anyway conflicts with the line, and the candidate fails to compile.
  *
  *  Chosen by each line's leading keyword, or the fitted line's closing mark, which
  *  `renderDeclarations` prints for these three kinds only: a new kind of line it prints with
