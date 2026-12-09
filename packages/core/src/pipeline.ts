@@ -5,7 +5,6 @@ import { cBackend } from './backend/c';
 import {
   ContractError,
   assertDerefsTyped,
-  assertEffectsPreserved,
   assertFrameUnionsViewed,
   assertLocalsWritten,
   assertPostIncrUnshared,
@@ -39,6 +38,7 @@ import { VerifyError, verify } from './ir/verify';
 import { LanguageBackend, SFn, emitDraft, gapReasonFor, walkExprs } from './l3/ast';
 import { BASECSE_GATES, hoistBaseLocals } from './l3/basecse';
 import { eliminateDeadStores } from './l3/dce';
+import { pinMovedWrites } from './l3/pollpin';
 import { type SymbolRef, fittedCalleeRefs } from './l3/symbol-refs';
 import { mergeCommonTails } from './l3/tailmerge';
 import { dropUnspelledReturns } from './l3/tailret';
@@ -1370,10 +1370,12 @@ export function structureChecked(
   assertDerefsTyped(raw);
   assertLocalsWritten(raw);
   assertPostIncrUnshared(raw);
-  assertEffectsPreserved(fn, raw, opts);
+  // The effect contract, with the writes it names as moved out of a loop that drives a device
+  // spelled `volatile` (l3/pollpin.ts) rather than refused.
+  const pinned = pinMovedWrites(fn, raw, opts);
   // The hoist moves the deref cast from each `index` node onto the local's initializer, so
   // re-validate deref typing on the rewritten tree.
-  const sfn = readabilityRewrites(raw);
+  const sfn = readabilityRewrites(pinned);
   assertDerefsTyped(sfn);
   // a frame union a pointer reaches is a decline where the printed types may let agbcc reorder an
   // access past it, which only the printed tree tells (contracts.ts `frameUnionPointerRefusal`)
@@ -1384,9 +1386,9 @@ export function structureChecked(
   assertFrameUnionsViewed(sfn);
   assertPostIncrUnshared(sfn);
   // Re-checked after the readability rewrites for the same reason deref typing is: a pass that
-  // merges arms or drops statements must not be able to lose or duplicate a call.
-  assertEffectsPreserved(fn, sfn, opts);
-  return sfn;
+  // merges arms or drops statements must not be able to lose or duplicate a call, nor bring a
+  // plain write into a loop's straight line, where the compiler moves it.
+  return pinMovedWrites(fn, sfn, opts);
 }
 
 /** Non-blank lines in an emitted source: what the return-tail reading below is bounded by, and

@@ -748,7 +748,6 @@ const E6_RELOCS = relocs([
 
 const AGBCC = targetFor('agbcc', ['-mthumb-interwork', '-O2', '-fhex-asm']).target;
 const prototypes = { g: { params: [], returnsVoid: true }, h: { params: ['u32'], returnsVoid: true } };
-const SINKS = 'a loop that drives a device register writes memory plain at an address the loop never changes';
 
 describe('a poll read the compiler would move out of its loop is pinned volatile', () => {
   test('agbcc: a store-free DMA wait reads its register volatile', () => {
@@ -778,15 +777,16 @@ describe('a poll read the compiler would move out of its loop is pinned volatile
     expect(decompile('q4', Q4, MIPS_IDO).source).toContain('(*(volatile s32 *)-1537212396 & 1) == 0');
   });
 
-  test('a read whose address moves keeps no poll read beside it: agbcc -O1, KMC', () => {
+  test('a read whose address moves keeps no poll read beside it, and the store is pinned: agbcc -O1, KMC', () => {
     const o1 = targetFor('agbcc', ['-mthumb-interwork', '-O1', '-fhex-asm']).target;
-    expect(() => decompile('m15', M15, o1)).toThrow(SINKS);
+    expect(decompile('m15', M15, o1).source).toContain('*(volatile s32 *)50335748 = a0;');
     const kmc = targetFor('gcc2.7.2kmc', ['-O2']).target;
-    expect(() => decompile('m4', M4, kmc)).toThrow(SINKS);
+    expect(decompile('m4', M4, kmc).source).toContain('*(volatile s32 *)-1610608636 = 5;');
   });
 
   test('agbcc: a cell the loop writes keeps its read beside a moving access only where a byte conflicts', () => {
-    expect(() => decompile('e2', E2, AGBCC)).toThrow(SINKS);
+    // the polled cell's store is pinned: the qualified read met first keeps the cell in the loop
+    expect(decompile('e2', E2, AGBCC).source).toContain('*(volatile u16 *)50331904 = 7;');
     expect(decompile('e7', E7, AGBCC).source).toContain('while (*(u8 *)50331904 != 50) {');
   });
 
@@ -825,25 +825,27 @@ describe('a poll read the compiler would move out of its loop is pinned volatile
 });
 
 describe('a poll loop that stores is judged by how the compiler moves the store', () => {
-  test('agbcc: a straight-line poll whose plain store no access provably keeps declines', () => {
-    expect(() => decompile('hr', HR, AGBCC, { prototypes })).toThrow(SINKS);
+  test('agbcc: a straight-line poll whose plain store no access provably keeps pins it', () => {
+    expect(decompile('hr', HR, AGBCC, { prototypes }).source).toContain('*(volatile s32 *)67109096 = a0;');
   });
 
   test('agbcc: the store under an `if` of the loop is kept, and the function lifts', () => {
     expect(decompile('p04', P04, AGBCC, { prototypes }).source).toContain('*(s32 *)67109096 = a0;');
   });
 
-  test('agbcc: a store in a straight loop nested in a poll is judged by that loop, and declines', () => {
-    expect(() => decompile('n06', N06, AGBCC, { prototypes })).toThrow(SINKS);
+  test('agbcc: a store in a straight loop nested in a poll is judged by that loop, and pinned', () => {
+    expect(decompile('n06', N06, AGBCC, { prototypes }).source).toContain('*(volatile s32 *)67109092 = a0;');
   });
 
-  test('IDO: a lone store of an invariant value in a poll is hoisted, so it declines', () => {
-    expect(() => decompile('v1', V1, MIPS_IDO)).toThrow(SINKS);
+  test('IDO: a lone store of an invariant value in a poll is hoisted, so it is pinned', () => {
+    expect(decompile('v1', V1, MIPS_IDO).source).toContain('*(volatile s32 *)-1537212396 = a0;');
   });
 
   test('IDO: a poll of a global declared volatile hoists the store too', () => {
     const contextGlobals = globalsFromContext('typedef int s32; extern volatile s32 gF;', 'c');
-    expect(() => decompile('i13', I13, MIPS_IDO, { prototypes, contextGlobals, asmData: I13_RELOCS })).toThrow(SINKS);
+    expect(decompile('i13', I13, MIPS_IDO, { prototypes, contextGlobals, asmData: I13_RELOCS }).source).toContain(
+      '*(volatile s32 *)-1537212396 = a0;',
+    );
   });
 
   test('agbcc: two plain stores whose bytes overlap, one a byte, keep each other', () => {
@@ -853,12 +855,17 @@ describe('a poll loop that stores is judged by how the compiler moves the store'
   });
 
   test('IDO: control flow beside the store is no keep, and two stores to one cell are one', () => {
-    expect(() => decompile('j13', J13, MIPS_IDO)).toThrow(SINKS);
-    expect(() => decompile('i04', I04, MIPS_IDO)).toThrow(SINKS);
+    expect(decompile('j13', J13, MIPS_IDO).source).toContain('*(volatile s32 *)-1610608620 = a0;');
+    // both stores to the one cell are pinned together
+    expect(decompile('i04', I04, MIPS_IDO).source).toContain(
+      '*(volatile s32 *)-1543503852 = a0;\n        *(volatile s32 *)-1543503852 = a0;',
+    );
   });
 
   test("IDO: a symbol's store beside a constant address's is hoisted, beside a pointer's it is kept", () => {
-    expect(() => decompile('u4', U4, MIPS_IDO, { asmData: U4_RELOCS })).toThrow(SINKS);
+    // the symbol's store is pinned; the constant address's beside it is then kept
+    const u4 = decompile('u4', U4, MIPS_IDO, { asmData: U4_RELOCS }).source;
+    expect(u4).toContain('*(s32 *)-1610608636 = a0;\n        ((volatile s32 *)&gVA)[2] = a1;');
     const src = decompile('e6', E6, MIPS_IDO, { asmData: E6_RELOCS }).source;
     expect(src).toContain('gW = a0;');
     expect(src).toContain('a2[3] = a1;');
