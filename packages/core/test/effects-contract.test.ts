@@ -687,9 +687,9 @@ describe('assertEffectsPreserved — a pinned device access', () => {
       /a loop that drives a device register writes memory plain at an address the loop never changes in 'F'/,
     );
     // a pinned write in the body drives the device too
-    expect(() =>
-      checkReads(irReading([], [], [0x4000020]), [counted([plainWord(), write(0x4000020)])], ['k']),
-    ).toThrow(/writes memory plain/);
+    expect(() => checkReads(irReading([], [], [0x4000020]), [counted([plainWord(), write(0x4000020)])], ['k'])).toThrow(
+      /writes memory plain/,
+    );
     // a loop whose body renders no pinned access is not judged
     expect(() => checkReads(irReading([REG]), [read(REG), counted([plainWord()])], ['k'])).not.toThrow();
   });

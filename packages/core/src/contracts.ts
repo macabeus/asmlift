@@ -45,6 +45,18 @@ export class ContractError extends Error {
   }
 }
 
+/** The effect contract's refusal of a plain write the compiler's loop pass would move out of a loop
+ *  that drives a device ({@link sunkPollStore}), carrying that write, the very node of the tree
+ *  judged, for l3/pollpin.ts to spell qualified. */
+export class MovedWriteError extends ContractError {
+  constructor(
+    message: string,
+    readonly write: Extract<Stmt, { k: 'store' } | { k: 'assign' }>,
+  ) {
+    super(message);
+  }
+}
+
 // An `unknown` may hide NESTED inside a pointer (`ptr(unknown)` prints as `unk32 *` — uncompilable,
 // since `unk32` isn't a real typedef). Check the whole type, not just its top-level kind.
 function hasUnknown(t: IrType): boolean {
@@ -213,7 +225,7 @@ const qualifiedKey = (dir: Direction): string => `qualified:${dir}`;
 
 /** Is this access spelled through a `volatile` pointee? A dot member qualifies through the element
  *  or member it selects from, any other access through its own base's cast chain. */
-function qualifiedAccessChain(e: Expr): boolean {
+export function qualifiedAccessChain(e: Expr): boolean {
   if (e.k === 'index') {
     return qualifiedBase(e.base);
   }
@@ -282,7 +294,8 @@ interface TreeContext {
  *  reaches a declared object through a cast that drops its qualifier. `selected` marks an element or member a dot
  *  member selects from: that is a part of the one access the member spells, not an access of its
  *  own. `named` marks the base of an access: a `gSym` there is the access's address, counted with
- *  it. `target` marks a store's target, which is a write. */
+ *  it. `target` marks a store's target, which is a write, and `kept` a `kept` store's, which is
+ *  the plain write the IR makes and no qualified access. */
 function effectsInExpr(
   e: Expr,
   into: EffectCounts,
@@ -290,6 +303,7 @@ function effectsInExpr(
   selected = false,
   named = false,
   target = false,
+  kept = false,
 ): void {
   const bump = (k: string) => into.set(k, (into.get(k) ?? 0) + 1);
   const access = e.k === 'index' || e.k === 'field';
@@ -300,7 +314,7 @@ function effectsInExpr(
   const writesDeclared = object !== null && target && ctx.written.has(object);
   if (e.k === 'call') {
     bump(`call:${calleeOf(e) ?? INDIRECT_CALL}`);
-  } else if (!selected && qualifiedAccessChain(e)) {
+  } else if (!selected && !kept && qualifiedAccessChain(e)) {
     const dir = target ? 'w' : 'r';
     if (object !== null && ctx.skipped.has(skippedKey(dir, object))) {
       bump(skippedKey(dir, object));
@@ -480,9 +494,14 @@ function drivesDevice(s: Loop, ctx: TreeContext): boolean {
   return [...own.keys()].some((k) => k.startsWith('device:') || k.startsWith('skipped:'));
 }
 
-/** The effects `s`'s own expressions render (not its nested statements'), into `into`. */
+/** The effects `s`'s own expressions render (not its nested statements'), into `into`. A `kept`
+ *  store's target is the plain write the IR makes, whatever its spelling's qualifier: it is counted
+ *  as no pinned access. */
 function stmtEffects(s: Stmt, into: EffectCounts, ctx: TreeContext): void {
-  stmtExprs(s).forEach((e) => effectsInExpr(e, into, ctx, false, false, s.k === 'store' && e === s.lval));
+  stmtExprs(s).forEach((e) => {
+    const target = s.k === 'store' && e === s.lval;
+    effectsInExpr(e, into, ctx, false, false, target, target && s.kept === true);
+  });
 }
 
 /** The statements of `stmts` and those nested in them, short of a nested loop's. */
@@ -770,11 +789,13 @@ function countEffects(
     const own: EffectCounts = new Map();
     stmtEffects(s, own, ctx);
     total = sum(total, own);
-    if ((s.k === 'while' || s.k === 'dowhile' || s.k === 'for') && sunkPollStore(s, ctx) !== undefined) {
-      throw new ContractError(
+    const moved = s.k === 'while' || s.k === 'dowhile' || s.k === 'for' ? sunkPollStore(s, ctx) : undefined;
+    if (moved !== undefined) {
+      throw new MovedWriteError(
         `a loop that drives a device register writes memory plain at an address the loop never changes ` +
           `in '${ctx.name}' — the machine made that write each time round, and a recompile may keep ` +
           'the cell in a register and write it once outside the loop',
+        moved,
       );
     }
     // A fused guard's reads run as the loop's first test, so the dropped rule counts them, once the
