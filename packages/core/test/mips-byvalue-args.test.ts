@@ -140,6 +140,22 @@ const KMC_BVWP: Fixture = {
   ],
   rs: [[8, 'R_MIPS_26', 'takeW']],
 };
+// `struct O { u32 t; struct Q q; }; void bvqpo(s32 k, struct O *o) { takeQ(k, o->q); }` — the words
+// past the pointer's byte 0
+const KMC_BVQPO: Fixture = {
+  lines: [
+    '0:\taddiu\tsp,sp,-24',
+    '4:\tmove\tv0,a1',
+    '8:\tsw\tra,16(sp)',
+    'c:\tlw\ta1,4(v0)',
+    '10:\tjal\t0 <bvqpo>',
+    '14:\tlw\ta2,8(v0)',
+    '18:\tlw\tra,16(sp)',
+    '1c:\tjr\tra',
+    '20:\taddiu\tsp,sp,24',
+  ],
+  rs: [[0x10, 'R_MIPS_26', 'takeQ']],
+};
 // `void byvalW(u32 x) { struct W w; w.x = x; takeW(w); }` — the incoming register passed untouched
 const KMC_BYVALW: Fixture = {
   lines: [
@@ -343,6 +359,25 @@ describe('a struct passed by value on O32', () => {
   // (call-plan.ts `foldByValueArgs`), the pointer typed as the struct's
   test('a pointer read whole is passed as its pointee', () => {
     expect(lift('bvwp', KMC_BVWP, MIPS_GCC)).toBe('void bvwp(struct W *a0) {\n    takeW(*a0);\n}\n');
+  });
+
+  // …and words past its byte 0 are the struct there, off the pointer as bytes: the pointer points at
+  // whatever encloses the struct, so it is not retyped as the struct's
+  test('words past byte 0 of a pointer are the struct at that byte', () => {
+    expect(lift('bvqpo', KMC_BVQPO, MIPS_GCC)).toBe(
+      'void bvqpo(s32 a0, u8 *a1) {\n    takeQ(a0, *(struct Q *)(a1 + 4));\n}\n',
+    );
+    // hand-edited: off a word boundary, or before the pointer's byte 0, no word-aligned struct is
+    // there, and it declines
+    for (const [a, b] of [
+      [2, 6],
+      [-4, 0],
+    ]) {
+      const at = (l: string) => l.replace(',4(v0)', `,${a}(v0)`).replace(',8(v0)', `,${b}(v0)`);
+      expect(() => lift('bvqpo', { ...KMC_BVQPO, lines: KMC_BVQPO.lines.map(at) }, MIPS_GCC)).toThrow(
+        /the call to `takeQ` passes struct Q by value, and its words are not one frame object, one global/,
+      );
+    }
   });
 
   // An incoming register passed on untouched, and two halfwords packed in registers, are not one

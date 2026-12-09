@@ -1644,18 +1644,21 @@ export function registerStructLocal(
  *    symbol's own address too, and `take(gQs)` is a type error against the header that declares
  *    it (`bareStructRefusal`).
  *
- *  - THE POINTEE OF ONE POINTER — word loads at consecutive words from byte 0 of one incoming
- *    parameter that nothing else in the function reads (never a computed or loaded pointer, which
- *    prints as its own expression rather than as the name the retyping types).
- *    The value is retyped a pointer to the struct, the operand becomes it, and the call names it in
- *    `byValuePointee` (by declared parameter), which structure.ts spells `*p`. A pointer read
- *    anywhere else keeps the type its other reads give it, so that one declines.
+ *  - THE POINTEE OF ONE POINTER — word loads at consecutive words from one word-aligned byte k of
+ *    one incoming parameter that nothing else in the function reads (never a computed or loaded
+ *    pointer, which prints as its own expression rather than as the name the retyping types).
+ *    At byte 0 the value is retyped a pointer to the struct and the operand becomes it; past it
+ *    (a member of an enclosing struct, `o->q`) the parameter is a byte pointer and the operand is
+ *    its sum with k, typed a pointer to the struct. The call names each in `byValuePointee`
+ *    (pairs of declared parameter and k), which structure.ts spells `*p`, or
+ *    `*(struct Q *)(p + k)`. A pointer read anywhere else keeps the type its other reads give it,
+ *    so that one declines.
  *
  *  Every way, every access is unqualified and in the call's own block, and no store or call lies
  *  between the earliest of them and the call but those accesses themselves, so the object holds at
  *  the call what the words carry. Every other source — registers computed in place, words off two
- *  objects, off a pointer past its byte 0 or one read elsewhere, into a global's interior, a store
- *  the call may not see last — refuses.
+ *  objects, off a pointer read elsewhere, before its byte 0 or off a word boundary, into a
+ *  global's interior, a store the call may not see last — refuses.
  *
  *  The operand's value is typed a pointer to the struct, and a global's `gaddr` is a fresh one that
  *  names the struct too (`passedAs`), so value numbering never merges it with a plain address of
@@ -1690,7 +1693,8 @@ export function foldByValueArgs(
         return { first: words[2 * i], n: words[2 * i + 1], type, param: arg!.param };
       });
       // the first words of the structs passed as a pointer's pointee rather than an object's address
-      const pointees = new Set<number>();
+      // …each with the byte its words start at past the pointer
+      const pointees = new Map<number, number>();
       // highest first, so folding one leaves the operand places of those below it as they were
       for (const { first, n, type } of [...pairs].sort((x, y) => y.first - x.first)) {
         const at = blk.ops.indexOf(call);
@@ -1771,9 +1775,10 @@ export function foldByValueArgs(
             });
           }
         }
-        // THE POINTEE OF ONE POINTER, read whole: word loads at consecutive words from byte 0 of one
-        // incoming parameter, which nothing else in the function reads, so the parameter is that
-        // struct's pointer and nothing else — typed so, it is passed as `*p` (structure.ts). ONLY A
+        // THE POINTEE OF ONE POINTER, read whole: word loads at consecutive words from one
+        // word-aligned byte of one incoming parameter, which nothing else in the function reads, so
+        // the parameter is that struct's pointer and nothing else — typed so, it is passed as `*p`
+        // (structure.ts), and past byte 0 as the bytes there (below). ONLY A
         // PARAMETER: retyping the value retypes only the name it prints as, and a parameter prints
         // as its own name. A computed pointer (`p[i]`'s `add`, a `gaddr` plus an offset) or a
         // loaded one (`**pp`) prints as its defining expression, typed from that expression's own
@@ -1782,13 +1787,17 @@ export function foldByValueArgs(
         // at its own place: a load whose word another reader shares (kmc CSEs `p->b` into the
         // argument and the struct's word) would survive the fold and print off the retyped
         // parameter as a recovered `field_<off>`, not as the declared member at that offset.
+        const start = loaded ? (loads[0]!.attrs.off as number) : undefined;
         if (
           object === undefined &&
           loaded &&
           base0 !== undefined &&
           baseDef === undefined &&
           irBlocks[0]!.params.includes(base0) &&
-          loads.every((d, i) => wordAt(d, i, base0)) &&
+          start !== undefined &&
+          start >= 0 &&
+          start % 4 === 0 &&
+          loads.every((d, i) => wordAt(d, i, base0, start)) &&
           settled(loads as Op[]) &&
           onlyReadBy(irBlocks, base0, loads as Op[]) &&
           loads.every(
@@ -1797,10 +1806,27 @@ export function foldByValueArgs(
               call.operands.filter((o) => o === d!.results[0]).length === 1,
           )
         ) {
-          base0.type = T.ptr(type);
-          pointees.add(first);
+          let pointer = base0;
+          if (start === 0) {
+            base0.type = T.ptr(type);
+          } else {
+            // past byte 0 the call is handed the struct's own address: the parameter plus the
+            // byte offset, typed a pointer to the struct, which structure.ts spells as a byte
+            // offset cast to it, never as arithmetic on the parameter's type. The parameter points
+            // at whatever encloses the struct, which nothing here states, so it is a byte pointer
+            // rather than the struct's (raise/recover.ts `propagatePointers` would otherwise type
+            // it from the sum)
+            if (base0.type.kind === 'unknown') {
+              base0.type = T.ptr(T.u(8));
+            }
+            const by = mkOp('const', { results: [mkValue(T.s())], attrs: { value: start } });
+            const sum = mkOp('add', { operands: [base0, by.results[0]], results: [mkValue(T.ptr(type))] });
+            blk.ops.splice(blk.ops.indexOf(call), 0, by, sum);
+            pointer = sum.results[0];
+          }
+          pointees.set(first, start);
           const n0 = passed.length;
-          call.operands.splice(first, n0, base0);
+          call.operands.splice(first, n0, pointer);
           for (const d of loads) {
             dropIfUnread(irBlocks, d!);
           }
@@ -1838,7 +1864,11 @@ export function foldByValueArgs(
           param,
         ]),
         ...(pointees.size > 0
-          ? { byValuePointee: sorted.filter(({ first }) => pointees.has(first)).map(({ param }) => param) }
+          ? {
+              byValuePointee: sorted
+                .filter(({ first }) => pointees.has(first))
+                .flatMap(({ first, param }) => [param, pointees.get(first)!]),
+            }
           : {}),
       };
     }

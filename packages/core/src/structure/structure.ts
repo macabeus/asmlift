@@ -116,6 +116,7 @@ import {
   scalarTypeForAccess,
   spellsAccessType,
   structSpelling,
+  typeEquals,
   unionView,
 } from '../ir/types';
 import {
@@ -4426,8 +4427,15 @@ function structureRanked(
       const through = calleeValue(d);
       // a struct passed by value is the object its operand addresses — a frame object stamped as
       // that struct, or a global — spelled bare (frontend/call-plan.ts `foldByValueArgs`)
-      // …or the pointee of a pointer read whole, `*p`, where the operand is that pointer
-      const pointee = (d.attrs.byValuePointee as number[] | undefined) ?? [];
+      // …or the pointee of a pointer read whole, `*p`, where the operand is that pointer, and past
+      // the pointer's byte k, `*(struct Q *)((u8 *)p + k)`, where the operand is `p + k` typed as
+      // the struct's pointer (pairs of declared parameter and k)
+      const pointeeAt = new Map<number, number>();
+      const pointeePairs = (d.attrs.byValuePointee as number[] | undefined) ?? [];
+      for (let i = 0; i < pointeePairs.length; i += 2) {
+        pointeeAt.set(pointeePairs[i], pointeePairs[i + 1]);
+      }
+      const pointee = [...pointeeAt.keys()];
       const byValue = byValueOperands(d).map(({ at, param }) => {
         const o = defs.get(d.operands[at]);
         const t = d.operands[at].type;
@@ -4446,11 +4454,33 @@ function structureRanked(
         return { at, param, type };
       });
       const args = callArgs(d).map((v, i): Expr => {
-        const x = e(v);
         const passed = byValue.find((b) => b.at === i);
         if (passed !== undefined && pointee.includes(passed.param)) {
-          return { k: 'index', base: x, idx: { k: 'const', value: 0 }, width: 4, signed: false, whole: true };
+          const k = pointeeAt.get(passed.param)!;
+          const sum = defs.get(v);
+          if (k !== 0 && (sum?.opcode !== 'add' || defs.get(sum.operands[1])?.attrs.value !== k)) {
+            throw new Error(
+              `internal: a by-value argument of '${d.attrs.target}' past its pointer's byte 0 is no offset`,
+            );
+          }
+          const base: Expr =
+            k === 0
+              ? e(v)
+              : {
+                  k: 'cast',
+                  to: T.ptr(passed.type),
+                  e: {
+                    k: 'bin',
+                    op: '+',
+                    l: typeEquals(sum!.operands[0].type, T.ptr(T.u(8)))
+                      ? e(sum!.operands[0])
+                      : { k: 'cast', to: T.ptr(T.u(8)), e: e(sum!.operands[0]) },
+                    r: { k: 'const', value: k },
+                  },
+                };
+          return { k: 'index', base, idx: { k: 'const', value: 0 }, width: 4, signed: false, whole: true };
         }
+        const x = e(v);
         return passed !== undefined && x.k === 'addr' ? { k: 'var', name: x.name } : x;
       });
       return {
