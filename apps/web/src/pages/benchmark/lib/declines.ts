@@ -465,13 +465,13 @@ export const DECLINE_CLASSES: DeclineClass[] = [
   },
   {
     // The effect contract's refusal of a call-free loop that polls or drives a device and writes
-    // plain at an address the loop never changes (contracts.ts `sunkPollStore`): the asm makes that
+    // at an address the loop never changes (contracts.ts `sunkPollStore`): the asm makes that
     // write each time round, and the compiler's loop pass would move a plain one out of the loop.
     // l3/pollpin.ts spells such a write `volatile`; what is left refuses where it cannot, as where
     // the loop also reads the cell plain. Its row is `Sio32MultiLoadMain` on sa3.
     key: 'poll-store',
     label: 'A device poll that writes memory plain where a recompile would write it once',
-    pattern: /a loop that drives a device register writes memory plain/,
+    pattern: /a loop that drives a device register writes memory at an address the loop never changes/,
   },
   {
     // The effect contract's count of device-register accesses (contracts.ts, the `device` placement):
