@@ -17,6 +17,7 @@
  *  measured against; IDO, gcc 2.7.2 and mwcc reload past every store of another type (strict
  *  aliasing does not reorder there), so the cast and union refusals below are only more cautious on
  *  MIPS and PPC. */
+import { constLinkOf } from '../ir/alias';
 import { type StridedRange, linearFactor } from '../ir/bits';
 import { type Block, type Op, type Value, byValueOperands, calleeName, mkOp, mkValue, successorsOf } from '../ir/core';
 import { type IrType, T, structSpelling, typeEquals, typeToString, unionViewSigns } from '../ir/types';
@@ -1165,17 +1166,15 @@ function foldMovedCaptures(
           changed = true;
           return [object, moves, op];
         }
-        // a `sub` of a `const` is the move by its negation (the doc above); only the minuend moves
-        const subtracted = op.opcode === 'sub' && op.operands.length === 2 ? constOf.get(y) : undefined;
-        if ((op.opcode !== 'add' && subtracted === undefined) || op.operands.length !== 2) {
+        if ((op.opcode !== 'add' && op.opcode !== 'sub') || op.operands.length !== 2) {
           return [op];
         }
-        const constAt = (v: Value): number | undefined =>
-          subtracted === undefined ? constOf.get(v) : v === y ? -subtracted : undefined;
-        const base = laddrOf.get(x) ?? (subtracted === undefined ? laddrOf.get(y) : undefined);
-        const by = constAt(laddrOf.has(x) ? y : x);
-        if (base !== undefined && by !== undefined) {
-          const off = ((base.attrs.off as number) + by) | 0;
+        // one operand moved by a constant, a `sub` of a `const` by its negation (the doc above):
+        // the per-link rule of ir/alias.ts `constDisplacementOf`, so only a minuend moves
+        const link = constLinkOf(op, (v) => constOf.get(v) ?? null);
+        const base = link === null ? undefined : laddrOf.get(link.from);
+        if (link !== null && base !== undefined) {
+          const off = ((base.attrs.off as number) + link.k) | 0;
           const object = mkOp('laddr', { results: op.results, attrs: { off } });
           laddrOf.set(op.results[0], object);
           moved.add(base.results[0]);
@@ -1183,21 +1182,22 @@ function foldMovedCaptures(
           changed = true;
           return [object];
         }
-        const index = base === undefined || subtracted !== undefined ? undefined : laddrOf.has(x) ? y : x;
-        if (base !== undefined && index !== undefined && !laddrOf.has(index)) {
+        const indexed = op.opcode === 'add' && link === null ? (laddrOf.get(x) ?? laddrOf.get(y)) : undefined;
+        const index = laddrOf.has(x) ? y : x;
+        if (indexed !== undefined && !laddrOf.has(index)) {
           // a sum first seen here takes another pass: a use laid out in an EARLIER block was
           // visited before the sum was known, and is moved only on the next one
           if (!indexOf.has(op.results[0])) {
-            indexOf.set(op.results[0], { base, index, sum: op });
+            indexOf.set(op.results[0], { base: indexed, index, sum: op });
             changed = true;
           }
           return [op];
         }
-        const sum = indexOf.get(x) ?? (subtracted === undefined ? indexOf.get(y) : undefined);
-        const k = constAt(indexOf.has(x) ? y : x);
-        if (sum === undefined || k === undefined || k === 0) {
+        const sum = link === null ? undefined : indexOf.get(link.from);
+        if (link === null || sum === undefined || link.k === 0) {
           return [op];
         }
+        const k = link.k;
         const object = mkOp('laddr', {
           results: [mkValue(sum.base.results[0].type)],
           attrs: { off: ((sum.base.attrs.off as number) + k) | 0 },

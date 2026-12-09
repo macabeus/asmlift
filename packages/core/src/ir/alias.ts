@@ -182,24 +182,38 @@ export function constDisplacementOf(
   let cur = addr;
   for (;;) {
     const d = defs.get(cur);
-    if (!d || (d.opcode !== 'add' && d.opcode !== 'sub') || d.operands.length !== 2) {
+    const link = d === undefined ? null : constLinkOf(d, constOf);
+    if (d === undefined || link === null) {
       break;
     }
-    const [x, y] = d.operands;
-    const ky = constOf(y);
-    const kx = d.opcode === 'add' ? constOf(x) : null;
-    if (ky !== null && kx === null) {
-      k += d.opcode === 'add' ? ky : -ky;
-      cur = x;
-    } else if (kx !== null && ky === null) {
-      k += kx;
-      cur = y;
-    } else {
-      break;
-    }
+    k += link.k;
+    cur = link.from;
     chain.push(d.results[0]);
   }
   return chain.length === 0 ? null : { root: cur, k, chain };
+}
+
+/**
+ * ONE link of {@link constDisplacementOf}'s chain: `d` as its non-constant operand `from` moved by
+ * the signed constant `k` — `add(p, K)` and `add(K, p)` are `p` moved by K, `sub(p, K)` is `p`
+ * moved by -K. Null for anything else, `K - p` and a link of two constants included. The per-link
+ * rule both that walk and a reader that rewrites one link at a time (frontend/frame-objects.ts
+ * `foldMovedCaptures`) apply, so the two cannot disagree about which operand moves.
+ */
+export function constLinkOf(d: Op, constOf: (x: Value) => number | null): { from: Value; k: number } | null {
+  if ((d.opcode !== 'add' && d.opcode !== 'sub') || d.operands.length !== 2) {
+    return null;
+  }
+  const [x, y] = d.operands;
+  const ky = constOf(y);
+  const kx = d.opcode === 'add' ? constOf(x) : null;
+  if (ky !== null && kx === null) {
+    return { from: x, k: d.opcode === 'add' ? ky : -ky };
+  }
+  if (kx !== null && ky === null) {
+    return { from: y, k: kx };
+  }
+  return null;
 }
 
 /**
