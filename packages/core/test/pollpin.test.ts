@@ -274,6 +274,24 @@ describe('pinMovedWrites', () => {
     expect(movedAccesses(fn, sfn([loop(), store(word(OTHER))]), hoists)).toHaveLength(1);
   });
 
+  // COMPILED on agbcc -O2: `do { *(vu32 *)A = a; s += *(vs32 *)B; } while (REG != 160); return s;`
+  // keeps the store (no label ends the loop) but reads B once ahead of it when B is plain.
+  test('a do-while whose end no label follows keeps its store plain and pins the reads beside it', () => {
+    const RAM = 0x3000010;
+    const OTHER = 0x4000020;
+    const fn = ir([CELL, OTHER]);
+    const tree = sfn(
+      [
+        { k: 'dowhile', cond: pollRead, body: [store(word(CELL)), { k: 'assign', name: 's', value: word(RAM) }] },
+        store(word(OTHER)),
+      ],
+      ['s'],
+    );
+    const [st, s] = (pinMovedWrites(fn, tree, sinks).body[0] as Extract<Stmt, { k: 'dowhile' }>).body;
+    expect(st.k === 'store' && pinnedAccess(st.lval)).toBe(false);
+    expect(s.k === 'assign' && pinnedAccess(s.value)).toBe(true);
+  });
+
   test('an assignment to a global register variable writes no memory a loop pass moves', () => {
     const fn = ir([CELL]);
     fn.blocks[0].ops.splice(

@@ -537,11 +537,18 @@ function movedWrite(s: Loop, motion: 'sinks' | 'hoists', ctx: TreeContext): Move
   const stmts = loopStmts(s);
   const inner = ownLoops(stmts).flatMap((l) => movedWrite(l, motion, ctx));
   const exprs = [...walkExprs([{ k: 'exprstmt', value: s.cond }, ...stmts])];
-  if (exprs.some((e) => e.k === 'call') || (motion === 'sinks' && ctx.unlabelledExits.has(s))) {
+  if (exprs.some((e) => e.k === 'call')) {
     return inner;
   }
   const assigned = new Set(assignsIn([...stmts]).map((a) => a.name));
   const own = motion === 'hoists' ? hoistedStore(stmts, assigned, ctx) : sunkStore(stmts, exprs, assigned, ctx);
+  // A `do … while` whose end no label follows keeps every cell from `load_mems`, but not its
+  // invariant reads from `scan_loop`'s movables, which do not look at exit targets: COMPILED with
+  // agbcc -O2, `do { p->v = a; s += p->h; } while (REG != 160); return s;` reads `p->h` once ahead
+  // of the loop when it is plain. So the store stays plain and the reads beside it are named alone.
+  if (motion === 'sinks' && ctx.unlabelledExits.has(s)) {
+    return [...inner, ...(own.length > 0 ? invariantReads(exprs, stmts, assigned, ctx) : [])];
+  }
   return [...inner, ...new Set([...own, ...(own.length > 0 ? invariantReads(exprs, stmts, assigned, ctx) : [])])];
 }
 
@@ -590,7 +597,7 @@ function invariantReads(
  *  correct C, and with no plain access left in the cell the store is the cell's own and kept.
  *
  *  KEPT, the loop's every cell: a `do … while` whose end no label follows ({@link
- *  unlabelledExitsOf}), which {@link movedWrite} answers before this half runs. KEPT, whatever the
+ *  unlabelledExitsOf}), where {@link movedWrite} reads this half only for whether it names any. KEPT, whatever the
  *  RTL's register history is: control flow of the loop's own — a statement that
  *  branches (an `if`, a `switch`, a nested loop, a `break`, `continue`, `goto` or `return`) or a
  *  condition that does (`&&`, `||`). A loop left by a `return` or a `goto` has more than one exit
