@@ -265,10 +265,10 @@ export function recognizeFloatHelpers(fn: Fn, target: TargetDescription, self?: 
   });
   const floatRead = (r: Value, calls: ReadonlySet<Op>) =>
     (users.get(r) ?? []).filter((u) => !deadHalf(u)).every((u) => floatUse(u, r, calls) || floatRet(u));
-  // A FITTED CALL IS A HYPOTHESIS THE FOLD MUST CONFIRM: each float it was handed a float source the
-  // fold keeps, and its result read as nothing but a float. Where one is not, every call to that
-  // callee drops its fit — they share one declaration — and the fold runs again without it, so
-  // the helper behind it refuses as it did with no fit at all.
+  // A FITTED CALL IS A HYPOTHESIS THE FOLD MUST CONFIRM: each float it is handed must come from a
+  // source the fold keeps, and its result must be read as nothing but a float. Where not, every
+  // call to that callee drops its fit — they share one declaration — and the fold runs again
+  // without it, so the helper behind it refuses as it did with no fit at all.
   const candidates = sites;
   for (;;) {
     sites = candidates;
@@ -645,10 +645,10 @@ interface Fit {
  *  to a `float` and convert it). The calls are plain word calls besides: no operand or result wider
  *  or other than a word, nothing passed by value or returned through memory, and not this function
  *  itself, which its own definition declares, nor a name no declaration can claim (`exit`, a
- *  keyword, the emitter's own `v3`, a non-identifier: proto.ts `declarableName`), whose call would compile against the
- *  builtin or implicit declaration the block leaves in place. The fit is a hypothesis the fold confirms
- *  (`recognizeFloatHelpers`), and the declaration it implies is FITTED, not recovered: a bit pun
- *  through an `int` callee is the same bytes (l3/symbol-refs.ts `fitted`). */
+ *  keyword, the emitter's own `v3`, a non-identifier: proto.ts `declarableName`), whose call would
+ *  compile against the builtin or implicit declaration the block leaves in place. The fit is a
+ *  hypothesis the fold confirms (`recognizeFloatHelpers`), and the declaration it implies is FITTED,
+ *  not recovered: a bit pun through an `int` callee is the same bytes (l3/symbol-refs.ts `fitted`). */
 function fitUndeclaredCalls(
   fn: Fn,
   undeclared: ReadonlyMap<string, readonly Op[]>,

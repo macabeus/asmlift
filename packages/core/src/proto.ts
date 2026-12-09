@@ -865,10 +865,9 @@ export const PRELUDE_TYPEDEFS: ReadonlyMap<string, string> = new Map([
 /** Names a declaration must never claim, because `extern u32 <name>;` is not a declaration of
  *  `<name>` at all for them. Four groups, and only the first two are guessed:
  *
- *    1. the prelude's own typedef names, derived FROM `PRELUDE_TYPEDEFS` (target.ts `C_TYPEDEFS` prints
- *       them) rather than re-listed (a
- *       prelude that grows a name grows this set) — `extern u32 u16;` redefines the type the
- *       declaration is written in;
+ *    1. the prelude's own typedef names, derived FROM `PRELUDE_TYPEDEFS` (target.ts `C_TYPEDEFS`
+ *       prints them) rather than re-listed (a prelude that grows a name grows this set) —
+ *       `extern u32 u16;` redefines the type the declaration is written in;
  *    2. the C89 keywords;
  *    3. the gnu89 keywords gcc-2.9 REJECTS in this position, and the two library objects it
  *       refuses to have redeclared. MEASURED against the pinned agbcc — 72 plausible pool names

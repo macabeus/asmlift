@@ -164,7 +164,7 @@ describe('inertness', () => {
 // A CALL TARGET NOTHING DECLARES, fitted the declaration a float crossing it needs (call node
 // `fitted`, raise/floathelpers.ts `fitUndeclaredCalls`): declared `synthesized`-eligible, never as a
 // project prototype — and one name fitted two ways, or fitted at one call and left implicit at
-// another, kills the spelling rather than declare one call wrong.
+// another, has no fitted declaration (`fittedDeclarations`), so structure.ts declines the tree.
 describe('a fitted call target', () => {
   const call = (fitted?: { params: string[] | null; returns: 'float' | 'int' }): Stmt => ({
     k: 'exprstmt',
