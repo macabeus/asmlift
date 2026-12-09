@@ -2964,7 +2964,9 @@ export const SYNTHETIC: SynthSpec[] = [
   // handed to an undeclared callee (`fcallhr`, `int g3(int, float);`), an undeclared result read by a
   // declared float parameter (`fcallpf`, `float g1();`), and the function's own declared float
   // argument passed on (`fcallown`, `int g1(float);`). The declared callee is in `proto`, as
-  // `fcallarg`'s is: the ctx alone gives the lift only the function's own entry.
+  // `fcallarg`'s is: the ctx alone gives the lift only the function's own entry. `fcallpf` compiles
+  // in its header (`candidateContext`), the fitted `float g1();` kept beside it: a candidate's own
+  // block does not print a `void` callee's prototype, so alone `pf` would be implicit and promote.
   {
     sym: 'fcallhr',
     src: 'float h(int);\nvoid g3(int,float);\nvoid fcallhr(int x){ g3(x, h(1)); }',
@@ -2980,6 +2982,7 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['agbcc'],
     ctx: 'void pf(float); void fcallpf(void);',
     proto: { pf: { params: ['float'], returnsVoid: true } },
+    candidateContext: 'void pf(float); void fcallpf(void);',
   },
   {
     sym: 'fcallown',
