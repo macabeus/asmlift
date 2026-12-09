@@ -913,8 +913,11 @@ REGISTERS (agbcc and O32, `compilerBehaviors.byValueAggregateArgWords`) is not a
 call lowering hands its words over one operand each (`byValueWords`), and `foldByValueArgs`
 (frontend/call-plan.ts) folds them, before the audit, into the one object they hold at the call — a
 frame object they are loaded off, or a global they are loaded off or were just stored to — or into
-the pointee of a pointer PARAMETER they are loaded off whole from byte 0, where nothing else reads
-that parameter, which is then typed a pointer to the struct and passed as `*p` — or refuses. Only a
+the pointee of a pointer PARAMETER they are loaded off whole from one word-aligned byte k — or
+refuses. At byte 0 nothing else may read that parameter, which is then typed a pointer to the
+struct and passed as `*p`; past it (a member of an enclosing struct, `o->q`) the parameter is never
+retyped, keeping the type its other reads give it (a byte pointer when it has none), and the struct
+is passed as the bytes there, `*(struct Q *)((u8 *)p + k)`. Only a
 parameter: the retyping types the name a value prints as, and a computed pointer (`p[i]`'s `add`)
 or a loaded one (`**pp`) prints as its own expression, typed from its operands, so `*` over it
 would not compile. And only words the call alone reads: kmc loads `p->b` once for an argument and
@@ -925,8 +928,8 @@ eight-byte struct passed straight from the registers holding its members. Its wo
 one object's, and spelling them would mean a local struct the lift invents, with member stores
 that cover every byte the chain leaves stale. O32 refuses the same kinds: kmc and gcc2.7.2 packing
 sub-word members in registers (`sll`/`or`), an insert over a register nothing set, IDO's
-`lwl`/`swl` copy, and a struct read through a pointer anywhere but whole off a parameter's byte 0
-(`o->q`, `p[i]`, a pointer read elsewhere), which leaves no object to name. A global is
+`lwl`/`swl` copy, and a struct read through a pointer anywhere but whole off a parameter at a
+word-aligned byte (`p[i]`, `gp->q`, a byte-0 pointer read elsewhere), which leaves no object to name. A global is
 spelled bare only where C can name it and its declarations type it as that struct: the struct at
 offset 0 of an array or of an enclosing struct shares the symbol's address, and a static at its
 section's start is relocated against the section, and a function-scope static by a name and
