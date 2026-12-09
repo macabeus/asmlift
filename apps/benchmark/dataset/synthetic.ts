@@ -23365,7 +23365,7 @@ export const SYNTHETIC: SynthSpec[] = [
       '    fill(a);\n' +
       '    return (a - 70)[i];\n' +
       '}',
-    features: ['variable-index', 'pointer'],
+    features: ['pointer'],
     toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'],
     ctx: 'void fill(u32 *p);\nu32 stkidx_far(s32 i);',
     proto: { stkidx_far: { params: ['s32'], returns: 'u32' }, fill: { params: ['u32 *'], returnsVoid: true } },
