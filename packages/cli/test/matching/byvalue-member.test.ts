@@ -15,7 +15,7 @@ const FLAGS = TOOLCHAIN_TARGETS.agbcc.canonicalFlags;
 const H =
   'struct Q { u32 a, b; };\nstruct O { u32 t; struct Q q; };\nstruct O8 { u32 t, u; struct Q q; };\n' +
   'struct O2 { u32 t; struct Q q, r; };\nstruct OF { u32 t[64]; struct Q q; };\nextern struct O *gp;\n' +
-  'void takeQ(s32 k, struct Q q);\nvoid takeQQ(struct Q q, struct Q r);\n';
+  'void takeQ(s32 k, struct Q q);\nvoid takeQQ(struct Q q, struct Q r);\nvoid g(void *);\nvoid hi(u32 x);\n';
 const prototypes = prototypesFromContext(H, 'c');
 
 describe('a struct passed by value from a member of a pointed-at struct — real agbcc', () => {
@@ -77,5 +77,29 @@ describe('a struct passed by value from a member of a pointed-at struct — real
     const { source } = decompile(sym, asm, ARMV4T_AGBCC, { prototypes });
     expect(source).toContain(`    ${call}\n`);
     expect(scoreC(H + source, sym, assembleTarget(asm), FLAGS).score, source).toBe(0);
+  });
+
+  // the base is spelled by what it PRINTS as: a byte pointer merged into a variable declared
+  // `s32 *` is cast to bytes again, and a constant base the sum folds into is cast whole. Neither is
+  // matched (agbcc schedules the merge apart, and folds the offset into the literal), but each
+  // compiles to the member's own words
+  test.each([
+    {
+      sym: 'bvqmerge',
+      c:
+        'void bvqmerge(u32 *o, u32 *b, s32 c) { u8 *p; hi(o[2]); hi(b[1]); p = c ? (u8 *)o : (u8 *)b; hi(p[1]);' +
+        ' takeQ(0, ((struct O *)p)->q); }',
+      call: 'takeQ(0, *(struct Q *)((u8 *)a0 + 4));',
+    },
+    {
+      sym: 'bvqabs',
+      c: 'void bvqabs(s32 c) { struct O *p = (struct O *)0x03001230; if (c) g(0); takeQ(0, p->q); }',
+      call: 'takeQ(0, *(struct Q *)50336308);',
+    },
+  ])('$sym casts the bytes off what the base prints as', ({ sym, c, call }) => {
+    const asm = compileTargetAsm(H + c, FLAGS);
+    const { source } = decompile(sym, asm, ARMV4T_AGBCC, { prototypes });
+    expect(source).toContain(`    ${call}\n`);
+    expect(scoreC(H + source, sym, assembleTarget(asm), FLAGS).score, source).toBeGreaterThanOrEqual(0);
   });
 });

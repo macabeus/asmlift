@@ -4451,25 +4451,31 @@ function structureRanked(
       const args = callArgs(d).map((v, i): Expr => {
         const passed = byValue.find((b) => b.at === i);
         if (passed !== undefined && pointee.includes(passed.param)) {
+          // only the retyped parameter prints as the struct's pointer; anything else is cast: the
+          // sum's base to bytes unless it PRINTS as a byte pointer (a merged variable can print as
+          // an `s32 *` though the value is typed `u8 *`), and a sum folded away (a constant base)
+          // as itself
+          const bytes = (x: Expr): Expr =>
+            typeEquals(exprCType(x, vtEnv) ?? T.unk(), T.ptr(T.u(8))) ? x : { k: 'cast', to: T.ptr(T.u(8)), e: x };
           const sum = defs.get(v);
           const k = sum?.opcode === 'add' ? defs.get(sum.operands[1])?.attrs.value : undefined;
           const base: Expr =
-            sum === undefined || typeof k !== 'number'
+            sum === undefined && typeEquals(v.type, T.ptr(passed.type))
               ? e(v)
               : {
                   k: 'cast',
                   to: T.ptr(passed.type),
                   e:
-                    k === 0
-                      ? e(sum.operands[0])
-                      : {
-                          k: 'bin',
-                          op: '+',
-                          l: typeEquals(sum.operands[0].type, T.ptr(T.u(8)))
-                            ? e(sum.operands[0])
-                            : { k: 'cast', to: T.ptr(T.u(8)), e: e(sum.operands[0]) },
-                          r: { k: 'const', value: k },
-                        },
+                    sum === undefined || typeof k !== 'number'
+                      ? e(v)
+                      : k === 0
+                        ? e(sum.operands[0])
+                        : {
+                            k: 'bin',
+                            op: '+',
+                            l: bytes(e(sum.operands[0])),
+                            r: { k: 'const', value: k },
+                          },
                 };
           return { k: 'index', base, idx: { k: 'const', value: 0 }, width: 4, signed: false, whole: true };
         }
