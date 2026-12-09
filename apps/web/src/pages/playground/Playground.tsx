@@ -331,7 +331,8 @@ export function Playground({
   // `g1(a0 * a1)` hands a float only beside `int g1(float);` — alone, C's implicit declaration
   // promotes it to a double. A ranked winner carries its own in the declaration block under the
   // verdict (RankPanel), so this panel goes with the plain source only, whatever the backend.
-  const fitted = ok && ranking.status !== 'ok' ? result.fittedCallees : [];
+  // The Pipeline tab prints its trace report's own fitted declarations beside its stage cards.
+  const fitted = ok && tab === 'source' && ranking.status !== 'ok' ? result.fittedCallees : [];
 
   const share = () => {
     const url = window.location.href;
