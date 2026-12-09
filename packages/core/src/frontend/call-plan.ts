@@ -1650,7 +1650,7 @@ export function registerStructLocal(
  *    At byte 0 the value is retyped a pointer to the struct and the operand becomes it; past it
  *    (a member of an enclosing struct, `o->q`) the parameter is a byte pointer and the operand is
  *    its sum with k, typed a pointer to the struct. The call names each in `byValuePointee`
- *    (pairs of declared parameter and k), which structure.ts spells `*p`, or
+ *    (by declared parameter), which structure.ts spells `*p`, or, reading k off the sum,
  *    `*(struct Q *)(p + k)`. A pointer read anywhere else keeps the type its other reads give it,
  *    so that one declines.
  *
@@ -1693,8 +1693,7 @@ export function foldByValueArgs(
         return { first: words[2 * i], n: words[2 * i + 1], type, param: arg!.param };
       });
       // the first words of the structs passed as a pointer's pointee rather than an object's address
-      // …each with the byte its words start at past the pointer
-      const pointees = new Map<number, number>();
+      const pointees = new Set<number>();
       // highest first, so folding one leaves the operand places of those below it as they were
       for (const { first, n, type } of [...pairs].sort((x, y) => y.first - x.first)) {
         const at = blk.ops.indexOf(call);
@@ -1824,7 +1823,7 @@ export function foldByValueArgs(
             blk.ops.splice(blk.ops.indexOf(call), 0, by, sum);
             pointer = sum.results[0];
           }
-          pointees.set(first, start);
+          pointees.add(first);
           const n0 = passed.length;
           call.operands.splice(first, n0, pointer);
           for (const d of loads) {
@@ -1864,11 +1863,7 @@ export function foldByValueArgs(
           param,
         ]),
         ...(pointees.size > 0
-          ? {
-              byValuePointee: sorted
-                .filter(({ first }) => pointees.has(first))
-                .flatMap(({ first, param }) => [param, pointees.get(first)!]),
-            }
+          ? { byValuePointee: sorted.filter(({ first }) => pointees.has(first)).map(({ param }) => param) }
           : {}),
       };
     }

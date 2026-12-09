@@ -4429,13 +4429,8 @@ function structureRanked(
       // that struct, or a global — spelled bare (frontend/call-plan.ts `foldByValueArgs`)
       // …or the pointee of a pointer read whole, `*p`, where the operand is that pointer, and past
       // the pointer's byte k, `*(struct Q *)((u8 *)p + k)`, where the operand is `p + k` typed as
-      // the struct's pointer (pairs of declared parameter and k)
-      const pointeeAt = new Map<number, number>();
-      const pointeePairs = (d.attrs.byValuePointee as number[] | undefined) ?? [];
-      for (let i = 0; i < pointeePairs.length; i += 2) {
-        pointeeAt.set(pointeePairs[i], pointeePairs[i + 1]);
-      }
-      const pointee = [...pointeeAt.keys()];
+      // the struct's pointer
+      const pointee = (d.attrs.byValuePointee as number[] | undefined) ?? [];
       const byValue = byValueOperands(d).map(({ at, param }) => {
         const o = defs.get(d.operands[at]);
         const t = d.operands[at].type;
@@ -4456,15 +4451,10 @@ function structureRanked(
       const args = callArgs(d).map((v, i): Expr => {
         const passed = byValue.find((b) => b.at === i);
         if (passed !== undefined && pointee.includes(passed.param)) {
-          const k = pointeeAt.get(passed.param)!;
           const sum = defs.get(v);
-          if (k !== 0 && (sum?.opcode !== 'add' || defs.get(sum.operands[1])?.attrs.value !== k)) {
-            throw new Error(
-              `internal: a by-value argument of '${d.attrs.target}' past its pointer's byte 0 is no offset`,
-            );
-          }
+          const k = sum?.opcode === 'add' ? defs.get(sum.operands[1])?.attrs.value : undefined;
           const base: Expr =
-            k === 0
+            sum === undefined || typeof k !== 'number'
               ? e(v)
               : {
                   k: 'cast',
@@ -4472,9 +4462,9 @@ function structureRanked(
                   e: {
                     k: 'bin',
                     op: '+',
-                    l: typeEquals(sum!.operands[0].type, T.ptr(T.u(8)))
-                      ? e(sum!.operands[0])
-                      : { k: 'cast', to: T.ptr(T.u(8)), e: e(sum!.operands[0]) },
+                    l: typeEquals(sum.operands[0].type, T.ptr(T.u(8)))
+                      ? e(sum.operands[0])
+                      : { k: 'cast', to: T.ptr(T.u(8)), e: e(sum.operands[0]) },
                     r: { k: 'const', value: k },
                   },
                 };
