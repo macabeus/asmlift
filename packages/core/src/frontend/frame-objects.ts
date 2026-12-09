@@ -1169,8 +1169,7 @@ function foldMovedCaptures(
         if ((op.opcode !== 'add' && op.opcode !== 'sub') || op.operands.length !== 2) {
           return [op];
         }
-        // one operand moved by a constant, a `sub` of a `const` by its negation (the doc above):
-        // the per-link rule of ir/alias.ts `constDisplacementOf`, so only a minuend moves
+        // moved by a constant, `constDisplacementOf`'s per-link rule (only a minuend moves)
         const link = constLinkOf(op, (v) => constOf.get(v) ?? null);
         const base = link === null ? undefined : laddrOf.get(link.from);
         if (link !== null && base !== undefined) {

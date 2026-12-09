@@ -23270,13 +23270,13 @@ export const SYNTHETIC: SynthSpec[] = [
   //      [sp,#0) is `mov r2, sp / sub r2, #0x4`. On Thumb the locals start at sp and nothing of the
   //      frame lies beneath it, so the base is `a`'s address moved down (target.ts
   //      `captureBelowLocalsRebases`). stkidx_pst stores through it at a runtime index. stkidx_krh,
-  //      stkidx_kr2 and stkidx_kr3 are its CONTROLS, soundness pins that decline on agbcc beside a
-  //      K&R `kr`, which nothing sizes, so [sp,#0] may be its staged fifth word. stkidx_krh hands the
-  //      base to `kr`: an address below sp names nothing, and `kr(a - 2, 2, 3, 4, gC)` stages gC at
-  //      [sp,#0] beside the same hand-off (frame-indexed-probes.test.ts `subesc`). stkidx_kr2 and
-  //      stkidx_kr3 read through it: `p = a - 2` (`mov r2, sp / sub r2, #0x4`) and `(a - 3)[i]` (`add
-  //      r0, r0, sp / add r0, #0x4 / sub r0, #0xc`), with `a` at [sp,#4), beside a fifth word staged
-  //      at [sp,#0]: the read proves no local there.
+  //      stkidx_kr2 and stkidx_kr3 are its CONTROLS, declined on agbcc beside a K&R `kr`, which
+  //      nothing sizes, so [sp,#0] may be its staged fifth word. stkidx_krh hands the base to `kr`
+  //      and stages none, but reads the same as `kr(a - 2, 2, 3, 4, gC)`, which does
+  //      (frame-indexed-probes.test.ts `subesc`), so it declines though its C is sound. stkidx_kr2
+  //      and stkidx_kr3 read through it: `p = a - 2` (`mov r2, sp / sub r2, #0x4`) and `(a - 3)[i]`
+  //      (`add r0, r0, sp / add r0, #0x4 / sub r0, #0xc`), with `a` at [sp,#4), beside a fifth word
+  //      staged at [sp,#0]: the read proves no local there.
   {
     sym: 'stkidx_pst',
     src:

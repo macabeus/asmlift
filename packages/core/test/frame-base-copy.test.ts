@@ -5,10 +5,10 @@
 // capture into the objects its accesses name.
 //
 // Most of these tests are about ONE ROLE APPEARING TWICE. `str rD, [rD, #k]` is a base use and an
-// escape; `sub rD, rM` reads rD as a value even though rD is also its destination (`sub rD, #k` does
-// not: that is the capture moved down by k); an edge argument is a use that is never an access. Each is a silent wrong answer to anything that decides what an
-// instruction does from its base operand alone, and each is why the split enumerates every operand
-// and every edge argument instead.
+// escape; `sub rD, rM` reads rD as a value even though rD is also its destination (`sub rD, #k` is
+// the capture moved down by k instead); an edge argument is a use that is never an access. Each is
+// a silent wrong answer to anything that decides what an instruction does from its base operand
+// alone, and each is why the split enumerates every operand and every edge argument instead.
 //
 // Every refusal runs an accepted fixture first as a positive control, so a decline for an unrelated
 // reason cannot read as a pass. Where the refusal is a one-fact edit of `SPILL` it is spelled as

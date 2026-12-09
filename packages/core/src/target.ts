@@ -1030,15 +1030,12 @@ export interface FrameLayoutBehaviors {
   // struct passed by value into the outgoing area steps a pointer too, but from a capture IN that
   // area, so its first store lands beneath the locals and refuses.
   // On Thumb the locals start at sp (agbcc's outgoing words are [sp,#0) up, inside the area the
-  // frontend owns), so "below the locals" is below sp itself: agbcc moves a capture down with `sub`
-  // (thumb.ts `frameAddressDefined`), `u32 *p = a - 1` with `a` at [sp,#0) as `mov
-  // r5, sp / sub r5, #0x4`, and `(b - 3)[i]` as the index sum moved down after it
-  // (`corpus/agbcc-indexed.s` `sub*`). Past imm8 agbcc forms it from a literal-pool constant with no
-  // `sub`, `ldr rK, =-0x118 / add rD, rK, sp` for `a - 70` (`subfar*`, bench stkidx_far): the rebase
-  // covers ANY capture below sp, however it was formed. Nothing of the frame lies there. A base
-  // formed beneath an array higher up, at [sp,#0) or above, is no capture below the locals and stays with the
-  // outgoing-argument analysis's indexed-read bound (`stagedStackWordReachesOnlyItsCall`), which
-  // keeps a K&R call's word staged beside it (stkidx_below, and `subkr2`/`subkr3` below sp).
+  // frontend owns), so "below the locals" is below sp, where nothing of the frame lies: `u32 *p =
+  // a - 1` with `a` at [sp,#0) is `mov r5, sp / sub r5, #0x4` (thumb.ts `frameAddressDefined`),
+  // and past imm8 `a - 70` is `ldr rK, =-0x118 / add rD, rK, sp` (`corpus/agbcc-indexed.s` `sub*`,
+  // `subfar*`). A base formed beneath an array higher up, at [sp,#0) or above, is no such capture:
+  // it stays with the indexed-read bound (`stagedStackWordReachesOnlyItsCall`), which keeps a K&R
+  // call's word staged beside it declined (stkidx_below, `subkr2`/`subkr3`).
   // Absent => such a capture refuses.
   captureBelowLocalsRebases?: boolean;
   // WHERE AN O32 FUNCTION KEEPS ITS LOCALS in the one frame `addiu sp,sp,-N` reserves — the area
