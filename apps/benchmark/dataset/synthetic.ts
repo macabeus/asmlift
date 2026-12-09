@@ -2864,10 +2864,11 @@ export const SYNTHETIC: SynthSpec[] = [
   // agbcc's single-precision runtime (core runtime-helpers.ts AGBCC_RUNTIME_HELPERS): `__negsf2`
   // folds to a negation, `__fixsfsi` to the cast (`fconv`); and a helper whose result reaches only a
   // GUESSED call is that call's argument, agbcc from -O1 deleting a helper call nothing reads (core
-  // target.ts `deletesDeadLibcalls`): `divcall` lifts `gv(a0 / a1)`. `fcall`'s product handed to an
-  // undeclared `g1` still declines: an undeclared callee is handed a `float` promoted to a `double`,
-  // and the candidate declares a callee only from the prototypes it is given, so nothing prints the
-  // `float g1(float)` the bytes need (`fcallarg` is the row with it declared). The conversions to
+  // target.ts `deletesDeadLibcalls`): `divcall` lifts `gv(a0 / a1)`. `fcall`'s product is handed to
+  // a `g1` the lift is told nothing of, with no `__extendsfdf2` between, which an undeclared callee
+  // would have; so the candidate declares the `float g1(float)` the bytes need, fitted and shown as
+  // such (core raise/floathelpers.ts `fitUndeclaredCalls`; `fcallarg` is the row with it declared,
+  // and `fcallv`, `fcallret` and `fcallmix` the shapes of the fit). The conversions to
   // and from a long long are the 64-bit side of a helper; `u2f` has none, agbcc open-coding
   // `(float)u` around `__floatsisf` (gcc/optabs.c:3591-3622: the negative half halved with its low
   // bit kept, converted and doubled through `__addsf3`), which the lift reads whole as
@@ -2932,6 +2933,86 @@ export const SYNTHETIC: SynthSpec[] = [
     features: ['float', 'arithmetic'],
     toolchains: ['agbcc'],
     ctx: 'float fcall(float,float);',
+  },
+  // A float crossing a callee the context does not declare, fitted the declaration the bytes need: a
+  // parameter alone (`int g1(float);`), a return alone read by a helper (`float g1();`, no list), and
+  // an integer word beside the float (`int g(int, float);`). Two controls keep declining: a double
+  // product (`fcalldbl`, a pair nothing states the width of) and a product also read as a word
+  // (`fcallw`, the union pun, where no declaration types the word passed).
+  {
+    sym: 'fcallv',
+    src: 'void g1(float);\nvoid fcallv(float a,float b){ g1(a*b); }',
+    features: ['float', 'arithmetic'],
+    toolchains: ['agbcc'],
+    ctx: 'void fcallv(float,float);',
+  },
+  {
+    sym: 'fcallret',
+    src: 'float g1();\nfloat fcallret(void){ return g1() * g1(); }',
+    features: ['float', 'arithmetic'],
+    toolchains: ['agbcc'],
+    ctx: 'float fcallret(void);',
+  },
+  {
+    sym: 'fcallmix',
+    src: 'int g(int, float);\nint fcallmix(int c,float a,float b){ return g(c, a*b); }',
+    features: ['float', 'arithmetic', 'multi-arg'],
+    toolchains: ['agbcc'],
+    ctx: 'int fcallmix(int,float,float);',
+  },
+  // The fit's other anchors, each a word only data flow makes a float: a declared float return
+  // handed to an undeclared callee (`fcallhr`, `int g3(int, float);`), an undeclared result read by a
+  // declared float parameter (`fcallpf`, `float g1();`), and the function's own declared float
+  // argument passed on (`fcallown`, `int g1(float);`). The declared callee is in `proto`, as
+  // `fcallarg`'s is: the ctx alone gives the lift only the function's own entry. `fcallpf` compiles
+  // in its header (`candidateContext`), the fitted `float g1();` kept beside it: a candidate's own
+  // block does not print a `void` callee's prototype, so alone `pf` would be implicit and promote.
+  {
+    sym: 'fcallhr',
+    src: 'float h(int);\nvoid g3(int,float);\nvoid fcallhr(int x){ g3(x, h(1)); }',
+    features: ['float', 'multi-arg'],
+    toolchains: ['agbcc'],
+    ctx: 'float h(int); void fcallhr(int);',
+    proto: { h: { params: ['int'], returns: 'float' } },
+  },
+  {
+    sym: 'fcallpf',
+    src: 'void pf(float);\nfloat g1();\nvoid fcallpf(void){ pf(g1()); }',
+    features: ['float'],
+    toolchains: ['agbcc'],
+    ctx: 'void pf(float); void fcallpf(void);',
+    proto: { pf: { params: ['float'], returnsVoid: true } },
+    candidateContext: 'void pf(float); void fcallpf(void);',
+  },
+  {
+    sym: 'fcallown',
+    src: 'void g1(float);\nvoid fcallown(int x,float a){ g1(a); }',
+    features: ['float'],
+    toolchains: ['agbcc'],
+    ctx: 'void fcallown(int,float);',
+  },
+  {
+    sym: 'fcalldbl',
+    src: 'void g(double);\nvoid fcalldbl(double a,double b){ g(a*b); }',
+    features: ['float', 'arithmetic'],
+    toolchains: ['agbcc'],
+    ctx: 'void fcalldbl(double,double);',
+  },
+  {
+    sym: 'fcallw',
+    src: 'int g1(int);\nint fcallw(float a,float b){ union { float f; int i; } u; u.f = a*b; g1(u.i); return u.i + 1; }',
+    features: ['float', 'arithmetic', 'union'],
+    toolchains: ['agbcc'],
+    ctx: 'int fcallw(float,float);',
+  },
+  // A called name whose stored word is also read: its bare name is the function's address, so the
+  // read is spelled through a cast, `*(s32 *)&g1` (core structure.ts `scalarGlobals`).
+  {
+    sym: 'callrd',
+    src: 'void g1(int);\nint callrd(int a){ g1(a); return *(int*)g1; }',
+    features: ['global', 'cast'],
+    toolchains: [...FIVE],
+    ctx: 'int callrd(int);',
   },
   {
     sym: 'divcall',

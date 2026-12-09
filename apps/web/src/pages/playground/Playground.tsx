@@ -292,7 +292,8 @@ export function Playground({
   // The array shapes this source's spelling ASSUMES (raise/globalshape.ts). Shown beside the
   // source because a bare `gTbl[i]` means what the declaration of `gTbl` says it means, and this
   // pane prints no declarations — every other spelling asmlift emits for a global reproduces the
-  // bytes under any declaration, so this is the one place the source alone is not the whole answer.
+  // bytes under any declaration, so for a global this is the one place the source alone is not the
+  // whole answer. A fitted callee is the other (below).
   const assumed = ok ? result.assumedSymbols : [];
 
   // In-browser ranking — agbcc/ARMv4T + C backend only (the one target whose textual `.s` can be
@@ -326,6 +327,12 @@ export function Playground({
   // errored). Because ranking resets to "loading" on every input change, `winner.source` can never
   // be shown against a different asm than the one it was scored for.
   const shownSource = ok ? (ranking.status === 'ok' ? ranking.result.winner.source : result.source) : '';
+  // The callee declarations the PLAIN source was fitted (core `DecompileResult.fittedCallees`):
+  // `g1(a0 * a1)` hands a float only beside `int g1(float);` — alone, C's implicit declaration
+  // promotes it to a double. A ranked winner carries its own in the declaration block under the
+  // verdict (RankPanel), so this panel goes with the plain source only, whatever the backend.
+  // The Pipeline tab prints its trace report's own fitted declarations beside its stage cards.
+  const fitted = ok && tab === 'source' && ranking.status !== 'ok' ? result.fittedCallees : [];
 
   const share = () => {
     const url = window.location.href;
@@ -592,6 +599,16 @@ export function Playground({
               <pre className="font-mono text-sky-200/90">
                 {renderDeclarations(assumed.map((info) => ({ name: info.name, info }))).trimEnd()}
               </pre>
+            </div>
+          )}
+          {fitted.length > 0 && (
+            <div className="rounded-lg border border-sky-900/60 bg-sky-950/30 p-3 text-xs leading-relaxed">
+              <p className="mb-1.5 font-semibold text-sky-300">
+                {fitted.length} callee declaration{fitted.length > 1 ? 's' : ''} fitted to this assembly — no
+                declaration names {fitted.length > 1 ? 'these callees' : 'this callee'}, and a float crosses the call
+                only beside {fitted.length > 1 ? 'these' : 'this one'} (without it, C promotes the float to a double):
+              </p>
+              <pre className="font-mono text-sky-200/90">{renderDeclarations(fitted).trimEnd()}</pre>
             </div>
           )}
           {diagnostics.length > 0 && (

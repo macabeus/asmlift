@@ -106,8 +106,9 @@ export interface SyntheticFilter {
 }
 
 /** `compile` with the row's `candidateContext` in place of the candidate's own declaration block.
- *  The block's address-cast macros and global register variables stay, as on the real tier
- *  (`declarationsKeptWithHeaders`): no context can declare a name the lift made up. */
+ *  The block's address-cast macros, global register variables and fitted callee declarations stay,
+ *  as on the real tier (`declarationsKeptWithHeaders`): no context declares a name the lift made
+ *  up, nor a callee it was not handed a declaration of. */
 const compiledInContext =
   (compile: CandidateCompiler, ctx: string): CandidateCompiler =>
   (source, symbol, backendId, declarations, options) =>

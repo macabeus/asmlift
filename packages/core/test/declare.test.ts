@@ -290,6 +290,19 @@ test('a global register variable declares itself in its register, in both worlds
   );
 });
 
+// A FITTED CALLEE DECLARATION (SymbolRef.fitted) is kept in the headers world too: it is fitted only to
+// a callee no declaration the lift was handed names, and without it the call compiles against C's
+// implicit declaration, which promotes the float the bytes pass bare.
+test('a fitted callee declaration is marked, and kept in both worlds', () => {
+  const out = renderDeclarations([
+    { ...ref('g1', { kind: 'code' }), fitted: { params: ['int', 'float'], returns: 'int' }, synthesized: true },
+    { ...ref('g2', { kind: 'code' }), proto: { params: ['int'], returns: 'void' } },
+    ref('gX', { kind: 'data' }),
+  ]);
+  expect(out).toBe('int g1(int, float); /* fitted */\nvoid g2(int);\nextern u32 gX;\n');
+  expect(declarationsKeptWithHeaders(out)).toBe('int g1(int, float); /* fitted */\n');
+});
+
 // mwcc 2.4 declares them only as a run from r14 ("gaps between assigned global register variables are
 // not permitted"), so a body reading r15 declares r14 too, and one reading r14 nothing more.
 test('a compiler that declares global registers only as a run gets the ones below the body`s', () => {

@@ -20,7 +20,7 @@ import type { IrType } from '../ir/types';
 import { type AggregateLayout, type FnProto, type ParamType, type Prototypes, spellableProto } from '../proto';
 import type { SymbolInfo } from '../symbols';
 import type { TargetDescription } from '../target';
-import { Expr, SFn, Stmt, exprChildren, mentionedName, stmtChildren, stmtExprs } from './ast';
+import { Expr, SFn, Stmt, exprChildren, mentionedName, stmtChildren, stmtExprs, walkExprs } from './ast';
 import { pointerCellsOf, pointerPartners } from './ptrcell';
 
 /** One recorded VALUE reference — a name the tree references plus the facts to declare it. */
@@ -31,8 +31,10 @@ export interface SymbolRef {
    *  own IR — attached by the enumeration (rank.ts bareGlobalAccessFacts), consumed by the
    *  declaration synthesis (declare.ts) as the width/signedness authority for `extern T name;`. */
   access?: { width: number; signed: boolean };
-  /** NO SYMBOL MAP ACCOUNTS FOR THIS NAME — that is the whole predicate, and it is one fact with
-   *  two provenances the consumer must be able to tell apart.
+  /** NO SYMBOL MAP ACCOUNTS FOR THIS NAME'S DECLARATION — one fact with two provenances the
+   *  consumer must be able to tell apart. A map that names the symbol accounts for it, except for a
+   *  `fitted` callee declaration, which no map states (a map entry says `g1` is code, never that it
+   *  takes a `float`): that one is marked whatever the map says (rank-declare.ts).
    *
    *  WITHOUT `proto`, the declaration is a HYPOTHESIS: the name and (through `access`) its width
    *  and signedness were read out of the candidate's own asm — the very bytes the candidate is
@@ -58,6 +60,12 @@ export interface SymbolRef {
    *  happens at the table (`proto.ts` `prototypesFromSymbols`), so the frontend loses the same
    *  fact in the same place rather than acting on one this withheld. */
   proto?: { readonly params: readonly ParamType[]; readonly returns: ParamType };
+  /** A CALL TARGET NOTHING DECLARES, declared as a `float` crossing it needs (the call node's
+   *  `fitted`, ir/core.ts `FITTED_FLOATS`): `float g1(float);`, or `float g1();` where only its
+   *  return is a float (`params` null). FITTED to the target's own bytes — a bit pun through an
+   *  `int` callee is the same bytes — so it always comes `synthesized` (a map that names the callee
+   *  included) and never with `proto`. */
+  fitted?: { readonly params: readonly ParamType[] | null; readonly returns: ParamType };
   /** The struct a call target returns through memory — a type the project's headers own
    *  (ir/types.ts `declared`), so `declare.ts` defines it beside `proto`, whose `returns` spells it:
    *  by its tag (`name`), from the members the declaration lists (`layout`, which the lift laid out
@@ -100,6 +108,45 @@ export function ownReturnDefinition(tree: SFn, own: FnProto | undefined): Symbol
     returned: { name: t.name, declared: t.declared, layout },
     definesReturn: true,
   };
+}
+
+/** THE DECLARATION EACH CALL TARGET NOTHING DECLARES WAS FITTED (the call node's `fitted`, set by
+ *  raise/floathelpers.ts `fitUndeclaredCalls`), by name — `undefined` for a name whose calls do not
+ *  agree on it: two spellings, or one call fitted beside one left to C's implicit declaration. One
+ *  declaration serves every call to a name, so such a tree has no declaration block that compiles
+ *  each call to its bytes. floathelpers agrees the calls on their arity and float positions; the
+ *  other words are spelled at structuring (`int`, `void *`), which is why the agreement is read
+ *  back off the tree: structure.ts declines a tree with an `undefined` here, the declaration block
+ *  (`collectSymbolRefs`) prints the rest, and the cli's plain path names them (`[fitted]`). */
+export function fittedDeclarations(body: Stmt[]): Map<string, NonNullable<SymbolRef['fitted']> | undefined> {
+  const spellings = new Map<string, Set<string>>();
+  for (const e of walkExprs(body)) {
+    if (e.k === 'call' && typeof e.fn === 'string') {
+      const seen = spellings.get(e.fn) ?? spellings.set(e.fn, new Set()).get(e.fn)!;
+      seen.add(e.fitted === undefined ? '' : JSON.stringify(e.fitted));
+    }
+  }
+  const out = new Map<string, NonNullable<SymbolRef['fitted']> | undefined>();
+  for (const [n, seen] of spellings) {
+    const [only] = seen;
+    if (seen.size > 1) {
+      out.set(n, undefined);
+    } else if (only !== '') {
+      out.set(n, JSON.parse(only) as NonNullable<SymbolRef['fitted']>);
+    }
+  }
+  return out;
+}
+
+/** THE FITTED CALLEES AS DECLARATION REFS — what a caller showing the source alone must show
+ *  beside it (pipeline.ts `DecompileResult.fittedCallees`, trace.ts `TraceReport.fittedCallees`,
+ *  the cli's `[fitted]` block, the web Playground's plain view), rendered by declare.ts
+ *  `renderDeclarations` like any other ref. A name whose calls disagree has no entry: structure.ts
+ *  declines that tree before it gets here. */
+export function fittedCalleeRefs(body: Stmt[]): SymbolRef[] {
+  return [...fittedDeclarations(body)].flatMap(([name, fitted]) =>
+    fitted === undefined ? [] : [{ name, info: { name, kind: 'code' as const }, fitted }],
+  );
 }
 
 /** The declarable symbols a structured body references in a VALUE context — the input to the
@@ -206,14 +253,25 @@ export function collectSymbolRefs(
       proto.set(n, p);
     }
   }
-  return [...new Set([...valueRefs, ...proto.keys()])]
+  // A FITTED DECLARATION SERVES EVERY CALL TO THE NAME. A tree whose calls to one name disagree
+  // never gets here — structure.ts declines it (`fittedDeclarations`) — so one that does is a bug.
+  const fitted = new Map<string, NonNullable<SymbolRef['fitted']>>();
+  for (const [n, f] of fittedDeclarations(tree.body)) {
+    if (f === undefined) {
+      throw new Error(`internal: the calls to '${n}' in '${tree.name}' were fitted different declarations`);
+    }
+    if (!proto.has(n)) {
+      fitted.set(n, f);
+    }
+  }
+  return [...new Set([...valueRefs, ...proto.keys(), ...fitted.keys()])]
     .sort()
     .filter((n) => {
       // …except where an initializer holds its address: there the name is spelled ahead of every
       // call, so leaving it to the call's implicit declaration leaves the initializer naming an
       // undeclared identifier, and the implicit declaration itself is the one that is printed
       // (`SymbolRef.implicitCall`).
-      if (called.has(n) && !proto.has(n) && !initAddresses.has(n)) {
+      if (called.has(n) && !proto.has(n) && !fitted.has(n) && !initAddresses.has(n)) {
         onRefused?.(n, 'call-target');
         return false;
       }
@@ -244,11 +302,12 @@ export function collectSymbolRefs(
         name: n,
         info,
         ...(p ? { proto: p } : {}),
+        ...(fitted.has(n) ? { fitted: fitted.get(n)! } : {}),
         ...(definition ? { returned: definition } : {}),
         ...(passed.length > 0 ? { passed } : {}),
         ...(passedAs.has(n) ? { passedAs: passedAs.get(n)! } : {}),
         ...(holdsPointer.has(n) ? { holdsPointer: true as const } : {}),
-        ...(called.has(n) && !p ? { implicitCall: true as const } : {}),
+        ...(called.has(n) && !p && !fitted.has(n) ? { implicitCall: true as const } : {}),
       };
     });
 }

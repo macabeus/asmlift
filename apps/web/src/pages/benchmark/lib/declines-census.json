@@ -1,7 +1,7 @@
 {
   "generatedBy": "pnpm regen:declines-census (scripts/regen-decline-census.ts) — do not hand-edit",
-  "distinctMessages": 353,
-  "residueTotal": 156,
+  "distinctMessages": 354,
+  "residueTotal": 157,
   "residueByFile": [
     {
       "file": "frontend/thumb.ts",
@@ -91,7 +91,7 @@
     },
     {
       "file": "structure/structure.ts",
-      "count": 21,
+      "count": 22,
       "messages": [
         "'X' is declared a C++ reference, and no spelling names the cell the assembly accesses",
         "X unresolvable value(s) in 'X' — X",
@@ -109,6 +109,7 @@
         "cannot structure 'X': seeding the zero-trip value would overwrite a value the loop initialisation reads",
         "cannot structure 'X': the \\`for\\` at block #X lost its update or its init copy",
         "cannot structure 'X': the bottom test may evaluate an effect behind a '&&'/'||' that the asm ran on every iteration",
+        "cannot structure 'X': the calls to 'X', which nothing declares, hand it a float beside words of different types, and one declaration fitted to them cannot serve them all",
         "cannot structure 'X': the code after a while (1) reads an inner loop's value whose name was rewritten after the inner loop, and re-deriving it reads a name the inner loop wrote",
         "cannot structure 'X': the do-while test does not spell 'X' exactly once, so its update has no place inside the test",
         "cannot structure 'X': the kept guard's condition reads a name the loop initialisation overwrites",

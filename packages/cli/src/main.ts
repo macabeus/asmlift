@@ -250,9 +250,13 @@ function rankedStderr(a: {
   // manufacture agreement, so a published `(match)` that depends on one has to name it. Only
   // in the SELF-DECLARED world, which is the probe's verdict and nobody else's — in the
   // headers world the block is dropped and the project's own declarations did the work, so the
-  // COUNT is zero there whatever the fan named.
-  const assumed = (ranked.winner.symbolRefs ?? []).filter((r) => r.synthesized);
-  const synthesized = a.selfDeclared ? assumed.length : 0;
+  // COUNT there is only of the fitted callee declarations the headers world keeps
+  // (core declare.ts `declarationsKeptWithHeaders`): no header declares those, and the winner
+  // compiled to its score beside them.
+  const assumed = (ranked.winner.symbolRefs ?? []).filter(
+    (r) => r.synthesized && (a.selfDeclared || r.fitted !== undefined),
+  );
+  const synthesized = assumed.length;
   const declared = synthesized > 0 ? declaredBlock(assumed) : '';
   // The counts docs/ranked-repro.md requires beside every ranked score, as ONE line that is
   // ALWAYS PRESENT. AN ABSENT LINE IS NOT EVIDENCE: a clean run, a truncated log and a killed
@@ -1097,12 +1101,23 @@ export async function runCli(
         : `asmlift: [walked] ${result.walkedNames.length} name(s) reached by arithmetic off a named address, not ` +
           `read from a pool word — check the base addresses your map gives them:\n` +
           [...new Set(result.walkedNames)].map((n) => `  ${n}\n`).join('');
+    // …and THE CALLEE DECLARATIONS A FLOAT CROSSING AN UNDECLARED CALL WAS FITTED (core
+    // raise/floathelpers.ts `fitUndeclaredCalls`): `g1(v0)` hands `v0` as the float it is only
+    // beside `float g1(float);` — an implicit declaration promotes it to a double — and this path
+    // prints no declarations, so it names them here as the ranked path's `[declared]` block does.
+    const fittedNote =
+      result.fittedCallees.length === 0
+        ? ''
+        : `asmlift: [fitted] ${result.fittedCallees.length} callee declaration(s) a float crossing the call needs, ` +
+          `fitted to this assembly — the source compiles to it only beside them; check them against your headers:\n` +
+          indentedDeclarations(result.fittedCallees);
     const stderr =
       runTrace +
       warn +
       result.diagnostics.map((d) => `asmlift: [${d.stage}] ${d.reason}\n`).join('') +
       assumedNote +
       walkedNote +
+      fittedNote +
       protoNote(result) +
       ownArityNote(result.ownArityNotes);
     return { code: result.diagnostics.length === 0 ? EXIT.clean : EXIT.gaps, stdout: result.source, stderr };

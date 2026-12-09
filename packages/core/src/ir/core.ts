@@ -382,6 +382,20 @@ export const OWN_RETURN_OBJECT = 'returned';
  *  admits a float operand only where it is named here at its width. Read with {@link floatOperands}. */
 export const FLOATS_ATTR = 'floats';
 
+/** The `call` attribute of L1 on a NAMED call whose callee nothing declares: no project prototype
+ *  entry, no runtime-helper entry and no standard signature (frontend/call-plan.ts). Its arity is
+ *  guessed, its words are integers, and C calls it through an implicit declaration — unless
+ *  `raise/floathelpers.ts` fits a float to it ({@link FITTED_FLOATS}). */
+export const UNDECLARED_CALLEE = 'undeclared';
+
+/** The `call` attribute `raise/floathelpers.ts` sets on an {@link UNDECLARED_CALLEE} call it hands a
+ *  `float` parameter ({@link FLOATS_ATTR}) or whose result it reads as a `float` (`floatReturn`):
+ *  those are the bytes of a declared `float`, where an implicit declaration would promote the
+ *  argument to a `double` and convert an `int` result. Structure carries it to the call node, and
+ *  the candidate's declarations print the prototype it implies (l3/symbol-refs.ts `fitted`) — a
+ *  FITTED declaration: a bit pun through an `int` callee compiles to the same bytes. */
+export const FITTED_FLOATS = 'fittedFloats';
+
 /** Each operand {@link FLOATS_ATTR} names, to its width; empty on a call that names none. */
 export function floatOperands(op: Op): ReadonlyMap<number, number> {
   const at = op.attrs[FLOATS_ATTR];

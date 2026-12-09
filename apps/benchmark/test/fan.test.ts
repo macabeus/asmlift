@@ -243,6 +243,17 @@ describe('synthesizedRefs', () => {
   it('counts none on a real row, whose every scoring rung is the project`s own headers', () => {
     expect(synthesizedRefs('real', withRefs)).toEqual([]);
   });
+
+  it('but a fitted callee declaration, which the headers world keeps', () => {
+    const fitted = {
+      variations: ['a'],
+      symbolRefs: [
+        { name: 'gA', synthesized: true },
+        { name: 'g1', synthesized: true, fitted: { params: ['float'], returns: 'int' } },
+      ],
+    } as unknown as RankedCandidate;
+    expect(synthesizedRefs('real', fitted).map((r) => r.name)).toEqual(['g1']);
+  });
 });
 
 // Under `--enumerate` nothing is scored, so `winner` would name whatever enumeration emitted first —

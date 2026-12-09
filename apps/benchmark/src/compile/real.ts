@@ -303,8 +303,10 @@ export function ladderCompile(
     // world — rungs 1/2 are asmlift's own prelude, rung 3 the project's PREPROCESSED context —
     // and none of them can contain a macro, so a macro-named candidate is `undeclared identifier`
     // without this. So do its global register variables, whose names the lift made up and no context
-    // declares. The rest of the synthesized block stays dropped: the context owns it.
-    const macros = declarationsKeptWithHeaders(declarations);
+    // declares, and its FITTED callee declarations (`float g1(float); /* fitted */`), for a callee
+    // the context does not declare. The rest of the synthesized block stays dropped: the context
+    // owns it (core declare.ts `declarationsKeptWithHeaders`).
+    const kept = declarationsKeptWithHeaders(declarations);
     // Each dialect's complaint in the RICHEST context, because a row that compiles nowhere PUBLISHES
     // this text as its error markers: the project's own context is where the candidate had to compile,
     // and bare typedefs fail on every project type. The fallback dialect is a harness convenience, and a
@@ -335,7 +337,7 @@ export function ladderCompile(
           continue;
         }
         try {
-          return rc.compileCandidate(`${rung.prelude}${macros}${body}`, sym, cflags, dialect);
+          return rc.compileCandidate(`${rung.prelude}${kept}${body}`, sym, cflags, dialect);
         } catch (e) {
           // A rung that did not run to completion leaves the candidate UNDECIDED, whatever the
           // other rungs said: the thrown error is then no `CompilerRejection`, and the ranking
@@ -435,8 +437,10 @@ export function resolveScoringPrelude(
   sym: string,
   candC: string,
   language: 'c' | 'c++',
-  /** the candidate's address-cast macro defines — every rung needs them (see makeRealCompile),
-   *  and replaying the ladder WITHOUT them would fail every rung and pick the wrong one */
+  /** the lines of the candidate's block every rung keeps (core `declarationsKeptWithHeaders`: its
+   *  address-cast macro defines, global register variables and fitted callee declarations; see
+   *  makeRealCompile), and replaying the ladder WITHOUT them would fail every rung and pick the
+   *  wrong one */
   macros = '',
 ): { rung: ScoringRung; language: 'c' | 'c++' } {
   const rc = compilerFor(toolchain, language);

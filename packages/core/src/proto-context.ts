@@ -1060,11 +1060,43 @@ function parameterAttributes(d: Declaration): Attribute[] {
     ...ownAttributes(d),
     ...d.declarators.flatMap((x) => {
       const fn = x.derivations[0];
-      return fn?.kind === 'function'
-        ? (fn.params ?? []).flatMap((p) => [...p.specifiers.attributes, ...p.declarator.attributes])
-        : [];
+      return fn?.kind === 'function' ? functionParamAttributes(fn) : [];
     }),
   ];
+}
+
+/** The attributes written on the parameters of a function derivation. */
+function functionParamAttributes(fn: Extract<Derivation, { kind: 'function' }>): Attribute[] {
+  return (fn.params ?? []).flatMap((p) => [...p.specifiers.attributes, ...p.declarator.attributes]);
+}
+
+/** The function types the context's typedefs name (`typedef void Fn(float);`, and `typedef Fn
+ *  Fn2;` after it), by typedef name, each as written. The type table holds none (`typedefNames`):
+ *  a function type spells no parameter or object. An attributed typedef is left out, as there
+ *  (`typeTable`). */
+function functionTypedefs(ctx: ParsedContext): Map<string, DeclaredType> {
+  const out = new Map<string, DeclaredType>();
+  for (const d of ctx.declarations) {
+    if (!d.specifiers.typedef || ownAttributes(d).length > 0) {
+      continue;
+    }
+    // a typedef names a type declared ahead of it, so one walk in order follows a chain
+    const restated =
+      d.specifiers.qualifiers.length === 0 ? out.get(nameOf(declaredType(d.specifiers, [])) ?? '') : undefined;
+    for (const x of d.declarators) {
+      if (x.name === undefined || !WORD.test(x.name)) {
+        continue;
+      }
+      if (x.derivations[0]?.kind === 'function') {
+        out.set(x.name, declaredType(d.specifiers, x.derivations));
+      } else if (x.derivations.length === 0 && restated !== undefined) {
+        out.set(x.name, restated);
+      } else {
+        out.delete(x.name);
+      }
+    }
+  }
+  return out;
 }
 
 /** Whether an attribute in this declaration can move the layout of the body it defines. One in the
@@ -1354,6 +1386,7 @@ type ParameterList =
 function functionPrototypes(ctx: ParsedContext, table: TypeTable, layoutOf: LayoutOf, names: boolean): Prototypes {
   const found = new Map<string, Read | null>();
   const written = typedefTypes(ctx);
+  const fnTypedefs = functionTypedefs(ctx);
   // a function one of whose declarations retypes a parameter with `mode`, which gives it the type
   // the mode names in place of the one spelled (c-common.c:563): compiled, `int x
   // __attribute__((mode(DI)))` takes a register pair. Its parameters are not read, in any
@@ -1422,7 +1455,15 @@ function functionPrototypes(ctx: ParsedContext, table: TypeTable, layoutOf: Layo
     }
     const retyped = parameterAttributes(d).some((a) => MODE.test(a.text));
     for (const x of d.declarators) {
-      const [fn, ...returns] = x.derivations;
+      // A FUNCTION DECLARED THROUGH A FUNCTION TYPEDEF (`typedef void Fn(float); extern Fn g1;`)
+      // is declared as surely as one spelled out: its type is the typedef's, one hop, and an
+      // attributed typedef names no type here (`typeTable`). Left out, the callee reads as one
+      // nothing declares, and a declaration fitted to its call conflicts with the header's.
+      const viaTypedef =
+        x.derivations.length === 0 && s.qualifiers.length === 0
+          ? fnTypedefs.get(nameOf(declaredType(s, [])) ?? '')
+          : undefined;
+      const [fn, ...returns] = viaTypedef?.derivations ?? x.derivations;
       if (
         fn?.kind !== 'function' ||
         x.name === undefined ||
@@ -1431,12 +1472,12 @@ function functionPrototypes(ctx: ParsedContext, table: TypeTable, layoutOf: Layo
       ) {
         continue;
       }
-      if (retyped) {
+      if (retyped || (viaTypedef !== undefined && functionParamAttributes(fn).some((a) => MODE.test(a.text)))) {
         unreadParams.add(x.name);
       }
       const reading = (qualifiers: 'kept' | 'dropped') =>
         readSignature(
-          declaredType(s, returns),
+          viaTypedef === undefined ? declaredType(s, returns) : { ...viaTypedef, derivations: returns },
           fn,
           ctx,
           table.typedefs,

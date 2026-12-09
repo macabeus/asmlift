@@ -3,6 +3,7 @@
 // idiom-fold stage. Stages whose IR is identical to the previous dump are dimmed "no change":
 // a stage that did nothing on this input is information, not a display bug.
 import { levelOf, shellJoinFlags } from '@asmlift/core/codegen-flags';
+import { renderDeclarations } from '@asmlift/core/declare';
 import type { PatternEvent, StageTrace, TraceReport } from '@asmlift/core/trace';
 
 import { RankCandidates } from './RankPanel';
@@ -110,6 +111,17 @@ export function Pipeline({ report, ranking }: { report: TraceReport; ranking: Ra
           events={stage.id === 'stage:idiom' ? report.patternEvents : []}
         />
       ))}
+      {/* The stage cards print the PLAIN source, so the callee declarations it was fitted go
+          beside them whatever the ranking says: `g1(a0 * a1)` hands a float only beside
+          `int g1(float);`, and alone C's implicit declaration promotes it to a double. */}
+      {report.fittedCallees.length > 0 && (
+        <div className="rounded-lg border border-sky-900/60 bg-sky-950/30 p-3 text-xs leading-relaxed">
+          <p className="mb-1.5 font-semibold text-sky-300">
+            callee declaration{report.fittedCallees.length > 1 ? 's' : ''} the source above was fitted:
+          </p>
+          <pre className="font-mono text-sky-200/90">{renderDeclarations(report.fittedCallees).trimEnd()}</pre>
+        </div>
+      )}
       <RankCandidates ranking={ranking} />
     </div>
   );

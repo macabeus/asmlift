@@ -33,6 +33,7 @@ import {
   FLOATS_ATTR,
   type Op,
   REGISTER_STRUCT,
+  UNDECLARED_CALLEE,
   type Value,
   calleeName,
   mkOp,
@@ -1373,6 +1374,14 @@ export function callDeclarations(
     // (first operand, words) pairs: `foldByValueArgs` folds them into the one object passed whole
     // once the function is lifted, or refuses.
     const byValue = p.byValue?.flatMap((b) => [b.word, b.words]);
+    // A CALLEE NOTHING DECLARES is named so, for the one pass that may fit it a type the bytes need
+    // (`UNDECLARED_CALLEE`, raise/floathelpers.ts): an entry that states no parameter list is still
+    // a declaration of the name, and this leaves it alone.
+    const undeclared =
+      callee !== undefined &&
+      known(prototypes, callee) === undefined &&
+      declarationOf(callee) === undefined &&
+      !isRuntimeHelperName(callee);
     const call = mkOp('call', {
       operands: indirect === undefined ? args : [...args, indirect.address],
       results: [res],
@@ -1384,6 +1393,7 @@ export function callDeclarations(
         ...(floats === undefined ? {} : { [FLOATS_ATTR]: floats }),
         ...(p.floatReturn === undefined ? {} : { floatReturn: p.floatReturn }),
         ...(byValue === undefined ? {} : { byValueWords: byValue }),
+        ...(undeclared ? { [UNDECLARED_CALLEE]: true } : {}),
       },
     });
     ssa.irBlocks[bi].ops.push(call);
