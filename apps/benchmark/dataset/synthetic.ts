@@ -12143,8 +12143,8 @@ export const SYNTHETIC: SynthSpec[] = [
   //      address, `tbval`).
   //  11. bvwg, bvqg, bvtg, bvqp, bvcg: a struct passed by value straight from a global (one, two and
   //      three words), through a pointer, and a `u8[4]` struct; bvqpo and bvqpo8 through a pointer
-  //      past its byte 0, a member of an enclosing struct, and bvqpot and bvqpo2 with the pointer
-  //      read for more than that struct. O32 passes the words in argument
+  //      past its byte 0, a member of an enclosing struct, bvqpot and bvqpo2 with the pointer
+  //      read for more than that struct, and bvqgp and bvqoi off a loaded and a computed pointer. O32 passes the words in argument
   //      registers (kmc through one `lui`/`lw` pair per word, IDO storing each into its home slot),
   //      which the call plan folds into the global passed whole. Through a pointer it is the
   //      pointer's pointee, `takeQ(k, *p)`, on agbcc and both MIPS ones, past byte 0 the bytes
@@ -13532,6 +13532,60 @@ export const SYNTHETIC: SynthSpec[] = [
         returnsVoid: true,
       },
       bvqpo2: { returnsVoid: true },
+    },
+  },
+  // the member off a pointer that is no parameter, loaded from a global, `takeQ(0, gp->q)`: the bytes
+  // are cast off the load's own expression, `*(struct Q *)((u8 *)gp + 4)`
+  {
+    sym: 'bvqgp',
+    src:
+      'struct Q { u32 a, b; };\nstruct O { u32 t; struct Q q; };\nvoid takeQ(s32 k, struct Q q);\nextern struct O *gp;\n' +
+      'void bvqgp(void)\n{\n    takeQ(0, gp->q);\n}',
+    features: ['pointer', 'global'],
+    toolchains: ALL,
+    ctx: 'struct Q { u32 a, b; };\nstruct O { u32 t; struct Q q; };\nvoid takeQ(s32 k, struct Q q);\nextern struct O *gp;\nvoid bvqgp(void);',
+    proto: {
+      takeQ: {
+        params: ['s32', 'struct Q'],
+        byValueLayouts: {
+          1: {
+            kind: 'struct',
+            members: [
+              { name: 'a', type: 'u32' },
+              { name: 'b', type: 'u32' },
+            ],
+          },
+        },
+        returnsVoid: true,
+      },
+      bvqgp: { returnsVoid: true },
+    },
+  },
+  // …and off a computed pointer, an element's member, `takeQ(0, o[i].q)`: cast off the sum's own
+  // expression, `*(struct Q *)((u8 *)(a1 * 12 + a0) + 4)`
+  {
+    sym: 'bvqoi',
+    src:
+      'struct Q { u32 a, b; };\nstruct O { u32 t; struct Q q; };\nvoid takeQ(s32 k, struct Q q);\n' +
+      'void bvqoi(struct O *o, s32 i)\n{\n    takeQ(0, o[i].q);\n}',
+    features: ['pointer', 'array', 'variable-index'],
+    toolchains: ALL,
+    ctx: 'struct Q { u32 a, b; };\nstruct O { u32 t; struct Q q; };\nvoid takeQ(s32 k, struct Q q);\nvoid bvqoi(struct O *o, s32 i);',
+    proto: {
+      takeQ: {
+        params: ['s32', 'struct Q'],
+        byValueLayouts: {
+          1: {
+            kind: 'struct',
+            members: [
+              { name: 'a', type: 'u32' },
+              { name: 'b', type: 'u32' },
+            ],
+          },
+        },
+        returnsVoid: true,
+      },
+      bvqoi: { returnsVoid: true },
     },
   },
   {
