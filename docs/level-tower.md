@@ -1234,8 +1234,8 @@ symbol map names the callee, and kept in the headers world: a bit pun through an
 same bytes, so it is a fitted declaration, not a recovered one. The words beside the float are
 spelled at structuring by the type each argument prints with, and a function whose calls to the name
 hand one of them as a pointer and another as an integer declines there
-(`l3/symbol-refs.ts` `fittedDeclarations`): one declaration cannot serve both. That pass is the only
-producer of an `f64` from integer words, and it is not an op: verify holds that a `concat` builds an
+(`l3/symbol-refs.ts` `fittedDeclarations`): one declaration cannot serve both. `raise/floathelpers.ts`
+is the only producer of an `f64` from integer words, and it is not an op: verify holds that a `concat` builds an
 integer, so a double may come only from a pair of this function's argument slots, fused into one
 parameter however many calls it is handed to, from another such helper's result, or from two
 constant words — a literal, which becomes an `fconst` the C backend spells as the shortest decimal
