@@ -8794,6 +8794,24 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern s32 gW;\nvoid g(void);\nvoid pollsym(s32 a0, s32 a1);',
     proto: { pollsym: { params: ['s32', 's32'], returnsVoid: true }, g: { params: [], returnsVoid: true } },
   },
+  // A LOOP THAT DRIVES A DEVICE WITHOUT POLLING IT, sa3's `ProcessOamBuffers` `DmaCopy16` loop: the
+  // condition tests a count, and the body arms a transfer and reads the control word back. The
+  // read is pinned (the dead-read pin), so the loop is judged (contracts.ts `drivesDevice`). Plain,
+  // agbcc writes the three stores once after the loop and serves the read from the last; IDO and
+  // KMC write the invariant control word once ahead of it. Each such store is printed volatile
+  // (l3/pollpin.ts). mwcc moves none of them at -O4,p, the control cell that pins nothing.
+  {
+    sym: 'dmakloop',
+    src:
+      'void dmakloop(s32 n, u32 src, u32 dst)\n{\n    s32 k = n - 1;\n    while (k >= 0) {\n' +
+      '        ((volatile u32 *)0x40000d4)[0] = src;\n        ((volatile u32 *)0x40000d4)[1] = dst;\n' +
+      '        ((volatile u32 *)0x40000d4)[2] = 0x80000003;\n        ((volatile u32 *)0x40000d4)[2];\n' +
+      '        src -= 8;\n        dst -= 8;\n        k--;\n    }\n}',
+    features: ['device-access'],
+    toolchains: ALL,
+    ctx: 'void dmakloop(s32 n, u32 src, u32 dst);',
+    proto: { dmakloop: { params: ['s32', 'u32', 'u32'], returnsVoid: true } },
+  },
   {
     sym: 'pollentry',
     src:
