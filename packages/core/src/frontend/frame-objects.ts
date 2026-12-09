@@ -3787,19 +3787,6 @@ function unionRefusal({ from, to, uses }: { from: number; to: number; uses: Fram
   return null;
 }
 
-/** Which accesses of the union object at `base` a view names: one at a fixed offset on the object
- *  itself, and a BYTE whose address is the object plus terms through `add`s alone — a runtime
- *  index, spelled as a subscript of the byte view (`sp0.byte[i + 4]`, structure.ts
- *  `frameUnionAccess`). Any other was carried there by a phi, as a pointer. */
-function unionViewed(ops: readonly Op[], base: Value): (op: Op) => boolean {
-  const defs = new Map(ops.flatMap((op) => op.results.map((r) => [r, op] as const)));
-  const offObject = (v: Value): boolean => {
-    const d = defs.get(v);
-    return v === base || (d?.opcode === 'add' && d.operands.filter(offObject).length === 1);
-  };
-  return (op) => op.operands[0] === base || ((op.attrs.width as number) === 1 && offObject(op.operands[0]));
-}
-
 /** Why the union object's accesses through a POINTER cannot be spelled as reads and writes at
  *  their own type beside the views, or null. Such an access is one a phi carries there
  *  (`p = c ? &u.h : &gHalf; … *p`): no view names it, since the pointer may hold another object's
@@ -3820,8 +3807,10 @@ function pointerAccessRefusal(
   base: Value,
   accessOps: ReadonlyMap<Op, FrameAccessOp>,
 ): string | null {
-  const viewed = unionViewed(ops, base);
-  const through = [...accessOps.keys()].filter((op) => !viewed(op) && (op.attrs.width as number) !== 1);
+  // a view names an access on the object itself, and the byte view a byte at a runtime index off
+  // it (structure.ts `frameUnionByte`) — a byte is alias set 0 under any spelling, so it is left
+  // out with the views; any other access was carried there by a phi
+  const through = [...accessOps.keys()].filter((op) => op.operands[0] !== base && (op.attrs.width as number) !== 1);
   const widths = new Set(through.map((op) => op.attrs.width as number));
   if (widths.size > 1) {
     return `at ${[...widths].join(' and ')} bytes wide, and type-based alias analysis can reorder one past the other`;
