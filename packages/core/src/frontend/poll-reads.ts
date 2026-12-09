@@ -26,8 +26,12 @@
  *     the exit-target gate (loop.c:2512-2525) stops only `load_mems`, and `scan_loop`'s movables
  *     (871-887) do not look at exit targets;
  *   • where the loop stores, only a read a branch that leaves the loop or goes round it again
- *     decides on (`testedReads`): a poll's. Not a read the compiler provably keeps beside an access
- *     whose address moves: under alias sets (target.ts `strictAliasing`, agbcc at `-O2`), the ones
+ *     decides on (`testedReads`): a poll's; and, where it polls, a read whose value nothing in the
+ *     loop uses (`leavingReads`), which plain the structurer would read once where it is used past
+ *     the loop — `do { *(vu32 *)A = a; v = *(vu32 *)B; } while (REG & M); return v + 1;` reads B
+ *     each time round, while KMC gcc 2.7.2 loads it once ahead of the loop when plain and IDO 7.1
+ *     reads it after REG's. Not a read the compiler provably keeps beside an access whose
+ *     address moves: under alias sets (target.ts `strictAliasing`, agbcc at `-O2`), the ones
  *     `keptBesideMoving` proves; without them (IDO, KMC, agbcc at `-O1`), every read beside a STORE
  *     whose address moves, while a READ whose address moves keeps none (`while (REG & 3) { B[1] =
  *     a0; s += *q++; }` branches to itself on KMC gcc 2.7.2 and agbcc at `-O1` when REG is plain).
@@ -45,12 +49,14 @@
  *     kept them plain, since a byte read keeps no store
  *     its addresses prove apart from (`for (;;) { DMA[5] = a0; if (++i >= *(volatile u8 *)&gIdx)
  *     break; }` sinks it), and leaving the bound plain lets `do { …; i++; } while (i < gIdx);` load
- *     it once. KNOWN GAP: a header read no exit tests is left as it was, though `scan_loop` moves it
- *     whatever tests it (`do { if (VCOUNT == 3) DMA[6] = a0; } while (DMA[2] & M);` loads VCOUNT
- *     once when plain): pinning it forecloses the base-pointer spelling three matched rows need
- *     (`synthetic:fieldbase`, `dmafield`, `dmaflat`), whose constant-address plain read agbcc
- *     moves. Not on a compiler that keeps the read beside any store (target.ts
- *     `keepsInvariantReadsBesideStores`: mwcc, in every probe);
+ *     it once. KNOWN GAP: a header read no exit tests and the loop uses is left as it was, though
+ *     `scan_loop` moves it whatever tests it (`do { if (VCOUNT == 3) DMA[6] = a0; } while (DMA[2]
+ *     & M);` loads VCOUNT once when plain): pinning it forecloses the base-pointer spelling three
+ *     matched rows need (`synthetic:fieldbase`, `dmafield`, `dmaflat`), whose constant-address
+ *     plain read agbcc moves. Not on a compiler that keeps the read beside any store (target.ts
+ *     `keepsInvariantReadsBesideStores`: mwcc, in every probe), where a read whose value only
+ *     leaves the loop is a KNOWN GAP: left plain, it is read once past the loop
+ *     (`synthetic:pollrd_last` on mwcc);
  *   • the read is in the loop's header, the block every time round starts with, ahead of every
  *     branch the loop takes, or one of the reads past a branch below. A read past a branch is
  *     `maybe_never` to agbcc's loop pass (loop.c, under a label or a conditional jump), which on
