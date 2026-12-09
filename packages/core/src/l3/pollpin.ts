@@ -16,7 +16,7 @@
 // keeps the write where the machine made it; where something else kept it, it costs bytes and never
 // an access.
 //
-// WHICH WRITES. Every one the contract names (contracts.ts `movedWrites`), in one tree map, and
+// WHICH WRITES. Every one the contract names (contracts.ts `movedAccesses`), in one tree map, and
 // then the contract runs once over the result as its verifier. Pinning every device store of a
 // function is what frontend/device-pins.ts declines for the per-object policy, because a
 // qualified base refuses the variations that home it (`synthetic:dmastride`,
@@ -24,17 +24,19 @@
 // `movedWrite`), so a target that moves no store at its flags (mwcc, any `-O0`) pins nothing. A
 // write pinned alone is not kept where the loop also accesses its cell plain: agbcc merges the
 // qualified write into the plain access and moves both (contracts.ts `mergedWithPlain`). The
-// contract names every plain write of such a cell too, so they are pinned together; a plain READ
-// of it is left, the qualified write is named again, and the contract's refusal stands, since a
-// qualified spelling of that read would be a device access the effect count cannot place.
+// contract names every plain write and every plain read of such a cell too, so they are pinned
+// together, and the cell has no plain access left to merge into (sa3's `Sio32MultiLoadMain`, whose
+// `((s32 *)&g)[4] = ((s32 *)&g)[4] + …` takes the qualifier on both sides). The read pinned is
+// still the plain read the IR makes, and is counted as one (`loopPinned`). A bare global's name
+// read beside a store through its address has no access node to qualify, and stays refused.
 //
 // HOW IT IS SPELLED. A store through an indexed access takes the qualifier on its deref cast
 // (volstore.ts `qualifiedAccess`), a struct member through the pointer it is reached by
 // (`qualifiedMemoryAccess`), and a global assigned by its bare name becomes `*(volatile T *)&g`, T
-// the width and signedness every store the IR makes at the global's own address agrees on. The
-// pinned store is marked `loopPinned`: its IR store is plain, so the effect count reads the
-// qualified render as the plain write it is and not as a device register's (contracts.ts
-// `effectsInExpr`).
+// the width and signedness every store the IR makes at the global's own address agrees on. A read
+// takes the qualifier as a store's target does. Each pinned access is marked `loopPinned`: its IR
+// access is plain, so the effect count reads the qualified render as the plain access it is and
+// not as a device register's (contracts.ts `effectsInExpr`).
 //
 // REFUSES, leaving the contract's own refusal standing, where no spelling states the qualifier: a
 // member of a named global (`gSym.f`, whose declaration owns its qualifiers), a member whose
@@ -46,18 +48,27 @@ import {
   type MemoryWrite,
   assertEffectsPreserved,
   irEffectsOnce,
-  movedWrites,
+  movedAccesses,
 } from '../contracts';
 import { globalCellOf } from '../ir/alias';
 import type { Fn, Op, Value } from '../ir/core';
 import { type IrType, T, scalarTypeForAccess } from '../ir/types';
-import { type Expr, type SFn, type Stmt, exprEquals, mapStmtLists } from './ast';
+import {
+  type Expr,
+  type SFn,
+  type Stmt,
+  exprEquals,
+  mapExprChildren,
+  mapFusedGuardTests,
+  mapStmtExprs,
+  mapStmtLists,
+} from './ast';
 import { declaredTypes, exprCType } from './typing';
 import { qualifiedMemoryAccess } from './volstore';
 
 /**
  * `sfn` with every write the effect contract names as moved out of its loop spelled `volatile`,
- * and the contract run over the result: what it returns has passed `assertEffectsPreserved` with
+ * with the plain reads moved with them, and the contract run over the result: what it returns has passed `assertEffectsPreserved` with
  * `behaviors`, and what it throws is that contract's refusal, a moved write's own where no
  * spelling can state the qualifier. Read-only: the input tree is not touched. `ir` gives `fn`'s
  * side of the contract (contracts.ts `irEffectsOnce`), read once for the query and the count, and
@@ -69,17 +80,25 @@ export function pinMovedWrites(
   behaviors: EffectBehaviors = {},
   ir: () => IrEffects = irEffectsOnce(fn),
 ): SFn {
-  const moved = movedWrites(fn, sfn, behaviors, ir);
+  const moved = movedAccesses(fn, sfn, behaviors, ir);
   const vt = declaredTypes(sfn);
   const typeOf = (x: Expr) => exprCType(x, vt);
   const pins = new Map<Stmt, Stmt>();
-  for (const w of moved) {
-    const pinned = pinnedWrite(w, fn, typeOf);
-    if (pinned !== null) {
-      pins.set(w, pinned);
+  const readPins = new Map<Expr, Expr>();
+  for (const a of moved) {
+    if (a.k === 'store' || a.k === 'assign') {
+      const pinned = pinnedWrite(a, fn, typeOf);
+      if (pinned !== null) {
+        pins.set(a, pinned);
+      }
+    } else {
+      const pinned = pinnedAccess(a, typeOf);
+      if (pinned !== null) {
+        readPins.set(a, pinned);
+      }
     }
   }
-  const tree = pins.size === 0 ? sfn : { ...sfn, body: replaced(sfn.body, pins) };
+  const tree = pins.size === 0 && readPins.size === 0 ? sfn : { ...sfn, body: replaced(sfn.body, pins, readPins) };
   assertEffectsPreserved(fn, tree, behaviors, ir());
   return tree;
 }
@@ -98,12 +117,20 @@ function pinnedWrite(w: MemoryWrite, fn: Fn, typeOf: (x: Expr) => IrType | undef
       idx: { k: 'const', value: 0 },
       width: t.width,
       signed: t.signed,
+      loopPinned: true,
     };
-    return { k: 'store', lval, value: w.value, loopPinned: true };
+    return { k: 'store', lval, value: w.value };
   }
-  const lval = qualifiedMemoryAccess(w.lval, typeOf);
+  const lval = pinnedAccess(w.lval, typeOf);
+  return lval === null ? null : { ...w, lval };
+}
+
+/** The access `e` spelled through a `volatile` pointee and marked `loopPinned`, or null where no
+ *  spelling states it, or where it already is qualified. */
+function pinnedAccess(e: Expr, typeOf: (x: Expr) => IrType | undefined): Expr | null {
+  const q = qualifiedMemoryAccess(e, typeOf);
   // A named global's member comes back as it went in: its declaration owns its qualifiers.
-  return lval === null || exprEquals(lval, w.lval) ? null : { ...w, lval, loopPinned: true };
+  return q === null || exprEquals(q, e) || (q.k !== 'index' && q.k !== 'field') ? null : { ...q, loopPinned: true };
 }
 
 /** The one width and signedness of every store the IR makes at global `name`'s own address, as the
@@ -136,8 +163,9 @@ function storedType(fn: Fn, name: string): { type: IrType; width: number; signed
   return found === null ? null : { ...found, type: scalarTypeForAccess(found.width, found.signed) };
 }
 
-/** `stmts` with each statement `pins` names (by identity) replaced, wherever it is nested. */
-function replaced(stmts: readonly Stmt[], pins: ReadonlyMap<Stmt, Stmt>): Stmt[] {
+/** `stmts` with each statement `pins` names (by identity) replaced, wherever it is nested, and
+ *  then each expression `reads` names. */
+function replaced(stmts: readonly Stmt[], pins: ReadonlyMap<Stmt, Stmt>, reads: ReadonlyMap<Expr, Expr>): Stmt[] {
   const one = (s: Stmt): Stmt => {
     const to = pins.get(s);
     if (to !== undefined) {
@@ -146,5 +174,9 @@ function replaced(stmts: readonly Stmt[], pins: ReadonlyMap<Stmt, Stmt>): Stmt[]
     const m = mapStmtLists(s, (l) => l.map(one));
     return m.k === 'for' ? { ...m, init: one(m.init), inc: m.inc.map(one) } : m;
   };
-  return stmts.map(one);
+  const read = (e: Expr): Expr => reads.get(e) ?? mapExprChildren(e, read);
+  const written = stmts.map(one);
+  // mapStmtExprs recurses into nested statements itself; a fused guard's test renders the reads
+  // its loop's condition does, and is keyed alike.
+  return reads.size === 0 ? written : written.map((s) => mapFusedGuardTests(mapStmtExprs(s, read), read));
 }

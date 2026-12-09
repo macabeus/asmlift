@@ -417,8 +417,8 @@ function addressRoots(
  *     both. A cell no rule keeps is pinned, and the poll-store rule judges its write
  *     (contracts.ts `sunkPollStore`): sa3's `Sio32MultiLoadMain`, whose `s32` counter the loop
  *     writes beside its `s32` data read, keeps it by the `int` set the two share, which the lift
- *     cannot see, and declines: the loop also reads the counter plain, which l3/pollpin.ts cannot
- *     show keeps a pinned store. */
+ *     cannot see; l3/pollpin.ts pins the counter's store and its plain read together, which keeps
+ *     both in the loop. */
 function keptBesideMoving(
   ops: readonly Op[],
   moves: (op: Op) => boolean,

@@ -1,12 +1,12 @@
 // UNIT tests for l3/pollpin.ts: the write the effect contract names as moved out of a loop that
 // drives a device is spelled `volatile` (and marked `loopPinned`) rather than refused, each compiler by its
-// own motion, and the contract's refusal stands where no spelling states the qualifier or where a
-// plain read of the cell would still let the compiler's loop pass move the pinned write.
+// own motion, with every plain read of its cell agbcc would merge it into, and the contract's refusal
+// stands where no spelling states the qualifier.
 //
 // Hand-built IR + hand-built AST, as effects-contract.test.ts builds them.
 import { describe, expect, test } from 'vitest';
 
-import { ContractError, assertEffectsPreserved, irEffectsOnce, movedWrites } from '../src/contracts';
+import { ContractError, assertEffectsPreserved, irEffectsOnce, movedAccesses } from '../src/contracts';
 import { type Fn, mkOp, mkValue } from '../src/ir/core';
 import { T } from '../src/ir/types';
 import type { Expr, SFn, Stmt } from '../src/l3/ast';
@@ -82,8 +82,9 @@ const stores = (stmts: readonly Stmt[]): Extract<Stmt, { k: 'store' }>[] =>
   stmts.flatMap((s) =>
     s.k === 'store' ? [s] : s.k === 'while' || s.k === 'dowhile' ? stores(s.body) : s.k === 'if' ? stores(s.then) : [],
   );
-const qualifiedKept = (s: Extract<Stmt, { k: 'store' }>): boolean =>
-  s.loopPinned === true && s.lval.k === 'index' && s.lval.base.k === 'cast' && s.lval.base.volatile === true;
+const pinnedAccess = (e: Expr): boolean =>
+  e.k === 'index' && e.loopPinned === true && e.base.k === 'cast' && e.base.volatile === true;
+const qualifiedKept = (s: Extract<Stmt, { k: 'store' }>): boolean => pinnedAccess(s.lval);
 
 describe('pinMovedWrites', () => {
   test('a plain store agbcc would sink out of a poll is spelled volatile, and the contract passes', () => {
@@ -145,14 +146,37 @@ describe('pinMovedWrites', () => {
 
   // COMPILED on agbcc -O2: `while (*(volatile s32 *)P & 1) ((volatile u16 *)C)[0] = ((u16 *)C)[0] + a;`
   // writes C once after the loop. loop.c merges the qualified store into the plain read met first.
-  test('a plain read of the cell in the loop leaves the refusal standing', () => {
+  // sa3's Sio32MultiLoadMain (`((s32 *)&g)[4] = ((s32 *)&g)[4] + …` in a do-while) compiled to the
+  // same bytes plain, with the store pinned, and with the store and the read pinned.
+  test('a plain read of the cell in the loop is pinned with the store', () => {
     const fn = ir([CELL]);
     const tree = sfn([
       poll([
         { k: 'store', lval: word(CELL), value: { k: 'bin', op: '+', l: word(CELL), r: { k: 'const', value: 1 } } },
       ]),
     ]);
-    expect(() => pinMovedWrites(fn, tree, sinks)).toThrow(ContractError);
+    const [s] = stores(pinMovedWrites(fn, tree, sinks).body);
+    expect(qualifiedKept(s)).toBe(true);
+    expect(s.value.k === 'bin' && pinnedAccess(s.value.l)).toBe(true);
+    // the input tree is not touched
+    const [orig] = stores(tree.body);
+    expect(orig.value.k === 'bin' && pinnedAccess(orig.value.l)).toBe(false);
+    // the read pinned alone is no plain access, and a device read the IR never made
+    expect(() =>
+      assertEffectsPreserved(
+        fn,
+        sfn([
+          poll([
+            {
+              k: 'store',
+              lval: { ...word(CELL, true), loopPinned: true },
+              value: { k: 'bin', op: '+', l: word(CELL, true), r: { k: 'const', value: 1 } },
+            },
+          ]),
+        ]),
+        sinks,
+      ),
+    ).toThrow(/emitted 1 reads/);
     // a qualified read of it is no such access
     const kept = sfn([
       poll([
@@ -194,22 +218,26 @@ describe('pinMovedWrites', () => {
     const x: Expr = { k: 'var', name: 'x' };
     const body = (pinned: Stmt): Stmt[] => [poll([{ k: 'assign', name: 'x', value: word(CELL) }, pinned])];
     const plus1: Expr = { k: 'bin', op: '+', l: x, r: { k: 'const', value: 1 } };
-    const pinned: Stmt = { k: 'store', lval: word(CELL, true), value: plus1, loopPinned: true };
+    const pinned: Stmt = { k: 'store', lval: { ...word(CELL, true), loopPinned: true }, value: plus1 };
     const tree = sfn(body(pinned), ['x']);
-    expect(movedWrites(fn, tree, sinks)).toEqual([pinned]);
-    expect(() => assertEffectsPreserved(fn, tree, sinks)).toThrow(/drives a device register writes memory at an address/);
-    expect(() => pinMovedWrites(fn, sfn(body({ k: 'store', lval: word(CELL), value: plus1 }), ['x']), sinks)).toThrow(
-      ContractError,
+    const read = (tree.body[0] as Extract<Stmt, { k: 'while' }>).body[0] as Extract<Stmt, { k: 'assign' }>;
+    expect(movedAccesses(fn, tree, sinks)).toEqual([pinned, read.value]);
+    expect(movedAccesses(fn, tree, sinks)[1]).toBe(read.value);
+    expect(() => assertEffectsPreserved(fn, tree, sinks)).toThrow(
+      /drives a device register writes memory at an address/,
     );
+    const out = pinMovedWrites(fn, sfn(body({ k: 'store', lval: word(CELL), value: plus1 }), ['x']), sinks);
+    const [x0] = (out.body[0] as Extract<Stmt, { k: 'while' }>).body;
+    expect(x0.k === 'assign' && pinnedAccess(x0.value)).toBe(true);
   });
 
   test('every moved write of the tree is named at once and pinned in one map', () => {
     const OTHER = 0x4000020;
     const fn = ir([CELL, OTHER]);
     const tree = sfn([poll([store(word(CELL), 1), store(word(OTHER), 2)])]);
-    expect(movedWrites(fn, tree, sinks)).toHaveLength(2);
+    expect(movedAccesses(fn, tree, sinks)).toHaveLength(2);
     expect(stores(pinMovedWrites(fn, tree, sinks).body).map(qualifiedKept)).toEqual([true, true]);
-    expect(movedWrites(fn, tree, {})).toEqual([]);
+    expect(movedAccesses(fn, tree, {})).toEqual([]);
   });
 
   test('a pinned store is no device write to the effect count', () => {
@@ -230,7 +258,7 @@ describe('pinMovedWrites', () => {
     const OTHER = 0x4000020;
     const fn = ir([CELL, OTHER]);
     const loop = (): Stmt => ({ k: 'dowhile', cond: pollRead, body: [store(word(CELL))] });
-    const named = (body: Stmt[]) => movedWrites(fn, sfn(body, ['x']), sinks).length;
+    const named = (body: Stmt[]) => movedAccesses(fn, sfn(body, ['x']), sinks).length;
     const x: Expr = { k: 'var', name: 'x' };
     expect(named([loop(), store(word(OTHER))])).toBe(0);
     // a local the function never reads may be deleted, and then what follows it follows the loop
@@ -243,7 +271,7 @@ describe('pinMovedWrites', () => {
     expect(named([{ k: 'if', cond: x, then: [loop()], else: [] }, store(word(OTHER))])).toBe(1);
     expect(named([loop(), loop()])).toBe(1);
     // IDO and KMC hoist the store ahead of the loop whatever follows it
-    expect(movedWrites(fn, sfn([loop(), store(word(OTHER))]), hoists)).toHaveLength(1);
+    expect(movedAccesses(fn, sfn([loop(), store(word(OTHER))]), hoists)).toHaveLength(1);
   });
 
   test('an assignment to a global register variable writes no memory a loop pass moves', () => {
@@ -255,10 +283,10 @@ describe('pinMovedWrites', () => {
     );
     const bump: Stmt = { k: 'assign', name: 'greg_r8', value: { k: 'const', value: 3 } };
     const tree = sfn([poll([bump])]);
-    expect(movedWrites(fn, tree, sinks)).toEqual([]);
+    expect(movedAccesses(fn, tree, sinks)).toEqual([]);
     expect(pinMovedWrites(fn, tree, sinks)).toBe(tree);
     // nor does it keep IDO from hoisting a store beside it, as a write through a symbol would
-    expect(movedWrites(fn, sfn([poll([store(word(CELL)), bump])]), hoists)).toHaveLength(1);
+    expect(movedAccesses(fn, sfn([poll([store(word(CELL)), bump])]), hoists)).toHaveLength(1);
   });
 
   test('the merge rule finds the cell of a global however its address is spelled', () => {
@@ -281,13 +309,35 @@ describe('pinMovedWrites', () => {
     const tree = sfn(
       [
         poll([
-          { k: 'store', lval: u16At(gA, true), value: { k: 'const', value: 1 }, loopPinned: true },
+          { k: 'store', lval: { ...u16At(gA, true), loopPinned: true }, value: { k: 'const', value: 1 } },
           { k: 'assign', name: 'x', value: u16At(offset, false) },
         ]),
       ],
       ['x'],
     );
     expect(() => assertEffectsPreserved(fn, tree, sinks)).toThrow(ContractError);
+    const [, x] = (pinMovedWrites(fn, tree, sinks).body[0] as Extract<Stmt, { k: 'while' }>).body;
+    expect(x.k === 'assign' && x.value.k === 'index' && x.value.loopPinned).toBe(true);
+    // A byte of the halfword is another cell: `rtx_equal_p` compares the MEM's mode, so agbcc merges
+    // nothing into the store, which the byte read conflicts with and keeps.
+    const byte: Expr = {
+      k: 'index',
+      base: { k: 'cast', to: T.ptr(T.u(8)), e: gA },
+      idx: { k: 'const', value: 2 },
+      width: 1,
+      signed: false,
+    };
+    const beside = sfn(
+      [
+        poll([
+          { k: 'store', lval: { ...u16At(gA, true), loopPinned: true }, value: { k: 'const', value: 1 } },
+          { k: 'assign', name: 'x', value: byte },
+        ]),
+      ],
+      ['x'],
+    );
+    expect(movedAccesses(fn, beside, sinks)).toEqual([]);
+    expect(() => assertEffectsPreserved(fn, beside, sinks)).not.toThrow();
   });
 
   test('one read of the IR side serves the query and the count, and the count leaves it as it was', () => {
