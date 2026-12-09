@@ -266,13 +266,17 @@ export function pinPollReads(irBlocks: readonly Block[], target: TargetDescripti
               ? []
               : [...decided.tested].filter((op) => entryReads.some((e) => sameRead(op, e, defOf, true)))),
           ];
-    const candidates = [...new Set([...loop.header.ops, ...past])];
+    // and, in a loop that stores and polls, a read whose value only leaves the loop: nothing in it
+    // uses the value, not an op nor an argument round again, so the structurer would read it once
+    // where it is used past the loop
+    const leaving = stores && decided.tested.size > 0 ? leavingReads(loop, ops) : new Set<Op>();
+    const candidates = [...new Set([...loop.header.ops, ...past, ...leaving])];
     const pinned: Op[] = [];
     for (const op of candidates) {
       if (
         (op.opcode === 'load' || op.opcode === 'aload') &&
         op.attrs.volatile !== true &&
-        (tested === undefined || tested.has(op)) &&
+        (tested === undefined || tested.has(op) || leaving.has(op)) &&
         !(kept?.(op) ?? false) &&
         op.operands.every((o) => invariant(o)) &&
         !fromFrame(op.operands[0]) &&
@@ -324,6 +328,23 @@ export function pinPollReads(irBlocks: readonly Block[], target: TargetDescripti
       }
     }
   }
+}
+
+/** The loop's reads whose value nothing in the loop uses: no op of its blocks takes it, and no
+ *  branch round again passes it. Its value leaves the loop, or nothing reads it. */
+function leavingReads(loop: NaturalLoop, ops: readonly Op[]): Set<Op> {
+  const used = new Set<Value>();
+  for (const b of loop.body) {
+    b.ops.forEach((op) => op.operands.forEach((v) => used.add(v)));
+    for (const e of terminator(b)?.successors ?? []) {
+      if (loop.body.has(e.block)) {
+        e.args.forEach((v) => used.add(v));
+      }
+    }
+  }
+  return new Set(
+    ops.filter((op) => (op.opcode === 'load' || op.opcode === 'aload') && op.results.every((r) => !used.has(r))),
+  );
 }
 
 /** Do two reads read one cell: one opcode, width and displacement, through addresses that are one
