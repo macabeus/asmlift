@@ -37,9 +37,10 @@
  *     plain spelling of it, and IDO 7.1 keeps `while (*(s32 *)A & 3) ((s32 *)B)[1] = a0;`'s read
  *     while moving `while (gF == 0) gW = a0;`'s — so the read is pinned, which is right whichever
  *     the compiler decided, and the store is the poll-store rule's (contracts.ts `sunkPollStore`).
- *     A pinned read the loop's condition renders makes the loop a poll to that rule, which refuses
- *     a plain store no rule proves kept: a counted loop's `u8` bound beside DMA stores (sa3's
- *     `ProcessOamBuffers`) declines though agbcc kept its stores, since a byte read keeps no store
+ *     A pinned read the loop's condition renders makes the loop a poll to that rule, which names
+ *     a plain store no rule proves kept, for l3/pollpin.ts to spell `volatile`: a counted loop's
+ *     `u8` bound beside DMA stores (sa3's `ProcessOamBuffers`) has its stores pinned though agbcc
+ *     kept them plain, since a byte read keeps no store
  *     its addresses prove apart from (`for (;;) { DMA[5] = a0; if (++i >= *(volatile u8 *)&gIdx)
  *     break; }` sinks it), and leaving the bound plain lets `do { …; i++; } while (i < gIdx);` load
  *     it once. KNOWN GAP: a header read no exit tests is left as it was, though `scan_loop` moves it
@@ -416,7 +417,8 @@ function addressRoots(
  *     both. A cell no rule keeps is pinned, and the poll-store rule judges its write
  *     (contracts.ts `sunkPollStore`): sa3's `Sio32MultiLoadMain`, whose `s32` counter the loop
  *     writes beside its `s32` data read, keeps it by the `int` set the two share, which the lift
- *     cannot see, and declines. */
+ *     cannot see, and declines: the loop also reads the counter plain, which l3/pollpin.ts cannot
+ *     show keeps a pinned store. */
 function keptBesideMoving(
   ops: readonly Op[],
   moves: (op: Op) => boolean,
