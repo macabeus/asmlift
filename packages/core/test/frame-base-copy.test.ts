@@ -957,7 +957,7 @@ describe('a frame nothing escapes from is one object where the slot model and an
         '    sp0.word[0] = a0;\n    sp0.word[1] = a1;\n    sp0.word[2] = a2;\n' +
         '    return sp0.half[1] + sp0.byte[a3 + 4];\n',
     );
-    // …where a halfword index has no such subscript, and refuses as before
+    // …where a halfword index has no such subscript, and refuses
     const wide = byValue(
       '\tmov\tr0, sp\n\tldrh\tr0, [r0, #2]\n\tadd\tr1, sp, #0x4\n\tlsl\tr3, r3, #0x1\n\tadd\tr1, r1, r3\n' +
         '\tldrh\tr1, [r1]\n\tadd\tr0, r0, r1\n',

@@ -3596,10 +3596,10 @@ function memberWidths(members: readonly { readonly at: number; readonly width: n
  *  union spells, and a union is spelled for no runtime index wider than a byte (`unionRefusal`) and
  *  over no bytes its views do not tile. Where none is, the halfword read IS the word's low half:
  *  `(u16)((s32 *)sp0)[k / 4]` reads the bytes the machine read, at the type every other access
- *  there makes, so type-based alias analysis has no second type to reorder across. A word qualifies where every fixed access wider than a byte that touches it is a
- *  whole-word access at it or a narrow LOAD of its low-order bytes, and at least one is the
- *  former; a narrow store would write half a word the word read must see, and is not rewritten.
- *  Every one of those accesses is through an address that is this frame's on EVERY path
+ *  there makes, so type-based alias analysis has no second type to reorder across. A word
+ *  qualifies where every fixed access wider than a byte that touches it is a whole-word access at
+ *  it or a narrow LOAD of its low-order bytes, and at least one is the former; a narrow store
+ *  would write half a word the word read must see, and is not rewritten. Every one of those accesses is through an address that is this frame's on EVERY path
  *  (`frameOnly`): a load through a phi that may also hold a global or a device register
  *  (`c ? &u.h : &gHalf`) reads a halfword there, and widened it would read two bytes the machine
  *  never touches, at a type the global's own stores do not alias, so agbcc hoists the read past

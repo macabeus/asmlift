@@ -3686,14 +3686,14 @@ function structureRanked(
   // A FRAME OBJECT DECLARED AS A UNION (`laddrType`) is read and written through the view of each
   // access's own width and extension — `sp0.half[1]`, `sp0.word[0]` — on the object itself, never
   // through a cast on its storage: a cast there is the spelling agbcc may read stale, and the
-  // union is declared because it does not. The audit admitted only accesses at a fixed offset on
-  // the object and aligned to their own width (frame-objects.ts `unionRefusal`), so a view names
-  // each one; an access with none is an internal error, not a decline to fall back from.
+  // union is declared because it does not. The audit admitted on the object itself only accesses
+  // at a fixed offset aligned to their own width (frame-objects.ts `unionRefusal`), so a view names
+  // each one; an access with none is an internal error, not a decline to fall back from. A BYTE
+  // at a runtime index off the object, its address the object plus terms through `add`s alone, is
+  // a subscript of the byte view: `sp0.byte[i + 4]`, the terms in their order and the constants
+  // summed last. A byte is alias set 0 under any spelling; the view keeps the union's name the
+  // base of every access the audit admitted (contracts.ts `assertFrameUnionsViewed`).
   //
-  // …and a BYTE at a runtime index off the object, its address the object plus terms through
-  // `add`s alone, is a subscript of the byte view: `sp0.byte[i + 4]`, the terms in their order and
-  // the constants summed last. A byte is alias set 0 under any spelling; the view keeps the union's
-  // name the base of every access the audit admitted (contracts.ts `assertFrameUnionsViewed`).
   // The element of the frame union `d` an access of `width` bytes at byte `at` names, through the
   // view of its width (`idx` its subscript; the element's own index where null). It is spelled at
   // the VIEW's type, never through a cast on the view: a subscript at another type prints through
