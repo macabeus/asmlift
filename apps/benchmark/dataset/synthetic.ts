@@ -23265,6 +23265,91 @@ export const SYNTHETIC: SynthSpec[] = [
       five: { params: ['s32', 's32', 's32', 's32', 's32'], returnsVoid: true },
     },
   },
+  //  39j. stkidx_pst / stkidx_krh / stkidx_kr2 / stkidx_kr3 — a base agbcc forms BELOW SP. agbcc
+  //      prints a constant move down as `sub` (thumb.md addsi3), so `u32 *p = a - 1` with `a` at
+  //      [sp,#0) is `mov r2, sp / sub r2, #0x4`. On Thumb the locals start at sp and nothing of the
+  //      frame lies beneath it, so the base is `a`'s address moved down (target.ts
+  //      `captureBelowLocalsRebases`). stkidx_pst stores through it at a runtime index; stkidx_krh
+  //      hands it to a K&R `kr` that is staged no stack word, so what `kr` receives is the array from
+  //      [sp,#0] up. stkidx_kr2 and stkidx_kr3 are their CONTROLS, soundness pins that decline on
+  //      agbcc: `p = a - 2` (`mov r2, sp / sub r2, #0x4`) and `(a - 3)[i]` (`add r0, r0, sp / add r0,
+  //      #0x4 / sub r0, #0xc`), with `a` at [sp,#4), read through a base below sp beside a fifth word
+  //      staged at [sp,#0] for `kr`, which nothing sizes: the read proves no local there.
+  {
+    sym: 'stkidx_pst',
+    src:
+      'extern u32 gA, gB, gC;\n' +
+      'void use(u32 x, s32 i);\n' +
+      'void stkidx_pst(s32 i)\n' +
+      '{\n' +
+      '    u32 a[2];\n' +
+      '    u32 *p = a - 1;\n' +
+      '    a[0] = gA;\n' +
+      '    a[1] = gB;\n' +
+      '    p[i] = gC;\n' +
+      '    use(a[0], a[1]);\n' +
+      '}',
+    features: ['variable-index', 'pointer'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'],
+    ctx: 'extern u32 gA, gB, gC;\nvoid use(u32 x, s32 i);\nvoid stkidx_pst(s32 i);',
+    proto: { stkidx_pst: { params: ['s32'], returnsVoid: true }, use: { params: ['u32', 's32'], returnsVoid: true } },
+  },
+  {
+    sym: 'stkidx_krh',
+    src:
+      'extern u32 gA, gB;\n' +
+      'int kr();\n' +
+      'int stkidx_krh(s32 i)\n' +
+      '{\n' +
+      '    u32 a[2];\n' +
+      '    u32 *p = a - 1;\n' +
+      '    a[0] = gA;\n' +
+      '    a[1] = gB;\n' +
+      '    kr(p);\n' +
+      '    return p[i];\n' +
+      '}',
+    features: ['variable-index', 'pointer'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'],
+    ctx: 'extern u32 gA, gB;\nint kr();\nint stkidx_krh(s32 i);',
+    proto: { stkidx_krh: { params: ['s32'] }, kr: { returns: 'int' } },
+  },
+  {
+    sym: 'stkidx_kr2',
+    src:
+      'extern u32 gA, gB, gC;\n' +
+      'int kr();\n' +
+      'int stkidx_kr2(s32 i)\n' +
+      '{\n' +
+      '    u32 a[3];\n' +
+      '    u32 *p = a - 2;\n' +
+      '    a[0] = gA;\n' +
+      '    a[1] = gB;\n' +
+      '    a[2] = gC;\n' +
+      '    return kr(1, 2, 3, 4, p[i]);\n' +
+      '}',
+    features: ['variable-index', 'multi-arg'],
+    toolchains: ['agbcc'],
+    ctx: 'extern u32 gA, gB, gC;\nint kr();\nint stkidx_kr2(s32 i);',
+    proto: { stkidx_kr2: { params: ['s32'] }, kr: { returns: 'int' } },
+  },
+  {
+    sym: 'stkidx_kr3',
+    src:
+      'extern u32 gA, gB, gC;\n' +
+      'int kr();\n' +
+      'int stkidx_kr3(s32 i)\n' +
+      '{\n' +
+      '    u32 a[3];\n' +
+      '    a[0] = gA;\n' +
+      '    a[1] = gB;\n' +
+      '    a[2] = gC;\n' +
+      '    return kr(1, 2, 3, 4, (a - 3)[i]);\n' +
+      '}',
+    features: ['pointer', 'multi-arg'],
+    toolchains: ['agbcc'],
+    ctx: 'extern u32 gA, gB, gC;\nint kr();\nint stkidx_kr3(s32 i);',
+    proto: { stkidx_kr3: { params: ['s32'] }, kr: { returns: 'int' } },
+  },
   //  39b. stkidx_below — the CONTROL of item 39's bound, a soundness pin that declines. `u32 *p = a
   //      - 1` (the 1-based table idiom) with `u32 a[3]` at [sp,#4] bases `p[i]` at [sp,#0], beneath the
   //      array, and a K&R call takes a fifth argument staged there after the read. The read's base
