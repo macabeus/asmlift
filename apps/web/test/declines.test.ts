@@ -927,7 +927,8 @@ describe('THE ANCHOR — the committed artifact leaves nothing unclassified', ()
     // (`tst`, arithmetic flags, a call) is hand-written asm.
     'non-compare-flags',
     // every row's moved poll-loop store lifts spelled `volatile` (l3/pollpin.ts). What still
-    // declines, a global assigned by name whose stores the IR makes at no one width, is pinned in
+    // declines — a global assigned by name whose stores the IR makes at no one width, a global read
+    // by its bare name in the loop, a store to a struct member narrower than a word — is pinned in
     // packages/core/test/pollpin.test.ts.
     'poll-store',
     'pool-word-shape',

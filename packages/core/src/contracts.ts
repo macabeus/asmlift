@@ -421,9 +421,11 @@ export type MemoryWrite = Extract<Stmt, { k: 'store' } | { k: 'assign' }>;
 type Write = MemoryWrite;
 
 /** What the loop pass moves out of a loop that drives a device ({@link sunkPollStore}): a write,
- *  or a plain read of the cell a named store writes, which agbcc merges the store into and moves
- *  with it ({@link sunkStore}). */
-export type MovedAccess = Write | Access;
+ *  a plain read of the cell a named store writes, which agbcc merges the store into and moves
+ *  with it ({@link sunkStore}), or another plain read at an address the loop never changes, which
+ *  the compiler loads once ahead of it ({@link invariantReads}): an access, or a global's bare
+ *  name. */
+export type MovedAccess = Write | Access | Extract<Expr, { k: 'var' }>;
 
 /** A write to memory the tree spells plain: a store through no qualified pointer, or an assignment
  *  to a global's bare name, which the qualifier its declaration may carry is not in the tree for.
@@ -539,10 +541,46 @@ function movedWrite(s: Loop, motion: 'sinks' | 'hoists', ctx: TreeContext): Move
     return inner;
   }
   const assigned = new Set(assignsIn([...stmts]).map((a) => a.name));
-  return [
-    ...inner,
-    ...(motion === 'hoists' ? hoistedStore(stmts, assigned, ctx) : sunkStore(stmts, exprs, assigned, ctx)),
-  ];
+  const own = motion === 'hoists' ? hoistedStore(stmts, assigned, ctx) : sunkStore(stmts, exprs, assigned, ctx);
+  return [...inner, ...new Set([...own, ...(own.length > 0 ? invariantReads(exprs, stmts, assigned, ctx) : [])])];
+}
+
+/** The plain reads at an address the loop never changes, in a loop one of whose writes the
+ *  compiler moves ({@link movedWrite}): each a read the compiler may load once, ahead of the loop,
+ *  where the machine read it each time round. COMPILED with agbcc -O2, `while (*(vu16 *)0x4000006
+ *  != 160) { *(vu16 *)A = a; s += *(vs32 *)0x3000010; }` reads 0x3000010 in the loop, and the same
+ *  loop with that read plain loads it once ahead of it, whether A is 0x4000004, a plain store, or
+ *  0x3000012, inside the word read (its alias set orders no halfword store before it). The
+ *  poll-read pin (frontend/poll-reads.ts) pins only the reads a loop that stores tests, and leaves
+ *  the rest to the refusal of the write the loop moves, which l3/pollpin.ts answers by pinning that
+ *  write: so these are named with it, for the pin to qualify alike, or, a global read by its bare
+ *  name having no access to qualify, to refuse. A qualified read only forbids motion, so the pin is
+ *  correct C whatever kept the read. A store's target is no read, nor is the element a dot member
+ *  selects from, a part of the member's one access. */
+function invariantReads(
+  exprs: readonly Expr[],
+  stmts: readonly Stmt[],
+  assigned: ReadonlySet<string>,
+  ctx: TreeContext,
+): (Access | Extract<Expr, { k: 'var' }>)[] {
+  const fixed = (e: Expr): boolean =>
+    e.k !== 'call' &&
+    e.k !== 'index' &&
+    e.k !== 'field' &&
+    e.k !== 'postincr' &&
+    !(e.k === 'var' && assigned.has(e.name) && !ctx.literalLocals.has(e.name)) &&
+    exprChildren(e).every(fixed);
+  const targets = new Set<Expr>(everyStmt(stmts).flatMap((st) => (st.k === 'store' ? [st.lval] : [])));
+  const selected = new Set<Expr>(exprs.flatMap((e) => (e.k === 'field' && fieldSpellsDot(e) ? [e.base] : [])));
+  return exprs.filter((e): e is Access | Extract<Expr, { k: 'var' }> =>
+    e.k === 'var'
+      ? !ctx.locals.has(e.name) && !ctx.registers.has(e.name) && !ctx.declared.has(e.name) && !ctx.addresses.has(e.name)
+      : (e.k === 'index' || e.k === 'field') &&
+        !targets.has(e) &&
+        !selected.has(e) &&
+        !qualifiedAccessChain(e) &&
+        exprChildren(e).every(fixed),
+  );
 }
 
 /** agbcc's half of {@link movedWrite}: the writes `load_mems` keeps in a register for the loop and

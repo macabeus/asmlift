@@ -8,7 +8,7 @@ import { describe, expect, test } from 'vitest';
 
 import { ContractError, assertEffectsPreserved, irEffectsOnce, movedAccesses } from '../src/contracts';
 import { type Fn, mkOp, mkValue } from '../src/ir/core';
-import { T } from '../src/ir/types';
+import { type IrType, T } from '../src/ir/types';
 import type { Expr, SFn, Stmt } from '../src/l3/ast';
 import { pinMovedWrites } from '../src/l3/pollpin';
 
@@ -338,6 +338,87 @@ describe('pinMovedWrites', () => {
     );
     expect(movedAccesses(fn, beside, sinks)).toEqual([]);
     expect(() => assertEffectsPreserved(fn, beside, sinks)).not.toThrow();
+  });
+
+  // COMPILED on agbcc -O2: `while (*(vu16 *)0x4000006 != 160) { *(vu16 *)A = a; s += *(vs32
+  // *)0x3000010; }` reads 0x3000010 each time round, and with that read plain loads it once ahead of
+  // the loop, whether A is 0x4000004 or 0x3000012 (inside the word read): a poll-store pin that left
+  // the read plain would print that loop.
+  test('a plain read at a fixed address beside a moved store is pinned with it', () => {
+    const RAM = 0x3000010;
+    const half = (addr: number): Extract<Expr, { k: 'index' }> => ({
+      k: 'index',
+      base: { k: 'cast', to: T.ptr(T.u(16)), e: { k: 'const', value: addr } },
+      idx: { k: 'const', value: 0 },
+      width: 2,
+      signed: false,
+    });
+    for (const at of [CELL, RAM + 2]) {
+      const fn = ir([at]);
+      const tree = sfn(
+        [
+          poll([
+            { k: 'store', lval: half(at), value: { k: 'var', name: 'a' } },
+            { k: 'assign', name: 's', value: word(RAM) },
+          ]),
+        ],
+        ['a', 's'],
+      );
+      const [, s] = (pinMovedWrites(fn, tree, sinks).body[0] as Extract<Stmt, { k: 'while' }>).body;
+      expect(s.k === 'assign' && pinnedAccess(s.value)).toBe(true);
+      const [h] = (pinMovedWrites(fn, tree, hoists).body[0] as Extract<Stmt, { k: 'while' }>).body;
+      expect(h.k === 'store' && pinnedAccess(h.lval)).toBe(true);
+    }
+    // a loop whose stores are kept names no read: the poll-read pin owns its reads
+    const kept = sfn([poll([store(word(CELL, true)), { k: 'assign', name: 's', value: word(RAM) }])], ['s']);
+    expect(movedAccesses(ir(), kept, sinks)).toEqual([]);
+  });
+
+  // COMPILED on agbcc -O2: `extern volatile s32 gW; while (*(vu16 *)0x4000006 != 160) gW = gW + x;`
+  // keeps the read and the store in the loop. A global read by its bare name has no access node to
+  // qualify, so neither is pinned and the contract's refusal stands; so too for another global's.
+  test('a global read by its bare name beside a moved store is refused', () => {
+    const gW: Expr = { k: 'var', name: 'gW' };
+    const bump = (read: Expr): Stmt[] => [
+      poll([{ k: 'assign', name: 'gW', value: { k: 'bin', op: '+', l: read, r: { k: 'var', name: 'x' } } }]),
+    ];
+    for (const read of [gW, { k: 'var', name: 'gOther' } satisfies Expr]) {
+      expect(() => pinMovedWrites(ir(['gW']), sfn(bump(read), ['x']), sinks)).toThrow(
+        /a loop that drives a device register writes memory at an address/,
+      );
+    }
+    expect(() =>
+      pinMovedWrites(
+        ir([CELL]),
+        sfn([poll([store(word(CELL)), { k: 'exprstmt', value: { k: 'var', name: 'gOther' } }])]),
+        hoists,
+      ),
+    ).toThrow(ContractError);
+  });
+
+  // COMPILED on agbcc -O2: `((volatile struct S *)p)->field_6 = a;` is `ldrh; strh`, and
+  // `((volatile u16 *)p)[3] = a;` a lone `strh`. A volatile member store's own read is in the tree
+  // already, as the dead read the frontend renders, so a member pin would read the cell twice.
+  test('a struct member narrower than a word is not pinned, and the refusal stands', () => {
+    const S: IrType = {
+      kind: 'struct',
+      name: 'S',
+      size: 16,
+      fields: [
+        { name: 'field_6', off: 6, type: T.u(16) },
+        { name: 'field_12', off: 12, type: T.s(32) },
+      ],
+    };
+    const p: Expr = { k: 'var', name: 'p' };
+    const member = (name: string): Stmt => ({
+      k: 'store',
+      lval: { k: 'field', base: p, name },
+      value: { k: 'const', value: 1 },
+    });
+    const tree = (name: string): SFn => ({ ...sfn([poll([member(name)])]), params: [{ name: 'p', type: T.ptr(S) }] });
+    expect(() => pinMovedWrites(ir(), tree('field_6'), sinks)).toThrow(ContractError);
+    const [w] = (pinMovedWrites(ir(), tree('field_12'), sinks).body[0] as Extract<Stmt, { k: 'while' }>).body;
+    expect(w.k === 'store' && w.lval.k === 'field' && w.lval.loopPinned).toBe(true);
   });
 
   test('one read of the IR side serves the query and the count, and the count leaves it as it was', () => {

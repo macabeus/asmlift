@@ -25,8 +25,11 @@
 // agbcc moves a qualified write with a plain access of its cell (contracts.ts `mergedWithPlain`),
 // so the contract names that cell's plain reads too and they are pinned together (sa3's
 // `Sio32MultiLoadMain`: `((s32 *)&g)[4] = ((s32 *)&g)[4] + …` takes the qualifier on both sides).
-// A bare global's name read beside a store through its address has no access node to qualify, and
-// stays refused.
+// Every other plain read at a fixed address in such a loop is named too (contracts.ts
+// `invariantReads`): the compiler loads it once ahead of the loop, and the poll-read pin
+// (frontend/poll-reads.ts) leaves it to the refusal this pass answers. A global read by its bare
+// name has no access node to qualify, so a loop that reads one, its written global's or another's,
+// stays refused: where any named access has no spelling, nothing is pinned.
 //
 // HOW IT IS SPELLED. A store through an indexed access takes the qualifier on its deref cast
 // (volstore.ts `qualifiedAccess`), a struct member through the pointer it is reached by
@@ -38,8 +41,9 @@
 //
 // REFUSES, leaving the contract's own refusal standing, where no spelling states the qualifier: a
 // member of a named global (`gSym.f`, whose declaration owns its qualifiers), a member whose
-// pointer has no type to cast, and a global whose stores the IR makes at more than one width or at
-// none.
+// pointer has no type to cast, a store to a member narrower than a word (agbcc reads it first, so
+// the pin would add a read), a global read by its bare name, and a global whose stores the IR makes
+// at more than one width or at none.
 import {
   type EffectBehaviors,
   type IrEffects,
@@ -47,10 +51,11 @@ import {
   assertEffectsPreserved,
   irEffectsOnce,
   movedAccesses,
+  qualifiedAccessChain,
 } from '../contracts';
 import { globalCellOf } from '../ir/alias';
 import type { Fn, Op, Value } from '../ir/core';
-import { type IrType, T, scalarTypeForAccess } from '../ir/types';
+import { type IrType, T, intWidth, scalarTypeForAccess } from '../ir/types';
 import {
   type Expr,
   type SFn,
@@ -84,16 +89,20 @@ export function pinMovedWrites(
   const pins = new Map<Stmt, Stmt>();
   const readPins = new Map<Expr, Expr>();
   for (const a of moved) {
+    if (a.k === 'store' && qualifiedAccessChain(a.lval)) {
+      continue; // named for the plain access of its cell beside it, which is pinned instead
+    }
+    const pinned = a.k === 'store' || a.k === 'assign' ? pinnedWrite(a, fn, typeOf) : pinnedAccess(a, typeOf);
+    if (pinned === null) {
+      // A read the contract names beside a moved write is refused only through that write: an
+      // access left plain while its loop's writes are pinned would let the loop through.
+      assertEffectsPreserved(fn, sfn, behaviors, ir());
+      return sfn;
+    }
     if (a.k === 'store' || a.k === 'assign') {
-      const pinned = pinnedWrite(a, fn, typeOf);
-      if (pinned !== null) {
-        pins.set(a, pinned);
-      }
+      pins.set(a, pinned as Stmt);
     } else {
-      const pinned = pinnedAccess(a, typeOf);
-      if (pinned !== null) {
-        readPins.set(a, pinned);
-      }
+      readPins.set(a, pinned as Expr);
     }
   }
   const tree = pins.size === 0 && readPins.size === 0 ? sfn : { ...sfn, body: replaced(sfn.body, pins, readPins) };
@@ -118,6 +127,16 @@ function pinnedWrite(w: MemoryWrite, fn: Fn, typeOf: (x: Expr) => IrType | undef
       loopPinned: true,
     };
     return { k: 'store', lval, value: w.value };
+  }
+  // agbcc reads a `volatile` struct member narrower than a word before it stores it (COMPILED -O2:
+  // `((volatile struct S *)p)->field_6 = a;` is `ldrh; strh`, `((volatile u16 *)p)[3] = a;` a lone
+  // `strh`). The machine's own read is already in the tree, as the dead read the frontend renders,
+  // so a member pin would read the cell twice where the machine read it once.
+  if (w.lval.k === 'field') {
+    const t = typeOf(w.lval);
+    if (t === undefined || (intWidth(t) ?? 32) < 32) {
+      return null;
+    }
   }
   const lval = pinnedAccess(w.lval, typeOf);
   return lval === null ? null : { ...w, lval };

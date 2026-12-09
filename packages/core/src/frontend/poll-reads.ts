@@ -36,7 +36,9 @@
  *     `while (((volatile s32 *)0x40000d4)[2] & M) ((s32 *)0x40000d4)[5] = a0;`'s read but moves the
  *     plain spelling of it, and IDO 7.1 keeps `while (*(s32 *)A & 3) ((s32 *)B)[1] = a0;`'s read
  *     while moving `while (gF == 0) gW = a0;`'s — so the read is pinned, which is right whichever
- *     the compiler decided, and the store is the poll-store rule's (contracts.ts `sunkPollStore`).
+ *     the compiler decided, and the store is the poll-store rule's (contracts.ts `sunkPollStore`),
+ *     which names with a store it moves the loop's other plain reads at fixed addresses
+ *     (`invariantReads`), for l3/pollpin.ts to pin with it.
  *     A pinned read the loop's condition renders makes the loop a poll to that rule, which names
  *     a plain store no rule proves kept, for l3/pollpin.ts to spell `volatile`: a counted loop's
  *     `u8` bound beside DMA stores (sa3's `ProcessOamBuffers`) has its stores pinned though agbcc
