@@ -604,9 +604,8 @@ export function Playground({
             <div className="rounded-lg border border-sky-900/60 bg-sky-950/30 p-3 text-xs leading-relaxed">
               <p className="mb-1.5 font-semibold text-sky-300">
                 {fitted.length} callee declaration{fitted.length > 1 ? 's' : ''} fitted to this assembly — no
-                declaration names {fitted.length > 1 ? 'these callees' : 'this callee'}, and a float crosses the
-                call only beside {fitted.length > 1 ? 'these' : 'this one'} (without it, C promotes the float to a
-                double):
+                declaration names {fitted.length > 1 ? 'these callees' : 'this callee'}, and a float crosses the call
+                only beside {fitted.length > 1 ? 'these' : 'this one'} (without it, C promotes the float to a double):
               </p>
               <pre className="font-mono text-sky-200/90">{renderDeclarations(fitted).trimEnd()}</pre>
             </div>
