@@ -8813,6 +8813,36 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'void dmakloop(s32 n, u32 src, u32 dst);',
     proto: { dmakloop: { params: ['s32', 'u32', 'u32'], returnsVoid: true } },
   },
+  // A `do … while` WHOSE END NO LABEL FOLLOWS keeps every store in it on agbcc: `prescan_loop` gives
+  // `load_mems` no cell of a loop where the insn after it is not a label (contracts.ts
+  // `unlabelledExitsOf`), here the end of a function with no other `return`. So the global's
+  // read-modify-write stays plain beside the DMA stores, as the machine made it each time round; the
+  // count's merge rule would refuse it pinned beside its own plain read, and does not judge it.
+  {
+    sym: 'dmadoloop',
+    src:
+      'extern u32 gDmaCount;\nvoid dmadoloop(s32 n, u32 src)\n{\n    do {\n' +
+      '        ((volatile u32 *)0x40000d4)[0] = src;\n        ((volatile u32 *)0x40000d4)[2] = 0x80000010;\n' +
+      '        ((volatile u32 *)0x40000d4)[2];\n        gDmaCount = gDmaCount + 3;\n    } while (--n >= 0);\n}',
+    features: ['device-access', 'global'],
+    toolchains: ['agbcc'],
+    ctx: 'extern u32 gDmaCount;\nvoid dmadoloop(s32 n, u32 src);',
+    proto: { dmadoloop: { params: ['s32', 'u32'], returnsVoid: true } },
+  },
+  // …and a global REGISTER variable bumped in a loop that drives the device: the assignment sets r8
+  // and writes no memory, so no loop pass moves it and nothing pins it (contracts.ts `globalWrite`),
+  // while the two DMA stores beside it are pinned.
+  {
+    sym: 'grv_dmaloop',
+    src:
+      'register int g __asm__("r8");\nvoid grv_dmaloop(int n, unsigned int src)\n{\n    while (n >= 0) {\n' +
+      '        ((volatile unsigned int *)0x40000d4)[0] = src;\n' +
+      '        ((volatile unsigned int *)0x40000d4)[2] = 0x80000010;\n        g = g + 3;\n        n--;\n    }\n}',
+    features: ['device-access', 'global'],
+    toolchains: ['agbcc'],
+    ctx: 'void grv_dmaloop(int n, unsigned int src);',
+    proto: { grv_dmaloop: { params: ['int', 'unsigned int'], returnsVoid: true } },
+  },
   {
     sym: 'pollentry',
     src:
