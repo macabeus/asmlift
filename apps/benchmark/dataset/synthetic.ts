@@ -2974,6 +2974,15 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['agbcc'],
     ctx: 'int fcallw(float,float);',
   },
+  // A called name whose stored word is also read: its bare name is the function's address, so the
+  // read is spelled through a cast, `*(s32 *)&g1` (core structure.ts `scalarGlobals`).
+  {
+    sym: 'callrd',
+    src: 'void g1(int);\nint callrd(int a){ g1(a); return *(int*)g1; }',
+    features: ['global', 'cast'],
+    toolchains: [...FIVE],
+    ctx: 'int callrd(int);',
+  },
   {
     sym: 'divcall',
     src: 'void gv();\nvoid divcall(int a,int b){ gv(a/b); }',
