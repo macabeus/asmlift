@@ -193,7 +193,8 @@ export function assertResolved(sfn: SFn): void {
 //     function that counts nothing but such accesses is not judged for poll stores. KNOWN GAP:
 //     `sunkStore` has no keep for a poll through a pointer read from memory or a join of symbols,
 //     beside which agbcc keeps a byte store in the loop (`while (*gP != 160) gCount = 5;`), and
-//     refuses that loop in a function that counts anything else.
+//     names that store in a function that counts anything else, so l3/pollpin.ts spells it
+//     volatile: correct C, where the plain spelling would have kept the bytes.
 /** Executions per key: `call:<target>`, or `call:(*pointer)` for every call through a register;
  *  `device:r:<0xaddress>` for a pinned read and `device:w:<0xaddress>` for a pinned write, with `?`
  *  for the address where the counting side cannot read one; `declared:<object>`; or, on the tree
@@ -446,8 +447,10 @@ const plainWrite = (s: Stmt, ctx: TreeContext): s is Write =>
  *  or a `volatile` global the lift cannot see. Spelled plain, the recompile writes it once, after
  *  the loop, or never on a run that does not go round, and its read counts are unchanged.
  *
- *  Judged over the tree as the recompile would read it, and REFUSED UNLESS THE TREE PROVES THE
- *  WRITE KEPT ({@link movedWrite}). Only a loop that drives a device is judged, the family the
+ *  Judged over the tree as the recompile would read it, and NAMED UNLESS THE TREE PROVES THE
+ *  WRITE KEPT ({@link movedWrite}): the count throws a {@link MovedWriteError} carrying it, which
+ *  l3/pollpin.ts answers by spelling that write `volatile` (`kept`, which no longer names it) and
+ *  which stands as the refusal where no spelling can. Only a loop that drives a device is judged, the family the
  *  device pin exists for: a poll, whether its condition reads the register or its own body reads it
  *  into a local the condition tests (a rotated `v0 = REG; while (v0 & M) { …; v0 = REG; }`), and a
  *  loop whose own body renders a pinned access ({@link drivesDevice}), whatever its condition
@@ -806,8 +809,8 @@ function countEffects(
       effectsInExpr(s.fusedGuard.test, test, ctx);
       const cond = deviceReads(own);
       // Credited in a loop that writes plain too: its condition renders the credited read, so the
-      // loop is a poll, and {@link sunkPollStore} has refused every write in it the compiler's loop
-      // pass moves. What it lets through stays in the loop, as IDO keeps `while (REG & 3) { B[5] =
+      // loop is a poll, and {@link sunkPollStore} has named every write in it the compiler's loop
+      // pass moves, which is refused or pinned (l3/pollpin.ts). What it lets through stays in the loop, as IDO keeps `while (REG & 3) { B[5] =
       // a0; C[2] = a1; }`'s two stores.
       const credit = new Map([...deviceReads(test)].map(([k, n]) => [k, Math.min(n, cond.get(k) ?? 0)] as const));
       const copies = ctx.fusedCopies.get(s.fusedGuard.site) ?? [];
