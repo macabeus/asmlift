@@ -1029,9 +1029,15 @@ export interface FrameLayoutBehaviors {
   // update-form copy, `addi r5,r1,4 / stwu r0,8(r5)`; kmc's `*++p` from `a - 1`). An O32 copy of a
   // struct passed by value into the outgoing area steps a pointer too, but from a capture IN that
   // area, so its first store lands beneath the locals and refuses.
-  // Absent (Thumb) => such a capture refuses: agbcc adds an array's offset after the index, so it
-  // forms no such base (`corpus/agbcc-indexed.s`), and a pointer the source forms below its array
-  // is at a word an outgoing argument may own (`stagedStackWordReachesOnlyItsCall`).
+  // On Thumb the locals start at sp (agbcc's outgoing words are [sp,#0) up, inside the area the
+  // frontend owns), so "below the locals" is below sp itself: agbcc moves a capture down with `sub`
+  // (thumb.md addsi3 prints a negative constant so), `u32 *p = a - 1` with `a` at [sp,#0) as `mov
+  // r5, sp / sub r5, #0x4`, and `(b - 3)[i]` as the index sum moved down after it
+  // (`corpus/agbcc-indexed.s` `sub*`). Nothing of the frame lies there. A base formed beneath an
+  // array higher up, at [sp,#0) or above, is no capture below the locals and stays with the
+  // outgoing-argument analysis's indexed-read bound (`stagedStackWordReachesOnlyItsCall`), which
+  // keeps a K&R call's word staged beside it (stkidx_below, and `subkr2`/`subkr3` below sp).
+  // Absent => such a capture refuses.
   captureBelowLocalsRebases?: boolean;
   // WHERE AN O32 FUNCTION KEEPS ITS LOCALS in the one frame `addiu sp,sp,-N` reserves — the area
   // the MIPS frontend hands the frame-object audit as `ownedLocals`/`declaredLocals`. Below it
@@ -1841,6 +1847,9 @@ export const ARMV4T_AGBCC: TargetDescription = {
     escapedFrameAddressNamesALocal: true,
     // off calls.c's staging order, measured by `test/corpus/agbcc-indexed.s` `below*` (see the field)
     stagedStackWordReachesOnlyItsCall: true,
+    // compiled: `test/corpus/agbcc-indexed.s` `sub*` form `a - 1` as `mov rD, sp / sub rD, #0x4`
+    // and `(b - 3)[i]` as an index sum moved down (see the field)
+    captureBelowLocalsRebases: true,
     // agbcc's `*call_indirect` and `*call_value_indirect` emit `bl _call_via_%0` (gcc/thumb.md:997-1021),
     // and libgcc defines `_call_via_<reg>` as `bx <reg>` for r0-r9, sl, fp, ip, sp and lr
     // (libgcc/lib1thumb.asm:595-633). Neither `sp` (the frame) nor `lr` (which the `bl` itself

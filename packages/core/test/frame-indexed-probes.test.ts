@@ -432,4 +432,35 @@ describe('a base agbcc forms below sp', () => {
       );
     }
   });
+
+  // Nothing of this frame lies below sp, so the base is the array's address moved down
+  // (`captureBelowLocalsRebases`): the locals are kept as one object and the capture rebased onto it
+  test('rebased onto the array above it, a read, a store, a walk and a hand-off through it lift', () => {
+    const lifted = (fn: string) => decompile(fn, source(fn), ARMV4T_AGBCC, { prototypes: PROTOS }).source;
+    const hand = lifted('subhand');
+    expect(hand).toContain('usep((u32)sp0 + -4);');
+    expect(hand).toContain('use1(((s32 *)((u32)sp0 + -4))[a0]);');
+    expect(lifted('subst')).toContain('((s32 *)((u32)sp0 + -4))[a0] = gC;');
+    expect(lifted('subbm3')).toContain('use(((s32 *)((u32)sp0 + -4))[a0], p0[a0]);');
+    expect(lifted('subprew')).toMatch(/v1 = \(s32 \*\)\(\(u32\)sp0 \+ -4\);[^]*\*\(v1 \+ 1\) = v0 \+ v2;/);
+  });
+
+  // `p = a - 2` and `(a - 3)[i]` with `a` at [sp,#4], beneath which `kr`'s fifth word is staged at
+  // [sp,#0]: the read is based below sp, which proves no local at [sp,#0], and `kr` sizes nothing
+  test('beside a word staged for a K&R call, it declines', () => {
+    for (const fn of ['subkr2', 'subkr3']) {
+      expect(() => decompile(fn, source(fn), ARMV4T_AGBCC, { prototypes: PROTOS })).toThrow(
+        /the store to \[sp,#0\] is never reloaded/,
+      );
+    }
+  });
+
+  // `kr(a - 1)` stages no word: r0 alone carries the base, so what `kr` receives reaches the array
+  // from [sp,#0] up, the escape the outgoing-argument analysis reads, and the lifted call re-proves
+  // it with the capture below sp (`recheckEscapesReliedOn`)
+  test('handed to a K&R call that stages no word, it lifts', () => {
+    const krh = decompile('subkrh', source('subkrh'), ARMV4T_AGBCC, { prototypes: PROTOS }).source;
+    expect(krh).toContain('kr((u32)sp0 + -4);');
+    expect(krh).toContain('return ((s32 *)((u32)sp0 + -4))[a0];');
+  });
 });

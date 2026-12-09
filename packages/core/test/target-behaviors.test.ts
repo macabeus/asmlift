@@ -36,6 +36,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     oneWordFrameIsTheCapturedObject: true,
     escapedFrameAddressNamesALocal: true,
     stagedStackWordReachesOnlyItsCall: true,
+    captureBelowLocalsRebases: true,
     // CallBehaviors
     eightByteReturnScratch: 'r2',
     callThunks: {

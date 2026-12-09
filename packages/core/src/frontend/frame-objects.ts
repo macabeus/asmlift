@@ -3150,10 +3150,14 @@ function recheckWholeFramePremise({
  *  without the escapes), each offset it read must reach a call operand or a word store outside the
  *  frame in the lifted function too. It catches an arity that shrinks after the event was read
  *  without passing the lowering's `CallSite.leftOut` question. Same two arms, same width as the
- *  licence they re-prove. */
+ *  licence they re-prove. A capture handed out BELOW the offset re-proves it as well, its receiver
+ *  reaching from there up: the Thumb frontend reads one below sp (`mov r5, sp / sub r5, #0x4`, `a -
+ *  1` with `a` at [sp,#0)) as an escape of the frame from [sp,#0] up, as no frame word lies
+ *  beneath. */
 function recheckEscapesReliedOn(offsets: ReadonlySet<number>, uses: FrameUses | undefined, fail: Refuse): void {
+  const reaches = (handed: ReadonlySet<number>, off: number): boolean => [...handed].some((k) => k <= off);
   for (const off of offsets) {
-    if (uses === undefined || (!uses.passedToCallee.has(off) && !uses.publishedOutward.has(off))) {
+    if (uses === undefined || (!reaches(uses.passedToCallee, off) && !reaches(uses.publishedOutward, off))) {
       fail(
         `the outgoing-argument analysis set aside the stores from [sp,#${off}] up on that address escaping, and in the ` +
           'lifted function no call takes it and no word store publishes it outside this frame — so nothing rules out ' +
