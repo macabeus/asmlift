@@ -926,6 +926,10 @@ describe('THE ANCHOR — the committed artifact leaves nothing unclassified', ()
     // `cmn_field`/`cmn_eq` MATCH on agbcc, and `cmn_ult` declines under `cmn-carry`. What is left
     // (`tst`, arithmetic flags, a call) is hand-written asm.
     'non-compare-flags',
+    // every row's moved poll-loop store lifts spelled `volatile` (l3/pollpin.ts). What still
+    // declines, a global assigned by name whose stores the IR makes at no one width, is pinned in
+    // packages/core/test/pollpin.test.ts.
+    'poll-store',
     'pool-word-shape',
     // `sretfl`'s float member is stored as its bits into a global the lift declares, or through
     // its integer cell; a float reader (an own float return) declines, pinned in
