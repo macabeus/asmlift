@@ -134,7 +134,9 @@ describe('a frame union is accessed only through its views', () => {
     expect(() => assertFrameUnionsViewed(withRead(half(false)))).toThrow(/dereferences a view of a frame union/);
   });
 
-  test('an access through a pointer to its bytes is refused, directly or through a local', () => {
+  // …save at ONE width, bytes aside: the read a phi carries there (frame-objects.ts
+  // `pointerAccessRefusal`), whose own set conflicts with the views' set 0 and with itself
+  test('an access through a pointer to its bytes passes at one width, and two widths are refused', () => {
     const cast: Expr = {
       k: 'index',
       base: { k: 'cast', to: T.ptr(T.u(16)), e: { k: 'addr', name: 'sp0' } },
@@ -142,19 +144,27 @@ describe('a frame union is accessed only through its views', () => {
       width: 2,
       signed: false,
     };
-    expect(() => assertFrameUnionsViewed(withRead(cast))).toThrow(ContractError);
+    expect(() => assertFrameUnionsViewed(withRead(cast))).not.toThrow();
     const p: Expr = {
       k: 'index',
       base: { k: 'var', name: 'p0' },
-      idx: { k: 'const', value: 1 },
-      width: 2,
+      idx: { k: 'const', value: 0 },
+      width: 4,
       signed: false,
     };
     const held = withRead(
-      p,
-      [{ k: 'assign', name: 'p0', value: { k: 'cast', to: T.ptr(T.u(16)), e: { k: 'addr', name: 'sp0' } } }],
-      [{ name: 'p0', type: T.ptr(T.u(16)) }],
+      { k: 'bin', op: '+', l: cast, r: p },
+      [{ k: 'assign', name: 'p0', value: { k: 'cast', to: T.ptr(T.s(32)), e: { k: 'addr', name: 'sp0' } } }],
+      [{ name: 'p0', type: T.ptr(T.s(32)) }],
     );
-    expect(() => assertFrameUnionsViewed(held)).toThrow(/through a pointer to its bytes/);
+    expect(() => assertFrameUnionsViewed(held)).toThrow(/through pointers to its bytes at 2 and 4 bytes wide/);
+    // …and a byte through the address is char, alias set 0 under any spelling
+    const byte: Expr = { ...p, width: 1 };
+    const bytes = withRead(
+      { k: 'bin', op: '+', l: cast, r: byte },
+      [{ k: 'assign', name: 'p0', value: { k: 'cast', to: T.ptr(T.u(8)), e: { k: 'addr', name: 'sp0' } } }],
+      [{ name: 'p0', type: T.ptr(T.u(8)) }],
+    );
+    expect(() => assertFrameUnionsViewed(bytes)).not.toThrow();
   });
 });

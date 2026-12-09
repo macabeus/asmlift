@@ -24314,9 +24314,14 @@ export const SYNTHETIC: SynthSpec[] = [
     proto: { use: { params: 2, returnsVoid: true } },
   },
   // …and a halfword read through a pointer that is the frame word on one path and a global on the
-  // other (`narrowReadsOfWords` narrows only reads through the frame on every path): read as the
-  // word it would read two bytes past `gHalf`, at a type `gHalf = j` does not alias, and agbcc
-  // hoists that read out of the loop where the machine reloads after every store. It declines.
+  // other, in a loop that stores the global. `narrowReadsOfWords` narrows only reads through the
+  // frame on every path: read as the word, it would read two bytes past `gHalf`, at a type
+  // `gHalf = j` does not alias, and agbcc hoists that read out of the loop where the machine reloads
+  // after every store — so it is never narrowed. The frame is one object (the index `a[i]` may reach
+  // any byte) whose word is read at two widths, a union of views (frame-objects.ts
+  // `unionViews`): `sp0.word[2] = gA[0]`, the index a subscript of the byte view (`sp0.byte[i]`),
+  // and the read through the phi a `u16` read through the pointer (`pointerAccessRefusal`), which
+  // agbcc orders against the views (alias set 0) and against `gHalf = j` (its own set).
   {
     sym: 'frspill_phi',
     src:
@@ -24336,6 +24341,54 @@ export const SYNTHETIC: SynthSpec[] = [
     features: ['array', 'variable-index', 'pointer', 'narrow'],
     toolchains: FIVE,
     ctx: 'extern u32 gA[16];\nextern u8 gN;\nextern u16 gHalf;\nu32 frspill_phi(u32 c, u32 i, u32 n);',
+  },
+  // …and the same pointer beside a pointer to the word, each read or written through a phi at its
+  // own width (`*q = j; s += *p`): two widths through pointers are two alias sets agbcc may reorder
+  // (it hoists the read here), so the frame is refused (frame-objects.ts `pointerAccessRefusal`).
+  {
+    sym: 'frspill_phi2',
+    src:
+      'extern u32 gA[16];\n' +
+      'extern u16 gHalf;\n' +
+      'extern u32 gW;\n' +
+      'union WH { s32 w; u16 h; };\n' +
+      'u32 frspill_phi2(u32 c, u32 i, u32 n)\n' +
+      '{\n' +
+      '    u8 a[8]; union WH u; u32 s = 0, j; u16 *p; s32 *q;\n' +
+      '    u.w = gA[0];\n' +
+      '    a[i] = 1;\n' +
+      '    p = c ? &u.h : &gHalf;\n' +
+      '    q = c ? &u.w : (s32 *)&gW;\n' +
+      '    for (j = 0; j < n; j++) { *q = j; s += *p; }\n' +
+      '    return s + a[gA[1]];\n' +
+      '}',
+    features: ['array', 'variable-index', 'pointer', 'union'],
+    toolchains: FIVE,
+    ctx: 'extern u32 gA[16];\nextern u16 gHalf;\nextern u32 gW;\nu32 frspill_phi2(u32 c, u32 i, u32 n);',
+  },
+  // …and the pointer's other target a global union stored as its word (`gU.w = j`): the machine
+  // reloads the halfword after every store, which the source's union member store orders, but the
+  // lift names `gU` by the word it stores and the read through the phi by its halfword, and agbcc
+  // hoists such a read out of the loop. Every store a pointer's read may be reordered across is held
+  // to the read's width (`pointerAccessRefusal`), so it is refused.
+  {
+    sym: 'frspill_phiu',
+    src:
+      'extern u32 gA[16];\n' +
+      'union WH { s32 w; u16 h; };\n' +
+      'extern union WH gU;\n' +
+      'u32 frspill_phiu(u32 c, u32 i, u32 n)\n' +
+      '{\n' +
+      '    u8 a[8]; union WH u; u32 s = 0, j; u16 *p;\n' +
+      '    u.w = gA[0];\n' +
+      '    a[i] = 1;\n' +
+      '    p = c ? &u.h : &gU.h;\n' +
+      '    for (j = 0; j < n; j++) { gU.w = j; s += *p; }\n' +
+      '    return s + a[gA[1]];\n' +
+      '}',
+    features: ['array', 'variable-index', 'pointer', 'union'],
+    toolchains: FIVE,
+    ctx: 'extern u32 gA[16];\nunion WH { s32 w; u16 h; };\nextern union WH gU;\nu32 frspill_phiu(u32 c, u32 i, u32 n);',
   },
   // …and a struct passed by value read at a halfword the word spill's high half holds, beside a byte
   // index into it, with no phi: on agbcc the spill is the word `str`, so the bytes are read at two

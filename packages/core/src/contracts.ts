@@ -1578,10 +1578,14 @@ export function assertLocalStorageStaysInteger(before: SFn, after: SFn): void {
  *    - the union's name appears only as the base of a view (`u.half`), and an element of an array
  *      view is subscripted, element 0 included — `*u.half` dereferences the view's decay, an
  *      INDIRECT_REF agbcc types by its pointee and reads stale exactly as the cast (compiled);
- *    - nothing is accessed through its ADDRESS: `&u`, under casts and `+`/`-`, or a local ever
- *      assigned such a value, as the base of a subscript, an arrow or a deref is the cast
- *      spelling again. The address itself may go anywhere a value goes — a call's argument, a
- *      device's source register — since handing it on accesses nothing.
+ *    - nothing is accessed through its ADDRESS at two widths, bytes aside: `&u`, under casts and
+ *      `+`/`-`, or a local ever assigned such a value, as the base of a subscript or a deref is the
+ *      cast spelling again, typed by its own width. ONE such width is what the frame audit admits
+ *      for a pointer a phi carries there (frontend/frame-objects.ts `pointerAccessRefusal`): its
+ *      set conflicts with the views' set 0 and with itself, so nothing reorders; two are two sets
+ *      agbcc may reorder, and an arrow (a member read through the address) is refused outright.
+ *      The address itself may go anywhere a value goes — a call's argument, a device's source
+ *      register — since handing it on accesses nothing.
  *  ABSOLUTE, not a differential: the default tree satisfies it by construction, so any tree that
  *  does not was made by a variation. Checked on the default tree (pipeline.ts) and on every
  *  respelled one (rank.ts, beside `assertLocalStorageStaysInteger`). */
@@ -1610,6 +1614,7 @@ export function assertFrameUnionsViewed(sfn: SFn): void {
   const held = taintOverAssigns(assignsIn(sfn.body), [], (a, t) => reaches(a.value, t));
   const isView = (e: Expr): boolean =>
     e.k === 'field' && e.dot === true && e.base.k === 'var' && unions.has(e.base.name);
+  const throughPointer = new Set<number>();
   const visit = (e: Expr): void => {
     if (e.k === 'field' && isView(e)) {
       if (memberOf(unions.get((e.base as { name: string }).name), e.name) === undefined) {
@@ -1626,7 +1631,11 @@ export function assertFrameUnionsViewed(sfn: SFn): void {
       return;
     }
     if ((e.k === 'index' || (e.k === 'field' && e.dot !== true)) && reaches(e.base, held)) {
-      bad('accesses a frame union through a pointer to its bytes');
+      if (e.k === 'field') {
+        bad('accesses a frame union through a pointer to its bytes');
+      } else if (e.width !== 1) {
+        throughPointer.add(e.width);
+      }
     }
     if (e.k === 'var' && unions.has(e.name)) {
       bad(`uses the frame union '${e.name}' other than through a view`);
@@ -1647,6 +1656,9 @@ export function assertFrameUnionsViewed(sfn: SFn): void {
     }
   };
   walk(sfn.body);
+  if (throughPointer.size > 1) {
+    bad(`accesses a frame union through pointers to its bytes at ${[...throughPointer].join(' and ')} bytes wide`);
+  }
 }
 
 /** After a respell variation: every read of a MINTED local — its ADDRESS being taken included — must sit where

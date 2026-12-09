@@ -1316,8 +1316,9 @@ describe('a narrow read of a word in the one object', () => {
 
   // `u16 *p = c ? &u.h : &gHalf; ... *p`: the halfword is read through a phi that holds the word
   // on one path and a pointer from outside the frame on the other, where read as a word it would
-  // read two bytes the machine never touches, at a type gHalf's own stores do not alias
-  test('keeps the refusal for a low-half load through a phi that may hold a pointer from outside the frame', () => {
+  // read two bytes the machine never touches, at a type gHalf's own stores do not alias — so it is
+  // never narrowed, and stays a halfword read through the pointer beside the union's views
+  test('never narrows a low-half load through a phi that may hold a pointer from outside the frame', () => {
     const through = (fromOutside: boolean): Block[] => {
       const [i, v, c, g, p] = [value(), value(), value(), value(), value()];
       const [a, w1, w2] = [laddr(0), laddr(4), laddr(4)];
@@ -1331,7 +1332,11 @@ describe('a narrow read of a word in the one object', () => {
       const ops = [a, w1, w2, at, load(at.results[0], 0, 1), store(w1.results[0], v, 0, 4), branch];
       return [{ params: [i, v, c, g], ops }, join];
     };
-    expect(() => kept(through(true))).toThrow('an access reaches them through a pointer a phi carries');
+    const outside = through(true);
+    expect(kept(outside)).toEqual({ policy: 'one-object', sinks: [] });
+    expect(outside[0].ops[0].attrs.views).toEqual([4, 2, 1]);
+    expect(outside[1].ops[0].attrs).toMatchObject({ width: 2 });
+    expect(outside.flatMap((b) => b.ops).some((op) => op.opcode === 'zext')).toBe(false);
     expect(kept(through(false))).toEqual({ policy: 'one-object', sinks: [] });
   });
 

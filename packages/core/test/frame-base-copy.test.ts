@@ -1166,3 +1166,178 @@ describe('the frame base is a capture where no call takes a stack word', () => {
     );
   });
 });
+
+// A POINTER A PHI CARRIES INTO A FRAME UNION. `p = c ? &u.h : &gHalf; for (…) { gHalf = j; s += *p; }`:
+// the frame word is a union's, read at two widths, and one of the reads is made through a pointer
+// that may hold a global instead. No view names that read, so it is spelled through the pointer at
+// its own type — sound beside the views, which are alias set 0 to agbcc, as long as nothing the
+// pointer may be reordered across carries another set (frame-objects.ts `pointerAccessRefusal`).
+// Verbatim agbcc 2.9-arm-000512 at the corpus's flags.
+describe('a pointer a phi carries into a frame union reads it at its own type', () => {
+  // `union WH { s32 w; u16 h; }; u32 pa(u32 c, u32 n){ union WH u; u32 s = 0, j; u16 *p;
+  //  u.w = gA[0]; p = c ? &u.h : &gHalf; for (j = 0; j < n; j++) { gHalf = j; s += *p; } return s + u.w; }`
+  const PA = `pa:
+	push	{r4, r5, r6, lr}
+	add	sp, sp, #-0x4
+	add	r3, r1, #0
+	mov	r4, #0x0
+	ldr	r1, .L10
+	ldr	r1, [r1]
+	str	r1, [sp]
+	ldr	r5, .L10+0x4
+	cmp	r0, #0
+	beq	.L3
+	mov	r5, sp
+.L3:
+	mov	r2, #0x0
+	add	r6, r1, #0
+	cmp	r4, r3
+	bcs	.L6
+	ldr	r1, .L10+0x4
+.L8:
+	strh	r2, [r1]
+	ldrh	r0, [r5]
+	add	r4, r4, r0
+	add	r2, r2, #0x1
+	cmp	r2, r3
+	bcc	.L8
+.L6:
+	add	r0, r4, r6
+	add	sp, sp, #0x4
+	pop	{r4, r5, r6}
+	pop	{r1}
+	bx	r1
+.L11:
+.L10:
+	.word	gA
+	.word	gHalf
+`;
+  // `…pb(u32 c, u32 i, u32 n){ u8 a[8]; union WH u; … u16 *p; s32 *q; u.w = gA[0]; a[i] = 1;
+  //  p = c ? &u.h : &gHalf; q = c ? &u.w : (s32 *)&gW; for (…) { *q = j; s += *p; } return s + a[gA[1]]; }`
+  const PB = `pb:
+	push	{r4, r5, r6, lr}
+	add	sp, sp, #-0xc
+	add	r3, r0, #0
+	add	r4, r2, #0
+	mov	r5, #0x0
+	ldr	r2, .L13
+	ldr	r0, [r2]
+	str	r0, [sp, #0x8]
+	add	r1, r1, sp
+	mov	r0, #0x1
+	strb	r0, [r1]
+	ldr	r0, .L13+0x4
+	add	r6, r2, #0
+	cmp	r3, #0
+	beq	.L3
+	add	r0, sp, #0x8
+.L3:
+	ldr	r2, .L13+0x8
+	cmp	r3, #0
+	beq	.L5
+	add	r2, sp, #0x8
+.L5:
+	mov	r1, #0x0
+	cmp	r5, r4
+	bcs	.L8
+	ldrh	r3, [r0]
+.L10:
+	add	r0, r1, #0
+	add	r5, r5, r3
+	add	r1, r0, #0x1
+	cmp	r1, r4
+	bcc	.L10
+	str	r0, [r2]
+.L8:
+	ldr	r0, [r6, #0x4]
+	add	r0, r0, sp
+	ldrb	r0, [r0]
+	add	r0, r5, r0
+	add	sp, sp, #0xc
+	pop	{r4, r5, r6}
+	pop	{r1}
+	bx	r1
+.L14:
+.L13:
+	.word	gA
+	.word	gHalf
+	.word	gW
+`;
+  // `…extern union WH gU; …pc(u32 c, u32 i, u32 n){ u8 a[8]; union WH u; … u.w = gA[0]; a[i] = 1;
+  //  p = c ? &u.h : &gU.h; for (…) { gU.w = j; s += *p; } return s + a[gA[1]]; }`
+  const PC = `pc:
+	push	{r4, r5, r6, lr}
+	add	sp, sp, #-0xc
+	add	r4, r2, #0
+	mov	r5, #0x0
+	ldr	r3, .L10
+	ldr	r2, [r3]
+	str	r2, [sp, #0x8]
+	mov	r6, sp
+	add	r2, r6, r1
+	mov	r1, #0x1
+	strb	r1, [r2]
+	ldr	r2, .L10+0x4
+	add	r6, r3, #0
+	cmp	r0, #0
+	beq	.L3
+	add	r2, sp, #0x8
+.L3:
+	mov	r1, #0x0
+	cmp	r5, r4
+	bcs	.L6
+	ldr	r3, .L10+0x4
+.L8:
+	str	r1, [r3]
+	ldrh	r0, [r2]
+	add	r5, r5, r0
+	add	r1, r1, #0x1
+	cmp	r1, r4
+	bcc	.L8
+.L6:
+	ldr	r0, [r6, #0x4]
+	add	r0, r0, sp
+	ldrb	r0, [r0]
+	add	r0, r5, r0
+	add	sp, sp, #0xc
+	pop	{r4, r5, r6}
+	pop	{r1}
+	bx	r1
+.L11:
+.L10:
+	.word	gA
+	.word	gU
+`;
+  const liftAs = (name: string, asm: string) => decompile(name, asm, ARMV4T_AGBCC).source;
+
+  test('a halfword read through the phi beside a halfword store to the global lifts', () => {
+    const src = liftAs('pa', PA);
+    expect(src).toContain('union { s32 word; u16 half[2]; } sp0;');
+    expect(src).toContain('sp0.word = v0;');
+    expect(src).toContain('v3 = (u16 *)&sp0;');
+    expect(src).toContain('gHalf = v1;\n            v2 = v2 + *v3;');
+  });
+
+  test('a byte index beside the phi is the byte view, and a halfword store to the global lifts it', () => {
+    // the same frame with the global stored a halfword wide, the read's own type
+    const halfStore = PC.replace('.L8:\n\tstr\tr1, [r3]', '.L8:\n\tstrh\tr1, [r3]');
+    expect(halfStore).not.toBe(PC);
+    const src = liftAs('pc', halfStore);
+    expect(src).toContain('union { s32 word[3]; u16 half[6]; u8 byte[12]; } sp0;');
+    expect(src).toContain('sp0.byte[a1] = 1;');
+    expect(src).toContain('v2 = (u16 *)((u32)&sp0 + 8);');
+    expect(src).toContain('return v1 + sp0.byte[p0[1]];');
+  });
+
+  test('two widths through phis refuse', () => {
+    // a `u16` read and an `s32` store, each through a pointer: neither is a view, and agbcc may
+    // order one past the other (it did here: the read is hoisted out of the loop)
+    expect(() => liftAs('pb', PB)).toThrow(/a pointer a phi carries, at 2 and 4 bytes wide/);
+  });
+
+  test('a store of another width the pointer may reach by name refuses', () => {
+    // `gU.w = j` lifts as a word store to `gU`, and the read through the phi is a halfword: agbcc
+    // hoists such a read out of the loop the machine reloaded it in
+    expect(() => liftAs('pc', PC)).toThrow(/read or written 2 bytes wide, beside a 4-byte store/);
+  });
+});
