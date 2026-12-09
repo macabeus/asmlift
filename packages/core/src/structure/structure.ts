@@ -78,6 +78,7 @@ import {
 import {
   Block,
   CALL_RETURN_OBJECT,
+  FITTED_FLOATS,
   Fn,
   OWN_RETURN_OBJECT,
   Op,
@@ -90,6 +91,7 @@ import {
   calleeValue,
   defOpMap,
   dominators,
+  floatOperands,
   mergeClasses,
   mkValue,
   reachForward,
@@ -4482,6 +4484,21 @@ function structureRanked(
         const x = e(v);
         return passed !== undefined && x.k === 'addr' ? { k: 'var', name: x.name } : x;
       });
+      // THE DECLARATION A FLOAT CROSSING AN UNDECLARED CALL WAS FITTED (`FITTED_FLOATS`): a `float`
+      // where the call hands one, and every other word as C's implicit declaration passes it — an
+      // integer as `int`, a pointer as `void *` — so only the float changes what the call compiles
+      // to. With no float parameter the list is left unstated, as the implicit declaration leaves it.
+      const floats = floatOperands(d);
+      const fitted =
+        d.attrs[FITTED_FLOATS] === true
+          ? {
+              params:
+                floats.size === 0
+                  ? null
+                  : callArgs(d).map((v, i) => (floats.has(i) ? 'float' : v.type.kind === 'ptr' ? 'void *' : 'int')),
+              returns: d.attrs.floatReturn === 'float' ? ('float' as const) : ('int' as const),
+            }
+          : undefined;
       return {
         k: 'call',
         fn: through === undefined ? (d.attrs.target as string) : e(through),
@@ -4490,6 +4507,7 @@ function structureRanked(
         ...(d.attrs.sret === true ? { sret: d.results[0].type } : {}),
         ...(d.attrs.sret !== true && d.results[0]?.type.kind === 'struct' ? { returns: d.results[0].type } : {}),
         ...(byValue.length > 0 ? { byValue } : {}),
+        ...(fitted === undefined ? {} : { fitted }),
       };
     }
     if (d.opcode === 'laddr') {

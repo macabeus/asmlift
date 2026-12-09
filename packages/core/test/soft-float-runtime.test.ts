@@ -6,8 +6,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
+import { renderDeclarations } from '../src/declare';
 import { decompile } from '../src/pipeline';
 import type { Prototypes } from '../src/proto';
+import { enumerateCandidates } from '../src/rank';
 import { UNSIGNED_TO_SINGLE } from '../src/runtime-helpers';
 import { ARMV4T_AGBCC, targetFor } from '../src/target';
 
@@ -190,9 +192,93 @@ describe("a helper's result handed to the guessed call after it", () => {
     expect(targetFor('agbcc', ['-O1']).target.compilerBehaviors.deletesDeadLibcalls).toBe(true);
   });
 
-  // A float handed to an undeclared callee: C would promote it to a double, so the product is no
-  // float any call here takes, and the helper stays gapped.
-  test('a float result into an undeclared callee refuses', () => {
-    expect(() => lift('fcallu')).toThrow("no model for the runtime helper '__mulsf3'");
+  // A float handed to an undeclared callee as its bits: an implicit declaration would promote it to
+  // a double (`bl __extendsfdf2`), so the call is fitted the `float` parameter the bytes need
+  // (raise/floathelpers.ts `fitUndeclaredCalls`), and its result stays the `int` it is read as —
+  // unless the function's own declaration returns it as a float.
+  test('a float result into an undeclared callee is fitted a float parameter', () => {
+    expect(lift('fcallu')).toBe(
+      's32 fcallu(float a0, float a1) {\n    float v0;\n    v0 = a0 * a1;\n    return gu(v0);\n}\n',
+    );
+    const own = { params: ['float', 'float'], returns: 'float' };
+    expect(decompile('fcallu', asm, ARMV4T_AGBCC, { ownContextProto: own }).source).toBe(
+      'float fcallu(float a0, float a1) {\n    float v0;\n    v0 = a0 * a1;\n    return gu(v0);\n}\n',
+    );
+  });
+});
+
+// A FLOAT CROSSING A CALL NOTHING DECLARES (`UNDECLARED_CALLEE`), fitted the declaration the bytes
+// need: each listing is agbcc -O2 (flags above) of the source beside it, the callee cast or declared
+// there and declared nowhere the lift is told.
+describe('an undeclared callee a float crosses', () => {
+  const at = (name: string, body: string) => `\t.text\n\t.globl\t${name}\n\t.thumb_func\n${name}:\n${body}`;
+  const fit = (name: string, body: string, own: Prototypes[string]) => {
+    const target = at(name, body);
+    const source = decompile(name, target, ARMV4T_AGBCC, { ownContextProto: own }).source;
+    const cands = enumerateCandidates(name, target, ARMV4T_AGBCC, { ownContextProto: own, symbols: new Map() });
+    const declared = new Set(cands.map((c) => renderDeclarations(c.symbolRefs ?? []).trim()));
+    return { source, declared };
+  };
+  // `void fcallv(float a, float b){ ((void (*)(float))g1)(a * b); }`
+  const FCALLV = '\tpush\t{lr}\n\tbl\t__mulsf3\n\tbl\tg1\n\tpop\t{r0}\n\tbx\tr0\n';
+  test('a parameter: the product is passed as the float it is', () => {
+    const { source, declared } = fit('fcallv', FCALLV, { params: ['float', 'float'], returnsVoid: true });
+    expect(source).toBe('void fcallv(float a0, float a1) {\n    g1(a0 * a1);\n}\n');
+    expect(declared).toEqual(new Set(['int g1(float);']));
+  });
+
+  // `float g1(); float fcallret(void){ return g1() * g1(); }` — only the return is a float, which
+  // `float g1();` declares without a parameter list
+  test('a return: read by a helper, it is the float the helper takes', () => {
+    const body =
+      '\tpush\t{r4, lr}\n\tbl\tg1\n\tadd\tr4, r0, #0\n\tbl\tg1\n\tadd\tr1, r0, #0\n\tadd\tr0, r4, #0\n' +
+      '\tbl\t__mulsf3\n\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n';
+    const { source, declared } = fit('fcallret', body, { params: [], returns: 'float' });
+    expect(source).toBe('float fcallret(void) {\n    float v0;\n    v0 = g1();\n    return v0 * g1();\n}\n');
+    expect(declared).toEqual(new Set(['float g1();']));
+  });
+
+  // `int g(int, float); int fcallmix(int c, float a, float b){ return g(c, a * b); }` — an integer
+  // word beside the float keeps the `int` an implicit declaration passes it as
+  test('an integer word beside a float', () => {
+    const body =
+      '\tpush\t{r4, lr}\n\tadd\tr4, r0, #0\n\tadd\tr0, r1, #0\n\tadd\tr1, r2, #0\n\tbl\t__mulsf3\n' +
+      '\tadd\tr1, r0, #0\n\tadd\tr0, r4, #0\n\tbl\tg\n\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n';
+    const { source, declared } = fit('fcallmix', body, { params: ['int', 'float', 'float'], returns: 'int' });
+    expect(source).toBe(
+      's32 fcallmix(s32 a0, float a1, float a2) {\n    float v0;\n    v0 = a1 * a2;\n    return g(a0, v0);\n}\n',
+    );
+    expect(declared).toEqual(new Set(['int g(int, float);']));
+  });
+
+  // CONTROLS, each declining as it did with no fit at all
+  test.each([
+    // `int g1(int); int fcallw(float a, float b){ union { float f; int i; } u; u.f = a * b; g1(u.i); return u.i + 1; }`:
+    // the product is also read as a word
+    [
+      'fcallw',
+      '\tpush\t{r4, lr}\n\tbl\t__mulsf3\n\tadd\tr4, r0, #0\n\tadd\tr0, r4, #0\n\tbl\tg1\n\tadd\tr4, r4, #0x1\n' +
+        '\tadd\tr0, r4, #0\n\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n',
+      { params: ['float', 'float'], returns: 'int' },
+    ],
+    // `void fcall2(float a, float b){ ((void (*)(float))g1)(a * b); g1(5); }`: one declaration cannot
+    // serve both calls, the second handing an integer
+    [
+      'fcall2',
+      '\tpush\t{lr}\n\tbl\t__mulsf3\n\tbl\tg1\n\tmov\tr0, #0x5\n\tbl\tg1\n\tpop\t{r0}\n\tbx\tr0\n',
+      { params: ['float', 'float'], returnsVoid: true },
+    ],
+    // `extern int gW; float g1(); float fcallrw(float a){ float r = g1(); gW = *(int *)&r; return r * a; }`:
+    // the result is also stored as a word
+    [
+      'fcallrw',
+      '\tpush\t{r4, lr}\n\tadd\tr4, r0, #0\n\tbl\tg1\n\tldr\tr1, .L3\n\tstr\tr0, [r1]\n\tadd\tr1, r4, #0\n' +
+        '\tbl\t__mulsf3\n\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n\t.align\t2, 0\n.L3:\n\t.word\tgW\n',
+      { params: ['float'], returns: 'float' },
+    ],
+  ])('%s: a float the bytes also read as a word is fitted nothing', (name, body, own) => {
+    expect(() => decompile(name, at(name, body), ARMV4T_AGBCC, { ownContextProto: own })).toThrow(
+      'no model for the runtime helper',
+    );
   });
 });

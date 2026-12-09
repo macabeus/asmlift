@@ -19,6 +19,7 @@ import { type AsmData, parseAsmData } from '@asmlift/core/frontend/asmdata';
 import { type CalleeBodies, type CalleeBody, definesLabel } from '@asmlift/core/frontend/callee-body';
 import type { LanguageBackend } from '@asmlift/core/l3/ast';
 import { polishFactsOf, polished } from '@asmlift/core/l3/polish/index';
+import { collectSymbolRefs } from '@asmlift/core/l3/symbol-refs';
 import { type CalleeBodyFact, type OnGap, calleeBodyNotesOf, decompile, ownArityNotesOf } from '@asmlift/core/pipeline';
 import { type FnProto, type Prototypes, validatePrototypes } from '@asmlift/core/proto';
 import {
@@ -1097,12 +1098,26 @@ export async function runCli(
         : `asmlift: [walked] ${result.walkedNames.length} name(s) reached by arithmetic off a named address, not ` +
           `read from a pool word — check the base addresses your map gives them:\n` +
           [...new Set(result.walkedNames)].map((n) => `  ${n}\n`).join('');
+    // …and THE CALLEE DECLARATIONS A FLOAT CROSSING AN UNDECLARED CALL WAS FITTED (core
+    // raise/floathelpers.ts `fitUndeclaredCalls`): `g1(v0)` hands `v0` as the float it is only
+    // beside `float g1(float);` — an implicit declaration promotes it to a double — and this path
+    // prints no declarations, so it names them here as the ranked path's `[declared]` block does.
+    const fitted = collectSymbolRefs(result.sfn, new Map(), prototypes ?? {}, unitTarget).filter(
+      (r) => r.fitted !== undefined,
+    );
+    const fittedNote =
+      fitted.length === 0
+        ? ''
+        : `asmlift: [fitted] ${fitted.length} callee declaration(s) a float crossing the call needs, fitted to ` +
+          `this assembly — the source compiles to it only beside them; check them against your headers:\n` +
+          indentedDeclarations(fitted);
     const stderr =
       runTrace +
       warn +
       result.diagnostics.map((d) => `asmlift: [${d.stage}] ${d.reason}\n`).join('') +
       assumedNote +
       walkedNote +
+      fittedNote +
       protoNote(result) +
       ownArityNote(result.ownArityNotes);
     return { code: result.diagnostics.length === 0 ? EXIT.clean : EXIT.gaps, stdout: result.source, stderr };

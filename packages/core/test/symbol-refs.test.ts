@@ -10,6 +10,9 @@
 import { describe, expect, test } from 'vitest';
 
 import { renderDeclarations } from '../src/declare';
+import { T } from '../src/ir/types';
+import type { SFn, Stmt } from '../src/l3/ast';
+import { collectSymbolRefs } from '../src/l3/symbol-refs';
 import { enumerateCandidates } from '../src/rank';
 import type { SymbolMap } from '../src/symbols';
 import { ARMV4T_AGBCC } from '../src/target';
@@ -155,5 +158,53 @@ describe('inertness', () => {
     for (const c of enumerate('f', LOADH)) {
       expect(c.symbolRefs).toBeUndefined();
     }
+  });
+});
+
+// A CALL TARGET NOTHING DECLARES, fitted the declaration a float crossing it needs (call node
+// `fitted`, raise/floathelpers.ts `fitUndeclaredCalls`): declared `synthesized`-eligible, never as a
+// project prototype — and one name fitted two ways, or fitted at one call and left implicit at
+// another, kills the spelling rather than declare one call wrong.
+describe('a fitted call target', () => {
+  const call = (fitted?: { params: string[] | null; returns: 'float' | 'int' }): Stmt => ({
+    k: 'exprstmt',
+    value: { k: 'call', fn: 'g1', args: [{ k: 'var', name: 'a0' }], ...(fitted ? { fitted } : {}) },
+  });
+  const tree = (...body: Stmt[]): SFn => ({
+    name: 'f',
+    params: [{ name: 'a0', type: T.f32() }],
+    locals: [],
+    body,
+    retType: T.void(),
+  });
+  const refs = (t: SFn) => collectSymbolRefs(t, new Map(), {}, ARMV4T_AGBCC);
+
+  test('is declared as it was fitted', () => {
+    const [g1] = refs(tree(call({ params: ['float'], returns: 'int' }), call({ params: ['float'], returns: 'int' })));
+    expect(g1).toMatchObject({ name: 'g1', fitted: { params: ['float'], returns: 'int' } });
+    expect(g1).not.toHaveProperty('proto');
+    expect(g1).not.toHaveProperty('implicitCall');
+    expect(renderDeclarations([g1]).trim()).toBe('int g1(float);');
+    expect(renderDeclarations(refs(tree(call({ params: null, returns: 'float' })))).trim()).toBe('float g1();');
+  });
+
+  test('a call to it left implicit, or fitted apart, kills the spelling', () => {
+    expect(() => refs(tree(call({ params: ['float'], returns: 'int' }), call()))).toThrow(
+      "the calls to 'g1' were fitted different declarations",
+    );
+    expect(() =>
+      refs(tree(call({ params: ['float'], returns: 'int' }), call({ params: ['float'], returns: 'float' }))),
+    ).toThrow("the calls to 'g1' were fitted different declarations");
+  });
+
+  test('a prototype the project states wins', () => {
+    const [g1] = collectSymbolRefs(
+      tree(call({ params: ['float'], returns: 'int' })),
+      new Map(),
+      { g1: { params: ['float'], returns: 'float' } },
+      ARMV4T_AGBCC,
+    );
+    expect(g1).toMatchObject({ proto: { params: ['float'], returns: 'float' } });
+    expect(g1).not.toHaveProperty('fitted');
   });
 });

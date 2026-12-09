@@ -298,6 +298,22 @@ test('a bare array subscript is published WITH the declaration it assumes', asyn
   expect(r.stderr).toContain('extern u16 gTbl[];');
 });
 
+test('a float handed to an undeclared callee is published WITH the declaration it was fitted', async () => {
+  // `void g1(float); void fcallv(float a, float b){ g1(a * b); }` at agbcc -O2: no `__extendsfdf2`
+  // before `bl g1`, so the product crosses as a float, which an implicit declaration of `g1` would
+  // promote to a double. This path prints no declarations, so it names the one the source needs.
+  const asm =
+    '\t.code\t16\n.text\n\t.align\t2, 0\n\t.globl\tfcallv\n\t.thumb_func\nfcallv:\n' +
+    '\tpush\t{lr}\n\tbl\t__mulsf3\n\tbl\tg1\n\tpop\t{r0}\n\tbx\tr0\n';
+  const r = await runCli(['fcallv.s', '--target', 'agbcc'], () => asm);
+  expect(r.code).toBe(0);
+  expect(r.stdout).toContain('g1(a0 * a1);');
+  expect(r.stderr).toContain('[fitted] 1 callee declaration(s) a float crossing the call needs');
+  expect(r.stderr).toContain('asmlift:   int g1(float);');
+  // …and a source that fitted nothing says nothing
+  expect((await run('agbcc-clamp0.s', '--target', 'agbcc')).stderr).not.toContain('[fitted]');
+});
+
 test('a source that assumes no derived shape prints no `[assumed]` line', async () => {
   // The absence is the assertion: a line that is always there says nothing.
   const r = await run('agbcc-clamp0.s', '--target', 'agbcc');

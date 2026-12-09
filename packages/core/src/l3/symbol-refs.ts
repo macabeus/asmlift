@@ -58,6 +58,11 @@ export interface SymbolRef {
    *  happens at the table (`proto.ts` `prototypesFromSymbols`), so the frontend loses the same
    *  fact in the same place rather than acting on one this withheld. */
   proto?: { readonly params: readonly ParamType[]; readonly returns: ParamType };
+  /** A CALL TARGET NOTHING DECLARES, declared as a `float` crossing it needs (the call node's
+   *  `fitted`, ir/core.ts `FITTED_FLOATS`): `float g1(float);`, or `float g1();` where only its
+   *  return is a float (`params` null). FITTED to the target's own bytes — a bit pun through an
+   *  `int` callee is the same bytes — so it always comes `synthesized` and never with `proto`. */
+  fitted?: { readonly params: readonly ParamType[] | null; readonly returns: ParamType };
   /** The struct a call target returns through memory — a type the project's headers own
    *  (ir/types.ts `declared`), so `declare.ts` defines it beside `proto`, whose `returns` spells it:
    *  by its tag (`name`), from the members the declaration lists (`layout`, which the lift laid out
@@ -141,10 +146,14 @@ export function collectSymbolRefs(
   // …and the globals passed bare as one, by its spelling
   const passedAs = new Map<string, string>();
   const valueRefs = new Set<string>();
+  // …and the declaration each call to a callee nothing declares was fitted, by its spelling
+  const fittedAs = new Map<string, Set<string>>();
   const visitExpr = (e: Expr): void => {
     const named = mentionedName(e);
     if (e.k === 'call' && typeof e.fn === 'string') {
       called.add(e.fn);
+      const spellings = fittedAs.get(e.fn) ?? fittedAs.set(e.fn, new Set()).get(e.fn)!;
+      spellings.add(e.fitted === undefined ? '' : JSON.stringify(e.fitted));
       const struct = e.sret ?? e.returns;
       if (struct?.kind === 'struct') {
         returned.set(e.fn, struct);
@@ -206,14 +215,29 @@ export function collectSymbolRefs(
       proto.set(n, p);
     }
   }
-  return [...new Set([...valueRefs, ...proto.keys()])]
+  // A FITTED DECLARATION SERVES EVERY CALL TO THE NAME, and raise/floathelpers.ts fits all of them or
+  // none: a call left implicit beside a fitted one, or two fitted apart, would compile against a
+  // declaration the bytes of one of them do not have — so the spelling dies loudly instead.
+  const fitted = new Map<string, NonNullable<SymbolRef['fitted']>>();
+  for (const [n, spellings] of fittedAs) {
+    const [only] = spellings;
+    if (spellings.size > 1) {
+      throw new Error(
+        `cannot spell '${tree.name}': the calls to '${n}' were fitted different declarations, or only some of them one`,
+      );
+    }
+    if (only !== '' && !proto.has(n)) {
+      fitted.set(n, JSON.parse(only) as NonNullable<SymbolRef['fitted']>);
+    }
+  }
+  return [...new Set([...valueRefs, ...proto.keys(), ...fitted.keys()])]
     .sort()
     .filter((n) => {
       // …except where an initializer holds its address: there the name is spelled ahead of every
       // call, so leaving it to the call's implicit declaration leaves the initializer naming an
       // undeclared identifier, and the implicit declaration itself is the one that is printed
       // (`SymbolRef.implicitCall`).
-      if (called.has(n) && !proto.has(n) && !initAddresses.has(n)) {
+      if (called.has(n) && !proto.has(n) && !fitted.has(n) && !initAddresses.has(n)) {
         onRefused?.(n, 'call-target');
         return false;
       }
@@ -244,11 +268,12 @@ export function collectSymbolRefs(
         name: n,
         info,
         ...(p ? { proto: p } : {}),
+        ...(fitted.has(n) ? { fitted: fitted.get(n)! } : {}),
         ...(definition ? { returned: definition } : {}),
         ...(passed.length > 0 ? { passed } : {}),
         ...(passedAs.has(n) ? { passedAs: passedAs.get(n)! } : {}),
         ...(holdsPointer.has(n) ? { holdsPointer: true as const } : {}),
-        ...(called.has(n) && !p ? { implicitCall: true as const } : {}),
+        ...(called.has(n) && !p && !fitted.has(n) ? { implicitCall: true as const } : {}),
       };
     });
 }

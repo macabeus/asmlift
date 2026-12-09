@@ -4,16 +4,28 @@
 // `raise/widehelpers.ts`, gated by the target's runtime table rather than a hardware capability.
 // A parameter an ordinary callee declares `double` or `float` (the operands the frontend names on
 // the call, `FLOATS_ATTR`). The result of an ordinary callee declared to return a floating type
-// (its `floatReturn`). And a double literal, two constant words, where the target states their
-// order (`TargetDescription.doubleArgWords`) and its compiler reads a literal back
-// (`compilerBehaviors.roundTripsDoubleLiterals`). What sets all four apart from the integer
+// (its `floatReturn`) — or a callee NOTHING declares, fitted both where the bytes hand it a float
+// with no promotion to a double (`fitUndeclaredCalls`). And a double literal, two constant words,
+// where the target states their order (`TargetDescription.doubleArgWords`) and its compiler reads a
+// literal back (`compilerBehaviors.roundTripsDoubleLiterals`). What sets all four apart from the integer
 // helpers is the value's KIND: the words are bits in integer registers, and the pass re-types them
 // as floats, which only data flow may justify — see the function below.
 import { constWord } from '../ir/bits';
-import { Fn, Op, Value, floatOperands, mkOp, mkValue, replaceAllUsesWith } from '../ir/core';
+import {
+  FITTED_FLOATS,
+  FLOATS_ATTR,
+  Fn,
+  Op,
+  UNDECLARED_CALLEE,
+  Value,
+  floatOperands,
+  mkOp,
+  mkValue,
+  replaceAllUsesWith,
+} from '../ir/core';
 import { doubleBits, doubleOf } from '../ir/float-bits';
 import { type Opcode, fcmpOfTruth } from '../ir/opcodes';
-import { T, intWidth } from '../ir/types';
+import { type IrType, T, intWidth } from '../ir/types';
 import { type FnProto, declaredCallArgs, declaresAggregateReturn, floatingSpelling } from '../proto';
 import { arrivesAsDeclared, floatSidesOf, helperOp, isFloatHelper, lookupHelper } from '../runtime-helpers';
 import type { TargetDescription } from '../target';
@@ -33,8 +45,8 @@ import { rewriteUnsignedFloatDiamonds } from './unsigned-float';
  *  the value whole keeps it right, so a float may come only from where the ABI hands one over
  *  whole — this function's argument slot, or two consecutive ones for a double, or another of these
  *  helpers' results — and may go only into another of them, the return, or a parameter a callee
- *  declares `double` or `float`. Anything else refuses, and the call stays for `refuseUnmodelledHelpers` to
- *  gap:
+ *  declares `double` or `float`, or that an undeclared callee is fitted (`fitUndeclaredCalls`).
+ *  Anything else refuses, and the call stays for `refuseUnmodelledHelpers` to gap:
  *   - an operand built from a load or two unrelated words, whose halves the int64 naming would put
  *     in the wrong order. Two CONSTANT words are the exception: they are a literal, read in the
  *     target's word order into an `fconst` (`a + 1.5` stages `0x3ff80000` in r2, its high word);
@@ -47,9 +59,9 @@ import { rewriteUnsignedFloatDiamonds } from './unsigned-float';
  *     dead (`s = a * b; g(); return 0;` calls no `__mulsf3`), so the frontend hands a helper's
  *     result still in r0, and read by nothing but guessed calls, to each such call as its first
  *     argument (core target.ts `deletesDeadLibcalls`, frontend/call-plan.ts): `g1(a * b)` with `g1`
- *     undeclared reads `g1(__mulsf3(a, b))`, which refuses here as a result passed to another call
- *     — an undeclared callee is handed a `float` promoted to a `double`. Where the frontend does not
- *     hand it on, it reaches here unread. At -O0 the rule is not asked: agbcc stores the result to
+ *     undeclared reads `g1(__mulsf3(a, b))`, and `g1` is fitted the `float` parameter: C hands an
+ *     undeclared callee a `float` promoted to a `double` (`bl __extendsfdf2`), which is not there.
+ *     Where the frontend does not hand it on, it reaches here unread. At -O0 the rule is not asked: agbcc stores the result to
  *     the frame, which reads it, and nothing folds there, its arguments being read from frame
  *     homes. A frontend that reads those homes must re-measure this. A result some other op ALSO
  *     reads is not refused: `s = a * b; g(s); return s;` and `s = a * b; g(); return s;` are the
@@ -71,6 +83,7 @@ export function recognizeFloatHelpers(fn: Fn, target: TargetDescription, self?: 
   const def = new Map<Value, Op>();
   const users = new Map<Value, Array<Op | null>>(); // null: an edge argument
   const returners = new Map<Op, string>(); // ordinary calls declared to return a floating type
+  const undeclared = new Map<string, Op[]>(); // calls to a callee nothing declares, by its name
   const use = (v: Value, by: Op | null) => users.set(v, [...(users.get(v) ?? []), by]);
   const helperOf = (op: Op) => (op.opcode === 'call' ? lookupHelper(table, String(op.attrs.target)) : undefined);
   const sidesOf = (op: Op) => floatSidesOf(helperOf(op)!);
@@ -96,6 +109,43 @@ export function recognizeFloatHelpers(fn: Fn, target: TargetDescription, self?: 
       if (!helper && op.opcode === 'call' && typeof op.attrs.floatReturn === 'string') {
         returners.set(op, op.attrs.floatReturn);
       }
+      if (op.opcode === 'call' && op.attrs[UNDECLARED_CALLEE] === true && typeof op.attrs.target === 'string') {
+        undeclared.set(op.attrs.target, [...(undeclared.get(op.attrs.target) ?? []), op]);
+      }
+    }
+  }
+  const entry = fn.blocks[0].params;
+  // THE FUNCTION'S OWN DECLARATION, where the caller states one, is the type the candidate prints
+  // against it: an argument word it declares an integer is no float this function was handed
+  // (`void q(int x){ pf(*(float *)&x); }` with `pf(float)` declared is `bl pf` alone, and lifted as
+  // `void q(float x)` it conflicts with `void q(int x);`), and a return it declares no float takes
+  // none (`int q(void){ float f = rf(); return *(int *)&f; }`).
+  const own = ownWords(self, target);
+  // a `float` return the function's own declaration states, on a target that hands one back in the
+  // return register (no `fpu`)
+  const returnsDeclaredSingle =
+    target.fpu === undefined && typeof self?.returns === 'string' && floatingSpelling(self.returns) === 'float';
+  const fitted = fitUndeclaredCalls(fn, undeclared, {
+    single: (v) => {
+      const d = def.get(v);
+      return d === undefined
+        ? entry.includes(v) && own.single.has(entry.indexOf(v))
+        : (sites.includes(d) && sidesOf(d).result && helperOf(d)!.returns === 32) ||
+            (returners.get(d) === 'float' && intWidth(d.results[0].type) === 32);
+    },
+    takesSingle: (u, v) =>
+      u !== null &&
+      ((sites.includes(u) && sidesOf(u).operands && helperOf(u)!.params[u.operands.indexOf(v)] === 32) ||
+        consumers.get(u)?.get(u.operands.indexOf(v)) === 32 ||
+        (u.opcode === 'ret' && returnsDeclaredSingle)),
+    users,
+  });
+  for (const [op, fit] of fitted) {
+    if (fit.params.size > 0) {
+      consumers.set(op, fit.params);
+    }
+    if (fit.returns) {
+      returners.set(op, 'float');
     }
   }
   if (!sites.length && !consumers.size && !returners.size) {
@@ -113,14 +163,7 @@ export function recognizeFloatHelpers(fn: Fn, target: TargetDescription, self?: 
     ((calls.has(u) && sidesOf(u).operands) ||
       (consumers.has(u) && u.operands.every((o, i) => o !== v || consumers.get(u)!.has(i))));
   const floatsOnly = (v: Value, calls: ReadonlySet<Op>) => (users.get(v) ?? []).every((u) => floatUse(u, v, calls));
-  const entry = fn.blocks[0].params;
-  // THE FUNCTION'S OWN DECLARATION, where the caller states one, is the type the candidate prints
-  // against it: an argument word it declares an integer is no float this function was handed
-  // (`void q(int x){ pf(*(float *)&x); }` with `pf(float)` declared is `bl pf` alone, and lifted as
-  // `void q(float x)` it conflicts with `void q(int x);`), and a return it declares no float takes
-  // none (`int q(void){ float f = rf(); return *(int *)&f; }`).
-  const integerWords = ownIntegerWords(self, target);
-  const declaredWord = (v: Value) => integerWords.has(entry.indexOf(v));
+  const declaredWord = (v: Value) => own.integer.has(entry.indexOf(v));
   const returnsDeclaredWord =
     typeof self?.returns === 'string' && self.returns.trim() !== 'void' && floatingSpelling(self.returns) === undefined;
   // a `ret` hands back a float only where the function may be declared to return one
@@ -220,21 +263,49 @@ export function recognizeFloatHelpers(fn: Fn, target: TargetDescription, self?: 
     }
     return found !== null;
   });
+  const floatRead = (r: Value, calls: ReadonlySet<Op>) =>
+    (users.get(r) ?? []).filter((u) => !deadHalf(u)).every((u) => floatUse(u, r, calls) || floatRet(u));
+  // A FITTED CALL IS A HYPOTHESIS THE FOLD MUST CONFIRM: each float it was handed a float source the
+  // fold keeps, and its result read as nothing but a float. Where one is not, every call to that
+  // callee drops its fit — they share one declaration — and the fold runs again without it, so
+  // the helper behind it refuses as it did with no fit at all.
+  const candidates = sites;
   for (;;) {
-    const calls = new Set(sites);
-    const kept = sites.filter((op) => {
-      const sides = sidesOf(op);
-      const read = (users.get(op.results[0]) ?? []).filter((u) => !deadHalf(u));
-      return (
-        (!sides.operands || op.operands.every((o) => source(o, calls))) &&
-        read.length > 0 &&
-        (!sides.result || read.every((u) => floatUse(u, op.results[0], calls) || floatRet(u)))
-      );
-    });
-    if (kept.length === sites.length) {
+    sites = candidates;
+    for (;;) {
+      const calls = new Set(sites);
+      const kept = sites.filter((op) => {
+        const sides = sidesOf(op);
+        const read = (users.get(op.results[0]) ?? []).filter((u) => !deadHalf(u));
+        return (
+          (!sides.operands || op.operands.every((o) => source(o, calls))) &&
+          read.length > 0 &&
+          (!sides.result || floatRead(op.results[0], calls))
+        );
+      });
+      if (kept.length === sites.length) {
+        break;
+      }
+      sites = kept;
+    }
+    const kept = new Set(sites);
+    const unfit = new Set(
+      [...fitted]
+        .filter(
+          ([op, fit]) =>
+            ![...fit.params.keys()].every((i) => source(op.operands[i], kept)) ||
+            (fit.returns && !floatRead(op.results[0], kept)),
+        )
+        .map(([op]) => op.attrs.target),
+    );
+    if (unfit.size === 0) {
       break;
     }
-    sites = kept;
+    for (const op of [...fitted.keys()].filter((o) => unfit.has(o.attrs.target))) {
+      fitted.delete(op);
+      consumers.delete(op);
+      returners.delete(op);
+    }
   }
   const calls = new Set(sites);
   // A DECLARED FLOATING RETURN HAS NO FALLBACK EITHER. The candidate prints the call against its
@@ -299,6 +370,15 @@ export function recognizeFloatHelpers(fn: Fn, target: TargetDescription, self?: 
   }
   if (!sites.length && !consumers.size && !returned.size) {
     return rewrote;
+  }
+  for (const [op, fit] of fitted) {
+    op.attrs[FITTED_FLOATS] = true;
+    if (fit.params.size > 0) {
+      op.attrs[FLOATS_ATTR] = [...fit.params].flat();
+    }
+    if (fit.returns) {
+      op.attrs.floatReturn = 'float';
+    }
   }
   const floatOf = new Map<Value, Value>();
   const float = (bits: number) => mkValue(bits > 32 ? T.f64() : T.f32());
@@ -511,12 +591,17 @@ function compareTests(
   return found.length > 0 ? found : null;
 }
 
-/** The argument words a function's OWN declaration types as anything but a float, by entry slot (the
- *  frontends mint every slot below the highest one read, so slot k is word k: `isArgumentPair`) —
- *  empty where it states no typed list, or one this cannot lay out word for word (a by-value struct,
- *  an unsized spelling, a hidden struct-return pointer ahead of it). */
-function ownIntegerWords(self: FnProto | undefined, target: TargetDescription): ReadonlySet<number> {
-  const out = new Set<number>();
+/** The argument words a function's OWN declaration types as anything but a float (`integer`), and
+ *  those it types a `float` (`single`), by entry slot (the frontends mint every slot below the
+ *  highest one read, so slot k is word k: `isArgumentPair`) — both empty where it states no typed
+ *  list, or one this cannot lay out word for word (a by-value struct, an unsized spelling, a hidden
+ *  struct-return pointer ahead of it). */
+function ownWords(
+  self: FnProto | undefined,
+  target: TargetDescription,
+): { integer: ReadonlySet<number>; single: ReadonlySet<number> } {
+  const integer = new Set<number>();
+  const single = new Set<number>();
   const laid =
     Array.isArray(self?.params) && !declaresAggregateReturn(self) ? declaredCallArgs(self, target) : undefined;
   let word = 0;
@@ -524,10 +609,78 @@ function ownIntegerWords(self: FnProto | undefined, target: TargetDescription): 
     const words = Math.max(1, Math.ceil(w / 32));
     if (!laid.floats.has(i)) {
       for (let k = 0; k < words; k++) {
-        out.add(word + k);
+        integer.add(word + k);
       }
+    } else if (laid.floats.get(i) === 32) {
+      single.add(word);
     }
     word += words;
   });
+  return { integer, single };
+}
+
+/** What a call to an undeclared callee is handed as a `float`, by operand to its width, and whether
+ *  its result is one. */
+interface Fit {
+  params: Map<number, number>;
+  returns: boolean;
+}
+
+/** THE CALLS TO A CALLEE NOTHING DECLARES THAT A `float` CROSSES (`UNDECLARED_CALLEE`), each with the
+ *  fit a declaration of it would state. A soft-float single crosses a call as its bits in one general
+ *  word, which only a declaration says is a float: called through C's implicit declaration, `g1(a *
+ *  b)` promotes the product to a `double` (agbcc: `bl __extendsfdf2` before `bl g1`), and `return
+ *  g1();` from a function declared `float` converts the `int` it returns (`bl __floatsisf`). Where
+ *  neither conversion is in the bytes, the word crossed as the float itself, and the call is fitted
+ *  the declaration that says so: a parameter `float` where the word handed is a single something
+ *  else makes one (`single`: a helper's result, a declared `float` return, the function's own
+ *  declared `float` argument), and a `float` return where its result is read as one by something that
+ *  takes one (`takesSingle`: a helper's operand, a declared `float` parameter, the `ret` of a
+ *  function declared to return one). Nothing else makes a word a float — a word handed from one
+ *  undeclared callee to another stays an integer — so a fit never types a value the bytes and the
+ *  declarations do not already type.
+ *
+ *  ONE DECLARATION SERVES EVERY CALL TO THE NAME, so the calls must agree: the same number of
+ *  operands and a float at the same places, or none is fitted (`g1(a * b); g1(5);` would hand the 5
+ *  to a `float` and convert it). The calls are plain word calls besides: no operand or result wider
+ *  or other than a word, nothing passed by value or returned through memory, and not this function
+ *  itself, which its own definition declares. The fit is a hypothesis the fold confirms
+ *  (`recognizeFloatHelpers`), and the declaration it implies is FITTED, not recovered: a bit pun
+ *  through an `int` callee is the same bytes (l3/symbol-refs.ts `fitted`). */
+function fitUndeclaredCalls(
+  fn: Fn,
+  undeclared: ReadonlyMap<string, readonly Op[]>,
+  at: {
+    single: (v: Value) => boolean;
+    takesSingle: (u: Op | null, v: Value) => boolean;
+    users: ReadonlyMap<Value, ReadonlyArray<Op | null>>;
+  },
+): Map<Op, Fit> {
+  const out = new Map<Op, Fit>();
+  const word = (t: IrType) => intWidth(t) === 32 || t.kind === 'ptr';
+  for (const [name, ops] of undeclared) {
+    const plain = ops.every(
+      (op) =>
+        floatOperands(op).size === 0 &&
+        op.attrs.floatReturn === undefined &&
+        op.attrs.sret !== true &&
+        op.attrs.byValueWords === undefined &&
+        op.operands.every((o) => word(o.type)) &&
+        op.results.every((r) => word(r.type)),
+    );
+    if (name === fn.name || !plain) {
+      continue;
+    }
+    const params = ops.map((op) => op.operands.flatMap((o, i) => (at.single(o) ? [i] : [])).join(','));
+    const returns = ops.some((op) => op.results.some((r) => (at.users.get(r) ?? []).some((u) => at.takesSingle(u, r))));
+    const agree = ops.every((op, k) => op.operands.length === ops[0].operands.length && params[k] === params[0]);
+    if (!agree || (params[0] === '' && !returns)) {
+      continue;
+    }
+    for (const op of ops) {
+      const floats = params[0] === '' ? [] : params[0].split(',').map(Number);
+      out.set(op, { params: new Map(floats.map((i) => [i, 32])), returns });
+    }
+  }
   return out;
 }

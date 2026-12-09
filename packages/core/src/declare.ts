@@ -205,6 +205,7 @@ export function renderDeclarations(refs: SymbolRef[]): string {
     passedAs,
     holdsPointer,
     implicitCall,
+    fitted,
     definesReturn,
   } of refs) {
     // THE FUNCTION'S OWN STRUCT RETURN, defined as a callee's is; the function itself is declared
@@ -245,6 +246,13 @@ export function renderDeclarations(refs: SymbolRef[]): string {
         defineStruct(s);
       }
       lines.push(`${proto.returns} ${name}(${proto.params.length > 0 ? proto.params.join(', ') : 'void'});`);
+      continue;
+    }
+    // A CALL TARGET NOTHING DECLARES, fitted the declaration a `float` crossing it needs
+    // (`SymbolRef.fitted`): `float g1(float);`, or `float g1();` with no list where only the return
+    // is one — the arguments then pass as the implicit declaration passes them.
+    if (fitted !== undefined) {
+      lines.push(`${fitted.returns} ${name}(${fitted.params === null ? '' : fitted.params.join(', ')});`);
       continue;
     }
     // A CALL TARGET no prototype spells, named ahead of its first call by an initializer — C's

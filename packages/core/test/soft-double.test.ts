@@ -134,17 +134,16 @@ describe('the single-precision arithmetic helpers are the float ops', () => {
     expect(liftSingle(name)).toBe(source);
   });
 
-  // The declaration is what makes `fuse` read r0 at all: a guessed arity after a call reads none.
-  test('a result passed to an ordinary callee refuses', () => {
+  // A count declares `fuse` without typing its word, so nothing says the sum is handed as a float.
+  test('a result passed to a callee declared by a count refuses', () => {
     expect(() => liftSingle('fpass', { fuse: { params: 1 } })).toThrow(/no model for the runtime helper '__addsf3'/);
   });
 
-  // A RESULT NOTHING READS IS ONE A GUESSED ARITY CUT. The call after the helper guesses its arity,
-  // and a register a call wrote is not one it counts, so `fuse(a + b)` reads as `fuse()`. Folded,
-  // the sum would be dead and `dce` would delete it; the helper stays a call, and the function
-  // declines naming it.
-  test('fpass: a result nothing reads refuses', () => {
-    expect(() => liftSingle('fpass')).toThrow("no model for the runtime helper '__addsf3'");
+  // UNDECLARED, `fuse` is handed the sum the helper left in r0 (frontend/call-plan.ts, agbcc deleting
+  // a dead libcall), with no `__extendsfdf2` between, so it is fitted the `float` parameter the bytes
+  // need (raise/floathelpers.ts `fitUndeclaredCalls`), which the candidate declares.
+  test('fpass: a result handed to an undeclared callee is fitted a float parameter', () => {
+    expect(liftSingle('fpass')).toBe('void fpass(float a0, float a1) {\n    fuse(a0 + a1);\n}\n');
   });
 });
 

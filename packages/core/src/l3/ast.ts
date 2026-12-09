@@ -90,6 +90,12 @@ export type Expr =
   // (frontend/call-plan.ts `foldByValueArgs`); the declarations block defines each beside the
   // callee's prototype.
   //
+  // `fitted` is the declaration a callee nothing declares was FITTED, where a `float` crosses the call
+  // (ir/core.ts `FITTED_FLOATS`): each parameter's spelling, `float` where the call hands a float,
+  // or `null` where none is a float and only the return is, which `float g1();` declares without a
+  // list; and the return's, `float` or C's implicit `int`. The declarations block prints it
+  // (l3/symbol-refs.ts).
+  //
   // `fn` is the callee's NAME, or for an indirect call the EXPRESSION whose value is the address
   // called (ir/core.ts `calleeValue`) — a child of the node like its arguments, listed first in
   // `exprChildren`. That is no evaluation order: C leaves it unspecified, and agbcc loads the callee
@@ -102,6 +108,7 @@ export type Expr =
       sret?: IrType;
       returns?: IrType;
       byValue?: readonly { readonly at: number; readonly param: number; readonly type: IrType }[];
+      fitted?: { readonly params: readonly string[] | null; readonly returns: 'float' | 'int' };
     }
   // The ADDRESS of a named global, `&gSym` (agbcc pool `.word gSym`, frontend `gaddr` op). A
   // DEREF of it collapses to the bare global: memAccess/arrayAccess spell `*(&gSym)` as `gSym`
