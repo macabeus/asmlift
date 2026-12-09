@@ -116,6 +116,7 @@ import {
   scalarTypeForAccess,
   spellsAccessType,
   structSpelling,
+  typeEquals,
   unionView,
 } from '../ir/types';
 import {
@@ -4426,7 +4427,9 @@ function structureRanked(
       const through = calleeValue(d);
       // a struct passed by value is the object its operand addresses — a frame object stamped as
       // that struct, or a global — spelled bare (frontend/call-plan.ts `foldByValueArgs`)
-      // …or the pointee of a pointer read whole, `*p`, where the operand is that pointer
+      // …or the pointee of a pointer read whole, `*p`, where the operand is that pointer, and
+      // otherwise the bytes at k off the pointer's own expression, `*(struct Q *)((u8 *)p + k)`
+      // (`*(struct Q *)p` at byte 0), where the operand is `p + k` typed as the struct's pointer
       const pointee = (d.attrs.byValuePointee as number[] | undefined) ?? [];
       const byValue = byValueOperands(d).map(({ at, param }) => {
         const o = defs.get(d.operands[at]);
@@ -4446,11 +4449,37 @@ function structureRanked(
         return { at, param, type };
       });
       const args = callArgs(d).map((v, i): Expr => {
-        const x = e(v);
         const passed = byValue.find((b) => b.at === i);
         if (passed !== undefined && pointee.includes(passed.param)) {
-          return { k: 'index', base: x, idx: { k: 'const', value: 0 }, width: 4, signed: false, whole: true };
+          // only the retyped parameter prints as the struct's pointer; anything else is cast: the
+          // sum's base to bytes unless it PRINTS as a byte pointer (a merged variable can print as
+          // an `s32 *` though the value is typed `u8 *`), and a sum folded away (a constant base)
+          // as itself
+          const bytes = (x: Expr): Expr =>
+            typeEquals(exprCType(x, vtEnv) ?? T.unk(), T.ptr(T.u(8))) ? x : { k: 'cast', to: T.ptr(T.u(8)), e: x };
+          const sum = defs.get(v);
+          const k = sum?.opcode === 'add' ? defs.get(sum.operands[1])?.attrs.value : undefined;
+          const base: Expr =
+            sum === undefined && typeEquals(v.type, T.ptr(passed.type))
+              ? e(v)
+              : {
+                  k: 'cast',
+                  to: T.ptr(passed.type),
+                  e:
+                    sum === undefined || typeof k !== 'number'
+                      ? e(v)
+                      : k === 0
+                        ? e(sum.operands[0])
+                        : {
+                            k: 'bin',
+                            op: '+',
+                            l: bytes(e(sum.operands[0])),
+                            r: { k: 'const', value: k },
+                          },
+                };
+          return { k: 'index', base, idx: { k: 'const', value: 0 }, width: 4, signed: false, whole: true };
         }
+        const x = e(v);
         return passed !== undefined && x.k === 'addr' ? { k: 'var', name: x.name } : x;
       });
       return {

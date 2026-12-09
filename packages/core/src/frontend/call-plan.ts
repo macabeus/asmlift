@@ -1644,18 +1644,20 @@ export function registerStructLocal(
  *    symbol's own address too, and `take(gQs)` is a type error against the header that declares
  *    it (`bareStructRefusal`).
  *
- *  - THE POINTEE OF ONE POINTER — word loads at consecutive words from byte 0 of one incoming
- *    parameter that nothing else in the function reads (never a computed or loaded pointer, which
- *    prints as its own expression rather than as the name the retyping types).
- *    The value is retyped a pointer to the struct, the operand becomes it, and the call names it in
- *    `byValuePointee` (by declared parameter), which structure.ts spells `*p`. A pointer read
- *    anywhere else keeps the type its other reads give it, so that one declines.
+ *  - THE POINTEE OF ONE POINTER — word loads at consecutive words from one word-aligned byte k of
+ *    one pointer value: a parameter, a loaded, computed or constant pointer, never straight a frame
+ *    or global address (the two ways above). A parameter at byte 0 that nothing else in the
+ *    function reads is retyped a pointer to the struct and the operand becomes it, spelled `*p`.
+ *    Any other is never retyped: the operand is its sum with k, typed a pointer to the struct,
+ *    spelled as the bytes there off the pointer's own expression, `*(struct Q *)((u8 *)p + k)`
+ *    (structure.ts reads k off the sum). An untyped parameter read for nothing else is then a byte
+ *    pointer. The call names each in `byValuePointee` (by declared parameter).
  *
  *  Every way, every access is unqualified and in the call's own block, and no store or call lies
  *  between the earliest of them and the call but those accesses themselves, so the object holds at
  *  the call what the words carry. Every other source — registers computed in place, words off two
- *  objects, off a pointer past its byte 0 or one read elsewhere, into a global's interior, a store
- *  the call may not see last — refuses.
+ *  objects, off a pointer before its byte 0 or off a word boundary, into a frame object's or a
+ *  global's interior, a store the call may not see last — refuses.
  *
  *  The operand's value is typed a pointer to the struct, and a global's `gaddr` is a fresh one that
  *  names the struct too (`passedAs`), so value numbering never merges it with a plain address of
@@ -1771,36 +1773,58 @@ export function foldByValueArgs(
             });
           }
         }
-        // THE POINTEE OF ONE POINTER, read whole: word loads at consecutive words from byte 0 of one
-        // incoming parameter, which nothing else in the function reads, so the parameter is that
-        // struct's pointer and nothing else — typed so, it is passed as `*p` (structure.ts). ONLY A
-        // PARAMETER: retyping the value retypes only the name it prints as, and a parameter prints
-        // as its own name. A computed pointer (`p[i]`'s `add`, a `gaddr` plus an offset) or a
-        // loaded one (`**pp`) prints as its defining expression, typed from that expression's own
-        // operands, so `*` would dereference an integer or a `u8 *` — C that does not compile. A
-        // base read anywhere else keeps its own type and declines. EACH WORD READ ONLY BY THE CALL,
-        // at its own place: a load whose word another reader shares (kmc CSEs `p->b` into the
-        // argument and the struct's word) would survive the fold and print off the retyped
-        // parameter as a recovered `field_<off>`, not as the declared member at that offset.
+        // THE POINTEE OF ONE POINTER, read whole: word loads at consecutive words from one
+        // word-aligned byte k of one pointer value — a parameter, a loaded pointer (`gp->q`,
+        // `(*pp)->q`), a computed one (`o[i].q`, a member past the displacement range whose
+        // base the compiler adds first) or a constant address. The call is handed the struct's own address, the base
+        // plus k typed a pointer to the struct, which structure.ts spells as the bytes there,
+        // `*(struct Q *)((u8 *)p + k)`: a cast over the base's own expression, whatever it prints
+        // as and whatever its type, so nothing is retyped. A PARAMETER AT BYTE 0 THAT NOTHING ELSE
+        // READS is retyped the struct's pointer instead and passed as `*p`, the source's own
+        // spelling: retyping a value retypes only the name it prints as, and only a parameter
+        // prints as its own name. Never straight off a frame or global address, which the two ways
+        // above model as objects: a struct inside one (`gO.q`) is an interior they refuse. EACH WORD
+        // READ ONLY BY THE CALL, at its own place: a load whose word another reader shares (kmc
+        // CSEs `p->b` into the argument and the struct's word) would survive the fold and print
+        // as a read of its own, not as the declared member at that offset.
+        const start = loaded ? (loads[0]!.attrs.off as number) : undefined;
         if (
           object === undefined &&
           loaded &&
           base0 !== undefined &&
-          baseDef === undefined &&
-          irBlocks[0]!.params.includes(base0) &&
-          loads.every((d, i) => wordAt(d, i, base0)) &&
+          baseDef?.opcode !== 'laddr' &&
+          baseDef?.opcode !== 'gaddr' &&
+          start !== undefined &&
+          start >= 0 &&
+          start % 4 === 0 &&
+          loads.every((d, i) => wordAt(d, i, base0, start)) &&
           settled(loads as Op[]) &&
-          onlyReadBy(irBlocks, base0, loads as Op[]) &&
           loads.every(
             (d) =>
               onlyReadBy(irBlocks, d!.results[0], [call]) &&
               call.operands.filter((o) => o === d!.results[0]).length === 1,
           )
         ) {
-          base0.type = T.ptr(type);
+          const param = baseDef === undefined && irBlocks[0]!.params.includes(base0);
+          let pointer = base0;
+          if (param && start === 0 && onlyReadBy(irBlocks, base0, loads as Op[])) {
+            base0.type = T.ptr(type);
+          } else {
+            // the parameter points at whatever encloses the struct, which nothing here states:
+            // read for nothing else, it is a byte pointer rather than the struct's (raise/recover.ts
+            // `propagatePointers` would otherwise type it from the sum); read elsewhere too, those
+            // reads type it
+            if (param && base0.type.kind === 'unknown' && onlyReadBy(irBlocks, base0, loads as Op[])) {
+              base0.type = T.ptr(T.u(8));
+            }
+            const by = mkOp('const', { results: [mkValue(T.s())], attrs: { value: start } });
+            const sum = mkOp('add', { operands: [base0, by.results[0]], results: [mkValue(T.ptr(type))] });
+            blk.ops.splice(blk.ops.indexOf(call), 0, by, sum);
+            pointer = sum.results[0];
+          }
           pointees.add(first);
           const n0 = passed.length;
-          call.operands.splice(first, n0, base0);
+          call.operands.splice(first, n0, pointer);
           for (const d of loads) {
             dropIfUnread(irBlocks, d!);
           }
@@ -1809,8 +1833,8 @@ export function foldByValueArgs(
         if (object === undefined) {
           throw new FrontendUnsupportedError(
             `cannot lift '${name}': the call to \`${callee ?? 'a function pointer'}\` passes ${structSpelling(type)} ` +
-              'by value, and its words are not one frame object, one global or the pointee of one pointer parameter ' +
-              'nothing else reads, read whole just before the call — a struct passed from anywhere else is not modelled',
+              'by value, and its words are not one frame object, one global or the words at one word-aligned byte of ' +
+              'one pointer, read whole just before the call — a struct passed from anywhere else is not modelled',
           );
         }
         blk.ops.splice(at, 0, object);

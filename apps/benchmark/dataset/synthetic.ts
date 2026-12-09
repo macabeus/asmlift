@@ -12142,15 +12142,18 @@ export const SYNTHETIC: SynthSpec[] = [
   //      the frame, and mwcc_242_81 refuses the by-value parameter itself (it passes a copy's
   //      address, `tbval`).
   //  11. bvwg, bvqg, bvtg, bvqp, bvcg: a struct passed by value straight from a global (one, two and
-  //      three words), through a pointer, and a `u8[4]` struct; bvqpo through a pointer past its
-  //      byte 0, a member of an enclosing struct, which declines. O32 passes the words in argument
-  //      registers (kmc through one `lui`/`lw` pair per word, IDO storing each into its home slot),
-  //      which the call plan folds into the global passed whole. Through a pointer it is the
-  //      pointer's pointee, `takeQ(k, *p)`, on agbcc and both MIPS ones, and the `u8[4]` struct
-  //      declines on both MIPS ones (IDO copies it with `lwl`/`swl`, gcc
-  //      packs its bytes into a register). mwcc_242_81 passes a copy's address and declines; agbcc
-  //      is the control. One statement per line: IDO schedules by source line. gcc2.7.2 is pinned
-  //      in packages/cli/test/matching/mips-calls.test.ts.
+  //      three words), through a pointer, and a `u8[4]` struct; bvqpo and bvqpo8 through a pointer
+  //      past its byte 0, a member of an enclosing struct, bvqpot and bvqpo2 with the pointer read
+  //      for more than that struct, and bvqgp and bvqoi off a loaded and a computed pointer. O32
+  //      passes the words in argument registers (kmc through one `lui`/`lw` pair per word, IDO
+  //      storing each into its home slot), which the call plan folds into the global passed whole.
+  //      Through a pointer it is the pointer's pointee, `takeQ(k, *p)`, on agbcc and both MIPS
+  //      ones; past byte 0 it is the bytes there, `takeQ(k, *(struct Q *)(o + 4))` off a byte
+  //      pointer, or cast to one where other reads type the pointer. The `u8[4]` struct declines on
+  //      both MIPS ones (IDO copies it with `lwl`/`swl`, gcc packs its bytes into a register).
+  //      mwcc_242_81 passes a copy's address and declines; agbcc is the control. One statement per
+  //      line: IDO schedules by source line. gcc2.7.2 is pinned in
+  //      packages/cli/test/matching/mips-calls.test.ts.
   // Set aside, each one kleod function: a `goto` into a shared tail (sound under the no-goto
   // rule), a jump-threaded break, a struct return inside a loop, a table case aliasing `default`,
   // a cross-jumped case `break`, `ldrsb` through a zero offset register, two indexed local tables,
@@ -13416,7 +13419,8 @@ export const SYNTHETIC: SynthSpec[] = [
     },
   },
   // bvqp's struct one word into an enclosing one, `takeQ(k, o->q)`: the words start past the
-  // pointer's byte 0, which no spelling here states, so it declines
+  // pointer's byte 0, and the struct is passed as the bytes there, `*(struct Q *)(o + 4)` off a byte
+  // pointer, which compiles to the same words as the member does
   {
     sym: 'bvqpo',
     src:
@@ -13440,6 +13444,148 @@ export const SYNTHETIC: SynthSpec[] = [
         returnsVoid: true,
       },
       bvqpo: { returnsVoid: true },
+    },
+  },
+  // …two words in, a multiple of the struct's own size, where the bytes are also the pointer's
+  // second struct
+  {
+    sym: 'bvqpo8',
+    src:
+      'struct Q { u32 a, b; };\nstruct O8 { u32 t, u; struct Q q; };\nvoid takeQ(s32 k, struct Q q);\n' +
+      'void bvqpo8(s32 k, struct O8 *o)\n{\n    takeQ(k, o->q);\n}',
+    features: ['pointer', 'multi-arg'],
+    toolchains: ALL,
+    ctx: 'struct Q { u32 a, b; };\nstruct O8 { u32 t, u; struct Q q; };\nvoid takeQ(s32 k, struct Q q);\nvoid bvqpo8(s32 k, struct O8 *o);',
+    proto: {
+      takeQ: {
+        params: ['s32', 'struct Q'],
+        byValueLayouts: {
+          1: {
+            kind: 'struct',
+            members: [
+              { name: 'a', type: 'u32' },
+              { name: 'b', type: 'u32' },
+            ],
+          },
+        },
+        returnsVoid: true,
+      },
+      bvqpo8: { returnsVoid: true },
+    },
+  },
+  // the pointer is also read for the scalar argument, `takeQ(o->t, o->q)`: that read types it, and
+  // the struct is the bytes cast off it, `*(struct Q *)((u8 *)o + 4)`
+  {
+    sym: 'bvqpot',
+    src:
+      'struct Q { u32 a, b; };\nstruct O { u32 t; struct Q q; };\nvoid takeQ(s32 k, struct Q q);\n' +
+      'void bvqpot(struct O *o)\n{\n    takeQ(o->t, o->q);\n}',
+    features: ['pointer', 'multi-arg'],
+    toolchains: ALL,
+    ctx: 'struct Q { u32 a, b; };\nstruct O { u32 t; struct Q q; };\nvoid takeQ(s32 k, struct Q q);\nvoid bvqpot(struct O *o);',
+    proto: {
+      takeQ: {
+        params: ['s32', 'struct Q'],
+        byValueLayouts: {
+          1: {
+            kind: 'struct',
+            members: [
+              { name: 'a', type: 'u32' },
+              { name: 'b', type: 'u32' },
+            ],
+          },
+        },
+        returnsVoid: true,
+      },
+      bvqpot: { returnsVoid: true },
+    },
+  },
+  // two structs passed by value off one pointer, `takeQQ(o->q, o->r)`: each is the bytes at its
+  // own offset, cast off the pointer the other is also read through
+  {
+    sym: 'bvqpo2',
+    src:
+      'struct Q { u32 a, b; };\nstruct O2 { u32 t; struct Q q, r; };\nvoid takeQQ(struct Q q, struct Q r);\n' +
+      'void bvqpo2(struct O2 *o)\n{\n    takeQQ(o->q, o->r);\n}',
+    features: ['pointer', 'multi-arg'],
+    toolchains: ALL,
+    ctx: 'struct Q { u32 a, b; };\nstruct O2 { u32 t; struct Q q, r; };\nvoid takeQQ(struct Q q, struct Q r);\nvoid bvqpo2(struct O2 *o);',
+    proto: {
+      takeQQ: {
+        params: ['struct Q', 'struct Q'],
+        byValueLayouts: {
+          0: {
+            kind: 'struct',
+            members: [
+              { name: 'a', type: 'u32' },
+              { name: 'b', type: 'u32' },
+            ],
+          },
+          1: {
+            kind: 'struct',
+            members: [
+              { name: 'a', type: 'u32' },
+              { name: 'b', type: 'u32' },
+            ],
+          },
+        },
+        returnsVoid: true,
+      },
+      bvqpo2: { returnsVoid: true },
+    },
+  },
+  // the member off a pointer that is no parameter, loaded from a global, `takeQ(0, gp->q)`: the bytes
+  // are cast off the load's own expression, `*(struct Q *)((u8 *)gp + 4)`
+  {
+    sym: 'bvqgp',
+    src:
+      'struct Q { u32 a, b; };\nstruct O { u32 t; struct Q q; };\nvoid takeQ(s32 k, struct Q q);\nextern struct O *gp;\n' +
+      'void bvqgp(void)\n{\n    takeQ(0, gp->q);\n}',
+    features: ['pointer', 'global'],
+    toolchains: ALL,
+    ctx: 'struct Q { u32 a, b; };\nstruct O { u32 t; struct Q q; };\nvoid takeQ(s32 k, struct Q q);\nextern struct O *gp;\nvoid bvqgp(void);',
+    proto: {
+      takeQ: {
+        params: ['s32', 'struct Q'],
+        byValueLayouts: {
+          1: {
+            kind: 'struct',
+            members: [
+              { name: 'a', type: 'u32' },
+              { name: 'b', type: 'u32' },
+            ],
+          },
+        },
+        returnsVoid: true,
+      },
+      bvqgp: { returnsVoid: true },
+    },
+  },
+  // …and off a computed pointer, an element's member, `takeQ(0, o[i].q)`: cast off the sum's own
+  // expression, `*(struct Q *)((u8 *)(a1 * 12 + a0) + 4)`
+  {
+    sym: 'bvqoi',
+    src:
+      'struct Q { u32 a, b; };\nstruct O { u32 t; struct Q q; };\nvoid takeQ(s32 k, struct Q q);\n' +
+      'void bvqoi(struct O *o, s32 i)\n{\n    takeQ(0, o[i].q);\n}',
+    features: ['pointer', 'array', 'variable-index'],
+    toolchains: ALL,
+    ctx: 'struct Q { u32 a, b; };\nstruct O { u32 t; struct Q q; };\nvoid takeQ(s32 k, struct Q q);\nvoid bvqoi(struct O *o, s32 i);',
+    proto: {
+      takeQ: {
+        params: ['s32', 'struct Q'],
+        byValueLayouts: {
+          1: {
+            kind: 'struct',
+            members: [
+              { name: 'a', type: 'u32' },
+              { name: 'b', type: 'u32' },
+            ],
+          },
+        },
+        returnsVoid: true,
+      },
+      bvqoi: { returnsVoid: true },
     },
   },
   {

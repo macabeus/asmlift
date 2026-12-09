@@ -167,6 +167,62 @@ describe('a struct passed by value from a global recompiles byte-exact', () => {
     },
     60_000,
   );
+
+  // …and words past its byte 0, a member of an enclosing struct, are the struct at that byte, off
+  // the pointer as bytes: `*(struct Q *)(a1 + k)` compiles to the member's own words
+  const MEMBERS = [
+    { sym: 'bvqpo', outer: 'struct O { u32 t; struct Q q; };', k: 4 },
+    { sym: 'bvqpo8', outer: 'struct O8 { u32 t, u; struct Q q; };', k: 8 },
+  ];
+  const member = ({ sym, outer }: (typeof MEMBERS)[number]): string =>
+    `${outer}\nvoid ${sym}(s32 k, ${outer.split(' {')[0]} *o)\n{\n    takeQ(k, o->q);\n}\n`;
+
+  test.runIf(idoAvailable()).each(MEMBERS)('ido7.1: $sym passes the member', (m) => {
+    const flags = TOOLCHAIN_TARGETS['ido7.1'].canonicalFlags;
+    const { obj, asm } = compileMipsTarget(HEADER + member(m), m.sym, flags);
+    const source = lift(m.sym, asm, obj, MIPS_IDO, prototypes);
+    expect(source).toContain(`    takeQ(a0, *(struct Q *)(a1 + ${m.k}));\n`);
+    expect(scoreCMips(HEADER + source, m.sym, obj, flags).score).toBe(0);
+  });
+
+  test.runIf(gcc272Available()).each(MEMBERS)(
+    'gcc2.7.2: $sym passes the member',
+    (m) => {
+      const flags = TOOLCHAIN_TARGETS['gcc2.7.2'].canonicalFlags;
+      const { obj, asm } = compileMipsGcc272Target(HEADER + member(m), m.sym, flags);
+      const source = lift(m.sym, asm, obj, MIPS_GCC, prototypes);
+      expect(source).toContain(`    takeQ(a0, *(struct Q *)(a1 + ${m.k}));\n`);
+      expect(scoreObjects(obj, compileMipsGcc272Target(HEADER + source, m.sym, flags).obj, m.sym).score).toBe(0);
+    },
+    60_000,
+  );
+
+  // …and off a pointer that is not a parameter, a global one or a loaded one, off its own expression
+  const LOADED = [
+    { sym: 'bvqgp', c: 'void bvqgp(void)\n{\n    takeQ(0, gp->q);\n}\n', call: '((u8 *)gp + 4)' },
+    { sym: 'bvqpp', c: 'void bvqpp(struct O **pp)\n{\n    takeQ(0, (*pp)->q);\n}\n', call: '((u8 *)*a0 + 4)' },
+  ];
+  const OUTER = 'struct O { u32 t; struct Q q; };\nextern struct O *gp;\n';
+
+  test.runIf(idoAvailable()).each(LOADED)('ido7.1: $sym passes the member', ({ sym, c, call }) => {
+    const flags = TOOLCHAIN_TARGETS['ido7.1'].canonicalFlags;
+    const { obj, asm } = compileMipsTarget(HEADER + OUTER + c, sym, flags);
+    const source = lift(sym, asm, obj, MIPS_IDO, prototypes);
+    expect(source).toContain(`    takeQ(0, *(struct Q *)${call});\n`);
+    expect(scoreCMips(HEADER + OUTER + source, sym, obj, flags).score).toBe(0);
+  });
+
+  test.runIf(gcc272Available()).each(LOADED)(
+    'gcc2.7.2: $sym passes the member',
+    ({ sym, c, call }) => {
+      const flags = TOOLCHAIN_TARGETS['gcc2.7.2'].canonicalFlags;
+      const { obj, asm } = compileMipsGcc272Target(HEADER + OUTER + c, sym, flags);
+      const source = lift(sym, asm, obj, MIPS_GCC, prototypes);
+      expect(source).toContain(`    takeQ(0, *(struct Q *)${call});\n`);
+      expect(scoreObjects(obj, compileMipsGcc272Target(HEADER + OUTER + source, sym, flags).obj, sym).score).toBe(0);
+    },
+    60_000,
+  );
 });
 
 // A conversion between a 64-bit integer and a double is a runtime call on all three toolchains, and
