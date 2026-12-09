@@ -275,6 +275,11 @@ interface TreeContext {
   /** The locals the function assigns once, a constant: the address a base spelled through one
    *  denotes ({@link sunkPollStore}'s overlap). */
   literalLocals: ReadonlyMap<string, number>;
+  /** The global register variables the function names (`greg_r8`): an assignment to one sets a
+   *  register, and writes no memory a loop pass could move. */
+  registers: ReadonlySet<string>;
+  /** The `do … while` loops agbcc's loop pass moves nothing out of ({@link unlabelledExitsOf}). */
+  unlabelledExits: ReadonlySet<Stmt>;
 }
 
 /** every call under `e`, counted by target name; every qualified memory access, by the address it
@@ -419,11 +424,16 @@ type Write = MemoryWrite;
  *  to a global's bare name, which the qualifier its declaration may carry is not in the tree for.
  *  An assignment to an object every write of which the IR placed by its declaration
  *  (`ctx.written`) is not one: the declaration the recompile reads is the one that made the
- *  machine's store volatile, so the name is spelled qualified where the tree cannot show it. */
+ *  machine's store volatile, so the name is spelled qualified where the tree cannot show it. Nor
+ *  is one to a global register variable, which sets a register and writes no memory. */
 const plainWrite = (s: Stmt, ctx: TreeContext): s is Write =>
   s.k === 'store'
     ? !qualifiedAccessChain(s.lval)
-    : s.k === 'assign' && !ctx.locals.has(s.name) && !ctx.written.has(s.name);
+    : s.k === 'assign' && globalWrite(s, ctx) && !ctx.written.has(s.name);
+
+/** An assignment that writes a global's memory: to no local, and to no global register variable. */
+const globalWrite = (s: Extract<Stmt, { k: 'assign' }>, ctx: TreeContext): boolean =>
+  !ctx.locals.has(s.name) && !ctx.registers.has(s.name);
 
 /** The writes ({@link plainWrite}) in a loop that polls a pinned read which a compiler may keep in
  *  a register for the whole loop and write once after it, where the machine wrote them each time
@@ -526,7 +536,7 @@ function movedWrite(s: Loop, motion: 'sinks' | 'hoists', ctx: TreeContext): Writ
   const stmts = loopStmts(s);
   const inner = ownLoops(stmts).flatMap((l) => movedWrite(l, motion, ctx));
   const exprs = [...walkExprs([{ k: 'exprstmt', value: s.cond }, ...stmts])];
-  if (exprs.some((e) => e.k === 'call')) {
+  if (exprs.some((e) => e.k === 'call') || (motion === 'sinks' && ctx.unlabelledExits.has(s))) {
     return inner;
   }
   const assigned = new Set(assignsIn([...stmts]).map((a) => a.name));
@@ -539,7 +549,9 @@ function movedWrite(s: Loop, motion: 'sinks' | 'hoists', ctx: TreeContext): Writ
 /** agbcc's half of {@link movedWrite}: the writes `load_mems` keeps in a register for the loop and
  *  writes once after it.
  *
- *  KEPT, whatever the RTL's register history is: control flow of the loop's own — a statement that
+ *  KEPT, the loop's every cell: a `do … while` whose end no label follows ({@link
+ *  unlabelledExitsOf}), which {@link movedWrite} answers before this half runs. KEPT, whatever the
+ *  RTL's register history is: control flow of the loop's own — a statement that
  *  branches (an `if`, a `switch`, a nested loop, a `break`, `continue`, `goto` or `return`) or a
  *  condition that does (`&&`, `||`). A loop left by a `return` or a `goto` has more than one exit
  *  target, and `load_mems` moves none of its cells (loop.c:2512-2525); any other branch sets
@@ -641,13 +653,15 @@ function sunkStore(
  *  whichever access comes first, which only refuses more: the plain access is the cell's, a read
  *  (`((u16 *)C)[0]`, or a global's bare name beside a store through its address) or another store
  *  that is plain. Same cell: the plain access spelled qualified is `lval`, or the two are elements at
- *  constant addresses whose bytes overlap. */
+ *  constant addresses, or at constant offsets into one global however the address is spelled
+ *  (`((u16 *)((u32)&gA + 2 - 2))[1]` beside `((volatile u16 *)&gA)[1]`), whose bytes overlap. */
 function mergedWithPlain(lval: Expr, exprs: readonly Expr[], ctx: TreeContext): boolean {
   if (!qualifiedAccessChain(lval)) {
     return false;
   }
   const named = addressedGlobal(lval);
   const at = cellAddress(lval);
+  const inGlobal = symbolCell(lval, ctx);
   return exprs.some((e) => {
     if (e.k === 'var') {
       return e.name === named && !ctx.locals.has(e.name) && !ctx.addresses.has(e.name);
@@ -659,11 +673,55 @@ function mergedWithPlain(lval: Expr, exprs: readonly Expr[], ctx: TreeContext): 
     if (q !== null && exprEquals(q, lval)) {
       return true;
     }
+    if (lval.k !== 'index' || e.k !== 'index') {
+      return false;
+    }
     const by = cellAddress(e);
+    if (at !== null && by !== null) {
+      return at < by + e.width && by < at + lval.width;
+    }
+    const near = symbolCell(e, ctx);
     return (
-      at !== null && by !== null && lval.k === 'index' && e.k === 'index' && at < by + e.width && by < at + lval.width
+      inGlobal !== null &&
+      near !== null &&
+      near.name === inGlobal.name &&
+      inGlobal.lo < near.lo + e.width &&
+      near.lo < inGlobal.lo + lval.width
     );
   });
+}
+
+/** The global and the byte offset into it an element at a constant subscript reads or writes: its
+ *  base is the global's address (`&g`, or the bare name of an array global), through pointer casts
+ *  and through constants added to or taken from it as a 32-bit integer (`(u32)&g + 2 - 2`, a base
+ *  the printer casts to the element's pointer). Null for any other access, and for arithmetic on a
+ *  pointer, which C scales. */
+function symbolCell(e: Expr, ctx: TreeContext): { name: string; lo: number } | null {
+  if (e.k !== 'index' || e.lead !== undefined || e.idx.k !== 'const') {
+    return null;
+  }
+  const address = (x: Expr): { name: string; off: number; int: boolean } | null => {
+    if (x.k === 'addr') {
+      return { name: x.name, off: 0, int: false };
+    }
+    if (x.k === 'var') {
+      return ctx.addresses.has(x.name) && !ctx.locals.has(x.name) ? { name: x.name, off: 0, int: false } : null;
+    }
+    if (x.k === 'cast') {
+      const inner = address(x.e);
+      const int = x.to.kind === 'int' && x.to.width === 32;
+      return inner !== null && (int || x.to.kind === 'ptr') ? { ...inner, int } : null;
+    }
+    if (x.k === 'bin' && (x.op === '+' || x.op === '-') && x.r.k === 'const') {
+      const inner = address(x.l);
+      return inner !== null && inner.int
+        ? { ...inner, off: inner.off + (x.op === '+' ? x.r.value : -x.r.value) }
+        : null;
+    }
+    return null;
+  };
+  const base = address(e.base);
+  return base === null ? null : { name: base.name, lo: base.off + e.idx.value * e.width };
 }
 
 /** The global a store through its own address writes — `*(volatile T *)&gSym`, element 0 through
@@ -713,7 +771,7 @@ function hoistedStore(stmts: readonly Stmt[], assigned: ReadonlySet<string>, ctx
     !(e.k === 'var' && ((assigned.has(e.name) && !ctx.literalLocals.has(e.name)) || ctx.declared.has(e.name))) &&
     exprChildren(e).every(fixed);
   // the loop's own statements on every path round it, past none of its branches
-  const writes = stmts.filter((st): st is Write => st.k === 'store' || (st.k === 'assign' && !ctx.locals.has(st.name)));
+  const writes = stmts.filter((st): st is Write => st.k === 'store' || (st.k === 'assign' && globalWrite(st, ctx)));
   const sameCell = (x: Write, y: Write): boolean =>
     x.k === 'store' && y.k === 'store'
       ? exprEquals(x.lval, y.lval)
@@ -833,9 +891,9 @@ function countEffects(
     total = sum(total, own);
     if ((s.k === 'while' || s.k === 'dowhile' || s.k === 'for') && sunkPollStore(s, ctx).length > 0) {
       throw new ContractError(
-        `a loop that drives a device register writes memory plain at an address the loop never changes ` +
-          `in '${ctx.name}' — the machine made that write each time round, and a recompile may keep ` +
-          'the cell in a register and write it once outside the loop',
+        `a loop that drives a device register writes memory at an address the loop never changes ` +
+          `in '${ctx.name}' that a recompile may keep in a register and write once outside the loop ` +
+          '— the machine made that write each time round',
       );
     }
     // A fused guard's reads run as the loop's first test, so the dropped rule counts them, once the
@@ -950,6 +1008,68 @@ export interface EffectBehaviors {
   keepsLoopInvariantReads?: boolean;
 }
 
+/** The `do … while` loops of `sfn` whose end the recompile reaches through no label: agbcc's loop
+ *  pass moves no cell out of one. `prescan_loop` gives `load_mems` a loop's memory only where the
+ *  insn after its end is a label (loop.c:2403-2405, `loop_has_multiple_exit_targets`), and a
+ *  `do … while` falls out of its bottom test into whatever follows it, which is a label only where
+ *  something else jumps there. COMPILED at -O2 (agbcc 2.9): `do { *(s32 *)0x3000010 = a; } while
+ *  (--n >= 0);` keeps the store in the loop followed by `gX = n;`, `x = a + 2;` (x read after a
+ *  join), `return n;`, or nothing at the end of a function with no other `return`; it writes the
+ *  cell once after the loop where the loop ends an `if`'s arm (a join label follows) or ends a
+ *  function an earlier `return` leaves (its return label follows). A `while` or `for` is entered
+ *  through a test that jumps past it to a label, and is never one.
+ *
+ *  So a loop is one where the statement after it in its own list is one the recompile starts with
+ *  an insn that no jump targets: a store, a call or a qualified read as a statement, an assignment
+ *  to a global or to a local the function reads (one it never reads may be deleted, and what
+ *  follows it then follows the loop), or a `return` of a value; or where the loop ends the
+ *  function's own body, short of the `return;`s that end it (`… } while (--n >= 0); return; }`
+ *  keeps it, COMPILED), and the function holds no other `return` and no `goto`. Every other statement
+ *  after a loop — a loop, an `if`, a `switch`, a label — may begin with a label, and is not. Nor is
+ *  a loop that jumps to its own end: one whose body breaks out of it, or whose test is a `&&` or
+ *  `||` that leaves it from its first operand. */
+function unlabelledExitsOf(sfn: SFn, locals: ReadonlySet<string>): Set<Stmt> {
+  const read = new Set([...walkExprs(sfn.body)].flatMap((e) => (e.k === 'var' ? [e.name] : [])));
+  const bareReturn = (s: Stmt): boolean => s.k === 'return' && s.value === undefined;
+  let end = sfn.body.length;
+  while (end > 0 && bareReturn(sfn.body[end - 1])) {
+    end--;
+  }
+  const tail = new Set(sfn.body.slice(end));
+  const leaves = everyStmt(sfn.body).some(
+    (s) => (s.k === 'return' && !tail.has(s)) || s.k === 'goto' || s.k === 'caseEndGoto',
+  );
+  const startsUnlabelled = (s: Stmt): boolean => {
+    switch (s.k) {
+      case 'store':
+        return true;
+      case 'exprstmt':
+        return s.value.k === 'call' || ((s.value.k === 'index' || s.value.k === 'field') && qualifiedAccessChain(s.value));
+      case 'assign':
+        return !locals.has(s.name) || read.has(s.name);
+      case 'return':
+        return s.value !== undefined && s.unspelled !== true;
+      default:
+        return false;
+    }
+  };
+  const jumpsOut = (s: Extract<Stmt, { k: 'dowhile' }>): boolean =>
+    ownStmts(s.body).some((st) => st.k === 'break') ||
+    [...walkExprs([{ k: 'exprstmt', value: s.cond }])].some((e) => e.k === 'bin' && (e.op === '&&' || e.op === '||'));
+  const out = new Set<Stmt>();
+  const visit = (stmts: readonly Stmt[], body: boolean): void => {
+    stmts.forEach((s, i) => {
+      const next = stmts[i + 1];
+      if (s.k === 'dowhile' && !jumpsOut(s) && (next === undefined ? body && !leaves : startsUnlabelled(next))) {
+        out.add(s);
+      }
+      stmtLists(s).forEach((l) => visit(l, false));
+    });
+  };
+  visit(sfn.body.slice(0, end), true);
+  return out;
+}
+
 /** Each local `sfn` assigns only one constant (or a cast of one), by the constant, however many
  *  times it assigns it — a constant address the register allocator re-materialises in a loop; never
  *  a parameter, whose entry value is a second definition, nor a local a `++` steps. */
@@ -979,14 +1099,18 @@ function literalLocalsOf(sfn: SFn): Map<string, number> {
 /**
  * Post structuring: every call and pinned access the asm makes is emitted, and none of those or of
  * its declared volatile reads is emitted more times than the asm makes it on any one path. See the
- * note above for what this deliberately does not cover.
+ * note above for what this deliberately does not cover. `ir` is `fn`'s side of the count
+ * ({@link irEffects}), for a caller that judges more than one tree of one function to read once.
  */
-export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehaviors = {}): void {
+export function assertEffectsPreserved(
+  fn: Fn,
+  sfn: SFn,
+  behaviors: EffectBehaviors = {},
+  ir: IrEffects = irEffects(fn),
+): void {
   assertCaseGotosNarrow(sfn);
   const {
     irCalls,
-    irDevices,
-    namedDevices,
     pinnedThrough,
     irDeclared,
     irJoined,
@@ -995,7 +1119,10 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
     irOpaques,
     stackUnplaced,
     judgesPolls,
-  } = irEffects(fn);
+  } = ir;
+  // Copies: the count below adjusts these, and `ir` may be read again.
+  const irDevices = new Map(ir.irDevices);
+  const namedDevices = new Map(ir.namedDevices);
   // DROPPED only, not the RE-RUN half: a gap rendered twice is a diagnostic printed twice, which
   // costs nothing because nothing recompiles it, and structuring legitimately duplicates a shared
   // arm — so a per-path count here would fire on correct output.
@@ -1034,11 +1161,7 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
     namedDevices.set(key, (namedDevices.get(key) ?? 0) - through);
   }
   const unreached: Stmt[] = [];
-  const ctx = treeContext(
-    sfn,
-    { declared: irDeclared, written: declaredWritten, skipped: irSkipped, judgesPolls },
-    behaviors,
-  );
+  const ctx = treeContext(sfn, ir, behaviors);
   const counted = countEffects(sfn.body, ctx, unreached);
   const paths = counted.paths;
   const total = sum(counted.total, fusedGuardCredit(ctx.fusedCopies));
@@ -1111,9 +1234,10 @@ export function assertEffectsPreserved(fn: Fn, sfn: SFn, behaviors: EffectBehavi
 
 /** The effects the IR makes, as the effect contract counts them against the tree: calls, pinned
  *  and declared accesses by key and by object, the declared objects the asm also accesses unplaced
- *  (`irSkipped`), the unmodelled instructions, and whether the function counts anything that
- *  switches the poll-store judgment on (`judgesPolls`). */
-function irEffects(fn: Fn) {
+ *  (`irSkipped`), the unmodelled instructions, whether the function counts anything that switches
+ *  the poll-store judgment on (`judgesPolls`), and the global register variables it names
+ *  (`registers`). Read-only to every caller: one value serves every tree of `fn` judged. */
+export function irEffects(fn: Fn) {
   // Reachable blocks only: an unreachable block's call is legitimately never emitted.
   const seen = reachableBlocks(fn);
   const irCalls: EffectCounts = new Map();
@@ -1137,10 +1261,15 @@ function irEffects(fn: Fn) {
   // Unmodelled instructions, by the mnemonic the frontend stamped. Same "never dropped" property as
   // a call, and it needs its own tally because an `opaque` carries no `target`.
   const irOpaques = new Set<string>();
+  // The global register variables the function names: a write to one sets a register, no memory.
+  const registers = new Set<string>();
   const defs = new Map<Value, Op>();
   for (const b of fn.blocks) {
     for (const op of b.ops) {
       op.results.forEach((r) => defs.set(r, op));
+      if (op.opcode === 'gaddr' && typeof op.attrs.globalRegister === 'string') {
+        registers.add(op.attrs.sym as string);
+      }
     }
   }
   const bump = (m: EffectCounts, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
@@ -1249,29 +1378,27 @@ function irEffects(fn: Fn) {
     irOpaques,
     stackUnplaced,
     judgesPolls,
+    registers,
   };
 }
 
 /** What the tree side of the effect contract reads a render against ({@link TreeContext}), from the
- *  IR's declared reads and writes and skipped objects. The compiler's loop motion is judged only
- *  where the function counts a call or a placed access (`judgesPolls`). */
+ *  IR's declared reads and writes, skipped objects and register variables. The compiler's loop
+ *  motion is judged only where the function counts a call or a placed access (`judgesPolls`). */
 function treeContext(
   sfn: SFn,
-  ir: {
-    declared: EffectCounts;
-    written: ReadonlySet<string>;
-    skipped: readonly { dir: Direction; object: string }[];
-    judgesPolls: boolean;
-  },
+  ir: Pick<IrEffects, 'irDeclared' | 'declaredWritten' | 'irSkipped' | 'judgesPolls' | 'registers'>,
   behaviors: EffectBehaviors,
 ): TreeContext {
   const vt = declaredTypes(sfn);
+  const locals = new Set([...sfn.params, ...sfn.locals].map((v) => v.name));
   return {
     name: sfn.name,
-    locals: new Set([...sfn.params, ...sfn.locals].map((v) => v.name)),
-    declared: new Set([...ir.declared.keys()].map((k) => k.slice(DECLARED.length))),
-    written: ir.written,
-    skipped: new Set(ir.skipped.map((s) => skippedKey(s.dir, s.object))),
+    locals,
+    declared: new Set([...ir.irDeclared.keys()].map((k) => k.slice(DECLARED.length))),
+    written: ir.declaredWritten,
+    registers: ir.registers,
+    skipped: new Set(ir.irSkipped.map((s) => skippedKey(s.dir, s.object))),
     typeOf: (e) => exprCType(e, vt),
     addresses: new Set([
       ...(sfn.globals ?? []).map((g) => g.name),
@@ -1282,25 +1409,37 @@ function treeContext(
     fusedCopies: new Map(),
     literalLocals: literalLocalsOf(sfn),
     motion: ir.judgesPolls ? pollStoreMotionAt(behaviors) : undefined,
+    unlabelledExits: unlabelledExitsOf(sfn, locals),
   };
 }
 
 /** The writes a compiler's loop pass would move out of a loop that drives a device in `sfn`
  *  ({@link sunkPollStore}): the same judgment the count makes when it refuses such a tree, as a
  *  query over every loop. Each is the very node of the tree, for l3/pollpin.ts to spell qualified;
- *  none where the target moves no store or the tree has no loop. */
-export function movedWrites(fn: Fn, sfn: SFn, behaviors: EffectBehaviors = {}): MemoryWrite[] {
+ *  none where the target moves no store or the tree has no loop. `ir` gives `fn`'s side of the
+ *  count, asked only where a loop is judged. */
+export function movedWrites(
+  fn: Fn,
+  sfn: SFn,
+  behaviors: EffectBehaviors = {},
+  ir: () => IrEffects = () => irEffects(fn),
+): MemoryWrite[] {
   const loops = everyStmt(sfn.body).filter(isLoop);
   if (loops.length === 0 || pollStoreMotionAt(behaviors) === undefined) {
     return [];
   }
-  const ir = irEffects(fn);
-  const ctx = treeContext(
-    sfn,
-    { declared: ir.irDeclared, written: ir.declaredWritten, skipped: ir.irSkipped, judgesPolls: ir.judgesPolls },
-    behaviors,
-  );
+  const ctx = treeContext(sfn, ir(), behaviors);
   return [...new Set(loops.flatMap((l) => sunkPollStore(l, ctx)))];
+}
+
+/** `fn`'s side of the effect contract ({@link irEffects}). */
+export type IrEffects = ReturnType<typeof irEffects>;
+
+/** {@link irEffects} of `fn`, read the first time it is asked for and kept: what a caller that
+ *  judges several trees of one unchanged `fn` passes to each judgment. */
+export function irEffectsOnce(fn: Fn): () => IrEffects {
+  let ir: IrEffects | undefined;
+  return () => (ir ??= irEffects(fn));
 }
 
 /** One direction of a device count map: the count at each address it reads off, and at `?`. */

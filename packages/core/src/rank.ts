@@ -29,6 +29,7 @@ import {
   assertPlacementSurvives,
   assertPostIncrUnshared,
   assertResolved,
+  irEffectsOnce,
 } from './contracts';
 import type { AsmData } from './frontend/asmdata';
 import type { CalleeBodies } from './frontend/callee-body';
@@ -2605,6 +2606,8 @@ export function enumerateCandidates(
         let acceptsMemo = new DefaultAcceptsMemo(fn);
         // What every structuring reads off this fn alone, derived once and shared by them all.
         let factsMemo = new StructureFactsMemo(fn, { audit: opts.auditStructureFacts });
+        // The effect contract's IR side, read once for every rewritten tree checked against this fn.
+        let irSide = irEffectsOnce(fn);
         for (const pass of ['default', 'follow', 'reading', 'sink'] as const) {
           if (pass === 'follow' && !hasDivergentSharedRet(fn)) {
             continue;
@@ -2620,6 +2623,7 @@ export function enumerateCandidates(
               acceptsMemo = new DefaultAcceptsMemo(fn);
               opts.onStructureFactsShared?.(factsMemo.hits);
               factsMemo = new StructureFactsMemo(fn, { audit: opts.auditStructureFacts });
+              irSide = irEffectsOnce(fn);
               if (sunk) {
                 verify(fn);
               }
@@ -3001,7 +3005,7 @@ export function enumerateCandidates(
                 assertFrameUnionsViewed(made);
                 // The effect count, with a write the rewrite leaves to be moved out of a loop that
                 // drives a device pinned as structuring's own tree has its pinned (l3/pollpin.ts).
-                const checked = pinMovedWrites(fn, made, structOpts);
+                const checked = pinMovedWrites(fn, made, structOpts, irSide);
                 // A backend refusal on this REWRITTEN tree is not a refusal of the row's own
                 // tree, so it never becomes the row's stated cause: `TreeSources.emit` is dropped
                 // here and only the call over the row's own tree above records one.

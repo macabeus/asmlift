@@ -10,6 +10,7 @@ import {
   assertPostIncrUnshared,
   assertResolved,
   assertTypesRecovered,
+  irEffectsOnce,
 } from './contracts';
 import type { AsmData, Reloc } from './frontend/asmdata';
 import { returnedStruct, structLocalType } from './frontend/call-plan';
@@ -1361,7 +1362,8 @@ export function structureChecked(
   assertPostIncrUnshared(raw);
   // The effect contract, with the writes it names as moved out of a loop that drives a device
   // spelled `volatile` (l3/pollpin.ts) rather than refused.
-  const pinned = pinMovedWrites(fn, raw, opts);
+  const ir = irEffectsOnce(fn);
+  const pinned = pinMovedWrites(fn, raw, opts, ir);
   // The hoist moves the deref cast from each `index` node onto the local's initializer, so
   // re-validate deref typing on the rewritten tree.
   const sfn = readabilityRewrites(pinned);
@@ -1371,7 +1373,7 @@ export function structureChecked(
   // Re-checked after the readability rewrites for the same reason deref typing is: a pass that
   // merges arms or drops statements must not be able to lose or duplicate a call, nor bring a
   // plain write into a loop's straight line, where the compiler moves it.
-  return pinMovedWrites(fn, sfn, opts);
+  return pinMovedWrites(fn, sfn, opts, ir);
 }
 
 /** Non-blank lines in an emitted source: what the return-tail reading below is bounded by, and
