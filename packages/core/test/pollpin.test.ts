@@ -1,7 +1,7 @@
 // UNIT tests for l3/pollpin.ts: the write the effect contract names as moved out of a loop that
-// drives a device is spelled `volatile` (and marked `loopPinned`) rather than refused, each compiler by its
-// own motion, with every plain read of its cell agbcc would merge it into, and the contract's refusal
-// stands where no spelling states the qualifier.
+// drives a device is spelled `volatile` (and marked `loopPinned`) rather than refused, each
+// compiler by its own motion, with every plain read of its cell agbcc would merge it into, and the
+// contract's refusal stands where no spelling states the qualifier.
 //
 // Hand-built IR + hand-built AST, as effects-contract.test.ts builds them.
 import { describe, expect, test } from 'vitest';
@@ -144,10 +144,10 @@ describe('pinMovedWrites', () => {
     expect(stores(out.body).map(qualifiedKept)).toEqual([true, true]);
   });
 
-  // COMPILED on agbcc -O2: `while (*(volatile s32 *)P & 1) ((volatile u16 *)C)[0] = ((u16 *)C)[0] + a;`
-  // writes C once after the loop. loop.c merges the qualified store into the plain read met first.
-  // sa3's Sio32MultiLoadMain (`((s32 *)&g)[4] = ((s32 *)&g)[4] + …` in a do-while) compiled to the
-  // same bytes plain, with the store pinned, and with the store and the read pinned.
+  // COMPILED on agbcc -O2: `while (*(volatile s32 *)P & 1) ((volatile u16 *)C)[0] = ((u16 *)C)[0] +
+  // a;` writes C once after the loop. loop.c merges the qualified store into the plain read met
+  // first. sa3's Sio32MultiLoadMain (`((s32 *)&g)[4] = ((s32 *)&g)[4] + …` in a do-while) compiled
+  // to the same bytes plain, with the store pinned, and with the store and the read pinned.
   test('a plain read of the cell in the loop is pinned with the store', () => {
     const fn = ir([CELL]);
     const tree = sfn([
@@ -203,10 +203,10 @@ describe('pinMovedWrites', () => {
   });
 
   test('the contract judges a qualified store beside a plain access of its cell as moved', () => {
-    // COMPILED on agbcc -O2 (-mthumb-interwork -fhex-asm): `while (*(volatile u16 *)0x4000006) { x =
-    // *(s32 *)0x4000010; *(volatile s32 *)0x4000010 = x + 1; }` loads the cell once ahead of the loop
-    // and stores it once after it. The verifier holds this rule itself, so a pinned store that a later
-    // rewrite leaves beside a plain read is refused wherever the count runs.
+    // COMPILED on agbcc -O2 (-mthumb-interwork -fhex-asm): `while (*(volatile u16 *)0x4000006) { x
+    // = *(s32 *)0x4000010; *(volatile s32 *)0x4000010 = x + 1; }` loads the cell once ahead of the
+    // loop and stores it once after it. The verifier holds this rule itself, so a pinned store that
+    // a later rewrite leaves beside a plain read is refused wherever the count runs.
     const fn = ir([CELL]);
     const base = mkValue(T.ptr(T.s(32)));
     fn.blocks[0].ops.splice(

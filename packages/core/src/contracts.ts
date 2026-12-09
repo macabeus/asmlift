@@ -451,18 +451,19 @@ const globalWrite = (s: Extract<Stmt, { k: 'assign' }>, ctx: TreeContext): boole
  *  or a `volatile` global the lift cannot see. Spelled plain, the recompile writes it once, after
  *  the loop, or never on a run that does not go round, and its read counts are unchanged.
  *
- *  Judged over the tree as the recompile would read it, and NAMED UNLESS THE TREE PROVES THE
- *  WRITE KEPT ({@link movedWrite}). The count refuses a tree with a named write; {@link
- *  movedAccesses} is the same judgment as a query, which l3/pollpin.ts answers by spelling each
- *  named write, and each plain read moved with one, `volatile` (`loopPinned`) before the count
- *  runs. Only a loop that drives a device is judged, the family the device pin exists for: a poll, whether its condition reads the register or its own body reads it
- *  into a local the condition tests (a rotated `v0 = REG; while (v0 & M) { …; v0 = REG; }`), and a
- *  loop whose own body renders a pinned access ({@link drivesDevice}), whatever its condition
- *  tests. Where the compiler hoists (`'hoists'`), which moves the write whatever the polled read's
- *  qualifier, a condition that reads a global is a poll too: IDO's `while (gF == 0) ((s32 *)B)[5]
- *  = a0;` writes once ahead of the loop compiled against `extern volatile s32 gF;`, the declaration
- *  the lift's bare `gF` is printed for. A plain write at a fixed address in a loop that drives no
- *  device is the same hazard where its source was `volatile`, and is not judged here. */
+ *  Judged over the tree as the recompile would read it, and NAMED UNLESS THE TREE PROVES THE WRITE
+ *  KEPT ({@link movedWrite}). The count refuses a tree with a named write; {@link movedAccesses} is
+ *  the same judgment as a query, which l3/pollpin.ts answers by spelling each named write, and each
+ *  plain read moved with one, `volatile` (`loopPinned`) before the count runs. Only a loop that
+ *  drives a device is judged, the family the device pin exists for: a poll, whether its condition
+ *  reads the register or its own body reads it into a local the condition tests (a rotated `v0 =
+ *  REG; while (v0 & M) { …; v0 = REG; }`), and a loop whose own body renders a pinned access
+ *  ({@link drivesDevice}), whatever its condition tests. Where the compiler hoists (`'hoists'`),
+ *  which moves the write whatever the polled read's qualifier, a condition that reads a global is a
+ *  poll too: IDO's `while (gF == 0) ((s32 *)B)[5] = a0;` writes once ahead of the loop compiled
+ *  against `extern volatile s32 gF;`, the declaration the lift's bare `gF` is printed for. A plain
+ *  write at a fixed address in a loop that drives no device is the same hazard where its source was
+ *  `volatile`, and is not judged here. */
 function sunkPollStore(s: Loop, ctx: TreeContext): MovedAccess[] {
   if (ctx.motion === undefined) {
     return [];
@@ -1035,10 +1036,10 @@ export interface EffectBehaviors {
  *  to a global or to a local the function reads (one it never reads may be deleted, and what
  *  follows it then follows the loop), or a `return` of a value; or where the loop ends the
  *  function's own body, short of the `return;`s that end it (`… } while (--n >= 0); return; }`
- *  keeps it, COMPILED), and the function holds no other `return` and no `goto`. Every other statement
- *  after a loop — a loop, an `if`, a `switch`, a label — may begin with a label, and is not. Nor is
- *  a loop that jumps to its own end: one whose body breaks out of it, or whose test is a `&&` or
- *  `||` that leaves it from its first operand. */
+ *  keeps it, COMPILED), and the function holds no other `return` and no `goto`. Every other
+ *  statement after a loop — a loop, an `if`, a `switch`, a label — may begin with a label, and is
+ *  not. Nor is a loop that jumps to its own end: one whose body breaks out of it, or whose test is
+ *  a `&&` or `||` that leaves it from its first operand. */
 function unlabelledExitsOf(sfn: SFn, locals: ReadonlySet<string>): Set<Stmt> {
   const read = new Set([...walkExprs(sfn.body)].flatMap((e) => (e.k === 'var' ? [e.name] : [])));
   const bareReturn = (s: Stmt): boolean => s.k === 'return' && s.value === undefined;
@@ -1429,9 +1430,8 @@ function treeContext(
 /** The writes a compiler's loop pass would move out of a loop that drives a device in `sfn`, and
  *  the plain reads it would move with them ({@link sunkPollStore}): the same judgment the count
  *  makes when it refuses such a tree, as a query over every loop. Each is the very node of the
- *  tree, for l3/pollpin.ts to spell qualified;
- *  none where the target moves no store or the tree has no loop. `ir` gives `fn`'s side of the
- *  count, asked only where a loop is judged. */
+ *  tree, for l3/pollpin.ts to spell qualified; none where the target moves no store or the tree has
+ *  no loop. `ir` gives `fn`'s side of the count, asked only where a loop is judged. */
 export function movedAccesses(
   fn: Fn,
   sfn: SFn,
