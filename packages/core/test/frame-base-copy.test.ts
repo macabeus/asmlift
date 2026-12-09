@@ -962,6 +962,17 @@ describe('a frame nothing escapes from is one object where the slot model and an
     expect(() => lift(wide)).toThrow(/accessed 4 and 2 bytes wide, .* and a runtime index wider than a byte reaches/);
   });
 
+  test('a signed byte at a runtime index reads the byte view and casts the value', () => {
+    // `struct P { u16 a, b; s8 c[8]; }; u32 f(struct P p, u32 i){ return p.b + p.c[i]; }`: agbcc's
+    // Thumb reads the byte `ldrb` + `lsl`/`asr`, signed only after the audit stamped an unsigned
+    // byte view, so no view is the read's own type — the value of the view is cast to it
+    const signedByte = byValue(
+      '\tmov\tr0, sp\n\tldrh\tr0, [r0, #0x2]\n\tadd\tr1, sp, #0x4\n\tadd\tr1, r1, r3\n\tldrb\tr1, [r1, #0]\n' +
+        '\tlsl\tr1, r1, #24\n\tasr\tr1, r1, #24\n\tadd\tr0, r0, r1\n',
+    );
+    expect(lift(signedByte).source).toContain('    return sp0.half[1] + (s8)sp0.byte[a3 + 4];\n');
+  });
+
   // EVERY PER-OBJECT REFUSAL, not only the overlap: with nothing escaping, the one-object answer is
   // on offer before any shape is judged (frame-objects.ts `chooseFrameModel`), so which refusal the
   // per-object model would have reached first does not decide whether the frame lifts.
@@ -1327,6 +1338,56 @@ describe('a pointer a phi carries into a frame union reads it at its own type', 
     expect(src).toContain('sp0.byte[a1] = 1;');
     expect(src).toContain('v2 = (u16 *)((u32)&sp0 + 8);');
     expect(src).toContain('return v1 + sp0.byte[p0[1]];');
+  });
+
+  test('a view store of the other sign is spelled at the view, never through a cast on it', () => {
+    // `union U { s32 w; s16 h; }; s32 pd(u32 c, u32 n){ union U u; s32 s = 0; u32 j; s32 *p;
+    //  u.w = gA[0]; p = c ? &u.w : &gW; for (j = 0; j < n; j++) { u.h = j; s += *p; } return s + u.h; }`
+    // — the half view is `s16` (the `ldrsh` read), and the store of `j` is unsigned. Through a cast
+    // (`((u16 *)sp0.half)[0] = i`) the store is in u16's alias set, which the `s32` read through the
+    // phi does not conflict with, and agbcc hoists the read out of the loop
+    const PD = `pd:
+	push	{r4, r5, lr}
+	add	sp, sp, #-0x4
+	add	r3, r1, #0
+	mov	r4, #0x0
+	ldr	r1, .L10
+	ldr	r1, [r1]
+	str	r1, [sp]
+	ldr	r5, .L10+0x4
+	cmp	r0, #0
+	beq	.L3
+	mov	r5, sp
+.L3:
+	mov	r1, #0x0
+	cmp	r4, r3
+	bcs	.L6
+	mov	r2, sp
+.L8:
+	strh	r1, [r2]
+	ldr	r0, [r5]
+	add	r4, r4, r0
+	add	r1, r1, #0x1
+	cmp	r1, r3
+	bcc	.L8
+.L6:
+	mov	r0, sp
+	mov	r1, #0x0
+	ldrsh	r0, [r0, r1]
+	add	r0, r4, r0
+	add	sp, sp, #0x4
+	pop	{r4, r5}
+	pop	{r1}
+	bx	r1
+.L11:
+.L10:
+	.word	gA
+	.word	gW
+`;
+    const src = liftAs('pd', PD);
+    expect(src).toContain('union { s32 word; s16 half[2]; } sp0;');
+    expect(src).toMatch(/\n {12}sp0\.half\[0\] = \w+;\n {12}\w+ = \w+ \+ \*\w+;\n/);
+    expect(src).not.toContain('*)sp0.half');
   });
 
   test('two widths through phis refuse', () => {

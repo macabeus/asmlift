@@ -34,7 +34,7 @@ import {
 } from './l3/ast';
 import { mentionedLocals } from './l3/mentions';
 import { localAddresses } from './l3/storage';
-import { declaredTypes, exprCType } from './l3/typing';
+import { declaredTypes, derefStrideOk, exprCType } from './l3/typing';
 import { castOffDeclaration } from './l3/volstore';
 import { pollStoreMotionAt } from './target';
 
@@ -1578,6 +1578,10 @@ export function assertLocalStorageStaysInteger(before: SFn, after: SFn): void {
  *    - the union's name appears only as the base of a view (`u.half`), and an element of an array
  *      view is subscripted, element 0 included — `*u.half` dereferences the view's decay, an
  *      INDIRECT_REF agbcc types by its pointee and reads stale exactly as the cast (compiled);
+ *    - and subscripted at the view's own type, never through a cast on it: `((u16 *)u.half)[0]`,
+ *      which the printer makes of a subscript at another type (backend/cfamily.ts
+ *      `legalizedIndexBase`), is an INDIRECT_REF too, and agbcc hoisted a read through a pointer a
+ *      phi carries past such a store (compiled);
  *    - nothing is accessed through its ADDRESS at two widths, bytes aside: `&u`, under casts and
  *      `+`/`-`, or a local ever assigned such a value, as the base of a subscript or a deref is the
  *      cast spelling again, typed by its own width. ONE such width is what the frame audit admits
@@ -1614,6 +1618,7 @@ export function assertFrameUnionsViewed(sfn: SFn): void {
   const held = taintOverAssigns(assignsIn(sfn.body), [], (a, t) => reaches(a.value, t));
   const isView = (e: Expr): boolean =>
     e.k === 'field' && e.dot === true && e.base.k === 'var' && unions.has(e.base.name);
+  const underCasts = (e: Expr): Expr => (e.k === 'cast' ? underCasts(e.e) : e);
   const throughPointer = new Set<number>();
   const visit = (e: Expr): void => {
     if (e.k === 'field' && isView(e)) {
@@ -1626,9 +1631,19 @@ export function assertFrameUnionsViewed(sfn: SFn): void {
       if (e.idx.k === 'const' && e.idx.value === 0 && e.subscript !== true) {
         bad('dereferences a view of a frame union (`*u.view`) instead of subscripting it');
       }
+      const view = memberOf(
+        unions.get((e.base as { base: { name: string } }).base.name),
+        (e.base as { name: string }).name,
+      );
+      if (view !== undefined && !derefStrideOk(view.type, e.width, e.signed)) {
+        bad(`subscripts the view '${view.name}' of a frame union at another type, which prints through a cast on it`);
+      }
       visit(e.base);
       visit(e.idx);
       return;
+    }
+    if (e.k === 'index' && e.base.k === 'cast' && isView(underCasts(e.base))) {
+      bad('subscripts a view of a frame union through a cast on it');
     }
     if ((e.k === 'index' || (e.k === 'field' && e.dot !== true)) && reaches(e.base, held)) {
       if (e.k === 'field') {

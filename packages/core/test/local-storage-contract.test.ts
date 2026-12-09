@@ -134,6 +134,20 @@ describe('a frame union is accessed only through its views', () => {
     expect(() => assertFrameUnionsViewed(withRead(half(false)))).toThrow(/dereferences a view of a frame union/);
   });
 
+  // A subscript at a type the view is not declared at prints through a cast on the view
+  // (backend/cfamily.ts `legalizedIndexBase`), `((s16 *)sp0.half)[0]`: an INDIRECT_REF in that
+  // type's alias set rather than the union's, which agbcc reorders past a read through a pointer
+  // (compiled: a store `((u16 *)sp0.half)[0] = j` beside `s += *p` hoists the read out of the loop)
+  test('a view subscripted at another type, or through a cast on it, is refused', () => {
+    const view = half(true) as Extract<Expr, { k: 'index' }>;
+    expect(() => assertFrameUnionsViewed(withRead({ ...view, signed: true }))).toThrow(
+      /subscripts the view 'half' of a frame union at another type/,
+    );
+    expect(() =>
+      assertFrameUnionsViewed(withRead({ ...view, base: { k: 'cast', to: T.ptr(T.s(16)), e: view.base } })),
+    ).toThrow(/subscripts a view of a frame union through a cast on it/);
+  });
+
   // …save at ONE width, bytes aside: the read a phi carries there (frame-objects.ts
   // `pointerAccessRefusal`), whose own set conflicts with the views' set 0 and with itself
   test('an access through a pointer to its bytes passes at one width, and two widths are refused', () => {

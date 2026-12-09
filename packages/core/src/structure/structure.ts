@@ -3683,6 +3683,41 @@ function structureRanked(
   // `add`s alone, is a subscript of the byte view: `sp0.byte[i + 4]`, the terms in their order and
   // the constants summed last. A byte is alias set 0 under any spelling; the view keeps the union's
   // name the base of every access the audit admitted (contracts.ts `assertFrameUnionsViewed`).
+  // The element of the frame union `d` an access of `width` bytes at byte `at` names, through the
+  // view of its width (`idx` its subscript; the element's own index where null). It is spelled at
+  // the VIEW's type, never through a cast on the view: a subscript at another type prints through
+  // one (backend/cfamily.ts `legalizedIndexBase`), `((u16 *)sp0.half)[0] = i`, an INDIRECT_REF in
+  // u16's alias set and not the union's set 0, which agbcc reorders past a read through a pointer
+  // a phi carries (frame-objects.ts `pointerAccessRefusal`) — compiled, it hoists that read out of
+  // the loop the store is in. A store truncates to the element's bytes whichever sign the element
+  // has. A load whose extension no view declares reads the view of the other sign and casts the
+  // VALUE (`(s8)sp0.byte[i]`): agbcc's Thumb `ldrb` + `lsl`/`asr` turns into a signed load only
+  // after the audit stamped the views (`unionViews` saw an unsigned byte).
+  const frameUnionElement = (
+    d: Op,
+    at: number,
+    width: number,
+    signed: boolean,
+    isStore: boolean,
+    idx: Expr | null,
+  ): Expr | undefined => {
+    const u = laddrType(d);
+    if (u.kind !== 'union') {
+      return undefined;
+    }
+    const asked = unionView(u, at, width, signed, isStore);
+    const { view, index } = asked.view !== undefined || isStore ? asked : unionView(u, at, width, !signed, false);
+    if (view === undefined) {
+      return undefined;
+    }
+    const elem = view.type.kind === 'array' ? view.type.elem : view.type;
+    const own = width === 4 || elem.kind !== 'int' ? signed : elem.signed;
+    const cell: Expr = { k: 'field', base: { k: 'var', name: laddrName.get(d)! }, name: view.name, dot: true };
+    const sub: Expr | null = idx ?? (index === null ? null : { k: 'const', value: index });
+    const element: Expr =
+      sub === null ? cell : { k: 'index', base: cell, idx: sub, width, signed: own, subscript: true };
+    return own === signed || isStore ? element : { k: 'cast', to: T.int(width * 8, signed), e: element };
+  };
   const frameUnionByte = (
     base: Value,
     off: number,
@@ -3709,11 +3744,6 @@ function structureRanked(
     if (d === undefined || d.attrs.views === undefined) {
       return null;
     }
-    const u = laddrType(d);
-    const view = u.kind === 'union' ? unionView(u, 0, 1, signed, isStore).view : undefined;
-    if (view === undefined) {
-      throw new Error(`internal: the frame union '${laddrName.get(d)}' has no byte view for a runtime index`);
-    }
     let k = off;
     const terms: Expr[] = [];
     for (const v of leaves) {
@@ -3730,8 +3760,11 @@ function structureRanked(
     const idx = [...terms, ...(k !== 0 || terms.length === 0 ? [{ k: 'const', value: k } as const] : [])].reduce(
       (l, r): Expr => ({ k: 'bin', op: '+', l, r }),
     );
-    const cell: Expr = { k: 'field', base: { k: 'var', name: laddrName.get(d)! }, name: view.name, dot: true };
-    return { k: 'index', base: cell, idx, width: 1, signed, subscript: true };
+    const viewed = frameUnionElement(d, 0, 1, signed, isStore, idx);
+    if (viewed === undefined) {
+      throw new Error(`internal: the frame union '${laddrName.get(d)}' has no byte view for a runtime index`);
+    }
+    return viewed;
   };
   const frameUnionAccess = (
     base: Value,
@@ -3745,18 +3778,13 @@ function structureRanked(
     if (d?.opcode !== 'laddr' || d.attrs.views === undefined) {
       return e === undefined ? null : frameUnionByte(base, off, width, signed, isStore, e);
     }
-    const u = laddrType(d);
-    const { view, index } =
-      u.kind === 'union' ? unionView(u, off, width, signed, isStore) : { view: undefined, index: null };
-    if (view === undefined || off % width !== 0) {
+    const viewed = off % width === 0 ? frameUnionElement(d, off, width, signed, isStore, null) : undefined;
+    if (viewed === undefined) {
       throw new Error(
         `internal: a ${width}-byte ${isStore ? 'store' : 'load'} at byte ${off} of the frame union '${laddrName.get(d)}' has no view`,
       );
     }
-    const cell: Expr = { k: 'field', base: { k: 'var', name: laddrName.get(d)! }, name: view.name, dot: true };
-    return index === null
-      ? cell
-      : ({ k: 'index', base: cell, idx: { k: 'const', value: index }, width, signed, subscript: true } as const);
+    return viewed;
   };
   // A FRAME OBJECT DECLARED AS A STRUCT (a call's return storage or a struct passed by value,
   // `laddrType`) is read and written through the member an access names exactly — its offset, its
