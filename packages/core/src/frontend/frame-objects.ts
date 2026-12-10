@@ -793,15 +793,18 @@ export const RELIFT_HAND_BACK_GATES: readonly Gate<HandBack>[] = [
  *  That other writer is why reading a reload as the capture needs more where one may reach the
  *  slot — a runtime index that STORES and whose reach covers it (`b[k] = i` with `k` up to 255
  *  covers a slot at 196), an escape nothing bounds, a block copy over it, as
- *  `RELIFT_HAND_BACK_GATES`'s sound rules ask of a word. A runtime index that only LOADS is no
- *  writer (`s += b[(u8)(k % 64)]` beside a slot handed to `memcpy`): it writes no byte, and the
- *  bytes it reads at the slot are the capture's, which the one object keeps stored there. On the path where it hit the slot the reload is no frame address at all, and the
- *  accesses booked to the capture's bytes land elsewhere. Only an access a CHARACTER type makes
- *  is safe to have misplaced: it shares alias set 0 with every type (c-common.c:1962), so no
- *  read moves past it whichever bytes it lands on, and the bytes it lands on are the machine's.
- *  So there every use of every reload must be the base of a byte access, directly or through a
- *  runtime index, and nothing else — no wider access, no escape, no phi. A slot a rule refuses is
- *  read as a member like any other, and its store publishes the address.
+ *  `RELIFT_HAND_BACK_GATES`'s sound rules ask of a word. On the path where such a writer hit the
+ *  slot the reload is no frame address at all, and the accesses booked to the capture's bytes
+ *  land elsewhere. Only an access a CHARACTER type makes is safe to have misplaced: it shares
+ *  alias set 0 with every type (c-common.c:1962), so no read moves past it whichever bytes it
+ *  lands on, and the bytes it lands on are the machine's. So there every use of every reload
+ *  must be the base of a byte access, directly or through a runtime index, and nothing else — no
+ *  wider access, no escape, no phi. A slot a rule refuses is read as a member like any other,
+ *  and its store publishes the address.
+ *
+ *  A runtime index that only LOADS is no writer (`s += b[(u8)(k % 64)]` beside a slot handed to
+ *  `memcpy`): it writes no byte, and the bytes it reads at the slot are the capture's, which the
+ *  one object keeps stored there.
  *
  *  Nothing here tells a reload spill from a word the source wrote itself: a pointer local set to a
  *  frame array and handed to a callee by its address (`q = buf; g(&q); return q[i];`, or a struct
