@@ -24520,6 +24520,11 @@ export const SYNTHETIC: SynthSpec[] = [
   //     argument skips (a1 / r4), so it is proven on its own and decides the gap, and the 3 covers the
   //     load above it (a stretch past the deciding register). It matches on those four; ido7.1
   //     declines, as on gapk (measured 2026-12-10).
+  //   stkword_gapsh: `t = gB * 3; gZ = t; stkw_gk(x, t, gC, 3)`: the store also reads the second
+  //     argument's t, so t proves nothing on its own, and the 3 above it covers it by in-order fill
+  //     (only the proof that decides the gap owes a sole reader). agbcc matches. The other four
+  //     decline: there t sits in the odd word an 8-byte argument skips (a1 / r4), which no proof
+  //     above covers, and its own proof owes the sole reader the store breaks (measured 2026-12-10).
   // O32 reads an exact body too (frontend/mips.ts `mipsLiftsIncomingStackAsParams`), where the callee's
   // lift reads every argument register (frontend/callee-body.ts `readsEveryArgReg`: an 8-aligned
   // argument may leave one empty), and the caller writes each register or passes on its own declared
@@ -24678,6 +24683,14 @@ export const SYNTHETIC: SynthSpec[] = [
     features: ['multi-arg', 'global'],
     toolchains: FIVE,
     ctx: 'extern u32 gC;\nvoid stkw_gk();\nu32 stkword_gapmid(u32 x);',
+    proto: { stkw_gk: { returnsVoid: true } },
+  },
+  {
+    sym: 'stkword_gapsh',
+    src: 'extern u32 gB, gC, gZ;\nvoid stkw_gk();\nu32 stkword_gapsh(u32 x) { u32 t = gB * 3; gZ = t; stkw_gk(x, t, gC, 3); return 0; }',
+    features: ['multi-arg', 'global'],
+    toolchains: FIVE,
+    ctx: 'extern u32 gB, gC, gZ;\nvoid stkw_gk();\nu32 stkword_gapsh(u32 x);',
     proto: { stkw_gk: { returnsVoid: true } },
   },
   {
