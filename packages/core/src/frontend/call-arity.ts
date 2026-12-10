@@ -65,9 +65,9 @@ export function fallbackArgc(
      *  arguments passed on unchanged (`CallDeclarations.lower`'s `decideGap`). Handed the gap's
      *  refusal, owed should a proof it defers fail. Absent, or false, the gap refuses. Where `set` is
      *  not the lowest register above the gap, `between` names the set ones below it, arguments by
-     *  in-order fill if it is: they are never asked on their own. It is asked again with an empty
-     *  `gap` for every register the count takes past the proven one. Each must be proven an argument
-     *  the same way, or the gap refuses. */
+     *  in-order fill if it is. Past the register that decides the gap it is asked again with an
+     *  empty `gap`, of the highest register above the ones no proof covers yet with those as
+     *  `between`, until every register the count takes is covered: one no proof covers refuses. */
     decide?: (gap: readonly string[], set: string, refuse: () => void, between?: readonly string[]) => boolean;
     /** whether what a jump-table dispatch parked in argument register `reg` reaches the call
      *  (`CallSite.parked`). Where nothing `accept` takes reaches it too, the count stops below it: no
@@ -180,27 +180,32 @@ export function fallbackArgc(
   // toolchains, and `*(volatile int *)K; g(a, b, (short)c)` made agbcc's discarded read a fourth
   // argument.
   //
-  // A PROOF HIGHER UP THE SAME RUN DECIDES THE GAP TOO. Argument registers fill in order, so a proven
-  // argument in a register makes every register below it an argument: the ones the run holds set
-  // between the gap and it are, whatever wrote them, and the gap's are passed on unchanged.
-  // `g4(x, gB, gC, 3)` on agbcc is `ldr r1,[r1]; ldr r2,[r2]; mov r3,#3; bl g4` over an untouched
-  // r0: r1 is a load, which proves nothing where a discarded read may land in it, while r3's 3,
-  // which only the call reads, proves four words. The proof is asked of the run's registers from the
-  // lowest up and the first decides; each register past it must be proven as ever. Asked only where
-  // the gap would otherwise refuse, so it turns a refusal into a lift and never stops a count the
-  // bound stopped. Each set register in between must be one the ABI never leaves empty below a
-  // filled one (`decideGap`): at the odd word an 8-byte argument skips (O32 a1, PowerPC r4/r6/r8)
-  // the top two set registers may be one such argument with the hole below them, so one in between
-  // refuses there.
-  const provenAbove = (gapAt: number, k: number, refuse: () => void): number => {
-    const end = run(k);
-    for (let j = k + 1; j < end; j++) {
-      if (opts.decide?.(argRegs.slice(gapAt, k), argRegs[j], refuse, argRegs.slice(k, j))) {
-        return j;
-      }
-    }
-    return -1;
-  };
+  // A PROOF HIGHER UP THE SAME RUN DECIDES THE GAP TOO, AND EVERY REGISTER BELOW IT. Argument
+  // registers fill in order, so a proven argument in a register makes every register below it an
+  // argument: the ones the run holds set between the gap and it are, whatever wrote them, and the
+  // gap's are passed on unchanged. `g4(x, gB, gC, 3)` on agbcc is `ldr r1,[r1]; ldr r2,[r2]; mov
+  // r3,#3; bl g4` over an untouched r0: r1 is a load, which proves nothing where a discarded read may
+  // land in it, while r3's 3, which only the call reads, proves four words. So the run is cut into
+  // stretches, each ending at a proven register that covers the unproven ones below it: from the
+  // lowest register not yet covered, the highest one in the run that is proven ends the stretch, and
+  // the scan goes on past it. Past the first stretch, taking the highest proof covers whatever any
+  // other choice covers. `g4(x, 5, gC, 3)` is `ldr r2,[r1]; mov r1,#5; mov r3,#3`: r1's 5 decides
+  // the gap, and r3 covers the load in r2.
+  //
+  // THE FIRST STRETCH CARRIES THE GAP, AND THE REGISTER RIGHT ABOVE IT IS ASKED FIRST. Where its
+  // value proves it an argument, that proof binds the gap: the value is owed a sole reader
+  // (`SsaBuilder.requireSoleReader`), and one something else reads refuses the call, whatever a
+  // higher register proves. Only a register that proves nothing outright (a load, an incoming value)
+  // lets a higher one decide the gap. A register a stretch covers owes no reader of its own, so a
+  // proof higher up decides only where the lowest one could not have. Each register a stretch covers must be one the ABI never leaves
+  // empty below a filled one (`decideGap`): at the odd word an 8-byte argument skips (O32 a1, PowerPC
+  // r4/r6/r8) the top two set registers may be one such argument with the hole below them, so such a
+  // register is never covered, and must be proven on its own. A register no proof covers ends the
+  // count where it lies at or past what the callee reads (`bound`), and otherwise refuses.
+  //
+  // Where the gap lies past what the callee reads, only the register right above it is asked to
+  // decide it, and failing that the count stops below the gap: no proof higher up overrides a count
+  // the bound stopped.
   for (let k = n + 1; k < top; k++) {
     if (setUp(k)) {
       const [gapAt, setAt] = [n, k];
@@ -219,27 +224,48 @@ export function fallbackArgc(
       if (opts.leftover?.(argRegs[k]) === true && unread(gapAt)) {
         return gapAt;
       }
-      // the register whose proof decides the gap: the lowest set one above it, or failing that
-      // (and where the gap would refuse) a higher one in the same run (`proven` below)
-      let proven = k;
-      if (!opts.decide?.(argRegs.slice(n, k), argRegs[k], refuse)) {
-        if (unread(gapAt)) {
-          return gapAt;
-        }
-        proven = provenAbove(n, k, refuse);
-        if (proven < 0) {
-          refuse();
-        }
+      // past what the callee reads, only the register right above the gap may decide it
+      if (unread(gapAt) && !opts.decide?.(argRegs.slice(gapAt, k), argRegs[k], refuse)) {
+        return gapAt;
       }
       n = run(k);
       const stopped = stoppedPast(n);
-      for (let above = proven + 1; above < n; above++) {
-        if (!opts.decide?.([], argRegs[above], refuse)) {
-          if (unread(above)) {
-            return above;
+      // the registers a proof must cover: the run, and the register above the gap even where the
+      // run stopped at it (`bound`), for the gap still needs it proven
+      const end = Math.max(n, k + 1);
+      // the lowest register of the run no proof covers yet
+      let lo = unread(gapAt) ? k + 1 : k;
+      while (lo < end) {
+        const gap = lo === k ? argRegs.slice(gapAt, k) : [];
+        // whether register `j` is proven an argument over the uncovered ones below it
+        const asks = (j: number) => opts.decide?.(gap, argRegs[j], refuse, argRegs.slice(lo, j)) === true;
+        // the register right above the gap is asked first, as where nothing above it is set, and
+        // its proof binds the gap: only where it proves nothing does a higher one decide the gap
+        let proven = lo === k && asks(k) ? k : -1;
+        for (let j = end - 1; proven < 0 && j >= (lo === k ? k + 1 : lo); j--) {
+          if (asks(j)) {
+            proven = j;
           }
-          refuse();
         }
+        if (proven < 0) {
+          if (lo === k) {
+            refuse();
+          }
+          if (unread(lo)) {
+            return lo;
+          }
+          fail(
+            `cannot lift '${name}': the call ${call} ` +
+              (opts.floor
+                ? `has a prototype stating only its first ${opts.floor} argument${opts.floor === 1 ? '' : 's'}`
+                : 'has no prototype') +
+              `, passes on ${argRegs.slice(gapAt, k).join(', ')} unchanged ` +
+              `under ${argRegs[k]}, and ${argRegs[lo]} holds a value no register at or above it proves an ` +
+              'argument — one the call is passed and a value left there for something else look the same here, ' +
+              'so the argument count is not decidable',
+          );
+        }
+        lo = proven + 1;
       }
       if (stopped) {
         return n;
