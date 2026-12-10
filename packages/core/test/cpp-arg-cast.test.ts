@@ -102,6 +102,31 @@ describe('C++ call arguments', () => {
     // C converts it implicitly, and a const static's address only loses its qualifier
     expect(withRet(t)).toBe('return (u32 *)t;');
   });
+
+  // mwcc's C: "illegal implicit conversion from 'unsigned char[20]' to 'int *'" on `f(sp8)` into the
+  // function's own `s32 *a0` (compiled): a call to itself is declared by the definition printed
+  test('a call to the function itself converts to the parameters it prints, where nothing declares it', () => {
+    const buf: Expr = { k: 'addr', name: 'sp8' };
+    const printedCall = (callee: string, extra: Partial<SFn>): string =>
+      cBackend
+        .emit({ ...fnWith(buf, callee), locals: [{ name: 'sp8', type: T.array(T.u(8), 20) }], ...extra })
+        .split('\n')
+        .find((l) => l.includes('return'))!
+        .trim();
+    expect(printedCall('f', { strictConversions: true })).toBe('return f((s32 *)sp8);');
+    expect(printedCall('f', { dialect: 'c++' })).toBe('return f((s32 *)sp8);');
+    // C converts it implicitly, and a declaration of its own is the one read
+    expect(printedCall('f', {})).toBe('return f(sp8);');
+    expect(printedCall('f', { strictConversions: true, declaredArgs: { f: ['s16 *'] } })).toBe('return f((s16 *)sp8);');
+    // another callee nothing declares is left as it was
+    expect(printedCall('g', { strictConversions: true })).toBe('return g(sp8);');
+    // an array decays to a pointer, so one passed to the own `s32` parameter the lift printed for an
+    // argument it never reads is converted too: mwcc refuses `f(sp8)` there, "illegal implicit
+    // conversion from 'unsigned char[8]' to 'int'" (compiled)
+    const scalar: Partial<SFn> = { params: [{ name: 'a0', type: T.s(32) }] };
+    expect(printedCall('f', { strictConversions: true, ...scalar })).toBe('return f((s32)sp8);');
+    expect(printedCall('f', { ...scalar })).toBe('return f(sp8);');
+  });
 });
 
 describe('where the dialect comes from', () => {

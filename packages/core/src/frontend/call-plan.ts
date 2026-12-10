@@ -158,9 +158,18 @@ export interface CallPlan {
 export interface CallDeclarations {
   /** what any call leaves holding nothing this function can name (`clobberedByCall`) */
   readonly callClobbers: readonly string[];
+  /** whether nothing declares the function under lift, neither a stated entry nor the context's own:
+   *  its printed definition is then the only declaration a call to itself has (call-arity.ts
+   *  `sizeCallsToItself`) */
+  readonly undeclaredItself: boolean;
   /** whether a declaration rules out a struct returned through a hidden pointer at argument 0
    *  (`returnsWithoutHiddenPointer`, aggregate.ts), or, where none declares the callee's return, its
-   *  own compiled body does (`CalleeReturnsNoHiddenPointer`, frontend/callee-body.ts) */
+   *  own compiled body does (`CalleeReturnsNoHiddenPointer`, frontend/callee-body.ts). A call to the
+   *  function under lift that nothing declares (`undeclaredItself`) is answered by the lift: the
+   *  definition it prints declares that callee, so whatever its body does with argument 0 is what
+   *  the machine's callee did, whether or not it writes through it (frontend/frame-objects.ts
+   *  `hiddenReturnPointerStands`). The call passes exactly that definition's parameters by then
+   *  (`sizeCallsToItself`, run before the audit asks). */
   returnsWithoutHiddenPointer(callee: string): boolean;
   /** the callee's declared argument widths, for a frontend that places them before it lowers the
    *  call; null where no declaration sizes them */
@@ -1508,11 +1517,18 @@ export function callDeclarations(
       ssa.noteStructImage(bi, target.returnReg, res);
     }
   };
+  const undeclaredItself = (): boolean => !Object.hasOwn(prototypes, name) && ownDeclaration() === undefined;
   return {
     callClobbers,
-    // a declaration, or else the callee's own body (one declared to return a struct is not read)
+    get undeclaredItself() {
+      return undeclaredItself();
+    },
+    // a declaration, or else the callee's own body (one declared to return a struct is not read),
+    // or else, for a call to the function under lift that nothing declares, this lift
     returnsWithoutHiddenPointer: (callee) =>
-      returnsWithoutHiddenPointer(callee, prototypes, target) || calleeReturnsNoHiddenPointer?.(callee) === true,
+      returnsWithoutHiddenPointer(callee, prototypes, target) ||
+      calleeReturnsNoHiddenPointer?.(callee) === true ||
+      (callee === name && undeclaredItself()),
     declaredCall,
     declaredParams,
     plan,

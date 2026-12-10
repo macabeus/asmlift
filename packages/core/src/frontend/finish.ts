@@ -12,13 +12,14 @@
  *  sits between the holes and `finish`), so those stay in the callers.
  *
  *  NOTHING HERE DECODES, and nothing here refuses by itself: every refusal is a shared pass's
- *  (frontend/frame-objects.ts, frontend/dead-reads.ts) or a caller's hook (`refuseBeforeAudit`,
+ *  (frontend/call-arity.ts, frontend/frame-objects.ts, frontend/dead-reads.ts) or a caller's hook (`refuseBeforeAudit`,
  *  `refuseLast`), each at the place in the sequence its frontend asked it before. */
 import type { Fn } from '../ir/core';
 import type { FnProto } from '../proto';
 import type { ContextGlobals } from '../proto-context';
 import type { SymbolMap } from '../symbols';
 import type { TargetDescription } from '../target';
+import { sizeCallsToItself } from './call-arity';
 import { type CallDeclarations, foldByValueArgs } from './call-plan';
 import { type DeadReadFacts, pinDeadReads } from './dead-reads';
 import { pinDeviceAccesses, pinOverwrittenStores } from './device-pins';
@@ -53,7 +54,10 @@ export interface LiftFinish {
   ssa: Pick<SsaBuilder, 'fn' | 'irBlocks' | 'paramReg' | 'frameWrites'>;
   /** the function's own declaration, as the dead-read pin reads it (`prototypes[name]`) */
   own: FnProto | undefined;
-  calls: Pick<CallDeclarations, 'declaredCall' | 'returnsWithoutHiddenPointer' | 'heldAtUndeclaredCall'>;
+  calls: Pick<
+    CallDeclarations,
+    'declaredCall' | 'returnsWithoutHiddenPointer' | 'heldAtUndeclaredCall' | 'undeclaredItself'
+  >;
   symbols: SymbolMap | undefined;
   context: ContextGlobals | undefined;
   /** the bytes the first audit asked to be kept as one object, on the relift */
@@ -89,6 +93,11 @@ export interface LiftFinish {
 export function finishLift(f: LiftFinish): Fn | FrameObjectRelift {
   const { name, target, ssa, calls, symbols, context, oneObject } = f;
   const { fn, irBlocks } = ssa;
+  // A call to itself that nothing declares passes the parameters the definition prints
+  // (call-arity.ts `sizeCallsToItself`), which the audit's answer about it reads.
+  if (calls.undeclaredItself) {
+    sizeCallsToItself(name, irBlocks);
+  }
   // A struct passed by value becomes the one object its words hold (call-plan.ts `foldByValueArgs`)
   // before the audit judges the frame objects, that one among them.
   if (f.foldsByValueArgs) {

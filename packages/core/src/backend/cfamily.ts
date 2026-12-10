@@ -278,9 +278,9 @@ function pinnedOperands(e0: Extract<Expr, { k: 'bin' }>, wantSigned: boolean, vt
  *  Three do, and C makes each of them implicitly, so the cast spells the conversion C would have
  *  made and the compiled code is C's: an object pointer to a pointer of another pointee (a conversion
  *  to `void *`, or one that only adds a qualifier, is implicit in C++ too), an integer to a pointer
- *  (the literal `0` is the one integer that converts), and a pointer to an integer. Only reached on a
- *  function compiled as C++ (`SFn.dialect`), or by a C front end that refuses the same three
- *  (`SFn.strictConversions` — mwcc). */
+ *  (the literal `0` is the one integer that converts), and a pointer (an address or an array too)
+ *  to an integer. Only reached on a function compiled as C++ (`SFn.dialect`), or by a C front end
+ *  that refuses the same three (`SFn.strictConversions` — mwcc). */
 function argConversion(a: Expr, to: string, vt: PrintEnv): boolean {
   const from = exprCType(a, vt.type);
   // qualifiers never decide it: a `T * const` parameter is a pointer parameter
@@ -297,7 +297,9 @@ function argConversion(a: Expr, to: string, vt: PrintEnv): boolean {
     }
     return bare !== 'void *' && bare !== cType(from).replace(/\s+/g, ' ').trim();
   }
-  return from?.kind === 'ptr';
+  // an address is a pointer, and so is an array, which decays: mwcc refuses `f(sp8)` of a `u8 sp8[8]`
+  // into an `s32` parameter, an "illegal implicit conversion" of `unsigned char[8]` to `int` (compiled)
+  return a.k === 'addr' || from?.kind === 'ptr' || from?.kind === 'array';
 }
 
 /** The unqualified pointer a `const` static's address is spelled as where it reaches a place that
@@ -804,6 +806,21 @@ function legalizePointerWrites(fn: SFn): SFn {
   return { ...fn, body: fn.body.map(fix) };
 }
 
+/** A CALL TO THE FUNCTION ITSELF IS DECLARED BY THE DEFINITION BEING PRINTED. Where nothing else
+ *  declares it, its parameters are the ones this function prints, so a compiler that refuses C's
+ *  implicit pointer conversions (`PrintEnv.declaredArgs`) needs each argument converted to them as
+ *  it would be for a declared callee: mwcc refuses `f(sp8)` into its own `s32 *a0` given a `u8
+ *  sp8[20]`, an "illegal implicit conversion" of `unsigned char[20]` to `int *` (compiled). Only
+ *  where the printer converts for a declaration at all, and only for a callee none names. */
+function ownCallArgs(fn: SFn, vt: PrintEnv): PrintEnv {
+  const declaresOwn = fn.declaredArgs !== undefined && Object.hasOwn(fn.declaredArgs, fn.name);
+  if (declaresOwn || (fn.dialect !== 'c++' && fn.strictConversions !== true)) {
+    return vt;
+  }
+  const own = fn.params.map((p) => cType(p.type));
+  return { ...vt, declaredArgs: (callee) => (callee === fn.name ? own : vt.declaredArgs(callee)) };
+}
+
 /** The body of a C-family function: local declarations + statements, one string per line. The
  *  SIGNATURE (return type + name + params, plus any C++ scope/`this`/mangling) is the caller's —
  *  that is the language-divergent part each backend owns. */
@@ -816,7 +833,7 @@ function cFamilyBody(fn0: SFn, leaf: LeafHook | undefined, designators: boolean,
   // The legalization env: every printed var's declared type and pointee volatility, from the SAME
   // params/locals the emitted declarations come from — so the printer judges exactly the C the
   // reader will see.
-  const vt: PrintEnv = printEnv(fn);
+  const vt: PrintEnv = ownCallArgs(fn, printEnv(fn));
   const lines: string[] = [];
   for (const st of fn.statics ?? []) {
     append(lines, staticDefinition(st));

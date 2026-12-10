@@ -45,6 +45,7 @@ export {
   hasSetupArgsNarrowing,
   narrowToSetupArgs,
   setupArgsDiscardsPassedResult,
+  sizeCallsToItself,
   trimClobberedCallArgs,
 } from './call-arity';
 

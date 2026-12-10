@@ -577,3 +577,26 @@ describe('a frame address an undeclared arity leaves out refuses', () => {
     );
   });
 });
+
+// A CALL TO THE FUNCTION ITSELF TAKES THE PARAMETERS ITS DEFINITION PRINTS where nothing declares it
+// (frontend/call-arity.ts `sizeCallsToItself`), whether or not its argument 0 is a frame object.
+describe('a call to the function itself that nothing declares', () => {
+  // agbcc -O2 `void f(int *o, int n, int m){ if (n > 0) f(o, n - 1, m); else *o = m; }`: `m` stays in
+  // r2 for the call, so the guessed arity reads two arguments against the three the definition prints
+  const fewer =
+    '\t.code\t16\n\t.text\n\t.globl\tf\n\t.thumb_func\nf:\n\tpush\t{lr}\n\tcmp\tr1, #0\n\tble\t.L3\n\tsub\tr1, r1, #0x1\n\tbl\tf\n\tb\t.L4\n' +
+    '.L3:\n\tstr\tr2, [r0]\n.L4:\n\tpop\t{r0}\n\tbx\tr0\n';
+
+  test('passing fewer arguments than it takes refuses', () => {
+    expect(() => decompile('f', fewer, ARMV4T_AGBCC, {})).toThrow(
+      /its call to itself passes 2 arguments where its definition takes 3/,
+    );
+  });
+
+  // …and a declaration of its own sizes the call, which this does not touch
+  test('…and a stated declaration of its own sizes the call instead', () => {
+    expect(
+      decompile('f', fewer, ARMV4T_AGBCC, { prototypes: { f: { params: ['s32 *', 's32', 's32'] } } }).source,
+    ).toContain('f(a0, a1 - 1, a2);');
+  });
+});

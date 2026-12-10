@@ -330,6 +330,42 @@ describe('a guessed arity that cannot be decided refuses', () => {
   });
 });
 
+// IDO 7.1 -O2 `void f(int *o, int n){ int t; if (n > 0) { f(o + 1, n - 1); t = o[1]; } else t = n;
+// o[0] = t + n; }` copies `o` and `n` to a3 and a2 to keep them over the call, so the guessed arity
+// takes four arguments where the definition prints two, and reads nothing past them: the call is
+// cut to its parameters (frontend/call-arity.ts `sizeCallsToItself`), where nothing declares `f`
+describe('a call to the function itself that nothing declares', () => {
+  const STALE_COPIES = [
+    '0:\taddiu\tsp,sp,-24',
+    '4:\tsw\tra,20(sp)',
+    '8:\tmove\ta3,a0',
+    'c:\tblez\ta1,38 <f+0x38>',
+    '10:\tmove\ta2,a1',
+    '14:\taddiu\ta0,a0,4',
+    '18:\taddiu\ta1,a1,-1',
+    '1c:\tsw\ta2,28(sp)',
+    '20:\tjal\t0 <f>',
+    '24:\tsw\ta3,24(sp)',
+    '28:\tlw\ta3,24(sp)',
+    '2c:\tlw\ta2,28(sp)',
+    '30:\tb\t3c <f+0x3c>',
+    '34:\tlw\tv0,4(a3)',
+    '38:\tmove\tv0,a2',
+    '3c:\taddu\tt6,v0,a2',
+    '40:\tsw\tt6,0(a3)',
+    '44:\tlw\tra,20(sp)',
+    '48:\taddiu\tsp,sp,24',
+    '4c:\tjr\tra',
+    '50:\tnop',
+  ];
+
+  test('passing stale copies past its parameters is cut to them', () => {
+    const out = src(STALE_COPIES, [[0x20, 'R_MIPS_26', 'f']], {}, MIPS_IDO);
+    expect(out).toMatch(/ f\(s32 \*a0, s32 a1\) \{/);
+    expect(out).toContain('f(a0 + 1, a1 + -1);');
+  });
+});
+
 describe('what a call destroys', () => {
   test('a caller-saved t-register read after the call refuses', () => {
     const body = [

@@ -657,6 +657,75 @@ describe('a function that itself returns a struct', () => {
     );
   });
 
+  // agbcc -O2 `struct S { int a, b, c; }; struct S sr(int n){ struct S t; if (n > 0) { t = sr(n - 1);
+  // t.a += 1; } else { t.a = 0; t.b = n; t.c = gk; } return t; }` (the synthetic row
+  // `sretbody_selfret`): its own call hands `t` over at argument 0, and nothing declares `sr`
+  const sr =
+    '\t.code\t16\n\t.text\n\t.globl\tsr\n\t.thumb_func\nsr:\n\tpush\t{r4, r5, lr}\n\tadd\tsp, sp, #-0xc\n\tadd\tr4, r0, #0\n\tcmp\tr1, #0\n\tble\t.L3\n' +
+    '\tsub\tr1, r1, #0x1\n\tmov\tr0, sp\n\tbl\tsr\n\tldr\tr0, [sp]\n\tadd\tr0, r0, #0x1\n\tstr\tr0, [sp]\n\tb\t.L4\n' +
+    '.L3:\n\tmov\tr0, #0x0\n\tstr\tr0, [sp]\n\tstr\tr1, [sp, #0x4]\n\tldr\tr0, .L5\n\tldr\tr0, [r0]\n' +
+    '\tstr\tr0, [sp, #0x8]\n.L4:\n\tadd\tr1, r4, #0\n\tmov\tr0, sp\n\tldmia\tr0!, {r2, r3, r5}\n' +
+    '\tstmia\tr1!, {r2, r3, r5}\n\tadd\tr0, r4, #0\n\tadd\tsp, sp, #0xc\n\tpop\t{r4, r5}\n\tpop\t{r1}\n\tbx\tr1\n' +
+    '.L6:\n\t.align\t2, 0\n.L5:\n\t.word\tgk\n';
+
+  // Its returns hand back the pointer, so no scan of them proves `sr` takes none — but the callee is
+  // the function under lift, whose printed reading of argument 0 is what its own call is handed: the
+  // struct it returns through memory and the out-parameter it is read as are the same bytes.
+  test('a call to itself is handed the frame object its own reading of argument 0 fills', () => {
+    const { source } = decompile('sr', sr, ARMV4T_AGBCC, {});
+    expect(source).toMatch(/s32 \* sr\(s32 \*a0, s32 a1\) \{/);
+    expect(source).toContain('u8 sp0[12];');
+    expect(source).toContain('sr(sp0, a1 - 1);');
+    // …and the same body calling another function nothing declares still declines
+    expect(() => decompile('sr', sr.replace('\tbl\tsr', '\tbl\tmk'), ARMV4T_AGBCC, {})).toThrow(
+      /`mk` takes it at argument 0 and nothing says what that callee returns/,
+    );
+  });
+
+  // A declaration of its own, stated or the context's, is the one the definition prints, and the
+  // call need not fit it: the context's struct return, the visible parameters of `struct S sr(int)`
+  // with the hidden pointer left out (which would print the call as `sr(sp0)`), a return the
+  // lift cannot size
+  test.each<[string, DecompileOptions]>([
+    ['the context returns the struct', { ownContextProto: S12 }],
+    ['a stated one gives only the visible parameters', { prototypes: { sr: { params: ['s32'] } } }],
+    ['a stated one returns a name nothing lays out', { prototypes: { sr: { params: ['s32'], returns: 'S' } } }],
+  ])('…and declines where %s', (_, options) => {
+    expect(() => decompile('sr', sr, ARMV4T_AGBCC, options)).toThrow(
+      /`sr` takes it at argument 0 and nothing says what that callee returns/,
+    );
+  });
+
+  // agbcc `struct S fm(int n, int m){ … t = fm(n - 1, m); … t.a = m; … }`: `m` stays in r2 for the
+  // call, so the guessed arity reads `fm(sp0, a1 - 1)` against the three parameters printed — a call
+  // that does not compile (frontend/call-arity.ts `sizeCallsToItself`)
+  test('…and declines where its own call passes fewer arguments than it takes', () => {
+    const fm = sr.replace('\tmov\tr0, #0x0\n\tstr\tr0, [sp]\n', '\tstr\tr2, [sp]\n');
+    expect(fm).not.toBe(sr);
+    expect(() => decompile('sr', fm, ARMV4T_AGBCC, {})).toThrow(
+      /its call to itself passes 2 arguments where its definition takes 3/,
+    );
+  });
+
+  // agbcc -O2 `struct S { int a, b, c, d; }; struct S fq(int n){ struct S t, r; r.b = n; r.c = gk;
+  // r.d = 3; if (n > 0) { t = fq(n - 1); r.a = t.a; } else r.a = 1; return r; }`: `n` is copied to r2
+  // before the call, so the guessed arity takes it past the two parameters the definition prints,
+  // where that definition reads nothing
+  const fq =
+    '\t.code\t16\n\t.text\n\t.globl\tfq\n\t.thumb_func\nfq:\n\tpush\t{r4, r5, lr}\n\tadd\tsp, sp, #-0x20\n' +
+    '\tadd\tr4, r0, #0\n\tadd\tr2, r1, #0\n\tadd\tr1, sp, #0x10\n\tstr\tr2, [r1, #0x4]\n\tldr\tr0, .L6\n' +
+    '\tldr\tr0, [r0]\n\tstr\tr0, [r1, #0x8]\n\tmov\tr0, #0x3\n\tstr\tr0, [r1, #0xc]\n\tadd\tr5, r1, #0\n' +
+    '\tcmp\tr2, #0\n\tble\t.L3\n\tsub\tr1, r2, #0x1\n\tmov\tr0, sp\n\tbl\tfq\n\tldr\tr0, [sp]\n\tb\t.L5\n' +
+    '.L7:\n\t.align\t2, 0\n.L6:\n\t.word\tgk\n.L3:\n\tmov\tr0, #0x1\n.L5:\n\tstr\tr0, [sp, #0x10]\n' +
+    '\tadd\tr0, r4, #0\n\tadd\tr1, r5, #0\n\tldmia\tr1!, {r2, r3, r5}\n\tstmia\tr0!, {r2, r3, r5}\n' +
+    '\tldr\tr1, [r1]\n\tstr\tr1, [r0]\n\tadd\tr0, r4, #0\n\tadd\tsp, sp, #0x20\n\tpop\t{r4, r5}\n\tpop\t{r1}\n\tbx\tr1\n';
+
+  test('…and a call to itself passing a stale word past its parameters is cut to them', () => {
+    const { source } = decompile('fq', fq, ARMV4T_AGBCC, {});
+    expect(source).toMatch(/s32 \* fq\(s32 \*a0, s32 a1\) \{/);
+    expect(source).toContain('fq(sp0, a1 - 1);');
+  });
+
   // agbcc -O2 `struct S12 rmk12(s32 x){ struct S12 s; s.a = x; s.b = 0; s.c = x + 3; return s; }`
   // builds the struct at sp and copies it out with ldmia/stmia, whose write-back nothing reads
   const rmk12 =

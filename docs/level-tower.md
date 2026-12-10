@@ -1338,7 +1338,18 @@ struct through `pop {r1}; bx r1` with r0 still the pointer, at -O0 to -Os, so a 
 It only ever rules a struct out, so a declared struct return is never read off a body. A
 hand-written body that ends `pop {r0}; bx r0` after filling a struct is read the same way, and the
 two readings of its caller are the same bytes and the same machine behaviour, since an agbcc caller
-never reads r0 after a struct return.
+never reads r0 after a struct return. A third answer joins them there, for a call to the function
+under lift that nothing declares, stated or the context's own entry: the lift answers it, since the
+definition it prints is that callee's declaration. The answer is self-consistency and checks
+nothing about argument 0: whatever the lifted body does with it — writes through it, reads it, or
+ignores it — is what the machine's callee did, so what the call does to the object is what the
+hidden-pointer callee did (agbcc's `struct S f(int n)` calling itself on `t` and its out-parameter
+twin are the same bytes). A function that declares itself as returning a struct is not answered,
+and its call to itself declines: the reading that would print the source's own
+`t = f(n - 1)` is not built. By the time the audit asks, every call to itself that nothing declares passes exactly the parameters that
+definition takes, frame object or not (frontend/call-arity.ts `sizeCallsToItself`): a stale copy past
+the last is cut, since the definition never reads it, and a call that passes fewer refuses, since a
+guessed arity dropped a parameter passed on unchanged in its register and the call never read it.
 
 **L1 — the call's value is the struct.** A memory return types the call's result as the declared
 struct, laid out on the target (`aggregateType`), with a field for each member the IR can type and
