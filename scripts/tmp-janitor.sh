@@ -20,6 +20,9 @@
 # `bench-real-*` is deliberately NOT in the list: those are the CONTENT-KEYED reference builds
 # (apps/benchmark/src/compile/util.ts `contentDir`), a cache keyed by TU sha, not a leak.
 set -eu
+# No pathname expansion: `$match` below carries `-name bench-cand-*` patterns, which an unquoted
+# expansion would otherwise glob against the current directory (run from /tmp, they all match).
+set -f
 
 APPLY=0
 HOURS=6
