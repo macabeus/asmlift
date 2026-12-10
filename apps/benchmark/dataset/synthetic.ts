@@ -8891,6 +8891,33 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'struct PollS { u32 w; u16 h; u8 b; u8 c; s32 v; };\ns32 pollrd_member(struct PollS *p, u32 a);',
     proto: { pollrd_member: { params: ['struct PollS *', 'u32'], returns: 's32' } },
   },
+  // …through pure arithmetic on it, which the structurer inlines past the loop with the read: the
+  // add's value leaves the loop, so the read is pinned with it (`leavingReads` closes over pure ops).
+  {
+    sym: 'pollrd_plus',
+    src:
+      'u32 pollrd_plus(u32 a)\n{\n    u32 v;\n    do {\n        *(volatile u32 *)0x3000100 = a;\n' +
+      '        v = *(volatile u32 *)0x3000104 + 1;\n    } while (*(volatile u32 *)0x40000dc & 0x80000000);\n' +
+      '    return v;\n}',
+    features: ['device-access', 'do-while'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc'],
+    ctx: 'u32 pollrd_plus(u32 a);',
+    proto: { pollrd_plus: { params: ['u32'], returns: 'u32' } },
+  },
+  // …a read of the cell the store just wrote, in a do-while no label ends: agbcc keeps the store
+  // plain, and with the read plain its cse forwards the stored value and loads nothing, so the read
+  // is pinned (contracts.ts `movedWrite`).
+  {
+    sym: 'pollrd_back',
+    src:
+      's32 pollrd_back(s32 a)\n{\n    s32 s = 0;\n    do {\n        *(volatile s32 *)0x3000100 = a;\n' +
+      '        s += *(volatile s32 *)0x3000100;\n    } while (*(volatile u16 *)0x4000006 != 160);\n' +
+      '    return s;\n}',
+    features: ['device-access', 'do-while'],
+    toolchains: ['agbcc'],
+    ctx: 's32 pollrd_back(s32 a);',
+    proto: { pollrd_back: { params: ['s32'], returns: 's32' } },
+  },
   // …and the store-free control: a header read of a loop that stores nothing is pinned as before.
   {
     sym: 'pollrd_nostore',
