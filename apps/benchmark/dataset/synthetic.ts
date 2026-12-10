@@ -8892,7 +8892,8 @@ export const SYNTHETIC: SynthSpec[] = [
     proto: { pollrd_member: { params: ['struct PollS *', 'u32'], returns: 's32' } },
   },
   // …through pure arithmetic on it, which the structurer inlines past the loop with the read: the
-  // add's value leaves the loop, so the read is pinned with it (`leavingReads` closes over pure ops).
+  // add's value leaves the loop, so the read is pinned with it (`leavingReads` follows every value
+  // computed from it).
   {
     sym: 'pollrd_plus',
     src:
@@ -8903,6 +8904,32 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc'],
     ctx: 'u32 pollrd_plus(u32 a);',
     proto: { pollrd_plus: { params: ['u32'], returns: 'u32' } },
+  },
+  // …through a read at its value: both reads are pinned, the second whatever its address, since the
+  // structurer would make the pair once past the loop (`return *(s32 *)*(s32 *)0x3000104;`).
+  {
+    sym: 'pollrd_deref',
+    src:
+      'u32 pollrd_deref(u32 a)\n{\n    u32 v;\n    do {\n        *(volatile u32 *)0x3000100 = a;\n' +
+      '        v = *(volatile u32 *)*(volatile u32 * volatile *)0x3000104;\n' +
+      '    } while (*(volatile u32 *)0x40000dc & 0x80000000);\n    return v;\n}',
+    features: ['device-access', 'pointer'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc'],
+    ctx: 'u32 pollrd_deref(u32 a);',
+    proto: { pollrd_deref: { params: ['u32'], returns: 'u32' } },
+  },
+  // …tested inside the loop as well as used past it: pinned, so the structurer names it once and
+  // does not read it in the test and again in the arm, two device reads where the machine made one.
+  {
+    sym: 'pollrd_clamp',
+    src:
+      's32 pollrd_clamp(s32 a)\n{\n    s32 v;\n    do {\n        *(volatile s32 *)0x3000100 = a;\n' +
+      '        v = *(volatile s32 *)0x3000104;\n        if (v < 0)\n            v = 0;\n' +
+      '    } while (*(volatile u32 *)0x40000dc & 0x80000000);\n    return v + 1;\n}',
+    features: ['device-access'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc'],
+    ctx: 's32 pollrd_clamp(s32 a);',
+    proto: { pollrd_clamp: { params: ['s32'], returns: 's32' } },
   },
   // …a read of the cell the store just wrote, in a do-while no label ends: agbcc keeps the store
   // plain, and with the read plain its cse forwards the stored value and loads nothing, so the read
