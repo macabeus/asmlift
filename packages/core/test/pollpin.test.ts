@@ -306,6 +306,44 @@ describe('pinMovedWrites', () => {
     expect(as).toEqual(bump);
   });
 
+  // COMPILED on agbcc -O2: `do { *(vs32 *)A = a; s += *(vs32 *)A; } while (REG != 160); return s;`
+  // reads A after the store each time round, but with the read plain cse forwards the stored value
+  // and the loop loads nothing; and the same through a global by its name.
+  test('a do-while whose end no label follows pins a read its cell is written before', () => {
+    const fn = ir([CELL, 'gC']);
+    const tree = sfn(
+      [
+        {
+          k: 'dowhile',
+          cond: pollRead,
+          body: [store(word(CELL)), { k: 'assign', name: 's', value: word(CELL) }],
+        },
+        store(word(0x4000020)),
+      ],
+      ['s'],
+    );
+    const [st, s] = (pinMovedWrites(fn, tree, sinks).body[0] as Extract<Stmt, { k: 'dowhile' }>).body;
+    expect(st.k === 'store' && pinnedAccess(st.lval)).toBe(false);
+    expect(s.k === 'assign' && pinnedAccess(s.value)).toBe(true);
+    const gC: Expr = { k: 'var', name: 'gC' };
+    const byName = sfn(
+      [
+        {
+          k: 'dowhile',
+          cond: pollRead,
+          body: [
+            store(word(CELL)),
+            { k: 'assign', name: 'gC', value: { k: 'const', value: 1 } },
+            { k: 'assign', name: 's', value: gC },
+          ],
+        },
+        store(word(0x4000020)),
+      ],
+      ['s'],
+    );
+    expect(movedAccesses(fn, byName, sinks)).toEqual([gC]);
+  });
+
   test('an assignment to a global register variable writes no memory a loop pass moves', () => {
     const fn = ir([CELL]);
     fn.blocks[0].ops.splice(

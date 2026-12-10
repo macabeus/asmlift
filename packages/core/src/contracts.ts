@@ -546,16 +546,28 @@ function movedWrite(s: Loop, motion: 'sinks' | 'hoists', ctx: TreeContext): Move
   // invariant reads from `scan_loop`'s movables, which do not look at exit targets: COMPILED with
   // agbcc -O2, `do { p->v = a; s += p->h; } while (REG != 160); return s;` reads `p->h` once ahead
   // of the loop when it is plain. So the store stays plain and the reads beside it are named alone,
-  // but not a read of a cell the loop writes, which is no invariant (loop.c `invariant_p` over
-  // `loop_store_mems`): `do { …; gCount = gCount + 3; } while (--n >= 0);` keeps it beside its store.
+  // but not a read of a cell the loop writes only after it, which is no invariant (loop.c
+  // `invariant_p` over `loop_store_mems`): `do { …; gCount = gCount + 3; } while (--n >= 0);` keeps
+  // it beside its store. A read a write of its cell comes before in the loop is that write's value
+  // again, which agbcc's cse forwards when the read is plain (`do { *(vs32 *)A = a; s += *(vs32
+  // *)A; } while (REG != 160);` loads nothing), so it is named.
   if (motion === 'sinks' && ctx.unlabelledExits.has(s)) {
     if (own.length === 0) {
       return inner;
     }
-    const written = everyStmt(stmts).flatMap((st) => (st.k === 'store' ? [st.lval] : []));
-    const reads = invariantReads(exprs, stmts, assigned, ctx).filter(
-      (e) => !(e.k === 'var' && assigned.has(e.name)) && !written.some((w) => plainOfCell(w, [e], ctx).length > 0),
-    );
+    const order = everyStmt(stmts);
+    const within = (x: Expr, e: Expr): boolean => x === e || exprChildren(x).some((c) => within(c, e));
+    const writes = (st: Stmt, e: Expr): boolean =>
+      st.k === 'store'
+        ? plainOfCell(st.lval, [e], ctx).length > 0
+        : st.k === 'assign' && e.k === 'var' && st.name === e.name;
+    const reads = invariantReads(exprs, stmts, assigned, ctx).filter((e) => {
+      // the statement the read is in; past the last when it is the condition's, read after the body
+      const at = order.findIndex((st) => stmtExprs(st).some((x) => within(x, e)));
+      return (
+        !order.some((st) => writes(st, e)) || order.slice(0, at < 0 ? order.length : at).some((st) => writes(st, e))
+      );
+    });
     return [...inner, ...reads];
   }
   return [...inner, ...new Set([...own, ...(own.length > 0 ? invariantReads(exprs, stmts, assigned, ctx) : [])])];
