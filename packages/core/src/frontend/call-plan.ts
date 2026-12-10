@@ -832,6 +832,10 @@ export function callDeclarations(
   //     reads. A gap that starts at a1 under an a0 that only a read set up (`gx = a; gp(d, 5)`) is
   //     the 8-byte skip's case and refuses through it: a1 is odd, so it needs the own declaration's
   //     word bound, and `ownLeadingWordParamsOn` stops at the double.
+  //   - where `set` is proven above set registers `between` (`fallbackArgc`'s higher proof), each
+  //     of those is an argument by in-order fill only where the ABI never leaves it empty below a
+  //     filled one: a skippable or float-shadowed register in between refuses. On O32,
+  //     `g(x, double d)` leaves a1 empty under a2:a3, where a discarded read may land.
   //   - where the own declaration binds the body, each gap register must surely hold one of its
   //     integer word parameters (`ownLeadingWordParamsOn`): no hidden struct pointer, no float.
   //   - at flags that keep a read nothing uses (`compilerBehaviors.keepsUnusedReads`, the -O0
@@ -848,9 +852,14 @@ export function callDeclarations(
     gap: readonly string[],
     set: string,
     accept: (v: Value) => boolean,
+    between: readonly string[] = [],
   ): Value | undefined => {
     const regs = target.argRegs;
     if (target.compilerBehaviors.keepsUnusedReads === true || !ssa.writtenSinceCall(set, bi)) {
+      return undefined;
+    }
+    const holes = argRegisterHoles(target);
+    if (between.some((r) => holes.skippable.has(r) || holes.floatShadowed.has(r))) {
       return undefined;
     }
     // a lookup, not the frontend's read: `leftover` asks what instructions read (`readAfterEveryReachingWrite`)
@@ -877,7 +886,6 @@ export function callDeclarations(
     if (surelyOwn !== undefined && gap.some((g) => regs.indexOf(g) >= surelyOwn)) {
       return undefined;
     }
-    const holes = argRegisterHoles(target);
     if (regs.indexOf(gap[0]) === 0 && holes.floatShadowed.has(gap[0]) && own?.proves !== true) {
       return undefined;
     }
@@ -1165,8 +1173,8 @@ export function callDeclarations(
                   !target.argRegs
                     .slice(target.argRegs.indexOf(r) + 1)
                     .some((a) => ssa.holdsValue(a, bi, (v) => mayPass(v, a))))),
-            decide: (gap, set, refuse) => {
-              const value = decideGap(ssa, bi, gap, set, (v) => mayPass(v, set));
+            decide: (gap, set, refuse, between = []) => {
+              const value = decideGap(ssa, bi, gap, set, (v) => mayPass(v, set), between);
               if (value === undefined) {
                 return false;
               }

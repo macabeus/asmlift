@@ -64,8 +64,9 @@ export function fallbackArgc(
      *  arguments passed on unchanged (`CallDeclarations.lower`'s `decideGap`). Handed the gap's
      *  refusal, owed should a proof it defers fail. Absent, or false, the gap refuses. It is asked
      *  again with an empty `gap` for every register the count takes past a decided gap. Each must be
-     *  proven an argument the same way, or the gap refuses. */
-    decide?: (gap: readonly string[], set: string, refuse: () => void) => boolean;
+     *  proven an argument the same way, or the gap refuses. Where `set` is not the lowest register
+     *  above the gap, `between` names the set ones below it, arguments by in-order fill if it is. */
+    decide?: (gap: readonly string[], set: string, refuse: () => void, between?: readonly string[]) => boolean;
     /** whether what a jump-table dispatch parked in argument register `reg` reaches the call
      *  (`CallSite.parked`). Where nothing `accept` takes reaches it too, the count stops below it: no
      *  compiler hands a callee the dispatch's own register, so no register above it is an argument.
@@ -176,6 +177,27 @@ export function fallbackArgc(
   // lift `g(a0, -gy, &gp)` on agbcc, `return g(a, c + 1) + 1;` `g(a0, a2 + 1, a2)` on all seven
   // toolchains, and `*(volatile int *)K; g(a, b, (short)c)` made agbcc's discarded read a fourth
   // argument.
+  //
+  // A PROOF HIGHER UP THE SAME RUN DECIDES THE GAP TOO. Argument registers fill in order, so a proven
+  // argument in a register makes every register below it an argument: the ones the run holds set
+  // between the gap and it are, whatever wrote them, and the gap's are passed on unchanged.
+  // `g4(x, gB, gC, 3)` on agbcc is `ldr r1,[r1]; ldr r2,[r2]; mov r3,#3; bl g4` over an untouched
+  // r0: r1 is a load, which proves nothing where a discarded read may land in it, while r3's 3,
+  // which only the call reads, proves four words. The proof is asked of the run's registers from the
+  // lowest up and the first decides; each register past it must be proven as ever. Asked only where
+  // the gap would otherwise refuse, so it turns a refusal into a lift and never stops a count the
+  // bound stopped. Each set register in between must be one the ABI never leaves empty below a
+  // filled one (`decideGap`): on O32, where a leading float may shadow any of them, and at
+  // PowerPC's odd words, one in between refuses.
+  const provenAbove = (gapAt: number, k: number, refuse: () => void): number => {
+    const end = run(k);
+    for (let j = k + 1; j < end; j++) {
+      if (opts.decide?.(argRegs.slice(gapAt, k), argRegs[j], refuse, argRegs.slice(k, j))) {
+        return j;
+      }
+    }
+    return -1;
+  };
   for (let k = n + 1; k < top; k++) {
     if (setUp(k)) {
       const [gapAt, setAt] = [n, k];
@@ -194,15 +216,21 @@ export function fallbackArgc(
       if (opts.leftover?.(argRegs[k]) === true && unread(gapAt)) {
         return gapAt;
       }
+      // the register whose proof decides the gap: the lowest set one above it, or failing that
+      // (and where the gap would refuse) a higher one in the same run (`proven` below)
+      let proven = k;
       if (!opts.decide?.(argRegs.slice(n, k), argRegs[k], refuse)) {
         if (unread(gapAt)) {
           return gapAt;
         }
-        refuse();
+        proven = provenAbove(n, k, refuse);
+        if (proven < 0) {
+          refuse();
+        }
       }
       n = run(k);
       const stopped = stoppedPast(n);
-      for (let above = k + 1; above < n; above++) {
+      for (let above = proven + 1; above < n; above++) {
         if (!opts.decide?.([], argRegs[above], refuse)) {
           if (unread(above)) {
             return above;
