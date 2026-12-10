@@ -27,8 +27,9 @@
  *     (871-887) do not look at exit targets;
  *   • where the loop stores, only a read a branch that leaves the loop or goes round it again
  *     decides on (`testedReads`): a poll's; and, where it polls, a read whose value nothing in the
- *     loop uses (`leavingReads`), which plain the structurer would read once where it is used past
- *     the loop — `do { *(vu32 *)A = a; v = *(vu32 *)B; } while (REG & M); return v + 1;` reads B
+ *     loop uses, itself or through pure arithmetic on it (`leavingReads`), which plain the structurer
+ *     would read once where it is used past the loop, with that arithmetic (`v = *(vu32 *)B + 1;`
+ *     too) — `do { *(vu32 *)A = a; v = *(vu32 *)B; } while (REG & M); return v + 1;` reads B
  *     each time round, while KMC gcc 2.7.2 loads it once ahead of the loop when plain and IDO 7.1
  *     reads it after REG's. Not a read the compiler provably keeps beside an access whose
  *     address moves: under alias sets (target.ts `strictAliasing`, agbcc at `-O2`), the ones
@@ -273,8 +274,8 @@ export function pinPollReads(irBlocks: readonly Block[], target: TargetDescripti
               : [...decided.tested].filter((op) => entryReads.some((e) => sameRead(op, e, defOf, true)))),
           ];
     // and, in a loop that stores and polls, a read whose value only leaves the loop: nothing in it
-    // uses the value, not an op nor an argument round again, so the structurer would read it once
-    // where it is used past the loop
+    // uses the value, not an op nor an argument round again, but pure arithmetic whose value only
+    // leaves too, so the structurer would read it once where it is used past the loop
     const leaving = stores && decided.tested.size > 0 ? leavingReads(loop, ops) : new Set<Op>();
     const candidates = [...new Set([...loop.header.ops, ...past, ...leaving])];
     const pinned: Op[] = [];
@@ -337,20 +338,33 @@ export function pinPollReads(irBlocks: readonly Block[], target: TargetDescripti
 }
 
 /** The loop's reads whose value nothing in the loop uses: no op of its blocks takes it, and no
- *  branch round again passes it. Its value leaves the loop, or nothing reads it. */
+ *  branch round again passes it, but through pure arithmetic whose value nothing in the loop uses
+ *  either (`v = *B + 1;`), which the structurer inlines past the loop with the read. Its value
+ *  leaves the loop, or nothing reads it. */
 function leavingReads(loop: NaturalLoop, ops: readonly Op[]): Set<Op> {
+  const isRead = (op: Op): boolean => op.opcode === 'load' || op.opcode === 'aload';
+  const pure = (op: Op): boolean => op.results.length > 0 && !isRead(op) && !effectful(op);
   const used = new Set<Value>();
   for (const b of loop.body) {
-    b.ops.forEach((op) => op.operands.forEach((v) => used.add(v)));
+    b.ops.filter((op) => !pure(op)).forEach((op) => op.operands.forEach((v) => used.add(v)));
     for (const e of terminator(b)?.successors ?? []) {
       if (loop.body.has(e.block)) {
         e.args.forEach((v) => used.add(v));
       }
     }
   }
-  return new Set(
-    ops.filter((op) => (op.opcode === 'load' || op.opcode === 'aload') && op.results.every((r) => !used.has(r))),
-  );
+  // a pure op's operands are used where its value is
+  const pureOps = ops.filter(pure);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const op of pureOps) {
+      if (op.results.some((r) => used.has(r)) && op.operands.some((v) => !used.has(v))) {
+        op.operands.forEach((v) => used.add(v));
+        grew = true;
+      }
+    }
+  }
+  return new Set(ops.filter((op) => isRead(op) && op.results.every((r) => !used.has(r))));
 }
 
 /** Do two reads read one cell: one opcode, width and displacement, through addresses that are one

@@ -1627,9 +1627,9 @@ all); the poll-read pin
 ([`frontend/poll-reads.ts`](../packages/core/src/frontend/poll-reads.ts)), for a read a call-free
 loop makes each time round at an address it never changes, which a level that moves loop-invariant
 code would load once ahead of the loop were it plain — in a loop that stores, a read its exit
-tests, and a read whose value only leaves the loop, which the structurer would otherwise read once
-at its use past it — read off the target's
-`keepsLoopInvariantReads`, `keepsInvariantReadsBesideStores` and `strictAliasing`; and the
+tests, and a read whose value only leaves the loop, itself or through pure arithmetic on it, which
+the structurer would otherwise read once at its use past it, with that arithmetic — read off the
+target's `keepsLoopInvariantReads`, `keepsInvariantReadsBesideStores` and `strictAliasing`; and the
 dead-read pin ([`frontend/dead-reads.ts`](../packages/core/src/frontend/dead-reads.ts)), for a read
 at any address — a RAM global, a pointer parameter, a literal — whose value the lifted function
 never uses, since a compiler deletes every plain read nobody uses. That pin is the ONE decider of the

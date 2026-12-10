@@ -961,8 +961,13 @@ describe('a poll loop that stores is judged by how the compiler moves the store'
 });
 
 /** `entry: br L; L: [store CELL] [read DATA] read REG; cond_br (REG & M) L, out; out: ret DATA's`,
- *  with DATA's value also stored in the loop when `usedInLoop` */
-const pollIr = (o: { store: boolean; usedInLoop?: boolean }): { blocks: Block[]; data: Op; reg: Op } => {
+ *  with DATA's value also stored in the loop when `usedInLoop`, and through `DATA + 1` computed in
+ *  the loop when `plusOne` */
+const pollIr = (o: {
+  store: boolean;
+  usedInLoop?: boolean;
+  plusOne?: boolean;
+}): { blocks: Block[]; data: Op; reg: Op } => {
   const v = (): Value => mkValue(T.s(32));
   const k = (value: number): [Op, Value] => {
     const r = v();
@@ -975,14 +980,16 @@ const pollIr = (o: { store: boolean; usedInLoop?: boolean }): { blocks: Block[];
   const data = mkOp('load', { operands: [dataAddr], results: [v()], attrs: { off: 0, width: 4, signed: true } });
   const reg = mkOp('load', { operands: [regAddr], results: [v()], attrs: { off: 0, width: 4, signed: true } });
   const masked = v();
-  const out: Block = { params: [], ops: [mkOp('ret', { operands: [data.results[0]] })] };
+  const [oneAt, one] = k(1);
+  const plus = mkOp('add', { operands: [data.results[0], one], results: [v()] });
+  const leaves = o.plusOne === true ? plus.results[0] : data.results[0];
+  const out: Block = { params: [], ops: [mkOp('ret', { operands: [leaves] })] };
   const loop: Block = { params: [], ops: [] };
   loop.ops = [
     ...(o.store ? [mkOp('store', { operands: [cell, a0], attrs: { off: 0, width: 4 } })] : []),
     data,
-    ...(o.usedInLoop === true
-      ? [mkOp('store', { operands: [cell, data.results[0]], attrs: { off: 4, width: 4 } })]
-      : []),
+    ...(o.plusOne === true ? [plus] : []),
+    ...(o.usedInLoop === true ? [mkOp('store', { operands: [cell, leaves], attrs: { off: 4, width: 4 } })] : []),
     reg,
     mkOp('and', { operands: [reg.results[0], a0], results: [masked] }),
     mkOp('cond_br', {
@@ -995,7 +1002,7 @@ const pollIr = (o: { store: boolean; usedInLoop?: boolean }): { blocks: Block[];
   ];
   const entry: Block = {
     params: [a0],
-    ops: [cellOp, dataAt, regAt, mkOp('br', { successors: [{ block: loop, args: [] }] })],
+    ops: [cellOp, dataAt, regAt, oneAt, mkOp('br', { successors: [{ block: loop, args: [] }] })],
   };
   return { blocks: [entry, loop, out], data, reg };
 };
@@ -1014,6 +1021,18 @@ describe('a read whose value only leaves a storing poll (pinPollReads)', () => {
     const { blocks, data, reg } = pollIr({ store: true, usedInLoop: true });
     pinPollReads(blocks, KMC);
     expect(reg.attrs.volatile).toBe(true);
+    expect(data.attrs.volatile).toBeUndefined();
+  });
+
+  test('is pinned where only pure arithmetic on it leaves the loop, which the structurer inlines with it', () => {
+    const { blocks, data } = pollIr({ store: true, plusOne: true });
+    pinPollReads(blocks, KMC);
+    expect(data.attrs.volatile).toBe(true);
+  });
+
+  test('stays plain where the loop uses the arithmetic on it', () => {
+    const { blocks, data } = pollIr({ store: true, plusOne: true, usedInLoop: true });
+    pinPollReads(blocks, KMC);
     expect(data.attrs.volatile).toBeUndefined();
   });
 
