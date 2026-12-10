@@ -346,7 +346,7 @@ describe('classifyFrameUses', () => {
     const a = laddr(0);
     const at = mkOp('add', { operands: [a.results[0], i], results: [value()] });
     const { uses } = classify([{ params: [i], ops: [a, at, load(at.results[0], 0, 1), ret()] }]);
-    expect(uses.indexed.get(0)).toEqual([{ width: 1, signed: false, reach: null }]);
+    expect(uses.indexed.get(0)).toEqual([{ width: 1, signed: false, reach: null, loads: true }]);
     expect(uses.accesses.get(0)).toEqual([]);
   });
 
@@ -1198,6 +1198,22 @@ describe('a capture spilled into the one object', () => {
       policy: 'one-object',
       sinks: [],
     });
+  });
+
+  // `s += b[(u8)(k % 64)]; … memcpy(b + 64, src, 64)` on agbcc: the index only READS, so it writes
+  // no byte of the slot, and the reload handed to the copy is still the capture
+  test('an index that only loads is no writer of the slot it may reach', () => {
+    const handed = (r: Value, _i: Value, v: Value): Op[] => {
+      const n = konst(8);
+      return [n, call('memcpy', r, v, n.results[0])];
+    };
+    const indexReader = (i: Value, _v: Value, a: Value): Op[] => {
+      const at = mkOp('add', { operands: [a, i], results: [value()] });
+      return [at, load(at.results[0], 0, 1)];
+    };
+    expect(kept(spilled(handed, indexReader))).toEqual({ policy: 'one-object', sinks: [] });
+    // …and the same index storing still is one
+    expect(() => kept(spilled(handed, indexWriter))).toThrow(published);
   });
 
   // a byte stored into the slot before the reload: the reload is no longer the capture, and read as

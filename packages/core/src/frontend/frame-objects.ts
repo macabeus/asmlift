@@ -791,9 +791,11 @@ export const RELIFT_HAND_BACK_GATES: readonly Gate<HandBack>[] = [
  *  the recompile reads too.
  *
  *  That other writer is why reading a reload as the capture needs more where one may reach the
- *  slot — a runtime index whose reach covers it (`b[k]` with `k` up to 255 covers a slot at 196),
- *  an escape nothing bounds, a block copy over it, as `RELIFT_HAND_BACK_GATES`'s sound rules ask
- *  of a word. On the path where it hit the slot the reload is no frame address at all, and the
+ *  slot — a runtime index that STORES and whose reach covers it (`b[k] = i` with `k` up to 255
+ *  covers a slot at 196), an escape nothing bounds, a block copy over it, as
+ *  `RELIFT_HAND_BACK_GATES`'s sound rules ask of a word. A runtime index that only LOADS is no
+ *  writer (`s += b[(u8)(k % 64)]` beside a slot handed to `memcpy`): it writes no byte, and the
+ *  bytes it reads at the slot are the capture's, which the one object keeps stored there. On the path where it hit the slot the reload is no frame address at all, and the
  *  accesses booked to the capture's bytes land elsewhere. Only an access a CHARACTER type makes
  *  is safe to have misplaced: it shares alias set 0 with every type (c-common.c:1962), so no
  *  read moves past it whichever bytes it lands on, and the bytes it lands on are the machine's.
@@ -818,7 +820,7 @@ export interface SelfHeldSlot {
   /** some reload runs on a path from the entry that stores nothing to the slot */
   readonly unstoredReload: boolean;
   /** the sound rule of `RELIFT_HAND_BACK_GATES` that says another writer may reach the slot, or
-   *  null where none may */
+   *  null where none may — asked of every reach but a runtime index that only loads */
   readonly writer: string | null;
   /** some reload is the base of an access wider than a byte */
   readonly wideUse: boolean;
@@ -944,6 +946,8 @@ function selfHeldSlots({
     }
     const reaches = frameReaches(got.uses);
     const fills = copyStarts(reaches);
+    // a runtime index that only loads writes no byte it reaches, so it is no writer of the slot
+    const writing = reaches.filter((r) => !r.loads);
     const kept = slots.filter(([slot, c]) => {
       const own = new Set<Op>([...c.stores, ...c.reloads]);
       const reloadUses = c.reloads.map((op) => reloadUse(irBlocks, op.results[0], facts, got.flow.taint));
@@ -952,7 +956,7 @@ function selfHeldSlots({
         capture: c.capture,
         otherAccess: got.uses.fixed.some((f) => overlaps(f.at, f.width, slot, 4) && !own.has(f.op)),
         unstoredReload: reachedUnstored(irBlocks, new Set(c.stores), new Set(c.reloads)),
-        writer: firstRejection(sound, { word: slot, reaches, fills, splits: true }),
+        writer: firstRejection(sound, { word: slot, reaches: writing, fills, splits: true }),
         wideUse: reloadUses.some((u) => u.wide),
         otherUse: reloadUses.some((u) => u.other),
       };
@@ -1951,13 +1955,15 @@ function mayShare(a: FrameReach, b: FrameReach): boolean {
 }
 
 /** One reach through the frame, with the object whose address it starts from (`owner`), what
- *  makes it (`by`: an escape of that address, or a runtime index into it), and `into` where it is
- *  a bounded block copy that WRITES the bytes (the address is its destination). */
+ *  makes it (`by`: an escape of that address, or a runtime index into it), `into` where it is
+ *  a bounded block copy that WRITES the bytes (the address is its destination), and `loads` where
+ *  it is a runtime index that only reads them (`IndexedAccess`). */
 interface OwnedReach {
   readonly owner: number;
   readonly by: 'escape' | 'index';
   readonly reach: FrameReach;
   readonly into: boolean;
+  readonly loads: boolean;
 }
 
 /** EVERY REACH THROUGH THE FRAME, the one list the split of the one object (`provenParts`) and
@@ -1971,10 +1977,11 @@ function frameReaches(uses: FrameUses): OwnedReach[] {
         by: 'escape',
         reach: e === null ? null : { lo: e.lo, hi: e.hi },
         into: e?.into === true,
+        loads: false,
       })),
     ),
     ...[...uses.indexed].flatMap(([owner, accesses]) =>
-      accesses.map((x): OwnedReach => ({ owner, by: 'index', reach: x.reach, into: false })),
+      accesses.map((x): OwnedReach => ({ owner, by: 'index', reach: x.reach, into: false, loads: x.loads })),
     ),
   ];
 }
@@ -1984,11 +1991,13 @@ function copyStarts(reaches: readonly OwnedReach[]): Set<number> {
   return new Set(reaches.flatMap((r) => (r.into && r.reach !== null ? [r.reach.lo] : [])));
 }
 
-/** One access through a runtime index: its width and signedness, and the bytes it may touch. */
+/** One access through a runtime index: its width and signedness, the bytes it may touch, and
+ *  whether it is a load (`loads`), which writes none of them. */
 interface IndexedAccess {
   readonly width: number;
   readonly signed: boolean;
   readonly reach: FrameReach;
+  readonly loads: boolean;
 }
 
 /** Every use of every frame object, by offset — what each later stage reads. Each field is
@@ -2478,7 +2487,12 @@ function indexedAccess(
             );
           }
           const width = op.attrs.width as number;
-          const index = { width, signed: op.opcode === 'load' && op.attrs.signed === true, reach: reach(width) };
+          const index = {
+            width,
+            signed: op.opcode === 'load' && op.attrs.signed === true,
+            reach: reach(width),
+            loads: op.opcode === 'load',
+          };
           got.push(index);
           accessOps.set(op, { ...object, index });
         }
@@ -2503,7 +2517,7 @@ function steppedUse(
 ): void {
   if ((op.opcode === 'load' || op.opcode === 'store') && idx === 0) {
     const width = op.attrs.width as number;
-    const index = { width, signed: op.opcode === 'load' && op.attrs.signed === true, reach: null };
+    const index = { width, signed: op.opcode === 'load' && op.attrs.signed === true, reach: null, loads: op.opcode === 'load' };
     (indexed.get(object.off) ?? indexed.set(object.off, []).get(object.off)!).push(index);
     accessOps.set(op, { ...object, index });
     return;
