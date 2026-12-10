@@ -397,6 +397,78 @@ describe('on Thumb (agbcc), a decided gap proves only the register above it', ()
   });
 });
 
+// A PROOF HIGHER UP THE RUN DECIDES THE GAP (frontend/call-arity.ts `fallbackArgc`'s `provenAbove`):
+// argument registers fill in order, so a register proven an argument makes the set ones below it
+// arguments too, whatever wrote them, and the gap below them is passed on unchanged.
+describe('on Thumb (agbcc), a gap is decided by a proven register past the lowest set one', () => {
+  const thumb = (body: string, pool: string[]) =>
+    `f:\n\tpush\t{lr}\n${body}\tbl\tg4\n\tmov\tr0, #0x0\n\tpop\t{r1}\n\tbx\tr1\n` +
+    `.L4:\n\t.align\t2, 0\n.L3:\n${pool.map((w) => `\t.word\t${w}\n`).join('')}`;
+  const loads = '\tldr\tr1, .L3\n\tldr\tr1, [r1]\n\tldr\tr2, .L3+0x4\n\tldr\tr2, [r2]\n';
+  const ownX = { ownContextProto: { params: ['u32'], returns: 'u32' } };
+  // `void g4(); u32 f(u32 x){ g4(x, gB, gC, 3); return 0; }`, agbcc -O2: r1 and r2 are loads, which
+  // prove nothing where a discarded read may land in them, and r3's 3, which only the call reads,
+  // proves four words
+  test("a constant only the call reads, above loads, passes the gap's own incoming value on", () => {
+    const fk = thumb(`${loads}\tmov\tr3, #0x3\n`, ['gB', 'gC']);
+    expect(decompile('f', fk, ARMV4T_AGBCC, ownX).source).toContain('g4(a0, gB, gC, 3);');
+    expect(decompile('f', fk, ARMV4T_AGBCC).source).toContain('g4(a0, gB, gC, 3);');
+  });
+  // `g4(x, gB, gC, gZ)`: every register above the gap is a load, and none proves anything
+  test('a load at the top refuses', () => {
+    const frd = thumb(`${loads}\tldr\tr3, .L3+0x8\n\tldr\tr3, [r3]\n`, ['gB', 'gC', 'gZ']);
+    expect(() => decompile('f', frd, ARMV4T_AGBCC, ownX)).toThrow(/r1 holds a value and r0 holds none/);
+  });
+  // a constant something else reads is not the call's alone: `gC[1] = 3; g4(x, gB, gC)` with
+  // `u32 *gC` may leave the store's 3 in r3 (the sole-reader obligation the proof defers)
+  test('a constant something else reads refuses', () => {
+    const fst2 = thumb(`${loads}\tmov\tr3, #0x3\n\tstr\tr3, [r2, #0x4]\n`, ['gB', 'gC']);
+    expect(() => decompile('f', fst2, ARMV4T_AGBCC, ownX)).toThrow(/r1 holds a value and r0 holds none/);
+  });
+});
+
+// On O32 every argument register may be shadowed by a leading float, so no register in between is
+// an argument by in-order fill, and a gap a higher proof would decide on Thumb refuses there.
+describe('on O32 (gcc2.7.2kmc), a proof past the lowest set register decides nothing', () => {
+  // `int g(); int f(int a, int *q, int *p){ return g(a, *q, *p, 3) + 1; }`
+  test('a0 below loads in a1/a2 and a constant in a3 refuses', () => {
+    const lines = [
+      '0:\taddiu\tsp,sp,-24',
+      '4:\tsw\tra,16(sp)',
+      '8:\tlw\ta1,0(a1)',
+      'c:\tlw\ta2,0(a2)',
+      '10:\tjal\t0 <f>',
+      '14:\tli\ta3,3',
+      '18:\tlw\tra,16(sp)',
+      '1c:\taddiu\tv0,v0,1',
+      '20:\tjr\tra',
+      '24:\taddiu\tsp,sp,24',
+    ];
+    expect(() =>
+      decompile('f', mips(lines), MIPS_GCC, { asmData: jalTo(0x10, 'g'), prototypes: own(['s32', 's32 *', 's32 *']) }),
+    ).toThrow(/a1 holds a value and a0 holds none/);
+  });
+  // `int g(); int f(int a, int b, int *p){ return g(a + 1, b, *p, 3) + 1; }`: a1 is also the odd
+  // word an 8-byte argument skips, and a2 is not the register above it
+  test('a1 below a load in a2 and a constant in a3 refuses', () => {
+    const lines = [
+      '0:\taddiu\tsp,sp,-24',
+      '4:\tsw\tra,16(sp)',
+      '8:\taddiu\ta0,a0,1',
+      'c:\tlw\ta2,0(a2)',
+      '10:\tjal\t0 <f>',
+      '14:\tli\ta3,3',
+      '18:\tlw\tra,16(sp)',
+      '1c:\taddiu\tv0,v0,1',
+      '20:\tjr\tra',
+      '24:\taddiu\tsp,sp,24',
+    ];
+    expect(() =>
+      decompile('f', mips(lines), MIPS_GCC, { asmData: jalTo(0x10, 'g'), prototypes: own(['s32', 's32', 's32 *']) }),
+    ).toThrow(/a2 holds a value and a1 holds none/);
+  });
+});
+
 // A CALLEE WHOSE BODY IS IN THE SAME INPUT BOUNDS WHAT IT READS (frontend/callee-body.ts), and so
 // answers a question about a register at or past that bound, never one below it.
 describe('on Thumb (agbcc), a callee body in the same input bounds the arity guess', () => {
