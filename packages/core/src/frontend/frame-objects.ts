@@ -20,6 +20,7 @@
 import { constLinkOf } from '../ir/alias';
 import { type StridedRange, linearFactor } from '../ir/bits';
 import { type Block, type Op, type Value, byValueOperands, calleeName, mkOp, mkValue, successorsOf } from '../ir/core';
+import { OPCODES, type OpSig } from '../ir/opcodes';
 import { type IrType, T, structSpelling, typeEquals, typeToString, unionViewSigns } from '../ir/types';
 import { type Gate, firstRejection } from '../l3/gates';
 import { blockCopyRoles } from '../proto';
@@ -791,15 +792,22 @@ export const RELIFT_HAND_BACK_GATES: readonly Gate<HandBack>[] = [
  *  the recompile reads too.
  *
  *  That other writer is why reading a reload as the capture needs more where one may reach the
- *  slot — a runtime index whose reach covers it (`b[k]` with `k` up to 255 covers a slot at 196),
- *  an escape nothing bounds, a block copy over it, as `RELIFT_HAND_BACK_GATES`'s sound rules ask
- *  of a word. On the path where it hit the slot the reload is no frame address at all, and the
- *  accesses booked to the capture's bytes land elsewhere. Only an access a CHARACTER type makes
- *  is safe to have misplaced: it shares alias set 0 with every type (c-common.c:1962), so no
- *  read moves past it whichever bytes it lands on, and the bytes it lands on are the machine's.
- *  So there every use of every reload must be the base of a byte access, directly or through a
- *  runtime index, and nothing else — no wider access, no escape, no phi. A slot a rule refuses is
- *  read as a member like any other, and its store publishes the address.
+ *  slot — a runtime index that STORES and whose reach covers it (`b[k] = i` with `k` up to 255
+ *  covers a slot at 196), an escape nothing bounds, a block copy over it, as
+ *  `RELIFT_HAND_BACK_GATES`'s sound rules ask of a word. On the path where such a writer hit the
+ *  slot the reload is no frame address at all, and the accesses booked to the capture's bytes
+ *  land elsewhere. Only an access a CHARACTER type makes is safe to have misplaced: it shares
+ *  alias set 0 with every type (c-common.c:1962), so no read moves past it whichever bytes it
+ *  lands on, and the bytes it lands on are the machine's. So there every use of every reload
+ *  must be the base of a byte access, directly or through a runtime index, and nothing else — no
+ *  wider access, no escape, no phi. A slot a rule refuses is read as a member like any other,
+ *  and its store publishes the address.
+ *
+ *  A runtime index that only LOADS is no writer (`s += b[(u8)(k % 64)]` beside a spill whose
+ *  reload goes to `memcpy`): it writes no byte, and the bytes it reads at the slot are the
+ *  capture's, which the one object keeps stored there. Unless what it read leaves the function
+ *  while it runs (`readLeaves`): `h(((u32 *)b)[k])` may read the capture out of the slot and hand
+ *  it to a callee that keeps it, so that index is asked as a writer like a store.
  *
  *  Nothing here tells a reload spill from a word the source wrote itself: a pointer local set to a
  *  frame array and handed to a callee by its address (`q = buf; g(&q); return q[i];`, or a struct
@@ -818,7 +826,8 @@ export interface SelfHeldSlot {
   /** some reload runs on a path from the entry that stores nothing to the slot */
   readonly unstoredReload: boolean;
   /** the sound rule of `RELIFT_HAND_BACK_GATES` that says another writer may reach the slot, or
-   *  null where none may */
+   *  null where none may — asked of every reach but a runtime index that only loads a value that
+   *  stays in this function (`readLeaves`) */
   readonly writer: string | null;
   /** some reload is the base of an access wider than a byte */
   readonly wideUse: boolean;
@@ -944,6 +953,8 @@ function selfHeldSlots({
     }
     const reaches = frameReaches(got.uses);
     const fills = copyStarts(reaches);
+    const leaking = reaches.filter((r) => r.read !== null && readLeaves(irBlocks, r.read, got.uses.fixed, reaches));
+    const writing = reaches.filter((r) => r.read === null || leaking.includes(r));
     const kept = slots.filter(([slot, c]) => {
       const own = new Set<Op>([...c.stores, ...c.reloads]);
       const reloadUses = c.reloads.map((op) => reloadUse(irBlocks, op.results[0], facts, got.flow.taint));
@@ -952,14 +963,15 @@ function selfHeldSlots({
         capture: c.capture,
         otherAccess: got.uses.fixed.some((f) => overlaps(f.at, f.width, slot, 4) && !own.has(f.op)),
         unstoredReload: reachedUnstored(irBlocks, new Set(c.stores), new Set(c.reloads)),
-        writer: firstRejection(sound, { word: slot, reaches, fills, splits: true }),
+        writer: firstRejection(sound, { word: slot, reaches: writing, fills, splits: true }),
         wideUse: reloadUses.some((u) => u.wide),
         otherUse: reloadUses.some((u) => u.other),
       };
       return firstRejection(gates, at) === null;
     });
     if (kept.length === slots.length) {
-      return { flow: got.flow, uses: publishedToEscapes(got.uses, slots, reaches) };
+      const holders = [...reaches.filter((r) => r.by === 'escape'), ...leaking];
+      return { flow: got.flow, uses: publishedToEscapes(got.uses, slots, holders) };
     }
     slots = kept;
   }
@@ -972,18 +984,79 @@ function selfHeldSlots({
  *  slot's store would be (`publishedToWriter`): the qualifier stays on every
  *  access (`keepAsOneObject`), and the union refusal with it, while the reloads are still read as
  *  the capture. Unqualified, agbcc compiles that poll to a test of a register that never re-reads
- *  the byte. A slot only a runtime index may reach is no holder's: the index stores a value there,
- *  and nothing reads the address out of it but this function's reloads. */
+ *  the byte. A runtime index whose load leaves the function (`readLeaves`) is a holder the same
+ *  way: `h(((u32 *)b)[k])` may read the capture out of the slot and hand it on. A slot only other
+ *  runtime indexes may reach is no holder's: each stores a value there, or reads one that stays in
+ *  this function, so nothing hands the address on but this function's reloads. */
 function publishedToEscapes(
   uses: FrameUses,
   slots: readonly (readonly [number, { readonly capture: number }])[],
-  reaches: readonly OwnedReach[],
+  holders: readonly OwnedReach[],
 ): FrameUses {
-  const held = slots.filter(([slot]) => reaches.some((r) => r.by === 'escape' && mayTouch(r.reach, slot, 4)));
+  const held = slots.filter(([slot]) => holders.some((r) => mayTouch(r.reach, slot, 4)));
   if (held.length === 0) {
     return uses;
   }
   return { ...uses, publishedToWriter: new Set([...uses.publishedToWriter, ...held.map(([, c]) => c.capture)]) };
+}
+
+/** Whether the value a load read may leave the function while it runs: it, or anything computed
+ *  from it or carried by a phi, is an operand of an op with an effect (`OPCODES` `effects`: a
+ *  call, a store through it) or of an op the table does not know. A store of it to a fixed frame
+ *  word no escape may reach keeps it here — a loop accumulator agbcc spills (`str r7, [sp,#0x84]`
+ *  in bcpyx_comb) — and every load of those bytes, fixed or through a runtime index, carries it on;
+ *  a call that reads them as a by-value argument hands it out. A return is no way out: the frame
+ *  it could name is gone. */
+function readLeaves(
+  irBlocks: readonly Block[],
+  read: Value,
+  fixed: FrameUses['fixed'],
+  reaches: readonly OwnedReach[],
+): boolean {
+  const users = new Map<Value, Op[]>();
+  const params = new Map<Value, Value[]>();
+  for (const op of irBlocks.flatMap((b) => b.ops)) {
+    for (const x of new Set(op.operands)) {
+      users.set(x, [...(users.get(x) ?? []), op]);
+    }
+    for (const s of op.successors ?? []) {
+      s.args.forEach((x, i) => params.set(x, [...(params.get(x) ?? []), s.block.params[i]]));
+    }
+  }
+  const fixedAt = new Map(fixed.map((f) => [f.op, f]));
+  const seen = new Set<Value>();
+  const work: Value[] = [];
+  const carry = (vs: readonly Value[]): void => {
+    for (const x of vs.filter((x) => !seen.has(x))) {
+      seen.add(x);
+      work.push(x);
+    }
+  };
+  carry([read]);
+  for (let v = work.pop(); v !== undefined; v = work.pop()) {
+    carry(params.get(v) ?? []);
+    for (const op of users.get(v) ?? []) {
+      const word = fixedAt.get(op);
+      if (word?.frameOnly === true && op.opcode === 'store' && op.operands[0] !== v) {
+        if (reaches.some((r) => r.by === 'escape' && mayTouch(r.reach, word.at, word.width))) {
+          return true;
+        }
+        const readers = fixed.filter((f) => f.isLoad && overlaps(f.at, f.width, word.at, word.width));
+        if (readers.some((f) => f.op.opcode !== 'load')) {
+          return true;
+        }
+        carry(readers.map((f) => f.op.results[0]));
+        carry(reaches.flatMap((r) => (r.read !== null && mayTouch(r.reach, word.at, word.width) ? [r.read] : [])));
+        continue;
+      }
+      const sig = (OPCODES as Readonly<Record<string, OpSig | undefined>>)[op.opcode];
+      if (sig === undefined || sig.effects === true) {
+        return true;
+      }
+      carry(op.results);
+    }
+  }
+  return false;
 }
 
 /** Whether some op of `reloads` runs on a path from the entry that passes no op of `stores`. */
@@ -1951,13 +2024,15 @@ function mayShare(a: FrameReach, b: FrameReach): boolean {
 }
 
 /** One reach through the frame, with the object whose address it starts from (`owner`), what
- *  makes it (`by`: an escape of that address, or a runtime index into it), and `into` where it is
- *  a bounded block copy that WRITES the bytes (the address is its destination). */
+ *  makes it (`by`: an escape of that address, or a runtime index into it), `into` where it is
+ *  a bounded block copy that WRITES the bytes (the address is its destination), and `read` where
+ *  it is a runtime index that only reads them, the value it loads (`IndexedAccess`). */
 interface OwnedReach {
   readonly owner: number;
   readonly by: 'escape' | 'index';
   readonly reach: FrameReach;
   readonly into: boolean;
+  readonly read: Value | null;
 }
 
 /** EVERY REACH THROUGH THE FRAME, the one list the split of the one object (`provenParts`) and
@@ -1971,10 +2046,11 @@ function frameReaches(uses: FrameUses): OwnedReach[] {
         by: 'escape',
         reach: e === null ? null : { lo: e.lo, hi: e.hi },
         into: e?.into === true,
+        read: null,
       })),
     ),
     ...[...uses.indexed].flatMap(([owner, accesses]) =>
-      accesses.map((x): OwnedReach => ({ owner, by: 'index', reach: x.reach, into: false })),
+      accesses.map((x): OwnedReach => ({ owner, by: 'index', reach: x.reach, into: false, read: x.read })),
     ),
   ];
 }
@@ -1984,11 +2060,13 @@ function copyStarts(reaches: readonly OwnedReach[]): Set<number> {
   return new Set(reaches.flatMap((r) => (r.into && r.reach !== null ? [r.reach.lo] : [])));
 }
 
-/** One access through a runtime index: its width and signedness, and the bytes it may touch. */
+/** One access through a runtime index: its width and signedness, the bytes it may touch, and
+ *  the value it loads where it is a load (`read`), which writes none of them. */
 interface IndexedAccess {
   readonly width: number;
   readonly signed: boolean;
   readonly reach: FrameReach;
+  readonly read: Value | null;
 }
 
 /** Every use of every frame object, by offset — what each later stage reads. Each field is
@@ -2478,7 +2556,12 @@ function indexedAccess(
             );
           }
           const width = op.attrs.width as number;
-          const index = { width, signed: op.opcode === 'load' && op.attrs.signed === true, reach: reach(width) };
+          const index = {
+            width,
+            signed: op.opcode === 'load' && op.attrs.signed === true,
+            reach: reach(width),
+            read: op.opcode === 'load' ? op.results[0] : null,
+          };
           got.push(index);
           accessOps.set(op, { ...object, index });
         }
@@ -2503,7 +2586,12 @@ function steppedUse(
 ): void {
   if ((op.opcode === 'load' || op.opcode === 'store') && idx === 0) {
     const width = op.attrs.width as number;
-    const index = { width, signed: op.opcode === 'load' && op.attrs.signed === true, reach: null };
+    const index = {
+      width,
+      signed: op.opcode === 'load' && op.attrs.signed === true,
+      reach: null,
+      read: op.opcode === 'load' ? op.results[0] : null,
+    };
     (indexed.get(object.off) ?? indexed.set(object.off, []).get(object.off)!).push(index);
     accessOps.set(op, { ...object, index });
     return;

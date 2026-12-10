@@ -20441,6 +20441,14 @@ export const SYNTHETIC: SynthSpec[] = [
   //      nor gcc2.7.2 on _rem. gcc2.7.2kmc already MATCHes bcpy_rem and declines bcpyx_rem and both
   //      _comb rows on "the captured address is never dereferenced ... and another address-taken
   //      object shares the frame", an unrelated link.
+  //      On agbcc bcpyx_comb spills `b`'s address into the frame (`str r1, [sp,#0x88]`), hands the
+  //      reload to `memcpy` and indexes it in the loop, and the loop's `(u8)(k % 64)` reach covers
+  //      that slot. The index only LOADS, so it is no writer of the slot (frame-objects.ts
+  //      `SelfHeldSlot`), and the row lifts as the one object `u8 sp0[144]`, a correct nonmatch.
+  //      bcpyx_combw is its control: the same loop also STORES through the crossing index, which may
+  //      overwrite the slot, so the reload handed to `memcpy` cannot be read as the capture and the
+  //      agbcc cell keeps declining (`escape-under-writer`). Its gcc2.7.2 lane keeps no spill and
+  //      lifts as one object, as bcpyx_comb's does.
   {
     sym: 'bidx_mask',
     src:
@@ -21082,6 +21090,51 @@ export const SYNTHETIC: SynthSpec[] = [
       'extern u8 gN;\n' +
       'extern s32 gS;\n' +
       'u32 bcpyx_comb(void);',
+    proto: {
+      sink: { params: 4, returnsVoid: true },
+      memcpy: { params: ['void *', 'const void *', 'unsigned long'], returns: 'void *' },
+    },
+  },
+  {
+    sym: 'bcpyx_combw',
+    src:
+      'void *memcpy(void *, const void *, unsigned long);\n' +
+      'extern const u8 gS1[64];\n' +
+      'extern const u8 gS2[64];\n' +
+      'extern u32 gA[16];\n' +
+      'void sink(u32 a, u32 b, u32 c, u32 d);\n' +
+      'extern u8 gN;\n' +
+      'extern s32 gS;\n' +
+      'u32 bcpyx_combw(void)\n' +
+      '{\n' +
+      '    u8 a[64];\n' +
+      '    u8 b[64];\n' +
+      '    u32 v0, v1, v2, v3, v4, v5, v6, v7;\n' +
+      '    s32 k; u32 s = 0;\n' +
+      '    memcpy(a, gS1, 64);\n' +
+      '    memcpy(b, gS2, 64);\n' +
+      '    v0 = gA[0]; v1 = gA[1]; v2 = gA[2]; v3 = gA[3]; v4 = gA[4]; v5 = gA[5]; v6 = gA[6]; v7 = gA[7];\n' +
+      '    sink(v0, v1, v2, v3);\n' +
+      '    sink(v4, v5, v6, v7);\n' +
+      '    sink(v0 + v4, v1 + v5, v2 + v6, v3 + v7);\n' +
+      '    for (k = gS; k < gN; k++)\n' +
+      '    {\n' +
+      '        s += b[(u8)(k % 64)];\n' +
+      '        b[(u8)(k % 64)] = v0;\n' +
+      '    }\n' +
+      '    return a[3] + s + v0 + v1 + v2 + v3 + v4 + v5 + v6 + v7;\n' +
+      '}',
+    features: ['array', 'variable-index', 'mod-pow2', 'signed', 'narrow', 'multi-arg', 'stack-addr'],
+    toolchains: ['agbcc', 'gcc2.7.2'],
+    ctx:
+      'void *memcpy(void *, const void *, unsigned long);\n' +
+      'extern const u8 gS1[64];\n' +
+      'extern const u8 gS2[64];\n' +
+      'extern u32 gA[16];\n' +
+      'void sink(u32 a, u32 b, u32 c, u32 d);\n' +
+      'extern u8 gN;\n' +
+      'extern s32 gS;\n' +
+      'u32 bcpyx_combw(void);',
     proto: {
       sink: { params: 4, returnsVoid: true },
       memcpy: { params: ['void *', 'const void *', 'unsigned long'], returns: 'void *' },

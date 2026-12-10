@@ -345,8 +345,9 @@ describe('classifyFrameUses', () => {
     const i = value();
     const a = laddr(0);
     const at = mkOp('add', { operands: [a.results[0], i], results: [value()] });
-    const { uses } = classify([{ params: [i], ops: [a, at, load(at.results[0], 0, 1), ret()] }]);
-    expect(uses.indexed.get(0)).toEqual([{ width: 1, signed: false, reach: null }]);
+    const x = load(at.results[0], 0, 1);
+    const { uses } = classify([{ params: [i], ops: [a, at, x, ret()] }]);
+    expect(uses.indexed.get(0)).toEqual([{ width: 1, signed: false, reach: null, read: x.results[0] }]);
     expect(uses.accesses.get(0)).toEqual([]);
   });
 
@@ -1198,6 +1199,70 @@ describe('a capture spilled into the one object', () => {
       policy: 'one-object',
       sinks: [],
     });
+  });
+
+  // agbcc spills `b`'s address, hands the reload to `memcpy(b, gS2, 64)` and reads `b[(u8)(k % 64)]`:
+  // the index only READS, so it writes no byte of the slot, and the reload is still the capture
+  test('an index that only loads is no writer of the slot it may reach', () => {
+    const handed = (r: Value, _i: Value, v: Value): Op[] => {
+      const n = konst(8);
+      return [n, call('memcpy', r, v, n.results[0])];
+    };
+    const indexReader = (i: Value, _v: Value, a: Value): Op[] => {
+      const at = mkOp('add', { operands: [a, i], results: [value()] });
+      return [at, load(at.results[0], 0, 1)];
+    };
+    expect(kept(spilled(handed, indexReader))).toEqual({ policy: 'one-object', sinks: [] });
+    // …and the same index storing still is one
+    expect(() => kept(spilled(handed, indexWriter))).toThrow(published);
+    // …and so is one whose loaded value leaves (`h(((u32 *)a)[i])`): it may read the capture out
+    // of the slot and hand it to a callee that keeps it, directly or through arithmetic
+    for (const width of [1, 4]) {
+      const handsOn =
+        (through: boolean) =>
+        (i: Value, v: Value, a: Value): Op[] => {
+          const at = mkOp('add', { operands: [a, i], results: [value()] });
+          const x = load(at.results[0], 0, width);
+          const sum = mkOp('add', { operands: [x.results[0], v], results: [value()] });
+          return through ? [at, x, sum, call('h', sum.results[0])] : [at, x, call('h', x.results[0])];
+        };
+      expect(() => kept(spilled(handed, handsOn(false)))).toThrow(published);
+      expect(() => kept(spilled(handed, handsOn(true)))).toThrow(published);
+      // …and where only bytes go through the reload it is still the capture, published to that
+      // callee as to an escape: every access qualified
+      const blk = spilled((r, _i, v) => [store(r, v, 0, 1)], handsOn(false));
+      expect(kept(blk)).toEqual({ policy: 'one-object', sinks: [] });
+      expect(blk.ops.filter((op) => op.opcode === 'store').map((op) => op.attrs.volatile)).toEqual([true, true]);
+    }
+    // an accumulator agbcc spills to a frame word (`str r7, [sp,#0x84]`) keeps the value here, and
+    // its reload carries it on: handed to `h` it leaves, only reloaded it does not
+    const spillsOn =
+      (handsOn: boolean) =>
+      (i: Value, _v: Value, a: Value): Op[] => {
+        const at = mkOp('add', { operands: [a, i], results: [value()] });
+        const x = load(at.results[0], 0, 1);
+        const [w1, w2] = [laddr(20), laddr(20)];
+        const back = load(w2.results[0], 0, 4);
+        const out = handsOn ? [call('h', back.results[0])] : [];
+        return [at, x, w1, w2, store(w1.results[0], x.results[0], 0, 4), back, ...out];
+      };
+    expect(kept(spilled(handed, spillsOn(false)))).toEqual({ policy: 'one-object', sinks: [] });
+    expect(() => kept(spilled(handed, spillsOn(true)))).toThrow(published);
+    // …and a struct holding it passed by value (`t.p = ((u32 *)a)[i]; hv(t);`) hands it on too
+    const byValue = (i: Value, _v: Value, a: Value): Op[] => {
+      const at = mkOp('add', { operands: [a, i], results: [value()] });
+      const x = load(at.results[0], 0, 4);
+      const st = T.struct('P', [{ off: 0, type: T.u(32), name: 'p' }], 4);
+      const w1 = laddr(20);
+      const w2 = mkOp('laddr', { results: [mkValue(T.ptr(st))], attrs: { off: 20 } });
+      const hv = mkOp('call', {
+        operands: [w2.results[0]],
+        results: [value()],
+        attrs: { target: 'hv', byValue: [0, 0] },
+      });
+      return [at, x, w1, w2, store(w1.results[0], x.results[0], 0, 4), hv];
+    };
+    expect(() => kept(spilled(handed, byValue))).toThrow(published);
   });
 
   // a byte stored into the slot before the reload: the reload is no longer the capture, and read as
