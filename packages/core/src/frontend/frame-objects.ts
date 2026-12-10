@@ -2517,7 +2517,12 @@ function steppedUse(
 ): void {
   if ((op.opcode === 'load' || op.opcode === 'store') && idx === 0) {
     const width = op.attrs.width as number;
-    const index = { width, signed: op.opcode === 'load' && op.attrs.signed === true, reach: null, loads: op.opcode === 'load' };
+    const index = {
+      width,
+      signed: op.opcode === 'load' && op.attrs.signed === true,
+      reach: null,
+      loads: op.opcode === 'load',
+    };
     (indexed.get(object.off) ?? indexed.set(object.off, []).get(object.off)!).push(index);
     accessOps.set(op, { ...object, index });
     return;
