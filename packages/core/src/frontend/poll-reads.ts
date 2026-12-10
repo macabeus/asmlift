@@ -33,7 +33,11 @@
  *     the arm) — `do { *(vu32 *)A = a; v = *(vu32 *)B; } while (REG & M); return v + 1;` reads B
  *     each time round, while KMC gcc 2.7.2 loads it once ahead of the loop when plain and IDO 7.1
  *     reads it after REG's. Such a read is pinned whatever its address and whatever keeps it: it
- *     is a structurer's move it stops, not the compiler's. Not a read the compiler provably keeps
+ *     is a structurer's move it stops, not the compiler's. So is a read at an address the loop
+ *     never changes whose value the loop uses twice, though only the loop uses it (`v = *(vs32
+ *     *)B; if (v & 1) *(vs32 *)C = v;`, `*C = v * v;`): plain, the structurer renders it at each
+ *     use, and the poll-store rule names every copy for l3/pollpin.ts to qualify, two device reads
+ *     where the machine made one. Not a read the compiler provably keeps
  *     beside an access whose address moves: under alias sets (target.ts `strictAliasing`, agbcc at
  *     `-O2`), the ones `keptBesideMoving` proves; without them (IDO, KMC, agbcc at `-O1`), every
  *     read beside a STORE whose address moves, while a READ whose address moves keeps none (`while
@@ -278,7 +282,7 @@ export function pinPollReads(irBlocks: readonly Block[], target: TargetDescripti
           ];
     // and, in a loop that stores and polls, a read whose value leaves the loop or nothing in it
     // uses, which the structurer would read where it is used past the loop, or at each use
-    const leaving = stores && decided.tested.size > 0 ? leavingReads(loop, ops, irBlocks) : new Set<Op>();
+    const leaving = stores && decided.tested.size > 0 ? leavingReads(loop, ops, irBlocks, invariant) : new Set<Op>();
     const candidates = [...new Set([...loop.header.ops, ...past, ...leaving])];
     const pinned: Op[] = [];
     for (const op of candidates) {
@@ -339,15 +343,22 @@ export function pinPollReads(irBlocks: readonly Block[], target: TargetDescripti
 }
 
 /** The loop's reads the structurer may render where the machine did not make them: a read whose
- *  value is used past the loop, or by nothing in the loop. Followed through every op that computes
+ *  value is used past the loop, or by nothing in the loop, or, at an address the loop never changes
+ *  (`invariant`), used twice in it. Followed through every op that computes
  *  a value from it, a read whose address it is included (`v = *(vu32 *)*(vu32 **)B;`), and through
  *  the arguments of a branch inside the loop that does not go round again (IDO's trap checks of a
  *  divide, a `v = 0` arm): where it reaches a use past the loop, the structurer may read it there,
  *  once (`return *(s32 *)B + 1;`), or render it at each of its uses, two reads where the machine
- *  made one; where it reaches no use in the loop either (an op that has effects, a branch's
+ *  made one, and at an invariant address where a value it reaches is used twice in the loop (an `if` on it and a store
+ *  of it in the arm); where it reaches no use in the loop either (an op that has effects, a branch's
  *  condition), nothing keeps it in the loop. Not past a value passed round again (`s += *B;`): the
  *  structurer makes it a variable of the loop, and a use past the loop reads that variable. */
-function leavingReads(loop: NaturalLoop, ops: readonly Op[], blocks: readonly Block[]): Set<Op> {
+function leavingReads(
+  loop: NaturalLoop,
+  ops: readonly Op[],
+  blocks: readonly Block[],
+  invariant: (v: Value) => boolean,
+): Set<Op> {
   const isRead = (op: Op): boolean => op.opcode === 'load' || op.opcode === 'aload';
   const through = (op: Op): boolean => op.results.length > 0 && (isRead(op) || !effectful(op));
   // each value's uses: the values computed from it in the loop, and whether a use keeps it in the
@@ -357,13 +368,18 @@ function leavingReads(loop: NaturalLoop, ops: readonly Op[], blocks: readonly Bl
   const past = new Set<Value>();
   // a value passed round again is a variable of the loop's, which a use past it reads
   const carried = new Set<Value>();
+  // how many times the loop uses each value, an operand or an edge's argument each
+  const uses = new Map<Value, number>();
   const to = (v: Value, w: Value) => next.set(v, [...(next.get(v) ?? []), w]);
   for (const b of blocks) {
     const inLoop = loop.body.has(b);
     for (const op of b.ops) {
-      op.operands.forEach((v) =>
-        !inLoop ? past.add(v) : through(op) ? op.results.forEach((r) => to(v, r)) : kept.add(v),
-      );
+      op.operands.forEach((v) => {
+        if (inLoop) {
+          uses.set(v, (uses.get(v) ?? 0) + 1);
+        }
+        return !inLoop ? past.add(v) : through(op) ? op.results.forEach((r) => to(v, r)) : kept.add(v);
+      });
     }
     for (const e of terminator(b)?.successors ?? []) {
       e.args.forEach((v, i) =>
@@ -371,7 +387,7 @@ function leavingReads(loop: NaturalLoop, ops: readonly Op[], blocks: readonly Bl
           ? past.add(v)
           : e.block === loop.header
             ? carried.add(v)
-            : e.block.params[i] !== undefined && to(v, e.block.params[i]),
+            : e.block.params[i] !== undefined && (uses.set(v, (uses.get(v) ?? 0) + 1), to(v, e.block.params[i])),
       );
     }
   }
@@ -380,6 +396,9 @@ function leavingReads(loop: NaturalLoop, ops: readonly Op[], blocks: readonly Bl
       if (!isRead(op)) {
         return false;
       }
+      // a read at an address the loop never changes, which the poll-store rule names at each
+      // place the structurer renders it (contracts.ts `invariantReads`)
+      const fixed = op.operands.every((o) => invariant(o));
       const seen = new Set<Value>();
       const work = [...op.results];
       let inLoop = false;
@@ -393,7 +412,7 @@ function leavingReads(loop: NaturalLoop, ops: readonly Op[], blocks: readonly Bl
           inLoop = true;
           continue;
         }
-        if (past.has(v)) {
+        if (past.has(v) || ((uses.get(v) ?? 0) > 1 && fixed)) {
           return true;
         }
         inLoop ||= kept.has(v);

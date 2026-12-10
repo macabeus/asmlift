@@ -961,7 +961,7 @@ describe('a poll loop that stores is judged by how the compiler moves the store'
 });
 
 /** `entry: br L; L: [store CELL] [read DATA] read REG; cond_br (REG & M) L, out; out: ret DATA's`,
- *  with DATA's value also stored in the loop when `usedInLoop`, through `DATA + 1` computed in the
+ *  with DATA's value also stored in the loop when `usedInLoop` (and stored again when `twice`), through `DATA + 1` computed in the
  *  loop when `plusOne`, through a read at DATA's value when `deref`, and `a0` returned in its place
  *  when `onlyInLoop`. With `join`, L ends in a branch inside the loop to `J(p): read REG; cond_br
  *  (REG & M) L, out`, passing DATA's value as `p` — with `branch`, from a `cond_br` on DATA that
@@ -970,6 +970,7 @@ describe('a poll loop that stores is judged by how the compiler moves the store'
 const pollIr = (o: {
   store: boolean;
   usedInLoop?: boolean;
+  twice?: boolean;
   plusOne?: boolean;
   deref?: boolean;
   onlyInLoop?: boolean;
@@ -1029,6 +1030,7 @@ const pollIr = (o: {
     ...(o.deref === true ? [inner] : []),
     ...(o.accumulate === true ? [acc] : []),
     ...(o.usedInLoop === true ? [mkOp('store', { operands: [cell, leaves], attrs: { off: 4, width: 4 } })] : []),
+    ...(o.twice === true ? [mkOp('store', { operands: [cell, leaves], attrs: { off: 8, width: 4 } })] : []),
     ...(o.join === undefined
       ? test
       : o.join === 'plain'
@@ -1076,6 +1078,20 @@ describe('a read whose value only leaves a storing poll (pinPollReads)', () => {
 
   test('is pinned where the loop uses its value and it leaves too, which the structurer may read at each use', () => {
     const { blocks, data } = pollIr({ store: true, usedInLoop: true });
+    pinPollReads(blocks, KMC);
+    expect(data.attrs.volatile).toBe(true);
+  });
+
+  test('is pinned where a branch inside the loop decides on it and only the loop uses it, rendered once', () => {
+    // `do { *A = a; v = *B; if (v & 1) *C = v; } while (REG & M);`: plain, the structurer reads B
+    // in the test and again in the arm, and the poll-store rule names each copy for the pin
+    const { blocks, data } = pollIr({ store: true, join: 'branch', onlyInLoop: true });
+    pinPollReads(blocks, KMC);
+    expect(data.attrs.volatile).toBe(true);
+  });
+
+  test('is pinned where only the loop uses it, twice', () => {
+    const { blocks, data } = pollIr({ store: true, usedInLoop: true, twice: true, onlyInLoop: true });
     pinPollReads(blocks, KMC);
     expect(data.attrs.volatile).toBe(true);
   });
