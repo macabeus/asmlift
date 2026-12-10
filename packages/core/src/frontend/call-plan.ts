@@ -166,8 +166,8 @@ export interface CallDeclarations {
    *  (`returnsWithoutHiddenPointer`, aggregate.ts), or, where none declares the callee's return, its
    *  own compiled body does (`CalleeReturnsNoHiddenPointer`, frontend/callee-body.ts). A call to the
    *  function under lift that nothing declares (`undeclaredItself`) is answered by the lift: the
-   *  definition it prints declares that callee, so what its body writes through argument 0 is what
-   *  the call writes there, as the machine's hidden-pointer callee did (frontend/frame-objects.ts
+   *  definition it prints declares that callee, so whatever its body does with argument 0 is what
+   *  the machine's callee did, whether or not it writes through it (frontend/frame-objects.ts
    *  `hiddenReturnPointerStands`). The call passes exactly that definition's parameters by then
    *  (`sizeCallsToItself`, run before the audit asks). */
   returnsWithoutHiddenPointer(callee: string): boolean;

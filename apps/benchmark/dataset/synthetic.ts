@@ -4976,8 +4976,9 @@ export const SYNTHETIC: SynthSpec[] = [
   // `returnsWithoutHiddenPointer`, asked by frame-objects.ts `hiddenReturnPointerStands`). `sretbody_self` hands its own frame object `t` to a
   // call to itself at argument 0, which with nothing declaring it is the same caller bytes as a struct
   // returned through memory, which the frame audit refuses for any other callee. Here the callee's
-  // reading is the one this lift prints: argument 0 a pointer its body writes through, so `t` is what
-  // that body fills, struct return or out-parameter alike. Nothing declares the function in the
+  // reading is the one this lift prints: the callee is the definition being printed, so whatever its
+  // body does to `t` through argument 0 is what the machine's callee did, struct return or
+  // out-parameter alike; nothing about argument 0 is checked. Nothing declares the function in the
   // context. Every compiler: the answer reads no return and no compiler habit (on agbcc a scan of its
   // returns, `pop {r0}; bx r0`, gave the same answer before; mwcc needs the call's argument cast to the
   // function's own parameter, backend/cfamily.ts `ownCallArgs`).
@@ -4995,7 +4996,9 @@ export const SYNTHETIC: SynthSpec[] = [
   // …and its twin that does return the struct through memory, whose returns hand the hidden pointer
   // back (agbcc r0, O32 v0), so no scan of them proves anything: agbcc compiles it to the same bytes as
   // `struct S *f(struct S *o, int n)` that fills `*o` and returns `o`, and the lift prints that reading,
-  // which types its own call. The two readings agree inside the lifted program.
+  // which types its own call. The two readings agree inside the lifted program. This row does not cover
+  // a declared own struct return: with `struct S sretbody_selfret(int);` in the context the call to
+  // itself still declines, as it did before the lift answered its own calls.
   {
     sym: 'sretbody_selfret',
     src:
