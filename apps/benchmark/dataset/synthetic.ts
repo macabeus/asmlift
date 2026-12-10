@@ -5008,9 +5008,9 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'struct S { int a, b, c; };\nextern int gk;',
   },
   // …and where the call passes on a parameter unchanged in its register: `m` stays where it arrived,
-  // so a guessed arity drops it and the call would not fit the definition the lift prints. The lift's
-  // reading answers only a call that passes no fewer arguments than that definition takes
-  // (frontend/finish.ts `ownCallsFittingParams`).
+  // so a guessed arity drops it and the call would not fit the definition the lift prints: a call to
+  // itself that nothing declares and that passes fewer arguments than that definition takes declines
+  // (frontend/call-arity.ts `sizeCallsToItself`).
   {
     sym: 'sretbody_selfarg',
     src:
@@ -5064,6 +5064,30 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: [...FIVE],
     ctx: 'void sretbody_const(unsigned char *src);',
     proto: { sretbody_const: { returnsVoid: true } },
+  },
+  // A CALL TO ITSELF THAT NOTHING DECLARES PASSES THE PARAMETERS ITS DEFINITION PRINTS, frame object
+  // or not (frontend/call-arity.ts `sizeCallsToItself`). IDO keeps `o` and `n` over the call in a3 and
+  // a2, so the guessed arity takes four arguments against the two the definition prints and reads, and
+  // the call is cut to them; it printed `selfcall_stale(a0 + 1, a1 + -1, a1, a0)` before.
+  {
+    sym: 'selfcall_stale',
+    src:
+      'void selfcall_stale(int *o, int n)\n{\n    int t;\n    if (n > 0) {\n' +
+      '        selfcall_stale(o + 1, n - 1);\n        t = o[1];\n    } else {\n        t = n;\n    }\n' +
+      '    o[0] = t + n;\n}',
+    features: ['multi-arg'],
+    toolchains: [...FIVE],
+  },
+  // …and one handing a frame array to a parameter it never reads, which the lift prints as `s32`: mwcc
+  // refuses the array there without a cast ("illegal implicit conversion from 'unsigned char[8]' to
+  // 'int'"), where C converts it (backend/cfamily.ts `argConversion`).
+  {
+    sym: 'selfcall_unread',
+    src:
+      'int selfcall_unread(int *o, int n)\n{\n    int t[2];\n    if (n > 0) {\n        t[0] = n;\n' +
+      '        t[1] = selfcall_unread(t, n - 1);\n        return t[0] + t[1];\n    }\n    return n;\n}',
+    features: ['stack-addr'],
+    toolchains: [...FIVE],
   },
   // AN EARLIER CALL'S RESULT HANDED ON TO A CALLEE WHOSE BODY READS IT IS AN ARGUMENT
   // (frontend/call-plan.ts, the named call's `passesCalleeResult`). `mkbuf`'s result is still in the
