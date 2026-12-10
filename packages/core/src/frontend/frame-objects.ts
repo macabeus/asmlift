@@ -802,9 +802,9 @@ export const RELIFT_HAND_BACK_GATES: readonly Gate<HandBack>[] = [
  *  wider access, no escape, no phi. A slot a rule refuses is read as a member like any other,
  *  and its store publishes the address.
  *
- *  A runtime index that only LOADS is no writer (`s += b[(u8)(k % 64)]` beside a slot handed to
- *  `memcpy`): it writes no byte, and the bytes it reads at the slot are the capture's, which the
- *  one object keeps stored there.
+ *  A runtime index that only LOADS is no writer (`s += b[(u8)(k % 64)]` beside a spill whose
+ *  reload goes to `memcpy`): it writes no byte, and the bytes it reads at the slot are the
+ *  capture's, which the one object keeps stored there.
  *
  *  Nothing here tells a reload spill from a word the source wrote itself: a pointer local set to a
  *  frame array and handed to a callee by its address (`q = buf; g(&q); return q[i];`, or a struct
@@ -949,7 +949,6 @@ function selfHeldSlots({
     }
     const reaches = frameReaches(got.uses);
     const fills = copyStarts(reaches);
-    // a runtime index that only loads writes no byte it reaches, so it is no writer of the slot
     const writing = reaches.filter((r) => !r.loads);
     const kept = slots.filter(([slot, c]) => {
       const own = new Set<Op>([...c.stores, ...c.reloads]);

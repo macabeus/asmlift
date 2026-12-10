@@ -1200,8 +1200,8 @@ describe('a capture spilled into the one object', () => {
     });
   });
 
-  // `s += b[(u8)(k % 64)]; … memcpy(b + 64, src, 64)` on agbcc: the index only READS, so it writes
-  // no byte of the slot, and the reload handed to the copy is still the capture
+  // agbcc spills `b`'s address, hands the reload to `memcpy(b, gS2, 64)` and reads `b[(u8)(k % 64)]`:
+  // the index only READS, so it writes no byte of the slot, and the reload is still the capture
   test('an index that only loads is no writer of the slot it may reach', () => {
     const handed = (r: Value, _i: Value, v: Value): Op[] => {
       const n = konst(8);
