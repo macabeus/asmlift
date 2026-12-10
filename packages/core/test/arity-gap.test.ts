@@ -427,8 +427,10 @@ describe('on Thumb (agbcc), a gap is decided by a proven register past the lowes
   });
 });
 
-// On O32 every argument register may be shadowed by a leading float, so no register in between is
-// an argument by in-order fill, and a gap a higher proof would decide on Thumb refuses there.
+// On O32 an 8-byte argument aligned to an even word skips the odd one, so `g(x, double d)` leaves a1
+// empty under a2:a3, a hole a discarded read may fill. No set register in between is then an
+// argument by in-order fill where a1 is one of them, and a gap that holds a1 is the skip's own case
+// unless the proven register sits right above it, so a gap a higher proof decides on Thumb refuses.
 describe('on O32 (gcc2.7.2kmc), a proof past the lowest set register decides nothing', () => {
   // `int g(); int f(int a, int *q, int *p){ return g(a, *q, *p, 3) + 1; }`
   test('a0 below loads in a1/a2 and a constant in a3 refuses', () => {

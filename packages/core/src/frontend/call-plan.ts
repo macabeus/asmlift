@@ -834,8 +834,10 @@ export function callDeclarations(
   //     word bound, and `ownLeadingWordParamsOn` stops at the double.
   //   - where `set` is proven above set registers `between` (`fallbackArgc`'s higher proof), each
   //     of those is an argument by in-order fill only where the ABI never leaves it empty below a
-  //     filled one: a skippable or float-shadowed register in between refuses. On O32,
-  //     `g(x, double d)` leaves a1 empty under a2:a3, where a discarded read may land.
+  //     filled one: a skippable register in between refuses. On O32, `g(x, double d)` leaves a1
+  //     empty under a2:a3, where a discarded read may land. A float-shadowed one needs no check of
+  //     its own: on O32, the one ABI with leading floats, the registers in between are a1 and a2,
+  //     and a2 alone in between puts a1 in the gap, which the skip rule below refuses.
   //   - where the own declaration binds the body, each gap register must surely hold one of its
   //     integer word parameters (`ownLeadingWordParamsOn`): no hidden struct pointer, no float.
   //   - at flags that keep a read nothing uses (`compilerBehaviors.keepsUnusedReads`, the -O0
@@ -859,7 +861,7 @@ export function callDeclarations(
       return undefined;
     }
     const holes = argRegisterHoles(target);
-    if (between.some((r) => holes.skippable.has(r) || holes.floatShadowed.has(r))) {
+    if (between.some((r) => holes.skippable.has(r))) {
       return undefined;
     }
     // a lookup, not the frontend's read: `leftover` asks what instructions read (`readAfterEveryReachingWrite`)
