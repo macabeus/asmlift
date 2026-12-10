@@ -345,8 +345,9 @@ describe('classifyFrameUses', () => {
     const i = value();
     const a = laddr(0);
     const at = mkOp('add', { operands: [a.results[0], i], results: [value()] });
-    const { uses } = classify([{ params: [i], ops: [a, at, load(at.results[0], 0, 1), ret()] }]);
-    expect(uses.indexed.get(0)).toEqual([{ width: 1, signed: false, reach: null, loads: true }]);
+    const x = load(at.results[0], 0, 1);
+    const { uses } = classify([{ params: [i], ops: [a, at, x, ret()] }]);
+    expect(uses.indexed.get(0)).toEqual([{ width: 1, signed: false, reach: null, read: x.results[0] }]);
     expect(uses.accesses.get(0)).toEqual([]);
   });
 
@@ -1214,6 +1215,39 @@ describe('a capture spilled into the one object', () => {
     expect(kept(spilled(handed, indexReader))).toEqual({ policy: 'one-object', sinks: [] });
     // …and the same index storing still is one
     expect(() => kept(spilled(handed, indexWriter))).toThrow(published);
+    // …and so is one whose loaded value leaves (`h(((u32 *)a)[i])`): it may read the capture out
+    // of the slot and hand it to a callee that keeps it, directly or through arithmetic
+    for (const width of [1, 4]) {
+      const handsOn =
+        (through: boolean) =>
+        (i: Value, v: Value, a: Value): Op[] => {
+          const at = mkOp('add', { operands: [a, i], results: [value()] });
+          const x = load(at.results[0], 0, width);
+          const sum = mkOp('add', { operands: [x.results[0], v], results: [value()] });
+          return through ? [at, x, sum, call('h', sum.results[0])] : [at, x, call('h', x.results[0])];
+        };
+      expect(() => kept(spilled(handed, handsOn(false)))).toThrow(published);
+      expect(() => kept(spilled(handed, handsOn(true)))).toThrow(published);
+      // …and where only bytes go through the reload it is still the capture, published to that
+      // callee as to an escape: every access qualified
+      const blk = spilled((r, _i, v) => [store(r, v, 0, 1)], handsOn(false));
+      expect(kept(blk)).toEqual({ policy: 'one-object', sinks: [] });
+      expect(blk.ops.filter((op) => op.opcode === 'store').map((op) => op.attrs.volatile)).toEqual([true, true]);
+    }
+    // an accumulator agbcc spills to a frame word (`str r7, [sp,#0x84]`) keeps the value here, and
+    // its reload carries it on: handed to `h` it leaves, only reloaded it does not
+    const spillsOn =
+      (handsOn: boolean) =>
+      (i: Value, _v: Value, a: Value): Op[] => {
+        const at = mkOp('add', { operands: [a, i], results: [value()] });
+        const x = load(at.results[0], 0, 1);
+        const [w1, w2] = [laddr(20), laddr(20)];
+        const back = load(w2.results[0], 0, 4);
+        const out = handsOn ? [call('h', back.results[0])] : [];
+        return [at, x, w1, w2, store(w1.results[0], x.results[0], 0, 4), back, ...out];
+      };
+    expect(kept(spilled(handed, spillsOn(false)))).toEqual({ policy: 'one-object', sinks: [] });
+    expect(() => kept(spilled(handed, spillsOn(true)))).toThrow(published);
   });
 
   // a byte stored into the slot before the reload: the reload is no longer the capture, and read as
