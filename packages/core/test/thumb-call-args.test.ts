@@ -535,14 +535,16 @@ describe('a frame address an undeclared arity leaves out refuses', () => {
   // unsigned char buf[8]; g3(a, b, &buf[i]); gb[0] = buf[j]; }` builds `&buf[i]` as
   // `add r2, r2, sp`, which would lift as `g3(); gb = sp0[a3];`. The address decides the gap below it
   // (`decideGap`), but r3 above it still holds `j`, read for the copy to r4, and a register the count
-  // takes past a decided gap must be proven too, so the gap refuses first (before the audit, which
-  // refuses an indexed address a call is handed).
+  // takes past a decided gap must be proven too, so the call refuses on r3 first (before the audit,
+  // which refuses an indexed address a call is handed).
   test('an indexed frame address above a decided gap declines', () => {
     const r5 =
       'r5:\n\tpush\t{r4, lr}\n\tadd\tsp, sp, #-0x8\n\tadd\tr4, r3, #0\n\tadd\tr2, r2, sp\n\tbl\tg3\n' +
       '\tldr\tr1, .L3\n\tmov\tr2, sp\n\tadd\tr0, r2, r4\n\tldrb\tr0, [r0]\n\tstrb\tr0, [r1]\n' +
       '\tadd\tsp, sp, #0x8\n\tpop\t{r4}\n\tpop\t{r0}\n\tbx\tr0\n.L4:\n\t.align\t2, 0\n.L3:\n\t.word\tgb\n';
-    expect(() => decompile('r5', r5, ARMV4T_AGBCC)).toThrow(/r2 holds a value and r0 holds none/);
+    expect(() => decompile('r5', r5, ARMV4T_AGBCC)).toThrow(
+      /passes on r0, r1 unchanged under r2, and r3 holds a value no register/,
+    );
   });
 
   // CONTROLS for the trim's question: it asks only of the registers it cuts that are FRESH. The
@@ -565,11 +567,13 @@ describe('a frame address an undeclared arity leaves out refuses', () => {
 
   // …and two indexed addresses are not the same one: a pass of `&buf[j]` in r0 does not excuse
   // leaving `&buf[i]` out in r2. (r3, read for `&buf[j]`, sits past the decided gap at r1 unproven,
-  // so the gap refuses before the audit asks.)
+  // so the call refuses on it before the audit asks.)
   test('an indexed frame address passed does not excuse another, passed or left out', () => {
     const two =
       'two:\n\tpush\t{lr}\n\tadd\tsp, sp, #-0x8\n\tadd\tr2, r2, sp\n\tadd\tr0, r3, sp\n\tbl\tg3\n' +
       '\tadd\tsp, sp, #0x8\n\tpop\t{r0}\n\tbx\tr0\n';
-    expect(() => decompile('two', two, ARMV4T_AGBCC)).toThrow(/r2 holds a value and r1 holds none/);
+    expect(() => decompile('two', two, ARMV4T_AGBCC)).toThrow(
+      /passes on r1 unchanged under r2, and r3 holds a value no register/,
+    );
   });
 });

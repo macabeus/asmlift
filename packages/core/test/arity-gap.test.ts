@@ -384,7 +384,7 @@ describe('on Thumb (agbcc), a decided gap proves only the register above it', ()
   // `c + 1`, which would lift `g(a0, a2 + 1, a2)`
   test('an incoming value read elsewhere above it refuses', () => {
     const fd = thumb('f', '\tadd\tr1, r2, #0x1\n\tbl\tg\n');
-    expect(() => decompile('f', fd, ARMV4T_AGBCC)).toThrow(/r1 holds a value and r0 holds none/);
+    expect(() => decompile('f', fd, ARMV4T_AGBCC)).toThrow(/passes on r0 unchanged under r1, and r2 holds a value/);
   });
   // `int logv(); int f(const char *s){ return logv(s, 1) + 1; }` with `int f(void);` in the context.
   // The entry refuses the gap, and the relift without the bound refuses on it too.
@@ -394,6 +394,106 @@ describe('on Thumb (agbcc), a decided gap proves only the register above it', ()
     expect(() => decompile('f', pr, ARMV4T_AGBCC, { ownContextProto: { params: [], returns: 's32' } })).toThrow(
       /r1 holds a value and r0 holds none/,
     );
+  });
+});
+
+// A PROOF HIGHER UP THE RUN DECIDES THE GAP (frontend/call-arity.ts `fallbackArgc`):
+// argument registers fill in order, so a register proven an argument makes the set ones below it
+// arguments too, whatever wrote them, and the gap below them is passed on unchanged.
+describe('on Thumb (agbcc), a gap is decided by a proven register past the lowest set one', () => {
+  const thumb = (body: string, pool: string[]) =>
+    `f:\n\tpush\t{lr}\n${body}\tbl\tg4\n\tmov\tr0, #0x0\n\tpop\t{r1}\n\tbx\tr1\n` +
+    `.L4:\n\t.align\t2, 0\n.L3:\n${pool.map((w) => `\t.word\t${w}\n`).join('')}`;
+  const loads = '\tldr\tr1, .L3\n\tldr\tr1, [r1]\n\tldr\tr2, .L3+0x4\n\tldr\tr2, [r2]\n';
+  const ownX = { ownContextProto: { params: ['u32'], returns: 'u32' } };
+  // `void g4(); u32 f(u32 x){ g4(x, gB, gC, 3); return 0; }`, agbcc -O2: r1 and r2 are loads, which
+  // prove nothing where a discarded read may land in them, and r3's 3, which only the call reads,
+  // proves four words
+  test("a constant only the call reads, above loads, passes the gap's own incoming value on", () => {
+    const fk = thumb(`${loads}\tmov\tr3, #0x3\n`, ['gB', 'gC']);
+    expect(decompile('f', fk, ARMV4T_AGBCC, ownX).source).toContain('g4(a0, gB, gC, 3);');
+    expect(decompile('f', fk, ARMV4T_AGBCC).source).toContain('g4(a0, gB, gC, 3);');
+  });
+  // `g4(x, gB, gC, gZ)`: every register above the gap is a load, and none proves anything
+  test('a load at the top refuses', () => {
+    const frd = thumb(`${loads}\tldr\tr3, .L3+0x8\n\tldr\tr3, [r3]\n`, ['gB', 'gC', 'gZ']);
+    expect(() => decompile('f', frd, ARMV4T_AGBCC, ownX)).toThrow(/r1 holds a value and r0 holds none/);
+  });
+  // a constant something else reads is not the call's alone: `gC[1] = 3; g4(x, gB, gC)` with
+  // `u32 *gC` may leave the store's 3 in r3 (the sole-reader obligation the proof defers)
+  test('a constant something else reads refuses', () => {
+    const fst2 = thumb(`${loads}\tmov\tr3, #0x3\n\tstr\tr3, [r2, #0x4]\n`, ['gB', 'gC']);
+    expect(() => decompile('f', fst2, ARMV4T_AGBCC, ownX)).toThrow(/r1 holds a value and r0 holds none/);
+  });
+  // `t = gB * 3; gZ = t; g4(x, t, gC, 3)`, agbcc -O2: the store also reads r1's t, so t proves
+  // nothing on its own, but r3's 3 makes it an argument by in-order fill. Only the proof that decides
+  // the gap owes a sole reader. `t = gB + 9` and `g4(x, t, t, 3)` compile and lift the same way.
+  test('a value something else reads is covered by a constant above it', () => {
+    const k4 = thumb(
+      '\tldr\tr1, .L3\n\tldr\tr2, [r1]\n\tlsl\tr1, r2, #0x1\n\tadd\tr1, r1, r2\n\tldr\tr2, .L3+0x4\n' +
+        '\tstr\tr1, [r2]\n\tldr\tr2, .L3+0x8\n\tldr\tr2, [r2]\n\tmov\tr3, #0x3\n',
+      ['gB', 'gZ', 'gC'],
+    );
+    expect(decompile('f', k4, ARMV4T_AGBCC, ownX).source).toContain('g4(a0, v0 * 3, gC, 3);');
+    expect(decompile('f', k4, ARMV4T_AGBCC).source).toContain('g4(a0, v0 * 3, gC, 3);');
+  });
+  // `g4(x, 5, gC, 3)`, agbcc -O2: r3's 3 decides the gap and covers r1's 5 and the load in r2
+  test('a load between the gap and a constant above it is covered by the constant', () => {
+    const f1 = thumb('\tldr\tr1, .L3\n\tldr\tr2, [r1]\n\tmov\tr1, #0x5\n\tmov\tr3, #0x3\n', ['gC']);
+    expect(decompile('f', f1, ARMV4T_AGBCC, ownX).source).toContain('g4(a0, 5, gC, 3);');
+    expect(decompile('f', f1, ARMV4T_AGBCC).source).toContain('g4(a0, 5, gC, 3);');
+    // `g4(x, 5, gC, gZ)`: nothing above the load proves it, and its own refusal names it
+    const f2 = thumb('\tldr\tr1, .L3\n\tldr\tr2, [r1]\n\tldr\tr3, .L3+0x4\n\tldr\tr3, [r3]\n\tmov\tr1, #0x5\n', [
+      'gC',
+      'gZ',
+    ]);
+    expect(() => decompile('f', f2, ARMV4T_AGBCC, ownX)).toThrow(
+      /passes on r0 unchanged under r1, and r2 holds a value/,
+    );
+  });
+});
+
+// On O32 an 8-byte argument aligned to an even word skips the odd one, so `g(x, double d)` leaves a1
+// empty under a2:a3, a hole a discarded read may fill. No set register in between is then an
+// argument by in-order fill where a1 is one of them, and a gap that holds a1 is the skip's own case
+// unless the proven register sits right above it, so a gap a higher proof decides on Thumb refuses.
+describe('on O32 (gcc2.7.2kmc), a proof past the lowest set register decides nothing', () => {
+  // `int g(); int f(int a, int *q, int *p){ return g(a, *q, *p, 3) + 1; }`
+  test('a0 below loads in a1/a2 and a constant in a3 refuses', () => {
+    const lines = [
+      '0:\taddiu\tsp,sp,-24',
+      '4:\tsw\tra,16(sp)',
+      '8:\tlw\ta1,0(a1)',
+      'c:\tlw\ta2,0(a2)',
+      '10:\tjal\t0 <f>',
+      '14:\tli\ta3,3',
+      '18:\tlw\tra,16(sp)',
+      '1c:\taddiu\tv0,v0,1',
+      '20:\tjr\tra',
+      '24:\taddiu\tsp,sp,24',
+    ];
+    expect(() =>
+      decompile('f', mips(lines), MIPS_GCC, { asmData: jalTo(0x10, 'g'), prototypes: own(['s32', 's32 *', 's32 *']) }),
+    ).toThrow(/a1 holds a value and a0 holds none/);
+  });
+  // `int g(); int f(int a, int b, int *p){ return g(a + 1, b, *p, 3) + 1; }`: a1 is also the odd
+  // word an 8-byte argument skips, and a2 is not the register above it
+  test('a1 below a load in a2 and a constant in a3 refuses', () => {
+    const lines = [
+      '0:\taddiu\tsp,sp,-24',
+      '4:\tsw\tra,16(sp)',
+      '8:\taddiu\ta0,a0,1',
+      'c:\tlw\ta2,0(a2)',
+      '10:\tjal\t0 <f>',
+      '14:\tli\ta3,3',
+      '18:\tlw\tra,16(sp)',
+      '1c:\taddiu\tv0,v0,1',
+      '20:\tjr\tra',
+      '24:\taddiu\tsp,sp,24',
+    ];
+    expect(() =>
+      decompile('f', mips(lines), MIPS_GCC, { asmData: jalTo(0x10, 'g'), prototypes: own(['s32', 's32', 's32 *']) }),
+    ).toThrow(/a2 holds a value and a1 holds none/);
   });
 });
 

@@ -1002,8 +1002,19 @@ decides nothing; on ido7.1, which discards into $zero every time, `logv(s, gx)` 
 caller hands its own destination on as a callee's hidden struct-return pointer
 (`forwardsStructReturnDestination`, ido7.1), a gap at the first argument register is decided only
 where something other than a `ret` reads the call's result.
-The decision covers the gap and that register only. Every register the count takes past it must be
-proven the same way. The call refuses where its arity could still run past the count
+A higher register in the same run of set registers decides the gap too (frontend/call-arity.ts
+`fallbackArgc`): argument words fill in order, so a proven argument makes every set register below it
+an argument, whatever wrote it and whatever else reads it. `g4(x, gB, gC, 3)` on agbcc loads r1 and
+r2, which prove nothing there, and r3's 3 proves four words, so it lifts `g4(a0, gB, gC, 3)`; `t = gB *
+3; gZ = t; g4(x, t, gC, 3)` lifts on the same 3 although the store also reads r1's t. Only the proof
+that decides owes its value a sole reader. The run is cut into stretches, each ending at the highest
+register proven over the ones below it not yet covered, so `g4(x, 5, gC, 3)` lifts on agbcc with r3's
+3 covering r1's 5 and the load in r2. A register a stretch covers must be one the
+ABI never leaves empty below a filled one. On O32 and PowerPC an 8-byte argument skips an odd word,
+so the top two set registers may be one argument over an empty odd one: an odd word is covered by
+nothing, and must be proven on its own. A register no proof covers refuses, or ends the count where
+it lies past what the callee's body reads. Where the gap itself lies past that, only the register
+right above it may decide it. The call refuses where its arity could still run past the count
 (`decidedCallRefusal`): an own parameter that may sit there, an outgoing stack word that reaches it,
 a floating own parameter on any target with an FPU, or, where floats travel apart from the general
 words (PowerPC), no own declaration that proves there is none. Where the ABI can leave a register
