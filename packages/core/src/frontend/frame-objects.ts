@@ -3242,8 +3242,8 @@ function recheckEscapesReliedOn(
  *  object is judged like one handed to any writer, bounded by the escape rules
  *  (`FRAME_ESCAPE_GATES`), not by the body's own extent. Not where a declaration of its own, stated
  *  or the context's, exists: the definition then prints that one, which the call need not fit. Nor
- *  where a call to itself passes a count of arguments other than the parameters the definition
- *  takes (frontend/finish.ts `ownCallsTakeOwnParams`).
+ *  where a call to itself passes fewer arguments than the definition takes, and one passing more is
+ *  cut to them (frontend/finish.ts `ownCallsFittingParams`).
  *
  *  ONE SOURCE FOR THE DECISION AND ITS REASON, because every arm of this audit asks it and a
  *  predicate beside a message is two things that can disagree. Returns why the pointer is not

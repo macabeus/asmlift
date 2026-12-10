@@ -14,7 +14,7 @@
  *  NOTHING HERE DECODES, and nothing here refuses by itself: every refusal is a shared pass's
  *  (frontend/frame-objects.ts, frontend/dead-reads.ts) or a caller's hook (`refuseBeforeAudit`,
  *  `refuseLast`), each at the place in the sequence its frontend asked it before. */
-import { type Block, type Fn, callArgs, calleeName } from '../ir/core';
+import { type Block, type Fn, type Op, callArgs, calleeName, truncateCallArgs } from '../ir/core';
 import type { FnProto } from '../proto';
 import type { ContextGlobals } from '../proto-context';
 import type { SymbolMap } from '../symbols';
@@ -84,15 +84,18 @@ export interface LiftFinish {
   statics: LocalStatics | undefined;
 }
 
-/** Whether every call the function makes to itself passes as many arguments as its definition takes
- *  (the entry block's parameters). A call to the function under lift is typed by the definition
- *  printed for it, so an answer about it (`CallDeclarations.returnsWithoutHiddenPointer`) holds
- *  only where the two agree: a guessed arity drops a parameter passed on unchanged in its register
- *  (agbcc's `t = f(n - 1, m)` sets r1 alone) and takes a stale copy left in one past the last, and
- *  the call then does not compile. */
-function ownCallsTakeOwnParams(name: string, irBlocks: readonly Block[]): boolean {
+/** The calls the function makes to itself, where each passes at least the arguments its definition
+ *  takes (the entry block's parameters); null where one passes fewer. A call to the function under
+ *  lift is typed by the definition printed for it, so the lift's answer about such a call
+ *  (`CallDeclarations.returnsWithoutHiddenPointer`) holds only where the call fits it. A guessed
+ *  arity drops a parameter passed on unchanged in its register (agbcc's `t = f(n - 1, m)` sets r1
+ *  alone), and the call would hand the callee nothing there. It also takes a stale copy left in a
+ *  register past the last parameter (ido's `move a3, a1` before `f(&t, n - 1)`), which that
+ *  definition reads nowhere, so the call is cut to the parameters once the audit relied on it. */
+function ownCallsFittingParams(name: string, irBlocks: readonly Block[]): Op[] | null {
   const params = irBlocks[0].params.length;
-  return irBlocks.every((b) => b.ops.every((op) => calleeName(op) !== name || callArgs(op).length === params));
+  const own = irBlocks.flatMap((b) => b.ops.filter((op) => calleeName(op) === name));
+  return own.every((op) => callArgs(op).length >= params) ? own : null;
 }
 
 /** Run the end of a lift on its finished SSA (see the module comment): the Fn, or the audit's ask
@@ -115,18 +118,28 @@ export function finishLift(f: LiftFinish): Fn | FrameObjectRelift {
   if (f.frame !== undefined) {
     f.refuseBeforeAudit?.();
     const auditSymbols = f.auditReadsSymbols ? symbols : undefined;
+    // the calls to itself the audit's answer about them relied on (`ownCallsFittingParams`)
+    let ownCalls: Op[] | null = null;
     const verdict = FRAME_OBJECT_AUDIT.run({
       name,
       irBlocks,
       ...f.frame(),
-      returnsWithoutHiddenPointer: (callee) =>
-        calls.returnsWithoutHiddenPointer(callee) && (callee !== name || ownCallsTakeOwnParams(name, irBlocks)),
+      returnsWithoutHiddenPointer: (callee) => {
+        if (callee !== name || !calls.returnsWithoutHiddenPointer(callee)) {
+          return calls.returnsWithoutHiddenPointer(callee);
+        }
+        ownCalls = ownCallsFittingParams(name, irBlocks);
+        return ownCalls !== null;
+      },
       symbols: auditSymbols,
       target,
       oneObject,
     });
     if (verdict !== undefined && 'oneObject' in verdict) {
       return verdict;
+    }
+    for (const op of ownCalls ?? []) {
+      truncateCallArgs(op, irBlocks[0].params.length);
     }
     if (verdict !== undefined) {
       pinDeviceAccesses(irBlocks, verdict, target, auditSymbols);

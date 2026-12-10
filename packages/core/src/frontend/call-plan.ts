@@ -165,7 +165,7 @@ export interface CallDeclarations {
    *  the lift: the definition it prints declares that callee, so what its body writes through
    *  argument 0 is what the call writes there, as the machine's hidden-pointer callee did
    *  (frontend/frame-objects.ts `hiddenReturnPointerStands`). `finishLift` holds it to calls that
-   *  pass as many arguments as that definition takes. */
+   *  pass no fewer arguments than that definition takes. */
   returnsWithoutHiddenPointer(callee: string): boolean;
   /** the callee's declared argument widths, for a frontend that places them before it lowers the
    *  call; null where no declaration sizes them */

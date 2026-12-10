@@ -707,6 +707,25 @@ describe('a function that itself returns a struct', () => {
     );
   });
 
+  // agbcc -O2 `struct S { int a, b, c, d; }; struct S fq(int n){ struct S t, r; r.b = n; r.c = gk;
+  // r.d = 3; if (n > 0) { t = fq(n - 1); r.a = t.a; } else r.a = 1; return r; }`: `n` is copied to r2
+  // before the call, so the guessed arity takes it past the two parameters the definition prints,
+  // where that definition reads nothing
+  const fq =
+    '\t.code\t16\n\t.text\n\t.globl\tfq\n\t.thumb_func\nfq:\n\tpush\t{r4, r5, lr}\n\tadd\tsp, sp, #-0x20\n' +
+    '\tadd\tr4, r0, #0\n\tadd\tr2, r1, #0\n\tadd\tr1, sp, #0x10\n\tstr\tr2, [r1, #0x4]\n\tldr\tr0, .L6\n' +
+    '\tldr\tr0, [r0]\n\tstr\tr0, [r1, #0x8]\n\tmov\tr0, #0x3\n\tstr\tr0, [r1, #0xc]\n\tadd\tr5, r1, #0\n' +
+    '\tcmp\tr2, #0\n\tble\t.L3\n\tsub\tr1, r2, #0x1\n\tmov\tr0, sp\n\tbl\tfq\n\tldr\tr0, [sp]\n\tb\t.L5\n' +
+    '.L7:\n\t.align\t2, 0\n.L6:\n\t.word\tgk\n.L3:\n\tmov\tr0, #0x1\n.L5:\n\tstr\tr0, [sp, #0x10]\n' +
+    '\tadd\tr0, r4, #0\n\tadd\tr1, r5, #0\n\tldmia\tr1!, {r2, r3, r5}\n\tstmia\tr0!, {r2, r3, r5}\n' +
+    '\tldr\tr1, [r1]\n\tstr\tr1, [r0]\n\tadd\tr0, r4, #0\n\tadd\tsp, sp, #0x20\n\tpop\t{r4, r5}\n\tpop\t{r1}\n\tbx\tr1\n';
+
+  test('…and a call to itself passing a stale word past its parameters is cut to them', () => {
+    const { source } = decompile('fq', fq, ARMV4T_AGBCC, {});
+    expect(source).toMatch(/s32 \* fq\(s32 \*a0, s32 a1\) \{/);
+    expect(source).toContain('fq(sp0, a1 - 1);');
+  });
+
   // agbcc -O2 `struct S12 rmk12(s32 x){ struct S12 s; s.a = x; s.b = 0; s.c = x + 3; return s; }`
   // builds the struct at sp and copies it out with ldmia/stmia, whose write-back nothing reads
   const rmk12 =

@@ -5009,8 +5009,8 @@ export const SYNTHETIC: SynthSpec[] = [
   },
   // …and where the call passes on a parameter unchanged in its register: `m` stays where it arrived,
   // so a guessed arity drops it and the call would not fit the definition the lift prints. The lift's
-  // reading answers only a call that passes as many arguments as that definition takes
-  // (frontend/finish.ts `ownCallsTakeOwnParams`).
+  // reading answers only a call that passes no fewer arguments than that definition takes
+  // (frontend/finish.ts `ownCallsFittingParams`).
   {
     sym: 'sretbody_selfarg',
     src:
