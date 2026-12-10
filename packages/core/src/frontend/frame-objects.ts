@@ -77,6 +77,11 @@ export interface FrameObjectAudit {
    *  argument 0 (aggregate.ts `returnsWithoutHiddenPointer`), asked of the frontend's call
    *  declarations */
   returnsWithoutHiddenPointer: CallDeclarations['returnsWithoutHiddenPointer'];
+  /** whether a call to the function under lift is answered by the lift's own reading of its
+   *  argument 0 (`hiddenReturnPointerStands`): true where the function's own declaration, stated or
+   *  the context's, returns no struct or union, so the lift reads argument 0 as a parameter. Absent
+   *  answers nothing. */
+  answersOwnCalls?: boolean;
   symbols: SymbolMap | undefined;
   target: TargetDescription;
   /** the retraction rules an escape is judged by; `FRAME_ESCAPE_GATES` when absent, and a
@@ -470,7 +475,8 @@ function auditFrame({
   escapesReliedOn = new Set(),
   movedCaptures,
   directAccesses = new Set(),
-  returnsWithoutHiddenPointer,
+  returnsWithoutHiddenPointer: declaredReturns,
+  answersOwnCalls = false,
   symbols,
   target,
   gates = FRAME_ESCAPE_GATES,
@@ -478,6 +484,8 @@ function auditFrame({
   spillGates = SELF_HELD_SLOT_GATES,
   oneObject,
 }: FrameObjectAudit): FrameObjectVerdict {
+  // A call to the function under lift is answered by this lift (`hiddenReturnPointerStands`).
+  const returnsWithoutHiddenPointer = (c: string): boolean => (answersOwnCalls && c === name) || declaredReturns(c);
   const { laddrs: captures, foldedHere } = foldMovedCaptures(irBlocks, movedCaptures);
   // …and the audit runs for a licensed acceptance with no object at all, so the premise re-check
   // is total rather than resting on "the capture always survives into the IR".
@@ -3231,6 +3239,22 @@ function recheckEscapesReliedOn(
  *  still declines with it — unless the callee's own body is at hand and proves it hands back no
  *  pointer (frontend/callee-body.ts `CalleeReturnsNoHiddenPointer`, read by the call
  *  declarations' `returnsWithoutHiddenPointer`).
+ *
+ *  A CALL TO THE FUNCTION UNDER LIFT IS ANSWERED BY THE LIFT ITSELF, with no body scan and no
+ *  declaration (`auditFrame` asks `returnsWithoutHiddenPointer` so). The two readings are still the
+ *  same bytes — agbcc compiles `struct S f(int n){ struct S t; … t = f(n - 1); … return t; }` and its
+ *  out-parameter twin `struct S *f(struct S *o, int n){ … f(&t, n - 1); … *o = t; return o; }` to
+ *  identical objects — but here the callee's reading is the one this lift prints. Without a
+ *  declaration of its own that reading is the out-parameter one: argument 0 is a pointer its body
+ *  writes through, the call hands it the object, and whatever the body writes through that pointer
+ *  is what the call writes into the object, as the machine's hidden-pointer callee did. So the
+ *  object is an out-parameter's, judged like one handed to any writer: what the call may write
+ *  through it is bounded by the escape rules (`FRAME_ESCAPE_GATES`), never by the body's own
+ *  extent, which those rules do not need. Not where the function's own declaration, stated or the
+ *  context's, returns a struct or union (`FrameObjectAudit.answersOwnCalls`): the lift then prints
+ *  that return and no parameter at argument 0, so the call would hand the object to a function
+ *  declared to take something else. A stated one stamps the call `sret` besides (`returnTemps`);
+ *  the context's own entry declares no callee, and leaves the call as it is.
  *
  *  ONE SOURCE FOR THE DECISION AND ITS REASON, because every arm of this audit asks it and a
  *  predicate beside a message is two things that can disagree. Returns why the pointer is not

@@ -39,7 +39,15 @@ import { type ArgSlots, type SsaBuilder, abiSortEntryParams } from './ssa';
  *  way — the function, its target, its declarations and the relift's object — `finishLift` fills. */
 export type FrameAuditFacts = Omit<
   FrameObjectAudit,
-  'name' | 'irBlocks' | 'returnsWithoutHiddenPointer' | 'symbols' | 'target' | 'oneObject' | 'gates' | 'reliftGates'
+  | 'name'
+  | 'irBlocks'
+  | 'returnsWithoutHiddenPointer'
+  | 'answersOwnCalls'
+  | 'symbols'
+  | 'target'
+  | 'oneObject'
+  | 'gates'
+  | 'reliftGates'
 >;
 
 /** What the dead-read pin reads that differs by frontend (`DeadReadFacts`); the function's name, its
@@ -53,6 +61,10 @@ export interface LiftFinish {
   ssa: Pick<SsaBuilder, 'fn' | 'irBlocks' | 'paramReg' | 'frameWrites'>;
   /** the function's own declaration, as the dead-read pin reads it (`prototypes[name]`) */
   own: FnProto | undefined;
+  /** the function's own declaration, stated or the context's, returns a struct or union
+   *  (`declaresAggregateReturn`): a call to itself is then not answered by its lift's reading of
+   *  argument 0 (`FrameObjectAudit.answersOwnCalls`) */
+  ownReturnsAggregate: boolean;
   calls: Pick<CallDeclarations, 'declaredCall' | 'returnsWithoutHiddenPointer' | 'heldAtUndeclaredCall'>;
   symbols: SymbolMap | undefined;
   context: ContextGlobals | undefined;
@@ -109,6 +121,7 @@ export function finishLift(f: LiftFinish): Fn | FrameObjectRelift {
       irBlocks,
       ...f.frame(),
       returnsWithoutHiddenPointer: calls.returnsWithoutHiddenPointer,
+      answersOwnCalls: !f.ownReturnsAggregate,
       symbols: auditSymbols,
       target,
       oneObject,

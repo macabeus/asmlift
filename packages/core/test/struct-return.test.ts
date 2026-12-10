@@ -657,6 +657,36 @@ describe('a function that itself returns a struct', () => {
     );
   });
 
+  // agbcc -O2 `struct S { int a, b, c; }; struct S sr(int n){ struct S t; if (n > 0) { t = sr(n - 1);
+  // t.a += 1; } else { t.a = 0; t.b = n; t.c = gk; } return t; }` (the synthetic row
+  // `sretbody_selfret`): its own call hands `t` over at argument 0, and nothing declares `sr`
+  const sr =
+    '\t.code\t16\n\t.text\n\t.globl\tsr\n\t.thumb_func\nsr:\n\tpush\t{r4, r5, lr}\n\tadd\tsp, sp, #-0xc\n\tadd\tr4, r0, #0\n\tcmp\tr1, #0\n\tble\t.L3\n' +
+    '\tsub\tr1, r1, #0x1\n\tmov\tr0, sp\n\tbl\tsr\n\tldr\tr0, [sp]\n\tadd\tr0, r0, #0x1\n\tstr\tr0, [sp]\n\tb\t.L4\n' +
+    '.L3:\n\tmov\tr0, #0x0\n\tstr\tr0, [sp]\n\tstr\tr1, [sp, #0x4]\n\tldr\tr0, .L5\n\tldr\tr0, [r0]\n' +
+    '\tstr\tr0, [sp, #0x8]\n.L4:\n\tadd\tr1, r4, #0\n\tmov\tr0, sp\n\tldmia\tr0!, {r2, r3, r5}\n' +
+    '\tstmia\tr1!, {r2, r3, r5}\n\tadd\tr0, r4, #0\n\tadd\tsp, sp, #0xc\n\tpop\t{r4, r5}\n\tpop\t{r1}\n\tbx\tr1\n' +
+    '.L6:\n\t.align\t2, 0\n.L5:\n\t.word\tgk\n';
+
+  // Its returns hand back the pointer, so no scan of them proves `sr` takes none — but the callee is
+  // the function under lift, whose printed reading of argument 0 is what its own call is handed: the
+  // struct it returns through memory and the out-parameter it is read as are the same bytes.
+  test('a call to itself is handed the frame object its own reading of argument 0 fills', () => {
+    const { source } = decompile('sr', sr, ARMV4T_AGBCC, {});
+    expect(source).toMatch(/s32 \* sr\(s32 \*a0, s32 a1\) \{/);
+    expect(source).toContain('u8 sp0[12];');
+    expect(source).toContain('sr(sp0, a1 - 1);');
+    // …and the same body calling another function nothing declares still declines
+    expect(() => decompile('sr', sr.replace('\tbl\tsr', '\tbl\tmk'), ARMV4T_AGBCC, {})).toThrow(
+      /`mk` takes it at argument 0 and nothing says what that callee returns/,
+    );
+    // …and so does its own call where its own declaration returns the struct: the lift then prints
+    // that return, and its own call would hand the object to a function declared to take `s32`
+    expect(() => decompile('sr', sr, ARMV4T_AGBCC, { ownContextProto: S12 })).toThrow(
+      /`sr` takes it at argument 0 and nothing says what that callee returns/,
+    );
+  });
+
   // agbcc -O2 `struct S12 rmk12(s32 x){ struct S12 s; s.a = x; s.b = 0; s.c = x + 3; return s; }`
   // builds the struct at sp and copies it out with ldmia/stmia, whose write-back nothing reads
   const rmk12 =

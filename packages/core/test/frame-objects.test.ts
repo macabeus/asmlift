@@ -27,9 +27,10 @@ const frame = (off: number, callee: string, written: boolean): { blk: Block; obj
   return { blk, object };
 };
 
-const audit = (blk: Block, owned: [number, number], declared: [number, number]) =>
+const audit = (blk: Block, owned: [number, number], declared: [number, number], answersOwnCalls?: boolean) =>
   auditFrameObjects({
     name: 'f',
+    answersOwnCalls,
     irBlocks: [blk],
     ownedLocals: { from: owned[0], to: owned[1] },
     declaredLocals: { from: declared[0], to: declared[1] },
@@ -60,6 +61,24 @@ describe('the audit reads the frame partition as ranges', () => {
     const { blk, object } = frame(off, 'g', false);
     audit(blk, [...range], [...range]);
     expect(object.attrs).toMatchObject({ off, width: 1, count: 16 });
+  });
+
+  // `u8 buf[16]; f(buf);` inside `f` itself: nothing declares `f` to return a struct, and the lift's
+  // own reading of its argument 0 is what the call is handed, struct return or out-parameter alike
+  test('a buffer only a call to the function itself fills is the declared range', () => {
+    const { blk, object } = frame(0, 'f', false);
+    audit(blk, [0, 16], [0, 16], true);
+    expect(object.attrs).toMatchObject({ off: 0, width: 1, count: 16 });
+  });
+
+  test.each([
+    ['an undeclared other callee', 'h', true],
+    ['the function itself, where its own declaration returns a struct', 'f', false],
+  ] as const)('…and one %s fills still declines', (_, callee, answersOwnCalls) => {
+    const { blk } = frame(0, callee, false);
+    expect(() => audit(blk, [0, 16], [0, 16], answersOwnCalls)).toThrow(
+      `\`${callee}\` takes it at argument 0 and nothing says what that callee returns`,
+    );
   });
 
   test('an address below the owned range is not a local', () => {

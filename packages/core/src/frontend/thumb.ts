@@ -25,6 +25,7 @@ import { T } from '../ir/types';
 import {
   type FnProto,
   type Prototypes,
+  declaresAggregateReturn,
   declaresVoidReturn,
   ownLeadingWordRegisters,
   ownReturnWidth,
@@ -3604,6 +3605,7 @@ function liftOnce(
     target,
     ssa,
     own: prototypes[name],
+    ownReturnsAggregate: declaresAggregateReturn(prototypes[name] ?? options.contextOwnProto?.proto),
     calls: fill.calls,
     symbols,
     context,
