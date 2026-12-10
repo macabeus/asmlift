@@ -159,6 +159,10 @@ export interface AggregateLayout {
   /** every member in declaration order; absent when one of them could not be read, which leaves
    *  the aggregate known to exist and nothing known about its shape */
   members?: AggregateMember[];
+  /** declared `__attribute__((packed))` as the type's own (proto-context.ts `packs`): each member at
+   *  the next byte and the whole not rounded, where the target states that reading
+   *  (`compilerBehaviors.packedAttribute`, aggregate.ts) */
+  packed?: true;
 }
 
 /** One member of an {@link AggregateLayout}. */

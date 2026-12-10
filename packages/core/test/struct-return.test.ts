@@ -265,6 +265,27 @@ describe('a callee declared to return a struct through memory', () => {
     );
   });
 
+  // packed is part of the layout, so the definition says it, after each brace it was written on
+  test('a packed struct, and a packed body inside one, are defined packed', () => {
+    const inner = { kind: 'union' as const, members: [{ name: 'all', type: 'u16' }], packed: true as const };
+    const returnLayout = {
+      kind: 'struct' as const,
+      packed: true as const,
+      members: [
+        { name: 'a', type: 'u8' },
+        { name: 'u', type: inner },
+        { name: 'w', type: 'u32' },
+        { name: 'pad', type: 'u8', dims: [57] },
+      ],
+    };
+    const [c] = enumerateCandidates('p1', P1, ARMV4T_AGBCC, {
+      prototypes: { makeblob: { ...makeblob, returnLayout } },
+    });
+    expect(renderDeclarations(c.symbolRefs ?? [])).toContain(
+      'struct Blob64 { u8 a; union { u16 all; } __attribute__((packed)) u; u32 w; u8 pad[57]; } __attribute__((packed));',
+    );
+  });
+
   test('every argument reads one register up, and each call fills its own local', () => {
     const { source } = decompile('u3', U3, ARMV4T_AGBCC, { prototypes: { mk4 } });
     expect(source).toContain('sp0 = mk4(a0);');

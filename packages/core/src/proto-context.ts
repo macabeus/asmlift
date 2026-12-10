@@ -823,6 +823,7 @@ function typeTable(ctx: ParsedContext): TypeTable {
   const table: TableBuilder = {
     typedefs: new Map(),
     tagged: new Map(),
+    packedTags: new Set(),
     named: new Map(),
     unspelledPointers: new Set(),
     enums: new Set(),
@@ -834,7 +835,7 @@ function typeTable(ctx: ParsedContext): TypeTable {
     const tag = d.specifiers.type.kind === 'tag' ? d.specifiers.type : undefined;
     const attributes = d.specifiers.typedef || tag?.body !== undefined ? ownAttributes(d) : [];
     table.realigned ||= realigns(d, attributes);
-    const unsizedEnum = tag !== undefined && readTag(table, d, tag, laysOut(d, attributes), ctx);
+    const unsizedEnum = tag !== undefined && readTag(table, d, tag, laysOut(d, attributes), packs(d.specifiers), ctx);
     if (d.specifiers.typedef && attributes.length === 0) {
       readTypedefs(table, d, unsizedEnum);
     }
@@ -847,8 +848,10 @@ interface TableBuilder {
   /** each typedef name, and the type it stands for, before resolution */
   typedefs: Map<string, DeclaredType>;
   /** struct and union bodies by `struct Tag` spelling; none for a body an attribute lays out
-   *  (`laysOut`) */
+   *  (`laysOut`), unless all it says is `packed` (`packs`) */
   tagged: Map<string, Range | undefined>;
+  /** the `struct Tag` spellings of the bodies in `tagged` declared packed (`packs`) */
+  packedTags: Set<string>;
   /** struct and union bodies by a typedef name bound to a body, which resolves to itself and spells
    *  no keyword — as C++ spells every tag, a declared one with no body included */
   named: Map<string, { kind: AggregateLayout['kind']; body?: Range }>;
@@ -871,19 +874,27 @@ interface TableBuilder {
 type TypeTable = Readonly<Omit<TableBuilder, 'wideEnumerators'>>;
 
 /** What a struct, union, enum or class specifier says about its tag; whether it defines an enum
- *  the target does not size (`unsizedEnums`). `attributed`: an attribute lays its body out. */
+ *  the target does not size (`unsizedEnums`). `attributed`: an attribute lays its body out;
+ *  `packed`: all it says is that a struct or union body is packed (`packs`). */
 function readTag(
   table: TableBuilder,
   d: Declaration,
   tag: Extract<TypeSpecifier, { kind: 'tag' }>,
   attributed: boolean,
+  packed: boolean,
   ctx: ParsedContext,
 ): boolean {
   const name = tag.tag !== undefined && WORD.test(tag.tag) ? tag.tag : undefined;
   const { body, keyword } = tag;
   const aggregate = keyword === 'struct' || keyword === 'union' ? keyword : undefined;
   if (aggregate !== undefined && body !== undefined && name !== undefined && !tag.base) {
-    table.tagged.set(`${aggregate} ${name}`, attributed ? undefined : body);
+    const key = `${aggregate} ${name}`;
+    table.tagged.set(key, attributed && !packed ? undefined : body);
+    if (packed) {
+      table.packedTags.add(key);
+    } else {
+      table.packedTags.delete(key);
+    }
   }
   // In C++ a class is a struct too. Its body (access labels, member functions), or one after a
   // base clause, whose members start past the base's, is none this lays out: the kind is known and
@@ -1104,9 +1115,29 @@ function functionTypedefs(ctx: ParsedContext): Map<string, DeclaredType> {
  *  One elsewhere on a variable reaches that variable alone; one elsewhere in a typedef is read as
  *  moving it too, whatever it says (`realigns` has what it may do). */
 function laysOut(d: Declaration, attributes: readonly Attribute[]): boolean {
-  return d.specifiers.typedef
-    ? attributes.length > 0
-    : d.specifiers.attributes.some((a) => a.site === 'before-body' || a.site === 'after-body');
+  return d.specifiers.typedef ? attributes.length > 0 : d.specifiers.attributes.some(bodyAttribute);
+}
+
+/** Whether an attribute among a declaration's specifiers is written where it may lay out the body
+ *  the declaration defines (`laysOut`). */
+const bodyAttribute = (a: Attribute): boolean =>
+  a.site === 'in-tag' || a.site === 'before-body' || a.site === 'after-body';
+
+/** `__attribute__((packed))`, and nothing else in it, in any of gcc's spellings of either word. */
+const PACKED = /^__attribute(?:__)?\s*\(\(\s*(?:__)?packed(?:__)?\s*\)\)$/;
+
+/** Whether the attributes that lay out a struct or union body (`laysOut`) say only that it is packed,
+ *  written as the type's own — in the tag or straight after the body, never ahead of the keyword,
+ *  which compiled packs nothing (`Attribute`). Such a body is laid out (`AggregateLayout.packed`):
+ *  gcc's c-common.c:444-446 sets TYPE_PACKED on it and nothing more, and stor-layout.c aligns each
+ *  member to a byte and drops STRUCTURE_SIZE_BOUNDARY's rounding (aggregate.ts `place`). A typedef's
+ *  attributes are read by no rule here, so a typedef carrying one is not packed but unread. */
+function packs(specifiers: Declaration['specifiers']): boolean {
+  if (specifiers.typedef) {
+    return false;
+  }
+  const own = specifiers.attributes.filter(bodyAttribute);
+  return own.length > 0 && own.every((a) => a.site !== 'before-body' && PACKED.test(a.text));
 }
 
 /** Whether a typedef in this declaration may change, after its layout, a type no body here stands
@@ -1237,7 +1268,8 @@ function layoutReader(ctx: ParsedContext, table: TypeTable): LayoutOf {
     if (kind !== undefined) {
       const body = tag !== undefined ? table.tagged.get(tag) : table.named.get(name)?.body;
       const members = body === undefined || table.realigned ? undefined : readMembers(body, depth);
-      layout = members === undefined ? { kind } : { kind, members };
+      const packed = tag !== undefined && table.packedTags.has(tag);
+      layout = members === undefined ? { kind } : { kind, members, ...(packed ? { packed: true as const } : {}) };
     }
     laidOut.set(key, layout);
     return layout;
@@ -1262,10 +1294,17 @@ function layoutReader(ctx: ParsedContext, table: TypeTable): LayoutOf {
     return out;
   };
   // One member declaration's members: a static, a typedef or a declaration of no name is none this
-  // places.
+  // places, and nor is one carrying an attribute, unless all it says is that the struct or union
+  // body it defines inline is packed (`packs`).
   const members = (m: Declaration, depth: number): AggregateMember[] | undefined => {
     const s = m.specifiers;
-    if (s.typedef || s.storage.length > 0 || m.declarators.length === 0 || ownAttributes(m).length > 0) {
+    const inlineBody = s.type.kind === 'tag' && s.type.body !== undefined;
+    const packed = inlineBody && packs(s);
+    const attributed = ownAttributes(m).length > 0;
+    if (s.typedef || s.storage.length > 0 || m.declarators.length === 0 || (attributed && !packed)) {
+      return undefined;
+    }
+    if (packed && ownAttributes(m).some((a) => !bodyAttribute(a))) {
       return undefined;
     }
     let inline: AggregateLayout | undefined;
@@ -1278,7 +1317,7 @@ function layoutReader(ctx: ParsedContext, table: TypeTable): LayoutOf {
       if (read === undefined) {
         return undefined;
       }
-      inline = { kind, members: read };
+      inline = { kind, members: read, ...(packed ? { packed: true as const } : {}) };
     }
     const out: AggregateMember[] = [];
     for (const d of m.declarators) {

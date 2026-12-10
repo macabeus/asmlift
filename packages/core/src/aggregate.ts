@@ -42,12 +42,18 @@ function place(
   layout: AggregateLayout,
   target: TargetDescription,
 ): { size: number; align: number; offsets: number[] } | undefined {
-  const { aggregateBoundary, largestAlignment, bitfieldPacking } = target.compilerBehaviors;
+  const { aggregateBoundary, largestAlignment, bitfieldPacking, packedAttribute } = target.compilerBehaviors;
   if (layout.members === undefined || aggregateBoundary === undefined || largestAlignment === undefined) {
     return undefined;
   }
+  // packed: every member at the next byte and no rounding (`packedAttribute`); a packed bitfield is
+  // placed by a rule not read here
+  const packed = layout.packed === true;
+  if (packed && (packedAttribute !== 'byte' || layout.members.some((m) => m.bits !== undefined))) {
+    return undefined;
+  }
   let bits = 0;
-  let align = aggregateBoundary;
+  let align = packed ? 1 : aggregateBoundary;
   const offsets: number[] = [];
   for (const m of layout.members) {
     if (m.bits !== undefined) {
@@ -61,10 +67,11 @@ function place(
       bits = layout.kind === 'struct' ? bits + m.bits : Math.max(bits, m.bits);
       continue;
     }
-    const one = memberSize(m, target);
-    if (one === undefined) {
+    const sized = memberSize(m, target);
+    if (sized === undefined) {
       return undefined;
     }
+    const one = packed ? { size: sized.size, align: 1 } : sized;
     align = Math.max(align, one.align);
     if (layout.kind === 'struct') {
       offsets.push(roundUp(Math.ceil(bits / 8), one.align));
