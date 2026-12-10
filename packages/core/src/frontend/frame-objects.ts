@@ -3233,23 +3233,20 @@ function recheckEscapesReliedOn(
  *  declarations' `returnsWithoutHiddenPointer`).
  *
  *  A CALL TO THE FUNCTION UNDER LIFT THAT NOTHING DECLARES IS ANSWERED BY THE LIFT ITSELF (the
- *  call declarations' `returnsWithoutHiddenPointer`). The two readings are still the same bytes —
- *  agbcc compiles `struct S f(int n){ struct S t; … t = f(n - 1); … return t; }` and its
- *  out-parameter twin `struct S *f(struct S *o, int n){ … f(&t, n - 1); … *o = t; return o; }` to
- *  identical objects — but here the callee's reading is the one this lift prints, and with no
- *  declaration that is the out-parameter one. The answer rests on self-consistency alone, and on no
- *  property of argument 0: the callee IS the definition being printed, so whatever the lifted body
- *  does with argument 0 — writes through it, reads it, or never touches it — is what the machine's
- *  callee did with the same bytes, and what the call does to the object is what that callee did to
- *  it. No check that the body writes through argument 0 is made, and none is needed (agbcc's `int
- *  f(int *o, int n)` that never reads `o` lifts as `s32 f(s32 a0, s32 a1)` calling `f(sp0, …)`,
- *  which is correct C). The object is judged like one handed to any writer, bounded by the escape
- *  rules (`FRAME_ESCAPE_GATES`), not by the body's own extent. Not where a declaration of its own,
- *  stated or the context's, exists: the definition then prints that one, which the call need not
- *  fit. That leaves a known gap, the same as before this answer existed: a function the context
- *  declares as `struct S f(int)` still declines its call to itself here, since the reading that
- *  would print the source's own `t = f(n - 1)` is not built. The call passes exactly the
- *  definition's parameters by the time this asks (frontend/call-arity.ts `sizeCallsToItself`).
+ *  call declarations' `returnsWithoutHiddenPointer`). The two readings are the same bytes — agbcc
+ *  compiles `struct S f(int n){ struct S t; … t = f(n - 1); … return t; }` and its out-parameter
+ *  twin `struct S *f(struct S *o, int n){ … f(&t, n - 1); … *o = t; return o; }` to identical
+ *  objects — but here the callee IS the definition being printed, with no declaration the
+ *  out-parameter one, so whatever the lifted body does with argument 0 (writes through it, reads it,
+ *  or never touches it) is what the machine's callee did with the same bytes. Nothing about
+ *  argument 0 is checked (agbcc's `int f(int *o, int n)` that never reads `o` lifts, correctly, as
+ *  `s32 f(s32 a0, s32 a1)` calling `f(sp0, …)`); the object is judged like one handed to any
+ *  writer, by the escape rules (`FRAME_ESCAPE_GATES`). Not where a declaration of its own, stated or
+ *  the context's, exists: the definition then prints that one, which the call need not fit. The call
+ *  passes exactly the definition's parameters by the time this asks (frontend/call-arity.ts
+ *  `sizeCallsToItself`). KNOWN GAP: a function the context declares as `struct S f(int)` declines
+ *  its call to itself here; the reading that would print the source's own `t = f(n - 1)` is not
+ *  built.
  *
  *  ONE SOURCE FOR THE DECISION AND ITS REASON, because every arm of this audit asks it and a
  *  predicate beside a message is two things that can disagree. Returns why the pointer is not

@@ -1345,9 +1345,8 @@ nothing about argument 0: whatever the lifted body does with it — writes throu
 ignores it — is what the machine's callee did, so what the call does to the object is what the
 hidden-pointer callee did (agbcc's `struct S f(int n)` calling itself on `t` and its out-parameter
 twin are the same bytes). A function that declares itself as returning a struct is not answered,
-and its call to itself declines as it did before: the reading that would print the source's own
-`t = f(n - 1)` is not built. By the
-time the audit asks, every call to itself that nothing declares passes exactly the parameters that
+and its call to itself declines: the reading that would print the source's own
+`t = f(n - 1)` is not built. By the time the audit asks, every call to itself that nothing declares passes exactly the parameters that
 definition takes, frame object or not (frontend/call-arity.ts `sizeCallsToItself`): a stale copy past
 the last is cut, since the definition never reads it, and a call that passes fewer refuses, since a
 guessed arity dropped a parameter passed on unchanged in its register and the call never read it.

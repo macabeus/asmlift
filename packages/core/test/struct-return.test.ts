@@ -684,7 +684,7 @@ describe('a function that itself returns a struct', () => {
 
   // A declaration of its own, stated or the context's, is the one the definition prints, and the
   // call need not fit it: the context's struct return, the visible parameters of `struct S sr(int)`
-  // with the hidden pointer left out (the call printed at that arity, `sr(sp0)`), a return the
+  // with the hidden pointer left out (which would print the call as `sr(sp0)`), a return the
   // lift cannot size
   test.each<[string, DecompileOptions]>([
     ['the context returns the struct', { ownContextProto: S12 }],
