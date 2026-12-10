@@ -26,23 +26,22 @@
  *     the exit-target gate (loop.c:2512-2525) stops only `load_mems`, and `scan_loop`'s movables
  *     (871-887) do not look at exit targets;
  *   • where the loop stores, only a read a branch that leaves the loop or goes round it again
- *     decides on (`testedReads`): a poll's; and, where it polls, a read whose value leaves the
- *     loop or nothing in it uses (`leavingReads`), which plain the structurer would read once
- *     where it is used past the loop (`v = *(vu32 *)B + 1;`, `v = *(vu32 *)*(vu32 **)B;` too), or
- *     at each of its uses (`v = *(vs32 *)B; if (v < 0) v = 0;` reads B in the test and again in
- *     the arm) — `do { *(vu32 *)A = a; v = *(vu32 *)B; } while (REG & M); return v + 1;` reads B
- *     each time round, while KMC gcc 2.7.2 loads it once ahead of the loop when plain and IDO 7.1
- *     reads it after REG's. Such a read is pinned whatever its address and whatever keeps it: it
- *     is a structurer's move it stops, not the compiler's. So is a read at an address the loop
- *     never changes whose value the loop uses twice, though only the loop uses it (`v = *(vs32
- *     *)B; if (v & 1) *(vs32 *)C = v;`, `*C = v * v;`): plain, the structurer renders it at each
- *     use, and the poll-store rule names every copy for l3/pollpin.ts to qualify, two device reads
- *     where the machine made one. Not a read the compiler provably keeps
- *     beside an access whose address moves: under alias sets (target.ts `strictAliasing`, agbcc at
- *     `-O2`), the ones `keptBesideMoving` proves; without them (IDO, KMC, agbcc at `-O1`), every
- *     read beside a STORE whose address moves, while a READ whose address moves keeps none (`while
- *     (REG & 3) { B[1] = a0; s += *q++; }` branches to itself on KMC gcc 2.7.2 and agbcc at `-O1`
- *     when REG is plain).
+ *     decides on (`testedReads`): a poll's, unless the compiler provably keeps it beside an access
+ *     whose address moves: under alias sets (target.ts `strictAliasing`, agbcc at `-O2`), the ones
+ *     `keptBesideMoving` proves; without them (IDO, KMC, agbcc at `-O1`), every read beside a STORE
+ *     whose address moves, while a READ whose address moves keeps none (`while (REG & 3) { B[1] =
+ *     a0; s += *q++; }` branches to itself on KMC gcc 2.7.2 and agbcc at `-O1` when REG is plain);
+ *     and, where it polls, a read whose value leaves the loop or nothing in it uses
+ *     (`leavingReads`), which plain the structurer would read once where it is used past the loop
+ *     (`v = *(vu32 *)B + 1;`, `v = *(vu32 *)*(vu32 **)B;` too), or at each of its uses (`v = *(vs32
+ *     *)B; if (v < 0) v = 0;` reads B in the test and again in the arm) — `do { *(vu32 *)A = a; v =
+ *     *(vu32 *)B; } while (REG & M); return v + 1;` reads B each time round, while KMC gcc 2.7.2
+ *     loads it once ahead of the loop when plain and IDO 7.1 reads it after REG's. Such a read is
+ *     pinned whatever its address and whatever keeps it: it is a structurer's move it stops, not
+ *     the compiler's. So is a read at an address the loop never changes whose value the loop uses
+ *     twice, though only the loop uses it (`v = *(vs32 *)B; if (v & 1) *(vs32 *)C = v;`, `*C = v *
+ *     v;`): plain, the structurer renders it at each use, and the poll-store rule names every copy
+ *     for l3/pollpin.ts to qualify, two device reads where the machine made one.
  *     Where every access is at a fixed address, whether a store keeps a plain read in the loop is
  *     the compiler's alias analysis, decided on register history the lift cannot see — agbcc keeps
  *     `while (((volatile s32 *)0x40000d4)[2] & M) ((s32 *)0x40000d4)[5] = a0;`'s read but moves the
@@ -342,17 +341,16 @@ export function pinPollReads(irBlocks: readonly Block[], target: TargetDescripti
   }
 }
 
-/** The loop's reads the structurer may render where the machine did not make them: a read whose
- *  value is used past the loop, or by nothing in the loop, or, at an address the loop never changes
- *  (`invariant`), used twice in it. Followed through every op that computes
- *  a value from it, a read whose address it is included (`v = *(vu32 *)*(vu32 **)B;`), and through
- *  the arguments of a branch inside the loop that does not go round again (IDO's trap checks of a
- *  divide, a `v = 0` arm): where it reaches a use past the loop, the structurer may read it there,
- *  once (`return *(s32 *)B + 1;`), or render it at each of its uses, two reads where the machine
- *  made one, and at an invariant address where a value it reaches is used twice in the loop (an `if` on it and a store
- *  of it in the arm); where it reaches no use in the loop either (an op that has effects, a branch's
- *  condition), nothing keeps it in the loop. Not past a value passed round again (`s += *B;`): the
- *  structurer makes it a variable of the loop, and a use past the loop reads that variable. */
+/** The loop's reads the structurer may render where the machine did not make them, followed
+ *  through every op that computes a value from it (a read at that value included: `v = *(vu32
+ *  *)*(vu32 **)B;`) and through the arguments of a branch inside the loop that does not go round
+ *  again (IDO's trap checks of a divide, a `v = 0` arm). Where a value it reaches is used past the
+ *  loop, the structurer may read it there, once (`return *(s32 *)B + 1;`); where none is used in the
+ *  loop either (by an op that has effects or a branch's condition), nothing keeps it there; and at
+ *  an address the loop never changes (`invariant`), where one is used twice in the loop (an `if` on
+ *  it and a store of it in the arm), the structurer renders it at each use, two reads where the
+ *  machine made one. Not past a value passed round again (`s += *B;`): the structurer makes it a
+ *  variable of the loop, and a use past the loop reads that variable. */
 function leavingReads(
   loop: NaturalLoop,
   ops: readonly Op[],

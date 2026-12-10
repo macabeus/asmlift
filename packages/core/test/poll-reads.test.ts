@@ -961,12 +961,13 @@ describe('a poll loop that stores is judged by how the compiler moves the store'
 });
 
 /** `entry: br L; L: [store CELL] [read DATA] read REG; cond_br (REG & M) L, out; out: ret DATA's`,
- *  with DATA's value also stored in the loop when `usedInLoop` (and stored again when `twice`), through `DATA + 1` computed in the
- *  loop when `plusOne`, through a read at DATA's value when `deref`, and `a0` returned in its place
- *  when `onlyInLoop`. With `join`, L ends in a branch inside the loop to `J(p): read REG; cond_br
- *  (REG & M) L, out`, passing DATA's value as `p` — with `branch`, from a `cond_br` on DATA that
- *  passes `a0` on its other edge (`if (v < 0) v = a0;`) — and `out` returns `p`. With `accumulate`,
- *  L takes `s` (`a0` from the entry) and passes `s + DATA` round again, which `out` returns. */
+ *  with DATA's value also stored in the loop when `usedInLoop` (and stored again when `twice`),
+ *  through `DATA + 1` computed in the loop when `plusOne`, through a read at DATA's value when
+ *  `deref`, and `a0` returned in its place when `onlyInLoop`. With `join`, L ends in a branch
+ *  inside the loop to `J(p): read REG; cond_br (REG & M) L, out`, passing DATA's value as `p` —
+ *  with `branch`, from a `cond_br` on DATA that passes `a0` on its other edge (`if (v < 0) v =
+ *  a0;`) — and `out` returns `p`. With `accumulate`, L takes `s` (`a0` from the entry) and passes
+ *  `s + DATA` round again, which `out` returns. */
 const pollIr = (o: {
   store: boolean;
   usedInLoop?: boolean;

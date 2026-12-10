@@ -1601,8 +1601,9 @@ localized _there_ instead of surfacing three stages later as mysterious wrong C.
   names that loop's store wherever the function counts anything else (a known gap). The same
   judgment is a query, `movedAccesses`, and the tree does not reach the count with the store plain:
   the L3 pass [`l3/pollpin.ts`](../packages/core/src/l3/pollpin.ts) spells every write it names
-  `volatile`, and every plain read of a named store's cell (the access `load_mems` would merge the
-  store into), in one map, before the count runs as its verifier — correct C, since the qualifier
+  `volatile`, every plain read of a named store's cell (the access `load_mems` would merge the
+  store into), and every other plain read beside it at an address the loop never changes, which
+  the compiler would load once ahead of the loop (`invariantReads`), in one map, before the count runs as its verifier — correct C, since the qualifier
   only forbids the motion — and marks each such access `loopPinned`, a tree field the count reads:
   its qualified render is the plain access the IR makes, not a pinned device access. What the pass
   cannot spell (a named global's member, a pointer with no type to cast, a global's bare name read
@@ -1627,7 +1628,7 @@ all); the poll-read pin
 ([`frontend/poll-reads.ts`](../packages/core/src/frontend/poll-reads.ts)), for a read a call-free
 loop makes each time round at an address it never changes, which a level that moves loop-invariant
 code would load once ahead of the loop were it plain — in a loop that stores, a read its exit
-tests, and a read whose value leaves the loop or nothing in it uses, followed through any value
+tests, and a read at any address whose value leaves the loop or nothing in it uses, followed through any value
 computed from it, a read at it included, and through a branch inside the loop, which the structurer
 would otherwise read once at its use past it, or at each of its uses — and, at an address the loop
 never changes, a read whose value the loop uses twice, which the structurer would render at each use

@@ -579,8 +579,8 @@ function movedWrite(s: Loop, motion: 'sinks' | 'hoists', ctx: TreeContext): Move
  *  != 160) { *(vu16 *)A = a; s += *(vs32 *)0x3000010; }` reads 0x3000010 in the loop, and the same
  *  loop with that read plain loads it once ahead of it, whether A is 0x4000004, a plain store, or
  *  0x3000012, inside the word read (its alias set orders no halfword store before it). The
- *  poll-read pin (frontend/poll-reads.ts) pins only the reads a loop that stores tests, and leaves
- *  the rest to the refusal of the write the loop moves, which l3/pollpin.ts answers by pinning that
+ *  poll-read pin (frontend/poll-reads.ts) pins only the reads a loop that stores tests, those whose
+ *  value leaves it and those it uses twice, and leaves the rest to the refusal of the write the loop moves, which l3/pollpin.ts answers by pinning that
  *  write: so these are named with it, for the pin to qualify alike, or, a global read by its bare
  *  name having no access to qualify, to refuse. A qualified read only forbids motion, so the pin is
  *  correct C whatever kept the read. A store's target is no read, nor is the element a dot member
