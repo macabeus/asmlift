@@ -99,6 +99,8 @@ export interface SymRenderCtx {
 export interface DeclaredElementInfo {
   readonly type: IrType;
   readonly rank: number;
+  /** the outermost extent, null where the declaration leaves it unsized */
+  readonly extent: number | null;
   readonly volatile: boolean;
 }
 
@@ -767,6 +769,13 @@ export function memAccess(
         return { k: 'field', base: { k: 'var', name: gb.name }, name: fld.name, dot: true };
       }
     }
+    // …an access at a CONSTANT byte of an array of structs the declaration context declares is a
+    // member of one element, `g[K].m` (declaredConstElement), where the code says the byte was not
+    // folded into a pool word.
+    const declared = declaredConstElement(baseExpr, off, width, signed, sym, { isStore, qualified: castQualified });
+    if (declared !== null) {
+      return declared;
+    }
     // …and the same idea one indirection down: an access at a CONSTANT offset through a POINTER
     // global's VALUE is a named member of what it points at (`gPtr->member`) when the map knows
     // the pointee's layout — see pointeeAccess for the guards.
@@ -906,6 +915,9 @@ export interface DeclaredMemberAccess {
   readonly qualified: boolean;
   /** the assembly loaded the array's address before it scaled the index (the order licence) */
   readonly baseFirst: boolean;
+  /** a CONSTANT element `g[K].m` (`declaredConstElement`): K, and whether the assembly added the
+   *  byte to the array's own address rather than to a pool word that holds it already */
+  readonly constant?: { readonly index: number; readonly unfolded: boolean };
 }
 
 /** Which struct-array member accesses are spelled through the declared array. Every rule but
@@ -953,6 +965,15 @@ export const DECLARED_MEMBER_GATES: readonly Gate<DeclaredMemberAccess>[] = [
     rejects: (c) => c.element !== undefined && c.element.rank !== 1,
   },
   {
+    id: 'extent',
+    why: 'a constant element outside the declared extent names no element of the array',
+    sound: true,
+    guardedBy: 'declared-element-member.test.ts: a constant element past the declared extent keeps the cast',
+    rejects: (c) =>
+      c.constant !== undefined &&
+      (c.constant.index < 0 || (c.element?.extent != null && c.constant.index >= c.element.extent)),
+  },
+  {
     id: 'stride',
     why: 'the declared element is not the stride the asm scales by, so `g[i]` would name other bytes',
     sound: true,
@@ -985,11 +1006,18 @@ export const DECLARED_MEMBER_GATES: readonly Gate<DeclaredMemberAccess>[] = [
     },
   },
   {
+    id: 'pool-fold',
+    why: "a literal byte summed into the array's address is the pool word agbcc folds the cast's constant offset into (`.word g+0x2c`) as well as the add it emits for the declared element, so nothing says which the source wrote",
+    sound: false,
+    guardedBy: 'declared-element-member.test.ts: a constant byte the pool word may hold keeps the cast',
+    rejects: (c) => c.constant !== undefined && !c.constant.unfolded,
+  },
+  {
     id: 'base-order',
     why: "the asm scaled the index before it loaded the array's address: the pointer sum's order, which the cast reproduces and the declared array's ARRAY_REF (base first) does not",
     sound: false,
     guardedBy: 'declared-element-member.test.ts: an element reached through a pointer to it keeps the cast',
-    rejects: (c) => !c.baseFirst,
+    rejects: (c) => c.constant === undefined && !c.baseFirst,
   },
 ];
 
@@ -1008,12 +1036,31 @@ function declaredElementMember(
   sym: SymRenderCtx | undefined,
   how: { isStore: boolean; qualified: boolean },
 ): Expr | null {
-  const element = sym?.arrayElement?.(name);
-  const declared = element?.type.kind === 'struct' ? element.type : undefined;
   const access =
     recovered.kind === 'ptr' && recovered.to.kind === 'struct'
       ? recovered.to.fields.find((f) => f.off === fieldOff)?.type
       : undefined;
+  return declaredMemberPath(name, idxExpr, fieldOff, elemSize, signed, access, sym, {
+    ...how,
+    baseFirst: sym?.baseFirst?.(name) === true,
+  });
+}
+
+/** `g[idx].path` for the member at byte `fieldOff` of an element of the declared array `name`, when
+ *  DECLARED_MEMBER_GATES admit it, else null. `access` is the type the cast spelling reads or
+ *  writes there. */
+function declaredMemberPath(
+  name: string,
+  idxExpr: Expr,
+  fieldOff: number,
+  elemSize: number,
+  signed: boolean,
+  access: IrType | undefined,
+  sym: SymRenderCtx | undefined,
+  how: Pick<DeclaredMemberAccess, 'isStore' | 'qualified' | 'baseFirst' | 'constant'>,
+): Expr | null {
+  const element = sym?.arrayElement?.(name);
+  const declared = element?.type.kind === 'struct' ? element.type : undefined;
   const leaves = declared === undefined ? [] : declaredLeaves(declared, fieldOff);
   const fits = (l: DeclaredLeaf): boolean =>
     l.type.kind === 'int' &&
@@ -1028,7 +1075,6 @@ function declaredElementMember(
     member: leaves.length === 1 ? leaves[0] : picked.length === 1 ? picked[0] : undefined,
     access,
     ...how,
-    baseFirst: sym?.baseFirst?.(name) === true,
   };
   if (firstRejection(DECLARED_MEMBER_GATES, ctx) !== null) {
     return null;
@@ -1047,6 +1093,83 @@ function declaredElementMember(
     base: index,
     name: first,
   });
+}
+
+/** `g[K].m` for an access at a CONSTANT byte of an array of structs the declaration context
+ *  declares, or null (DECLARED_MEMBER_GATES). agbcc compiles the declared element's address as the
+ *  array's own pool word plus the byte, in the memory operand or in code (`mov #0xbe; lsl #1; add`
+ *  for byte 380), where it folds the cast's constant into the pool word (`.word g+0x17c`): so the
+ *  byte reached through the operand of a bare `&g`, or through a constant the code computed, is the
+ *  declared element's, and a literal summed into `&g` may be either (`pool-fold`). Compiled with
+ *  agbcc -O2: `g[13].vis = v`, `g[1].vis = v` and `g[0].vis = v` against their `((u8 *)&g)[K]`
+ *  twins, each pair two objects. */
+function declaredConstElement(
+  baseExpr: Expr,
+  off: number,
+  width: number,
+  signed: boolean,
+  sym: SymRenderCtx,
+  how: { isStore: boolean; qualified: boolean },
+): Expr | null {
+  const at = constByteOfAddr(baseExpr, off);
+  const element = at === null ? undefined : sym.arrayElement?.(at.name);
+  const size = element?.type.kind === 'struct' ? element.type.size : undefined;
+  if (at === null || size === undefined || size <= 0 || at.byte < 0) {
+    return null;
+  }
+  const index = Math.floor(at.byte / size);
+  return declaredMemberPath(
+    at.name,
+    { k: 'const', value: index },
+    at.byte - index * size,
+    size,
+    signed,
+    scalarTypeForAccess(width, signed),
+    sym,
+    { ...how, baseFirst: true, constant: { index, unfolded: at.unfolded } },
+  );
+}
+
+/** The global and the constant byte an access at `off` past `baseExpr` reaches, where the base is
+ *  `&g`, or `&g` plus a constant the code computed (a literal, or a tree of literals such as the
+ *  `0xbe << 1` agbcc materializes a byte past an immediate in); `unfolded` says the byte cannot be
+ *  a pool word's addend: it is the memory operand's alone, or one the code computed. */
+function constByteOfAddr(baseExpr: Expr, off: number): { name: string; byte: number; unfolded: boolean } | null {
+  const top = addrIn(baseExpr);
+  if (top) {
+    return off > 0 ? { name: top.name, byte: off, unfolded: true } : null;
+  }
+  if (baseExpr.k !== 'bin' || baseExpr.op !== '+') {
+    return null;
+  }
+  for (const [a, b] of [
+    [baseExpr.l, baseExpr.r],
+    [baseExpr.r, baseExpr.l],
+  ] as const) {
+    const g = addrIn(a);
+    const k = g === null ? undefined : constTree(b);
+    if (g !== null && k !== undefined) {
+      return { name: g.name, byte: k + off, unfolded: b.k !== 'const' };
+    }
+  }
+  return null;
+}
+
+/** The value of a tree of integer literals under `+`, `-`, `*` and `<<`, or undefined. */
+function constTree(e: Expr): number | undefined {
+  if (e.k === 'const') {
+    return e.value;
+  }
+  if (e.k !== 'bin' || !['+', '-', '*', '<<'].includes(e.op)) {
+    return undefined;
+  }
+  const l = constTree(e.l);
+  const r = constTree(e.r);
+  if (l === undefined || r === undefined) {
+    return undefined;
+  }
+  const v = e.op === '+' ? l + r : e.op === '-' ? l - r : e.op === '*' ? l * r : r >= 0 && r < 31 ? l * 2 ** r : NaN;
+  return Number.isSafeInteger(v) ? v : undefined;
 }
 
 /** An integer a declared element holds, with the member path that names it from the element. */
@@ -1134,6 +1257,22 @@ export function arrayAccess(
     const bare = bareArrayIndex(baseExpr.name, idxExpr, elemSize, signed, sym, frameArray);
     if (bare !== null) {
       return bare;
+    }
+    // a CONSTANT subscript here is a byte the code computed at the access's own scale (agbcc's
+    // `mov #0xb7; lsl #1` for byte 366 of a halfword), never a pool word's addend, which reaches
+    // memAccess as a literal sum: the declared element's address (declaredConstElement)
+    if (sym && idxExpr.k === 'const') {
+      const declared = declaredConstElement(
+        { k: 'bin', op: '+', l: baseExpr, r: { k: 'bin', op: '*', l: idxExpr, r: { k: 'const', value: elemSize } } },
+        0,
+        elemSize,
+        signed,
+        sym,
+        how,
+      );
+      if (declared !== null) {
+        return declared;
+      }
     }
     return { k: 'index', base: baseExpr, idx: idxExpr, width: elemSize, signed };
   }

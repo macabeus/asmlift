@@ -285,3 +285,57 @@ describe('a struct-array member spelled through the declared array', () => {
     expect(lift(F, `${signedA}extern struct S g[4];`)).toMatch(/\bg\[a0\]\.a = /);
   });
 });
+
+// A member of ONE element, at a constant byte: agbcc's own code (-O2 -mthumb-interwork) for
+//   struct E { u16 x; u16 y; u8 pad[12]; u8 vis; u8 more[11]; };  extern struct E g[20];
+//   void d0(u8 v) { g[0].vis = v; }          void c0(u8 v) { ((u8 *)&g)[16] = v; }
+//   void d13(u8 v) { g[13].vis = v; }        void c13(u8 v) { ((u8 *)&g)[380] = v; }
+//   void d13h(u16 v) { g[13].y = v; }
+// The declared element keeps the array's own pool word and adds the byte; the cast folds it into
+// the pool word. Each declared lift below compiles byte-identical to its target.
+const fn = (name: string, body: string, word: string) =>
+  `${name}:\n${body
+    .trim()
+    .split('\n')
+    .map((l) => `\t${l.trim().replace(/\s+/, '\t')}`)
+    .join('\n')}\n\tbx\tlr\n.L3:\n\t.word\t${word}\n`;
+const D0 = fn('d0', 'ldr r1, .L3\nstrb r0, [r1, #0x10]', 'g');
+const C0 = fn('c0', 'ldr r1, .L3\nstrb r0, [r1]', 'g+0x10');
+const D13 = fn('d13', 'ldr r1, .L3\nmov r2, #0xbe\nlsl r2, r2, #0x1\nadd r1, r1, r2\nstrb r0, [r1]', 'g');
+const C13 = fn('c13', 'ldr r1, .L3\nstrb r0, [r1]', 'g+0x17c');
+const D13H = fn('d13h', 'ldr r1, .L3\nmov r2, #0xb7\nlsl r2, r2, #0x1\nadd r1, r1, r2\nstrh r0, [r1]', 'g');
+const E = 'struct E { u16 x; u16 y; u8 pad[12]; u8 vis; u8 more[11]; };\n';
+const liftE = (asm: string, decl = 'extern struct E g[20];') =>
+  decompile(asm.slice(0, asm.indexOf(':')), asm, ARMV4T_AGBCC, {
+    symbols: MAP,
+    contextGlobals: globalsFromContext(TYPES + E + decl, 'c'),
+    prototypes: {},
+  }).source;
+
+describe('a member of a constant element spelled through the declared array', () => {
+  test('a byte the code computed past the array address is the element it lands in', () => {
+    expect(liftE(D13)).toMatch(/\bg\[13\]\.vis = a0;/);
+    expect(liftE(D13H)).toMatch(/\bg\[13\]\.y = a0;/);
+  });
+
+  test("a byte in the memory operand of the array's own address is too", () => {
+    expect(liftE(D0)).toMatch(/\bg\[0\]\.vis = a0;/);
+  });
+
+  test('a constant byte the pool word may hold keeps the cast', () => {
+    expect(liftE(C0)).not.toMatch(/\bg\[0\]/);
+    expect(liftE(C13)).not.toMatch(/\bg\[13\]/);
+  });
+
+  test('a constant element past the declared extent keeps the cast', () => {
+    expect(liftE(D13, 'extern struct E g[13];')).not.toMatch(/\bg\[13\]/);
+    // an unsized array bounds nothing
+    expect(liftE(D13, 'extern struct E g[];')).toMatch(/\bg\[13\]\.vis = a0;/);
+  });
+
+  test('a constant byte no member starts at keeps the cast', () => {
+    // byte 380 of 32-byte elements is byte 28 of g[11], inside a pad array
+    const noVis = 'struct F { u16 x; u16 y; u8 pad[28]; };\nextern struct F g[20];';
+    expect(liftE(D13, noVis)).not.toMatch(/\bg\[/);
+  });
+});

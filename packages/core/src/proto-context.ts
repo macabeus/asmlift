@@ -137,7 +137,7 @@ export interface ContextGlobals {
    *  `extern struct BgInfo gBgInfo[4];` is `{ spelling: 'struct BgInfo', dims: [4], layout }`. The
    *  structurer reads it to spell an element's member through the declaration (`gBgInfo[i].hOfs`,
    *  structure/memory-access.ts `declaredElementMember`). An array whose element is laid out by an
-   *  attribute, has a member this cannot read, or whose inner extent is not a constant is left out;
+   *  attribute other than `packed` (`packs`), has a member this cannot read, or whose inner extent is not a constant is left out;
    *  so is one declared through an array typedef. The outermost extent is null where the
    *  declaration leaves it unsized (`extern struct S gS[];`). Absent reads as empty: a context
    *  read by an older reader states no element. */
