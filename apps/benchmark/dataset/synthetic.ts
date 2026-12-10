@@ -8858,7 +8858,7 @@ export const SYNTHETIC: SynthSpec[] = [
       'u32 pollrd_last(u32 a)\n{\n    u32 v;\n    do {\n        *(volatile u32 *)0x3000100 = a;\n' +
       '        v = *(volatile u32 *)0x3000104;\n    } while (*(volatile u32 *)0x40000dc & 0x80000000);\n' +
       '    return v + 1;\n}',
-    features: ['device-access', 'do-while'],
+    features: ['device-access'],
     toolchains: [...ALL],
     ctx: 'u32 pollrd_last(u32 a);',
     proto: { pollrd_last: { params: ['u32'], returns: 'u32' } },
@@ -8899,7 +8899,7 @@ export const SYNTHETIC: SynthSpec[] = [
       'u32 pollrd_plus(u32 a)\n{\n    u32 v;\n    do {\n        *(volatile u32 *)0x3000100 = a;\n' +
       '        v = *(volatile u32 *)0x3000104 + 1;\n    } while (*(volatile u32 *)0x40000dc & 0x80000000);\n' +
       '    return v;\n}',
-    features: ['device-access', 'do-while'],
+    features: ['device-access'],
     toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc'],
     ctx: 'u32 pollrd_plus(u32 a);',
     proto: { pollrd_plus: { params: ['u32'], returns: 'u32' } },
@@ -8913,7 +8913,7 @@ export const SYNTHETIC: SynthSpec[] = [
       's32 pollrd_back(s32 a)\n{\n    s32 s = 0;\n    do {\n        *(volatile s32 *)0x3000100 = a;\n' +
       '        s += *(volatile s32 *)0x3000100;\n    } while (*(volatile u16 *)0x4000006 != 160);\n' +
       '    return s;\n}',
-    features: ['device-access', 'do-while'],
+    features: ['device-access'],
     toolchains: ['agbcc'],
     ctx: 's32 pollrd_back(s32 a);',
     proto: { pollrd_back: { params: ['s32'], returns: 's32' } },
@@ -8924,7 +8924,7 @@ export const SYNTHETIC: SynthSpec[] = [
     src:
       'u32 pollrd_nostore(u32 a)\n{\n    u32 v;\n    do {\n        v = *(volatile u32 *)0x3000104;\n' +
       '    } while (*(volatile u32 *)0x40000dc & 0x80000000);\n    return v;\n}',
-    features: ['device-access', 'do-while'],
+    features: ['device-access'],
     toolchains: [...ALL],
     ctx: 'u32 pollrd_nostore(u32 a);',
     proto: { pollrd_nostore: { params: ['u32'], returns: 'u32' } },
