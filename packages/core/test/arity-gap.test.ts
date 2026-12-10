@@ -384,7 +384,7 @@ describe('on Thumb (agbcc), a decided gap proves only the register above it', ()
   // `c + 1`, which would lift `g(a0, a2 + 1, a2)`
   test('an incoming value read elsewhere above it refuses', () => {
     const fd = thumb('f', '\tadd\tr1, r2, #0x1\n\tbl\tg\n');
-    expect(() => decompile('f', fd, ARMV4T_AGBCC)).toThrow(/r1 holds a value and r0 holds none/);
+    expect(() => decompile('f', fd, ARMV4T_AGBCC)).toThrow(/passes on r0 unchanged under r1, and r2 holds a value/);
   });
   // `int logv(); int f(const char *s){ return logv(s, 1) + 1; }` with `int f(void);` in the context.
   // The entry refuses the gap, and the relift without the bound refuses on it too.
@@ -397,7 +397,7 @@ describe('on Thumb (agbcc), a decided gap proves only the register above it', ()
   });
 });
 
-// A PROOF HIGHER UP THE RUN DECIDES THE GAP (frontend/call-arity.ts `fallbackArgc`'s `provenAbove`):
+// A PROOF HIGHER UP THE RUN DECIDES THE GAP (frontend/call-arity.ts `fallbackArgc`):
 // argument registers fill in order, so a register proven an argument makes the set ones below it
 // arguments too, whatever wrote them, and the gap below them is passed on unchanged.
 describe('on Thumb (agbcc), a gap is decided by a proven register past the lowest set one', () => {
@@ -424,6 +424,20 @@ describe('on Thumb (agbcc), a gap is decided by a proven register past the lowes
   test('a constant something else reads refuses', () => {
     const fst2 = thumb(`${loads}\tmov\tr3, #0x3\n\tstr\tr3, [r2, #0x4]\n`, ['gB', 'gC']);
     expect(() => decompile('f', fst2, ARMV4T_AGBCC, ownX)).toThrow(/r1 holds a value and r0 holds none/);
+  });
+  // `g4(x, 5, gC, 3)`, agbcc -O2: r1's 5 decides the gap, and r3's 3 covers the load in r2 between
+  test('a load above the register that decides the gap is covered by a constant above it', () => {
+    const f1 = thumb('\tldr\tr1, .L3\n\tldr\tr2, [r1]\n\tmov\tr1, #0x5\n\tmov\tr3, #0x3\n', ['gC']);
+    expect(decompile('f', f1, ARMV4T_AGBCC, ownX).source).toContain('g4(a0, 5, gC, 3);');
+    expect(decompile('f', f1, ARMV4T_AGBCC).source).toContain('g4(a0, 5, gC, 3);');
+    // `g4(x, 5, gC, gZ)`: nothing above the load proves it, and its own refusal names it
+    const f2 = thumb('\tldr\tr1, .L3\n\tldr\tr2, [r1]\n\tldr\tr3, .L3+0x4\n\tldr\tr3, [r3]\n\tmov\tr1, #0x5\n', [
+      'gC',
+      'gZ',
+    ]);
+    expect(() => decompile('f', f2, ARMV4T_AGBCC, ownX)).toThrow(
+      /passes on r0 unchanged under r1, and r2 holds a value/,
+    );
   });
 });
 

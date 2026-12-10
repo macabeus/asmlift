@@ -1005,12 +1005,15 @@ where something other than a `ret` reads the call's result.
 Where the register above the gap proves nothing, a higher one in the same run of set registers may
 (frontend/call-arity.ts `fallbackArgc`): argument words fill in order, so a proven argument makes
 every set register below it an argument, whatever wrote it. `g4(x, gB, gC, 3)` on agbcc loads r1 and
-r2, which prove nothing there, and r3's 3 proves four words, so it lifts `g4(a0, gB, gC, 3)`. It is
-asked only where the gap would otherwise refuse, and only over registers the ABI never leaves empty
-below a filled one. On O32 and PowerPC an 8-byte argument skips an odd word, so the top two set
-registers may be one argument over an empty odd one, and there it decides nothing.
-The decision covers the gap and the registers up to the proven one only. Every register the count
-takes past it must be proven the same way. The call refuses where its arity could still run past the count
+r2, which prove nothing there, and r3's 3 proves four words, so it lifts `g4(a0, gB, gC, 3)`. The
+same fill covers registers past the one that decided the gap: the run is cut into stretches, each
+ending at the highest register proven over the ones below it not yet covered, and `g4(x, 5, gC, 3)`
+lifts with r3's 3 covering the load in r2 above r1's 5. A register a stretch covers must be one the
+ABI never leaves empty below a filled one. On O32 and PowerPC an 8-byte argument skips an odd word,
+so the top two set registers may be one argument over an empty odd one: an odd word is covered by
+nothing, and must be proven on its own. A register no proof covers refuses, or ends the count where
+it lies past what the callee's body reads. Where the gap itself lies past that, only the register
+right above it may decide it. The call refuses where its arity could still run past the count
 (`decidedCallRefusal`): an own parameter that may sit there, an outgoing stack word that reaches it,
 a floating own parameter on any target with an FPU, or, where floats travel apart from the general
 words (PowerPC), no own declaration that proves there is none. Where the ABI can leave a register
