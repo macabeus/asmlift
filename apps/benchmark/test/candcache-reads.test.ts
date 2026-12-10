@@ -6,6 +6,7 @@
 // new process over the same store, and the edit must reach the object. Every spelling here was
 // served the old file's object before the store read the compile's own dependency list, or, where
 // there is none, before it refused the TU's text.
+import { processScratchDir } from '@asmlift/cli/scratch';
 import {
   TOOLCHAIN,
   agbccAvailable,
@@ -18,7 +19,7 @@ import {
   ppcDockerAvailable,
 } from '@asmlift/toolchains';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { afterAll, describe, expect, test, vi } from 'vitest';
@@ -36,7 +37,7 @@ afterAll(() => {
   }
 });
 const scratch = (prefix: string, under = tmpdir()): string => {
-  const d = mkdtempSync(join(under, prefix));
+  const d = processScratchDir(prefix, under);
   roots.push(d);
   return d;
 };

@@ -13,12 +13,12 @@ import { ARMV4T_AGBCC, TOOLCHAIN_TARGETS } from '@asmlift/core/target';
 import { joinVariations } from '@asmlift/core/variation-tokens';
 import { assembleTarget, compileCandAgbcc, compileTargetAsm } from '@asmlift/toolchains';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 
 import { decompileRanked, decompileRankedParallel } from '../../src/rank';
+import { processScratchDir } from '../../src/scratch';
 
 // the registered agbcc candidate compiler, handed to the pool as its per-worker compiler
 const worker = () => async (source: string) => compileCandAgbcc(source, TOOLCHAIN_TARGETS.agbcc.canonicalFlags);
@@ -65,7 +65,7 @@ describe('the pooled ranked run is the serial ranked run', () => {
   // afterwards; this worker reproduces the real lifetime so that shape cannot pass.
   const slotDirs: string[] = [];
   const slotWorker = () => {
-    const dir = mkdtempSync(join(tmpdir(), 'asmlift-ranklife-'));
+    const dir = processScratchDir('asmlift-ranklife-');
     slotDirs.push(dir);
     const obj = join(dir, 'cand.o');
     return async (source: string) => {

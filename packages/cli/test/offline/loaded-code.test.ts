@@ -3,7 +3,7 @@
 // process started. Each edit below lands in the window an ES module graph opens — after Node
 // fetched a module, before any of it runs — by pausing the child there (loaded-code-child.ts).
 import { createHash } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,6 +11,7 @@ import { afterAll, describe, expect, test, vi } from 'vitest';
 
 import { runnerPackageDir } from '../../src/compile-command';
 import { loadedCodeArgv, loadedCodeDigest, withLoadedCodeArgv } from '../../src/loaded-code';
+import { processScratchDir } from '../../src/scratch';
 import { benchAgbcc } from './bench-command-double';
 import { TSX_ONLY, runChild } from './loaded-code-child';
 
@@ -23,7 +24,7 @@ afterAll(() => {
   }
 });
 const scratch = (prefix: string, under = tmpdir()): string => {
-  const d = realpathSync(mkdtempSync(join(under, prefix)));
+  const d = realpathSync(processScratchDir(prefix, under));
   roots.push(d);
   return d;
 };

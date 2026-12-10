@@ -1,8 +1,7 @@
 // What a candidate TU reads besides its own bytes (src/candcache-reads.ts), read off its text: the
 // half a preprocessor's dependency list cannot show, and the whole answer where there is no list.
 // The real compiles that pin the list half are apps/benchmark/test/candcache-reads.test.ts.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 
@@ -12,6 +11,7 @@ import {
   candidateReadsRefusal,
   cppReport,
 } from '../../src/candcache-reads';
+import { processScratchDir } from '../../src/scratch';
 
 const H = '/tmp/h/k.h';
 /** A command that hands the TU nothing: no macro, no file of flags, no other charset. */
@@ -92,7 +92,7 @@ describe("a GNU cpp's report", () => {
   });
   /** A directory holding a preprocessor's output `c.i` and, unless null, its dependency list `c.d`. */
   const written = (list: string | null): { d: string; i: string } => {
-    const dir = mkdtempSync(join(tmpdir(), 'candcache-report-'));
+    const dir = processScratchDir('candcache-report-');
     roots.push(dir);
     const out = { d: join(dir, 'c.d'), i: join(dir, 'c.i') };
     writeFileSync(out.i, 'int f(int x) { return x; }\n');

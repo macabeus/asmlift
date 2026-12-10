@@ -10,8 +10,8 @@
 // Now the OBJECT is scoped first, the same way the disassembly already is, and the dump describes
 // only the section that defines the symbol. TOOLCHAIN-FREE: the "objdump" here is a two-line shell
 // script that prints the path it was handed, so what is asserted is which object the step dumps.
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { processScratchDir } from '@asmlift/cli/scratch';
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
@@ -21,7 +21,7 @@ import { mipsObjdumpText } from '../src/asmdata';
 /** An "objdump" that prints the arguments it was given, one per line, so the assertion can be about
  *  the OBJECT the step chose. */
 function echoingObjdump(): string {
-  const p = join(mkdtempSync(join(tmpdir(), 'asmdata-section-')), 'objdump');
+  const p = join(processScratchDir('asmdata-section-'), 'objdump');
   writeFileSync(p, '#!/bin/sh\nfor a; do echo "$a"; done\n');
   chmodSync(p, 0o755);
   return p;
@@ -33,7 +33,7 @@ function echoingObjdump(): string {
 const body = (n: number): Buffer => Buffer.from([0x60, 0x00, 0x00, n, 0x48, 0x00, 0x00, 0x01, 0x4e, 0x80, 0x00, 0x20]);
 
 function objectWith(sections: number, names: readonly string[], targets: readonly string[]): string {
-  const p = join(mkdtempSync(join(tmpdir(), 'asmdata-section-obj-')), 'u.o');
+  const p = join(processScratchDir('asmdata-section-obj-'), 'u.o');
   writeFileSync(
     p,
     multiTextObject(

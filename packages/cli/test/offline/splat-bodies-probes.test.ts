@@ -18,12 +18,12 @@
 //                      their own (t1-t6 define the macro in cal.s itself; t3/t6's path is a placeholder)
 //   obj/<text>.<dialect>.o   asmlift's assembly of it (src `controlledSources` + `assembleWith`); a missing
 //                      one is a dialect gas refused. test/matching/splat-bodies-assembly checks them.
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 
 import { runCli } from '../../src/main';
+import { processScratchDir } from '../../src/scratch';
 import { controlledSources } from '../../src/splat-bodies';
 import { fakeAssembly, runWithAssembly } from './splat-bodies-fake';
 
@@ -42,7 +42,7 @@ const COMMAND =
 
 /** The probe's project: its linked ELF and cal.s, with the compile command stated or not. */
 const lift = async (elf: string, text: string, withBodies: boolean) => {
-  const root = mkdtempSync(join(tmpdir(), 'asmlift-splat-bodies-probes-test-'));
+  const root = processScratchDir('asmlift-splat-bodies-probes-test-');
   scratchDirs.push(root);
   mkdirSync(join(root, 'asm/nonmatchings/m'), { recursive: true });
   mkdirSync(join(root, 'include'));

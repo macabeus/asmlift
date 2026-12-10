@@ -1,8 +1,8 @@
 // The argv scripts/gate-vitest.sh hands vitest, read off a stand-in `pnpm` that prints what it was
 // given: no vitest starts, so the gate then fails on the missing summary, which is not under test.
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
@@ -12,7 +12,7 @@ const GATE = join(REPO_ROOT, 'scripts', 'gate-vitest.sh');
 
 /** The arguments the gate passes to `pnpm`, one per element. */
 function resolved(args: string[], env: Record<string, string> = {}): string[] {
-  const bin = mkdtempSync(join(tmpdir(), 'gate-vitest-args-'));
+  const bin = processScratchDir('gate-vitest-args-');
   writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\nfor a in "$@"; do printf \'ARG %s\\n\' "$a"; done\n');
   chmodSync(join(bin, 'pnpm'), 0o755);
   const run = spawnSync('sh', [GATE, ...args], {

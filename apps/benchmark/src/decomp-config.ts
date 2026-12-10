@@ -24,6 +24,7 @@ import { type BenchCommand, benchCommand, renderBenchPlaceholders } from '@asmli
 import { type CandidateCompiler, compileFromCommand } from '@asmlift/cli/compile-command';
 import { asmliftBlock, resolveTarget } from '@asmlift/cli/config';
 import { type MatchScore, scoreObjects } from '@asmlift/cli/score';
+import { releaseScratch } from '@asmlift/cli/scratch';
 import { C_TYPEDEFS, TOOLCHAIN_TARGETS } from '@asmlift/core/target';
 import {
   GCC272_TOOLCHAIN,
@@ -294,7 +295,14 @@ export function benchScorer(
   const compile = benchCompilerFor(id, cflags);
   // `declarations` reaches the compiler's own prelude slot, never the front of the source: the
   // prelude already emits C_TYPEDEFS, and a concatenated copy redefines `s16`/`s32`.
-  return async (candC, sym, obj, declarations) => scoreObjects(obj, await compile(candC, sym, 'c', declarations), sym);
+  return async (candC, sym, obj, declarations) => {
+    const cand = await compile(candC, sym, 'c', declarations);
+    try {
+      return scoreObjects(obj, cand, sym);
+    } finally {
+      releaseScratch(cand);
+    }
+  };
 }
 
 /** What a reproduction config carries beyond its toolchain and flags: the project's symbol-map ELF

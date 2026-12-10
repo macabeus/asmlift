@@ -2,13 +2,13 @@
 // relative to the directory gas runs in (the decomp.yaml directory, else the input's), by a plain
 // path whose realpath stays inside that directory (asm-includes.ts). Every other include is left out
 // of the map, so the reader keeps the reading it has with none.
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
 import { isPlainIncludePath, readAsmIncludes } from '../../src/asm-includes';
 import { runCli } from '../../src/main';
+import { processScratchDir } from '../../src/scratch';
 
 const NOP_MACRO = '.macro nop\n.set reorder\n.word 0\n.endm\n';
 // MERGE462 d24's function: gas, with m2.inc's `.macro nop` read, gives a0 + 1; read as written, a0 + 1 + 4
@@ -17,7 +17,7 @@ const FN =
   '    /* 104 80000104 03E00008 */  jr         $ra\n    /* 108 80000108 24420004 */   addiu $v0, $v0, 4\nendlabel f\n';
 
 const tree = (files: Record<string, string>): string => {
-  const root = mkdtempSync(join(tmpdir(), 'asmlift-inc-'));
+  const root = processScratchDir('asmlift-inc-');
   for (const [p, text] of Object.entries(files)) {
     mkdirSync(join(root, p, '..'), { recursive: true });
     writeFileSync(join(root, p), text);

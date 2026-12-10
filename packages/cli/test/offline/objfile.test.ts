@@ -2,13 +2,13 @@
 // pipeline with the objdump spawns FAKED through runCli's ObjInput seam (the real spawns are
 // proven by test/matching/objfile-e2e.test.ts against actual toolchains).
 import { MIPS_IDO, PPC_MWCC } from '@asmlift/core/target';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 
 import { type ObjInput, runCli } from '../../src/main';
 import { ObjectInputUnsupportedError, disasmObject, isElfObject } from '../../src/objfile';
+import { processScratchDir } from '../../src/scratch';
 import { multiTextObject } from './multi-text-object';
 
 const ELF = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1, 0]); // magic + junk
@@ -16,7 +16,7 @@ const corpus = (f: string) => readFileSync(join(import.meta.dirname, '../../../c
 
 const scratchDirs: string[] = [];
 const scratch = () => {
-  const d = mkdtempSync(join(tmpdir(), 'asmlift-objfile-test-'));
+  const d = processScratchDir('asmlift-objfile-test-');
   scratchDirs.push(d);
   return d;
 };

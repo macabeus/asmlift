@@ -3,8 +3,7 @@
 // checkouts' objdiff.json (Mario Party 4 147b165a, Animal Crossing 09ca8e8b, Pikmin 35e28e7c); the
 // target objects are written here, since the real ones are split from game binaries.
 import { tokenizeFlags } from '@asmlift/core/codegen-flags';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import YAML from 'yaml';
@@ -12,6 +11,7 @@ import YAML from 'yaml';
 import { type DtkLookup, elfDefines, readObjdiffUnits, unitDefining } from '../../src/dtk-unit';
 import { type FlagsInput, resolveFlags } from '../../src/flags';
 import { runCli } from '../../src/main';
+import { processScratchDir } from '../../src/scratch';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures');
 
@@ -96,7 +96,7 @@ describe('an object defines a symbol', () => {
 /** A dtk project: decomp.yaml, one fixture's objdiff.json, and a target object for every unit that
  *  `defines` names. */
 function project(fixture: string, defines: Record<string, readonly string[]>, compiler?: string) {
-  const root = mkdtempSync(join(tmpdir(), 'asmlift-dtk-'));
+  const root = processScratchDir('asmlift-dtk-');
   copyFileSync(join(FIXTURES, 'dtk', `${fixture}.json`), join(root, 'objdiff.json'));
   const units = readObjdiffUnits(root)!.units as { name: string; target_path: string }[];
   for (const [unit, symbols] of Object.entries(defines)) {
@@ -351,7 +351,7 @@ describe('at the CLI surface', () => {
       stderr:
         'asmlift: --module names the module whose objdiff.json unit gives the flags and whose ELF gives the symbols, and --cflags gives the flags without one, and tools.asmlift.elf is unset, so there is no module ELF beside it\n',
     });
-    const bare = mkdtempSync(join(tmpdir(), 'asmlift-nodtk-'));
+    const bare = processScratchDir('asmlift-nodtk-');
     writeFileSync(
       join(bare, 'decomp.yaml'),
       'name: test\nplatform: gc\nversions: []\ntools:\n  asmlift:\n    target: mwcc_242_81\n',

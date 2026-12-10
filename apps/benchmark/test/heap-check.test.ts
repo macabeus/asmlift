@@ -1,14 +1,14 @@
 // scripts/heap-check.sh: a row's measured peak against the heap budget scripts/lane-setup.sh records.
 // Incident: a crossed structure variation raised one real row's enumeration peak from 2.11 to
 // 2.44 GB, past node's default heap, and its bench shard died twice with the row lost from the tier.
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 const SCRIPT = join(import.meta.dirname, '..', '..', '..', 'scripts', 'heap-check.sh');
-const scratch = mkdtempSync(join(tmpdir(), 'heap-check-test-'));
+const scratch = processScratchDir('heap-check-test-');
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const LIMIT = '2348810240';

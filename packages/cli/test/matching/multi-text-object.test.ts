@@ -4,11 +4,12 @@
 // and `sliceSymbol` — the seam every objdump-reading frontend goes through — believes the text.
 import { sliceSymbol } from '@asmlift/core/frontend/disasm';
 import { ppcDisasmText } from '@asmlift/toolchains';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
 import { codeSections, scopedObjectPath } from '../../src/elf-section';
+import { processScratchDir } from '../../src/scratch';
 import { ppcDockerGate } from './docker-gate';
 
 const OBJECT = resolve(
@@ -36,7 +37,7 @@ describe.runIf(gate())('m_choice.o, eight `.text` sections', () => {
   let dir: string;
   let whole: string;
   beforeAll(() => {
-    dir = mkdtempSync('/tmp/asmlift-multitext-');
+    dir = processScratchDir('asmlift-multitext-', '/tmp');
     copyFileSync(OBJECT, join(dir, 'm_choice.o'));
     whole = ppcDisasmText('mwcc_242_81', dir, 'm_choice.o');
   });

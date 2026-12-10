@@ -3,15 +3,15 @@
 // @match-kit/decomp-yaml's, and tested there.
 import { type LoadedConfig } from '@match-kit/decomp-yaml';
 import { loadDecompYaml } from '@match-kit/decomp-yaml/files';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 
 import { asmliftBlock, resolveTarget, targetSetting } from '../../src/config';
 import { runCli } from '../../src/main';
+import { processScratchDir } from '../../src/scratch';
 
-const tmp = () => mkdtempSync(join(tmpdir(), 'asmlift-cfg-'));
+const tmp = () => processScratchDir('asmlift-cfg-');
 
 /** `text` as a project's decomp.yaml, loaded. */
 function load(text: string): LoadedConfig {

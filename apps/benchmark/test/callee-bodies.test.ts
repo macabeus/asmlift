@@ -5,11 +5,11 @@
 import { asmliftBlock } from '@asmlift/cli/config';
 import { calleeBodiesFromElf } from '@asmlift/cli/elf-bodies';
 import type { RankOptions } from '@asmlift/cli/rank';
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { TOOLCHAIN_TARGETS } from '@asmlift/core/target';
 import { agbccAvailable } from '@asmlift/toolchains';
 import { searchDecompYaml } from '@match-kit/decomp-yaml/files';
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { beforeAll, describe, expect, test } from 'vitest';
@@ -58,7 +58,7 @@ describe('the frozen callee bodies of a project', () => {
   });
 
   test('written and read back, every body is the one frozen, MIPS relocations included', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'callee-bodies-'));
+    const dir = processScratchDir('callee-bodies-');
     writeVendoredCalleeBodies(dir, frozen);
     const back = readVendoredCalleeBodies('p', dir, true)!;
     expect(back.bodies).toEqual(frozen.bodies);
@@ -70,7 +70,7 @@ describe('the frozen callee bodies of a project', () => {
   });
 
   test('a file already holding the bodies is left alone, whatever zlib wrote it', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'callee-bodies-'));
+    const dir = processScratchDir('callee-bodies-');
     // the same content through another deflate (level 1, not the writer's 9): other bytes
     const other = gzipSync(Buffer.from(calleeBodiesJson(frozen)), { level: 1 });
     expect(other.equals(calleeBodiesBytes(frozen))).toBe(false);
@@ -84,7 +84,7 @@ describe('the frozen callee bodies of a project', () => {
   });
 
   test('a project with no linked ELF keeps no file, and a stale one is removed', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'callee-bodies-'));
+    const dir = processScratchDir('callee-bodies-');
     writeFileSync(join(dir, 'symbols.json.gz'), '');
     writeVendoredCalleeBodies(dir, frozen);
     writeVendoredCalleeBodies(dir, undefined);
@@ -92,7 +92,7 @@ describe('the frozen callee bodies of a project', () => {
   });
 
   test('a project vendoring no ELF has no bodies; one vendoring its map and no bodies is refused', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'callee-bodies-'));
+    const dir = processScratchDir('callee-bodies-');
     expect(readVendoredCalleeBodies('af', dir, false)).toBeUndefined();
     expect(() => readVendoredCalleeBodies('af', dir, true)).toThrow(
       /af: a linked ELF is vendored \(symbols\.json\.gz\) but no callee bodies from it — run `pnpm bench vendor --project af --callee-bodies-only`/,
@@ -126,9 +126,7 @@ describe('the bodies a lift is handed', () => {
     // its own class: `bench gates` rethrows it rather than counting a harness refusal as a row the
     // decompiler did not lift (run/gate-census.ts)
     expect(() => selectCalleeBodies(asm, 'f', t, undefined, undefined, undefined, older)).toThrow(StaleCalleeBodies);
-    expect(() => readVendoredCalleeBodies('af', mkdtempSync(join(tmpdir(), 'callee-bodies-')), true)).toThrow(
-      StaleCalleeBodies,
-    );
+    expect(() => readVendoredCalleeBodies('af', processScratchDir('callee-bodies-'), true)).toThrow(StaleCalleeBodies);
   });
 });
 
@@ -181,7 +179,7 @@ describe('callee-body drift', () => {
 describe("the bench reader refuses a project whose callee bodies the CLI reads off the project's asm", () => {
   const fixture = resolve(import.meta.dirname, '../../../packages/cli/test/offline/fixtures/splat-bodies');
   const checkout = (compiler: string | undefined) => {
-    const root = mkdtempSync(join(tmpdir(), 'asmlift-bench-splat-bodies-'));
+    const root = processScratchDir('asmlift-bench-splat-bodies-');
     cpSync(fixture, root, { recursive: true });
     writeFileSync(
       join(root, 'decomp.yaml'),

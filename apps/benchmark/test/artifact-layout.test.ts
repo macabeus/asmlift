@@ -11,8 +11,8 @@ import {
   readArtifactProject,
   writeArtifactDir,
 } from '@asmlift/bench-schema/artifact-fs';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { processScratchDir } from '@asmlift/cli/scratch';
+import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -26,7 +26,7 @@ const sample = (): BenchOutput =>
     meta: { generatedAt: 'g', toolchains: ['agbcc'], counts: { total: 5, synthetic: 5, real: 0 } },
     results: [row('b', 'x'), row('a', 'y'), row('a', 'z'), row('b', 'w'), row('c', 'v')],
   }) as unknown as BenchOutput;
-const tmp = (): string => mkdtempSync(join(tmpdir(), 'asmlift-artifact-'));
+const tmp = (): string => processScratchDir('asmlift-artifact-');
 
 describe('the split artifact', () => {
   it('reads back exactly what was written, row order included, pretty and compact', () => {

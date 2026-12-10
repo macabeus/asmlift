@@ -49,7 +49,7 @@ export default defineConfig({
     },
     // the memory admission check first: a refused run starts nothing (vitest.memory-admission.ts)
     globalSetup: ['./vitest.memory-admission.ts', './vitest.candcache-store.ts'],
-    setupFiles: ['./vitest.worker-yield.ts'],
+    setupFiles: ['./vitest.worker-yield.ts', './vitest.scratch.ts'],
     include: [
       'packages/core/test/**/*.test.ts',
       'packages/cli/test/offline/**/*.test.ts',

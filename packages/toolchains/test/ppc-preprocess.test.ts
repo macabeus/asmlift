@@ -5,7 +5,8 @@
 // macros only mwcceppc declares. `ppcPreprocess` is that step, and the two things it must get right
 // are the DIALECT (the compiler's own front end, not the host's) and the WRAPPER (the words the
 // unit's own build rule runs the compiler under — `sjiswrap.exe` on a dtk project).
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { processScratchDir } from '@asmlift/cli/scratch';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
@@ -21,7 +22,7 @@ import {
 /** A throwaway "checkout": an `include/` the unit's `-i` resolves against, under /tmp so the
  *  container reaches it the same way a real checkout mounted read-only is reached. */
 function fakeProject(): { root: string; scratch: string } {
-  const root = mkdtempSync('/tmp/asmlift-ppcpp-proj-');
+  const root = processScratchDir('asmlift-ppcpp-proj-', '/tmp');
   mkdirSync(join(root, 'include'));
   writeFileSync(
     join(root, 'include', 'dialect.h'),
@@ -33,7 +34,7 @@ function fakeProject(): { root: string; scratch: string } {
       '#endif',
     ].join('\n') + '\n',
   );
-  return { root, scratch: mkdtempSync('/tmp/asmlift-ppcpp-scratch-') };
+  return { root, scratch: processScratchDir('asmlift-ppcpp-scratch-', '/tmp') };
 }
 
 describe('a preprocessed unit as vendorable text', () => {
@@ -190,7 +191,10 @@ describe('mwcceppc preprocessing of a project include tree', () => {
         });
         expect(text).toContain('"\\203J\\201[\\203\\\\\\203\\213"');
         // one file name for both compiles, since the object records it
-        const [fromRaw, fromText] = [mkdtempSync('/tmp/asmlift-ppcpp-raw-'), mkdtempSync('/tmp/asmlift-ppcpp-text-')];
+        const [fromRaw, fromText] = [
+          processScratchDir('asmlift-ppcpp-raw-', '/tmp'),
+          processScratchDir('asmlift-ppcpp-text-', '/tmp'),
+        ];
         writeFileSync(join(fromRaw, 'u.c'), raw);
         writeFileSync(join(fromText, 'u.c'), text);
         const flags = ['-O4,p', '-lang=c'];

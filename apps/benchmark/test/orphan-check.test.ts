@@ -6,15 +6,15 @@
 // cwd included), that it reports through its exit status, and that it never signals what it finds.
 // The age bar is faked with --table (a prepared process table), so no test waits a day; the live
 // cases use --hours 0 against a real child process.
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 const SCRIPT = join(import.meta.dirname, '..', '..', '..', 'scripts', 'orphan-check.sh');
 const DAY = 86400;
-const scratch = mkdtempSync(join(tmpdir(), 'orphan-check-test-'));
+const scratch = processScratchDir('orphan-check-test-');
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 function run(args: string[], cwd = scratch) {

@@ -10,9 +10,10 @@
 // (The CLI's .o input has its own PATH-based extraction in @asmlift/cli/objfile — user surface,
 // no Docker. This module serves the benchmark/tests, sharing compile.ts's container pool.)
 import { scopedObjectPath } from '@asmlift/cli/elf-section';
+import { releaseScratch } from '@asmlift/cli/scratch';
 import { type AsmData, parseAsmData } from '@asmlift/core/frontend/asmdata';
 import type { TargetDescription } from '@asmlift/core/target';
-import { copyFileSync, rmSync } from 'node:fs';
+import { copyFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 import { hostTmp, mkShareableTmp, nonEmptyDump, poolExec, ppcDumpPoolCfg, run } from './compile';
@@ -88,7 +89,7 @@ export function ppcObjdumpText(obj: string, sym: string): string {
     }
   } finally {
     if (scratch) {
-      rmSync(scratch, { recursive: true, force: true });
+      releaseScratch(scratch);
     }
   }
   // pool unavailable (ASMLIFT_DOCKER_POOL=0 / creation failed) — one-shot container on the

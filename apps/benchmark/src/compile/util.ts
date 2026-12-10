@@ -1,11 +1,11 @@
 // Shared helpers for the per-toolchain compile modules.
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { CompilerRejection, errorsFirst } from '@asmlift/core/compiler-diagnostics';
 import { PRELUDE_TYPEDEFS } from '@asmlift/core/proto';
 import { spawnFailure } from '@asmlift/toolchains';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -126,9 +126,9 @@ export function contentDir(tag: string, cflags: readonly string[], tu: string): 
   return d;
 }
 
-/** A scratch directory REUSED across calls: made once, EMPTIED before each use. mkdtemp removes
- *  nothing, so the natural per-compile spelling leaks one directory per candidate — a full bench
- *  run leaves one behind per candidate compile, and they had accumulated into the millions.
+/** A scratch directory REUSED across calls: made once, EMPTIED before each use, and removed when the
+ *  process exits (cli scratch.ts `processScratchDir`). A per-compile directory costs a mkdir and a
+ *  removal per candidate; this costs one of each per process.
  *  Emptied rather than reused in place, so a step that exits 0 without writing its output still
  *  fails LOUD on the missing file instead of silently reading the previous candidate's.
  *
@@ -137,12 +137,13 @@ export function contentDir(tag: string, cflags: readonly string[], tu: string): 
  *  `c.o: No such file or directory` — measured, 4 concurrent workers × 40 compiles: 50/160
  *  failures reusing the path, 0/160 with a fresh mkdtemp each time (emptying the CONTENTS and
  *  keeping the inode fails identically, so it is the shared mount's view of the path, not the
- *  inode). gcc272.ts and kmc.ts therefore keep mkdtemp-per-candidate and keep the leak. */
+ *  inode). gcc272.ts, kmc.ts and mwcc.ts therefore keep a directory per candidate, which its reader
+ *  releases (cli scratch.ts `scratchDir`). */
 export function scratchSlot(prefix: string): () => string {
   let dir: string | undefined;
   return () => {
     if (dir === undefined) {
-      dir = mkdtempSync(join(tmpdir(), prefix));
+      dir = processScratchDir(prefix);
       return dir;
     }
     rmSync(dir, { recursive: true, force: true });

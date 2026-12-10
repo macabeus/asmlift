@@ -2,8 +2,8 @@
 // they are dtk/ninja rather than gmake, they copy no baserom in (a disc image is the maintainer's
 // to place), and their build is asynchronous because it supervises ninja — which `buildProject`
 // has to await for a failure to be reported at all.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { processScratchDir } from '@asmlift/cli/scratch';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, test } from 'vitest';
 
@@ -11,7 +11,7 @@ import type { RealManifest } from '../src/cases/manifests';
 import { PROJECT_RECIPES } from '../src/cases/project-setup';
 import { buildProject } from '../src/cases/setup';
 
-const scratch = mkdtempSync(join(tmpdir(), 'dtk-recipe-'));
+const scratch = processScratchDir('dtk-recipe-');
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** Every GameCube project and the disc version its rows are keyed to. */

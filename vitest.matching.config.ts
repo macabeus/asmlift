@@ -57,7 +57,7 @@ export default defineConfig({
       'packages/cli/test/matching/global-setup.ts',
       'packages/cli/test/matching/candcache-gate.ts',
     ],
-    setupFiles: ['./vitest.worker-yield.ts'],
+    setupFiles: ['./vitest.worker-yield.ts', './vitest.scratch.ts'],
     fileParallelism: twoForks,
     poolOptions: { forks: twoForks ? { singleFork: false, maxForks: 2, minForks: 1 } : { singleFork: true } },
     testTimeout: 240_000,

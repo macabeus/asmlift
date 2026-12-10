@@ -1,14 +1,14 @@
 // The compiler flags a run is about (src/flags.ts): read off a project's compile command, given with
 // --cflags, or assumed at the target's canonical flags — and every refusal, at the CLI surface too.
 import { TOOLCHAIN_TARGETS } from '@asmlift/core/target';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import YAML from 'yaml';
 
 import { type FlagsInput, readCompilerCommand, resolveFlags, withCflagsWord } from '../../src/flags';
 import { runCli } from '../../src/main';
+import { processScratchDir } from '../../src/scratch';
 
 const flagsOf = (command: string, family: 'agbcc' | 'ido' | 'gcc' | 'mwcc') =>
   readCompilerCommand(command, family)?.flagWords.map((w) => w.value);
@@ -439,7 +439,7 @@ const CLAMP0 =
 
 describe('at the CLI surface', () => {
   const project = (compiler: string) => {
-    const root = mkdtempSync(join(tmpdir(), 'asmlift-flags-'));
+    const root = processScratchDir('asmlift-flags-');
     writeFileSync(
       join(root, 'decomp.yaml'),
       YAML.stringify({ name: 'test', platform: 'gba', versions: [], tools: { asmlift: { compiler } } }),
@@ -491,7 +491,7 @@ describe('at the CLI surface', () => {
   });
 
   test('an objdiff.json with no decomp.yaml beside it is named as unread', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'asmlift-bare-dtk-'));
+    const root = processScratchDir('asmlift-bare-dtk-');
     writeFileSync(join(root, 'objdiff.json'), '{"units": []}\n');
     const file = join(root, 'clamp0.s');
     writeFileSync(file, CLAMP0);

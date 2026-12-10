@@ -6,19 +6,19 @@
 import { TOOLCHAIN_TARGETS } from '@asmlift/core/target';
 import { assembleTarget, compileTargetAsm } from '@asmlift/toolchains';
 import { TOOLCHAIN } from '@asmlift/toolchains';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
 import { runCli } from '../../src/main';
+import { processScratchDir } from '../../src/scratch';
 
 const REFERENCE_C = 'unsigned ushr(unsigned x){ return x >> 1; }';
 
 function fixture() {
   const asm = compileTargetAsm(REFERENCE_C, TOOLCHAIN_TARGETS.agbcc.canonicalFlags);
   const obj = assembleTarget(asm);
-  const dir = mkdtempSync(join(tmpdir(), 'asmlift-sae2e-'));
+  const dir = processScratchDir('asmlift-sae2e-');
   const asmPath = join(dir, 'ushr.s');
   writeFileSync(asmPath, asm);
   return { dir, asmPath, obj };

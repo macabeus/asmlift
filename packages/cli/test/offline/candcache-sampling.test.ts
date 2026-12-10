@@ -12,11 +12,11 @@
 // `put`/`putFail` must route into the same comparison `verify` mode uses, never into a plain
 // store.
 import { CompilerRejection } from '@asmlift/core/compiler-diagnostics';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
+import { processScratchDir } from '../../src/scratch';
 import { benchAgbcc } from './bench-command-double';
 
 // A BLOCKING-spawnSync suite in a pool whose config says there are none — the same hazard the rest
@@ -37,7 +37,7 @@ afterEach(() => {
   vi.resetModules();
 });
 const scratch = (): string => {
-  const d = mkdtempSync(join(tmpdir(), 'candcache-sample-'));
+  const d = processScratchDir('candcache-sample-');
   roots.push(d);
   return d;
 };

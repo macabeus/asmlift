@@ -10,13 +10,13 @@
 // The patch keeps the rest of tsx exact (its tsconfig handling, import interop, disk cache, whose
 // key hashes the options, so no entry compiled with `keepNames` is served); a tsx bump the patch
 // no longer applies to fails `pnpm install`.
-import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, test, vi } from 'vitest';
 
 import { loadedCodeArgv } from '../../src/loaded-code';
+import { processScratchDir } from '../../src/scratch';
 import { TSX_ONLY, runChild } from './loaded-code-child';
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -32,7 +32,7 @@ afterAll(() => {
  *  `mod.ts`, whose function binds a named arrow on each of its three calls. Under `keepNames` that
  *  is 4 redefinitions: `add` on each call, and `twice` once as the module runs. */
 const child = (): string => {
-  const d = realpathSync(mkdtempSync(join(tmpdir(), 'tsx-keepnames-')));
+  const d = realpathSync(processScratchDir('tsx-keepnames-'));
   roots.push(d);
   writeFileSync(join(d, 'package.json'), '{ "type": "module" }\n');
   writeFileSync(

@@ -1,13 +1,13 @@
 // The decision half of the native path (src/native.ts), which needs no toolchain: how
 // `ASMLIFT_NATIVE` parses, which hosts are even probed, and what counts as a binary that runs.
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { processScratchDir } from '@asmlift/cli/scratch';
+import { chmodSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 
 import { binaryRuns, hostRunsI386Elf, nativeMode } from '../src/native';
 
-const scratch = mkdtempSync(join(tmpdir(), 'native-probe-'));
+const scratch = processScratchDir('native-probe-');
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 describe('ASMLIFT_NATIVE', () => {

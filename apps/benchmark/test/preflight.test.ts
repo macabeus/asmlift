@@ -2,8 +2,9 @@
 // merge refusal; this pins what is refused before the run spends anything, and — the part that
 // actually matters — what is NOT refused, because a preflight that stops the `--only` dev loop
 // would be traded away within a round.
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
@@ -24,7 +25,7 @@ import {
 
 /** A `cpp` stub with the given body, executable, on disk. */
 function stubCpp(body: string): string {
-  const path = join(mkdtempSync(join(tmpdir(), 'asmlift-cppstub-')), 'cpp');
+  const path = join(processScratchDir('asmlift-cppstub-'), 'cpp');
   writeFileSync(path, `#!/bin/sh\n${body}\n`);
   chmodSync(path, 0o755);
   return path;
@@ -158,7 +159,7 @@ describe('the whole preflight, against a real throwaway checkout', () => {
   // cpp question too, and none of these assertions is about whichever `cpp` the machine has.
   const ok = () => ({ ok: true, how: 'ok' });
   const repo = () => {
-    const dir = mkdtempSync(join(tmpdir(), 'asmlift-preflight-repo-'));
+    const dir = processScratchDir('asmlift-preflight-repo-');
     execFileSync('git', ['-C', dir, 'init', '-q']);
     return dir;
   };
@@ -247,7 +248,7 @@ describe('the concurrent-run verdict', () => {
     // It must not also switch off the dirty-tree or `cpp` verdicts, which is what a blanket
     // "skip the preflight" flag would have become.
     expect(refusalsFor({ tiers: ['synthetic'] }, live(), { ignoreLock: true })).toEqual([]);
-    const dir = mkdtempSync(join(tmpdir(), 'asmlift-preflight-nolock-'));
+    const dir = processScratchDir('asmlift-preflight-nolock-');
     execFileSync('git', ['-C', dir, 'init', '-q']);
     writeFileSync(join(dir, '.envrc.probe'), 'export FOO=1\n');
     const both = preflightRefusals(
@@ -311,7 +312,7 @@ describe('the cpp rungs are discovered, not listed', () => {
 // machine that runs the full bench, and therefore not the machine this regresses on.
 describe('a broken cpp is fatal only when something here would have used it', () => {
   const broken = () => ({ ok: false, how: 'exit 1: cc: error: no input files' });
-  const clean = mkdtempSync(join(tmpdir(), 'asmlift-preflight-clean-'));
+  const clean = processScratchDir('asmlift-preflight-clean-');
   execFileSync('git', ['-C', clean, 'init', '-q']);
   // THE LOCK REGISTER IS INJECTED HERE TOO, and every case below is about `cpp`. Left to the
   // default, `preflightRefusals` reads the machine-wide `BENCH_LOCK_DIR`, so a NEIGHBOUR's live

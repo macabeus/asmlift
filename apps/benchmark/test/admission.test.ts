@@ -1,8 +1,8 @@
 // The memory admission check every heavy command calls (src/run/admission.ts). Every reading here is
 // INJECTED: a test that read this machine's /proc/meminfo would pass or fail on whatever else the
 // host happens to be running.
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { processScratchDir } from '@asmlift/cli/scratch';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -447,7 +447,7 @@ describe('what a vitest run asks for (vitest.memory-admission.ts)', () => {
 
 /** A fake /proc: each entry is [pid, ppid, VmRSS kB, VmSwap kB]. */
 function fakeProc(procs: [number, number, number, number][]): string {
-  const dir = mkdtempSync(join(tmpdir(), 'asmlift-proc-'));
+  const dir = processScratchDir('asmlift-proc-');
   for (const [pid, ppid, rss, swap] of procs) {
     mkdirSync(join(dir, String(pid)));
     // a comm with a space and a parenthesis, which a split on spaces would misread

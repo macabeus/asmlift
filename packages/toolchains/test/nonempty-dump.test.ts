@@ -5,9 +5,9 @@
 // this one, `nonEmptyDump` and its eight call sites were a mechanism no row could reach.
 // TOOLCHAIN-FREE by construction — the "objdump" and "cc" here are two-line shell scripts, so every
 // case runs on a hosted runner with no Docker, no IDO and no CodeWarrior.
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { TOOLCHAIN_TARGETS } from '@asmlift/core/target';
-import { chmodSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
 
@@ -17,7 +17,7 @@ import { nonEmptyDump } from '../src/compile';
 /** A stand-in binary that exits 0 after printing `out` verbatim (empty for the failure under
  *  test). The text goes through a file rather than the script body, so newlines survive. */
 const fakeBin = (name: string, out: string): string => {
-  const dir = mkdtempSync(join(tmpdir(), 'nonempty-dump-'));
+  const dir = processScratchDir('nonempty-dump-');
   const payload = join(dir, 'out.txt');
   writeFileSync(payload, out);
   const p = join(dir, name);
@@ -27,7 +27,7 @@ const fakeBin = (name: string, out: string): string => {
 };
 
 const anObject = (): string => {
-  const p = join(mkdtempSync(join(tmpdir(), 'nonempty-dump-obj-')), 'a.o');
+  const p = join(processScratchDir('nonempty-dump-obj-'), 'a.o');
   writeFileSync(p, 'not really an object');
   return p;
 };
@@ -71,7 +71,7 @@ describe('the dump steps this package runs', () => {
   // writes an empty object and an `objdump` that prints nothing, standing in for the real pair.
   test('a reference build whose disassembly is empty raises', async () => {
     const objdump = fakeBin('objdump', '');
-    const cc = join(mkdtempSync(join(tmpdir(), 'nonempty-dump-cc-')), 'cc');
+    const cc = join(processScratchDir('nonempty-dump-cc-'), 'cc');
     writeFileSync(cc, '#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then shift; : > "$1"; fi; shift; done\n');
     chmodSync(cc, 0o755);
     expect(existsSync(cc)).toBe(true);

@@ -15,12 +15,13 @@
 //
 // The asymmetry that licenses hashing generously: OVER-hashing costs a cold start, UNDER-hashing
 // serves a stale object.
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { chmodSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 
 import { commandStaticStamp, containerRuntimeNamedBy, templatePathOperands } from '../../src/compile-command';
+import { processScratchDir } from '../../src/scratch';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -31,7 +32,7 @@ afterEach(() => {
 
 /** A throwaway project holding `inc/k.h`. */
 function project(): { cwd: string; setK: (v: number) => void } {
-  const cwd = mkdtempSync(join(tmpdir(), 'candcache-dirflag-proj-'));
+  const cwd = processScratchDir('candcache-dirflag-proj-');
   roots.push(cwd);
   mkdirSync(join(cwd, 'inc'));
   const setK = (v: number): void => writeFileSync(join(cwd, 'inc/k.h'), `#define K ${v}\n`);
@@ -130,8 +131,8 @@ describe('a directory a compile flag names is MEASURED, whatever the operand loo
     // moves, so anything the digest picks up from the real path shows as a second namespace and
     // cold-starts every round.
     const p = project();
-    const a = mkdtempSync(join(tmpdir(), 'candcache-dirflag-a-'));
-    const b = mkdtempSync(join(tmpdir(), 'candcache-dirflag-bb-'));
+    const a = processScratchDir('candcache-dirflag-a-');
+    const b = processScratchDir('candcache-dirflag-bb-');
     roots.push(a, b);
     for (const d of [a, b]) {
       writeFileSync(join(d, 'k.h'), '#define K 3\n');
@@ -325,7 +326,7 @@ describe('an operand the SHELL spells differently than the scan does', () => {
 
   test('`-I ~/inc` — the SHELL expands the tilde before any compiler sees it', () => {
     const p = project();
-    const home = mkdtempSync(join(tmpdir(), 'candcache-dirflag-home-'));
+    const home = processScratchDir('candcache-dirflag-home-');
     roots.push(home);
     mkdirSync(join(home, 'inc'));
     writeFileSync(join(home, 'inc/k.h'), '#define K 3\n');

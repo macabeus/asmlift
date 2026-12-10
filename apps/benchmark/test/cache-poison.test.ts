@@ -6,9 +6,9 @@
 // `could not parse objdump output`, the shard exits nonzero, and a row that has been stable for
 // weeks looks like a decompiler regression. One such entry (of 642) cost a session its zero-flip
 // gate before this guard existed.
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { PPC_MWCC, TOOLCHAIN_TARGETS } from '@asmlift/core/target';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
@@ -23,7 +23,7 @@ const ALL_TOOLCHAIN_IDS = Object.keys(TOOLCHAINS) as ToolchainId[];
 // A stand-in for the real build step, counting its calls. `refC` is unique per test so the
 // content key is too, and nothing here touches a compiler.
 const fakeToolchain = (asm: string, objBytes = 'obj') => {
-  const obj = join(mkdtempSync(join(tmpdir(), 'cache-poison-')), 'a.o');
+  const obj = join(processScratchDir('cache-poison-'), 'a.o');
   writeFileSync(obj, objBytes);
   let calls = 0;
   return { tc: { ...TOOLCHAINS.agbcc, buildTarget: () => (calls++, { obj, asm }) }, calls: () => calls };
@@ -102,7 +102,7 @@ describe('cachedBuildTarget refuses an empty disassembly', () => {
 describe('the PPC dump cache does not serve an empty entry', () => {
   test('an empty ppcdump-* entry is a miss, not an AsmData with no sections', () => {
     // A UNIQUE object, so the content key cannot collide with any real row's.
-    const obj = join(mkdtempSync(join(tmpdir(), 'ppc-poison-')), 'a.o');
+    const obj = join(processScratchDir('ppc-poison-'), 'a.o');
     writeFileSync(obj, `ASMLIFT-CACHE-POISON-TEST-${process.pid}-${Math.random()}`);
     const entry = join(CACHE_DIR, `ppcdump-${sha(readFileSync(obj))}.txt`);
     written.push(entry);
@@ -135,9 +135,9 @@ describe('the PPC dump cache does not serve an empty entry', () => {
 // the two guards above miss is not a corner. The invariant is therefore stated over the CONTRACT,
 // and both tiers cross it.
 describe('the BuiltTarget invariant covers the real tier too', () => {
-  const obj = join(mkdtempSync(join(tmpdir(), 'checked-target-')), 'a.o');
+  const obj = join(processScratchDir('checked-target-'), 'a.o');
   writeFileSync(obj, 'obj');
-  const empty = join(mkdtempSync(join(tmpdir(), 'checked-target-')), 'empty.o');
+  const empty = join(processScratchDir('checked-target-'), 'empty.o');
   writeFileSync(empty, '');
 
   test('checkedTarget refuses either empty half and passes a good pair through', () => {
@@ -182,7 +182,7 @@ describe('the BuiltTarget invariant covers the real tier too', () => {
 // fixture is the same synthetic multi-`.text` ELF the scoping itself is pinned on.
 describe('a PPC dump is cached under the bytes it is a dump of', () => {
   const objectWith = (sections: number, names: readonly string[]): string => {
-    const p = join(mkdtempSync(join(tmpdir(), 'ppcdump-key-')), 'u.o');
+    const p = join(processScratchDir('ppcdump-key-'), 'u.o');
     writeFileSync(
       p,
       multiTextObject(

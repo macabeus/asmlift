@@ -12,6 +12,7 @@
 // `__MWERKS__` and the other macros only mwcceppc declares. So the preprocessor here is the compiler
 // itself (`ppcPreprocess`), run with the checkout mounted, under the wrapper the unit's own build
 // rule runs it under.
+import { scratchFor, withScratchDir } from '@asmlift/cli/scratch';
 import { unitLanguage } from '@asmlift/core/codegen-flags';
 import {
   MWCC_PPC_TOOLCHAIN,
@@ -24,7 +25,7 @@ import {
   ppcSectionScoped,
   ppcSymbolTableText,
 } from '@asmlift/toolchains';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -149,17 +150,22 @@ export const mwccCacheSpec = (
 });
 const cachedCandidate = dockerCachedBy(
   mwccCacheSpec,
-  (mwcc: MwccToolchainId, cflags: readonly string[], language: 'c' | 'c++') => (tu) => {
-    // ONE DIRECTORY PER CANDIDATE, leak and all — the rule kmc.ts and gcc272.ts follow, for the same
-    // measured reason: a path reused across compiles that the container reaches through the shared
-    // /tmp mount fails ~30% of the time with `c.o: No such file or directory`.
-    const dir = mkdtempSync(join('/tmp', 'bench-ppc-cand-'));
-    // The TU arrives whole: the ladder (compile/real.ts `scoringLadder`) decides what a context keeps of
-    // the function's own prototype, and a unit context has to keep it.
-    writeFileSync(join(dir, 'c.c'), tu);
-    compile(mwcc, dir, 'c.c', 'c.o', [...cflags, langFlag(language)], false);
-    return join(dir, 'c.o');
-  },
+  (mwcc: MwccToolchainId, cflags: readonly string[], language: 'c' | 'c++') => (tu) =>
+    // ONE DIRECTORY PER CANDIDATE — the rule kmc.ts and gcc272.ts follow, for the same measured
+    // reason: a path reused across compiles that the container reaches through the shared /tmp mount
+    // fails ~30% of the time with `c.o: No such file or directory`. The object's reader releases it
+    // (cli scratch.ts); a compile that throws, here.
+    scratchFor(
+      'bench-ppc-cand-',
+      (dir) => {
+        // The TU arrives whole: the ladder (compile/real.ts `scoringLadder`) decides what a context
+        // keeps of the function's own prototype, and a unit context has to keep it.
+        writeFileSync(join(dir, 'c.c'), tu);
+        compile(mwcc, dir, 'c.c', 'c.o', [...cflags, langFlag(language)], false);
+        return join(dir, 'c.o');
+      },
+      '/tmp',
+    ),
 );
 
 /** The real tier for ONE CodeWarrior build. Three of them compile GameCube rows and they differ in
@@ -191,18 +197,29 @@ export const mwccReal = (mwcc: MwccToolchainId): RealCompile => ({
     // unit) and is written in a dialect a host C parser only half reads. `-requireprotos` makes each
     // unprototyped call an error — the first of each function body, which is where CodeWarrior stops
     // reading that body.
-    const dir = mkdtempSync(join('/tmp', 'bench-ppc-protos-'));
-    writeFileSync(join(dir, 'u.c'), tu);
-    try {
-      ppcCompile(mwcc, dir, 'u.c', 'u.o', [...cflags, langFlag(language), '-requireprotos', '-msgstyle', 'parseable']);
-      return [];
-    } catch (e) {
-      const names = noPrototypeCalls((e as Error).message, tu);
-      if (names.length === 0) {
-        throw new Error(`mwcceppc failed: ${compilerDiagnostics((e as Error).message)}`);
-      }
-      return names;
-    }
+    return withScratchDir(
+      'bench-ppc-protos-',
+      (dir) => {
+        writeFileSync(join(dir, 'u.c'), tu);
+        try {
+          ppcCompile(mwcc, dir, 'u.c', 'u.o', [
+            ...cflags,
+            langFlag(language),
+            '-requireprotos',
+            '-msgstyle',
+            'parseable',
+          ]);
+          return [];
+        } catch (e) {
+          const names = noPrototypeCalls((e as Error).message, tu);
+          if (names.length === 0) {
+            throw new Error(`mwcceppc failed: ${compilerDiagnostics((e as Error).message)}`);
+          }
+          return names;
+        }
+      },
+      '/tmp',
+    );
   },
   vendoredContext(preprocessed, cflags, language): string {
     // m2c reads the context with a C parser, and two spellings a CodeWarrior unit is full of stop it
@@ -223,12 +240,18 @@ export const mwccReal = (mwcc: MwccToolchainId): RealCompile => ({
     if (bounds.length === 0) {
       return ctx;
     }
-    const dir = mkdtempSync(join('/tmp', 'bench-ppc-bounds-'));
     const probe = bounds.map((b, i) => `char __asmlift_bound_${i}[${b}];`).join('\n');
-    writeFileSync(join(dir, 'u.c'), `${ctx}\n${probe}\n`);
-    compile(mwcc, dir, 'u.c', 'u.o', [...cflags, langFlag(language)], false);
+    const symbols = withScratchDir(
+      'bench-ppc-bounds-',
+      (dir) => {
+        writeFileSync(join(dir, 'u.c'), `${ctx}\n${probe}\n`);
+        compile(mwcc, dir, 'u.c', 'u.o', [...cflags, langFlag(language)], false);
+        return ppcSymbolTableText(mwcc, dir, 'u.o');
+      },
+      '/tmp',
+    );
     const sizes = new Map(
-      [...ppcSymbolTableText(mwcc, dir, 'u.o').matchAll(/\s([0-9a-f]{8})\s+__asmlift_bound_(\d+)\s*$/gm)].map((m) => [
+      [...symbols.matchAll(/\s([0-9a-f]{8})\s+__asmlift_bound_(\d+)\s*$/gm)].map((m) => [
         bounds[Number(m[2])],
         Number.parseInt(m[1], 16),
       ]),
@@ -244,15 +267,20 @@ export const mwccReal = (mwcc: MwccToolchainId): RealCompile => ({
   },
   preprocess(cfg: RealProjectCfg, tu: string): string {
     const language = unitLanguage(cfg.unit, cfg.cflags);
-    const dir = mkdtempSync(join('/tmp', 'bench-ppc-vendor-'));
-    writeFileSync(join(dir, 'u.c'), `${alternativeTokenDefines(language)}${tu}`);
-    return ppcPreprocess({
-      mwcc,
-      root: cfg.root,
-      srcPath: join(dir, 'u.c'),
-      outPath: join(dir, 'u.i'),
-      argv: [...cfg.cppIncludes, ...(cfg.defines ?? []), langFlag(language)],
-      wrapper: unitCompileWrapper(cfg.root, cfg.unit, MWCCEPPC),
-    });
+    return withScratchDir(
+      'bench-ppc-vendor-',
+      (dir) => {
+        writeFileSync(join(dir, 'u.c'), `${alternativeTokenDefines(language)}${tu}`);
+        return ppcPreprocess({
+          mwcc,
+          root: cfg.root,
+          srcPath: join(dir, 'u.c'),
+          outPath: join(dir, 'u.i'),
+          argv: [...cfg.cppIncludes, ...(cfg.defines ?? []), langFlag(language)],
+          wrapper: unitCompileWrapper(cfg.root, cfg.unit, MWCCEPPC),
+        });
+      },
+      '/tmp',
+    );
   },
 });

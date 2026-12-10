@@ -31,11 +31,11 @@
 // so `SHAPING_SOURCES` is asserted directly: that half is a constant and needs no toolchain.
 import { refuseUnkeyedEnv, sha, toolchainFileChain } from '@asmlift/cli/candcache';
 import { loadedCodeDigest } from '@asmlift/cli/loaded-code';
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { TOOLCHAIN_TARGETS } from '@asmlift/core/target';
 import { TOOLCHAIN } from '@asmlift/toolchains';
 import { execFileSync, execSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, copyFileSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
 
@@ -45,7 +45,7 @@ const HARNESS = join(import.meta.dirname, '../src/compile');
 /** Building the namespace's file list resolves the installed agbcc and follows what it delegates
  *  to; where there is no agbcc there is nothing to measure and the module refuses, by design. */
 const HAVE_AGBCC = existsSync(TOOLCHAIN.agbcc);
-const scratch = (): string => mkdtempSync(join(tmpdir(), 'candcache-ns-'));
+const scratch = (): string => processScratchDir('candcache-ns-');
 const CANONICAL = TOOLCHAIN_TARGETS.agbcc.canonicalFlags;
 const CLT_CLANG = '/Library/Developer/CommandLineTools/usr/bin/clang';
 const OLD_SDK = '/Library/Developer/CommandLineTools/SDKs/MacOSX12.3.sdk';

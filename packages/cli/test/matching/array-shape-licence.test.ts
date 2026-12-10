@@ -25,13 +25,13 @@
 // arm-none-eabi-objcopy. Missing pieces skip GREEN, checkout-gate.ts style.
 import { loadDecompYaml } from '@match-kit/decomp-yaml/files';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
 
 import { compileFromCommand } from '../../src/compile-command';
 import { asmliftBlock } from '../../src/config';
+import { processScratchDir } from '../../src/scratch';
 import { KLEOD_CHECKOUT as CHECKOUT, kleodCheckoutGate } from './checkout-gate';
 
 const HAVE = kleodCheckoutGate(
@@ -109,7 +109,7 @@ describe.runIf(HAVE)('the ARRAY-SHAPE licence, compiled (checkout-gated)', () =>
       throw new Error('klonoa decomp.yaml lost its tools.asmlift.compiler key');
     }
     const compile = compileFromCommand(template, { cwd: CHECKOUT });
-    const dir = mkdtempSync(join(tmpdir(), 'asmlift-arrayshape-'));
+    const dir = processScratchDir('asmlift-arrayshape-');
     for (const [name, src] of SOURCES) {
       const obj = await compile(src, 'f', 'c');
       const bin = join(dir, `${name}.bin`);

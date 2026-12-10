@@ -7,19 +7,18 @@
 //     its `-o` output — so an object follows the compiler's directory as GCC 2.7.2's does;
 //   - `wibo` writes the program it was asked to run (CodeWarrior's `mwcceppc.exe`, a data file here),
 //     its flags and its input — so an object follows that program and the runner.
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   copyFileSync,
   existsSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test, vi } from 'vitest';
 
@@ -35,7 +34,7 @@ afterAll(() => {
   }
 });
 const scratch = (prefix: string): string => {
-  const d = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  const d = realpathSync(processScratchDir(prefix));
   roots.push(d);
   return d;
 };

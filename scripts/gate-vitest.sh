@@ -40,7 +40,10 @@ set -u
 
 log=$(mktemp "${TMPDIR:-/tmp}/gate-vitest.XXXXXX") || exit 2
 json="$log.json"
-trap 'rm -f "$log" "$json"' EXIT
+trap 'rm -f "$log" "$json" "$log.status"' EXIT
+# an interrupted gate exits, so the EXIT trap above removes its files too
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # A literal `--` is dropped: pnpm forwards the one in `pnpm test:root -- --maxWorkers 2`, and vitest
 # reads nothing after it as an option, so that run would start vitest's own default worker count

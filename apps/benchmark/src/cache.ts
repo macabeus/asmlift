@@ -18,6 +18,7 @@
 // bypasses both (candcache.ts reads it), because "bypass the benchmark's caches" has to mean all
 // of them or bisecting a suspect row still reads candidate objects off disk.
 import type { DecompilerResult } from '@asmlift/bench-schema';
+import { releaseScratch } from '@asmlift/cli/scratch';
 import { type AsmData, parseAsmData } from '@asmlift/core/frontend/asmdata';
 import type { TargetDescription } from '@asmlift/core/target';
 import { extractAsmData, mipsObjdumpText, ppcObjdumpText, scopedForDump } from '@asmlift/toolchains';
@@ -112,6 +113,8 @@ export function cachedBuildTarget(
   const tmp = `${oPath}.tmp${process.pid}`;
   copyFileSync(built.obj, tmp);
   renameSync(tmp, oPath);
+  // the build's own scratch directory, if it made one (a content-keyed directory is not one)
+  releaseScratch(built.obj);
   put(aPath, built.asm);
   return { obj: oPath, asm: built.asm };
 }

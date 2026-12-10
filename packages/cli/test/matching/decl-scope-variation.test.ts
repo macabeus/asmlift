@@ -22,13 +22,13 @@
 // arm-none-eabi-objcopy. Missing pieces skip GREEN, checkout-gate.ts style.
 import { loadDecompYaml } from '@match-kit/decomp-yaml/files';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
 
 import { compileFromCommand } from '../../src/compile-command';
 import { asmliftBlock } from '../../src/config';
+import { processScratchDir } from '../../src/scratch';
 import { KLEOD_CHECKOUT as CHECKOUT, kleodCheckoutGate } from './checkout-gate';
 
 const HAVE = kleodCheckoutGate(
@@ -117,7 +117,7 @@ describe.runIf(HAVE)('the DECLARATION-PLACEMENT variation (checkout-gated)', () 
       ['one', ONE],
     ] as const) {
       const obj = await compile(src, 'f', 'c');
-      const bin = join(mkdtempSync(join(tmpdir(), 'asmlift-declscope-')), `${name}.bin`);
+      const bin = join(processScratchDir('asmlift-declscope-'), `${name}.bin`);
       const r = spawnSync('arm-none-eabi-objcopy', ['-O', 'binary', obj, bin], { encoding: 'utf8' });
       if (r.status !== 0) {
         throw new Error(`objcopy failed for ${name}: ${r.stderr}`);

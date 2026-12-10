@@ -22,9 +22,9 @@
 // collapsed its two map modes onto one key would pass a suite made only of those.
 import type { BenchOutput } from '@asmlift/bench-schema';
 import { writeArtifactDir } from '@asmlift/bench-schema/artifact-fs';
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -744,12 +744,11 @@ describe('the raw-asm population', () => {
     // the hand rigs swept `checkouts/<project>/asm/{matchings,nonmatchings}` and
     // `checkouts/sa3/asm/non_matching`, on functions that are not dataset rows. Sorted, because
     // `--repeat` compares two runs and `readdirSync` order is a filesystem detail.
-    const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
-    const { tmpdir } = await import('node:os');
+    const { mkdirSync, writeFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const { asmFilesUnder } = await import('../src/run/sweep-driver');
 
-    const root = mkdtempSync(join(tmpdir(), 'sweep-asm-'));
+    const root = processScratchDir('sweep-asm-');
     mkdirSync(join(root, 'nonmatchings'));
     writeFileSync(join(root, 'zeta.s'), '');
     writeFileSync(join(root, 'alpha.s'), '');
@@ -943,7 +942,7 @@ describe('artifactRowIds reads the row ids without parsing the artifact', () => 
   /** A split artifact (bench-schema ./artifact) of `n` synthetic + `m` kleod rows, written by the
    *  real writer; `total` overrides the index's count. */
   const split = (n: number, m = 0, total = n + m): string => {
-    const dir = mkdtempSync(join(tmpdir(), 'asmlift-ids-'));
+    const dir = processScratchDir('asmlift-ids-');
     const out = {
       meta: { counts: { total, synthetic: n, real: m } },
       results: [...rowsOf(m, 'kleod'), ...rowsOf(n)],
@@ -952,7 +951,7 @@ describe('artifactRowIds reads the row ids without parsing the artifact', () => 
     return dir;
   };
   const legacy = (text: string): string => {
-    const dir = mkdtempSync(join(tmpdir(), 'asmlift-ids-'));
+    const dir = processScratchDir('asmlift-ids-');
     writeFileSync(join(dir, 'results.json'), text);
     return dir;
   };

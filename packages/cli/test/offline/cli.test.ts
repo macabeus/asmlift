@@ -1,12 +1,13 @@
 // CLI surface tests — offline (no toolchain: decompile-only via runCli, no compile/score).
 // The corpus fixtures live in @asmlift/core's test dir; read cross-package by path.
 import { TOOLCHAIN_TARGETS } from '@asmlift/core/target';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 
 import { detectName, runCli, scoreOf } from '../../src/main';
+import { processScratchDir } from '../../src/scratch';
 
 const corpus = (f: string) => readFileSync(join(import.meta.dirname, '../../../core/test/corpus', f), 'utf8');
 const run = (file: string, ...flags: string[]) => runCli([file, ...flags], corpus);
@@ -99,7 +100,7 @@ test('gaps exit 1 with markers; strict declines are tagged, not internal', async
 // unreadable file stays distinguishable from an unusable one. Why the refusals exist at all is
 // validatePrototypes' own contract (core/proto.ts) and is pinned there.
 const protoFile = (table: unknown) => {
-  const dir = mkdtempSync(join(tmpdir(), 'asmlift-proto-'));
+  const dir = processScratchDir('asmlift-proto-');
   const p = join(dir, 'p.json');
   writeFileSync(p, typeof table === 'string' ? table : JSON.stringify(table));
   return p;
@@ -148,7 +149,7 @@ test('--context: a header declaration decides a call as the same --proto entry d
   const asm =
     '\t.text\n\t.align\t2\n\t.globl\tf\n\t.type\t f,function\n\t.thumb_func\nf:\n\tpush\t{lr}\n\tmov\tr1, #3\n\tbl\tcallee\n\tpop\t{r1}\n\tbx\tr1\n';
   const f = (...flags: string[]) => runCli(['f.s', '--target', 'agbcc', ...flags], () => asm);
-  const ctx = join(mkdtempSync(join(tmpdir(), 'asmlift-ctx-')), 'ctx.h');
+  const ctx = join(processScratchDir('asmlift-ctx-'), 'ctx.h');
   writeFileSync(ctx, '# 1 "ctx.h"\nint callee(int v);\n');
   const viaContext = await f('--context', ctx);
   expect(viaContext.code).toBe(0);
@@ -174,7 +175,7 @@ test("--context: the function's own entry keeps a register the body reads past i
     '\t.text\n\t.align\t2\n\t.globl\tf\n\t.type\t f,function\n\t.thumb_func\nf:\n\tpush\t{lr}\n\tadd\tr0, r0, r2\n' +
     '\tbl\tcallee\n\tpop\t{r1}\n\tbx\tr1\n';
   const f = (...flags: string[]) => runCli(['f.s', '--target', 'agbcc', ...flags], () => asm);
-  const dir = mkdtempSync(join(tmpdir(), 'asmlift-ctx-'));
+  const dir = processScratchDir('asmlift-ctx-');
   const ctx = (own: string) => {
     const path = join(dir, `${own.length}.h`);
     writeFileSync(path, `# 1 "ctx.h"\nint callee(int v);\n${own}\n`);
