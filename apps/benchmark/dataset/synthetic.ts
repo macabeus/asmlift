@@ -9492,8 +9492,12 @@ export const SYNTHETIC: SynthSpec[] = [
   //   FURTHER GUARDS, nonmatch on both, the declared spelling worse where agbcc formed no ARRAY_REF:
   //     t_est_pidx (`p = g; p[i].f`, 2 -> 4), t_tw_cp2 (two arrays of two element types, 17 -> 23),
   //     freemonpal below (pokeemerald FreeMonIconPalette, index in its own statement, 2 -> 8).
-  //   CONTROLS that must keep the cast (a gate refuses each): pointer member, nested member, rank 2,
-  //     packed, union element, member array, bitfield, volatile array, enum member.
+  //   CONTROLS that must keep the cast (a gate refuses each): pointer member, rank 2, packed, union
+  //     element, member array, bitfield, volatile array, enum member. The packed element is laid out
+  //     since `packed` is read (proto-context.ts `packs`), and still keeps the cast: its u16 at byte
+  //     1 is read a byte at a time, which no member is. The nested member (t_cn_ry) was a control
+  //     until a member path through a nested struct or union was spelled (`declaredLeaves`), and
+  //     MATCHes either way.
   // A one-word struct or union element read bare (`struct { s32 a; } g[8]` -> `return g[a0];`) is a
   // noncompile on both sides and is not here.
   //
@@ -9649,6 +9653,70 @@ export const SYNTHETIC: SynthSpec[] = [
     symbols: STRESS_ARRAY_MAP,
     candidateContext: `${STRESS_ARRAY_PRELUDE}${decls}`,
   })),
+  // ── DECLARED STRUCT-ARRAY MEMBER: A NESTED UNION PATH AND A CONSTANT ELEMENT ──────────────────
+  // Two spellings past the rows above (core structure/memory-access.ts `declaredLeaves`,
+  // `declaredConstElement`), shaped on kleod's `gEntityInfo` (`struct EntityInfo` holding the packed
+  // `union EntityInfo_8`, which proto-context.ts lays out since it reads `packed`): a member inside a
+  // union arm, `g[i].v.split.hi`, and a member of one constant element, `g[13].vis`. agbcc compiles
+  // the constant element as the array's own pool word plus the byte, in the load's operand or
+  // computed past an immediate (`mov #0xbe; lsl #1; add`), and folds a cast's constant into the pool
+  // word (`.word g+0x17c`); `t_ce_fold` is that cast, the control that must keep it. Pinned to agbcc
+  // for the reason the family above is.
+  ...(
+    [
+      [
+        't_un_path',
+        'void t_un_path(u32 i, u8 x) { g_s2[i].v.split.hi = x; g_s2[i].x = 5; }',
+        ['struct', 'field', 'union', 'store', 'variable-index'],
+        { t_un_path: { params: ['u32', 'u8'], returnsVoid: true } },
+      ],
+      [
+        't_un_read',
+        'u32 t_un_read(u32 i) { return g_s2[i].v.split.lo + g_s2[i].x; }',
+        ['struct', 'field', 'union', 'load', 'variable-index'],
+        { t_un_read: { params: ['u32'], returns: 'u32' } },
+      ],
+      [
+        't_ce_k13',
+        'void t_ce_k13(u8 v) { g_ce[13].vis = v; }',
+        ['struct', 'field', 'store'],
+        { t_ce_k13: { params: ['u8'], returnsVoid: true } },
+      ],
+      [
+        't_ce_k0',
+        'u32 t_ce_k0(void) { return g_ce[0].vis + g_ce[1].x; }',
+        ['struct', 'field', 'load'],
+        { t_ce_k0: { returns: 'u32' } },
+      ],
+      [
+        't_ce_k13h',
+        'void t_ce_k13h(u16 v) { g_ce[13].y = v; }',
+        ['struct', 'field', 'store'],
+        { t_ce_k13h: { params: ['u16'], returnsVoid: true } },
+      ],
+      [
+        't_ce_fold',
+        'void t_ce_fold(u8 v) { ((u8 *)g_ce)[380] = v; }',
+        ['store', 'cast'],
+        { t_ce_fold: { params: ['u8'], returnsVoid: true } },
+      ],
+    ] satisfies [string, string, string[], Prototypes][]
+  ).map(([sym, fn, features, proto]): SynthSpec => {
+    const decls =
+      'union __attribute__((packed)) V { struct __attribute__((packed)) { u8 lo; u8 hi; } split; u16 all; };\n' +
+      'struct S2 { u32 p; u16 x; union V v; u8 b; u8 pad[3]; };\nextern struct S2 g_s2[8];\n' +
+      'struct CE { u16 x; u16 y; u8 pad[12]; u8 vis; u8 more[11]; };\nextern struct CE g_ce[20];';
+    return {
+      sym,
+      src: `${STRESS_ARRAY_PRELUDE}${decls}\n${fn}`,
+      features: ['array', 'global', ...features],
+      toolchains: ['agbcc'],
+      ctx: `${STRESS_ARRAY_PRELUDE}${decls}\n${fn.slice(0, fn.indexOf('{')).trimEnd()};`,
+      proto: { ...STRESS_ARRAY_CALLEES, ...proto },
+      symbols: STRESS_ARRAY_MAP,
+      candidateContext: `${STRESS_ARRAY_PRELUDE}${decls}`,
+    };
+  }),
   // pokeemerald src/pokemon_icon.c FreeMonIconPalette with its declarations (include/sprite.h,
   // include/pokemon_icon.h): the table index is its own statement, so agbcc loads the table base
   // after it, as a pointer sum would; the declared spelling hoists the base load above the index.
@@ -10610,6 +10678,22 @@ export const SYNTHETIC: SynthSpec[] = [
     features: ['global', 'pointer', 'array', 'struct', 'variable-index'],
     toolchains: ['agbcc'],
     ctx: 'u8 pmarr2(s32 i, s32 j);',
+    symbols: PROBE_GRID_MAP,
+  },
+  {
+    // A struct-array element one ROW of the rank-2 member (core structure/memory-access.ts
+    // `pointeeRowElement`): agbcc materialises each row's base (`add #0xf`, `add #0x8`) before it
+    // adds the scaled index, which raise/struct-arrays.ts reads as an 8-byte element at that base,
+    // `((struct Elem0 *)((u8 *)gBlob + 15))[i]`. Shaped on kleod:WorldMapScreenIsValidPath:agbcc's
+    // `gFileProgressData->levelInfo[mapIndex][7]` and `[mapIndex + 1][0]`.
+    sym: 'pmrow',
+    src:
+      'struct Blob2 { u8 unk0; u8 unk1; u8 unk2; u8 unk3; u8 unk4; u8 unk5; u8 unk6; u8 unk7; u8 unk8[6][8]; s32 unk38; };\n' +
+      'extern struct Blob2 *gBlob;\n' +
+      'u32 pmrow(s32 i){ return gBlob->unk8[i][7] + gBlob->unk8[i + 1][0]; }',
+    features: ['global', 'pointer', 'array', 'struct', 'variable-index'],
+    toolchains: ['agbcc'],
+    ctx: 'u32 pmrow(s32 i);',
     symbols: PROBE_GRID_MAP,
   },
   {
