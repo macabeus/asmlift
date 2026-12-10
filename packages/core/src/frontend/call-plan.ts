@@ -160,7 +160,12 @@ export interface CallDeclarations {
   readonly callClobbers: readonly string[];
   /** whether a declaration rules out a struct returned through a hidden pointer at argument 0
    *  (`returnsWithoutHiddenPointer`, aggregate.ts), or, where none declares the callee's return, its
-   *  own compiled body does (`CalleeReturnsNoHiddenPointer`, frontend/callee-body.ts) */
+   *  own compiled body does (`CalleeReturnsNoHiddenPointer`, frontend/callee-body.ts). A call to the
+   *  function under lift that nothing declares, stated or the context's own entry, is answered by
+   *  the lift: the definition it prints declares that callee, so what its body writes through
+   *  argument 0 is what the call writes there, as the machine's hidden-pointer callee did
+   *  (frontend/frame-objects.ts `hiddenReturnPointerStands`). `finishLift` holds it to calls that
+   *  pass as many arguments as that definition takes. */
   returnsWithoutHiddenPointer(callee: string): boolean;
   /** the callee's declared argument widths, for a frontend that places them before it lowers the
    *  call; null where no declaration sizes them */
@@ -1510,9 +1515,12 @@ export function callDeclarations(
   };
   return {
     callClobbers,
-    // a declaration, or else the callee's own body (one declared to return a struct is not read)
+    // a declaration, or else the callee's own body (one declared to return a struct is not read),
+    // or else, for a call to the function under lift that nothing declares, this lift
     returnsWithoutHiddenPointer: (callee) =>
-      returnsWithoutHiddenPointer(callee, prototypes, target) || calleeReturnsNoHiddenPointer?.(callee) === true,
+      returnsWithoutHiddenPointer(callee, prototypes, target) ||
+      calleeReturnsNoHiddenPointer?.(callee) === true ||
+      (callee === name && !Object.hasOwn(prototypes, name) && ownDeclaration() === undefined),
     declaredCall,
     declaredParams,
     plan,

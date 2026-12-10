@@ -1338,7 +1338,14 @@ struct through `pop {r1}; bx r1` with r0 still the pointer, at -O0 to -Os, so a 
 It only ever rules a struct out, so a declared struct return is never read off a body. A
 hand-written body that ends `pop {r0}; bx r0` after filling a struct is read the same way, and the
 two readings of its caller are the same bytes and the same machine behaviour, since an agbcc caller
-never reads r0 after a struct return.
+never reads r0 after a struct return. A third answer joins them there, for a call to the function
+under lift that nothing declares, stated or the context's own entry: the lift answers it, since the
+definition it prints is that callee's declaration, and with argument 0 a parameter its body writes
+through, what the call writes into the object is what the hidden-pointer callee wrote (agbcc's
+`struct S f(int n)` calling itself on `t` and its out-parameter twin are the same bytes). The frame
+audit asks it only of calls that pass as many arguments as that definition takes
+(frontend/finish.ts `ownCallsTakeOwnParams`): a guessed arity drops a parameter passed on unchanged
+in its register.
 
 **L1 — the call's value is the struct.** A memory return types the call's result as the declared
 struct, laid out on the target (`aggregateType`), with a field for each member the IR can type and

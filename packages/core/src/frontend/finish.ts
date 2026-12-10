@@ -14,7 +14,7 @@
  *  NOTHING HERE DECODES, and nothing here refuses by itself: every refusal is a shared pass's
  *  (frontend/frame-objects.ts, frontend/dead-reads.ts) or a caller's hook (`refuseBeforeAudit`,
  *  `refuseLast`), each at the place in the sequence its frontend asked it before. */
-import type { Fn } from '../ir/core';
+import { type Block, type Fn, callArgs, calleeName } from '../ir/core';
 import type { FnProto } from '../proto';
 import type { ContextGlobals } from '../proto-context';
 import type { SymbolMap } from '../symbols';
@@ -39,15 +39,7 @@ import { type ArgSlots, type SsaBuilder, abiSortEntryParams } from './ssa';
  *  way — the function, its target, its declarations and the relift's object — `finishLift` fills. */
 export type FrameAuditFacts = Omit<
   FrameObjectAudit,
-  | 'name'
-  | 'irBlocks'
-  | 'returnsWithoutHiddenPointer'
-  | 'answersOwnCalls'
-  | 'symbols'
-  | 'target'
-  | 'oneObject'
-  | 'gates'
-  | 'reliftGates'
+  'name' | 'irBlocks' | 'returnsWithoutHiddenPointer' | 'symbols' | 'target' | 'oneObject' | 'gates' | 'reliftGates'
 >;
 
 /** What the dead-read pin reads that differs by frontend (`DeadReadFacts`); the function's name, its
@@ -61,10 +53,6 @@ export interface LiftFinish {
   ssa: Pick<SsaBuilder, 'fn' | 'irBlocks' | 'paramReg' | 'frameWrites'>;
   /** the function's own declaration, as the dead-read pin reads it (`prototypes[name]`) */
   own: FnProto | undefined;
-  /** the function's own declaration, stated or the context's, returns a struct or union
-   *  (`declaresAggregateReturn`): a call to itself is then not answered by its lift's reading of
-   *  argument 0 (`FrameObjectAudit.answersOwnCalls`) */
-  ownReturnsAggregate: boolean;
   calls: Pick<CallDeclarations, 'declaredCall' | 'returnsWithoutHiddenPointer' | 'heldAtUndeclaredCall'>;
   symbols: SymbolMap | undefined;
   context: ContextGlobals | undefined;
@@ -96,6 +84,17 @@ export interface LiftFinish {
   statics: LocalStatics | undefined;
 }
 
+/** Whether every call the function makes to itself passes as many arguments as its definition takes
+ *  (the entry block's parameters). A call to the function under lift is typed by the definition
+ *  printed for it, so an answer about it (`CallDeclarations.returnsWithoutHiddenPointer`) holds
+ *  only where the two agree: a guessed arity drops a parameter passed on unchanged in its register
+ *  (agbcc's `t = f(n - 1, m)` sets r1 alone) and takes a stale copy left in one past the last, and
+ *  the call then does not compile. */
+function ownCallsTakeOwnParams(name: string, irBlocks: readonly Block[]): boolean {
+  const params = irBlocks[0].params.length;
+  return irBlocks.every((b) => b.ops.every((op) => calleeName(op) !== name || callArgs(op).length === params));
+}
+
 /** Run the end of a lift on its finished SSA (see the module comment): the Fn, or the audit's ask
  *  for a relift. */
 export function finishLift(f: LiftFinish): Fn | FrameObjectRelift {
@@ -120,8 +119,8 @@ export function finishLift(f: LiftFinish): Fn | FrameObjectRelift {
       name,
       irBlocks,
       ...f.frame(),
-      returnsWithoutHiddenPointer: calls.returnsWithoutHiddenPointer,
-      answersOwnCalls: !f.ownReturnsAggregate,
+      returnsWithoutHiddenPointer: (callee) =>
+        calls.returnsWithoutHiddenPointer(callee) && (callee !== name || ownCallsTakeOwnParams(name, irBlocks)),
       symbols: auditSymbols,
       target,
       oneObject,

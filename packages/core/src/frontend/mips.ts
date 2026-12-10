@@ -24,7 +24,7 @@ import { ownArgumentWordsOn, ownLeadingWordParamsOn } from '../aggregate';
 import { type Block, Fn, Op, Successor, Value, mkOp, mkValue } from '../ir/core';
 import { NEGATED_FCMP, NEGATED_ICMP, type Opcode } from '../ir/opcodes';
 import { T } from '../ir/types';
-import { type Prototypes, declaresAggregateReturn, declaresVoidReturn, ownReturnWidth, wordsOf } from '../proto';
+import { type Prototypes, declaresVoidReturn, ownReturnWidth, wordsOf } from '../proto';
 import type { ContextGlobals } from '../proto-context';
 import type { SymbolMap } from '../symbols';
 import { O32_REGISTER_ALIASES, type TargetDescription } from '../target';
@@ -3539,7 +3539,6 @@ function liftOnce(
     target,
     ssa,
     own: prototypes[name],
-    ownReturnsAggregate: declaresAggregateReturn(prototypes[name] ?? options.contextOwnProto?.proto),
     calls,
     symbols,
     context,

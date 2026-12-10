@@ -680,9 +680,29 @@ describe('a function that itself returns a struct', () => {
     expect(() => decompile('sr', sr.replace('\tbl\tsr', '\tbl\tmk'), ARMV4T_AGBCC, {})).toThrow(
       /`mk` takes it at argument 0 and nothing says what that callee returns/,
     );
-    // …and so does its own call where its own declaration returns the struct: the lift then prints
-    // that return, and its own call would hand the object to a function declared to take `s32`
-    expect(() => decompile('sr', sr, ARMV4T_AGBCC, { ownContextProto: S12 })).toThrow(
+  });
+
+  // A declaration of its own, stated or the context's, is the one the definition prints, and the
+  // call need not fit it: the context's struct return, the visible parameters of `struct S sr(int)`
+  // with the hidden pointer left out (the call printed at that arity, `sr(sp0)`), a return the
+  // lift cannot size
+  test.each<[string, DecompileOptions]>([
+    ['the context returns the struct', { ownContextProto: S12 }],
+    ['a stated one gives only the visible parameters', { prototypes: { sr: { params: ['s32'] } } }],
+    ['a stated one returns a name nothing lays out', { prototypes: { sr: { params: ['s32'], returns: 'S' } } }],
+  ])('…and declines where %s', (_, options) => {
+    expect(() => decompile('sr', sr, ARMV4T_AGBCC, options)).toThrow(
+      /`sr` takes it at argument 0 and nothing says what that callee returns/,
+    );
+  });
+
+  // agbcc `struct S fm(int n, int m){ … t = fm(n - 1, m); … t.a = m; … }`: `m` stays in r2 for the
+  // call, so the guessed arity reads `fm(sp0, a1 - 1)` against the three parameters printed — a call
+  // that does not compile, so the lift's reading does not answer it
+  test('…and declines where its own call passes fewer arguments than it takes', () => {
+    const fm = sr.replace('\tmov\tr0, #0x0\n\tstr\tr0, [sp]\n', '\tstr\tr2, [sp]\n');
+    expect(fm).not.toBe(sr);
+    expect(() => decompile('sr', fm, ARMV4T_AGBCC, {})).toThrow(
       /`sr` takes it at argument 0 and nothing says what that callee returns/,
     );
   });

@@ -4972,8 +4972,8 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern void h(void);\nvoid sretbody_void(unsigned char *src);',
     proto: { sretbody_void: { returnsVoid: true }, h: { params: [], returnsVoid: true } },
   },
-  // A CALL TO THE FUNCTION UNDER LIFT IS ANSWERED BY THE LIFT ITSELF (frontend/frame-objects.ts
-  // `hiddenReturnPointerStands`, `answersOwnCalls`). `sretbody_self` hands its own frame object `t` to a
+  // A CALL TO THE FUNCTION UNDER LIFT IS ANSWERED BY THE LIFT ITSELF (frontend/call-plan.ts
+  // `returnsWithoutHiddenPointer`, asked by frame-objects.ts `hiddenReturnPointerStands`). `sretbody_self` hands its own frame object `t` to a
   // call to itself at argument 0, which with nothing declaring it is the same caller bytes as a struct
   // returned through memory, which the frame audit refuses for any other callee. Here the callee's
   // reading is the one this lift prints: argument 0 a pointer its body writes through, so `t` is what
@@ -5003,6 +5003,21 @@ export const SYNTHETIC: SynthSpec[] = [
       'struct S sretbody_selfret(int n)\n{\n    struct S t;\n    if (n > 0) {\n' +
       '        t = sretbody_selfret(n - 1);\n        t.a += 1;\n' +
       '    } else {\n        t.a = 0; t.b = n; t.c = gk;\n    }\n    return t;\n}',
+    features: ['struct-return'],
+    toolchains: [...FIVE],
+    ctx: 'struct S { int a, b, c; };\nextern int gk;',
+  },
+  // …and where the call passes on a parameter unchanged in its register: `m` stays where it arrived,
+  // so a guessed arity drops it and the call would not fit the definition the lift prints. The lift's
+  // reading answers only a call that passes as many arguments as that definition takes
+  // (frontend/finish.ts `ownCallsTakeOwnParams`).
+  {
+    sym: 'sretbody_selfarg',
+    src:
+      'struct S { int a, b, c; };\nextern int gk;\n' +
+      'struct S sretbody_selfarg(int n, int m)\n{\n    struct S t;\n    if (n > 0) {\n' +
+      '        t = sretbody_selfarg(n - 1, m);\n        t.a += 1;\n' +
+      '    } else {\n        t.a = m; t.b = n; t.c = gk;\n    }\n    return t;\n}',
     features: ['struct-return'],
     toolchains: [...FIVE],
     ctx: 'struct S { int a, b, c; };\nextern int gk;',
