@@ -1087,6 +1087,37 @@ describe('a POINTER global with a known POINTEE spells the interior as gPtr->mem
     expect(flat).toContain('gPtr->grid[a0 + (a2 << 3)]');
   });
 
+  // A struct-array element (raise/struct-arrays.ts) one ROW wide, at a constant past the pointer's
+  // value: agbcc's own code for `u32 m(u32 i) { return gP->grid[i][7] + gP->grid[i + 1][0]; }`
+  // against `struct { u8 a[8]; u8 grid[6][8]; } *gP`, which materialises each row's base (`add #0xf`,
+  // `add #0x8`) before it adds the scaled index. The cast spelling, `((struct E0 *)((u8 *)gP +
+  // 15))[i].f`, compiles to a load displacement instead (`ldrb r0, [r1, #0xf]`), which keeps it.
+  const rowAt8 = [{ name: 'grid', offset: 8, size: 48, elemSize: 1, elemSigned: false, length: 48, dims: [6, 8] }];
+  const ROWS =
+    '\tldr\tr1, .L1\n\tldr\tr2, [r1]\n\tlsl\tr3, r0, #0x3\n\tadd\tr1, r2, #0\n\tadd\tr1, r1, #0xf\n' +
+    '\tadd\tr1, r1, r3\n\tldrb\tr1, [r1]\n\tadd\tr0, r0, #0x1\n\tlsl\tr0, r0, #0x3\n\tadd\tr2, r2, #0x8\n' +
+    '\tadd\tr2, r2, r0\n\tldrb\tr0, [r2]\n\tadd\tr1, r1, r0\n\tadd\tr0, r1, #0\n\tbx\tlr\n.L1:\n\t.word\t0x03001234\n';
+  const DISPLACED =
+    '\tadd\tr1, r0, #0\n\tldr\tr0, .L1\n\tldr\tr0, [r0]\n\tlsl\tr1, r1, #0x3\n\tadd\tr1, r1, r0\n' +
+    '\tldrb\tr0, [r1, #0xf]\n\tldrb\tr1, [r1, #0x10]\n\tadd\tr0, r0, r1\n\tbx\tlr\n.L1:\n\t.word\t0x03001234\n';
+
+  test('a struct-array element one row of a rank-2 member is that row, at the column the constant names', () => {
+    const src = run('f', ROWS, mapOf([[0x03001234, pointee(rowAt8)]]));
+    expect(src).toContain('gPtr->grid[a0][7]');
+    expect(src).toContain('gPtr->grid[a0 + 1][0]');
+    expect(src).not.toContain('struct Elem');
+  });
+
+  test('a row element whose constant rides the load displacement, or another stride, keeps the cast', () => {
+    expect(run('f', DISPLACED, mapOf([[0x03001234, pointee(rowAt8)]]))).not.toContain('->grid');
+    // rows of 4 are not the 8-byte element the asm strides by
+    const rows4 = [{ ...rowAt8[0], dims: [12, 4] }];
+    expect(run('f', ROWS, mapOf([[0x03001234, pointee(rows4)]]))).not.toContain('->grid');
+    // a member the map states no rank for is not split into rows
+    const flat = [{ ...rowAt8[0], dims: undefined }];
+    expect(run('f', ROWS, mapOf([[0x03001234, pointee(flat)]]))).not.toContain('->grid');
+  });
+
   test('a rank the residual cannot be split along still spells every subscript, never a row', () => {
     // One flat counter walking the whole member: no term rides the declared row stride, so the row
     // subscript comes out the literal 0. `->grid[0][i]` is the SAME address the byte arithmetic

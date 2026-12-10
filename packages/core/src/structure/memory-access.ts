@@ -550,6 +550,79 @@ function pointeeElement(
   };
 }
 
+/** `gPtr->arr[i + r][c…]` for a member of a struct-array element (raise/struct-arrays.ts) whose base
+ *  is a pointer global's value plus a constant, `((struct Elem0 *)((u8 *)gPtr + 15))[i].field_0`,
+ *  where the element is one ROW of a multidimensional array member of the pointee the map declares:
+ *  the element stride is the member's outermost row stride, the access is one element of the member
+ *  (width and extension), and the constant lands inside the member. The row the constant starts in
+ *  adds to the index; the rest of it is the column. Null otherwise, and the cast stands.
+ *
+ *  The same two channels {@link pointeeElement} reads decide it: agbcc materialises the member's
+ *  base (`add r0, #0xf` and then the scaled index) for `gPtr->levelInfo[i][7]`, and takes the cast
+ *  form's constant into the load's displacement (`ldrb r0, [r1, #0xf]`), so the rule is taken only
+ *  where the element's own byte is 0 — the constant is all in the base. Compiled at agbcc -O2 against
+ *  `u8 levelInfo[6][8]` at byte 8, the two spellings are those two objects; gcc 2.7.2 and
+ *  gcc2.7.2kmc put the constant in the displacement for both, so a lift of theirs keeps the cast.
+ *  The rank must be the map's and the declaration's, as {@link pointeeElement} requires. */
+function pointeeRowElement(
+  baseExpr: Expr,
+  idxExpr: Expr,
+  stride: number,
+  access: IrType | undefined,
+  isStore: boolean,
+  sym: SymRenderCtx,
+): Expr | null {
+  const pg = ptrGlobalBase(baseExpr, (n) => sym.info(n)?.shape === 'pointer');
+  if (pg === null || pg.idx !== null || access?.kind !== 'int') {
+    return null;
+  }
+  const width = access.width / 8;
+  const p = spellablePointee(pg.name, sym);
+  const f = p?.fields.find(
+    (m) => isArrayField(m) && m.elemSize === width && m.offset <= pg.byte && pg.byte < m.offset + m.size,
+  );
+  if (!p || !f || f.dims === undefined || !spellsAccessType(f.elemSigned, width, access.signed)) {
+    return null;
+  }
+  if (!memberQualsAllow(f, p.const, isStore)) {
+    return null;
+  }
+  const inner = structFieldInnerExtents(f);
+  const decl = declaredArrayShape(f);
+  if (
+    inner === null ||
+    inner.length === 0 ||
+    decl.extents.length !== inner.length + 1 ||
+    !typeEquals(decl.elem, T.int(width * 8, f.elemSigned!))
+  ) {
+    return null;
+  }
+  const rowStride = inner.reduce((n, d) => n * d, width);
+  const rel = pg.byte - f.offset;
+  if (rowStride !== stride || rel % width !== 0) {
+    return null;
+  }
+  const row = Math.floor(rel / rowStride);
+  // the column, split over the inner extents, innermost last
+  let k = (rel - row * rowStride) / width;
+  const columns: Expr[] = [];
+  for (const d of [...inner].reverse()) {
+    columns.unshift({ k: 'const', value: k % d });
+    k = Math.floor(k / d);
+  }
+  const subscripts = [addOffset(idxExpr, row), ...columns];
+  return {
+    k: 'index',
+    base: { k: 'field', base: { k: 'var', name: pg.name }, name: f.name },
+    idx: subscripts[subscripts.length - 1],
+    width,
+    signed: access.signed,
+    lead: subscripts.slice(0, -1),
+    // as pointeeElement states it: the base is a `field` off an untyped `var`
+    baseElem: T.int(width * 8, f.elemSigned!),
+  };
+}
+
 /** `gPtr->member` for an access through a pointer global's value, or null when the offset is not
  *  provably ONE member's (see the block comment above). A VARIABLE index is not this rule's
  *  constant-offset question at all and is handed to {@link pointeeElement}, which decides it on
@@ -1303,6 +1376,14 @@ export function arrayAccess(
     };
   }
   if (fieldOff !== undefined) {
+    // a row of a multidimensional member of a pointer global's pointee (pointeeRowElement)
+    if (sym && fieldOff === 0) {
+      const field = bt.kind === 'ptr' && bt.to.kind === 'struct' ? bt.to.fields.find((f) => f.off === 0) : undefined;
+      const row = pointeeRowElement(baseExpr, idxExpr, elemSize, field?.type, how.isStore, sym);
+      if (row !== null) {
+        return row;
+      }
+    }
     // the array the context declares, subscripted itself: agbcc's ARRAY_REF object (see above)
     if (baseExpr.k === 'addr') {
       const declared = declaredElementMember(baseExpr.name, bt, idxExpr, fieldOff, elemSize, signed, sym, how);
