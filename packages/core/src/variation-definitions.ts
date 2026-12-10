@@ -1163,6 +1163,31 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
     implementedIn: STRUCTURE,
     seeAlso: ['tail-copies'],
   },
+  'loop-in-arg': {
+    title: 'Loop variable kept in its parameter',
+    summary: 'a loop variable whose first value is a parameter is assigned in that parameter instead of a copy',
+    detail:
+      'A loop variable that starts from a parameter is written by default as a fresh local the parameter is ' +
+      'copied into before the loop (`r = a; do { r = r - …; } while (…);`). This writes the loop on the ' +
+      'parameter itself (`do { a = a - …; } while (…);`), where nothing else still reads the parameter.',
+    compilerBehavior:
+      'agbcc gives the copy a register of its own and moves the parameter into it ahead of the loop, so where ' +
+      'the source assigned the parameter in place that copy is missing or lands elsewhere. IDO and gcc 2.7.2 ' +
+      'keep the parameter in place by default, so they are never offered this.',
+    offeredWhen: {
+      when: 'Structuring this lift without it gave a loop variable a fresh name where it could have kept the name of the value it starts from.',
+      decidedBy: { symbol: 'STRUCTURE_VARIATIONS', file: RANK_VARIATIONS },
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: 's32 example(s32 a, s32 b, u8 n) { @ }',
+      before: 's32 r; u8 i; r = a; i = n; do { r = r - ((r - b) >> 2); i--; } while (i != 255); return r;',
+      after: 'do { a = a - ((a - b) >> 2); n--; } while (n != 255); return a;',
+      note: 'both spellings run the same loop; only where the parameter lives differs',
+    },
+    implementedIn: STRUCTURE,
+    seeAlso: ['fresh-merge'],
+  },
 
   // ── respell ─────────────────────────────────────────────────────────────────────────────────
   unmerge: {

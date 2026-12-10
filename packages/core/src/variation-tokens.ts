@@ -99,6 +99,7 @@ const TOKENS = [
   { name: 'for-continue', variationKind: 'structure' },
   { name: 'for-steps', variationKind: 'structure' },
   { name: 'case-goto', variationKind: 'structure' },
+  { name: 'loop-in-arg', variationKind: 'structure' },
   // respell: the structured tree rewritten
   { name: 'unmerge', variationKind: 'respell' },
   { name: 'case-end-goto', variationKind: 'respell' },
