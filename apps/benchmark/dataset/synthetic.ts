@@ -24510,10 +24510,11 @@ export const SYNTHETIC: SynthSpec[] = [
   //     but r3's 3, which only the call reads, proves four words over the untouched r0
   //     (frontend/call-arity.ts `fallbackArgc`, a proof past the lowest set register; stkword_gapk).
   //   stkword_gapk: that call with no body in the unit: the caller's own bytes decide the gap. agbcc
-  //     lifts; O32 and PowerPC decide nothing past the lowest set register (a register in between
-  //     may be a hole the ABI leaves), so ido7.1 decides at the load and the rest decline.
+  //     lifts (match). O32 and PowerPC decide nothing past the lowest set register, where a1 / r4 in
+  //     between is the odd word an 8-byte argument skips, a hole a discarded read may fill; every
+  //     other cell declines on the untouched first register, ido7.1 included (measured 2026-12-10).
   //   stkword_gaprd: CONTROL, its fourth argument a load too: nothing the call alone reads proves
-  //     the gap, so it declines wherever a load decides nothing (ido7.1 may lift).
+  //     the gap, so it declines on all five toolchains (measured 2026-12-10).
   // O32 reads an exact body too (frontend/mips.ts `mipsLiftsIncomingStackAsParams`), where the callee's
   // lift reads every argument register (frontend/callee-body.ts `readsEveryArgReg`: an 8-aligned
   // argument may leave one empty), and the caller writes each register or passes on its own declared
