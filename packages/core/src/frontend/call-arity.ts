@@ -188,20 +188,19 @@ export function fallbackArgc(
   // land in it, while r3's 3, which only the call reads, proves four words. So the run is cut into
   // stretches, each ending at a proven register that covers the unproven ones below it: from the
   // lowest register not yet covered, the highest one in the run that is proven ends the stretch, and
-  // the scan goes on past it. Past the first stretch, taking the highest proof covers whatever any
-  // other choice covers. `g4(x, 5, gC, 3)` is `ldr r2,[r1]; mov r1,#5; mov r3,#3`: r1's 5 decides
-  // the gap, and r3 covers the load in r2.
+  // the scan goes on past it. Taking the highest proof covers whatever any other choice covers.
+  // `g4(x, 5, gC, 3)` is `ldr r2,[r1]; mov r1,#5; mov r3,#3`: r3's 3 decides the gap and covers r1's
+  // 5 and the load in r2.
   //
-  // THE FIRST STRETCH CARRIES THE GAP, AND THE REGISTER RIGHT ABOVE IT IS ASKED FIRST. Where its
-  // value proves it an argument, that proof binds the gap: the value is owed a sole reader
-  // (`SsaBuilder.requireSoleReader`), and one something else reads refuses the call, whatever a
-  // higher register proves. Only a register that proves nothing outright (a load, an incoming value)
-  // lets a higher one decide the gap. A register a stretch covers owes no reader of its own, so a
-  // proof higher up decides only where the lowest one could not have. Each register a stretch covers must be one the ABI never leaves
-  // empty below a filled one (`decideGap`): at the odd word an 8-byte argument skips (O32 a1, PowerPC
-  // r4/r6/r8) the top two set registers may be one such argument with the hole below them, so such a
-  // register is never covered, and must be proven on its own. A register no proof covers ends the
-  // count where it lies at or past what the callee reads (`bound`), and otherwise refuses.
+  // THE FIRST STRETCH CARRIES THE GAP, and it is scanned top-down like every other: the proof that
+  // ends it decides the gap too. Only that proof owes its value a sole reader
+  // (`SsaBuilder.requireSoleReader`). The registers it covers are arguments by in-order fill whatever
+  // else reads them, so `t = gB * 3; gZ = t; g4(x, t, gC, 3)` lifts on r3's 3 although the store
+  // reads r1's t. Each register a stretch covers must be one the ABI never leaves empty below a
+  // filled one (`decideGap`): at the odd word an 8-byte argument skips (O32 a1, PowerPC r4/r6/r8)
+  // the top two set registers may be one such argument with the hole below them, so such a register
+  // is never covered, and must be proven on its own. A register no proof covers ends the count where
+  // it lies at or past what the callee reads (`bound`), and otherwise refuses.
   //
   // Where the gap lies past what the callee reads, only the register right above it is asked to
   // decide it, and failing that the count stops below the gap: no proof higher up overrides a count
@@ -239,10 +238,8 @@ export function fallbackArgc(
         const gap = lo === k ? argRegs.slice(gapAt, k) : [];
         // whether register `j` is proven an argument over the uncovered ones below it
         const asks = (j: number) => opts.decide?.(gap, argRegs[j], refuse, argRegs.slice(lo, j)) === true;
-        // the register right above the gap is asked first, as where nothing above it is set, and
-        // its proof binds the gap: only where it proves nothing does a higher one decide the gap
-        let proven = lo === k && asks(k) ? k : -1;
-        for (let j = end - 1; proven < 0 && j >= (lo === k ? k + 1 : lo); j--) {
+        let proven = -1;
+        for (let j = end - 1; proven < 0 && j >= lo; j--) {
           if (asks(j)) {
             proven = j;
           }

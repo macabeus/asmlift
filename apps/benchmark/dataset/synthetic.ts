@@ -24691,11 +24691,11 @@ export const SYNTHETIC: SynthSpec[] = [
   //     other cell declines on the untouched first register, ido7.1 included (measured 2026-12-10).
   //   stkword_gaprd: CONTROL, its fourth argument a load too: nothing the call alone reads proves
   //     the gap, so it declines on all five toolchains (measured 2026-12-10).
-  //   stkword_gapmid: `stkw_gk(x, 5, gC, 3)`: the second argument's 5 decides the gap, and the load
-  //     in the third register above it is covered by the 3 above that (a stretch past the deciding
-  //     register). It matches on agbcc, gcc2.7.2, kmc and mwcc_242_81: there the 5 sits in the odd
-  //     word an 8-byte argument skips (a1 / r4) and is proven on its own, and the load above it is
-  //     no odd word. ido7.1 declines, as on gapk (measured 2026-12-10).
+  //   stkword_gapmid: `stkw_gk(x, 5, gC, 3)`: on agbcc the 3 decides the gap and covers the 5 and
+  //     the load between. On gcc2.7.2, kmc and mwcc_242_81 the 5 sits in the odd word an 8-byte
+  //     argument skips (a1 / r4), so it is proven on its own and decides the gap, and the 3 covers the
+  //     load above it (a stretch past the deciding register). It matches on those four; ido7.1
+  //     declines, as on gapk (measured 2026-12-10).
   // O32 reads an exact body too (frontend/mips.ts `mipsLiftsIncomingStackAsParams`), where the callee's
   // lift reads every argument register (frontend/callee-body.ts `readsEveryArgReg`: an 8-aligned
   // argument may leave one empty), and the caller writes each register or passes on its own declared

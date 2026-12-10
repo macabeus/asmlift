@@ -425,8 +425,20 @@ describe('on Thumb (agbcc), a gap is decided by a proven register past the lowes
     const fst2 = thumb(`${loads}\tmov\tr3, #0x3\n\tstr\tr3, [r2, #0x4]\n`, ['gB', 'gC']);
     expect(() => decompile('f', fst2, ARMV4T_AGBCC, ownX)).toThrow(/r1 holds a value and r0 holds none/);
   });
-  // `g4(x, 5, gC, 3)`, agbcc -O2: r1's 5 decides the gap, and r3's 3 covers the load in r2 between
-  test('a load above the register that decides the gap is covered by a constant above it', () => {
+  // `t = gB * 3; gZ = t; g4(x, t, gC, 3)`, agbcc -O2: the store also reads r1's t, so t proves
+  // nothing on its own, but r3's 3 makes it an argument by in-order fill. Only the proof that decides
+  // the gap owes a sole reader. `t = gB + 9` and `g4(x, t, t, 3)` compile and lift the same way.
+  test('a value something else reads is covered by a constant above it', () => {
+    const k4 = thumb(
+      '\tldr\tr1, .L3\n\tldr\tr2, [r1]\n\tlsl\tr1, r2, #0x1\n\tadd\tr1, r1, r2\n\tldr\tr2, .L3+0x4\n' +
+        '\tstr\tr1, [r2]\n\tldr\tr2, .L3+0x8\n\tldr\tr2, [r2]\n\tmov\tr3, #0x3\n',
+      ['gB', 'gZ', 'gC'],
+    );
+    expect(decompile('f', k4, ARMV4T_AGBCC, ownX).source).toContain('g4(a0, v0 * 3, gC, 3);');
+    expect(decompile('f', k4, ARMV4T_AGBCC).source).toContain('g4(a0, v0 * 3, gC, 3);');
+  });
+  // `g4(x, 5, gC, 3)`, agbcc -O2: r3's 3 decides the gap and covers r1's 5 and the load in r2
+  test('a load between the gap and a constant above it is covered by the constant', () => {
     const f1 = thumb('\tldr\tr1, .L3\n\tldr\tr2, [r1]\n\tmov\tr1, #0x5\n\tmov\tr3, #0x3\n', ['gC']);
     expect(decompile('f', f1, ARMV4T_AGBCC, ownX).source).toContain('g4(a0, 5, gC, 3);');
     expect(decompile('f', f1, ARMV4T_AGBCC).source).toContain('g4(a0, 5, gC, 3);');
