@@ -1248,6 +1248,21 @@ describe('a capture spilled into the one object', () => {
       };
     expect(kept(spilled(handed, spillsOn(false)))).toEqual({ policy: 'one-object', sinks: [] });
     expect(() => kept(spilled(handed, spillsOn(true)))).toThrow(published);
+    // …and a struct holding it passed by value (`t.p = ((u32 *)a)[i]; hv(t);`) hands it on too
+    const byValue = (i: Value, _v: Value, a: Value): Op[] => {
+      const at = mkOp('add', { operands: [a, i], results: [value()] });
+      const x = load(at.results[0], 0, 4);
+      const st = T.struct('P', [{ off: 0, type: T.u(32), name: 'p' }], 4);
+      const w1 = laddr(20);
+      const w2 = mkOp('laddr', { results: [mkValue(T.ptr(st))], attrs: { off: 20 } });
+      const hv = mkOp('call', {
+        operands: [w2.results[0]],
+        results: [value()],
+        attrs: { target: 'hv', byValue: [0, 0] },
+      });
+      return [at, x, w1, w2, store(w1.results[0], x.results[0], 0, 4), hv];
+    };
+    expect(() => kept(spilled(handed, byValue))).toThrow(published);
   });
 
   // a byte stored into the slot before the reload: the reload is no longer the capture, and read as

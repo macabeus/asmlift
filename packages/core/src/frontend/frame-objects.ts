@@ -1004,15 +1004,25 @@ function publishedToEscapes(
  *  from it or carried by a phi, is an operand of an op with an effect (`OPCODES` `effects`: a
  *  call, a store through it) or of an op the table does not know. A store of it to a fixed frame
  *  word no escape may reach keeps it here — a loop accumulator agbcc spills (`str r7, [sp,#0x84]`
- *  in bcpyx_comb) — and every load of those bytes, fixed or through a runtime index, carries it on.
- *  A return is no way out: the frame it could name is gone. */
+ *  in bcpyx_comb) — and every load of those bytes, fixed or through a runtime index, carries it on;
+ *  a call that reads them as a by-value argument hands it out. A return is no way out: the frame
+ *  it could name is gone. */
 function readLeaves(
   irBlocks: readonly Block[],
   read: Value,
   fixed: FrameUses['fixed'],
   reaches: readonly OwnedReach[],
 ): boolean {
-  const ops = irBlocks.flatMap((b) => b.ops);
+  const users = new Map<Value, Op[]>();
+  const params = new Map<Value, Value[]>();
+  for (const op of irBlocks.flatMap((b) => b.ops)) {
+    for (const x of new Set(op.operands)) {
+      users.set(x, [...(users.get(x) ?? []), op]);
+    }
+    for (const s of op.successors ?? []) {
+      s.args.forEach((x, i) => params.set(x, [...(params.get(x) ?? []), s.block.params[i]]));
+    }
+  }
   const fixedAt = new Map(fixed.map((f) => [f.op, f]));
   const seen = new Set<Value>();
   const work: Value[] = [];
@@ -1024,19 +1034,18 @@ function readLeaves(
   };
   carry([read]);
   for (let v = work.pop(); v !== undefined; v = work.pop()) {
-    for (const op of ops) {
-      carry((op.successors ?? []).flatMap((s) => s.block.params.filter((_, i) => s.args[i] === v)));
-      if (!op.operands.includes(v)) {
-        continue;
-      }
+    carry(params.get(v) ?? []);
+    for (const op of users.get(v) ?? []) {
       const word = fixedAt.get(op);
       if (word?.frameOnly === true && op.opcode === 'store' && op.operands[0] !== v) {
         if (reaches.some((r) => r.by === 'escape' && mayTouch(r.reach, word.at, word.width))) {
           return true;
         }
-        carry(
-          fixed.filter((f) => f.isLoad && overlaps(f.at, f.width, word.at, word.width)).map((f) => f.op.results[0]),
-        );
+        const readers = fixed.filter((f) => f.isLoad && overlaps(f.at, f.width, word.at, word.width));
+        if (readers.some((f) => f.op.opcode !== 'load')) {
+          return true;
+        }
+        carry(readers.map((f) => f.op.results[0]));
         carry(reaches.flatMap((r) => (r.read !== null && mayTouch(r.reach, word.at, word.width) ? [r.read] : [])));
         continue;
       }
