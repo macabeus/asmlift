@@ -1002,13 +1002,14 @@ decides nothing; on ido7.1, which discards into $zero every time, `logv(s, gx)` 
 caller hands its own destination on as a callee's hidden struct-return pointer
 (`forwardsStructReturnDestination`, ido7.1), a gap at the first argument register is decided only
 where something other than a `ret` reads the call's result.
-Where the register above the gap proves nothing, a higher one in the same run of set registers may
-(frontend/call-arity.ts `fallbackArgc`): argument words fill in order, so a proven argument makes
-every set register below it an argument, whatever wrote it. `g4(x, gB, gC, 3)` on agbcc loads r1 and
-r2, which prove nothing there, and r3's 3 proves four words, so it lifts `g4(a0, gB, gC, 3)`. The
-same fill covers registers past the one that decided the gap: the run is cut into stretches, each
-ending at the highest register proven over the ones below it not yet covered, and `g4(x, 5, gC, 3)`
-lifts with r3's 3 covering the load in r2 above r1's 5. A register a stretch covers must be one the
+A higher register in the same run of set registers decides the gap too (frontend/call-arity.ts
+`fallbackArgc`): argument words fill in order, so a proven argument makes every set register below it
+an argument, whatever wrote it and whatever else reads it. `g4(x, gB, gC, 3)` on agbcc loads r1 and
+r2, which prove nothing there, and r3's 3 proves four words, so it lifts `g4(a0, gB, gC, 3)`; `t = gB *
+3; gZ = t; g4(x, t, gC, 3)` lifts on the same 3 although the store also reads r1's t. Only the proof
+that decides owes its value a sole reader. The run is cut into stretches, each ending at the highest
+register proven over the ones below it not yet covered, so `g4(x, 5, gC, 3)` lifts on agbcc with r3's
+3 covering r1's 5 and the load in r2. A register a stretch covers must be one the
 ABI never leaves empty below a filled one. On O32 and PowerPC an 8-byte argument skips an odd word,
 so the top two set registers may be one argument over an empty odd one: an odd word is covered by
 nothing, and must be proven on its own. A register no proof covers refuses, or ends the count where

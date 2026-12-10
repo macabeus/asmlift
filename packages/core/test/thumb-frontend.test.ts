@@ -2548,22 +2548,38 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     // second, wider door into the same acceptance. Each input below is the row above with ONE store
     // added that the pre-lift publish scan refuses BY NAME; a re-check read off the wide
     // `published` set would accept all three and drop `five`'s fifth outgoing argument, staged at
-    // [sp,#0], from a compiling, plausible, wrong program. Undeclared, the call lowering refuses
-    // each first (r1, which holds the frame base, is past r0, which holds nothing: a gap the guess
-    // refuses); with `use` declared to take
-    // nothing, no callee licenses it and the publish scan refuses the store by name.
+    // [sp,#0], from a compiling, plausible, wrong program. With `use` declared to take nothing, no
+    // callee licenses it and the publish scan refuses the store by name. Undeclared, the frame base
+    // in r3 is a value only the call reads, so `use` takes four words by in-order fill
+    // (`fallbackArgc`), r1's capture among them: the licence is then the accepted control's above,
+    // granted by a call the lift emits, and the row lifts (`lifts`, asserted without the
+    // five-argument tail for the reason stated above the fixture). The store into the object's own
+    // bytes leaves r2 unset, so r1 is a run of its own, its proof decides the gap and owes the
+    // frame base a sole reader, and the store breaks that: the call lowering refuses it first.
     const USE_NOTHING = { use: { params: [], returns: 's32' } };
     test.each([
-      ['a HALFWORD of the address is not the address', '\tldr\tr2, .L4\n\tstrh\tr1, [r2]\n'],
-      ['a store back into the object’s own bytes publishes to nobody', '\tstr\tr1, [sp]\n'],
-      ['a store through ANOTHER held capture is the same frame', '\tmov\tr2, sp\n\tstr\tr1, [r2]\n'],
-    ])('the premise re-check refuses what the licence refuses: %s', (_why, publish) => {
+      [
+        'a HALFWORD of the address is not the address',
+        '\tldr\tr2, .L4\n\tstrh\tr1, [r2]\n',
+        'use(a0, &sp0, 67109076, &sp0);',
+      ],
+      ['a store back into the object’s own bytes publishes to nobody', '\tstr\tr1, [sp]\n', undefined],
+      [
+        'a store through ANOTHER held capture is the same frame',
+        '\tmov\tr2, sp\n\tstr\tr1, [r2]\n',
+        'use(a0, &sp0, &sp0, &sp0);',
+      ],
+    ])('the premise re-check refuses what the licence refuses: %s', (_why, publish, lifts) => {
       const build = (store: string, fiveArgCall: string) =>
         `${PROLOGUE}\tmov\tr1, sp\n${store}\tmov\tr3, sp\n\tbl\tuse\n${fiveArgCall}${EPILOGUE}` +
         (store.includes('.L4') ? POOL : '');
-      expect(() => decompile('f', build(publish, FIVE_ARG_CALL), ARMV4T_AGBCC)).toThrow(
-        /the call 'bl use' in block 'f' has no prototype, r\d holds a value and r0 holds none/,
-      );
+      if (lifts === undefined) {
+        expect(() => decompile('f', build(publish, FIVE_ARG_CALL), ARMV4T_AGBCC)).toThrow(
+          /the call 'bl use' in block 'f' has no prototype, r\d holds a value and r0 holds none/,
+        );
+      } else {
+        expect(decompile('f', build(publish, ''), ARMV4T_AGBCC).source).toContain(lifts);
+      }
       expect(() => decompile('f', build(publish, FIVE_ARG_CALL), ARMV4T_AGBCC, { prototypes: USE_NOTHING })).toThrow(
         /the store to \[sp,#0\] is never reloaded/,
       );
