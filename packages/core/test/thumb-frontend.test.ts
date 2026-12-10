@@ -2569,30 +2569,33 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
         '\tmov\tr2, sp\n\tstr\tr1, [r2]\n',
         'use(a0, &sp0, &sp0, &sp0);',
       ],
-    ])('the premise re-check refuses what the licence refuses: %s', (_why, publish, lifts) => {
-      const build = (store: string, fiveArgCall: string) =>
-        `${PROLOGUE}\tmov\tr1, sp\n${store}\tmov\tr3, sp\n\tbl\tuse\n${fiveArgCall}${EPILOGUE}` +
-        (store.includes('.L4') ? POOL : '');
-      if (lifts === undefined) {
-        expect(() => decompile('f', build(publish, FIVE_ARG_CALL), ARMV4T_AGBCC)).toThrow(
-          /the call 'bl use' in block 'f' has no prototype, r\d holds a value and r0 holds none/,
+    ])(
+      'the premise re-check refuses what the licence refuses where `use` takes nothing: %s',
+      (_why, publish, lifts) => {
+        const build = (store: string, fiveArgCall: string) =>
+          `${PROLOGUE}\tmov\tr1, sp\n${store}\tmov\tr3, sp\n\tbl\tuse\n${fiveArgCall}${EPILOGUE}` +
+          (store.includes('.L4') ? POOL : '');
+        if (lifts === undefined) {
+          expect(() => decompile('f', build(publish, FIVE_ARG_CALL), ARMV4T_AGBCC)).toThrow(
+            /the call 'bl use' in block 'f' has no prototype, r\d holds a value and r0 holds none/,
+          );
+        } else {
+          expect(decompile('f', build(publish, ''), ARMV4T_AGBCC).source).toContain(lifts);
+        }
+        expect(() => decompile('f', build(publish, FIVE_ARG_CALL), ARMV4T_AGBCC, { prototypes: USE_NOTHING })).toThrow(
+          /the store to \[sp,#0\] is never reloaded/,
         );
-      } else {
-        expect(decompile('f', build(publish, ''), ARMV4T_AGBCC).source).toContain(lifts);
-      }
-      expect(() => decompile('f', build(publish, FIVE_ARG_CALL), ARMV4T_AGBCC, { prototypes: USE_NOTHING })).toThrow(
-        /the store to \[sp,#0\] is never reloaded/,
-      );
-      // CONTROL, and it is what makes each row a witness rather than a blanket: the same function
-      // with the store widened to a word through a pool address — the one shape the licence does
-      // admit — lifts, so the refusal is about the store and not about the surrounding frame. The
-      // five-argument call is dropped from it for the reason stated above the fixture: a control
-      // is an ACCEPTING assertion, and that tail has no declared callee to referee it.
-      expect(
-        decompile('f', build('\tldr\tr2, .L4\n\tstr\tr1, [r2]\n', ''), ARMV4T_AGBCC, { prototypes: USE_NOTHING })
-          .source,
-      ).toContain('&sp0');
-    });
+        // CONTROL, and it is what makes each row a witness rather than a blanket: the same function
+        // with the store widened to a word through a pool address — the one shape the licence does
+        // admit — lifts, so the refusal is about the store and not about the surrounding frame. The
+        // five-argument call is dropped from it for the reason stated above the fixture: a control
+        // is an ACCEPTING assertion, and that tail has no declared callee to referee it.
+        expect(
+          decompile('f', build('\tldr\tr2, .L4\n\tstr\tr1, [r2]\n', ''), ARMV4T_AGBCC, { prototypes: USE_NOTHING })
+            .source,
+        ).toContain('&sp0');
+      },
+    );
 
     // A SPELLING IS NOT A FACT. The scan that licenses the acceptance drops a register the moment an
     // instruction mentions it, and a RANGE-spelled register list mentions none of the registers it
