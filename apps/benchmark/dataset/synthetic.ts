@@ -8931,6 +8931,20 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 's32 pollrd_clamp(s32 a);',
     proto: { pollrd_clamp: { params: ['s32'], returns: 's32' } },
   },
+  // …tested inside the loop and stored in the arm, with no use past it: pinned too, since at an
+  // address the loop never changes the structurer would read it in the test and again in the arm,
+  // and the poll-store rule would name both copies for the pin to qualify.
+  {
+    sym: 'pollrd_arm',
+    src:
+      's32 pollrd_arm(s32 a)\n{\n    s32 v;\n    do {\n        *(volatile s32 *)0x3000100 = a;\n' +
+      '        v = *(volatile s32 *)0x3000104;\n        if (v == 5)\n            *(volatile s32 *)0x3000108 = v;\n' +
+      '    } while (*(volatile u32 *)0x40000dc & 0x80000000);\n    return a;\n}',
+    features: ['device-access'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc'],
+    ctx: 's32 pollrd_arm(s32 a);',
+    proto: { pollrd_arm: { params: ['s32'], returns: 's32' } },
+  },
   // …a read of the cell the store just wrote, in a do-while no label ends: agbcc keeps the store
   // plain, and with the read plain its cse forwards the stored value and loads nothing, so the read
   // is pinned (contracts.ts `movedWrite`).
