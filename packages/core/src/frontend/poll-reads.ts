@@ -345,7 +345,8 @@ export function pinPollReads(irBlocks: readonly Block[], target: TargetDescripti
  *  divide, a `v = 0` arm): where it reaches a use past the loop, the structurer may read it there,
  *  once (`return *(s32 *)B + 1;`), or render it at each of its uses, two reads where the machine
  *  made one; where it reaches no use in the loop either (an op that has effects, a branch's
- *  condition, a branch round again), nothing keeps it in the loop. */
+ *  condition), nothing keeps it in the loop. Not past a value passed round again (`s += *B;`): the
+ *  structurer makes it a variable of the loop, and a use past the loop reads that variable. */
 function leavingReads(loop: NaturalLoop, ops: readonly Op[], blocks: readonly Block[]): Set<Op> {
   const isRead = (op: Op): boolean => op.opcode === 'load' || op.opcode === 'aload';
   const through = (op: Op): boolean => op.results.length > 0 && (isRead(op) || !effectful(op));
@@ -354,6 +355,8 @@ function leavingReads(loop: NaturalLoop, ops: readonly Op[], blocks: readonly Bl
   const next = new Map<Value, Value[]>();
   const kept = new Set<Value>();
   const past = new Set<Value>();
+  // a value passed round again is a variable of the loop's, which a use past it reads
+  const carried = new Set<Value>();
   const to = (v: Value, w: Value) => next.set(v, [...(next.get(v) ?? []), w]);
   for (const b of blocks) {
     const inLoop = loop.body.has(b);
@@ -367,7 +370,7 @@ function leavingReads(loop: NaturalLoop, ops: readonly Op[], blocks: readonly Bl
         !inLoop || !loop.body.has(e.block)
           ? past.add(v)
           : e.block === loop.header
-            ? kept.add(v)
+            ? carried.add(v)
             : e.block.params[i] !== undefined && to(v, e.block.params[i]),
       );
     }
@@ -386,6 +389,10 @@ function leavingReads(loop: NaturalLoop, ops: readonly Op[], blocks: readonly Bl
           continue;
         }
         seen.add(v);
+        if (carried.has(v)) {
+          inLoop = true;
+          continue;
+        }
         if (past.has(v)) {
           return true;
         }
