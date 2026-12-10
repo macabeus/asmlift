@@ -26,28 +26,44 @@
  *     the exit-target gate (loop.c:2512-2525) stops only `load_mems`, and `scan_loop`'s movables
  *     (871-887) do not look at exit targets;
  *   • where the loop stores, only a read a branch that leaves the loop or goes round it again
- *     decides on (`testedReads`): a poll's. Not a read the compiler provably keeps beside an access
+ *     decides on (`testedReads`): a poll's, unless the compiler provably keeps it beside an access
  *     whose address moves: under alias sets (target.ts `strictAliasing`, agbcc at `-O2`), the ones
  *     `keptBesideMoving` proves; without them (IDO, KMC, agbcc at `-O1`), every read beside a STORE
  *     whose address moves, while a READ whose address moves keeps none (`while (REG & 3) { B[1] =
- *     a0; s += *q++; }` branches to itself on KMC gcc 2.7.2 and agbcc at `-O1` when REG is plain).
+ *     a0; s += *q++; }` branches to itself on KMC gcc 2.7.2 and agbcc at `-O1` when REG is plain);
+ *     and, where it polls, a read whose value leaves the loop or nothing in it uses
+ *     (`leavingReads`), which plain the structurer would read once where it is used past the loop
+ *     (`v = *(vu32 *)B + 1;`, `v = *(vu32 *)*(vu32 **)B;` too), or at each of its uses (`v = *(vs32
+ *     *)B; if (v < 0) v = 0;` reads B in the test and again in the arm) — `do { *(vu32 *)A = a; v =
+ *     *(vu32 *)B; } while (REG & M); return v + 1;` reads B each time round, while KMC gcc 2.7.2
+ *     loads it once ahead of the loop when plain and IDO 7.1 reads it after REG's. Such a read is
+ *     pinned whatever its address and whatever keeps it: it is a structurer's move it stops, not
+ *     the compiler's. So is a read at an address the loop never changes whose value the loop uses
+ *     twice, though only the loop uses it (`v = *(vs32 *)B; if (v & 1) *(vs32 *)C = v;`, `*C = v *
+ *     v;`): plain, the structurer renders it at each use, and the poll-store rule names every copy
+ *     for l3/pollpin.ts to qualify, two device reads where the machine made one.
  *     Where every access is at a fixed address, whether a store keeps a plain read in the loop is
  *     the compiler's alias analysis, decided on register history the lift cannot see — agbcc keeps
  *     `while (((volatile s32 *)0x40000d4)[2] & M) ((s32 *)0x40000d4)[5] = a0;`'s read but moves the
  *     plain spelling of it, and IDO 7.1 keeps `while (*(s32 *)A & 3) ((s32 *)B)[1] = a0;`'s read
  *     while moving `while (gF == 0) gW = a0;`'s — so the read is pinned, which is right whichever
- *     the compiler decided, and the store is the poll-store rule's (contracts.ts `sunkPollStore`).
- *     A pinned read the loop's condition renders makes the loop a poll to that rule, which refuses
- *     a plain store no rule proves kept: a counted loop's `u8` bound beside DMA stores (sa3's
- *     `ProcessOamBuffers`) declines though agbcc kept its stores, since a byte read keeps no store
+ *     the compiler decided, and the store is the poll-store rule's (contracts.ts `sunkPollStore`),
+ *     which names with a store it moves the loop's other plain reads at fixed addresses
+ *     (`invariantReads`), for l3/pollpin.ts to pin with it.
+ *     A pinned read the loop's condition renders makes the loop a poll to that rule, which names
+ *     a plain store no rule proves kept, for l3/pollpin.ts to spell `volatile`: a counted loop's
+ *     `u8` bound beside DMA stores (sa3's `ProcessOamBuffers`) has its stores pinned though agbcc
+ *     kept them plain, since a byte read keeps no store
  *     its addresses prove apart from (`for (;;) { DMA[5] = a0; if (++i >= *(volatile u8 *)&gIdx)
  *     break; }` sinks it), and leaving the bound plain lets `do { …; i++; } while (i < gIdx);` load
- *     it once. KNOWN GAP: a header read no exit tests is left as it was, though `scan_loop` moves it
- *     whatever tests it (`do { if (VCOUNT == 3) DMA[6] = a0; } while (DMA[2] & M);` loads VCOUNT
- *     once when plain): pinning it forecloses the base-pointer spelling three matched rows need
- *     (`synthetic:fieldbase`, `dmafield`, `dmaflat`), whose constant-address plain read agbcc
- *     moves. Not on a compiler that keeps the read beside any store (target.ts
- *     `keepsInvariantReadsBesideStores`: mwcc, in every probe);
+ *     it once. KNOWN GAP: a header read no exit tests and the loop uses is left as it was, though
+ *     `scan_loop` moves it whatever tests it (`do { if (VCOUNT == 3) DMA[6] = a0; } while (DMA[2]
+ *     & M);` loads VCOUNT once when plain): pinning it forecloses the base-pointer spelling three
+ *     matched rows need (`synthetic:fieldbase`, `dmafield`, `dmaflat`), whose constant-address
+ *     plain read agbcc moves. Not on a compiler that keeps the read beside any store (target.ts
+ *     `keepsInvariantReadsBesideStores`: mwcc, in every probe), where a read whose value only
+ *     leaves the loop is a KNOWN GAP: left plain, it is read once past the loop
+ *     (`synthetic:pollrd_last` on mwcc);
  *   • the read is in the loop's header, the block every time round starts with, ahead of every
  *     branch the loop takes, or one of the reads past a branch below. A read past a branch is
  *     `maybe_never` to agbcc's loop pass (loop.c, under a label or a conditional jump), which on
@@ -263,15 +279,17 @@ export function pinPollReads(irBlocks: readonly Block[], target: TargetDescripti
               ? []
               : [...decided.tested].filter((op) => entryReads.some((e) => sameRead(op, e, defOf, true)))),
           ];
-    const candidates = [...new Set([...loop.header.ops, ...past])];
+    // and, in a loop that stores and polls, a read whose value leaves the loop or nothing in it
+    // uses, which the structurer would read where it is used past the loop, or at each use
+    const leaving = stores && decided.tested.size > 0 ? leavingReads(loop, ops, irBlocks, invariant) : new Set<Op>();
+    const candidates = [...new Set([...loop.header.ops, ...past, ...leaving])];
     const pinned: Op[] = [];
     for (const op of candidates) {
       if (
         (op.opcode === 'load' || op.opcode === 'aload') &&
         op.attrs.volatile !== true &&
-        (tested === undefined || tested.has(op)) &&
-        !(kept?.(op) ?? false) &&
-        op.operands.every((o) => invariant(o)) &&
+        (tested === undefined || tested.has(op) || leaving.has(op)) &&
+        (leaving.has(op) || (!(kept?.(op) ?? false) && op.operands.every((o) => invariant(o)))) &&
         !fromFrame(op.operands[0]) &&
         readCouldBeVolatile(target.compilerBehaviors, op)
       ) {
@@ -321,6 +339,86 @@ export function pinPollReads(irBlocks: readonly Block[], target: TargetDescripti
       }
     }
   }
+}
+
+/** The loop's reads the structurer may render where the machine did not make them, followed
+ *  through every op that computes a value from it (a read at that value included: `v = *(vu32
+ *  *)*(vu32 **)B;`) and through the arguments of a branch inside the loop that does not go round
+ *  again (IDO's trap checks of a divide, a `v = 0` arm). Where a value it reaches is used past the
+ *  loop, the structurer may read it there, once (`return *(s32 *)B + 1;`); where none is used in the
+ *  loop either (by an op that has effects or a branch's condition), nothing keeps it there; and at
+ *  an address the loop never changes (`invariant`), where one is used twice in the loop (an `if` on
+ *  it and a store of it in the arm), the structurer renders it at each use, two reads where the
+ *  machine made one. Not past a value passed round again (`s += *B;`): the structurer makes it a
+ *  variable of the loop, and a use past the loop reads that variable. */
+function leavingReads(
+  loop: NaturalLoop,
+  ops: readonly Op[],
+  blocks: readonly Block[],
+  invariant: (v: Value) => boolean,
+): Set<Op> {
+  const isRead = (op: Op): boolean => op.opcode === 'load' || op.opcode === 'aload';
+  const through = (op: Op): boolean => op.results.length > 0 && (isRead(op) || !effectful(op));
+  // each value's uses: the values computed from it in the loop, and whether a use keeps it in the
+  // loop or reads it past it
+  const next = new Map<Value, Value[]>();
+  const kept = new Set<Value>();
+  const past = new Set<Value>();
+  // a value passed round again is a variable of the loop's, which a use past it reads
+  const carried = new Set<Value>();
+  // how many times the loop uses each value, an operand or an edge's argument each
+  const uses = new Map<Value, number>();
+  const to = (v: Value, w: Value) => next.set(v, [...(next.get(v) ?? []), w]);
+  for (const b of blocks) {
+    const inLoop = loop.body.has(b);
+    for (const op of b.ops) {
+      op.operands.forEach((v) => {
+        if (inLoop) {
+          uses.set(v, (uses.get(v) ?? 0) + 1);
+        }
+        return !inLoop ? past.add(v) : through(op) ? op.results.forEach((r) => to(v, r)) : kept.add(v);
+      });
+    }
+    for (const e of terminator(b)?.successors ?? []) {
+      e.args.forEach((v, i) =>
+        !inLoop || !loop.body.has(e.block)
+          ? past.add(v)
+          : e.block === loop.header
+            ? carried.add(v)
+            : e.block.params[i] !== undefined && (uses.set(v, (uses.get(v) ?? 0) + 1), to(v, e.block.params[i])),
+      );
+    }
+  }
+  return new Set(
+    ops.filter((op) => {
+      if (!isRead(op)) {
+        return false;
+      }
+      // a read at an address the loop never changes, which the poll-store rule names at each
+      // place the structurer renders it (contracts.ts `invariantReads`)
+      const fixed = op.operands.every((o) => invariant(o));
+      const seen = new Set<Value>();
+      const work = [...op.results];
+      let inLoop = false;
+      while (work.length > 0 && seen.size < 256) {
+        const v = work.pop() as Value;
+        if (seen.has(v)) {
+          continue;
+        }
+        seen.add(v);
+        if (carried.has(v)) {
+          inLoop = true;
+          continue;
+        }
+        if (past.has(v) || ((uses.get(v) ?? 0) > 1 && fixed)) {
+          return true;
+        }
+        inLoop ||= kept.has(v);
+        work.push(...(next.get(v) ?? []));
+      }
+      return !inLoop;
+    }),
+  );
 }
 
 /** Do two reads read one cell: one opcode, width and displacement, through addresses that are one
@@ -416,7 +514,8 @@ function addressRoots(
  *     both. A cell no rule keeps is pinned, and the poll-store rule judges its write
  *     (contracts.ts `sunkPollStore`): sa3's `Sio32MultiLoadMain`, whose `s32` counter the loop
  *     writes beside its `s32` data read, keeps it by the `int` set the two share, which the lift
- *     cannot see, and declines. */
+ *     cannot see; l3/pollpin.ts pins the counter's store and its plain read together, which keeps
+ *     both in the loop. */
 function keptBesideMoving(
   ops: readonly Op[],
   moves: (op: Op) => boolean,

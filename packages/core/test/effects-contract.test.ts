@@ -598,9 +598,9 @@ describe('assertEffectsPreserved — a pinned device access', () => {
     ...(fused ? { fusedGuard: { site: 0, test: readAt(REG) } } : {}),
   });
 
-  // The credit is for loops the plain count refused; one that writes memory plain keeps that
-  // refusal, whatever the write.
-  test('a fused loop that writes memory plain is credited nothing', () => {
+  // The credit is for loops the plain count refused; one that writes memory at an address keeps
+  // that refusal, whatever the write.
+  test('a fused loop that writes memory at an address is credited nothing', () => {
     expect(() =>
       checkReads(irReading([REG, REG], [], [0x4000010]), [pollWhile([write(0x4000010)], true)]),
     ).not.toThrow();
@@ -611,7 +611,9 @@ describe('assertEffectsPreserved — a pinned device access', () => {
       lval: at({ k: 'const', value: 0x4000010 }, false),
       value: { k: 'const', value: 1 },
     };
-    expect(() => checkReads(irReading([REG, REG]), [pollWhile([plainHalf], true)])).toThrow(/writes memory plain/);
+    expect(() => checkReads(irReading([REG, REG]), [pollWhile([plainHalf], true)])).toThrow(
+      /writes memory at an address/,
+    );
     // a local's assignment writes no memory
     const local: Stmt = { k: 'assign', name: 'x', value: readAt(REG) };
     expect(() => checkReads(irReading([REG, REG, REG]), [pollWhile([local], true)], ['x'])).not.toThrow();
@@ -619,12 +621,12 @@ describe('assertEffectsPreserved — a pinned device access', () => {
 
   test('a poll that stores plain at a fixed address no access in the loop may alias is refused', () => {
     expect(() => checkReads(irReading([REG]), [pollWhile([plainWord()])])).toThrow(
-      /a loop that polls a device register writes memory plain at an address the loop never changes in 'F'/,
+      /a loop that drives a device register writes memory at an address the loop never changes in 'F'/,
     );
     // a global assigned by its bare name is a cell too
     expect(() =>
       checkReads(irReading([REG]), [pollWhile([{ k: 'assign', name: 'gFlag', value: { k: 'const', value: 1 } }])]),
-    ).toThrow(/writes memory plain/);
+    ).toThrow(/writes memory at an address/);
     // the same store, qualified, stays in the loop
     const qualified = plainWord({ k: 'const', value: 0x4000010 });
     if (qualified.k === 'store' && qualified.lval.k === 'index' && qualified.lval.base.k === 'cast') {
@@ -645,14 +647,18 @@ describe('assertEffectsPreserved — a pinned device access', () => {
       return st;
     };
     expect(() => checkReads(irReading([REG]), [pollWhile([element(5), element(1)])])).toThrow(
-      /a loop that polls a device register writes memory plain at an address the loop never changes in 'F'/,
+      /a loop that drives a device register writes memory at an address the loop never changes in 'F'/,
     );
     // the same element twice is one cell, which loop.c keeps in one register for both stores
-    expect(() => checkReads(irReading([REG]), [pollWhile([element(1), element(1)])])).toThrow(/writes memory plain/);
+    expect(() => checkReads(irReading([REG]), [pollWhile([element(1), element(1)])])).toThrow(
+      /writes memory at an address/,
+    );
     // through two different bases, whether one keeps the other is the compiler's register history,
     // which the tree does not show: refused too
     const other = plainWord({ k: 'var', name: 'p' });
-    expect(() => checkReads(irReading([REG]), [pollWhile([element(5), other])], ['p'])).toThrow(/writes memory plain/);
+    expect(() => checkReads(irReading([REG]), [pollWhile([element(5), other])], ['p'])).toThrow(
+      /writes memory at an address/,
+    );
   });
 
   // A rotated poll reads the register into a local in its body and tests the local.
@@ -661,15 +667,37 @@ describe('assertEffectsPreserved — a pinned device access', () => {
     const rotated = (body: Stmt[]): Stmt => ({ k: 'while', cond: v0, body });
     expect(() =>
       checkReads(irReading([REG]), [rotated([plainWord(), { k: 'assign', name: 'v0', value: readAt(REG) }])], ['v0']),
-    ).toThrow(/writes memory plain/);
-    // a body that reads the register into nothing the condition tests is no poll
+    ).toThrow(/writes memory at an address/);
+    // a body that reads the register into nothing the condition tests is no poll, but it drives the
+    // device, so it is judged all the same
     expect(() =>
       checkReads(
         irReading([REG]),
         [rotated([plainWord(), { k: 'assign', name: 'x', value: readAt(REG) }])],
         ['v0', 'x'],
       ),
-    ).not.toThrow();
+    ).toThrow(/writes memory at an address/);
+  });
+
+  // sa3's `ProcessOamBuffers`: `DmaCopy16` in a `while (k >= 0)` loop. The condition reads no
+  // register, but the body renders the pinned `dmaRegs[2];` read, and agbcc sinks the plain DMA
+  // stores out of the loop and serves that read from the last of them.
+  test('a loop whose body renders a pinned access is judged whatever its condition tests', () => {
+    const k: Expr = { k: 'var', name: 'k' };
+    const counted = (body: Stmt[]): Stmt => ({
+      k: 'while',
+      cond: { k: 'bin', op: '>=', l: k, r: { k: 'const', value: 0 } },
+      body: [...body, { k: 'assign', name: 'k', value: { k: 'bin', op: '-', l: k, r: { k: 'const', value: 1 } } }],
+    });
+    expect(() => checkReads(irReading([REG]), [counted([plainWord(), read(REG)])], ['k'])).toThrow(
+      /a loop that drives a device register writes memory at an address the loop never changes in 'F'/,
+    );
+    // a pinned write in the body drives the device too
+    expect(() => checkReads(irReading([], [], [0x4000020]), [counted([plainWord(), write(0x4000020)])], ['k'])).toThrow(
+      /writes memory at an address/,
+    );
+    // a loop whose body renders no pinned access is not judged
+    expect(() => checkReads(irReading([REG]), [read(REG), counted([plainWord()])], ['k'])).not.toThrow();
   });
 
   // A global every write of which the IR placed by its declaration is assigned volatile by the
@@ -687,7 +715,7 @@ describe('assertEffectsPreserved — a pinned device access', () => {
     const assign: Stmt = { k: 'assign', name: 'gWW', value: { k: 'const', value: 1 } };
     expect(() => checkReads(fn, [pollWhile([assign])])).not.toThrow();
     // another global, whose writes the IR did not place by a declaration, is still refused
-    expect(() => checkReads(fn, [pollWhile([{ ...assign, name: 'gFlag' }])])).toThrow(/writes memory plain/);
+    expect(() => checkReads(fn, [pollWhile([{ ...assign, name: 'gFlag' }])])).toThrow(/writes memory at an address/);
   });
 
   // gcc's loop pass, `load_mems` with it, runs from `-O1`: compiled, agbcc `-O0` keeps
@@ -698,7 +726,7 @@ describe('assertEffectsPreserved — a pinned device access', () => {
       assertEffectsPreserved(irReading([REG]), sfnWith([pollWhile([plainWord()])]), at('-O0')),
     ).not.toThrow();
     expect(() => assertEffectsPreserved(irReading([REG]), sfnWith([pollWhile([plainWord()])]), at('-O2'))).toThrow(
-      /writes memory plain/,
+      /writes memory at an address/,
     );
   });
 
@@ -734,7 +762,7 @@ describe('assertEffectsPreserved — a pinned device access', () => {
       lval: at({ k: 'const', value: 0x4000010 }, false),
       value: { k: 'const', value: 1 },
     };
-    expect(() => checkReads(irReading([REG]), [pollWhile([half])])).toThrow(/writes memory plain/);
+    expect(() => checkReads(irReading([REG]), [pollWhile([half])])).toThrow(/writes memory at an address/);
     // a loop that polls nothing pinned is not judged
     expect(() =>
       checkReads(
@@ -1189,6 +1217,6 @@ describe('assertEffectsPreserved — a declared volatile access through a joined
     };
     const sinks = { pollStoreMotion: 'sinks' } as const;
     expect(() => check(irJoined('load'), [loop], sinks)).not.toThrow();
-    expect(() => check(irJoined('load', true), [poll, loop], sinks)).toThrow(/a loop that polls a device register/);
+    expect(() => check(irJoined('load', true), [poll, loop], sinks)).toThrow(/a loop that drives a device register/);
   });
 });

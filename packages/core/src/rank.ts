@@ -22,7 +22,6 @@ import { cBackend } from './backend/c';
 import {
   assertCaseGotosNarrow,
   assertDerefsTyped,
-  assertEffectsPreserved,
   assertFrameUnionsViewed,
   assertLocalStorageStaysInteger,
   assertLocalsWritten,
@@ -30,6 +29,7 @@ import {
   assertPlacementSurvives,
   assertPostIncrUnshared,
   assertResolved,
+  irEffectsOnce,
 } from './contracts';
 import type { AsmData } from './frontend/asmdata';
 import type { CalleeBodies } from './frontend/callee-body';
@@ -52,6 +52,7 @@ import { mulFirstSums } from './l3/mulfirst';
 import { nearBaseClusters } from './l3/nearbase';
 import { spellOperandMembers } from './l3/offmember';
 import { parkParamsFirst } from './l3/parkfirst';
+import { pinMovedWrites } from './l3/pollpin';
 import { pointerFields } from './l3/ptrfield';
 import { type RegcopyTail, registerishSpellings } from './l3/regspell';
 import { reindexWalks } from './l3/reindex';
@@ -2605,6 +2606,8 @@ export function enumerateCandidates(
         let acceptsMemo = new DefaultAcceptsMemo(fn);
         // What every structuring reads off this fn alone, derived once and shared by them all.
         let factsMemo = new StructureFactsMemo(fn, { audit: opts.auditStructureFacts });
+        // The effect contract's IR side, read once for every rewritten tree checked against this fn.
+        let irSide = irEffectsOnce(fn);
         for (const pass of ['default', 'follow', 'reading', 'sink'] as const) {
           if (pass === 'follow' && !hasDivergentSharedRet(fn)) {
             continue;
@@ -2620,6 +2623,7 @@ export function enumerateCandidates(
               acceptsMemo = new DefaultAcceptsMemo(fn);
               opts.onStructureFactsShared?.(factsMemo.hits);
               factsMemo = new StructureFactsMemo(fn, { audit: opts.auditStructureFacts });
+              irSide = irEffectsOnce(fn);
               if (sunk) {
                 verify(fn);
               }
@@ -2999,7 +3003,9 @@ export function enumerateCandidates(
                 assertNoOrphanedLocals(sfn, made);
                 assertLocalStorageStaysInteger(sfn, made);
                 assertFrameUnionsViewed(made);
-                assertEffectsPreserved(fn, made, structOpts);
+                // The effect count, with a write the rewrite leaves to be moved out of a loop that
+                // drives a device pinned as structuring's own tree has its pinned (l3/pollpin.ts).
+                const checked = pinMovedWrites(fn, made, structOpts, irSide);
                 // A backend refusal on this REWRITTEN tree is not a refusal of the row's own
                 // tree, so it never becomes the row's stated cause: `TreeSources.emit` is dropped
                 // here and only the call over the row's own tree above records one.
@@ -3009,7 +3015,7 @@ export function enumerateCandidates(
                 // `respellTree` returns it — so the `catch` below never sees it, and reported with no
                 // variations it would read as a refusal of the row's default source while the
                 // variation's whole half of the fan was deleted.
-                const respelled = respellTree(made, [pf.name]).sources;
+                const respelled = respellTree(checked, [pf.name]).sources;
                 for (const sp of respelled) {
                   sources.push({ ...sp, variations: [pf.name, ...sp.variations] });
                 }

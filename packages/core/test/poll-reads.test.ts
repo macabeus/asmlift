@@ -42,6 +42,11 @@
 //       ((vs32 *)0xA0001000)[1] = 5; s += *q++; } return s; }
 //     void m7(s32 a0) { s32 i; for (i = 0; i < 10; i++) {
 //       while (*(vu32 *)0xA4000010 & 3); ((s32 *)0xA0001000)[1] = a0; } }
+//   IDO 7.1 and KMC gcc 2.7.2, as above
+//     u32 s10(u32 a) { u32 v; do { *(vu32 *)0x3000100 = a; v = *(vu32 *)0x3000104; }
+//       while (*(vu32 *)0x40000dc & 0x80000000); return v + 1; }
+//     u32 s11(u32 a, u32 *p) { u32 v; do { p[0] = a; v = ((vu32 *)p)[1]; }
+//       while (*(vu32 *)0x40000dc & 0x80000000); return v; }   (KMC)
 //   mwcc 2.4.2 -O4,p
 //     void qw(void) { while (*(vu32 *)0xCC006010 & 3) ; g(); }
 //
@@ -59,9 +64,14 @@
 // keeps both; o6's two overlapping stores stay; k16c's body read is the guard's again and goes;
 // m15 (agbcc -O1) and m4 (KMC) load their poll once, and m4's store is then written once ahead of
 // the loop, as it is with the poll spelled volatile; m7's inner guard read leaves the outer loop.
+// Recompiled with v plain, s10's and s11's read is loaded once ahead of the loop on KMC, and IDO
+// reads s10's after the poll's.
 import { describe, expect, test } from 'vitest';
 
 import type { AsmData } from '../src/frontend/asmdata';
+import { pinPollReads } from '../src/frontend/poll-reads';
+import { type Block, type Op, type Value, mkOp, mkValue } from '../src/ir/core';
+import { T } from '../src/ir/types';
 import { decompile } from '../src/pipeline';
 import { globalsFromContext } from '../src/proto-context';
 import { MIPS_IDO, PPC_MWCC, targetFor } from '../src/target';
@@ -724,6 +734,60 @@ b4v:
 `;
 
 /** The relocations the object file gives IDO's text: `gF`'s address and the call to `g`. */
+const S10_IDO = `
+00000000 <s10>:
+   0:	lui	a2,0x400
+   4:	lui	a1,0x300
+   8:	lui	v0,0x300
+   c:	ori	v0,v0,0x100
+  10:	ori	a1,a1,0x104
+  14:	ori	a2,a2,0xdc
+  18:	lui	a3,0x8000
+  1c:	sw	a0,0(v0)
+  20:	lw	v1,0(a1)
+  24:	lw	t6,0(a2)
+  28:	and	t7,t6,a3
+  2c:	bnezl	t7,20 <s10+0x20>
+  30:	sw	a0,0(v0)
+  34:	jr	ra
+  38:	addiu	v0,v1,1
+  3c:	nop
+`;
+const S10_KMC = `
+00000000 <s10>:
+   0:	lui	a3,0x300
+   4:	ori	a3,a3,0x100
+   8:	lui	a2,0x300
+   c:	ori	a2,a2,0x104
+  10:	lui	a1,0x400
+  14:	ori	a1,a1,0xdc
+  18:	lui	t0,0x8000
+  1c:	sw	a0,0(a3)
+  20:	lw	v1,0(a2)
+  24:	lw	v0,0(a1)
+  28:	and	v0,v0,t0
+  2c:	bnez	v0,1c <s10+0x1c>
+  30:	nop
+  34:	jr	ra
+  38:	addiu	v0,v1,1
+  3c:	nop
+`;
+const S11_KMC = `
+00000000 <s11>:
+   0:	lui	a2,0x400
+   4:	ori	a2,a2,0xdc
+   8:	lui	a3,0x8000
+   c:	lw	v1,4(a1)
+  10:	sw	a0,0(a1)
+  14:	lw	v0,0(a2)
+  18:	and	v0,v0,a3
+  1c:	bnez	v0,c <s11+0xc>
+  20:	nop
+  24:	jr	ra
+  28:	move	v0,v1
+  2c:	nop
+`;
+
 const relocs = (list: Array<[number, string, string]>): AsmData => ({
   sections: new Map(),
   relocs: list.map(([offset, type, sym]) => ({ section: '.text', offset, type, sym, addend: 0 })),
@@ -748,7 +812,6 @@ const E6_RELOCS = relocs([
 
 const AGBCC = targetFor('agbcc', ['-mthumb-interwork', '-O2', '-fhex-asm']).target;
 const prototypes = { g: { params: [], returnsVoid: true }, h: { params: ['u32'], returnsVoid: true } };
-const SINKS = 'a loop that polls a device register writes memory plain at an address the loop never changes';
 
 describe('a poll read the compiler would move out of its loop is pinned volatile', () => {
   test('agbcc: a store-free DMA wait reads its register volatile', () => {
@@ -778,15 +841,16 @@ describe('a poll read the compiler would move out of its loop is pinned volatile
     expect(decompile('q4', Q4, MIPS_IDO).source).toContain('(*(volatile s32 *)-1537212396 & 1) == 0');
   });
 
-  test('a read whose address moves keeps no poll read beside it: agbcc -O1, KMC', () => {
+  test('a read whose address moves keeps no poll read beside it, and the store is pinned: agbcc -O1, KMC', () => {
     const o1 = targetFor('agbcc', ['-mthumb-interwork', '-O1', '-fhex-asm']).target;
-    expect(() => decompile('m15', M15, o1)).toThrow(SINKS);
+    expect(decompile('m15', M15, o1).source).toContain('*(volatile s32 *)50335748 = a0;');
     const kmc = targetFor('gcc2.7.2kmc', ['-O2']).target;
-    expect(() => decompile('m4', M4, kmc)).toThrow(SINKS);
+    expect(decompile('m4', M4, kmc).source).toContain('*(volatile s32 *)-1610608636 = 5;');
   });
 
   test('agbcc: a cell the loop writes keeps its read beside a moving access only where a byte conflicts', () => {
-    expect(() => decompile('e2', E2, AGBCC)).toThrow(SINKS);
+    // the polled cell's store is pinned: the qualified read met first keeps the cell in the loop
+    expect(decompile('e2', E2, AGBCC).source).toContain('*(volatile u16 *)50331904 = 7;');
     expect(decompile('e7', E7, AGBCC).source).toContain('while (*(u8 *)50331904 != 50) {');
   });
 
@@ -825,25 +889,27 @@ describe('a poll read the compiler would move out of its loop is pinned volatile
 });
 
 describe('a poll loop that stores is judged by how the compiler moves the store', () => {
-  test('agbcc: a straight-line poll whose plain store no access provably keeps declines', () => {
-    expect(() => decompile('hr', HR, AGBCC, { prototypes })).toThrow(SINKS);
+  test('agbcc: a straight-line poll whose plain store no access provably keeps pins it', () => {
+    expect(decompile('hr', HR, AGBCC, { prototypes }).source).toContain('*(volatile s32 *)67109096 = a0;');
   });
 
   test('agbcc: the store under an `if` of the loop is kept, and the function lifts', () => {
     expect(decompile('p04', P04, AGBCC, { prototypes }).source).toContain('*(s32 *)67109096 = a0;');
   });
 
-  test('agbcc: a store in a straight loop nested in a poll is judged by that loop, and declines', () => {
-    expect(() => decompile('n06', N06, AGBCC, { prototypes })).toThrow(SINKS);
+  test('agbcc: a store in a straight loop nested in a poll is judged by that loop, and pinned', () => {
+    expect(decompile('n06', N06, AGBCC, { prototypes }).source).toContain('*(volatile s32 *)67109092 = a0;');
   });
 
-  test('IDO: a lone store of an invariant value in a poll is hoisted, so it declines', () => {
-    expect(() => decompile('v1', V1, MIPS_IDO)).toThrow(SINKS);
+  test('IDO: a lone store of an invariant value in a poll is hoisted, so it is pinned', () => {
+    expect(decompile('v1', V1, MIPS_IDO).source).toContain('*(volatile s32 *)-1537212396 = a0;');
   });
 
   test('IDO: a poll of a global declared volatile hoists the store too', () => {
     const contextGlobals = globalsFromContext('typedef int s32; extern volatile s32 gF;', 'c');
-    expect(() => decompile('i13', I13, MIPS_IDO, { prototypes, contextGlobals, asmData: I13_RELOCS })).toThrow(SINKS);
+    expect(decompile('i13', I13, MIPS_IDO, { prototypes, contextGlobals, asmData: I13_RELOCS }).source).toContain(
+      '*(volatile s32 *)-1537212396 = a0;',
+    );
   });
 
   test('agbcc: two plain stores whose bytes overlap, one a byte, keep each other', () => {
@@ -853,20 +919,231 @@ describe('a poll loop that stores is judged by how the compiler moves the store'
   });
 
   test('IDO: control flow beside the store is no keep, and two stores to one cell are one', () => {
-    expect(() => decompile('j13', J13, MIPS_IDO)).toThrow(SINKS);
-    expect(() => decompile('i04', I04, MIPS_IDO)).toThrow(SINKS);
+    expect(decompile('j13', J13, MIPS_IDO).source).toContain('*(volatile s32 *)-1610608620 = a0;');
+    // both stores to the one cell are pinned together
+    expect(decompile('i04', I04, MIPS_IDO).source).toContain(
+      '*(volatile s32 *)-1543503852 = a0;\n        *(volatile s32 *)-1543503852 = a0;',
+    );
   });
 
   test("IDO: a symbol's store beside a constant address's is hoisted, beside a pointer's it is kept", () => {
-    expect(() => decompile('u4', U4, MIPS_IDO, { asmData: U4_RELOCS })).toThrow(SINKS);
+    // the symbol's store is pinned; the constant address's beside it is then kept
+    const u4 = decompile('u4', U4, MIPS_IDO, { asmData: U4_RELOCS }).source;
+    expect(u4).toContain('*(s32 *)-1610608636 = a0;\n        ((volatile s32 *)&gVA)[2] = a1;');
     const src = decompile('e6', E6, MIPS_IDO, { asmData: E6_RELOCS }).source;
     expect(src).toContain('gW = a0;');
     expect(src).toContain('a2[3] = a1;');
+  });
+
+  test('IDO, KMC: a read whose value only leaves a storing poll is pinned in the loop, not read once past it', () => {
+    const kmc = targetFor('gcc2.7.2kmc', ['-O2']).target;
+    for (const [name, asm, target] of [
+      ['s10', S10_IDO, MIPS_IDO],
+      ['s10', S10_KMC, kmc],
+    ] as const) {
+      const src = decompile(name, asm, target).source;
+      expect(src).toMatch(
+        /\*\(volatile s32 \*\)50331904 = a0;\n\s+(\w+) = \*\(volatile s32 \*\)50331908;\n\s+\} while/,
+      );
+      expect(src).not.toContain('*(s32 *)50331908');
+    }
+    // through a parameter, read ahead of the store it passes
+    const s11 = decompile('s11', S11_KMC, kmc).source;
+    expect(s11).toMatch(/(\w+) = \(\(volatile s32 \*\)a1\)\[1\];\n\s+\*\(volatile s32 \*\)a1 = a0;\n\s+\} while/);
+    expect(s11).not.toContain('return a1[1];');
   });
 
   test('IDO: two stores keep each other, and the fused guard of their poll is credited', () => {
     const src = decompile('h1', H1, MIPS_IDO, { prototypes, asmData: H1_RELOCS }).source;
     expect(src).toContain('while ((*(volatile s32 *)-1537212400 & 3) != 0) {');
     expect(src).toContain('*(s32 *)-1537212396 = a0;');
+  });
+});
+
+/** `entry: br L; L: [store CELL] [read DATA] read REG; cond_br (REG & M) L, out; out: ret DATA's`,
+ *  with DATA's value also stored in the loop when `usedInLoop` (and stored again when `twice`),
+ *  through `DATA + 1` computed in the loop when `plusOne`, through a read at DATA's value when
+ *  `deref`, and `a0` returned in its place when `onlyInLoop`. With `join`, L ends in a branch
+ *  inside the loop to `J(p): read REG; cond_br (REG & M) L, out`, passing DATA's value as `p` —
+ *  with `branch`, from a `cond_br` on DATA that passes `a0` on its other edge (`if (v < 0) v =
+ *  a0;`) — and `out` returns `p`. With `accumulate`, L takes `s` (`a0` from the entry) and passes
+ *  `s + DATA` round again, which `out` returns. */
+const pollIr = (o: {
+  store: boolean;
+  usedInLoop?: boolean;
+  twice?: boolean;
+  plusOne?: boolean;
+  deref?: boolean;
+  onlyInLoop?: boolean;
+  join?: 'plain' | 'branch';
+  accumulate?: boolean;
+}): { blocks: Block[]; data: Op; reg: Op; inner: Op } => {
+  const v = (): Value => mkValue(T.s(32));
+  const k = (value: number): [Op, Value] => {
+    const r = v();
+    return [mkOp('const', { results: [r], attrs: { value } }), r];
+  };
+  const [cellOp, cell] = k(0x3000100);
+  const [dataAt, dataAddr] = k(0x3000104);
+  const [regAt, regAddr] = k(0x40000dc);
+  const a0 = v();
+  const data = mkOp('load', { operands: [dataAddr], results: [v()], attrs: { off: 0, width: 4, signed: true } });
+  const reg = mkOp('load', { operands: [regAddr], results: [v()], attrs: { off: 0, width: 4, signed: true } });
+  const masked = v();
+  const [oneAt, one] = k(1);
+  const plus = mkOp('add', { operands: [data.results[0], one], results: [v()] });
+  const inner = mkOp('load', {
+    operands: [data.results[0]],
+    results: [v()],
+    attrs: { off: 0, width: 4, signed: true },
+  });
+  const leaves = o.plusOne === true ? plus.results[0] : o.deref === true ? inner.results[0] : data.results[0];
+  const p = v();
+  const s = v();
+  const acc = mkOp('add', { operands: [s, data.results[0]], results: [v()] });
+  const out: Block = {
+    params: [],
+    ops: [
+      mkOp('ret', {
+        operands: [
+          o.onlyInLoop === true ? a0 : o.accumulate === true ? acc.results[0] : o.join !== undefined ? p : leaves,
+        ],
+      }),
+    ],
+  };
+  const loop: Block = { params: o.accumulate === true ? [s] : [], ops: [] };
+  const join: Block = { params: [p], ops: [] };
+  const test = [
+    reg,
+    mkOp('and', { operands: [reg.results[0], a0], results: [masked] }),
+    mkOp('cond_br', {
+      operands: [masked],
+      successors: [
+        { block: loop, args: o.accumulate === true ? [acc.results[0]] : [] },
+        { block: out, args: [] },
+      ],
+    }),
+  ];
+  loop.ops = [
+    ...(o.store ? [mkOp('store', { operands: [cell, a0], attrs: { off: 0, width: 4 } })] : []),
+    data,
+    ...(o.plusOne === true ? [plus] : []),
+    ...(o.deref === true ? [inner] : []),
+    ...(o.accumulate === true ? [acc] : []),
+    ...(o.usedInLoop === true ? [mkOp('store', { operands: [cell, leaves], attrs: { off: 4, width: 4 } })] : []),
+    ...(o.twice === true ? [mkOp('store', { operands: [cell, leaves], attrs: { off: 8, width: 4 } })] : []),
+    ...(o.join === undefined
+      ? test
+      : o.join === 'plain'
+        ? [mkOp('br', { successors: [{ block: join, args: [leaves] }] })]
+        : [
+            mkOp('cond_br', {
+              operands: [leaves],
+              successors: [
+                { block: join, args: [leaves] },
+                { block: join, args: [a0] },
+              ],
+            }),
+          ]),
+  ];
+  join.ops = o.join === undefined ? [] : test;
+  const entry: Block = {
+    params: [a0],
+    ops: [
+      cellOp,
+      dataAt,
+      regAt,
+      oneAt,
+      mkOp('br', { successors: [{ block: loop, args: o.accumulate === true ? [a0] : [] }] }),
+    ],
+  };
+  return { blocks: o.join === undefined ? [entry, loop, out] : [entry, loop, join, out], data, reg, inner };
+};
+
+const KMC = targetFor('gcc2.7.2kmc', ['-O2']).target;
+
+describe('a read whose value only leaves a storing poll (pinPollReads)', () => {
+  test('is pinned beside the store, with the tested read', () => {
+    const { blocks, data, reg } = pollIr({ store: true });
+    pinPollReads(blocks, KMC);
+    expect(reg.attrs.volatile).toBe(true);
+    expect(data.attrs.volatile).toBe(true);
+  });
+
+  test('stays plain where only the loop uses its value', () => {
+    const { blocks, data, reg } = pollIr({ store: true, usedInLoop: true, onlyInLoop: true });
+    pinPollReads(blocks, KMC);
+    expect(reg.attrs.volatile).toBe(true);
+    expect(data.attrs.volatile).toBeUndefined();
+  });
+
+  test('is pinned where the loop uses its value and it leaves too, which the structurer may read at each use', () => {
+    const { blocks, data } = pollIr({ store: true, usedInLoop: true });
+    pinPollReads(blocks, KMC);
+    expect(data.attrs.volatile).toBe(true);
+  });
+
+  test('is pinned where a branch inside the loop decides on it and only the loop uses it, rendered once', () => {
+    // `do { *A = a; v = *B; if (v & 1) *C = v; } while (REG & M);`: plain, the structurer reads B
+    // in the test and again in the arm, and the poll-store rule names each copy for the pin
+    const { blocks, data } = pollIr({ store: true, join: 'branch', onlyInLoop: true });
+    pinPollReads(blocks, KMC);
+    expect(data.attrs.volatile).toBe(true);
+  });
+
+  test('is pinned where only the loop uses it, twice', () => {
+    const { blocks, data } = pollIr({ store: true, usedInLoop: true, twice: true, onlyInLoop: true });
+    pinPollReads(blocks, KMC);
+    expect(data.attrs.volatile).toBe(true);
+  });
+
+  test('stays plain where it is summed into a value passed round again, a variable of the loop', () => {
+    const { blocks, data } = pollIr({ store: true, accumulate: true });
+    pinPollReads(blocks, KMC);
+    expect(data.attrs.volatile).toBeUndefined();
+  });
+
+  test('is pinned, with the read at its value, where only that read leaves the loop', () => {
+    const { blocks, data, inner } = pollIr({ store: true, deref: true });
+    pinPollReads(blocks, KMC);
+    expect(data.attrs.volatile).toBe(true);
+    expect(inner.attrs.volatile).toBe(true); // its address moves, but the structurer would sink it
+  });
+
+  test('is pinned where it leaves through a branch inside the loop', () => {
+    const { blocks, data } = pollIr({ store: true, join: 'plain' });
+    pinPollReads(blocks, KMC);
+    expect(data.attrs.volatile).toBe(true);
+  });
+
+  test('is pinned where a branch inside the loop decides on it and it leaves, rendered once', () => {
+    const { blocks, data } = pollIr({ store: true, join: 'branch' });
+    pinPollReads(blocks, KMC);
+    expect(data.attrs.volatile).toBe(true);
+  });
+
+  test('is pinned where only pure arithmetic on it leaves the loop, which the structurer inlines with it', () => {
+    const { blocks, data } = pollIr({ store: true, plusOne: true });
+    pinPollReads(blocks, KMC);
+    expect(data.attrs.volatile).toBe(true);
+  });
+
+  test('stays plain where only the loop uses the arithmetic on it', () => {
+    const { blocks, data } = pollIr({ store: true, plusOne: true, usedInLoop: true, onlyInLoop: true });
+    pinPollReads(blocks, KMC);
+    expect(data.attrs.volatile).toBeUndefined();
+  });
+
+  test('a store-free loop pins its header reads as before', () => {
+    const { blocks, data, reg } = pollIr({ store: false });
+    pinPollReads(blocks, KMC);
+    expect(reg.attrs.volatile).toBe(true);
+    expect(data.attrs.volatile).toBe(true); // a header read, as every store-free loop's
+  });
+
+  test('not on mwcc, which keeps invariant reads beside a store', () => {
+    const { blocks, data } = pollIr({ store: true });
+    pinPollReads(blocks, PPC_MWCC);
+    expect(data.attrs.volatile).toBeUndefined();
   });
 });

@@ -568,9 +568,10 @@ describe('a guard-fused wait on a pinned register', () => {
     expect(loops[0].site).toBe(loops[1].site);
   });
 
-  test('a fused wait whose body stores plain where agbcc would sink it declines', () => {
-    expect(() => decompile('p15', P15, ARMV4T_AGBCC, { prototypes })).toThrow(
-      "a loop that polls a device register writes memory plain at an address the loop never changes in 'p15'",
+  test('a fused wait whose body stores plain where agbcc would sink it lifts with the stores pinned', () => {
+    expect(decompile('p15', P15, ARMV4T_AGBCC, { prototypes }).source).toContain(
+      '    while ((((volatile s32 *)p0)[2] & 128 << 24) != 0) {\n        ((volatile s32 *)p0)[1] = 1;\n' +
+        '        ((volatile u16 *)p0)[1] = 2;\n    }\n',
     );
   });
 
@@ -582,9 +583,9 @@ describe('a guard-fused wait on a pinned register', () => {
     expect(recorded(r.sfn.body).map((l) => l.k)).toEqual(['while']);
   });
 
-  test('a jump-to-test wait whose body stores plain where agbcc would sink it declines', () => {
-    expect(() => decompile('p17', P17, ARMV4T_AGBCC, { prototypes })).toThrow(
-      "a loop that polls a device register writes memory plain at an address the loop never changes in 'p17'",
+  test('a jump-to-test wait whose body stores plain where agbcc would sink it lifts with the store pinned', () => {
+    expect(decompile('p17', P17, ARMV4T_AGBCC, { prototypes }).source).toContain(
+      '    while ((((volatile s32 *)p0)[2] & 128 << 24) != 0) {\n        ((volatile u16 *)p0)[5] = a0;\n    }\n',
     );
   });
 

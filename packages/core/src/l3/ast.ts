@@ -250,6 +250,8 @@ export type Expr =
        *  and on an element of a frame array, where it only keeps the element spelling at index 0
        *  (structure/memory-access.ts `bareArrayIndex`, l3/constinit.ts `asElement`). */
       subscript?: true;
+      /** See {@link LoopPinned}. */
+      loopPinned?: true;
       /** The element is the whole STRUCT the base points at, read by value: a struct argument
        *  passed as `*p` (frontend/call-plan.ts `foldByValueArgs`). Printed over the base as it is
        *  typed, never through an integer cast (backend/cfamily.ts `legalizedIndexBase`). Its
@@ -262,7 +264,7 @@ export type Expr =
   // pointer, so the byte offset resolves to a named field instead of a scaled array index).
   // Unlike `index`, this carries the field NAME (which encodes the byte offset, `field_<off>`),
   // not a width-scaled number — the byte-offset-carrying member access cpp.ts's sub-word guard needs.
-  | { k: 'field'; base: Expr; name: string; dot?: true }
+  | { k: 'field'; base: Expr; name: string; dot?: true; loopPinned?: true }
   // A GAP MARKER — the annotate-mode (`onGap: "annotate"`) spelling of a value asmlift could not
   // faithfully lift (an unmodelled instruction's `opaque` result, an unlowered transient op, a
   // dropped def). Every backend spells it as a call to the UNDEFINED symbol `ASMLIFT_ERROR("reason",
@@ -342,6 +344,15 @@ export type BinOp =
   | '>>>'
   | '&&'
   | '||';
+
+/** `loopPinned` on an `index` or `field` access marks a `volatile` qualifier l3/pollpin.ts put on
+ *  an access the IR makes plain — a store's target, or a read of the cell such a store writes — to
+ *  hold it in a loop the compiler would move it out of: the effect count reads its qualified render
+ *  as that plain access, not as a pinned device access (contracts.ts `effectsInExpr`). Never
+ *  printed, and `exprEquals` ignores it: both nodes denote one cell, the contract's cell match
+ *  (`mergedWithPlain`) compares a pinned store with a plain read, and a dedup that kept the wrong
+ *  one of a pinned and a device access changes the count, which then refuses the tree. */
+export type LoopPinned = true;
 
 export type Stmt =
   // `compound` is SPELLING, like `const.hex`: print `x += e` / `x++` for a value that is the

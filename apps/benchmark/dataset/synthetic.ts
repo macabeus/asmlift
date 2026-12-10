@@ -8521,17 +8521,17 @@ export const SYNTHETIC: SynthSpec[] = [
   // A POLL WHOSE BODY TOUCHES MEMORY, the same DMA wait. `dvhomedwait` reads DISPSTAT each time
   // round; its guard fuses, and after structuring the DMA base is homed into a local (basecse.ts
   // `hoistBaseLocals`), which re-spells the guard's test with the condition, so the credit stands
-  // and the function lifts. `dvsunkwait` and `dvpollstore` pin a refusal. Each stores a `vu16`
-  // through the DMA base every time round, which the device pin leaves plain (device-pins.ts, the
-  // per-object policy). Plain, agbcc keeps that cell in a register for the loop and stores it once
-  // after it (loop.c `load_mems`), as nothing the loop reads, the s32 count, may alias a u16, so the
-  // lift is refused rather than spelled to write once. `dvsunkwait`'s guard fuses, and a fused loop
-  // that writes memory plain is credited nothing; `dvpollstore` is a jump-to-test loop with no guard
-  // to fuse, refused by the poll-store rule alone (contracts.ts `sunkPollStore`). `dvtwostore` makes
-  // two such `vu16` stores at one base: neither keeps the other in the loop, so it is refused too.
-  // `dvrotpoll` reads the register in the loop's body and tests the value it read, and its plain
-  // store is refused as a poll's. `dvdeclstore` assigns a scalar the context declares `volatile`,
-  // which the recompile writes every time round, so it lifts. agbcc only, as above.
+  // and the function lifts. `dvsunkwait` and `dvpollstore` are the store pin's (l3/pollpin.ts).
+  // Each stores a `vu16` through the DMA base every time round, which the device pin leaves plain
+  // (device-pins.ts, the per-object policy). Plain, agbcc keeps that cell in a register for the
+  // loop and stores it once after it (loop.c `load_mems`), as nothing the loop reads, the s32
+  // count, may alias a u16, so the store is printed volatile rather than spelled to write once.
+  // `dvsunkwait`'s guard fuses; `dvpollstore` is a jump-to-test loop with no guard to fuse, named
+  // by the poll-store rule alone (contracts.ts `sunkPollStore`). `dvtwostore` makes two such `vu16`
+  // stores at one base: neither keeps the other in the loop, so both are pinned. `dvrotpoll` reads
+  // the register in the loop's body and tests the value it read, and its store is pinned as a
+  // poll's. `dvdeclstore` assigns a scalar the context declares `volatile`, which the recompile
+  // writes every time round, so it lifts. agbcc only, as above.
   {
     sym: 'dvhomedwait',
     src:
@@ -8610,14 +8610,15 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern u16 gDvI[];\nextern s32 *gDvP[];\nextern volatile u32 gDvW;\nvoid g(void);\nvoid dvdeclstore(u32 n);',
     proto: { dvdeclstore: { params: ['u32'], returnsVoid: true }, g: { params: [], returnsVoid: true } },
   },
-  // A POLL A RECOMPILE WOULD EMPTY (frontend/poll-reads.ts, contracts.ts `sunkPollStore`). `pollwait`
-  // waits on a register in a loop that stores nothing and calls nothing: plain, every compiler here
-  // loads it once ahead of the loop at its canonical flags and branches to itself, so the read the
-  // machine makes each time round is printed volatile. `pollsink` makes a plain store in such a
-  // poll that agbcc keeps there or moves out by register history the lift cannot see, so it is
-  // refused; `pollsinkdma` is the same with the DMA base read through a pointer, whose plain store
-  // agbcc writes once after the loop. `pollhoist` is IDO's: a lone store of a value the loop does
-  // not change is written once ahead of it, so it is refused too.
+  // A POLL A RECOMPILE WOULD EMPTY (frontend/poll-reads.ts, contracts.ts `sunkPollStore`).
+  // `pollwait` waits on a register in a loop that stores nothing and calls nothing: plain, every
+  // compiler here loads it once ahead of the loop at its canonical flags and branches to itself, so
+  // the read the machine makes each time round is printed volatile. `pollsink` makes a plain store
+  // in such a poll that agbcc keeps there or moves out by register history the lift cannot see, so
+  // it is printed volatile; `pollsinkdma` is the same with the DMA base read through a pointer,
+  // whose plain store agbcc writes once after the loop. `pollhoist` is IDO's: a lone store of a
+  // value the loop does not change is written once ahead of it, so it is printed volatile too
+  // (l3/pollpin.ts).
   {
     sym: 'pollwait',
     src: 'void g(void);\nvoid pollwait(void)\n{\n    while (*(volatile u32 *)0x40000dc & 3)\n        ;\n    g();\n}',
@@ -8661,12 +8662,13 @@ export const SYNTHETIC: SynthSpec[] = [
   },
   // The poll-store rule loop by loop, and the poll-read pin beside a stepped store. `pollnest`'s
   // store sits in a branch-free `for` nested in a poll: agbcc's `load_mems` runs on that inner loop
-  // too and writes the cell once after it, so the plain store is refused. `pollglobal` is IDO's
+  // too and writes the cell once after it, so the store is printed volatile. `pollglobal` is IDO's
   // hoist under a poll of a global the project declares `volatile`: the lone store is written once
-  // ahead of the loop, so it is refused too. `pollpair`'s two stores keep each other in IDO's loop,
-  // and the guard its rotated `while` copies the test into is fused and credited. `pollstep`'s `u16`
-  // read beside an `s32` store through a stepped pointer is in another alias set under agbcc's
-  // `-O2`, which loads it once ahead of the loop when plain, so it is printed volatile.
+  // ahead of the loop, so it is printed volatile too. `pollpair`'s two stores keep each other in
+  // IDO's loop, and the guard its rotated `while` copies the test into is fused and credited.
+  // `pollstep`'s `u16` read beside an `s32` store through a stepped pointer is in another alias set
+  // under agbcc's `-O2`, which loads it once ahead of the loop when plain, so it is printed
+  // volatile.
   {
     sym: 'pollnest',
     src:
@@ -8709,19 +8711,21 @@ export const SYNTHETIC: SynthSpec[] = [
     proto: { pollstep: { params: ['s32 *'], returnsVoid: true }, g: { params: [], returnsVoid: true } },
   },
   // The poll-store rule and the poll-read pin by each compiler's own rule. `pollkmc` is KMC gcc
-  // 2.7.2's hoist: a lone store of a value the loop does not change, beside a read through a stepped
-  // pointer, is written once ahead of the loop when plain, so it is refused, and the poll read
-  // beside that moving read is pinned. `pollbranch` is IDO's hoist past an unrelated `if` of the
-  // loop, which keeps nothing there: refused. `pollcell`'s loop writes its poll's own `u16` cell
-  // beside an `s32` store through a stepped pointer, which agbcc's alias sets tell apart, so the read
-  // and the write leave the loop together when plain: refused. `pollover`'s two plain stores overlap,
-  // one a byte, which keeps both in agbcc's loop. `pollrot`'s read past the loop's first branch is
-  // the guard's again, which agbcc deletes when plain, so it is printed volatile; `pollor`'s second
-  // read, past the first one's branch, IDO loads once ahead of the loop when plain. `pollsym`'s
-  // store through a symbol beside one at a constant address is written once ahead of the loop by
-  // IDO when plain, which tells the two addresses apart: refused. `pollentry`'s read past the loop's
-  // first branch is of the cell its entry reads, which agbcc's and KMC's `cse` delete as the entry's
-  // read again when plain, so it is printed volatile.
+  // 2.7.2's hoist: a lone store of a value the loop does not change, beside a read through a
+  // stepped pointer, is written once ahead of the loop when plain, so it is printed volatile, and
+  // the poll read beside that moving read is pinned. `pollbranch` is IDO's hoist past an unrelated
+  // `if` of the loop, which keeps nothing there: printed volatile. `pollcell`'s loop writes its
+  // poll's own `u16` cell beside an `s32` store through a stepped pointer, which agbcc's alias sets
+  // tell apart, so the read and the write leave the loop together when plain: the store is printed
+  // volatile, and the qualified read met first keeps the cell in the loop. `pollover`'s two plain
+  // stores overlap, one a byte, which keeps both in agbcc's loop. `pollrot`'s read past the loop's
+  // first branch is the guard's again, which agbcc deletes when plain, so it is printed volatile;
+  // `pollor`'s second read, past the first one's branch, IDO loads once ahead of the loop when
+  // plain. `pollsym`'s store through a symbol beside one at a constant address is written once
+  // ahead of the loop by IDO when plain, which tells the two addresses apart: the symbol's store is
+  // printed `*(volatile s32 *)&gW`, beside which the constant address's is kept. `pollentry`'s read
+  // past the loop's first branch is of the cell its entry reads, which agbcc's and KMC's `cse`
+  // delete as the entry's read again when plain, so it is printed volatile.
   {
     sym: 'pollkmc',
     src:
@@ -8793,6 +8797,178 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['ido7.1'],
     ctx: 'extern s32 gW;\nvoid g(void);\nvoid pollsym(s32 a0, s32 a1);',
     proto: { pollsym: { params: ['s32', 's32'], returnsVoid: true }, g: { params: [], returnsVoid: true } },
+  },
+  // A LOOP THAT DRIVES A DEVICE WITHOUT POLLING IT, sa3's `ProcessOamBuffers` `DmaCopy16` loop: the
+  // condition tests a count, and the body arms a transfer and reads the control word back. The
+  // read is pinned (the dead-read pin), so the loop is judged (contracts.ts `drivesDevice`). Plain,
+  // agbcc writes the three stores once after the loop and serves the read from the last; IDO and
+  // KMC write the invariant control word once ahead of it. Each such store is printed volatile
+  // (l3/pollpin.ts). mwcc moves none of them at -O4,p, the control cell that pins nothing.
+  {
+    sym: 'dmakloop',
+    src:
+      'void dmakloop(s32 n, u32 src, u32 dst)\n{\n    s32 k = n - 1;\n    while (k >= 0) {\n' +
+      '        ((volatile u32 *)0x40000d4)[0] = src;\n        ((volatile u32 *)0x40000d4)[1] = dst;\n' +
+      '        ((volatile u32 *)0x40000d4)[2] = 0x80000003;\n        ((volatile u32 *)0x40000d4)[2];\n' +
+      '        src -= 8;\n        dst -= 8;\n        k--;\n    }\n}',
+    features: ['device-access'],
+    toolchains: ALL,
+    ctx: 'void dmakloop(s32 n, u32 src, u32 dst);',
+    proto: { dmakloop: { params: ['s32', 'u32', 'u32'], returnsVoid: true } },
+  },
+  // A `do … while` WHOSE END NO LABEL FOLLOWS keeps every store in it on agbcc: `prescan_loop` gives
+  // `load_mems` no cell of a loop where the insn after it is not a label (contracts.ts
+  // `unlabelledExitsOf`), here the end of a function with no other `return`. So the global's
+  // read-modify-write stays plain beside the DMA stores, as the machine made it each time round; the
+  // count's merge rule would refuse it pinned beside its own plain read, and does not judge it.
+  {
+    sym: 'dmadoloop',
+    src:
+      'extern u32 gDmaCount;\nvoid dmadoloop(s32 n, u32 src)\n{\n    do {\n' +
+      '        ((volatile u32 *)0x40000d4)[0] = src;\n        ((volatile u32 *)0x40000d4)[2] = 0x80000010;\n' +
+      '        ((volatile u32 *)0x40000d4)[2];\n        gDmaCount = gDmaCount + 3;\n    } while (--n >= 0);\n}',
+    features: ['device-access', 'global'],
+    toolchains: ['agbcc'],
+    ctx: 'extern u32 gDmaCount;\nvoid dmadoloop(s32 n, u32 src);',
+    proto: { dmadoloop: { params: ['s32', 'u32'], returnsVoid: true } },
+  },
+  // …and a global REGISTER variable bumped in a loop that drives the device: the assignment sets r8
+  // and writes no memory, so no loop pass moves it and nothing pins it (contracts.ts `globalWrite`),
+  // while the two DMA stores beside it are pinned.
+  {
+    sym: 'grv_dmaloop',
+    src:
+      'register int g __asm__("r8");\nvoid grv_dmaloop(int n, unsigned int src)\n{\n    while (n >= 0) {\n' +
+      '        ((volatile unsigned int *)0x40000d4)[0] = src;\n' +
+      '        ((volatile unsigned int *)0x40000d4)[2] = 0x80000010;\n        g = g + 3;\n        n--;\n    }\n}',
+    features: ['device-access', 'global'],
+    toolchains: ['agbcc'],
+    ctx: 'void grv_dmaloop(int n, unsigned int src);',
+    proto: { grv_dmaloop: { params: ['int', 'unsigned int'], returnsVoid: true } },
+  },
+  // A READ WHOSE VALUE ONLY LEAVES A STORING POLL (frontend/poll-reads.ts `leavingReads`): the
+  // machine reads 0x3000104 each time round and the value is used only past the loop. Plain, the
+  // structurer would read it once where it is used; KMC gcc 2.7.2 loads it once ahead of the loop and
+  // IDO 7.1 reads it after the poll's, so it is pinned. mwcc keeps such a read beside a store and
+  // pins nothing in a storing loop (target.ts `keepsInvariantReadsBesideStores`), so its lift reads
+  // it once past the loop, as main's does.
+  {
+    sym: 'pollrd_last',
+    src:
+      'u32 pollrd_last(u32 a)\n{\n    u32 v;\n    do {\n        *(volatile u32 *)0x3000100 = a;\n' +
+      '        v = *(volatile u32 *)0x3000104;\n    } while (*(volatile u32 *)0x40000dc & 0x80000000);\n' +
+      '    return v + 1;\n}',
+    features: ['device-access'],
+    toolchains: [...ALL],
+    ctx: 'u32 pollrd_last(u32 a);',
+    proto: { pollrd_last: { params: ['u32'], returns: 'u32' } },
+  },
+  // …through a parameter, read ahead of the store the loop makes beside it: KMC schedules the read
+  // first, at a different offset of the same pointer, and nothing bars it from the use past the loop.
+  {
+    sym: 'pollrd_ptr',
+    src:
+      'u32 pollrd_ptr(u32 a, u32 *p)\n{\n    u32 v;\n    do {\n        p[0] = a;\n' +
+      '        v = ((volatile u32 *)p)[1];\n    } while (*(volatile u32 *)0x40000dc & 0x80000000);\n' +
+      '    return v;\n}',
+    features: ['device-access', 'pointer'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc'],
+    ctx: 'u32 pollrd_ptr(u32 a, u32 *p);',
+    proto: { pollrd_ptr: { params: ['u32', 'u32 *'], returns: 'u32' } },
+  },
+  // …a member read summed in a do-while no label ends, beside a member store agbcc keeps there
+  // (contracts.ts `unlabelledExitsOf`): the store stays plain to the poll-store rule, and the read
+  // beside it is still pinned, since `scan_loop` hoists it when plain.
+  {
+    sym: 'pollrd_member',
+    src:
+      'struct PollS { u32 w; u16 h; u8 b; u8 c; s32 v; };\n' +
+      's32 pollrd_member(struct PollS *p, u32 a)\n{\n    s32 s = 0;\n    do {\n' +
+      '        ((volatile struct PollS *)p)->v = a;\n        s += ((volatile struct PollS *)p)->h;\n' +
+      '    } while (*(volatile u16 *)0x4000006 != 160);\n    return s;\n}',
+    features: ['device-access', 'struct'],
+    toolchains: ['agbcc'],
+    ctx: 'struct PollS { u32 w; u16 h; u8 b; u8 c; s32 v; };\ns32 pollrd_member(struct PollS *p, u32 a);',
+    proto: { pollrd_member: { params: ['struct PollS *', 'u32'], returns: 's32' } },
+  },
+  // …through pure arithmetic on it, which the structurer inlines past the loop with the read: the
+  // add's value leaves the loop, so the read is pinned with it (`leavingReads` follows every value
+  // computed from it).
+  {
+    sym: 'pollrd_plus',
+    src:
+      'u32 pollrd_plus(u32 a)\n{\n    u32 v;\n    do {\n        *(volatile u32 *)0x3000100 = a;\n' +
+      '        v = *(volatile u32 *)0x3000104 + 1;\n    } while (*(volatile u32 *)0x40000dc & 0x80000000);\n' +
+      '    return v;\n}',
+    features: ['device-access'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc'],
+    ctx: 'u32 pollrd_plus(u32 a);',
+    proto: { pollrd_plus: { params: ['u32'], returns: 'u32' } },
+  },
+  // …through a read at its value: both reads are pinned, the second whatever its address, since the
+  // structurer would make the pair once past the loop (`return *(s32 *)*(s32 *)0x3000104;`).
+  {
+    sym: 'pollrd_deref',
+    src:
+      'u32 pollrd_deref(u32 a)\n{\n    u32 v;\n    do {\n        *(volatile u32 *)0x3000100 = a;\n' +
+      '        v = *(volatile u32 *)*(volatile u32 * volatile *)0x3000104;\n' +
+      '    } while (*(volatile u32 *)0x40000dc & 0x80000000);\n    return v;\n}',
+    features: ['device-access', 'pointer'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc'],
+    ctx: 'u32 pollrd_deref(u32 a);',
+    proto: { pollrd_deref: { params: ['u32'], returns: 'u32' } },
+  },
+  // …tested inside the loop as well as used past it: pinned, so the structurer names it once and
+  // does not read it in the test and again in the arm, two device reads where the machine made one.
+  {
+    sym: 'pollrd_clamp',
+    src:
+      's32 pollrd_clamp(s32 a)\n{\n    s32 v;\n    do {\n        *(volatile s32 *)0x3000100 = a;\n' +
+      '        v = *(volatile s32 *)0x3000104;\n        if (v < 0)\n            v = 0;\n' +
+      '    } while (*(volatile u32 *)0x40000dc & 0x80000000);\n    return v + 1;\n}',
+    features: ['device-access'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc'],
+    ctx: 's32 pollrd_clamp(s32 a);',
+    proto: { pollrd_clamp: { params: ['s32'], returns: 's32' } },
+  },
+  // …tested inside the loop and stored in the arm, with no use past it: pinned too, since at an
+  // address the loop never changes the structurer would read it in the test and again in the arm,
+  // and the poll-store rule would name both copies for the pin to qualify.
+  {
+    sym: 'pollrd_arm',
+    src:
+      's32 pollrd_arm(s32 a)\n{\n    s32 v;\n    do {\n        *(volatile s32 *)0x3000100 = a;\n' +
+      '        v = *(volatile s32 *)0x3000104;\n        if (v == 5)\n            *(volatile s32 *)0x3000108 = v;\n' +
+      '    } while (*(volatile u32 *)0x40000dc & 0x80000000);\n    return a;\n}',
+    features: ['device-access'],
+    toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc'],
+    ctx: 's32 pollrd_arm(s32 a);',
+    proto: { pollrd_arm: { params: ['s32'], returns: 's32' } },
+  },
+  // …a read of the cell the store just wrote, in a do-while no label ends: agbcc keeps the store
+  // plain, and with the read plain its cse forwards the stored value and loads nothing, so the read
+  // is pinned (contracts.ts `movedWrite`).
+  {
+    sym: 'pollrd_back',
+    src:
+      's32 pollrd_back(s32 a)\n{\n    s32 s = 0;\n    do {\n        *(volatile s32 *)0x3000100 = a;\n' +
+      '        s += *(volatile s32 *)0x3000100;\n    } while (*(volatile u16 *)0x4000006 != 160);\n' +
+      '    return s;\n}',
+    features: ['device-access'],
+    toolchains: ['agbcc'],
+    ctx: 's32 pollrd_back(s32 a);',
+    proto: { pollrd_back: { params: ['s32'], returns: 's32' } },
+  },
+  // …and the store-free control: a header read of a loop that stores nothing is pinned as before.
+  {
+    sym: 'pollrd_nostore',
+    src:
+      'u32 pollrd_nostore(u32 a)\n{\n    u32 v;\n    do {\n        v = *(volatile u32 *)0x3000104;\n' +
+      '    } while (*(volatile u32 *)0x40000dc & 0x80000000);\n    return v;\n}',
+    features: ['device-access'],
+    toolchains: [...ALL],
+    ctx: 'u32 pollrd_nostore(u32 a);',
+    proto: { pollrd_nostore: { params: ['u32'], returns: 'u32' } },
   },
   {
     sym: 'pollentry',

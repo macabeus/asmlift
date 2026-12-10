@@ -50,6 +50,9 @@
  *  `synthetic:dmastride` and `synthetic:dmaptrsrc` their matches. That is also why the two
  *  policies stay two rows: the one-object row's every-store pin is what keeps `threeFills`' nine
  *  qualified stores (thumb-frame-objects.test.ts), and on the per-object row it costs those two matches.
+ *  The one store of them the structured tree does pin is the one the effect contract names as
+ *  moved out of a loop that polls or drives the device (contracts.ts `sunkPollStore`), which
+ *  l3/pollpin.ts spells `volatile` there, store by store, and nowhere else.
  *
  *  One store left plain this way is a GAP: a device store a pinned read of the same cell re-reads
  *  in a loop where nothing else may alias the cell. agbcc's loop pass takes the first access of a
@@ -57,7 +60,9 @@
  *  rtlanal.c:1066), so plain, the store moves the cell into a register and the read is served the
  *  stored value. The variations that home the channel's base name the store and the read through
  *  different addresses, which are two cells to that pass, and those are the ones a pin here would
- *  refuse.
+ *  refuse. The structured tree closes it where the loop is straight and call-free: the loop renders
+ *  the pinned read, so the effect contract judges it and names the store, and l3/pollpin.ts pins
+ *  that store alone (`synthetic:dmaback`, `synthetic:dmakloop`).
  *
  *  Under either policy, a read the compiler could not have made of a `volatile` stays plain
  *  (target.ts `readCouldBeVolatile`): on a compiler that sign-extends a qualified narrow read in a

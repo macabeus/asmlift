@@ -464,15 +464,14 @@ export const DECLINE_CLASSES: DeclineClass[] = [
     pattern: /post-loop read reaches a temp|do not reproduce on a zero-trip run|its initial value on a zero-trip run/,
   },
   {
-    // The effect contract's refusal of a call-free device poll that writes plain at an address the
-    // loop never changes (contracts.ts `sunkPollStore`): the asm makes that write each time round,
-    // and agbcc's loop pass keeps a plain cell in a register for the loop and stores it once at the
-    // exit. The thing to build is a spelling that keeps the store qualified, which the device pin's
-    // per-object policy does not give it. Its rows are `dvsunkwait`, `dvpollstore`, `dvtwostore` and
-    // `dvrotpoll` on agbcc.
+    // The effect contract's refusal of a call-free loop that polls or drives a device and writes
+    // at an address the loop never changes (contracts.ts `sunkPollStore`): the asm makes that
+    // write each time round, and the compiler's loop pass would move a plain one out of the loop.
+    // l3/pollpin.ts spells such a write `volatile`; what is left refuses where it cannot, as a
+    // named global's member, or a global's bare name read beside a store through its address.
     key: 'poll-store',
     label: 'A device poll that writes memory plain where a recompile would write it once',
-    pattern: /a loop that polls a device register writes memory plain/,
+    pattern: /a loop that drives a device register writes memory at an address the loop never changes/,
   },
   {
     // The effect contract's count of device-register accesses (contracts.ts, the `device` placement):

@@ -82,6 +82,11 @@
 // device base and leaves every other spelling of the same address inline, so both qualifiers have
 // something to claim in one function. `synthetic:dmascope` is that row.)
 //
+// WHAT THE DEFAULT TREE ALREADY PINS: the store the effect contract names as moved out of a loop
+// that polls or drives a device (contracts.ts `sunkPollStore`) is spelled through
+// `qualifiedAccess` in the structured tree itself (l3/pollpin.ts), so every variation inherits it
+// and this one finds it `already-qualified`. Every other device store stays this variation's.
+//
 // SCOPE: STORES only. A device READ is a different question with a different answer — the idiom
 // fold's DCE drops a use-less device load outright (synthetic:dmaback), so a read that survives to
 // L3 is one whose value the function consumes, and whether THAT may be CSEd is the question
