@@ -142,6 +142,11 @@ const TOKENS = [
   { name: 'argcopy', variationKind: 'respell', subject: /[A-Za-z_]\w*@[\d.]+/ },
   { name: 'sinkinit', variationKind: 'respell' },
   { name: 'regcopy', variationKind: 'respell', subject: /ret|ret-fresh/ },
+  {
+    name: 'bound-local',
+    variationKind: 'respell',
+    target: { behavior: 'canonicalizesConstCompares', declared: true },
+  },
   { name: 'initfirst', variationKind: 'respell' },
   { name: 'pollguard', variationKind: 'respell' },
   { name: 'pollread', variationKind: 'respell' },

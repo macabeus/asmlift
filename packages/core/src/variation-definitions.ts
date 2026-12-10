@@ -212,6 +212,15 @@ export const TARGET_BEHAVIOR_READINGS: { readonly [B in GatingBehavior]: TargetB
       compiles: 'same',
     },
   },
+  canonicalizesConstCompares: {
+    reads: 'rewrites a strict compare against a positive constant to the non-strict one below it',
+    witness: {
+      compiler: 'agbcc',
+      unit: 'extern s32 g; void example(u32 a) { u32 i; i = 0; @ }',
+      spellings: ['do { g += i; i += 4; } while (i < 0x368);', 'do { g += i; i += 4; } while (i <= 0x367);'],
+      compiles: 'same',
+    },
+  },
   foldsPointerAdvance: {
     reads: 'folds a stepped pointer back into an offset load',
     witness: {
@@ -1979,6 +1988,30 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
     },
     implementedIn: l3('regspell'),
     seeAlso: ['coalesce', 'merge-names'],
+  },
+  'bound-local': {
+    title: 'Loop bound held in a local',
+    summary: "a loop's constant bound is assigned to a local before the loop and compared from there",
+    detail:
+      'A loop whose condition compares against a constant with `<` or `>=` (`while (i < 0x368)`) is written ' +
+      'with the constant in a new local assigned just before the loop, and the condition reads the local ' +
+      '(`n = 0x368; while (i < n)`). Every loop of the function whose condition has that shape is written this way.',
+    compilerBehavior:
+      'agbcc rewrites a compare against a positive constant to the non-strict compare one below it (`i < 0x368` ' +
+      'becomes `i <= 0x367`) before it allocates registers, so a strict compare against a constant in the ' +
+      'assembly compared a register the source loaded the constant into.',
+    offeredWhen: {
+      when: 'A loop condition compares against a constant greater than 1 with `<` or `>=`.',
+      decidedBy: { symbol: 'stageLoopBounds', file: l3('loopbound') },
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: 'extern s32 g; void example(u32 a) { u32 i; u32 n; i = 0; @ }',
+      before: 'do { g += i; i += 4; } while (i < 0x368);',
+      after: 'n = 0x368; do { g += i; i += 4; } while (i < n);',
+    },
+    implementedIn: l3('loopbound'),
+    seeAlso: ['regcopy'],
   },
   initfirst: {
     title: 'Loop start before its guard',

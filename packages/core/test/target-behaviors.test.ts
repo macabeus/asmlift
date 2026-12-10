@@ -59,6 +59,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     designatedInitializers: true,
     nearBaseSpan: 255,
     foldsConstAddrOffset: true,
+    canonicalizesConstCompares: true,
     farMemberStoreOrder: true,
     farMemberBasePerAccess: { past: 0 },
     foldsPointerAdvance: true,

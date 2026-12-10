@@ -1491,6 +1491,17 @@ export interface SpellingBehaviors {
   // and PPC lanes put the addend in the instruction by construction (`lui`/`%lo`, `lis`/`ori`),
   // so a surviving offset carries no information there. Absent ⇒ the row is never offered.
   foldsConstAddrOffset?: boolean;
+  // Does this compiler rewrite a compare against a positive constant to its non-strict neighbour
+  // before register allocation, so a literal bound never reaches the object as a strict compare?
+  // agbcc's combine.c `simplify_comparison` does (`x < C` -> `x <= C - 1`, `x >= C` -> `x > C - 1`):
+  // `while (i < 0x368)` compiles to `ldr =0x367; bls`, and only a bound the source held in a local
+  // compiles to `cmp r1, r4; bcc` (sa3 GetSaveSectorChecksum). True is what lets a strict compare
+  // against a constant say the source compared a register, which l3/loopbound.ts's `/bound-local`
+  // spells. Measured per toolchain on a loop bound: IDO 7.1 and gcc 2.7.2 `-O1` also build two
+  // objects from the pair, but through unrolling and `sltiu` against `li; sltu`, where an
+  // immediate compare is strict already, so no strict compare is evidence there; kmc `-O2` and
+  // mwcc build one. Absent ⇒ the variation is never offered.
+  canonicalizesConstCompares?: boolean;
   // Does a STORE to a struct member past the ISA's displacement range compile differently from the
   // same store through a cast of the base (`p->f38 = v` against `*((u8 *)p + 38) = v`)? agbcc's
   // does: expand_assignment (gcc/expr.c) expands only the base of a COMPONENT_REF target (:2535)
@@ -1776,6 +1787,7 @@ export const ARMV4T_AGBCC: TargetDescription = {
     nearBaseSpan: 255,
     volatileReadsExtendInRegister: true,
     foldsConstAddrOffset: true,
+    canonicalizesConstCompares: true,
     farMemberStoreOrder: true,
     farMemberBasePerAccess: { past: 0 },
     foldsPointerAdvance: true,

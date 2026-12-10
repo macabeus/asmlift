@@ -48,6 +48,7 @@ import type { HoistPlacement } from './l3/hoist';
 import { homeSplitTag, homeSplitWithholds, splitHomeBases } from './l3/homesplit';
 import { inlinableConstBases, inlineConstBases } from './l3/inlinebase';
 import { integerCells } from './l3/intcell';
+import { stageLoopBounds } from './l3/loopbound';
 import { mulFirstSums } from './l3/mulfirst';
 import { nearBaseClusters } from './l3/nearbase';
 import { spellOperandMembers } from './l3/offmember';
@@ -2185,6 +2186,10 @@ export function enumerateCandidates(
       fresh: withSubject('regcopy', 'ret-fresh'),
     };
     registerishSpellings(sfn).forEach((alt) => respell([REGCOPY_VARIATION[alt.tail]], () => alt.sfn));
+    // `/bound-local` — a loop's constant bound held in a local (l3/loopbound.ts): offered only where
+    // the target rewrites a literal's strict compare away (`canonicalizesConstCompares`), so the
+    // strict compare the lift reads is evidence of the register the source compared.
+    respell(['bound-local'], () => stageLoopBounds(sfn));
     return { sources };
   };
   // The SYMBOL-MAP spelling is itself a ranked VARIATION on the same footing as signedness/branch
