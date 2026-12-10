@@ -31,6 +31,7 @@ import {
 } from '@asmlift/cli/candcache';
 import { type PreprocessorReport, candidateCacheRefusal, candidateReadsRefusal } from '@asmlift/cli/candcache-reads';
 import { loadedCodeDigest } from '@asmlift/cli/loaded-code';
+import { releaseScratch } from '@asmlift/cli/scratch';
 import { CompilerRejection } from '@asmlift/core/compiler-diagnostics';
 import { oneShots, poolStarts } from '@asmlift/toolchains';
 import { spawnSync } from 'node:child_process';
@@ -334,9 +335,12 @@ export function dockerCached(spec: DockerCacheSpec, raw: RawCompile): (tu: strin
       const before = oneShots();
       const probe = (): string | null => {
         try {
-          return createHash('sha256')
-            .update(scrubScratchDir(raw(STAMP_PROBE, 'asmlift_candcache_stamp', {})))
-            .digest('hex');
+          const o = raw(STAMP_PROBE, 'asmlift_candcache_stamp', {});
+          try {
+            return createHash('sha256').update(scrubScratchDir(o)).digest('hex');
+          } finally {
+            releaseScratch(o);
+          }
         } catch {
           return null;
         }
@@ -387,8 +391,9 @@ export function dockerCached(spec: DockerCacheSpec, raw: RawCompile): (tu: strin
     c.warm();
     const before = oneShots();
     const seen: { report?: PreprocessorReport } = {};
+    let o: string | undefined;
     try {
-      const o = raw(tu, sym, seen);
+      o = raw(tu, sym, seen);
       const off = unstorable(tu, seen, before);
       if (off !== undefined) {
         noteKeyRefused(spec.label, off);
@@ -397,8 +402,18 @@ export function dockerCached(spec: DockerCacheSpec, raw: RawCompile): (tu: strin
       }
       const kept = scrubbedFile(o);
       c.verify(tu, sym, kept);
-      return c.put(tu, sym, kept);
+      const served = c.put(tu, sym, kept);
+      // the store's own copy is the answer: the compile's directory has no reader left
+      if (dirname(served) !== dirname(o)) {
+        releaseScratch(o);
+      }
+      return served;
     } catch (e) {
+      // a compile that threw left no directory (cli scratch.ts `scratchFor`); one that compiled and
+      // then failed to be stored has no reader for its object, since the answer below is not it
+      if (o !== undefined) {
+        releaseScratch(o);
+      }
       if (spec.refused(e)) {
         const off = unstorable(tu, seen, before);
         if (off === undefined) {

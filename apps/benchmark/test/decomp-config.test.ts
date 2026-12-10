@@ -6,6 +6,7 @@
 // edited in only one place fails here loudly. Every compile passes the harness words first and the
 // row's flags, which fill `{{flags}}`, after them.
 import { readCompilerCommand } from '@asmlift/cli/flags';
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { shellJoinFlags } from '@asmlift/core/codegen-flags';
 import {
   C_TYPEDEFS,
@@ -15,8 +16,7 @@ import {
   isToolchainId,
 } from '@asmlift/core/target';
 import { GCC_KMC_TOOLCHAIN, IDO_TOOLCHAIN, MWCC_PPC_TOOLCHAIN, TOOLCHAIN, mwccDir } from '@asmlift/toolchains';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import YAML from 'yaml';
@@ -123,7 +123,7 @@ describe('writeScoreConfig (the repro decomp.yaml)', () => {
     tools: { asmlift: { target: string; compiler?: string; elf?: string; objdump?: string } };
   }
   const written = (elf?: string, cflags: readonly string[] = canonical('agbcc')): Doc => {
-    const dir = mkdtempSync(join(tmpdir(), 'score-config-'));
+    const dir = processScratchDir('score-config-');
     try {
       writeScoreConfig('agbcc', cflags, dir, { elf });
       return YAML.parse(readFileSync(join(dir, 'decomp.yaml'), 'utf8')) as Doc;
@@ -144,7 +144,7 @@ describe('writeScoreConfig (the repro decomp.yaml)', () => {
   });
 
   test("a GameCube row's callee bodies are read with the objdump the vendoring read them with", () => {
-    const dir = mkdtempSync(join(tmpdir(), 'score-config-'));
+    const dir = processScratchDir('score-config-');
     try {
       const objdump = '/checkouts/pikmin/build/binutils/powerpc-eabi-objdump';
       writeScoreConfig('mwcc_233_163n', [], dir, { elf: '/checkouts/pikmin/build/G98E01/main.elf', objdump });
@@ -172,7 +172,7 @@ describe('real-row scoring context (ctx.i + wrapped compile command)', () => {
     tools: { asmlift: { target: string; compiler?: string; elf?: string } };
   }
   const inDir = <T>(f: (dir: string) => T): T => {
-    const dir = mkdtempSync(join(tmpdir(), 'score-ctx-'));
+    const dir = processScratchDir('score-ctx-');
     try {
       return f(dir);
     } finally {

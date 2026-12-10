@@ -13,10 +13,10 @@
 // The source is read from stdin in `/`, so a `-g` build's debug rows name `stdin` and `/` rather than
 // a path on the machine that ran this.
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { scratchDir } from '../packages/cli/src/scratch';
 import { TOOLCHAIN_TARGETS } from '../packages/core/src/target';
 import { TOOLCHAIN } from '../packages/toolchains/src/index';
 
@@ -48,7 +48,7 @@ const PAIRS = [
   },
 ] as const;
 
-const dir = mkdtempSync(join(tmpdir(), 'asmlift-flag-pairs-'));
+const dir = scratchDir('asmlift-flag-pairs-'); // removed when the script exits (cli scratch.ts)
 
 for (const pair of PAIRS) {
   const source = readFileSync(join(CORPUS, pair.source), 'utf8');

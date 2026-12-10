@@ -9,15 +9,15 @@
 // one that would go quietly wrong — a `markers` field the key builder drops would still pass the
 // first half of any test that only checked a hit.
 import type { DecompilerResult } from '@asmlift/bench-schema';
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 
 import { DECLINE_VOCABULARY } from '../src/eval/outcome';
 
-const scratch = mkdtempSync(join(tmpdir(), 'm2c-cache-vocab-'));
+const scratch = processScratchDir('m2c-cache-vocab-');
 const saved = { m2c: process.env.ASMLIFT_M2C_DIR, cache: process.env.ASMLIFT_BENCH_CACHE };
 let cacheDir: string;
 let before: Set<string>;

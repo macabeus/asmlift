@@ -9,19 +9,18 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { toolchainFileChain } from '../../src/candcache';
 import { benchCommand, benchCommandRefusal } from '../../src/candcache-bench';
+import { processScratchDir } from '../../src/scratch';
 
 // A BLOCKING-spawnSync suite in a pool whose config says there are none: every case here drives
 // several `spawnSync` compiles, and the file's neighbours in `test:offline` run in parallel worker
@@ -41,7 +40,7 @@ afterEach(() => {
   vi.resetModules();
 });
 const scratch = (): string => {
-  const d = mkdtempSync(join(tmpdir(), 'candcache-refuse-'));
+  const d = processScratchDir('candcache-refuse-');
   roots.push(d);
   return d;
 };

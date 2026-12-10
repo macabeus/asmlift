@@ -2,9 +2,9 @@
 // takes rows through, and the journal a `--resume` continues from. Everything here is files in a
 // scratch directory — the same files the shard children write, without a child.
 import type { FunctionResult } from '@asmlift/bench-schema';
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -32,7 +32,7 @@ import {
   writePlan,
 } from '../src/run/queue';
 
-const scratch = (): string => mkdtempSync(join(tmpdir(), 'bench-queue-test-'));
+const scratch = (): string => processScratchDir('bench-queue-test-');
 const row = (id: string): FunctionResult => ({ id, asmlift: {}, m2c: {} }) as FunctionResult;
 const stamp = (commit = 'c0ffee', dirty = false): PartRecord['asmlift'] => ({ commit, dirty }) as PartRecord['asmlift'];
 const part = (dir: string, gen: number, shard: number, ids: string[], commit = 'c0ffee'): void => {

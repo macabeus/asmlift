@@ -2,9 +2,9 @@
 // respects, the numbering every shard's lines share, and the journal a `--resume` continues from.
 // No module is mocked, so this needs agbcc and skips without it.
 import type { FunctionResult } from '@asmlift/bench-schema';
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { agbccAvailable } from '@asmlift/toolchains';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
 
@@ -28,7 +28,7 @@ const IDS = ['synthetic:divc:agbcc', 'synthetic:udivc:agbcc', 'synthetic:divv:ag
 
 describe.skipIf(!agbccAvailable())('a shard taking rows off the queue', () => {
   test('measures only unclaimed rows, numbered by queue place, and a resume measures exactly the rest', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'bench-runner-queue-'));
+    const dir = processScratchDir('bench-runner-queue-');
     writePlan(dir, { commit: 'c0ffee', ids: IDS });
     const cases = planCases(dir, syntheticCases({ toolchain: 'agbcc' }));
     // a shard that died holding row 1: its claim is on disk, its row in no part file
@@ -62,7 +62,7 @@ describe.skipIf(!agbccAvailable())('a shard taking rows off the queue', () => {
   }, 120_000);
 
   test('leaves a big-fan row another shard holds the token for, and measures it once the token is free', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'bench-runner-queue-'));
+    const dir = processScratchDir('bench-runner-queue-');
     writePlan(dir, { commit: 'c0ffee', ids: IDS, heavy: [1] });
     const cases = planCases(dir, syntheticCases({ toolchain: 'agbcc' }));
     // another shard is ranking a big fan: its token is on disk

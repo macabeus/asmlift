@@ -21,12 +21,12 @@ import {
   cppReportFlags,
 } from '@asmlift/cli/candcache-reads';
 import { loadedCodeDigest } from '@asmlift/cli/loaded-code';
+import { withScratchDir } from '@asmlift/cli/scratch';
 import { CompilerRejection } from '@asmlift/core/compiler-diagnostics';
 import { withoutDebugSections } from '@asmlift/core/frontend/thumb';
 import { TOOLCHAIN } from '@asmlift/toolchains';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -236,14 +236,9 @@ function cacheFor(cflags: readonly string[]): CandCache {
     // only if it is a pure function of (input bytes, symbol) — which is NOT true of every toolchain
     // (`ido7.1` writes the absolute path of its input .c into the object). So compile one fixed
     // probe TU TWICE, in two DIFFERENT directories, and let the compiler answer.
-    // Two DIFFERENT directories, and REMOVED afterwards: mkdtemp cleans up nothing, and util.ts's
-    // `scratchSlot` exists precisely because that leak "had accumulated into the millions".
-    const dirA = mkdtempSync(join(tmpdir(), 'bench-ccstampA-'));
-    const dirB = mkdtempSync(join(tmpdir(), 'bench-ccstampB-'));
-    const a = stampProbeIn(dirA, cflags);
-    const b = stampProbeIn(dirB, cflags);
-    rmSync(dirA, { recursive: true, force: true });
-    rmSync(dirB, { recursive: true, force: true });
+    // Two DIFFERENT directories, each removed when its probe returns or throws.
+    const a = withScratchDir('bench-ccstampA-', (dir) => stampProbeIn(dir, cflags));
+    const b = withScratchDir('bench-ccstampB-', (dir) => stampProbeIn(dir, cflags));
     if (a === null || b === null || a !== b) {
       return NOT_CACHEABLE;
     }

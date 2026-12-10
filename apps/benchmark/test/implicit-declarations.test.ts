@@ -1,10 +1,10 @@
 // A vendored target TU declares every function it calls (cases/implicit-declarations.ts): checked on
 // small sources, and over every committed blob. Needs a host C compiler (gcc or clang), which hosted CI
 // runners have, and CodeWarrior's container for a GameCube unit.
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { unitLanguage } from '@asmlift/core/codegen-flags';
 import { isMwccToolchainId, ppcDockerAvailable } from '@asmlift/toolchains';
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, test } from 'vitest';
@@ -32,7 +32,7 @@ describe('undeclaredCallees', () => {
   // `clang -fsyntax-only` and its `-cc1` child held a vitest run for two and a half hours, and the
   // suite reported nothing at all while it did. The probe is bounded, so that is a loud failure now.
   test('a compiler that never answers is killed, and says so', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'asmlift-hangcc-'));
+    const dir = processScratchDir('asmlift-hangcc-');
     const cc = join(dir, 'cc');
     // `exec`, not a bare `sleep`: `sh` would FORK the sleep, the signal would reach only the shell,
     // and the test demonstrating this fix would leak the orphan the fix is about — once per run.
@@ -54,7 +54,7 @@ describe('undeclaredCallees answers when the compiler exits', () => {
   // A stand-in for the clang driver, which forks a `-cc1` that can outlive it with stderr open: it
   // prints the diagnostic, leaves a child holding stderr, and exits 0.
   test('a child the compiler leaves holding stderr does not hold the probe', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'asmlift-forkcc-'));
+    const dir = processScratchDir('asmlift-forkcc-');
     const cc = join(dir, 'cc');
     const pidFile = join(dir, 'pid');
     writeFileSync(
@@ -81,7 +81,7 @@ describe('undeclaredCallees answers when the compiler exits', () => {
   // A unit larger than a pipe's buffer, to a stand-in that leaves a child holding the unit's
   // descriptor unread and exits 0.
   test('a child the compiler leaves holding the unit does not hold the probe', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'asmlift-forkcc-'));
+    const dir = processScratchDir('asmlift-forkcc-');
     const cc = join(dir, 'cc');
     const pidFile = join(dir, 'pid');
     writeFileSync(

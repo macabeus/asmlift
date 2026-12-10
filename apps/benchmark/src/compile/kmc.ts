@@ -4,8 +4,9 @@
 // compiler — @asmlift/toolchains' compiler, bound at the row's flags, serves candidate scoring).
 import { type PreprocessorReport, cppReport, cppReportFlags } from '@asmlift/cli/candcache-reads';
 import { scopedObjectPath } from '@asmlift/cli/elf-section';
+import { scratchFor, withScratchDir } from '@asmlift/cli/scratch';
 import { GCC_KMC_TOOLCHAIN, kmcCompile, kmcNative, kmcPoolCfg } from '@asmlift/toolchains';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -44,10 +45,19 @@ function compileCandidateRaw(
   seen: { report?: PreprocessorReport },
 ): string {
   // candidate scratch must live under /tmp (the container pool's mount) — and stays ONE
-  // DIRECTORY PER CANDIDATE, leak and all: reusing a path the container reaches through
-  // that shared mount fails ~30% of compiles with `c.o: No such file or directory`
-  // (util.ts scratchSlot carries the measurement)
-  const dir = mkdtempSync(join('/tmp', 'bench-cand-'));
+  // DIRECTORY PER CANDIDATE: reusing a path the container reaches through that shared mount fails
+  // ~30% of compiles with `c.o: No such file or directory` (util.ts scratchSlot carries the
+  // measurement). The object's reader releases it (cli scratch.ts); a compile that throws, here.
+  return scratchFor('bench-cand-', (dir) => compileCandidateIn(dir, tu, sym, cflags, seen), '/tmp');
+}
+
+function compileCandidateIn(
+  dir: string,
+  tu: string,
+  sym: string,
+  cflags: readonly string[],
+  seen: { report?: PreprocessorReport },
+): string {
   const cPath = join(dir, 'c.c'),
     iPath = join(dir, 'c.i'),
     dPath = join(dir, 'c.d'),
@@ -101,14 +111,17 @@ export const kmcReal: RealCompile = {
     return cachedCandidate(cflags)(tu, sym);
   },
   preprocess(cfg: RealProjectCfg, tu: string): string {
-    const dir = mkdtempSync(join('/tmp', 'bench-vendor-'));
-    const cPath = join(dir, 'u.c'),
-      iPath = join(dir, 'u.i');
-    writeFileSync(cPath, tu);
-    const cpp = run(CPP, ['-P', ...cfg.cppIncludes, ...(cfg.defines ?? []), cPath, '-o', iPath], { cwd: cfg.root });
-    if (cpp.status !== 0) {
-      throw new Error(`cpp failed: ${compilerDiagnostics(cpp.stderr)}`);
-    }
-    return readFileSync(iPath, 'utf8');
+    return withScratchDir('bench-vendor-', (dir) => preprocessIn(dir, cfg, tu), '/tmp');
   },
 };
+
+function preprocessIn(dir: string, cfg: RealProjectCfg, tu: string): string {
+  const cPath = join(dir, 'u.c'),
+    iPath = join(dir, 'u.i');
+  writeFileSync(cPath, tu);
+  const cpp = run(CPP, ['-P', ...cfg.cppIncludes, ...(cfg.defines ?? []), cPath, '-o', iPath], { cwd: cfg.root });
+  if (cpp.status !== 0) {
+    throw new Error(`cpp failed: ${compilerDiagnostics(cpp.stderr)}`);
+  }
+  return readFileSync(iPath, 'utf8');
+}

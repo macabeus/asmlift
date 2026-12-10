@@ -5,8 +5,8 @@
 // code refers to the module's own symbols. The third answer is the one that matters most: a
 // project that vendors a map but not the module's REFUSES, rather than quietly handing the row the
 // base ELF's map and publishing different source under a row that looks like every other one.
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { processScratchDir } from '@asmlift/cli/scratch';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, test } from 'vitest';
@@ -17,7 +17,7 @@ const mapJson = (name: string, addr: string) => JSON.stringify({ [addr]: [{ name
 
 /** A vendored dir as `bench vendor` writes one: the project's map, and optionally a module's. */
 function vendoredDir(opts: { project?: boolean; module?: boolean } = { project: true }) {
-  const dir = mkdtempSync(join(tmpdir(), 'asmlift-vendmap-'));
+  const dir = processScratchDir('asmlift-vendmap-');
   if (opts.project) {
     writeFileSync(join(dir, 'symbols.json.gz'), gzipSync(Buffer.from(mapJson('OSReport', '0x80003100'))));
   }

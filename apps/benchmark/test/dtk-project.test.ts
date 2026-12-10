@@ -3,10 +3,10 @@
 // The supervised runs drive shell scripts standing in for ninja, so every failure mode wine
 // produces on this machine — a launch failure, a frozen compile, a build that never ends — is
 // reproduced here without wine.
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 
@@ -20,7 +20,7 @@ import {
   unitCompileWrapper,
 } from '../src/cases/dtk-project';
 
-const scratch = mkdtempSync(join(tmpdir(), 'dtk-project-'));
+const scratch = processScratchDir('dtk-project-');
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 let made = 0;

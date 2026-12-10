@@ -2,8 +2,8 @@
 // the ELF decomp.yaml names; a row in a GameCube REL module is read with that module's own ELF,
 // which the project's build writes beside it. These pin the three answers a caller acts on:
 // the base ELF, a module's ELF, and a module with no ELF built — refused by the path looked for.
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { processScratchDir } from '@asmlift/cli/scratch';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
@@ -11,7 +11,7 @@ import { resolveProjectElf } from '../src/cases/project-elf';
 
 /** A dtk checkout: decomp.yaml naming the base ELF, and one module ELF beside it. */
 function checkout(withModule: boolean) {
-  const root = mkdtempSync(join(tmpdir(), 'asmlift-projelf-'));
+  const root = processScratchDir('asmlift-projelf-');
   mkdirSync(join(root, 'build', 'GMPE01_00'), { recursive: true });
   writeFileSync(join(root, 'build', 'GMPE01_00', 'main.elf'), '');
   if (withModule) {
@@ -56,7 +56,7 @@ describe('resolveProjectElf', () => {
   });
 
   test('no declared ELF: no module can be resolved either', () => {
-    const root = mkdtempSync(join(tmpdir(), 'asmlift-projelf-'));
+    const root = processScratchDir('asmlift-projelf-');
     writeFileSync(
       join(root, 'decomp.yaml'),
       'name: test\nplatform: gc\nversions: []\ntools:\n  asmlift:\n    target: mwcc_242_81\n',

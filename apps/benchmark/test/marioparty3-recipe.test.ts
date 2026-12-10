@@ -5,14 +5,14 @@
 // fails. The sentinel is a stamp the recipe writes only after install.sh returned. The tools and
 // split steps are pre-satisfied so only the venv step runs, and the two commands it issues are
 // stand-ins on PATH that record themselves.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { processScratchDir } from '@asmlift/cli/scratch';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, test } from 'vitest';
 
 import { PROJECT_RECIPES } from '../src/cases/project-setup';
 
-const scratch = mkdtempSync(join(tmpdir(), 'mp3-recipe-'));
+const scratch = processScratchDir('mp3-recipe-');
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const savedPath = process.env.PATH;

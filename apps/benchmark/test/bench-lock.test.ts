@@ -4,9 +4,9 @@
 // Deliberately: the real register belongs to whatever benches are running on this machine, and a
 // test that wrote a record into it — or swept one — would be the failure this file exists to
 // prevent, from inside the suite the briefs tell you to run beside a bench.
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
@@ -27,7 +27,7 @@ import {
 /** A throwaway REGISTER directory. Named `reg` and not `root` throughout, because the two are now
  *  different things: the register is machine-wide and each record names the worktree it measures. */
 function throwawayReg(): string {
-  return join(mkdtempSync(join(tmpdir(), 'asmlift-lock-')), 'reg');
+  return join(processScratchDir('asmlift-lock-'), 'reg');
 }
 
 /** The worktree a record says it is measuring, and a second one that is somebody else's. */
@@ -463,7 +463,7 @@ describe('the marker survives the ways a run actually ends', () => {
   // Nothing in-process can check this: these spawn a real child, so `process.on('exit')` and the
   // ABSENCE of signal handlers are what is under test.
   const child = (root: string, body: string): string => {
-    const dir = mkdtempSync(join(tmpdir(), 'asmlift-lock-child-'));
+    const dir = processScratchDir('asmlift-lock-child-');
     const script = join(dir, 'child.mjs');
     const lock = join(REPO_ROOT, 'apps', 'benchmark', 'src', 'run', 'lock.ts');
     writeFileSync(

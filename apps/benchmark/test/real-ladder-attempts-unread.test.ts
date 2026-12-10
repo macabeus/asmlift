@@ -9,6 +9,7 @@
 // them. Candidate preprocessing runs `-nostdinc` with no project `-I`, so a prelude that includes a
 // project header fails on it exactly as the corpus's manifest rungs do.
 import { decompileRankedParallel, enumerateRanked } from '@asmlift/cli/rank';
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { CompilerRejection, attemptsOf } from '@asmlift/core/compiler-diagnostics';
 import { NoScorableCandidateError } from '@asmlift/core/rank';
 import { probeIndices } from '@asmlift/core/stillborn';
@@ -21,8 +22,7 @@ import {
   ppcDockerAvailable,
 } from '@asmlift/toolchains';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
@@ -70,7 +70,7 @@ async function outcome(compile: ReturnType<typeof ladderCompile>, source: string
 
 /** A header file outside the compile's directory, named by its absolute path so `-nostdinc` finds it. */
 function header(text: string): string {
-  const path = join(mkdtempSync(join(tmpdir(), 'ladder-unread-')), 'found.h');
+  const path = join(processScratchDir('ladder-unread-'), 'found.h');
   writeFileSync(path, text);
   return path;
 }
@@ -187,7 +187,7 @@ describe.skipIf(!agbccAvailable())('an agbcc ladder whose attempts are unread', 
 
   test('reads no include in a missing-file error that names no line', () => {
     // cpp whose own input is gone: the shape a compile that lost its scratch file prints
-    const gone = join(mkdtempSync(join(tmpdir(), 'ladder-unread-')), 'c.i');
+    const gone = join(processScratchDir('ladder-unread-'), 'c.i');
     const cpp = spawnSync('arm-none-eabi-cpp', ['-nostdinc', gone], { encoding: 'utf8' });
     expect(cpp.stderr).toContain(`fatal error: ${gone}: No such file or directory`);
     expect(failsOnOwnInclude(`#include "${gone}"\n`, cpp.stderr)).toBe(false);

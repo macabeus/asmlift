@@ -10,12 +10,12 @@
 import { type PreprocessorReport, cppReport } from '@asmlift/cli/candcache-reads';
 import { scopedObjectPath } from '@asmlift/cli/elf-section';
 import { type CandidateCompiler, registerCandidateCompiler } from '@asmlift/cli/score';
+import { releaseScratch, scratchDir, scratchFor, withScratchDir } from '@asmlift/cli/scratch';
 import { CompilerRejection } from '@asmlift/core/compiler-diagnostics';
 import { C_TYPEDEFS, TOOLCHAIN_TARGETS } from '@asmlift/core/target';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 import { gcc272Native, kmcNative, mwccNative } from './native';
@@ -189,19 +189,21 @@ function writePreprocessed(dir: string, name: string, text: string): string {
 
 /** Compile candidate C with agbcc at `flags` + assemble; returns the object path. */
 export function compileCandAgbcc(cSource: string, flags: readonly string[]): string {
-  const dir = mkdtempSync(join(tmpdir(), 'asmlift-score-'));
-  const sPath = join(dir, 'cand.s');
-  const oPath = join(dir, 'cand.o');
-  const ppPath = writePreprocessed(dir, 'cand', C_TYPEDEFS + cSource);
-  const cc = run(TOOLCHAIN.agbcc, [ppPath, '-o', sPath, ...TOOLCHAIN.harnessFlags, ...flags]);
-  if (cc.status !== 0) {
-    throw refused('agbcc', cc);
-  }
-  const as = run(TOOLCHAIN.as, [...TOOLCHAIN.asFlags, sPath, '-o', oPath]);
-  if (as.status !== 0) {
-    throw refused('as', as);
-  }
-  return oPath;
+  // The object's reader releases the directory (cli scratch.ts); a refused compile removes it here.
+  return scratchFor('asmlift-score-', (dir) => {
+    const sPath = join(dir, 'cand.s');
+    const oPath = join(dir, 'cand.o');
+    const ppPath = writePreprocessed(dir, 'cand', C_TYPEDEFS + cSource);
+    const cc = run(TOOLCHAIN.agbcc, [ppPath, '-o', sPath, ...TOOLCHAIN.harnessFlags, ...flags]);
+    if (cc.status !== 0) {
+      throw refused('agbcc', cc);
+    }
+    const as = run(TOOLCHAIN.as, [...TOOLCHAIN.asFlags, sPath, '-o', oPath]);
+    if (as.status !== 0) {
+      throw refused('as', as);
+    }
+    return oPath;
+  });
 }
 
 /** agbcc's candidate compiler at `flags`. The registry holds it at agbcc's canonical flags. */
@@ -214,27 +216,30 @@ registerCandidateCompiler('agbcc', agbccCandidateCompiler(TOOLCHAIN_TARGETS.agbc
 
 /** Compile reference C with agbcc at `flags` and return its assembly text (the scoring target). */
 export function compileTargetAsm(cSource: string, flags: readonly string[]): string {
-  const dir = mkdtempSync(join(tmpdir(), 'asmlift-ref-'));
-  const sPath = join(dir, 'ref.s');
-  const ppPath = writePreprocessed(dir, 'ref', C_TYPEDEFS + cSource);
-  const cc = run(TOOLCHAIN.agbcc, [ppPath, '-o', sPath, ...TOOLCHAIN.harnessFlags, ...flags]);
-  if (cc.status !== 0) {
-    throw new Error(`agbcc failed: ${cc.stderr}`);
-  }
-  return readFileSync(sPath, 'utf8');
+  return withScratchDir('asmlift-ref-', (dir) => {
+    const sPath = join(dir, 'ref.s');
+    const ppPath = writePreprocessed(dir, 'ref', C_TYPEDEFS + cSource);
+    const cc = run(TOOLCHAIN.agbcc, [ppPath, '-o', sPath, ...TOOLCHAIN.harnessFlags, ...flags]);
+    if (cc.status !== 0) {
+      throw new Error(`agbcc failed: ${cc.stderr}`);
+    }
+    return readFileSync(sPath, 'utf8');
+  });
 }
 
-/** Assemble a target .s (the committed reference) into a .o for scoring against. */
+/** Assemble a target .s (the committed reference) into a .o for scoring against. The object lives
+ *  until its holder releases it (cli scratch.ts `releaseScratch`) or the process exits. */
 export function assembleTarget(targetAsm: string): string {
-  const dir = mkdtempSync(join(tmpdir(), 'asmlift-target-'));
-  const sPath = join(dir, 'target.s');
-  const oPath = join(dir, 'target.o');
-  writeFileSync(sPath, targetAsm);
-  const as = run(TOOLCHAIN.as, [...TOOLCHAIN.asFlags, sPath, '-o', oPath]);
-  if (as.status !== 0) {
-    throw new Error(`target as failed: ${as.stderr}`);
-  }
-  return oPath;
+  return scratchFor('asmlift-target-', (dir) => {
+    const sPath = join(dir, 'target.s');
+    const oPath = join(dir, 'target.o');
+    writeFileSync(sPath, targetAsm);
+    const as = run(TOOLCHAIN.as, [...TOOLCHAIN.asFlags, sPath, '-o', oPath]);
+    if (as.status !== 0) {
+      throw new Error(`target as failed: ${as.stderr}`);
+    }
+    return oPath;
+  });
 }
 
 // ── MIPS / IDO path ───────────────────────────────────────────────────────────────────
@@ -374,30 +379,32 @@ export function compileMipsGcc272Target(
 /** Compile candidate IDO Pascal (via `cc`→`upas`, routed by the `.p` extension) at `flags`; returns
  *  the object path. No C typedefs: Pascal source stands alone. */
 export function compileCandIdoPascal(pascalSource: string, flags: readonly string[]): string {
-  const dir = mkdtempSync(join(tmpdir(), 'asmlift-mips-pas-'));
-  const pPath = join(dir, 'cand.p'); // `.p` makes IDO's cc select the Pascal frontend
-  const oPath = join(dir, 'cand.o');
-  writeFileSync(pPath, pascalSource);
-  const cc = run(IDO_TOOLCHAIN.cc, [...IDO_TOOLCHAIN.harnessFlags, ...flags, '-o', oPath, pPath], {
-    USR_LIB: dirname(IDO_TOOLCHAIN.cc),
+  return scratchFor('asmlift-mips-pas-', (dir) => {
+    const pPath = join(dir, 'cand.p'); // `.p` makes IDO's cc select the Pascal frontend
+    const oPath = join(dir, 'cand.o');
+    writeFileSync(pPath, pascalSource);
+    const cc = run(IDO_TOOLCHAIN.cc, [...IDO_TOOLCHAIN.harnessFlags, ...flags, '-o', oPath, pPath], {
+      USR_LIB: dirname(IDO_TOOLCHAIN.cc),
+    });
+    if (cc.status !== 0) {
+      throw refused('ido pascal (upas)', cc);
+    }
+    return oPath;
   });
-  if (cc.status !== 0) {
-    throw refused('ido pascal (upas)', cc);
-  }
-  return oPath;
 }
 
 /** Compile candidate C with IDO at `flags`; returns the object path. */
 export function compileCandIdoC(cSource: string, flags: readonly string[]): string {
-  const dir = mkdtempSync(join(tmpdir(), 'asmlift-mips-score-'));
-  const cPath = join(dir, 'cand.c');
-  const oPath = join(dir, 'cand.o');
-  writeFileSync(cPath, C_TYPEDEFS + cSource);
-  const cc = run(IDO_TOOLCHAIN.cc, [...IDO_TOOLCHAIN.harnessFlags, ...flags, '-o', oPath, cPath]);
-  if (cc.status !== 0) {
-    throw refused('ido cc', cc);
-  }
-  return oPath;
+  return scratchFor('asmlift-mips-score-', (dir) => {
+    const cPath = join(dir, 'cand.c');
+    const oPath = join(dir, 'cand.o');
+    writeFileSync(cPath, C_TYPEDEFS + cSource);
+    const cc = run(IDO_TOOLCHAIN.cc, [...IDO_TOOLCHAIN.harnessFlags, ...flags, '-o', oPath, cPath]);
+    if (cc.status !== 0) {
+      throw refused('ido cc', cc);
+    }
+    return oPath;
+  });
 }
 
 /** IDO's candidate compiler at `flags`. The registry holds it at ido7.1's canonical flags. */
@@ -441,8 +448,10 @@ export function kmcAvailable(): boolean {
   return existsSync(join(GCC_KMC_TOOLCHAIN.dir, 'gcc')) && (kmcNative() || dockerAvailable());
 }
 
+/** A fresh directory under /tmp that its reader releases (cli scratch.ts `releaseScratch`), or the
+ *  process's exit removes. */
 export function mkShareableTmp(prefix: string): string {
-  return mkdtempSync(join('/tmp', prefix));
+  return scratchDir(prefix, '/tmp');
 }
 
 /** A DETERMINISTIC shareable scratch dir, keyed by the compile's flags and source: same inputs ⇒
@@ -659,10 +668,15 @@ export function compileMipsGccTarget(
 
 /** Compile candidate C with KMC GCC (dockerized) at `flags`; returns the object path. */
 export function compileCandKmc(cSource: string, flags: readonly string[]): string {
-  const dir = mkShareableTmp('asmlift-mgcc-score-');
-  writeFileSync(join(dir, 'cand.c'), C_TYPEDEFS + cSource);
-  kmcCompile(dir, 'cand.c', 'cand.o', flags);
-  return join(dir, 'cand.o');
+  return scratchFor(
+    'asmlift-mgcc-score-',
+    (dir) => {
+      writeFileSync(join(dir, 'cand.c'), C_TYPEDEFS + cSource);
+      kmcCompile(dir, 'cand.c', 'cand.o', flags);
+      return join(dir, 'cand.o');
+    },
+    '/tmp',
+  );
 }
 
 /** The words that make KMC GCC's driver report what its preprocessor read. */
@@ -675,13 +689,18 @@ export function compileCandKmcReported(
   cSource: string,
   flags: readonly string[],
 ): { obj: string; report: PreprocessorReport } {
-  const dir = mkShareableTmp('asmlift-mgcc-score-');
-  writeFileSync(join(dir, 'cand.c'), C_TYPEDEFS + cSource);
-  const source = kmcCompile(dir, 'cand.c', 'cand.o', [...flags, ...KMC_REPORT_FLAGS]);
-  return {
-    obj: join(dir, 'cand.o'),
-    report: cppReport(join(dir, 'cand.d'), join(dir, 'cand.i'), source, 'cand.o'),
-  };
+  return scratchFor(
+    'asmlift-mgcc-score-',
+    (dir) => {
+      writeFileSync(join(dir, 'cand.c'), C_TYPEDEFS + cSource);
+      const source = kmcCompile(dir, 'cand.c', 'cand.o', [...flags, ...KMC_REPORT_FLAGS]);
+      return {
+        obj: join(dir, 'cand.o'),
+        report: cppReport(join(dir, 'cand.d'), join(dir, 'cand.i'), source, 'cand.o'),
+      };
+    },
+    '/tmp',
+  );
 }
 
 /** KMC GCC's candidate compiler at `flags`. The registry holds it at gcc2.7.2kmc's canonical flags. */
@@ -894,10 +913,15 @@ export function compilePpcTarget(
 
 /** Compile candidate C with CodeWarrior (dockerized wibo) at `flags`; returns the object path. */
 export function compileCandPpc(mwcc: MwccToolchainId, cSource: string, flags: readonly string[]): string {
-  const dir = mkShareableTmp('asmlift-ppc-score-');
-  writeFileSync(join(dir, 'cand.c'), C_TYPEDEFS + cSource);
-  ppcCompile(mwcc, dir, 'cand.c', 'cand.o', flags, false);
-  return join(dir, 'cand.o');
+  return scratchFor(
+    'asmlift-ppc-score-',
+    (dir) => {
+      writeFileSync(join(dir, 'cand.c'), C_TYPEDEFS + cSource);
+      ppcCompile(mwcc, dir, 'cand.c', 'cand.o', flags, false);
+      return join(dir, 'cand.o');
+    },
+    '/tmp',
+  );
 }
 
 /** CodeWarrior's candidate compiler at `flags`. The registry holds it at mwcc_242_81's canonical flags. */
@@ -936,10 +960,15 @@ export function compilePpcCppTarget(
 
 /** Compile candidate C++ (`.cp`) with CodeWarrior at `flags`; returns the object path. */
 export function compileCandPpcCpp(mwcc: MwccToolchainId, cppSource: string, flags: readonly string[]): string {
-  const dir = mkShareableTmp('asmlift-ppc-cpp-score-');
-  writeFileSync(join(dir, 'cand.cp'), C_TYPEDEFS + cppSource);
-  ppcCompile(mwcc, dir, 'cand.cp', 'cand.o', flags, false);
-  return join(dir, 'cand.o');
+  return scratchFor(
+    'asmlift-ppc-cpp-score-',
+    (dir) => {
+      writeFileSync(join(dir, 'cand.cp'), C_TYPEDEFS + cppSource);
+      ppcCompile(mwcc, dir, 'cand.cp', 'cand.o', flags, false);
+      return join(dir, 'cand.o');
+    },
+    '/tmp',
+  );
 }
 
 // ── the project include tree, in CodeWarrior's dialect ─────────────────────────────────────
@@ -1115,7 +1144,7 @@ export function ppcPreprocess(opts: PpcPreprocessOptions): string {
     throw new Error(`mwcceppc preprocessing reads and writes under /tmp, not ${opts.srcPath} → ${opts.outPath}`);
   }
   const pragmas: string[] = [];
-  const marked = mkdtempSync(join('/tmp', 'asmlift-ppc-pragmas-'));
+  const marked = scratchDir('asmlift-ppc-pragmas-', '/tmp');
   const unit = join(marked, basename(opts.srcPath));
   let r;
   try {
@@ -1154,7 +1183,7 @@ export function ppcPreprocess(opts: PpcPreprocessOptions): string {
       [t.wibo, ...wrapper, '/mwcc/mwcceppc.exe', ...argv].map(shq).join(' '),
     ]);
   } finally {
-    rmSync(marked, { recursive: true, force: true });
+    releaseScratch(marked);
   }
   if (r.status !== 0 || !existsSync(opts.outPath)) {
     throw new Error(`mwcceppc -EP failed: ${r.stderr || r.stdout}`);

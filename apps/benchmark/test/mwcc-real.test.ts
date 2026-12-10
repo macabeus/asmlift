@@ -9,10 +9,11 @@
 //     every row would be `noncompile` for a reason that has nothing to do with the decompiler.
 //   - a project's headers are preprocessed by mwcceppc itself, under the wrapper the unit's own
 //     build rule uses.
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { MWCC_TOOLCHAIN_IDS, compilePpcTarget, ppcDockerAvailable } from '@asmlift/toolchains';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
@@ -176,7 +177,7 @@ describe.runIf(MWCC_TOOLCHAIN_IDS.every((id) => ppcDockerAvailable(id)))('a unit
   const unitIn = (language: 'c' | 'c++', toolchain: (typeof MWCC_TOOLCHAIN_IDS)[number]): RealProjectCfg => ({
     project: 'alternative-tokens',
     toolchain,
-    root: mkdtempSync(join('/tmp', 'bench-alt-tokens-')),
+    root: processScratchDir('bench-alt-tokens-', '/tmp'),
     unit: language === 'c++' ? 'unit.cpp' : 'unit.c',
     cflags: [`-lang=${language}`],
     cppIncludes: [],

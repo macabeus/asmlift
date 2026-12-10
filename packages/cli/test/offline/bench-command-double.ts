@@ -15,11 +15,11 @@
 //   BENCH_DOUBLE=bake          appends its input's path, as `ido7.1` writes its into the object;
 //   BENCH_DOUBLE=reject-probe  rejects the store's stamp probe TU only.
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { type BenchCommand, benchCommand } from '../../src/candcache-bench';
+import { processScratchDir } from '../../src/scratch';
 
 const SOURCE = String.raw`
 #include <signal.h>
@@ -86,7 +86,7 @@ let built: { compiler: string; assembler: string } | undefined;
 /** The double, built once per process with the host's `cc`, and a copy of it for the assembler slot. */
 function doubles(): { compiler: string; assembler: string } {
   if (built === undefined) {
-    const dir = mkdtempSync(join(tmpdir(), 'bench-double-'));
+    const dir = processScratchDir('bench-double-');
     process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
     writeFileSync(join(dir, 'double.c'), SOURCE);
     execFileSync('cc', ['-O1', '-o', join(dir, 'bench-double'), join(dir, 'double.c')]);

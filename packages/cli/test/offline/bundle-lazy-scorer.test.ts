@@ -2,13 +2,14 @@
 // loads the objdiff engine on the scoring path alone (score.ts says why).
 import { build } from 'esbuild';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 
+import { processScratchDir } from '../../src/scratch';
+
 const pkg = resolve(import.meta.dirname, '../..');
-const dir = mkdtempSync(join(tmpdir(), 'asmlift-bundle-'));
+const dir = processScratchDir('asmlift-bundle-');
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const node = (args: string[]) => spawnSync(process.execPath, args, { cwd: dir, encoding: 'utf8' });

@@ -12,13 +12,13 @@
 // code moves 1. fw calls rd1 and reads nothing else. wk's file marks it `.weak`. wrongbl's
 // file calls helper2 where the linked code calls helper. dup is included by two units. asmlift's
 // assembly is faked by obj/<name>.o (splat-bodies-fake.ts; test/matching checks it against GNU as).
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 
 import { readElfImage } from '../../src/elf-bodies';
 import { runCli } from '../../src/main';
+import { processScratchDir } from '../../src/scratch';
 import {
   type BodyAssemble,
   assembleWith,
@@ -39,7 +39,7 @@ afterAll(() => scratchDirs.forEach((d) => rmSync(d, { recursive: true, force: tr
 /** A copy of the fixture project whose decomp.yaml states a compile command (which opts a project
  *  into its bodies being read), or none. */
 const project = (compiler: string | undefined, asm: string) => {
-  const root = mkdtempSync(join(tmpdir(), 'asmlift-splat-bodies-test-'));
+  const root = processScratchDir('asmlift-splat-bodies-test-');
   scratchDirs.push(root);
   cpSync(FIXTURE, root, { recursive: true });
   writeFileSync(

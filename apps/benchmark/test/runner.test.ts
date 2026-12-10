@@ -1,9 +1,9 @@
 // Pin tests for the runner's pure pieces: the shard child's `--shard` argument, the in-row
 // progress line, the ONE meta builder, and the no-silent-row-loss build-fail contract.
 import type { DecompilerResult, FunctionResult } from '@asmlift/bench-schema';
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { TOOLCHAIN_TARGETS, targetFor } from '@asmlift/core/target';
-import { existsSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
 
@@ -58,7 +58,7 @@ describe('runCases toolchain availability (pinned)', () => {
         throw new Error('build must never run for an unavailable toolchain');
       },
     };
-    const outPath = join(mkdtempSync(join(tmpdir(), 'bench-runner-test-')), 'part.json');
+    const outPath = join(processScratchDir('bench-runner-test-'), 'part.json');
     const results = await runCases([c], outPath);
     expect(results).toEqual([]);
     expect(JSON.parse(readFileSync(outPath, 'utf8')).results).toEqual([]);
@@ -86,7 +86,7 @@ describe('runCases toolchain availability (pinned)', () => {
         throw new Error('build must never run for an unavailable toolchain');
       },
     };
-    const outPath = join(mkdtempSync(join(tmpdir(), 'bench-runner-test-')), 'synthetic.json');
+    const outPath = join(processScratchDir('bench-runner-test-'), 'synthetic.json');
     const sentinel = JSON.stringify({ meta: { counts: { total: 1 } }, results: [{ id: 'synthetic:kept:agbcc' }] });
     writeFileSync(outPath, sentinel);
 
@@ -117,7 +117,7 @@ describe('runCases build failures (pinned)', () => {
         throw new Error('mwcceppc (docker) failed: syntax error');
       },
     };
-    const outPath = join(mkdtempSync(join(tmpdir(), 'bench-runner-test-')), 'part.json');
+    const outPath = join(processScratchDir('bench-runner-test-'), 'part.json');
     await expect(runCases([c], outPath)).rejects.toThrow(
       /1 case\(s\) yielded no row .* synthetic:ghost:mwcc_242_81 \(target build failed\)/,
     );
@@ -147,7 +147,7 @@ describe('runCases build failures (pinned)', () => {
       codegen: CODEGEN,
       build: () => ({ obj: '/nonexistent.o', asm: '' }),
     });
-    const outPath = join(mkdtempSync(join(tmpdir(), 'bench-runner-test-')), 'part.json');
+    const outPath = join(processScratchDir('bench-runner-test-'), 'part.json');
     await expect(runCases([c('broken'), c('kept')], outPath)).rejects.toThrow(
       /1 case\(s\) yielded no row .* synthetic:broken:agbcc \(evaluation threw\)/,
     );
@@ -194,7 +194,7 @@ describe('runCases off a queue appends to its part', () => {
     }
   };
   const scratch = (): string => {
-    const dir = mkdtempSync(join(tmpdir(), 'bench-runner-test-'));
+    const dir = processScratchDir('bench-runner-test-');
     writePlan(dir, { commit: 'c0ffee', ids });
     return dir;
   };

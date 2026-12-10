@@ -1,12 +1,11 @@
 #!/bin/sh
 # Sweep the harness's leaked scratch directories.
 #
-# Every compile the CLI, the benchmark and the toolchains do used to mkdtemp a directory and
-# never remove it: one per CANDIDATE, so a ranked run over 20k candidates left 20k behind and a
-# full bench run left one per candidate compile. The compile seams now reuse ONE directory per
-# worker (packages/cli/src/compile-command.ts, apps/benchmark/src/compile/util.ts `scratchSlot`),
-# but @asmlift/toolchains still leaks, and the directories already on disk stay until something
-# removes them — this is that something.
+# Every compile the CLI, the benchmark, the toolchains and the tests do makes a temp directory,
+# and each now has one owner that removes it (packages/cli/src/scratch.ts): the reader of its
+# object, the call that used it, or the process's exit. What is still left is a process killed
+# outright (SIGKILL, the OOM killer), which removes nothing, and what older code leaked before. This
+# is for those.
 #
 # DRY RUN by default: prints what it would remove. Pass --apply to actually remove.
 #
@@ -30,7 +29,7 @@ while [ $# -gt 0 ]; do
     --hours)
       if [ $# -lt 2 ]; then echo "--hours needs a value" >&2; exit 2; fi
       HOURS="$2"; shift ;;
-    -h | --help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,21p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -42,7 +41,7 @@ case "$HOURS" in
   '' | *[!0-9]*) echo "--hours wants a whole number of hours, got '${HOURS}'" >&2; exit 2 ;;
 esac
 
-PREFIXES='asmlift-usercc- asmlift-score- asmlift-ref- asmlift-target- asmlift-mips-score- asmlift-mips-pas- bench-cand- bench-vendor- bench-m2c- bench-fidelity-'
+PREFIXES='asmlift-usercc- asmlift-score- asmlift-ref- asmlift-target- asmlift-mips-score- asmlift-mips-pas- asmlift-mgcc-score- asmlift-ppc-score- asmlift-ppc-cpp-score- bench-cand- bench-vendor- bench-m2c- bench-fidelity- bench-ppc-cand- bench-ppc-protos- bench-ppc-bounds- bench-ppc-vendor- match-kit-compile-'
 MINUTES=$((HOURS * 60))
 # TMPDIR is /tmp on most Linux hosts and CI images, where listing both would sweep — and, in the
 # dry run, COUNT — the same root twice.

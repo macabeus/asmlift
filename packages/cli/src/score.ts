@@ -12,6 +12,7 @@ import { TargetDescription } from '@asmlift/core/target';
 import type { MatchScore } from '@match-kit/scoring';
 
 import type { CandidateCompiler } from './compile-command';
+import { releaseScratch } from './scratch';
 
 // A DYNAMIC import, and it must stay one: the CLI bundle keeps @match-kit/scoring external, and
 // esbuild hoists an external's static import to the top of the bundle, loading the engine on every
@@ -61,5 +62,11 @@ export async function scoreSource(
   declarations?: string,
 ): Promise<MatchScore> {
   const fn = compile ?? registeredCompiler(target);
-  return scoreFiles(targetObj, await fn(source, symbol, backendId, declarations), symbol);
+  const obj = await fn(source, symbol, backendId, declarations);
+  try {
+    return scoreFiles(targetObj, obj, symbol);
+  } finally {
+    // the compiler's own scratch directory, once read (scratch.ts); a store's entry is not one
+    releaseScratch(obj);
+  }
 }

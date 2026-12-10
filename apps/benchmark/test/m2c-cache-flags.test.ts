@@ -4,9 +4,9 @@
 // is byte-identical to the one the canonical flags build, and m2c's candidate scores 15 there
 // against 16 at the canonical flags, so a key without the flags serves the 16.
 import type { DecompilerResult } from '@asmlift/bench-schema';
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 
@@ -31,7 +31,7 @@ const restore = (key: string, value: string | undefined) => {
   }
 };
 
-const scratch = mkdtempSync(join(tmpdir(), 'm2c-cache-flags-'));
+const scratch = processScratchDir('m2c-cache-flags-');
 const saved = { m2c: process.env.ASMLIFT_M2C_DIR, cache: process.env.ASMLIFT_BENCH_CACHE };
 let cache: typeof import('../src/cache');
 let cacheDir: string;

@@ -1,7 +1,7 @@
 // A real row's `build()` publishes only the function `bench vendor` proved against the ROM: a target whose
 // digest is not the row's `romDigest` is refused, naming the row and its unit.
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { processScratchDir } from '@asmlift/cli/scratch';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
@@ -14,7 +14,7 @@ const object = (text: number[]) =>
   elf32({ machine: 40, littleEndian: true, textAddr: 0, text, symbols: [{ name: 'f', value: 1, size: text.length }] });
 
 describe('romTarget', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rom-target-'));
+  const dir = processScratchDir('rom-target-');
   const proved = object([0x01, 0x30, 0x70, 0x47]);
   const row = { sym: 'f', unit: 'src/f.c', romDigest: targetDigest(proved, 'f') } as RealFunction;
 

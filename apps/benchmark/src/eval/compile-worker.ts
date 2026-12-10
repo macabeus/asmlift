@@ -4,6 +4,7 @@
 // sends a worker its next candidate only once this one's reply is back.
 import { cacheStats, neverPrune } from '@asmlift/cli/candcache';
 import { scoreObjects } from '@asmlift/cli/score';
+import { releaseScratch } from '@asmlift/cli/scratch';
 import { CompilerRejection } from '@asmlift/core/compiler-diagnostics';
 
 import { realCases } from '../cases/real';
@@ -33,8 +34,14 @@ function scored(seq: number, targetObj: string, obj: string, symbol: string): Co
   } catch (e) {
     const error = e instanceof Error ? e : new Error(String(e));
     return { kind: 'score-error', seq, name: error.name, message: error.message };
+  } finally {
+    releaseScratch(obj);
   }
 }
+
+/** The object last sent back whole: the shard scores it before it sends this worker another
+ *  candidate (compile-pool.ts), so the next request releases it, and the worker's exit the last one. */
+let sent: string | undefined;
 
 // the pool is this worker's only reason to exist: when it goes, so does the worker
 process.on('disconnect', () => process.exit(0));
@@ -44,12 +51,18 @@ process.on('message', async (m: CompileRequest) => {
   if (m.kind === 'stats') {
     reply = { kind: 'stats', stats: cacheStats() };
   } else {
+    if (sent !== undefined) {
+      releaseScratch(sent);
+      sent = undefined;
+    }
     try {
       const obj = await compile(m.source, m.symbol, m.backendId, m.declarations, { attemptsUnread: m.attemptsUnread });
-      reply =
-        m.scoreAgainst === undefined
-          ? { kind: 'object', seq: m.seq, obj }
-          : scored(m.seq, m.scoreAgainst, obj, m.symbol);
+      if (m.scoreAgainst === undefined) {
+        sent = obj;
+        reply = { kind: 'object', seq: m.seq, obj };
+      } else {
+        reply = scored(m.seq, m.scoreAgainst, obj, m.symbol);
+      }
     } catch (e) {
       const error = e instanceof Error ? e : new Error(String(e));
       reply = {

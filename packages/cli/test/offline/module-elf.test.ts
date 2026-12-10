@@ -7,8 +7,7 @@
 // such a file is REFUSED as `tools.asmlift.elf`, and the module map reached with `--module` places
 // each section at a base of its own and inherits only what a module may refer to in the base ELF.
 import { symbolsByName } from '@asmlift/core/symbols';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
@@ -23,6 +22,7 @@ import {
   symbolKey,
   unbackedSymbolKeys,
 } from '../../src/module-elf';
+import { processScratchDir } from '../../src/scratch';
 import { loadModuleSymbolMap, loadSymbolMap } from '../../src/symbols-provider';
 
 const ET_REL = 1;
@@ -189,7 +189,7 @@ const dolElf = () =>
     ],
   );
 
-const dir = mkdtempSync(join(tmpdir(), 'asmlift-modelf-'));
+const dir = processScratchDir('asmlift-modelf-');
 const write = (name: string, bytes: Buffer): string => {
   const path = join(dir, name);
   writeFileSync(path, bytes);
@@ -477,7 +477,7 @@ describe('loadModuleSymbolMap — the module, placed, over the base ELF globals'
  *  under the DOL's own prefix `main`, and the build directory dtk writes a module's ELF into.
  *  `plf` is what lands at the module path — absent writes none at all. */
 function dtkProject(plf?: Buffer) {
-  const root = mkdtempSync(join(tmpdir(), 'asmlift-modcli-'));
+  const root = processScratchDir('asmlift-modcli-');
   mkdirSync(join(root, 'build', 'm416Dll'), { recursive: true });
   writeFileSync(join(root, 'build', 'main.elf'), dolElf());
   if (plf) {

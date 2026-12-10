@@ -8,9 +8,9 @@
 // `bench run`'s dirty-tree preflight tolerates.
 import type { BenchOutput } from '@asmlift/bench-schema';
 import { readArtifactDir } from '@asmlift/bench-schema/artifact-fs';
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 
@@ -22,7 +22,7 @@ const results = (readArtifactDir(join(import.meta.dirname, '../results')) as Ben
 
 const dirs: string[] = [];
 const scratch = (): string => {
-  const d = mkdtempSync(join(tmpdir(), 'bench-repro-test-'));
+  const d = processScratchDir('bench-repro-test-');
   dirs.push(d);
   return d;
 };

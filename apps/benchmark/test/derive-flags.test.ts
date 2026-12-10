@@ -1,10 +1,10 @@
 // Deriving a real unit's flags from its project's build (cases/derive-flags.ts): a Makefile project in a git
 // repository written here, read through a clone at a named commit, and dtk units cut from Mario Party 4.
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { storedFlags, tokenizeFlags } from '@asmlift/core/codegen-flags';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 
@@ -22,7 +22,7 @@ import {
 } from '../src/cases/derive-flags';
 import type { BuildUnit } from '../src/cases/manifests';
 
-const scratch = mkdtempSync(join(tmpdir(), 'derive-flags-'));
+const scratch = processScratchDir('derive-flags-');
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const git = (dir: string, ...args: string[]) =>

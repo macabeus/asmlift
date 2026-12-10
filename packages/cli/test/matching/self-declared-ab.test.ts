@@ -25,8 +25,7 @@ import { ARMV4T_AGBCC } from '@asmlift/core/target';
 import { joinVariations } from '@asmlift/core/variation-tokens';
 import { loadDecompYaml } from '@match-kit/decomp-yaml/files';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
 
@@ -34,6 +33,7 @@ import { compileFromCommand } from '../../src/compile-command';
 import { asmliftBlock } from '../../src/config';
 import { renderDeclarations } from '../../src/declare';
 import { type RankedCandidate, decompileRanked } from '../../src/rank';
+import { processScratchDir } from '../../src/scratch';
 import { loadSymbolMap } from '../../src/symbols-provider';
 import { KLEOD_CHECKOUT as CHECKOUT, kleodCheckoutGate } from './checkout-gate';
 
@@ -74,7 +74,7 @@ function sh(cmd: string): void {
 /** World B — compile `source` against the project's REAL headers through the project's own
  *  cpp/agbcc/as steps (no prelude, no synthesized declarations). Returns the object path. */
 function wrapperCompile(source: string): string {
-  const dir = mkdtempSync(join(tmpdir(), 'asmlift-ab-wrap-'));
+  const dir = processScratchDir('asmlift-ab-wrap-');
   const c = join(dir, 'wrap.c');
   const i = join(dir, 'wrap.i');
   const s = join(dir, 'wrap.s');

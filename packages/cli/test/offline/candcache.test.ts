@@ -14,11 +14,11 @@
 //     function of (TU bytes, symbol)" holds for agbcc and fails for `ido7.1`, which writes the
 //     absolute path of its input `.c` into the object. Closed by a MEASUREMENT, not a list: the
 //     stamp probe compiles in two different directories and the compiler answers.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
+import { processScratchDir } from '../../src/scratch';
 import { benchAgbcc } from './bench-command-double';
 
 // A BLOCKING-spawnSync suite in a pool whose config says there are none: every case here drives
@@ -48,8 +48,8 @@ function project(k = 3): {
   setK: (v: number) => void;
   runs: () => number;
 } {
-  const cwd = mkdtempSync(join(tmpdir(), 'candcache-proj-'));
-  const store = mkdtempSync(join(tmpdir(), 'candcache-store-'));
+  const cwd = processScratchDir('candcache-proj-');
+  const store = processScratchDir('candcache-store-');
   roots.push(cwd, store);
   mkdirSync(join(cwd, 'inc'));
   const setK = (v: number): void => writeFileSync(join(cwd, 'inc/k.h'), `#define K ${v}\n`);

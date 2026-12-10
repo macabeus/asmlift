@@ -9,12 +9,12 @@
 //   • does verify mode CATCH a stored object that disagrees — the gate has to be able to fail.
 import { TOOLCHAIN_TARGETS } from '@asmlift/core/target';
 import { TOOLCHAIN } from '@asmlift/toolchains';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test, vi } from 'vitest';
 
 import { benchCommand } from '../../src/candcache-bench';
+import { processScratchDir } from '../../src/scratch';
 
 type CompileCommandModule = typeof import('../../src/compile-command');
 
@@ -49,7 +49,7 @@ afterAll(() => {
   }
 });
 const scratch = (prefix: string): string => {
-  const d = mkdtempSync(join(tmpdir(), prefix));
+  const d = processScratchDir(prefix);
   roots.push(d);
   return d;
 };

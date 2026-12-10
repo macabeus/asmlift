@@ -9,21 +9,12 @@
 import { CompilerRejection } from '@asmlift/core/compiler-diagnostics';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  utimesSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
+import { processScratchDir } from '../../src/scratch';
 import { TSX_ONLY } from './loaded-code-child';
 
 // A BLOCKING-spawnSync suite in a pool whose config says there are none: every case here drives
@@ -45,7 +36,7 @@ afterEach(() => {
 });
 
 const scratch = (): string => {
-  const d = mkdtempSync(join(tmpdir(), 'candcache-store-'));
+  const d = processScratchDir('candcache-store-');
   roots.push(d);
   return d;
 };

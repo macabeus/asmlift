@@ -1,11 +1,11 @@
 // Reading one function out of an object whose code lives in several sections, all named `.text`
 // and all starting at address 0 — what every CodeWarrior-built GameCube object looks like.
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 
 import { codeSections, scopedObjectPath, sectionScopedObject } from '../../src/elf-section';
+import { processScratchDir } from '../../src/scratch';
 import { multiTextObject, readBack } from './multi-text-object';
 
 const SHF_EXECINSTR = 0x4;
@@ -101,7 +101,7 @@ describe('sectionScopedObject', () => {
 describe('scopedObjectPath', () => {
   const dirs: string[] = [];
   const scratch = () => {
-    const d = mkdtempSync(join(tmpdir(), 'asmlift-elf-section-test-'));
+    const d = processScratchDir('asmlift-elf-section-test-');
     dirs.push(d);
     return d;
   };

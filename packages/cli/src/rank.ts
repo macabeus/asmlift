@@ -25,6 +25,7 @@ import type { CandidateCompileOptions, CandidateCompiler } from './compile-comma
 import { renderDeclarations } from './declare';
 import { type PhaseClock, timed, timedAsync } from './phase';
 import { EngineFailedError, MatchScore, registeredCompiler, scoreObjects } from './score';
+import { releaseScratch } from './scratch';
 
 // The cli's candidate/result shapes are the core generics pinned to the objdiff MatchScore.
 export type RankedCandidate = Scored<MatchScore>;
@@ -147,7 +148,11 @@ export const scoreCandidate = async (
 ): Promise<MatchScore> => {
   const compile = opts.compile ?? registeredCompiler(target);
   const obj = await compile(cand.source, name, (opts.backend ?? cBackend).id, declarationsOf(cand));
-  return scoreObjects(targetObj, obj, name);
+  try {
+    return scoreObjects(targetObj, obj, name);
+  } finally {
+    releaseScratch(obj);
+  }
 };
 
 /** Enumerate each type/branch-sense candidate, recompile + objdiff-score it, and rank by the score:
@@ -244,7 +249,12 @@ export async function decompileRankedParallel(
         const obj = await timedAsync(clock, 'compile', () =>
           compile(cand.source, name, backend.id, declarationsOf(cand), { attemptsUnread }),
         );
-        result = timed(clock, 'score', () => scoreObjects(targetObj, obj, name));
+        try {
+          result = timed(clock, 'score', () => scoreObjects(targetObj, obj, name));
+        } finally {
+          // the object's directory, once scored (scratch.ts): a compile left one per candidate
+          releaseScratch(obj);
+        }
       } else {
         result = await scoredElsewhere(cand, compile, attemptsUnread);
       }

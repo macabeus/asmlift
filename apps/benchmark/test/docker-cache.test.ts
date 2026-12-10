@@ -7,6 +7,7 @@
 // directory or a full disk gives.
 import { sha } from '@asmlift/cli/candcache';
 import { loadedCodeDigest } from '@asmlift/cli/loaded-code';
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { CompilerRejection } from '@asmlift/core/compiler-diagnostics';
 import { C_TYPEDEFS } from '@asmlift/core/target';
 import {
@@ -26,7 +27,6 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
@@ -67,7 +67,7 @@ afterAll(() => {
   }
 });
 const scratch = (prefix: string, under = tmpdir()): string => {
-  const d = mkdtempSync(join(under, prefix));
+  const d = processScratchDir(prefix, under);
   roots.push(d);
   return d;
 };
@@ -136,7 +136,7 @@ const WARNING_TU = 'int f(int *p) { int a = p; return a; }\n';
 /** GCC 2.7.2 on `tu` in a fresh /tmp scratch directory, writing the object to `out`. `compile` is
  *  the one a run's own module registry holds where its rejection must be that registry's class. */
 function gcc272In(tu: string, out = 'c.o', compile = gcc272Compile): string {
-  const dir = mkdtempSync(join('/tmp', 'bench-cand-'));
+  const dir = processScratchDir('bench-cand-', '/tmp');
   roots.push(dir);
   writeFileSync(join(dir, 'c.i'), tu);
   compile(dir, 'c.i', out, GCC272_FLAGS);
@@ -145,7 +145,7 @@ function gcc272In(tu: string, out = 'c.o', compile = gcc272Compile): string {
 
 /** CodeWarrior 2.4.2b81 on `tu` the same way, with every warning on. */
 function mwccIn(tu: string, out = 'c.o'): string {
-  const dir = mkdtempSync(join('/tmp', 'bench-ppc-cand-'));
+  const dir = processScratchDir('bench-ppc-cand-', '/tmp');
   roots.push(dir);
   writeFileSync(join(dir, 'c.c'), tu);
   ppcCompile('mwcc_242_81', dir, 'c.c', out, [...MWCC_FLAGS, '-w', 'all'], false);

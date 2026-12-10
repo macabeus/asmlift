@@ -3,8 +3,8 @@
 // 421 rows eagerly cost a bench process 22 s and 727 MB before it measured anything, and the
 // orchestrator paid that to read the ids. Pinned here: listing reads no vendored blob, a row reads
 // its blobs once, `release` gives them back, and a read after it yields the same values.
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { processScratchDir } from '@asmlift/cli/scratch';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -101,7 +101,7 @@ describe("a real row's heavy inputs", () => {
   });
 
   it('are released by the runner on a row it skips and on a row whose target does not build', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'asmlift-lazy-'));
+    const dir = processScratchDir('asmlift-lazy-');
     try {
       const released: string[] = [];
       const fake = (id: string, available: boolean): Case =>

@@ -12,8 +12,7 @@
 import { type CalleeBodies, calleeBodyBounds } from '@asmlift/core/frontend/callee-body';
 import { liftStamped } from '@asmlift/core/pipeline';
 import { TOOLCHAIN_TARGETS } from '@asmlift/core/target';
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 
@@ -26,13 +25,14 @@ import {
 } from '../../src/elf-bodies';
 import { type ObjInput, runCli } from '../../src/main';
 import { disasmRange } from '../../src/objfile';
+import { processScratchDir } from '../../src/scratch';
 
 const fixture = (f: string) => join(import.meta.dirname, 'fixtures/elf-bodies', f);
 const MIPS_ELF = readFileSync(fixture('callees-mips.elf'));
 
 const scratchDirs: string[] = [];
 const scratch = () => {
-  const d = mkdtempSync(join(tmpdir(), 'asmlift-elf-bodies-test-'));
+  const d = processScratchDir('asmlift-elf-bodies-test-');
   scratchDirs.push(d);
   return d;
 };

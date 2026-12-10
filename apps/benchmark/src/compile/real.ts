@@ -7,6 +7,7 @@
 // candidate compile at the row's codegen flags (`Case.codegen`).
 import type { CandidateCompileOptions } from '@asmlift/cli/compile-command';
 import { type MatchScore, scoreObjects } from '@asmlift/cli/score';
+import { releaseScratch } from '@asmlift/cli/scratch';
 import { type Attempt, CompilerRejection, joinAttempts } from '@asmlift/core/compiler-diagnostics';
 import { declarationsKeptWithHeaders } from '@asmlift/core/declare';
 import { TOOLCHAIN_TARGETS } from '@asmlift/core/target';
@@ -413,7 +414,7 @@ function deadPrelude(
   dialect: 'c' | 'c++',
 ): DeadRung | null {
   try {
-    rc.compileCandidate(prelude, 'asmlift_dead_rung_probe', cflags, dialect);
+    releaseScratch(rc.compileCandidate(prelude, 'asmlift_dead_rung_probe', cflags, dialect));
     return null;
   } catch (e) {
     const text = `${e instanceof Error ? e.message : String(e)}\n${e instanceof CompilerRejection ? e.diagnostic : ''}`;
@@ -452,7 +453,7 @@ export function resolveScoringPrelude(
     const body = candidateLinkage(dialect, candC);
     for (const rung of ladder) {
       try {
-        rc.compileCandidate(`${rung.prelude}${macros}${body}`, sym, cflags, dialect);
+        releaseScratch(rc.compileCandidate(`${rung.prelude}${macros}${body}`, sym, cflags, dialect));
         return { rung, language: dialect };
       } catch {
         // next rung
@@ -477,6 +478,12 @@ export function makeRealScorer(
   language: 'c' | 'c++',
 ) {
   const compile = makeRealCompile(toolchain, cflags, tu, prependC, ctxI, language);
-  return async (candC: string, sym: string, targetObj: string): Promise<MatchScore> =>
-    scoreObjects(targetObj, await compile(candC, sym), sym);
+  return async (candC: string, sym: string, targetObj: string): Promise<MatchScore> => {
+    const obj = await compile(candC, sym);
+    try {
+      return scoreObjects(targetObj, obj, sym);
+    } finally {
+      releaseScratch(obj);
+    }
+  };
 }

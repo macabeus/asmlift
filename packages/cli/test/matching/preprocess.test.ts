@@ -7,10 +7,11 @@
 import { C_TYPEDEFS, TOOLCHAIN_TARGETS } from '@asmlift/core/target';
 import { compileCandAgbcc, needsPreprocessing } from '@asmlift/toolchains';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
+
+import { processScratchDir } from '../../src/scratch';
 
 /** A candidate spelling, as the C backend prints one. */
 const PLAIN = [
@@ -32,7 +33,7 @@ const REWRITTEN = [
 
 /** What `cpp -P -nostdinc` makes of `text` — the old path, run for real. */
 function preprocessed(text: string): string {
-  const dir = mkdtempSync(join(tmpdir(), 'asmlift-pp-test-'));
+  const dir = processScratchDir('asmlift-pp-test-');
   const cPath = join(dir, 'in.c');
   const ppPath = join(dir, 'in.pp.c');
   writeFileSync(cPath, text);

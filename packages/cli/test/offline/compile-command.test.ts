@@ -7,6 +7,7 @@ import { dirname } from 'node:path';
 import { expect, test } from 'vitest';
 
 import { compileFromCommand, compilersFromCommand, renderCc } from '../../src/compile-command';
+import { processScratchDir } from '../../src/scratch';
 
 test("{{cc}} is rendered as the unit's compiler name, which must be a plain word", () => {
   expect(renderCc('wibo compilers/{{cc}}/mwcceppc.exe {{inputPath}}', 'mwcc_247_107')).toBe(
@@ -85,7 +86,7 @@ test('a prelude-tolerant template keeps the prelude (probe verdict cached across
   // the verdict is cached per compiler instance
   // pid-keyed and APPENDED to: pids are reused, so a file left by an earlier run under the same
   // pid would make this count too high and fail a clean tree. Start from empty.
-  const counter = `${process.env.TMPDIR ?? '/tmp'}/asmlift-probe-count-${process.pid}`;
+  const counter = `${processScratchDir('asmlift-probe-')}/asmlift-probe-count-${process.pid}`;
   rmSync(counter, { force: true });
   const compile = compileFromCommand(`echo x >> ${counter} && cp {{inputPath}} {{outputPath}}`);
   const first = await compile('s32 f(void) { return 1; }\n', 'f', 'c');
@@ -182,7 +183,7 @@ test('the probe itself carries a representative decl block (struct/volatile/cons
   // and it IS synthesis output (renderDeclarations over a fixed synthetic ref set), so the
   // vocabulary below is pinned as rendered: signed narrow member, interior/tail pads,
   // volatile member, pointer member, volatile scalar, const array, void prototype
-  const log = `${process.env.TMPDIR ?? '/tmp'}/asmlift-probe-decls-${process.pid}`;
+  const log = `${processScratchDir('asmlift-probe-')}/asmlift-probe-decls-${process.pid}`;
   const compile = compileFromCommand(`cat {{inputPath}} >> ${log} && cp {{inputPath}} {{outputPath}}`);
   await compile('s32 f(void) { return 1; }\n', 'f', 'c');
   const seen = readFileSync(log, 'utf8');
@@ -207,7 +208,7 @@ test('no declarations argument ⇒ exactly the historical prelude behavior', asy
 test('the world is probed ONCE across every worker, not once per worker', async () => {
   // N workers starting together each see an unset probe verdict; without a shared in-flight
   // promise they all probe, and a slow template pays for it N times
-  const counter = `${process.env.TMPDIR ?? '/tmp'}/asmlift-worker-probe-${process.pid}`;
+  const counter = `${processScratchDir('asmlift-probe-')}/asmlift-worker-probe-${process.pid}`;
   rmSync(counter, { force: true }); // appended to, and pids are reused — see the single-compiler case above
   const { worker } = compilersFromCommand(`echo x >> ${counter} && cp {{inputPath}} {{outputPath}}`);
   const workers = [worker(), worker(), worker(), worker()];

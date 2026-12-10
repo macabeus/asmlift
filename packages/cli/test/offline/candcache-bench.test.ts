@@ -10,7 +10,6 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -18,7 +17,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { platform, release, tmpdir } from 'node:os';
+import { platform, release } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, test, vi } from 'vitest';
@@ -42,6 +41,7 @@ import {
 } from '../../src/candcache-bench';
 import { commandStaticStamp, runnerPackageDir } from '../../src/compile-command';
 import { loadedCodeDigest } from '../../src/loaded-code';
+import { processScratchDir } from '../../src/scratch';
 import { benchAgbcc } from './bench-command-double';
 import { runChild } from './loaded-code-child';
 
@@ -54,7 +54,7 @@ afterAll(() => {
   }
 });
 const scratch = (prefix: string): string => {
-  const d = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  const d = realpathSync(processScratchDir(prefix));
   roots.push(d);
   return d;
 };
@@ -702,7 +702,7 @@ describe('R310-29: the namespace holds the runner’s code', () => {
     // A copy of this package's sources, beside them so that they resolve the same packages, and a
     // process per run: `edit` changes the copy's compile-command.ts after importing it.
     const pkg = fileURLToPath(new URL('../..', import.meta.url));
-    const root = mkdtempSync(join(pkg, '.r310-37-'));
+    const root = processScratchDir('.r310-37-', pkg);
     try {
       cpSync(join(pkg, 'src'), join(root, 'src'), { recursive: true });
       const probe = join(root, 'probe.ts');

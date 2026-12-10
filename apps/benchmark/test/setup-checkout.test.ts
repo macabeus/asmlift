@@ -1,9 +1,9 @@
 // Pins for `bench setup` + checkout pinning: manifest repo/branch validation, and setup's
 // NEVER-MUTATE rule for existing checkouts (the maintainer's checkouts carry WIP — a harness
 // command must not touch them). Remote lookups are stubbed — no network in CI.
+import { processScratchDir } from '@asmlift/cli/scratch';
 import { execFileSync, execSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 
@@ -141,7 +141,7 @@ describe('validateManifest: repo/branch pins', () => {
 describe('checkout resolution order: env override > bench-owned > sibling WORKSPACE', () => {
   const dirs: string[] = [];
   const scratch = (): string => {
-    const d = mkdtempSync(join(tmpdir(), 'asmlift-resolve-test-'));
+    const d = processScratchDir('asmlift-resolve-test-');
     dirs.push(d);
     return d;
   };
@@ -178,7 +178,7 @@ describe('checkout resolution order: env override > bench-owned > sibling WORKSP
 describe('bench setup clones into the bench-owned workspace', () => {
   const dirs: string[] = [];
   const scratch = (): string => {
-    const d = mkdtempSync(join(tmpdir(), 'asmlift-benchowned-test-'));
+    const d = processScratchDir('asmlift-benchowned-test-');
     dirs.push(d);
     return d;
   };
@@ -230,7 +230,7 @@ describe('bench setup clones into the bench-owned workspace', () => {
 describe('bench setup never mutates an existing checkout', () => {
   const dirs: string[] = [];
   const scratch = (): string => {
-    const d = mkdtempSync(join(tmpdir(), 'asmlift-setup-test-'));
+    const d = processScratchDir('asmlift-setup-test-');
     dirs.push(d);
     return d;
   };
