@@ -221,6 +221,15 @@ export const TARGET_BEHAVIOR_READINGS: { readonly [B in GatingBehavior]: TargetB
       compiles: 'same',
     },
   },
+  copiesParamIntoProduct: {
+    reads: 'builds a product of a parameter copied into a local apart from the inline product',
+    witness: {
+      compiler: 'agbcc',
+      unit: 's16 example(u8 s, s16 x, s16 y) { @ }',
+      spellings: ['s32 v; v = x; v = v * y; return (s16)(v / (1 << s));', 'return (s16)(x * y / (1 << s));'],
+      compiles: 'different',
+    },
+  },
   foldsPointerAdvance: {
     reads: 'folds a stepped pointer back into an offset load',
     witness: {
@@ -2012,6 +2021,30 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
     },
     implementedIn: l3('loopbound'),
     seeAlso: ['regcopy'],
+  },
+  argmul: {
+    title: 'Parameter copied into its product',
+    summary: 'a product of a parameter is built in a local the parameter is copied into first',
+    detail:
+      'A top-level assignment or `return` that multiplies a parameter by an expression of parameters and ' +
+      'constants (`return (s16)(x * y / (1 << s));`) is written with the parameter copied into a new local ' +
+      'and the product assigned back into it before the statement (`v = x; v = v * y; return (s16)(v / (1 << s));`). ' +
+      'The first such product of each statement is written this way.',
+    compilerBehavior:
+      "agbcc keeps the copy as a register move ahead of the parameter's sign extension and multiplies into " +
+      'the copy, where the inline product extends the incoming register itself.',
+    offeredWhen: {
+      when: 'A top-level assignment or `return` multiplies a parameter by an expression of parameters and constants.',
+      decidedBy: { symbol: 'copyParamIntoProduct', file: l3('argmul') },
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: 's16 example(u8 s, s16 x, s16 y) { s32 v; @ }',
+      before: 'return (s16)(x * y / (1 << s));',
+      after: 'v = x; v = v * y; return (s16)(v / (1 << s));',
+    },
+    implementedIn: l3('argmul'),
+    seeAlso: ['regcopy', 'argcopy'],
   },
   initfirst: {
     title: 'Loop start before its guard',

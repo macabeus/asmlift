@@ -322,10 +322,11 @@ describe('a target gate withholds a variation where its compiler behavior says',
   test('each shipped target withholds exactly these variations on their own', () => {
     expect(withheld(ARMV4T_AGBCC)).toEqual(['advance', 'int-cell']);
     const unfolding = ['offmember', 'basefold', 'unfolded', 'orderbase', 'orderbase-scoped', 'nearbase'];
-    // and `/bound-local`, whose strict compare is evidence only where a literal's is canonicalized away
-    expect(withheld(MIPS_IDO)).toEqual([...unfolding, 'bound-local']);
-    expect(withheld(MIPS_GCC)).toEqual([...unfolding, 'bound-local']);
-    expect(withheld(PPC_MWCC)).toEqual([...unfolding, 'bound-local']);
+    // and `/bound-local`, whose strict compare is evidence only where a literal's is canonicalized away,
+    // and `/argmul`, whose two spellings agbcc alone builds apart
+    expect(withheld(MIPS_IDO)).toEqual([...unfolding, 'bound-local', 'argmul']);
+    expect(withheld(MIPS_GCC)).toEqual([...unfolding, 'bound-local', 'argmul']);
+    expect(withheld(PPC_MWCC)).toEqual([...unfolding, 'bound-local', 'argmul']);
   });
 
   test('the variation a gate names in `unlessWith` lifts it, with or without a subject', () => {

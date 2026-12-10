@@ -1502,6 +1502,13 @@ export interface SpellingBehaviors {
   // immediate compare is strict already, so no strict compare is evidence there; kmc `-O2` and
   // mwcc build one. Absent ⇒ the variation is never offered.
   canonicalizesConstCompares?: boolean;
+  // Does a product whose left operand is a parameter copied into a local first (`v = x; v = v * y;`)
+  // compile differently from the inline product (`x * y`)? agbcc's does: the copy keeps an `add r3,
+  // r1, #0` ahead of the parameter's extension and multiplies in place, where the inline product
+  // extends the incoming register itself (pokeemerald MathUtil_Mul16Shift). IDO 7.1, gcc 2.7.2 (both
+  // builds) and mwcc build one object from the pair at their canonical flags. True is what makes
+  // l3/argmul.ts's `/argmul` a candidate worth compiling. Absent ⇒ the variation is never offered.
+  copiesParamIntoProduct?: boolean;
   // Does a STORE to a struct member past the ISA's displacement range compile differently from the
   // same store through a cast of the base (`p->f38 = v` against `*((u8 *)p + 38) = v`)? agbcc's
   // does: expand_assignment (gcc/expr.c) expands only the base of a COMPONENT_REF target (:2535)
@@ -1788,6 +1795,7 @@ export const ARMV4T_AGBCC: TargetDescription = {
     volatileReadsExtendInRegister: true,
     foldsConstAddrOffset: true,
     canonicalizesConstCompares: true,
+    copiesParamIntoProduct: true,
     farMemberStoreOrder: true,
     farMemberBasePerAccess: { past: 0 },
     foldsPointerAdvance: true,

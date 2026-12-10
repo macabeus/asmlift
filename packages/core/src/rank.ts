@@ -40,6 +40,7 @@ import { verify } from './ir/verify';
 import { advancedBases } from './l3/advance';
 import { materializeArgBases } from './l3/argbase';
 import { argCopyCandidates } from './l3/argcopy';
+import { copyParamIntoProduct } from './l3/argmul';
 import { type LanguageBackend, type SFn, emitDraft } from './l3/ast';
 import { type BaseKey, admittedBases, hoistBaseLocals } from './l3/basecse';
 import { armDisjointCandidates, coalesceCandidates } from './l3/coalesce';
@@ -2190,6 +2191,9 @@ export function enumerateCandidates(
     // the target rewrites a literal's strict compare away (`canonicalizesConstCompares`), so the
     // strict compare the lift reads is evidence of the register the source compared.
     respell(['bound-local'], () => stageLoopBounds(sfn));
+    // `/argmul` — a product of a parameter built in a copy of it (l3/argmul.ts): offered only where
+    // the target builds the two spellings apart (`copiesParamIntoProduct`).
+    respell(['argmul'], () => copyParamIntoProduct(sfn));
     return { sources };
   };
   // The SYMBOL-MAP spelling is itself a ranked VARIATION on the same footing as signedness/branch

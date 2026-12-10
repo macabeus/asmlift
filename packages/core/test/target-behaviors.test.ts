@@ -60,6 +60,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     nearBaseSpan: 255,
     foldsConstAddrOffset: true,
     canonicalizesConstCompares: true,
+    copiesParamIntoProduct: true,
     farMemberStoreOrder: true,
     farMemberBasePerAccess: { past: 0 },
     foldsPointerAdvance: true,

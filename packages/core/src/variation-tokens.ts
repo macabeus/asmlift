@@ -147,6 +147,7 @@ const TOKENS = [
     variationKind: 'respell',
     target: { behavior: 'canonicalizesConstCompares', declared: true },
   },
+  { name: 'argmul', variationKind: 'respell', target: { behavior: 'copiesParamIntoProduct', declared: true } },
   { name: 'initfirst', variationKind: 'respell' },
   { name: 'pollguard', variationKind: 'respell' },
   { name: 'pollread', variationKind: 'respell' },
