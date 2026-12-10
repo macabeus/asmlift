@@ -278,7 +278,7 @@ function pinnedOperands(e0: Extract<Expr, { k: 'bin' }>, wantSigned: boolean, vt
  *  Three do, and C makes each of them implicitly, so the cast spells the conversion C would have
  *  made and the compiled code is C's: an object pointer to a pointer of another pointee (a conversion
  *  to `void *`, or one that only adds a qualifier, is implicit in C++ too), an integer to a pointer
- *  (the literal `0` is the one integer that converts), and a pointer to an integer. Only reached on a
+ *  (the literal `0` is the one integer that converts), and a pointer (an address or an array too) to an integer. Only reached on a
  *  function compiled as C++ (`SFn.dialect`), or by a C front end that refuses the same three
  *  (`SFn.strictConversions` — mwcc). */
 function argConversion(a: Expr, to: string, vt: PrintEnv): boolean {
@@ -297,7 +297,9 @@ function argConversion(a: Expr, to: string, vt: PrintEnv): boolean {
     }
     return bare !== 'void *' && bare !== cType(from).replace(/\s+/g, ' ').trim();
   }
-  return from?.kind === 'ptr';
+  // an address is a pointer, and so is an array, which decays: mwcc refuses `f(sp8)` of a `u8 sp8[8]`
+  // into an `s32` parameter, an "illegal implicit conversion" of `unsigned char[8]` to `int` (compiled)
+  return a.k === 'addr' || from?.kind === 'ptr' || from?.kind === 'array';
 }
 
 /** The unqualified pointer a `const` static's address is spelled as where it reaches a place that

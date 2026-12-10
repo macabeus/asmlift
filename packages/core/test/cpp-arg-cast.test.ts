@@ -120,6 +120,12 @@ describe('C++ call arguments', () => {
     expect(printedCall('f', { strictConversions: true, declaredArgs: { f: ['s16 *'] } })).toBe('return f((s16 *)sp8);');
     // another callee nothing declares is left as it was
     expect(printedCall('g', { strictConversions: true })).toBe('return g(sp8);');
+    // an array decays to a pointer, so one passed to the own `s32` parameter the lift printed for an
+    // argument it never reads is converted too: mwcc refuses `f(sp8)` there, "illegal implicit
+    // conversion from 'unsigned char[8]' to 'int'" (compiled)
+    const scalar: Partial<SFn> = { params: [{ name: 'a0', type: T.s(32) }] };
+    expect(printedCall('f', { strictConversions: true, ...scalar })).toBe('return f((s32)sp8);');
+    expect(printedCall('f', { ...scalar })).toBe('return f(sp8);');
   });
 });
 
