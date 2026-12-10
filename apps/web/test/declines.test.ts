@@ -982,7 +982,7 @@ describe('THE ANCHOR — the committed artifact leaves nothing unclassified', ()
   const OVERLAPS: [chain: string, markers: number][] = [
     ['outgoing-stack-args > stack-frames', 14],
     ['indirect-call > branch-form', 10],
-    ['address-taken-local > stack-frames', 5],
+    ['address-taken-local > stack-frames', 8],
   ];
 
   test('every marker that more than one class matches is attributed by a listed ordering', () => {

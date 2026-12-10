@@ -134,7 +134,23 @@ describe('a frame union is accessed only through its views', () => {
     expect(() => assertFrameUnionsViewed(withRead(half(false)))).toThrow(/dereferences a view of a frame union/);
   });
 
-  test('an access through a pointer to its bytes is refused, directly or through a local', () => {
+  // A subscript at a type the view is not declared at prints through a cast on the view
+  // (backend/cfamily.ts `legalizedIndexBase`), `((s16 *)sp0.half)[0]`: an INDIRECT_REF in that
+  // type's alias set rather than the union's, which agbcc reorders past a read through a pointer
+  // (compiled: a store `((u16 *)sp0.half)[0] = j` beside `s += *p` hoists the read out of the loop)
+  test('a view subscripted at another type, or through a cast on it, is refused', () => {
+    const view = half(true) as Extract<Expr, { k: 'index' }>;
+    expect(() => assertFrameUnionsViewed(withRead({ ...view, signed: true }))).toThrow(
+      /subscripts the view 'half' of a frame union at another type/,
+    );
+    expect(() =>
+      assertFrameUnionsViewed(withRead({ ...view, base: { k: 'cast', to: T.ptr(T.s(16)), e: view.base } })),
+    ).toThrow(/subscripts a view of a frame union through a cast on it/);
+  });
+
+  // …save at ONE width, bytes aside: the read a phi carries there (frame-objects.ts
+  // `pointerAccessRefusal`), whose own set conflicts with the views' set 0 and with itself
+  test('an access through a pointer to its bytes passes at one width, and two widths are refused', () => {
     const cast: Expr = {
       k: 'index',
       base: { k: 'cast', to: T.ptr(T.u(16)), e: { k: 'addr', name: 'sp0' } },
@@ -142,19 +158,125 @@ describe('a frame union is accessed only through its views', () => {
       width: 2,
       signed: false,
     };
-    expect(() => assertFrameUnionsViewed(withRead(cast))).toThrow(ContractError);
+    expect(() => assertFrameUnionsViewed(withRead(cast))).not.toThrow();
     const p: Expr = {
       k: 'index',
       base: { k: 'var', name: 'p0' },
-      idx: { k: 'const', value: 1 },
-      width: 2,
+      idx: { k: 'const', value: 0 },
+      width: 4,
       signed: false,
     };
     const held = withRead(
-      p,
-      [{ k: 'assign', name: 'p0', value: { k: 'cast', to: T.ptr(T.u(16)), e: { k: 'addr', name: 'sp0' } } }],
-      [{ name: 'p0', type: T.ptr(T.u(16)) }],
+      { k: 'bin', op: '+', l: cast, r: p },
+      [{ k: 'assign', name: 'p0', value: { k: 'cast', to: T.ptr(T.s(32)), e: { k: 'addr', name: 'sp0' } } }],
+      [{ name: 'p0', type: T.ptr(T.s(32)) }],
     );
-    expect(() => assertFrameUnionsViewed(held)).toThrow(/through a pointer to its bytes/);
+    expect(() => assertFrameUnionsViewed(held)).toThrow(/through pointers to its bytes at 2 and 4 bytes wide/);
+    // …and a byte through the address is char, alias set 0 under any spelling
+    const byte: Expr = { ...p, width: 1 };
+    const bytes = withRead(
+      { k: 'bin', op: '+', l: cast, r: byte },
+      [{ k: 'assign', name: 'p0', value: { k: 'cast', to: T.ptr(T.u(8)), e: { k: 'addr', name: 'sp0' } } }],
+      [{ name: 'p0', type: T.ptr(T.u(8)) }],
+    );
+    expect(() => assertFrameUnionsViewed(bytes)).not.toThrow();
+  });
+
+  // …and beside the read through such a pointer, every store it may be reordered across is at the
+  // read's width and at a type the tree states as an integer (`frameUnionPointerRefusal`). A global
+  // stored by its bare name is typed by its declaration: compiled, `gU = i` over `extern s32 gU;`
+  // beside a `u16` read through the phi hoists the read out of the loop and sinks the store.
+  test('a store beside a read through a pointer is held to its width and to a type the tree states', () => {
+    const read: Expr = {
+      k: 'index',
+      base: { k: 'var', name: 'p0' },
+      idx: { k: 'const', value: 0 },
+      width: 2,
+      signed: false,
+    };
+    // the pointer the phi carries: the union's bytes on one path, a global's on the other
+    const toFrame: SFn['body'][number] = {
+      k: 'assign',
+      name: 'p0',
+      value: { k: 'cast', to: T.ptr(T.u(16)), e: { k: 'addr', name: 'sp0' } },
+    };
+    const toGlobal: SFn['body'][number] = {
+      k: 'assign',
+      name: 'p0',
+      value: { k: 'cast', to: T.ptr(T.u(16)), e: { k: 'addr', name: 'gHalf' } },
+    };
+    const locals: SFn['locals'] = [
+      { name: 'p0', type: T.ptr(T.u(16)) },
+      { name: 'pp', type: T.ptr(T.ptr(T.u(8))) },
+    ];
+    const beside = (store: SFn['body'][number]): SFn => withRead(read, [toFrame, toGlobal, store], locals);
+    const atGlobal = (width: number): Expr => ({
+      k: 'index',
+      base: { k: 'addr', name: 'gU' },
+      idx: { k: 'const', value: 0 },
+      width,
+      signed: false,
+    });
+    expect(() =>
+      assertFrameUnionsViewed(beside({ k: 'store', lval: atGlobal(2), value: { k: 'var', name: 'a0' } })),
+    ).not.toThrow();
+    expect(() =>
+      assertFrameUnionsViewed(beside({ k: 'store', lval: atGlobal(4), value: { k: 'var', name: 'a0' } })),
+    ).toThrow(/4 bytes wide at a type that may not share the 2-byte pointer access's alias set/);
+    expect(() => assertFrameUnionsViewed(beside({ k: 'assign', name: 'gU', value: { k: 'var', name: 'a0' } }))).toThrow(
+      /at the type a declaration gives it/,
+    );
+    const member: Expr = { k: 'field', base: { k: 'var', name: 'gS' }, name: 'm', dot: true };
+    expect(() =>
+      assertFrameUnionsViewed(beside({ k: 'store', lval: member, value: { k: 'var', name: 'a0' } })),
+    ).toThrow(/at the type a declaration gives it/);
+    // a pointer stored through a local of pointer-to-pointer type is no integer
+    const viaLocal: Expr = {
+      k: 'index',
+      base: { k: 'var', name: 'pp' },
+      idx: { k: 'const', value: 0 },
+      width: 4,
+      signed: false,
+    };
+    expect(() =>
+      assertFrameUnionsViewed(beside({ k: 'store', lval: viaLocal, value: { k: 'var', name: 'a0' } })),
+    ).toThrow(/at a type that may not share/);
+  });
+
+  // …but a pointer that holds the union's address on EVERY path (a phi of the frame on each edge,
+  // frame-objects.ts `frameOnEveryPath`) reaches no other object, so nothing beside it is held to
+  // its type: compiled, `gHalf = j` by its bare name beside `s += *p`, `p` only ever `&sp0.h[4]`,
+  // keeps the store and the read in the loop
+  test('a pointer that holds the frame union on every path holds nothing beside it to its type', () => {
+    const read: Expr = {
+      k: 'index',
+      base: { k: 'var', name: 'p0' },
+      idx: { k: 'const', value: 0 },
+      width: 2,
+      signed: false,
+    };
+    const toFrame = (k: number, name = 'p0'): SFn['body'][number] => ({
+      k: 'assign',
+      name,
+      value: {
+        k: 'cast',
+        to: T.ptr(T.u(16)),
+        e: {
+          k: 'bin',
+          op: '+',
+          l: { k: 'cast', to: T.u(32), e: { k: 'addr', name: 'sp0' } },
+          r: { k: 'const', value: k },
+        },
+      },
+    });
+    const store: SFn['body'][number] = { k: 'assign', name: 'gU', value: { k: 'var', name: 'a0' } };
+    const p0: SFn['locals'] = [{ name: 'p0', type: T.ptr(T.u(16)) }];
+    expect(() => assertFrameUnionsViewed(withRead(read, [toFrame(0), store, toFrame(2)], p0))).not.toThrow();
+    // a parameter holds its caller's value before any assignment, so it is never only the frame
+    const param: SFn = {
+      ...withRead({ ...read, base: { k: 'var', name: 'a0' } }, [toFrame(0, 'a0'), store]),
+      params: [{ name: 'a0', type: T.ptr(T.u(16)) }],
+    };
+    expect(() => assertFrameUnionsViewed(param)).toThrow(/at the type a declaration gives it/);
   });
 });

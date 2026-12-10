@@ -3379,7 +3379,8 @@ function keepAsOneObject({
   // read again reloads through the union and returns the stale value through casts. So the object
   // is stamped with the views its accesses use (`unionViews`) and declared as that union
   // (structure/memory-access.ts `laddrType`), where every access to it is a fixed offset on the object itself,
-  // aligned to its own width — the cases `unionRefusal` names refuse as before.
+  // aligned to its own width, or a byte at a runtime index off it — the cases `unionRefusal` names
+  // refuse as before.
   for (const m of uses.members) {
     if (m.at < from || m.at + m.width > to) {
       fail(`an access of ${m.width} bytes at [sp,#${m.at}) reaches past ${kept}`);
@@ -3387,23 +3388,34 @@ function keepAsOneObject({
   }
   let { widthAt, twoWidths } = memberWidths(uses.members);
   if (twoWidths !== undefined) {
-    // any runtime index, a byte one too, and wherever its reach lies: `indexedWidth` leaves width
-    // 1 out because a char access agrees with every width, but a union view is spelled for fixed
-    // offsets on the object alone, and an indexed access is not one (the rewrite below refuses it)
-    const why = unionRefusal({ from, to, uses, indexed: uses.indexed.size > 0 });
+    // An access a phi carries there, as a pointer, names no view (every other is at a fixed offset
+    // on a member, which the rewrite below moves onto the object, or a byte at a runtime index off
+    // one, which the byte view spells): it is read through the pointer at its own type, which
+    // `pointerAccessRefusal` says when is sound beside the views
+    const members = new Set([...objects.values()].flat().map((op) => op.results[0]));
+    const viaPointer = pointerAccessRefusal(
+      irBlocks.flatMap((b) => b.ops),
+      (v) => members.has(v),
+      uses.accessOps,
+    );
+    const why =
+      unionRefusal({ from, to, uses }) ??
+      (viaPointer === null ? null : `an access reaches them through a pointer a phi carries, ${viaPointer}`);
     // …and where no union is spelled, a narrow read of a word is read as that word, narrowed
     // (`narrowReadsOfWords`), wherever that leaves one width at every byte
     const narrowed = why === null ? undefined : narrowReadsOfWords(uses.fixed, bigEndian);
     const after = narrowed === undefined ? undefined : memberWidths(narrowed.members);
-    if (why !== null && (after === undefined || after.twoWidths !== undefined)) {
+    const narrowing =
+      narrowed !== undefined && after !== undefined && after.twoWidths === undefined ? { narrowed, after } : undefined;
+    if (why !== null && narrowing === undefined) {
       fail(
         `the byte at [sp,#${twoWidths.b}] of ${kept} is accessed ${twoWidths.had} and ${twoWidths.width} bytes ` +
           `wide, ${STALE_ACROSS_TYPES}, and ${why}`,
       );
     }
-    if (narrowed !== undefined && after !== undefined) {
-      narrowed.rewrite(irBlocks);
-      ({ widthAt, twoWidths } = after);
+    if (narrowing !== undefined) {
+      narrowing.narrowed.rewrite(irBlocks);
+      ({ widthAt, twoWidths } = narrowing.after);
     }
   }
   for (const [b, had] of widthAt) {
@@ -3470,7 +3482,6 @@ function keepAsOneObject({
   );
   const partOf = (at: number) => (at < from ? 0 : parts.findIndex((p) => at >= p.from && at < p.to));
   const object = laddrs[0];
-  const base = object.results[0];
   const memberAt = new Map<Value, number>();
   for (const op of [...objects.values()].flat()) {
     memberAt.set(op.results[0], op.attrs.off as number);
@@ -3520,19 +3531,17 @@ function keepAsOneObject({
     });
   }
   if (twoWidths !== undefined) {
-    // …every access is now a fixed offset on the object itself, which is what a view spells; one
-    // that is not was carried there by a phi, as a pointer, and a pointer to the union's bytes is
-    // read through a cast again
-    for (const op of uses.accessOps.keys()) {
-      if (op.operands[0] !== base) {
-        fail(
-          `the bytes [sp,#${from}) to [sp,#${to}) are accessed at two widths, which only a union of views ` +
-            'spells without a stale read — and an access reaches them through a pointer a phi carries, which ' +
-            'no view of the union names',
-        );
-      }
-    }
-    object.attrs = { ...object.attrs, views: unionViews(irBlocks, base) };
+    // …every access is now a fixed offset on the object itself, which is what a view spells, a
+    // byte at a runtime index off it, which the byte view spells (`sp0.byte[i + 4]`), or one a phi
+    // carries there, which `pointerAccessRefusal` admitted above. `throughPointer` marks the last:
+    // a pointer that may also hold another object's address (`frameOnly`: a phi of this frame on
+    // every path is the frame), whose type every other access must share (structure.ts)
+    const throughPointer = uses.fixed.some((a) => !a.frameOnly && a.width !== 1 && a.at >= from && a.at < to);
+    object.attrs = {
+      ...object.attrs,
+      views: unionViews([...uses.accessOps.keys()]),
+      ...(throughPointer ? { throughPointer: true } : {}),
+    };
   }
   if (laddrs.length > 1) {
     stampPartElements(irBlocks, laddrs, uses.accessOps);
@@ -3584,17 +3593,18 @@ function memberWidths(members: readonly { readonly at: number; readonly width: n
  *  Thumb having no sp-relative halfword load, reads it back through `mov rX, sp / ldrh rY, [rX,#k]`
  *  — the low half of the word it stored, at the word's own address on a little-endian target (at
  *  `k + 2` on a big-endian one). In the one object those are two widths at one byte, which only a
- *  union spells, and a union is spelled for no runtime index (`unionRefusal`). But the halfword read
- *  IS the word's low half: `(u16)((s32 *)sp0)[k / 4]` reads the bytes the machine read, at the type
- *  every other access there makes, so type-based alias analysis has no second type to reorder
- *  across. A word qualifies where every fixed access wider than a byte that touches it is a
- *  whole-word access at it or a narrow LOAD of its low-order bytes, and at least one is the
- *  former; a narrow store would write half a word the word read must see, and is not rewritten.
- *  Every one of those accesses is through an address that is this frame's on EVERY path
+ *  union spells, and a union is spelled for no runtime index wider than a byte (`unionRefusal`) and
+ *  over no bytes its views do not tile. Where none is, the halfword read IS the word's low half:
+ *  `(u16)((s32 *)sp0)[k / 4]` reads the bytes the machine read, at the type every other access
+ *  there makes, so type-based alias analysis has no second type to reorder across. A word
+ *  qualifies where every fixed access wider than a byte that touches it is a whole-word access at
+ *  it or a narrow LOAD of its low-order bytes, and at least one is the former; a narrow store
+ *  would write half a word the word read must see, and is not rewritten. Every one of those accesses is through an address that is this frame's on EVERY path
  *  (`frameOnly`): a load through a phi that may also hold a global or a device register
  *  (`c ? &u.h : &gHalf`) reads a halfword there, and widened it would read two bytes the machine
  *  never touches, at a type the global's own stores do not alias, so agbcc hoists the read past
- *  them — such a word is left to the union refusal. A byte access anywhere in the word shares
+ *  them — such a word is left to the union, which reads it through the pointer at the halfword's
+ *  own type (`pointerAccessRefusal`), or refuses. A byte access anywhere in the word shares
  *  alias set 0 with every type, so it is left as it is.
  *  Returns the narrowed loads, with the members as they read once narrowed, or undefined where
  *  none qualify.
@@ -3756,23 +3766,14 @@ function provenParts(
 
 /** Why the one object's bytes, accessed at two widths, cannot be spelled as a union of per-width
  *  views, or null. A view names an ELEMENT, so every access must sit at a multiple of its own width
- *  from the object's start and every view must tile the object; and it names it at a constant
- *  index, so a runtime index into the object — whose element width a view could carry, but whose
- *  spelling nothing here builds — keeps the refusal, and so does a qualifier on the accesses
- *  (`publishedToWriter`), which a member access of an unqualified union cannot carry. */
-function unionRefusal({
-  from,
-  to,
-  uses,
-  indexed,
-}: {
-  from: number;
-  to: number;
-  uses: FrameUses;
-  indexed: boolean;
-}): string | null {
-  if (indexed) {
-    return 'a runtime index reaches them too, which no view of a union is spelled for';
+ *  from the object's start and every view must tile the object. A runtime index is spelled as a
+ *  subscript of the byte view, `sp0.byte[i + 4]` (structure.ts `frameUnionAccess`), where the
+ *  index is a byte's: an index wider than a byte would have to be divided back into elements of
+ *  its view, which nothing here builds, so it keeps the refusal. So does a qualifier on the
+ *  accesses (`publishedToWriter`), which a member access of an unqualified union cannot carry. */
+function unionRefusal({ from, to, uses }: { from: number; to: number; uses: FrameUses }): string | null {
+  if ([...uses.indexed.values()].flat().some((x) => x.width !== 1)) {
+    return 'a runtime index wider than a byte reaches them too, which no view of a union is spelled for';
   }
   if (uses.publishedToWriter.size > 0) {
     return 'the address is stored where a writer may hold it, and a view of a union carries no per-access qualifier';
@@ -3788,15 +3789,65 @@ function unionRefusal({
   return null;
 }
 
+/** Why the union object's accesses through a POINTER cannot be spelled as reads and writes at
+ *  their own type beside the views, or null. Such an access is one a phi carries there
+ *  (`p = c ? &u.h : &gHalf; … *p`): no view names it, since the pointer may hold another object's
+ *  address too, so it is spelled through the pointer, at its own width — and that type is the
+ *  alias set agbcc at -O2 orders it by (toplev.c:3616 turns on type-based alias analysis). Beside
+ *  the views it is sound: a view access is alias set 0 (c-common.c, the COMPONENT_REF walk), which
+ *  conflicts with every set, and so is a byte access of any spelling (char). What is left are the
+ *  accesses that carry their own set, and two of those with disjoint sets may be reordered:
+ *    - two widths through pointers (a `u16` read and a `u32` store, each through a phi) refuse —
+ *      compiled, agbcc hoists the read out of the loop the store is in;
+ *    - and the pointer's OTHER target is read and written by name at whatever width the lift
+ *      names it by, which nothing here relates to the pointer (a `u16` read through `p` beside a
+ *      `u32` store to the global `p` may hold: agbcc hoists the read out of the loop the machine
+ *      reloaded it in), so every access a pointer access may be reordered across — every store
+ *      beside a read, every access beside a store — is held to its width, views and bytes aside.
+ *  A width is not a type: one width may still be two alias sets (an enum, a pointer, a `long`
+ *  beside an `s32`), which only the printed tree tells, so this decides which frames may be a
+ *  union at all and contracts.ts `frameUnionPointerRefusal` judges the types. */
+function pointerAccessRefusal(
+  ops: readonly Op[],
+  onObject: (v: Value) => boolean,
+  accessOps: ReadonlyMap<Op, FrameAccessOp>,
+): string | null {
+  // a view names an access on the object itself (`onObject`), and the byte view a byte at a
+  // runtime index off it (structure.ts `frameUnionByte`) — a byte is alias set 0 under any
+  // spelling, so it is left out with the views; any other access was carried there by a phi
+  const through = [...accessOps.keys()].filter((op) => !onObject(op.operands[0]) && (op.attrs.width as number) !== 1);
+  const widths = new Set(through.map((op) => op.attrs.width as number));
+  if (widths.size > 1) {
+    return `at ${[...widths].join(' and ')} bytes wide, and type-based alias analysis can reorder one past the other`;
+  }
+  if (through.length === 0) {
+    return null;
+  }
+  const [w] = widths;
+  const writes = through.some((op) => op.opcode === 'store');
+  const across = ops.find(
+    (op) =>
+      (op.opcode === 'store' || (writes && op.opcode === 'load')) &&
+      !onObject(op.operands[0]) &&
+      (op.attrs.width as number) !== 1 &&
+      (op.attrs.width as number) !== w,
+  );
+  return across === undefined
+    ? null
+    : `read or written ${w} bytes wide, beside a ${across.attrs.width as number}-byte ${across.opcode} the ` +
+        'pointer may also reach by another name, and type-based alias analysis can reorder one past the other';
+}
+
 /** The views a union object's accesses use, as `laddr`'s `views` attr: one entry per view, its
  *  element width in bytes, NEGATIVE for a signed narrow view — which views, by the rule
  *  raise/structs.ts declares a struct member's union by (ir/types.ts `unionViewSigns`). A word's
  *  one view is `s32` whichever sign it carries, so it is entered unsigned. Widest first, unsigned
- *  before signed. */
-function unionViews(irBlocks: readonly Block[], base: Value): number[] {
+ *  before signed. Every access counts: a byte at a runtime index, whose view the byte view is, and
+ *  one through a pointer, which names no view but is a width the bytes are read at. */
+function unionViews(accesses: readonly Op[]): number[] {
   const byWidth = new Map<number, { isLoad: boolean; signed: boolean; stamped: boolean }[]>();
-  for (const op of irBlocks.flatMap((b) => b.ops)) {
-    if ((op.opcode === 'load' || op.opcode === 'store') && op.operands[0] === base) {
+  for (const op of accesses) {
+    if (op.opcode === 'load' || op.opcode === 'store') {
       const w = op.attrs.width as number;
       (byWidth.get(w) ?? byWidth.set(w, []).get(w)!).push({
         isLoad: op.opcode === 'load',

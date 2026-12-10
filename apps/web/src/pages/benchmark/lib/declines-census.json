@@ -1,7 +1,7 @@
 {
   "generatedBy": "pnpm regen:declines-census (scripts/regen-decline-census.ts) — do not hand-edit",
-  "distinctMessages": 354,
-  "residueTotal": 157,
+  "distinctMessages": 355,
+  "residueTotal": 158,
   "residueByFile": [
     {
       "file": "frontend/thumb.ts",
@@ -209,6 +209,11 @@
       ]
     },
     {
+      "file": "pipeline.ts",
+      "count": 2,
+      "messages": ["X — and the function carries X, which is the more likely cause", "cannot structure 'X': it X"]
+    },
+    {
       "file": "frontend/call-arity.ts",
       "count": 1,
       "messages": [
@@ -228,11 +233,6 @@
       "messages": [
         "cannot lift 'X': \\`X\\` hands back a struct of X byteX in X, and this function reads bits of the register past it — what the callee left there is no value"
       ]
-    },
-    {
-      "file": "pipeline.ts",
-      "count": 1,
-      "messages": ["X — and the function carries X, which is the more likely cause"]
     },
     {
       "file": "raise/offsetnames.ts",

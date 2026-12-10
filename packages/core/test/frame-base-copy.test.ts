@@ -17,6 +17,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { decompile } from '../src/pipeline';
+import { globalsFromContext } from '../src/proto-context';
 import { enumerateCandidates } from '../src/rank';
 import { ARMV4T_AGBCC } from '../src/target';
 
@@ -936,19 +937,43 @@ describe('a frame nothing escapes from is one object where the slot model and an
     );
   });
 
-  test('two widths and a byte runtime index read the low half as its word, narrowed, and refuse the high half', () => {
+  test('two widths and a byte runtime index are the views of one union, either half', () => {
     // `struct P { u16 a, b; u8 c[8]; }; int f(struct P p, int i){ return p.a + p.c[i]; }` — a char
-    // index agrees with every width (`indexedWidth`), but no view of a union is spelled for one; the
-    // halfword at the word's own address is that word's low half (frame-objects.ts
-    // `narrowReadsOfWords`), read as the word and narrowed
+    // index agrees with every width (`indexedWidth`), and is a subscript of the union's byte view.
+    // The low half is a union's view as it is with no index: the narrowed word read
+    // (frame-objects.ts `narrowReadsOfWords`) is the spelling only where no union is. Compiled
+    // (agbcc -O2), this differs from the target in the index add's operand order alone; the
+    // narrowed spelling forwards `a0`, and drops the `ldrh` for `lsl`/`lsr`
     const indexed = (half: number) =>
       byValue(
         `\tmov\tr0, sp\n\tldrh\tr0, [r0, #${half}]\n\tadd\tr1, sp, #0x4\n\tadd\tr1, r1, r3\n\tldrb\tr1, [r1]\n` +
           '\tadd\tr0, r0, r1\n',
       );
-    expect(lift(indexed(0)).source).toContain('return (u16)*(s32 *)sp0 + *(u8 *)((u32)sp0 + 4 + a3);');
-    // …and `p.b`, the high half, is no word's low half on a little-endian target
-    expect(() => lift(indexed(2))).toThrow(/accessed 4 and 2 bytes wide, .* and a runtime index reaches them too/);
+    expect(lift(indexed(0)).source).toContain('    return sp0.half[0] + sp0.byte[a3 + 4];\n');
+    // …and `p.b`, the high half, is no word's low half on a little-endian target: the bytes are the
+    // views of one union, the index a subscript of its byte view
+    expect(lift(indexed(2)).source).toContain(
+      '    union { s32 word[3]; u16 half[6]; u8 byte[12]; } sp0;\n' +
+        '    sp0.word[0] = a0;\n    sp0.word[1] = a1;\n    sp0.word[2] = a2;\n' +
+        '    return sp0.half[1] + sp0.byte[a3 + 4];\n',
+    );
+    // …where a halfword index has no such subscript, and refuses
+    const wide = byValue(
+      '\tmov\tr0, sp\n\tldrh\tr0, [r0, #2]\n\tadd\tr1, sp, #0x4\n\tlsl\tr3, r3, #0x1\n\tadd\tr1, r1, r3\n' +
+        '\tldrh\tr1, [r1]\n\tadd\tr0, r0, r1\n',
+    );
+    expect(() => lift(wide)).toThrow(/accessed 4 and 2 bytes wide, .* and a runtime index wider than a byte reaches/);
+  });
+
+  test('a signed byte at a runtime index reads the byte view and casts the value', () => {
+    // `struct P { u16 a, b; s8 c[8]; }; u32 f(struct P p, u32 i){ return p.b + p.c[i]; }`: agbcc's
+    // Thumb reads the byte `ldrb` + `lsl`/`asr`, signed only after the audit stamped an unsigned
+    // byte view, so no view is the read's own type — the value of the view is cast to it
+    const signedByte = byValue(
+      '\tmov\tr0, sp\n\tldrh\tr0, [r0, #0x2]\n\tadd\tr1, sp, #0x4\n\tadd\tr1, r1, r3\n\tldrb\tr1, [r1, #0]\n' +
+        '\tlsl\tr1, r1, #24\n\tasr\tr1, r1, #24\n\tadd\tr0, r0, r1\n',
+    );
+    expect(lift(signedByte).source).toContain('    return sp0.half[1] + (s8)sp0.byte[a3 + 4];\n');
   });
 
   // EVERY PER-OBJECT REFUSAL, not only the overlap: with nothing escaping, the one-object answer is
@@ -1153,5 +1178,351 @@ describe('the frame base is a capture where no call takes a stack word', () => {
     expect(() => liftVoid(toGlobal)).toThrow(
       /the captured address escapes, so something outside this function reaches the whole frame — including another object/,
     );
+  });
+});
+
+// A POINTER A PHI CARRIES INTO A FRAME UNION. `p = c ? &u.h : &gHalf; for (…) { gHalf = j; s += *p; }`:
+// the frame word is a union's, read at two widths, and one of the reads is made through a pointer
+// that may hold a global instead. No view names that read, so it is spelled through the pointer at
+// its own type — sound beside the views, which are alias set 0 to agbcc, as long as nothing the
+// pointer may be reordered across carries another set (frame-objects.ts `pointerAccessRefusal`).
+// Verbatim agbcc 2.9-arm-000512 at the corpus's flags.
+describe('a pointer a phi carries into a frame union reads it at its own type', () => {
+  // `union WH { s32 w; u16 h; }; u32 pa(u32 c, u32 n){ union WH u; u32 s = 0, j; u16 *p;
+  //  u.w = gA[0]; p = c ? &u.h : &gHalf; for (j = 0; j < n; j++) { gHalf = j; s += *p; } return s + u.w; }`
+  const PA = `pa:
+	push	{r4, r5, r6, lr}
+	add	sp, sp, #-0x4
+	add	r3, r1, #0
+	mov	r4, #0x0
+	ldr	r1, .L10
+	ldr	r1, [r1]
+	str	r1, [sp]
+	ldr	r5, .L10+0x4
+	cmp	r0, #0
+	beq	.L3
+	mov	r5, sp
+.L3:
+	mov	r2, #0x0
+	add	r6, r1, #0
+	cmp	r4, r3
+	bcs	.L6
+	ldr	r1, .L10+0x4
+.L8:
+	strh	r2, [r1]
+	ldrh	r0, [r5]
+	add	r4, r4, r0
+	add	r2, r2, #0x1
+	cmp	r2, r3
+	bcc	.L8
+.L6:
+	add	r0, r4, r6
+	add	sp, sp, #0x4
+	pop	{r4, r5, r6}
+	pop	{r1}
+	bx	r1
+.L11:
+.L10:
+	.word	gA
+	.word	gHalf
+`;
+  // `…pb(u32 c, u32 i, u32 n){ u8 a[8]; union WH u; … u16 *p; s32 *q; u.w = gA[0]; a[i] = 1;
+  //  p = c ? &u.h : &gHalf; q = c ? &u.w : (s32 *)&gW; for (…) { *q = j; s += *p; } return s + a[gA[1]]; }`
+  const PB = `pb:
+	push	{r4, r5, r6, lr}
+	add	sp, sp, #-0xc
+	add	r3, r0, #0
+	add	r4, r2, #0
+	mov	r5, #0x0
+	ldr	r2, .L13
+	ldr	r0, [r2]
+	str	r0, [sp, #0x8]
+	add	r1, r1, sp
+	mov	r0, #0x1
+	strb	r0, [r1]
+	ldr	r0, .L13+0x4
+	add	r6, r2, #0
+	cmp	r3, #0
+	beq	.L3
+	add	r0, sp, #0x8
+.L3:
+	ldr	r2, .L13+0x8
+	cmp	r3, #0
+	beq	.L5
+	add	r2, sp, #0x8
+.L5:
+	mov	r1, #0x0
+	cmp	r5, r4
+	bcs	.L8
+	ldrh	r3, [r0]
+.L10:
+	add	r0, r1, #0
+	add	r5, r5, r3
+	add	r1, r0, #0x1
+	cmp	r1, r4
+	bcc	.L10
+	str	r0, [r2]
+.L8:
+	ldr	r0, [r6, #0x4]
+	add	r0, r0, sp
+	ldrb	r0, [r0]
+	add	r0, r5, r0
+	add	sp, sp, #0xc
+	pop	{r4, r5, r6}
+	pop	{r1}
+	bx	r1
+.L14:
+.L13:
+	.word	gA
+	.word	gHalf
+	.word	gW
+`;
+  // `…extern union WH gU; …pc(u32 c, u32 i, u32 n){ u8 a[8]; union WH u; … u.w = gA[0]; a[i] = 1;
+  //  p = c ? &u.h : &gU.h; for (…) { gU.w = j; s += *p; } return s + a[gA[1]]; }`
+  const PC = `pc:
+	push	{r4, r5, r6, lr}
+	add	sp, sp, #-0xc
+	add	r4, r2, #0
+	mov	r5, #0x0
+	ldr	r3, .L10
+	ldr	r2, [r3]
+	str	r2, [sp, #0x8]
+	mov	r6, sp
+	add	r2, r6, r1
+	mov	r1, #0x1
+	strb	r1, [r2]
+	ldr	r2, .L10+0x4
+	add	r6, r3, #0
+	cmp	r0, #0
+	beq	.L3
+	add	r2, sp, #0x8
+.L3:
+	mov	r1, #0x0
+	cmp	r5, r4
+	bcs	.L6
+	ldr	r3, .L10+0x4
+.L8:
+	str	r1, [r3]
+	ldrh	r0, [r2]
+	add	r5, r5, r0
+	add	r1, r1, #0x1
+	cmp	r1, r4
+	bcc	.L8
+.L6:
+	ldr	r0, [r6, #0x4]
+	add	r0, r0, sp
+	ldrb	r0, [r0]
+	add	r0, r5, r0
+	add	sp, sp, #0xc
+	pop	{r4, r5, r6}
+	pop	{r1}
+	bx	r1
+.L11:
+.L10:
+	.word	gA
+	.word	gU
+`;
+  const liftAs = (name: string, asm: string) => decompile(name, asm, ARMV4T_AGBCC).source;
+
+  test('a halfword read through the phi beside a halfword store to the global lifts', () => {
+    const src = liftAs('pa', PA);
+    expect(src).toContain('union { s32 word; u16 half[2]; } sp0;');
+    expect(src).toContain('sp0.word = v0;');
+    expect(src).toContain('v3 = (u16 *)&sp0;');
+    expect(src).toContain('*(u16 *)&gHalf = v1;\n            v2 = v2 + *v3;');
+  });
+
+  test('a byte index beside the phi is the byte view, and a halfword store to the global lifts it', () => {
+    // the same frame with the global stored a halfword wide, the read's own type
+    const halfStore = PC.replace('.L8:\n\tstr\tr1, [r3]', '.L8:\n\tstrh\tr1, [r3]');
+    expect(halfStore).not.toBe(PC);
+    const src = liftAs('pc', halfStore);
+    expect(src).toContain('union { s32 word[3]; u16 half[6]; u8 byte[12]; } sp0;');
+    expect(src).toContain('sp0.byte[a1] = 1;');
+    expect(src).toContain('v2 = (u16 *)((u32)&sp0 + 8);');
+    expect(src).toContain('return v1 + sp0.byte[p0[1]];');
+  });
+
+  test('a view store of the other sign is spelled at the view, never through a cast on it', () => {
+    // `union U { s32 w; s16 h; }; s32 pd(u32 c, u32 n){ union U u; s32 s = 0; u32 j; s32 *p;
+    //  u.w = gA[0]; p = c ? &u.w : &gW; for (j = 0; j < n; j++) { u.h = j; s += *p; } return s + u.h; }`
+    // — the half view is `s16` (the `ldrsh` read), and the store of `j` is unsigned. Through a cast
+    // (`((u16 *)sp0.half)[0] = i`) the store is in u16's alias set, which the `s32` read through the
+    // phi does not conflict with, and agbcc hoists the read out of the loop
+    const PD = `pd:
+	push	{r4, r5, lr}
+	add	sp, sp, #-0x4
+	add	r3, r1, #0
+	mov	r4, #0x0
+	ldr	r1, .L10
+	ldr	r1, [r1]
+	str	r1, [sp]
+	ldr	r5, .L10+0x4
+	cmp	r0, #0
+	beq	.L3
+	mov	r5, sp
+.L3:
+	mov	r1, #0x0
+	cmp	r4, r3
+	bcs	.L6
+	mov	r2, sp
+.L8:
+	strh	r1, [r2]
+	ldr	r0, [r5]
+	add	r4, r4, r0
+	add	r1, r1, #0x1
+	cmp	r1, r3
+	bcc	.L8
+.L6:
+	mov	r0, sp
+	mov	r1, #0x0
+	ldrsh	r0, [r0, r1]
+	add	r0, r4, r0
+	add	sp, sp, #0x4
+	pop	{r4, r5}
+	pop	{r1}
+	bx	r1
+.L11:
+.L10:
+	.word	gA
+	.word	gW
+`;
+    const src = liftAs('pd', PD);
+    expect(src).toContain('union { s32 word; s16 half[2]; } sp0;');
+    expect(src).toMatch(/\n {12}sp0\.half\[0\] = \w+;\n {12}\w+ = \w+ \+ \*\w+;\n/);
+    expect(src).not.toContain('*)sp0.half');
+  });
+
+  // The global the pointer may hold is stored by its cast, at the read's own integer type, whatever
+  // a context declares it as: agbcc gives an enum, a pointer and a `long` an alias set of their own
+  // (c-common.c `c_get_alias_set`), and compiled, the bare `gMode = j` or `gPtr = *v1` beside the
+  // `s32` read through the phi hoists that read out of the loop the machine reloaded it in.
+  test('a global stored beside the read through the phi is spelled through its cast, whatever its declaration', () => {
+    // `u32 en(u32 c, u32 n, u32 i){ union { s32 w[3]; u16 h[6]; u8 b[12]; } sp0; enum E *p; u32 s = 0, j;
+    //  sp0.h[2] = gA[0]; sp0.b[i] = 1; p = &gMode; if (c) p = (enum E *)&sp0.w[1];
+    //  for (j = 0; j < n; j++) { gMode = j; s += *p; } return s + sp0.b[gN]; }`
+    const EN = `en:
+	push	{r4, r5, r6, lr}
+	add	sp, sp, #-0xc
+	add	r4, r1, #0
+	mov	r5, #0x0
+	mov	r3, sp
+	ldr	r1, .L9
+	ldr	r1, [r1]
+	strh	r1, [r3, #0x4]
+	add	r2, r2, sp
+	mov	r1, #0x1
+	strb	r1, [r2]
+	ldr	r2, .L9+0x4
+	cmp	r0, #0
+	beq	.L3
+	add	r2, sp, #0x4
+.L3:
+	mov	r1, #0x0
+	ldr	r6, .L9+0x8
+	cmp	r5, r4
+	bcs	.L5
+	ldr	r3, .L9+0x4
+.L7:
+	str	r1, [r3]
+	ldr	r0, [r2]
+	add	r5, r5, r0
+	add	r1, r1, #0x1
+	cmp	r1, r4
+	bcc	.L7
+.L5:
+	ldr	r0, [r6]
+	add	r0, r0, sp
+	ldrb	r0, [r0]
+	add	r0, r5, r0
+	add	sp, sp, #0xc
+	pop	{r4, r5, r6}
+	pop	{r1}
+	bx	r1
+.L10:
+.L9:
+	.word	gA
+	.word	gMode
+	.word	gN
+`;
+    const enumCtx = globalsFromContext(
+      'typedef unsigned int u32; enum E { E0, E1, E2 }; extern enum E gMode; extern u32 gA[16], gN;',
+      'c',
+    );
+    const en = decompile('en', EN, ARMV4T_AGBCC, { contextGlobals: enumCtx }).source;
+    expect(en).toMatch(
+      /\n {8}(\w+) = \(s32 \*\)&gMode;\n[^]*\n {12}\*\(s32 \*\)&gMode = \w+;\n {12}\w+ = \w+ \+ \*\1;\n/,
+    );
+    // `union PH { u8 *p; u16 h; }; u32 pp(u32 c, u32 i, u32 n){ u8 a[8]; union PH u; u32 s = 0, j;
+    //  u8 **p; u.p = gB[0]; a[i] = 1; p = c ? &u.p : &gPtr;
+    //  for (j = 0; j < n; j++) { gPtr = gB[j]; s += (u32)*p; } return s + a[gN] + u.h; }`
+    const PP = `pp:
+	push	{r4, r5, r6, r7, lr}
+	add	sp, sp, #-0xc
+	add	r4, r2, #0
+	mov	r5, #0x0
+	ldr	r7, .L10
+	ldr	r2, [r7]
+	str	r2, [sp, #0x8]
+	mov	r3, sp
+	add	r2, r3, r1
+	mov	r1, #0x1
+	strb	r1, [r2]
+	ldr	r2, .L10+0x4
+	add	r3, sp, #0x8
+	cmp	r0, #0
+	beq	.L3
+	add	r2, r3, #0
+.L3:
+	mov	r1, #0x0
+	ldr	r0, .L10+0x8
+	mov	ip, r0
+	cmp	r5, r4
+	bcs	.L6
+	ldr	r6, .L10+0x4
+.L8:
+	ldmia	r7!, {r0}
+	str	r0, [r6]
+	ldr	r0, [r2]
+	add	r5, r5, r0
+	add	r1, r1, #0x1
+	cmp	r1, r4
+	bcc	.L8
+.L6:
+	mov	r1, ip
+	ldrb	r0, [r1]
+	add	r0, r0, sp
+	ldrb	r0, [r0]
+	add	r0, r5, r0
+	ldrh	r3, [r3]
+	add	r0, r0, r3
+	add	sp, sp, #0xc
+	pop	{r4, r5, r6, r7}
+	pop	{r1}
+	bx	r1
+.L11:
+.L10:
+	.word	gB
+	.word	gPtr
+	.word	gN
+`;
+    const ptrCtx = globalsFromContext(
+      'typedef unsigned char u8; extern u8 *gB[16]; extern u8 gN; extern u8 *gPtr;',
+      'c',
+    );
+    const pp = decompile('pp', PP, ARMV4T_AGBCC, { contextGlobals: ptrCtx }).source;
+    expect(pp).toMatch(/\n {8}(\w+) = \(s32 \*\)&gPtr;\n[^]*\n {12}\*\(s32 \*\)&gPtr = \*\w+;\n[^]*\+ \*\1;\n/);
+  });
+
+  test('two widths through phis refuse', () => {
+    // a `u16` read and an `s32` store, each through a pointer: neither is a view, and agbcc may
+    // order one past the other (it did here: the read is hoisted out of the loop)
+    expect(() => liftAs('pb', PB)).toThrow(/a pointer a phi carries, at 2 and 4 bytes wide/);
+  });
+
+  test('a store of another width the pointer may reach by name refuses', () => {
+    // `gU.w = j` lifts as a word store to `gU`, and the read through the phi is a halfword: agbcc
+    // hoists such a read out of the loop the machine reloaded it in
+    expect(() => liftAs('pc', PC)).toThrow(/read or written 2 bytes wide, beside a 4-byte store/);
   });
 });

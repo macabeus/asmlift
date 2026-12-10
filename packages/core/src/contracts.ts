@@ -7,7 +7,7 @@ import { constAddressOf, globalBaseOf } from './ir/alias';
 import { type Fn, type Op, type Value, calleeName, reachableBlocks } from './ir/core';
 import { placedAt } from './ir/discipline';
 import { MEM_BASE_OPS } from './ir/opcodes';
-import { type IrType, memberOf, typeToString } from './ir/types';
+import { type IrType, T, memberOf, typeToString } from './ir/types';
 import { cellAddress, qualifiedBase } from './l3/address';
 import {
   type BinOp,
@@ -34,7 +34,7 @@ import {
 } from './l3/ast';
 import { mentionedLocals } from './l3/mentions';
 import { localAddresses } from './l3/storage';
-import { declaredTypes, exprCType } from './l3/typing';
+import { declaredTypes, derefStrideOk, exprCType } from './l3/typing';
 import { castOffDeclaration } from './l3/volstore';
 import { pollStoreMotionAt } from './target';
 
@@ -1405,9 +1405,16 @@ export function assertLocalsWritten(sfn: SFn): void {
     }
     exprChildren(e).forEach(walkExpr);
   };
-  // A store to a member of a local struct (`ret.a = v`) writes that local.
+  // A store to a member of a local struct (`ret.a = v`) writes that local, and so does a store to
+  // a subscripted element of an array member of one (`sp0.word[1] = v`, a frame union's view).
   const memberOf = (e: Expr): string | undefined =>
-    e.k === 'field' && e.dot === true ? (e.base.k === 'var' ? e.base.name : memberOf(e.base)) : undefined;
+    e.k === 'field' && e.dot === true
+      ? e.base.k === 'var'
+        ? e.base.name
+        : memberOf(e.base)
+      : e.k === 'index' && e.subscript === true && e.base.k === 'field' && e.base.dot === true
+        ? memberOf(e.base)
+        : undefined;
   const walkStmt = (st: Stmt): void => {
     if (st.k === 'assign' && suspect.has(st.name)) {
       written.add(st.name);
@@ -1563,29 +1570,23 @@ export function assertLocalStorageStaysInteger(before: SFn, after: SFn): void {
   }
 }
 
-/** A FRAME UNION IS READ AND WRITTEN ONLY THROUGH ITS VIEWS. The frame audit declares storage
- *  accessed at two widths over one byte as a union of per-width views (frontend/frame-objects.ts
- *  `unionViews`, structure/memory-access.ts `laddrType`), because agbcc gives an access through a union member
- *  alias set 0 and reorders nothing past it — where a cast on the same bytes is read stale past a
- *  store of the other width. That licence holds only while EVERY access is a member access:
- *    - the union's name appears only as the base of a view (`u.half`), and an element of an array
- *      view is subscripted, element 0 included — `*u.half` dereferences the view's decay, an
- *      INDIRECT_REF agbcc types by its pointee and reads stale exactly as the cast (compiled);
- *    - nothing is accessed through its ADDRESS: `&u`, under casts and `+`/`-`, or a local ever
- *      assigned such a value, as the base of a subscript, an arrow or a deref is the cast
- *      spelling again. The address itself may go anywhere a value goes — a call's argument, a
- *      device's source register — since handing it on accesses nothing.
- *  ABSOLUTE, not a differential: the default tree satisfies it by construction, so any tree that
- *  does not was made by a variation. Checked on the default tree (pipeline.ts) and on every
- *  respelled one (rank.ts, beside `assertLocalStorageStaysInteger`). */
-export function assertFrameUnionsViewed(sfn: SFn): void {
+/** The frame unions `sfn` declares (frontend/frame-objects.ts `unionViews`, structure/memory-access.ts
+ *  `laddrType`), whether an expression is an address into one (`reaches`: `&u` under casts and
+ *  `+`/`-`, or a local ever assigned such a value), and whether it is one on EVERY path
+ *  (`onlyFrame`: a local every assignment of which is such an address, as frame-objects.ts
+ *  `frameOnEveryPath` reads a phi of the frame on every edge). None where it declares no union. */
+function frameUnionAddresses(sfn: SFn):
+  | {
+      unions: ReadonlyMap<string, IrType>;
+      reaches: (e: Expr) => boolean;
+      onlyFrame: (e: Expr) => boolean;
+      isView: (e: Expr) => boolean;
+    }
+  | undefined {
   const unions = new Map(sfn.locals.filter((l) => l.type.kind === 'union').map((l) => [l.name, l.type]));
   if (unions.size === 0) {
-    return;
+    return undefined;
   }
-  const bad = (why: string): never => {
-    throw new ContractError(`'${sfn.name}' ${why} — agbcc may read the frame union stale through it`);
-  };
   const reaches = (e: Expr, held: ReadonlySet<string>): boolean => {
     switch (e.k) {
       case 'addr':
@@ -1600,9 +1601,206 @@ export function assertFrameUnionsViewed(sfn: SFn): void {
         return false;
     }
   };
-  const held = taintOverAssigns(assignsIn(sfn.body), [], (a, t) => reaches(a.value, t));
-  const isView = (e: Expr): boolean =>
-    e.k === 'field' && e.dot === true && e.base.k === 'var' && unions.has(e.base.name);
+  const assigns = assignsIn(sfn.body);
+  const held = taintOverAssigns(assigns, [], (a, t) => reaches(a.value, t));
+  const onlyFrame = (e: Expr, only: ReadonlySet<string>): boolean => {
+    switch (e.k) {
+      case 'addr':
+        return unions.has(e.name);
+      case 'var':
+        return only.has(e.name);
+      case 'cast':
+        return onlyFrame(e.e, only);
+      case 'bin':
+        return (e.op === '+' || e.op === '-') && (onlyFrame(e.l, only) || onlyFrame(e.r, only));
+      default:
+        return false;
+    }
+  };
+  // the greatest set of held locals every assignment of which is a frame address given the set:
+  // a parameter holds its caller's value before any assignment, so it is never one
+  const params = new Set(sfn.params.map((p) => p.name));
+  const only = new Set([...held].filter((n) => !params.has(n)));
+  for (let shrank = true; shrank;) {
+    shrank = false;
+    for (const a of assigns) {
+      if (only.has(a.name) && !onlyFrame(a.value, only)) {
+        only.delete(a.name);
+        shrank = true;
+      }
+    }
+  }
+  return {
+    unions,
+    reaches: (e) => reaches(e, held),
+    onlyFrame: (e) => onlyFrame(e, only),
+    isView: (e) => e.k === 'field' && e.dot === true && e.base.k === 'var' && unions.has(e.base.name),
+  };
+}
+
+/** Why a frame union read or written through a POINTER to its bytes may be reordered past another
+ *  access, or null. Such an access is one a phi carries there (`v0 = c ? (u16 *)((u32)&sp0 + 8) :
+ *  (u16 *)&gHalf; … *v0`), which names no view, so agbcc orders it by its own type's alias set
+ *  (c-common.c `c_get_alias_set`): a view is set 0 and a character type is too, both conflicting
+ *  with every set, and the signed and unsigned integers of one width share one. Any other set is
+ *  disjoint, and agbcc moves one access past the other — compiled, it hoists the read out of the
+ *  loop the store is in, where the machine reloaded it. So, views and bytes aside, every access the
+ *  pointer access may be reordered across (every store beside a read, every access beside a store)
+ *  is held to the pointer's one width and to a type the tree itself states as an integer:
+ *    - an element through a cast, a local or a parameter, whose type `exprCType` reads;
+ *    - never a global's bare name, nor an element or member reached from one, nor a member at
+ *      all: those are typed by a declaration, which may be an enum, a pointer or a `long` at the
+ *      pointer's width (compiled, a `u8 *` store, an `enum` store and a `long` store each let the
+ *      `s32` read be hoisted). The structurer spells every global through its cast where this
+ *      applies (structure.ts, beside the declaration-shape override).
+ *  A pointer that holds the union's address on every path (`onlyFrame`) reaches no other object,
+ *  so the accesses beside it are held to nothing. The pointer accesses themselves are one width
+ *  and an integer type. Judged on the printed tree
+ *  because the types are the printer's: the frame audit's width rule (`pointerAccessRefusal`)
+ *  only tells which frames may reach here. */
+export function frameUnionPointerRefusal(sfn: SFn): string | null {
+  const at = frameUnionAddresses(sfn);
+  if (at === undefined) {
+    return null;
+  }
+  const vt = declaredTypes(sfn);
+  const own = new Set([...sfn.params, ...sfn.locals, ...(sfn.statics ?? []), ...(sfn.images ?? [])].map((x) => x.name));
+  type Index = Extract<Expr, { k: 'index' }>;
+  const through: { e: Index; store: boolean }[] = [];
+  // every other access: an element, a member, or a global's bare name
+  const others: { e: Expr; store: boolean }[] = [];
+  const visit = (e: Expr, store: boolean): void => {
+    if (at.isView(e)) {
+      return;
+    }
+    if (e.k === 'index' && at.isView(e.base)) {
+      visit(e.idx, false);
+      return;
+    }
+    if (e.k === 'index' && e.width !== 1) {
+      (at.reaches(e.base) ? through : others).push({ e, store });
+    } else if (e.k === 'field' || (e.k === 'var' && !own.has(e.name))) {
+      others.push({ e, store });
+    } else if (e.k === 'postincr' && !own.has(e.name)) {
+      others.push({ e, store: true });
+    }
+    exprChildren(e).forEach((x) => visit(x, false));
+  };
+  const walk = (list: readonly Stmt[]): void => {
+    for (const st of list) {
+      if (st.k === 'store') {
+        visit(st.lval, true);
+        visit(st.value, false);
+      } else {
+        if (st.k === 'assign' && !own.has(st.name)) {
+          others.push({ e: { k: 'var', name: st.name }, store: true });
+        }
+        stmtExprs(st).forEach((e) => visit(e, false));
+      }
+      stmtLists(st).forEach(walk);
+      if (st.k === 'for') {
+        walk([st.init, ...st.inc]);
+      }
+    }
+  };
+  walk(sfn.body);
+  if (through.length === 0) {
+    return null;
+  }
+  const widths = new Set(through.map(({ e }) => e.width));
+  if (widths.size > 1) {
+    return `accesses a frame union through pointers to its bytes at ${[...widths].join(' and ')} bytes wide`;
+  }
+  const [w] = widths;
+  if (through.some(({ e }) => exprCType(e, vt)?.kind !== 'int')) {
+    return 'accesses a frame union through a pointer to its bytes at a type that is no integer';
+  }
+  const isPointer = (e: Expr): boolean => {
+    const t = exprCType(e, vt);
+    return t?.kind === 'ptr' || t?.kind === 'array';
+  };
+  // whether the type `exprCType` reads off an expression is one a declaration states: a global's
+  // bare name, a member, or an element printed bare (no cast: backend/cfamily.ts
+  // `legalizedIndexBase`) off a base that is one, or that only its `baseElem` types
+  const byDeclaration = (e: Expr): boolean => {
+    switch (e.k) {
+      case 'var':
+        return !own.has(e.name);
+      case 'addr':
+      case 'field':
+        return true;
+      case 'bin':
+        return (
+          (e.op === '+' || e.op === '-') && (isPointer(e.l) ? byDeclaration(e.l) : isPointer(e.r) && byDeclaration(e.r))
+        );
+      case 'index': {
+        const bt = exprCType(e.base, vt);
+        const bare = derefStrideOk(bt ?? (e.baseElem === undefined ? undefined : T.ptr(e.baseElem)), e.width, e.signed);
+        return bare && (bt === undefined || byDeclaration(e.base));
+      }
+      default:
+        return false;
+    }
+  };
+  // only a pointer that may hold another object's address meets that object's accesses: one that
+  // holds the union on every path reaches its bytes alone, beside views and bytes of set 0 and the
+  // other pointer accesses held to its width above (frame-objects.ts stamps `throughPointer`, and
+  // structure.ts casts the globals, on the same reading)
+  const escaping = through.filter(({ e }) => !at.onlyFrame(e.base));
+  if (escaping.length === 0) {
+    return null;
+  }
+  const writes = escaping.some(({ store }) => store);
+  for (const { e, store } of others) {
+    if (!store && !writes) {
+      continue;
+    }
+    const what = `${store ? 'writes' : 'reads'} memory beside an access of a frame union through a pointer to its bytes`;
+    if (e.k !== 'index') {
+      return `${what}, at the type a declaration gives it, which may not share the pointer's alias set`;
+    }
+    if (e.width === 1) {
+      continue;
+    }
+    if (byDeclaration(e) || exprCType(e, vt)?.kind !== 'int' || e.width !== w) {
+      return `${what}, ${e.width} bytes wide at a type that may not share the ${w}-byte pointer access's alias set`;
+    }
+  }
+  return null;
+}
+
+/** A FRAME UNION IS READ AND WRITTEN ONLY THROUGH ITS VIEWS. The frame audit declares storage
+ *  accessed at two widths over one byte as a union of per-width views (frontend/frame-objects.ts
+ *  `unionViews`, structure/memory-access.ts `laddrType`), because agbcc gives an access through a union member
+ *  alias set 0 and reorders nothing past it — where a cast on the same bytes is read stale past a
+ *  store of the other width. That licence holds only while EVERY access is a member access:
+ *    - the union's name appears only as the base of a view (`u.half`), and an element of an array
+ *      view is subscripted, element 0 included — `*u.half` dereferences the view's decay, an
+ *      INDIRECT_REF agbcc types by its pointee and reads stale exactly as the cast (compiled);
+ *    - and subscripted at the view's own type, never through a cast on it: `((u16 *)u.half)[0]`,
+ *      which the printer makes of a subscript at another type (backend/cfamily.ts
+ *      `legalizedIndexBase`), is an INDIRECT_REF too, and agbcc hoisted a read through a pointer a
+ *      phi carries past such a store (compiled);
+ *    - nothing is accessed through its ADDRESS (`&u`, under casts and `+`/`-`, or a local ever
+ *      assigned such a value, as the base of a subscript or a deref) except as
+ *      `frameUnionPointerRefusal` admits — the cast spelling again, typed by its own width, which
+ *      is what a pointer a phi carries there reads and writes — and an arrow (a member read
+ *      through the address) is refused outright. The address itself may go anywhere a value goes
+ *      — a call's argument, a device's source register — since handing it on accesses nothing.
+ *  ABSOLUTE, not a differential: the default tree satisfies it by construction, save for the
+ *  pointer clause, which structure refuses there first (pipeline.ts `structureChecked`), so any
+ *  tree that does not was made by a variation. Checked on the default tree (pipeline.ts) and on
+ *  every respelled one (rank.ts, beside `assertLocalStorageStaysInteger`). */
+export function assertFrameUnionsViewed(sfn: SFn): void {
+  const at = frameUnionAddresses(sfn);
+  if (at === undefined) {
+    return;
+  }
+  const { unions, reaches, isView } = at;
+  const bad = (why: string): never => {
+    throw new ContractError(`'${sfn.name}' ${why} — agbcc may read the frame union stale through it`);
+  };
+  const underCasts = (e: Expr): Expr => (e.k === 'cast' ? underCasts(e.e) : e);
   const visit = (e: Expr): void => {
     if (e.k === 'field' && isView(e)) {
       if (memberOf(unions.get((e.base as { name: string }).name), e.name) === undefined) {
@@ -1614,11 +1812,21 @@ export function assertFrameUnionsViewed(sfn: SFn): void {
       if (e.idx.k === 'const' && e.idx.value === 0 && e.subscript !== true) {
         bad('dereferences a view of a frame union (`*u.view`) instead of subscripting it');
       }
+      const view = memberOf(
+        unions.get((e.base as { base: { name: string } }).base.name),
+        (e.base as { name: string }).name,
+      );
+      if (view !== undefined && !derefStrideOk(view.type, e.width, e.signed)) {
+        bad(`subscripts the view '${view.name}' of a frame union at another type, which prints through a cast on it`);
+      }
       visit(e.base);
       visit(e.idx);
       return;
     }
-    if ((e.k === 'index' || (e.k === 'field' && e.dot !== true)) && reaches(e.base, held)) {
+    if (e.k === 'index' && e.base.k === 'cast' && isView(underCasts(e.base))) {
+      bad('subscripts a view of a frame union through a cast on it');
+    }
+    if (e.k === 'field' && e.dot !== true && reaches(e.base)) {
       bad('accesses a frame union through a pointer to its bytes');
     }
     if (e.k === 'var' && unions.has(e.name)) {
@@ -1640,6 +1848,10 @@ export function assertFrameUnionsViewed(sfn: SFn): void {
     }
   };
   walk(sfn.body);
+  const why = frameUnionPointerRefusal(sfn);
+  if (why !== null) {
+    bad(why);
+  }
 }
 
 /** After a respell variation: every read of a MINTED local — its ADDRESS being taken included — must sit where

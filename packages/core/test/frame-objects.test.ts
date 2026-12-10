@@ -250,7 +250,8 @@ describe('an unbounded device read keeps the local area as one object', () => {
       ret,
     );
     expect(() => run(held, [], { from: 0, to: 8 })).toThrow(/a view of a union carries no per-access qualifier/);
-    // …and a runtime index, at either width, is spelled for no view
+    // …and a runtime index wider than a byte is spelled for no view (a byte one is the byte view's,
+    // frame-base-copy.test.ts)
     const indexed = published([
       { off: 0, width: 4 },
       { off: 2, width: 2 },
@@ -264,7 +265,7 @@ describe('an unbounded device read keeps the local area as one object', () => {
       mkOp('load', { operands: [at], results: [got], attrs: { off: 0, width: 2, signed: false } }),
       end,
     );
-    expect(() => run(indexed, [], { from: 0, to: 8 })).toThrow(/a runtime index reaches them too/);
+    expect(() => run(indexed, [], { from: 0, to: 8 })).toThrow(/a runtime index wider than a byte reaches them too/);
   });
 
   // The device's source register is a reader, so the store into it adds no writer to the callee's

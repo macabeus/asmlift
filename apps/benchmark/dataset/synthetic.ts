@@ -24314,9 +24314,15 @@ export const SYNTHETIC: SynthSpec[] = [
     proto: { use: { params: 2, returnsVoid: true } },
   },
   // …and a halfword read through a pointer that is the frame word on one path and a global on the
-  // other (`narrowReadsOfWords` narrows only reads through the frame on every path): read as the
-  // word it would read two bytes past `gHalf`, at a type `gHalf = j` does not alias, and agbcc
-  // hoists that read out of the loop where the machine reloads after every store. It declines.
+  // other, in a loop that stores the global. `narrowReadsOfWords` narrows only reads through the
+  // frame on every path: read as the word, it would read two bytes past `gHalf`, at a type
+  // `gHalf = j` does not alias, and agbcc hoists that read out of the loop where the machine reloads
+  // after every store — so it is never narrowed. The frame is one object (the index `a[i]` may reach
+  // any byte) whose word is read at two widths, a union of views (frame-objects.ts
+  // `unionViews`): `sp0.word[2] = gA[0]`, the index a subscript of the byte view (`sp0.byte[i]`),
+  // and the read through the phi a `u16` read through the pointer (`pointerAccessRefusal`), which
+  // agbcc orders against the views (alias set 0) and against the store to `gHalf`, spelled through
+  // its cast at the read's own type (contracts.ts `frameUnionPointerRefusal`).
   {
     sym: 'frspill_phi',
     src:
@@ -24337,11 +24343,96 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: FIVE,
     ctx: 'extern u32 gA[16];\nextern u8 gN;\nextern u16 gHalf;\nu32 frspill_phi(u32 c, u32 i, u32 n);',
   },
+  // …and the same pointer beside a pointer to the word, each read or written through a phi at its
+  // own width (`*q = j; s += *p`): two widths through pointers are two alias sets agbcc may reorder
+  // (it hoists the read here), so the frame is refused (frame-objects.ts `pointerAccessRefusal`).
+  {
+    sym: 'frspill_phi2',
+    src:
+      'extern u32 gA[16];\n' +
+      'extern u16 gHalf;\n' +
+      'extern u32 gW;\n' +
+      'union WH { s32 w; u16 h; };\n' +
+      'u32 frspill_phi2(u32 c, u32 i, u32 n)\n' +
+      '{\n' +
+      '    u8 a[8]; union WH u; u32 s = 0, j; u16 *p; s32 *q;\n' +
+      '    u.w = gA[0];\n' +
+      '    a[i] = 1;\n' +
+      '    p = c ? &u.h : &gHalf;\n' +
+      '    q = c ? &u.w : (s32 *)&gW;\n' +
+      '    for (j = 0; j < n; j++) { *q = j; s += *p; }\n' +
+      '    return s + a[gA[1]];\n' +
+      '}',
+    features: ['array', 'variable-index', 'pointer', 'union'],
+    toolchains: FIVE,
+    ctx: 'extern u32 gA[16];\nextern u16 gHalf;\nextern u32 gW;\nu32 frspill_phi2(u32 c, u32 i, u32 n);',
+  },
+  // …and the pointer's other target a global union stored as its word (`gU.w = j`): the machine
+  // reloads the halfword after every store, which the source's union member store orders, but the
+  // lift names `gU` by the word it stores and the read through the phi by its halfword, and agbcc
+  // hoists such a read out of the loop. Every store a pointer's read may be reordered across is held
+  // to the read's width (`pointerAccessRefusal`), so it is refused.
+  {
+    sym: 'frspill_phiu',
+    src:
+      'extern u32 gA[16];\n' +
+      'union WH { s32 w; u16 h; };\n' +
+      'extern union WH gU;\n' +
+      'u32 frspill_phiu(u32 c, u32 i, u32 n)\n' +
+      '{\n' +
+      '    u8 a[8]; union WH u; u32 s = 0, j; u16 *p;\n' +
+      '    u.w = gA[0];\n' +
+      '    a[i] = 1;\n' +
+      '    p = c ? &u.h : &gU.h;\n' +
+      '    for (j = 0; j < n; j++) { gU.w = j; s += *p; }\n' +
+      '    return s + a[gA[1]];\n' +
+      '}',
+    features: ['array', 'variable-index', 'pointer', 'union'],
+    toolchains: FIVE,
+    ctx: 'extern u32 gA[16];\nunion WH { s32 w; u16 h; };\nextern union WH gU;\nu32 frspill_phiu(u32 c, u32 i, u32 n);',
+  },
+  // …and the pointer's other target an enum, stored by name beside the word read through the phi:
+  // agbcc gives an enum an alias set of its own, so the bare `gMode = j` would let the `s32` read be
+  // hoisted out of the loop the machine reloads it in. The store is spelled through its cast at the
+  // read's type (structure.ts, beside the declaration-shape override), which agbcc orders.
+  {
+    sym: 'frspill_phe',
+    src:
+      'enum E { E0, E1, E2 };\n' +
+      'extern enum E gMode;\n' +
+      'extern u32 gA[16], gN;\n' +
+      'u32 frspill_phe(u32 c, u32 n, u32 i)\n' +
+      '{\n' +
+      '    union { s32 w[3]; u16 h[6]; u8 b[12]; } u; enum E *p; u32 s = 0, j;\n' +
+      '    u.h[2] = gA[0];\n' +
+      '    u.b[i] = 1;\n' +
+      '    p = &gMode;\n' +
+      '    if (c) p = (enum E *)&u.w[1];\n' +
+      '    for (j = 0; j < n; j++) { gMode = j; s += *p; }\n' +
+      '    return s + u.b[gN];\n' +
+      '}',
+    features: ['array', 'variable-index', 'pointer', 'union'],
+    toolchains: FIVE,
+    ctx: 'enum E { E0, E1, E2 };\nextern enum E gMode;\nextern u32 gA[16], gN;\nu32 frspill_phe(u32 c, u32 n, u32 i);',
+  },
+  // …and a struct passed by value read at a halfword the word spill's high half holds, beside a byte
+  // index into it, with no phi: on agbcc the spill is the word `str`, so the bytes are read at two
+  // widths, and the halfword is no word's low half (`narrowReadsOfWords`) — the views of one union,
+  // the index a subscript of its byte view (`sp0.byte[i + 4]`, frame-objects.ts `unionRefusal`).
+  {
+    sym: 'frspill_uix',
+    src: 'struct P { u16 a, b; u8 c[8]; };\nu32 frspill_uix(struct P p, u32 i){ return p.b + p.c[i]; }',
+    features: ['struct', 'variable-index', 'union'],
+    toolchains: FIVE,
+    ctx: 'struct P { u16 a, b; u8 c[8]; };\nu32 frspill_uix(struct P p, u32 i);',
+  },
   // …and a narrow read of a word the source spells as a union, `u.h[1]` of `union { u32 w; u16
   // h[2]; }` beside a byte index: on a big-endian target that is the word's low half, at its
-  // highest address, read as the word narrowed (`narrowReadsOfWords`, `lowAt`) where the union
-  // stays in the frame (IDO 7.1 among them). agbcc keeps `u` in a register and reads `h[1]` as a
-  // shift, so the row there pins the frame without a union.
+  // highest address, and where the union stays in the frame (IDO 7.1 among them) the frame is the
+  // views of one union, `sp24.half[15]`, the index a subscript of its byte view — as it is with no
+  // index; the word read narrowed (`narrowReadsOfWords`, `lowAt`) is the spelling only where no
+  // union is (`framelist`). agbcc keeps `u` in a register and reads `h[1]` as a shift, so the row
+  // there pins the frame without a union.
   {
     sym: 'frspill_un',
     src:
