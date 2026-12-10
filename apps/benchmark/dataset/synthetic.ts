@@ -3873,6 +3873,64 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['ido7.1'],
     ctx: 'int ringread(int *p, int i);',
   },
+  // A CONSTANT read in one arm past a call in the OTHER arm (structure/analysis.ts `liveAcrossCall`):
+  // no path from the `ldr =99999` through the fall-through arm's call reaches the taken arm's use,
+  // so the constant is not live across that call and the source's literal is the spelling. agbcc
+  // builds `k = 99999` with the sum scheduled after the pool load, and the literal with it before
+  // (pokeemerald GiveBerryPowder's shape).
+  {
+    sym: 'constarm',
+    src:
+      'struct Sv { u8 pad[500]; u32 powder; };\n' +
+      'extern struct Sv *gSv;\n' +
+      's32 dec(u32 *p);\n' +
+      'void set(u32 *p, u32 v);\n' +
+      's32 constarm(u32 amt){ u32 *p = &gSv->powder; u32 v = dec(p) + amt;' +
+      ' if (v > 99999) { set(p, 99999); return 0; } set(p, v); return 1; }',
+    features: ['value-home', 'branch', 'struct'],
+    toolchains: FIVE,
+    ctx:
+      'struct Sv { unsigned char pad[500]; unsigned int powder; };\n' +
+      'extern struct Sv *gSv;\n' +
+      's32 dec(u32 *p);\n' +
+      'void set(u32 *p, u32 v);\n' +
+      's32 constarm(u32 amt);',
+    proto: { dec: { params: 1 }, set: { params: 2, returnsVoid: true } },
+  },
+  // A LOOP VARIABLE ASSIGNED IN ITS PARAMETER (`/loop-in-arg`, structure.ts `adoptLoopInitNames`) on
+  // the two targets whose default copies it into a fresh local: agbcc moves the copy into its own
+  // register ahead of the loop (`add r4, r0, #0`, sa3 sa2__sub_8085654), and mwcc builds the pair
+  // apart too. IDO and gcc 2.7.2 keep a loop in its parameter by default.
+  {
+    sym: 'loopinarg',
+    src:
+      's32 mix(s32 a, s32 b);\n' +
+      's32 loopinarg(s32 a, s32 b, s32 c, u8 e){ do { a -= mix(c, a - b); e -= 1; } while (e != 0xff); return a; }',
+    features: ['value-home'],
+    toolchains: ['agbcc', 'mwcc_242_81'],
+    ctx: 's32 mix(s32 a, s32 b);\ns32 loopinarg(s32 a, s32 b, s32 c, u8 e);',
+    proto: { mix: { params: 2 } },
+  },
+  // A LOOP BOUND HELD IN A LOCAL (`/bound-local`, l3/loopbound.ts): agbcc rewrites a literal `i < C`
+  // to `i <= C - 1` before register allocation, so the `cmp r1, r4; bcc` against a register holding
+  // 0x368 is the local's (sa3 GetSaveSectorChecksum).
+  {
+    sym: 'boundlocal',
+    src: 'u32 boundlocal(u8 *p){ u32 s = 0; u32 i = 0; u32 n; n = 0x368; do { s += *(u32 *)(p + i); i += 4; } while (i < n); return s; }',
+    features: ['value-home'],
+    toolchains: ['agbcc'],
+    ctx: 'u32 boundlocal(u8 *p);',
+  },
+  // A PRODUCT BUILT IN A COPY OF ITS PARAMETER (`/argmul`, l3/argmul.ts): agbcc keeps the copy as an
+  // `add r3, r1, #0` ahead of the parameter's sign extension and multiplies into it (pokeemerald
+  // MathUtil_Mul16Shift). The other toolchains build one object from the pair.
+  {
+    sym: 'argmul',
+    src: 's16 argmul(u8 s, s16 x, s16 y){ s32 r; r = x; r *= y; return (s16)(r / (1 << s)); }',
+    features: ['value-home'],
+    toolchains: ['agbcc'],
+    ctx: 's16 argmul(u8 s, s16 x, s16 y);',
+  },
   // No mwcc_242_81 on `hipress`: one of the scored candidates sends mwcc -O4's global optimizer
   // into a non-terminating compile (>15 min CPU-bound on a single cand.c), which would stall
   // every full run. The homes it measures (hi-reg parking, ip counter) are Thumb/MIPS facts.
