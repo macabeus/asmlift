@@ -37,8 +37,9 @@ import { type FrontendRefusal, FrontendUnsupportedError } from './errors';
  *  `evw_color_set(a0);` — its divide, its multiply and five arguments gone. Which reading it is
  *  cannot be decided from the register file alone — the function's own arity is exactly what is
  *  missing — so this refuses and names the gap rather than guessing, unless `decide` answers it:
- *  the lowering may show that the register above the gap is surely an argument, and where argument
- *  words fill in order the gap below it is then this function's own arguments passed on
+ *  the lowering may show that a set register in the run above the gap — the lowest, or failing it
+ *  a higher one — is surely an argument, and where argument words fill in order the set registers
+ *  below it are arguments and the gap is this function's own arguments passed on
  *  (frontend/call-plan.ts `decideGap`). A declaration answers it outright, and this scan is never
  *  weighed against one: it is a guess, and a guess that cannot fail cannot witness a width a
  *  declaration left open. */
@@ -62,10 +63,11 @@ export function fallbackArgc(
     /** whether the gap `gap` — argument registers nothing reaches, in order — below `set`, the next
      *  one a value reaches, is decided: the frontend shows `set` holds an argument, so `gap` holds
      *  arguments passed on unchanged (`CallDeclarations.lower`'s `decideGap`). Handed the gap's
-     *  refusal, owed should a proof it defers fail. Absent, or false, the gap refuses. It is asked
-     *  again with an empty `gap` for every register the count takes past a decided gap. Each must be
-     *  proven an argument the same way, or the gap refuses. Where `set` is not the lowest register
-     *  above the gap, `between` names the set ones below it, arguments by in-order fill if it is. */
+     *  refusal, owed should a proof it defers fail. Absent, or false, the gap refuses. Where `set` is
+     *  not the lowest register above the gap, `between` names the set ones below it, arguments by
+     *  in-order fill if it is: they are never asked on their own. It is asked again with an empty
+     *  `gap` for every register the count takes past the proven one. Each must be proven an argument
+     *  the same way, or the gap refuses. */
     decide?: (gap: readonly string[], set: string, refuse: () => void, between?: readonly string[]) => boolean;
     /** whether what a jump-table dispatch parked in argument register `reg` reaches the call
      *  (`CallSite.parked`). Where nothing `accept` takes reaches it too, the count stops below it: no
@@ -187,8 +189,9 @@ export function fallbackArgc(
   // lowest up and the first decides; each register past it must be proven as ever. Asked only where
   // the gap would otherwise refuse, so it turns a refusal into a lift and never stops a count the
   // bound stopped. Each set register in between must be one the ABI never leaves empty below a
-  // filled one (`decideGap`): on O32, where a leading float may shadow any of them, and at
-  // PowerPC's odd words, one in between refuses.
+  // filled one (`decideGap`): at the odd word an 8-byte argument skips (O32 a1, PowerPC r4/r6/r8)
+  // the top two set registers may be one such argument with the hole below them, so one in between
+  // refuses there.
   const provenAbove = (gapAt: number, k: number, refuse: () => void): number => {
     const end = run(k);
     for (let j = k + 1; j < end; j++) {
