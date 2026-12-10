@@ -1002,8 +1002,14 @@ decides nothing; on ido7.1, which discards into $zero every time, `logv(s, gx)` 
 caller hands its own destination on as a callee's hidden struct-return pointer
 (`forwardsStructReturnDestination`, ido7.1), a gap at the first argument register is decided only
 where something other than a `ret` reads the call's result.
-The decision covers the gap and that register only. Every register the count takes past it must be
-proven the same way. The call refuses where its arity could still run past the count
+Where the register above the gap proves nothing, a higher one in the same run of set registers may
+(frontend/call-arity.ts `fallbackArgc`): argument words fill in order, so a proven argument makes
+every set register below it an argument, whatever wrote it. `g4(x, gB, gC, 3)` on agbcc loads r1 and
+r2, which prove nothing there, and r3's 3 proves four words, so it lifts `g4(a0, gB, gC, 3)`. It is
+asked only where the gap would otherwise refuse, and only over registers the ABI never leaves empty
+below a filled one, so on O32 and PowerPC it decides nothing.
+The decision covers the gap and the registers up to the proven one only. Every register the count
+takes past it must be proven the same way. The call refuses where its arity could still run past the count
 (`decidedCallRefusal`): an own parameter that may sit there, an outgoing stack word that reaches it,
 a floating own parameter on any target with an FPU, or, where floats travel apart from the general
 words (PowerPC), no own declaration that proves there is none. Where the ABI can leave a register

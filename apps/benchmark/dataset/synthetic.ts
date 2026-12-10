@@ -24682,7 +24682,14 @@ export const SYNTHETIC: SynthSpec[] = [
   //     reads a0..a3 and no stack word. gcc 2.7.2 and kmc put the array at 16(sp), where it compiles
   //     to the bytes of `stkw_g4(x, gB, gC, 3, x, gB)`: CONTROL, stays declined there (the argument
   //     count is not decidable). IDO puts the array above `ra` and lifts the four-argument call;
-  //     agbcc drops the dead stores, and declines on the untouched r0 as it does without them.
+  //     agbcc drops the dead stores and lifts it too: r1 and r2 are loads, which prove nothing there,
+  //     but r3's 3, which only the call reads, proves four words over the untouched r0
+  //     (frontend/call-arity.ts `fallbackArgc`, a proof past the lowest set register; stkword_gapk).
+  //   stkword_gapk: that call with no body in the unit: the caller's own bytes decide the gap. agbcc
+  //     lifts; O32 and PowerPC decide nothing past the lowest set register (a register in between
+  //     may be a hole the ABI leaves), so ido7.1 decides at the load and the rest decline.
+  //   stkword_gaprd: CONTROL, its fourth argument a load too: nothing the call alone reads proves
+  //     the gap, so it declines wherever a load decides nothing (ido7.1 may lift).
   // O32 reads an exact body too (frontend/mips.ts `mipsLiftsIncomingStackAsParams`), where the callee's
   // lift reads every argument register (frontend/callee-body.ts `readsEveryArgReg`: an 8-aligned
   // argument may leave one empty), and the caller writes each register or passes on its own declared
@@ -24826,6 +24833,22 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'],
     ctx: 'extern u32 gB, gC, gZ;\nvoid stkw_g4();\nu32 stkword_dead(u32 x);',
     proto: { stkw_g4: { returnsVoid: true } },
+  },
+  {
+    sym: 'stkword_gapk',
+    src: 'extern u32 gB, gC;\nvoid stkw_gk();\nu32 stkword_gapk(u32 x) { stkw_gk(x, gB, gC, 3); return 0; }',
+    features: ['multi-arg', 'global'],
+    toolchains: FIVE,
+    ctx: 'extern u32 gB, gC;\nvoid stkw_gk();\nu32 stkword_gapk(u32 x);',
+    proto: { stkw_gk: { returnsVoid: true } },
+  },
+  {
+    sym: 'stkword_gaprd',
+    src: 'extern u32 gB, gC, gZ;\nvoid stkw_gk();\nu32 stkword_gaprd(u32 x) { stkw_gk(x, gB, gC, gZ); return 0; }',
+    features: ['multi-arg', 'global'],
+    toolchains: FIVE,
+    ctx: 'extern u32 gB, gC, gZ;\nvoid stkw_gk();\nu32 stkword_gaprd(u32 x);',
+    proto: { stkw_gk: { returnsVoid: true } },
   },
   // kl2dct's `CommonWaitForNextFrame`: a local `u16 *p[2]` filled, read through a runtime index in a
   // loop, then a call to a K&R-declared callee whose body reads no stack word (there `rand.h`'s
