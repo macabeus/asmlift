@@ -1342,10 +1342,11 @@ never reads r0 after a struct return. A third answer joins them there, for a cal
 under lift that nothing declares, stated or the context's own entry: the lift answers it, since the
 definition it prints is that callee's declaration, and with argument 0 a parameter its body writes
 through, what the call writes into the object is what the hidden-pointer callee wrote (agbcc's
-`struct S f(int n)` calling itself on `t` and its out-parameter twin are the same bytes). The frame
-audit asks it only of calls that pass no fewer arguments than that definition takes, and cuts the
-rest (frontend/finish.ts `ownCallsFittingParams`): a guessed arity drops a parameter passed on
-unchanged in its register, and takes a stale copy past the last, which the definition never reads.
+`struct S f(int n)` calling itself on `t` and its out-parameter twin are the same bytes). By the
+time the audit asks, every call to itself that nothing declares passes exactly the parameters that
+definition takes, frame object or not (frontend/call-arity.ts `sizeCallsToItself`): a stale copy past
+the last is cut, since the definition never reads it, and a call that passes fewer refuses, since a
+guessed arity dropped a parameter passed on unchanged in its register and the call never read it.
 
 **L1 — the call's value is the struct.** A memory return types the call's result as the declared
 struct, laid out on the target (`aggregateType`), with a field for each member the IR can type and

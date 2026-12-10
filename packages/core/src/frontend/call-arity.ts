@@ -11,7 +11,17 @@
 // frontend/ssa.ts re-exports every name exported here, so importers of `./ssa` see no change. The
 // side tables `setupArgc` and `discardsPassedResult` are this module's alone: written by the trim,
 // read by the narrowing.
-import { type Block, type Fn, type Op, type Value, callArgs, defOpMap, terminator, truncateCallArgs } from '../ir/core';
+import {
+  type Block,
+  type Fn,
+  type Op,
+  type Value,
+  callArgs,
+  calleeName,
+  defOpMap,
+  terminator,
+  truncateCallArgs,
+} from '../ir/core';
 import { pruneDeadParams } from '../ir/simplify';
 import { type FrontendRefusal, FrontendUnsupportedError } from './errors';
 
@@ -631,6 +641,36 @@ function narrowingKeepsFrameAddresses(s: GuessedCallSite, argRegs: readonly stri
       return false;
     }
     throw e;
+  }
+}
+
+/** A CALL TO THE FUNCTION ITSELF TAKES THE PARAMETERS ITS DEFINITION PRINTS, where nothing declares
+ *  that function (a stated entry or the context's own): the printed definition is then the only
+ *  declaration the call has, so a guessed arity that differs from the entry block's parameters
+ *  spells a call that does not compile ("too many arguments to function `f'"), whether or not
+ *  the frame-object audit asks about the call. Run on the finished SSA (frontend/finish.ts
+ *  `finishLift`), where the entry parameters are known.
+ *    - A call passing MORE is cut to them: the definition reads nothing past its parameters, so
+ *      what the call left there is a register no callee reads — ido's stale `move a3, a1` before
+ *      `f(&t, n - 1)`, agbcc's `add r2, r1, #0` before `bl f`.
+ *    - A call passing FEWER refuses. The guess stopped at a register the call never set up, which
+ *      holds this function's own incoming parameter passed on unchanged (agbcc's `void f(int *o,
+ *      int n, int m){ if (n > 0) f(o, n - 1, m); else *o = m; }` leaves `m` in r2), and once SSA
+ *      is built the call never read it. KNOWN GAP: reading it at the call, by raising the guess's
+ *      floor to the own parameter count before the lowering, would lift it; the entry's parameters
+ *      are partly what calls read, so that floor is not known there. */
+export function sizeCallsToItself(name: string, irBlocks: readonly Block[]): void {
+  const params = irBlocks[0].params.length;
+  for (const op of irBlocks.flatMap((b) => b.ops.filter((o) => calleeName(o) === name))) {
+    const passed = callArgs(op).length;
+    if (passed < params) {
+      throw new FrontendUnsupportedError(
+        `cannot lift '${name}': its call to itself passes ${passed} argument${passed === 1 ? '' : 's'} where ` +
+          `its definition takes ${params}, and has no prototype but that definition — the arity guessed from ` +
+          'the argument registers never read the ones it hands on unchanged',
+      );
+    }
+    truncateCallArgs(op, params);
   }
 }
 

@@ -698,12 +698,12 @@ describe('a function that itself returns a struct', () => {
 
   // agbcc `struct S fm(int n, int m){ … t = fm(n - 1, m); … t.a = m; … }`: `m` stays in r2 for the
   // call, so the guessed arity reads `fm(sp0, a1 - 1)` against the three parameters printed — a call
-  // that does not compile, so the lift's reading does not answer it
+  // that does not compile (frontend/call-arity.ts `sizeCallsToItself`)
   test('…and declines where its own call passes fewer arguments than it takes', () => {
     const fm = sr.replace('\tmov\tr0, #0x0\n\tstr\tr0, [sp]\n', '\tstr\tr2, [sp]\n');
     expect(fm).not.toBe(sr);
     expect(() => decompile('sr', fm, ARMV4T_AGBCC, {})).toThrow(
-      /`sr` takes it at argument 0 and nothing says what that callee returns/,
+      /its call to itself passes 2 arguments where its definition takes 3/,
     );
   });
 

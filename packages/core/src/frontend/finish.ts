@@ -12,13 +12,14 @@
  *  sits between the holes and `finish`), so those stay in the callers.
  *
  *  NOTHING HERE DECODES, and nothing here refuses by itself: every refusal is a shared pass's
- *  (frontend/frame-objects.ts, frontend/dead-reads.ts) or a caller's hook (`refuseBeforeAudit`,
+ *  (frontend/call-arity.ts, frontend/frame-objects.ts, frontend/dead-reads.ts) or a caller's hook (`refuseBeforeAudit`,
  *  `refuseLast`), each at the place in the sequence its frontend asked it before. */
-import { type Block, type Fn, type Op, callArgs, calleeName, truncateCallArgs } from '../ir/core';
+import type { Fn } from '../ir/core';
 import type { FnProto } from '../proto';
 import type { ContextGlobals } from '../proto-context';
 import type { SymbolMap } from '../symbols';
 import type { TargetDescription } from '../target';
+import { sizeCallsToItself } from './call-arity';
 import { type CallDeclarations, foldByValueArgs } from './call-plan';
 import { type DeadReadFacts, pinDeadReads } from './dead-reads';
 import { pinDeviceAccesses, pinOverwrittenStores } from './device-pins';
@@ -53,7 +54,10 @@ export interface LiftFinish {
   ssa: Pick<SsaBuilder, 'fn' | 'irBlocks' | 'paramReg' | 'frameWrites'>;
   /** the function's own declaration, as the dead-read pin reads it (`prototypes[name]`) */
   own: FnProto | undefined;
-  calls: Pick<CallDeclarations, 'declaredCall' | 'returnsWithoutHiddenPointer' | 'heldAtUndeclaredCall'>;
+  calls: Pick<
+    CallDeclarations,
+    'declaredCall' | 'returnsWithoutHiddenPointer' | 'heldAtUndeclaredCall' | 'undeclaredItself'
+  >;
   symbols: SymbolMap | undefined;
   context: ContextGlobals | undefined;
   /** the bytes the first audit asked to be kept as one object, on the relift */
@@ -84,25 +88,16 @@ export interface LiftFinish {
   statics: LocalStatics | undefined;
 }
 
-/** The calls the function makes to itself, where each passes at least the arguments its definition
- *  takes (the entry block's parameters); null where one passes fewer. A call to the function under
- *  lift is typed by the definition printed for it, so the lift's answer about such a call
- *  (`CallDeclarations.returnsWithoutHiddenPointer`) holds only where the call fits it. A guessed
- *  arity drops a parameter passed on unchanged in its register (agbcc's `t = f(n - 1, m)` sets r1
- *  alone), and the call would hand the callee nothing there. It also takes a stale copy left in a
- *  register past the last parameter (ido's `move a3, a1` before `f(&t, n - 1)`), which that
- *  definition reads nowhere, so the call is cut to the parameters once the audit relied on it. */
-function ownCallsFittingParams(name: string, irBlocks: readonly Block[]): Op[] | null {
-  const params = irBlocks[0].params.length;
-  const own = irBlocks.flatMap((b) => b.ops.filter((op) => calleeName(op) === name));
-  return own.every((op) => callArgs(op).length >= params) ? own : null;
-}
-
 /** Run the end of a lift on its finished SSA (see the module comment): the Fn, or the audit's ask
  *  for a relift. */
 export function finishLift(f: LiftFinish): Fn | FrameObjectRelift {
   const { name, target, ssa, calls, symbols, context, oneObject } = f;
   const { fn, irBlocks } = ssa;
+  // A call to itself that nothing declares passes the parameters the definition prints
+  // (call-arity.ts `sizeCallsToItself`), which the audit's answer about it reads.
+  if (calls.undeclaredItself) {
+    sizeCallsToItself(name, irBlocks);
+  }
   // A struct passed by value becomes the one object its words hold (call-plan.ts `foldByValueArgs`)
   // before the audit judges the frame objects, that one among them.
   if (f.foldsByValueArgs) {
@@ -118,28 +113,17 @@ export function finishLift(f: LiftFinish): Fn | FrameObjectRelift {
   if (f.frame !== undefined) {
     f.refuseBeforeAudit?.();
     const auditSymbols = f.auditReadsSymbols ? symbols : undefined;
-    // the calls to itself the audit's answer about them relied on (`ownCallsFittingParams`)
-    let ownCalls: Op[] | null = null;
     const verdict = FRAME_OBJECT_AUDIT.run({
       name,
       irBlocks,
       ...f.frame(),
-      returnsWithoutHiddenPointer: (callee) => {
-        if (callee !== name || !calls.returnsWithoutHiddenPointer(callee)) {
-          return calls.returnsWithoutHiddenPointer(callee);
-        }
-        ownCalls = ownCallsFittingParams(name, irBlocks);
-        return ownCalls !== null;
-      },
+      returnsWithoutHiddenPointer: calls.returnsWithoutHiddenPointer,
       symbols: auditSymbols,
       target,
       oneObject,
     });
     if (verdict !== undefined && 'oneObject' in verdict) {
       return verdict;
-    }
-    for (const op of ownCalls ?? []) {
-      truncateCallArgs(op, irBlocks[0].params.length);
     }
     if (verdict !== undefined) {
       pinDeviceAccesses(irBlocks, verdict, target, auditSymbols);
