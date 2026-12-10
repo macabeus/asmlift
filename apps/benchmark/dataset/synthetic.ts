@@ -4972,15 +4972,15 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern void h(void);\nvoid sretbody_void(unsigned char *src);',
     proto: { sretbody_void: { returnsVoid: true }, h: { params: [], returnsVoid: true } },
   },
-  // A CALL TO ITSELF IS NO STRUCT RETURN WHERE ITS OWN RETURNS SAY SO (frontend/callee-body.ts
-  // `unliftedReads`, the return scan of a body that is not lifted). `sretbody_self` hands its own frame
-  // object `t` to a call to itself at argument 0, which with nothing declaring it is the same caller
-  // bytes as a struct returned through memory, which the frame audit refuses (`hiddenReturnPointerStands`).
-  // Its own body is never lifted for that question (that lift is the one under way), but agbcc's
-  // `pop {r0}; bx r0` holds the return address at every return, so no return hands back a hidden
-  // pointer, and `t` is the 12 bytes the call fills. Nothing declares the function in the context: a
-  // declared return answers without the body. The return scan is the Thumb frontend's (the return
-  // through the return register is ARM's); the other compilers' rows pin their state.
+  // A CALL TO THE FUNCTION UNDER LIFT IS ANSWERED BY THE LIFT ITSELF (frontend/frame-objects.ts
+  // `hiddenReturnPointerStands`, `answersOwnCalls`). `sretbody_self` hands its own frame object `t` to a
+  // call to itself at argument 0, which with nothing declaring it is the same caller bytes as a struct
+  // returned through memory, which the frame audit refuses for any other callee. Here the callee's
+  // reading is the one this lift prints: argument 0 a pointer its body writes through, so `t` is what
+  // that body fills, struct return or out-parameter alike. Nothing declares the function in the
+  // context. Every compiler: the answer reads no return and no compiler habit (on agbcc a scan of its
+  // returns, `pop {r0}; bx r0`, gave the same answer before; mwcc needs the call's argument cast to the
+  // function's own parameter, backend/cfamily.ts `ownCallArgs`).
   {
     sym: 'sretbody_self',
     src:
@@ -4992,9 +4992,10 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: [...FIVE],
     ctx: 'struct S { int a, b, c; };\nextern int gk;',
   },
-  // …and its twin that does return the struct through memory still declines: `sretbody_selfret`'s
-  // returns hand back the hidden pointer in r0, so the scan proves nothing, and `t` may be the frame
-  // the callee fills as its return value. agbcc only, the one compiler with the return scan.
+  // …and its twin that does return the struct through memory, whose returns hand the hidden pointer
+  // back (agbcc r0, O32 v0), so no scan of them proves anything: agbcc compiles it to the same bytes as
+  // `struct S *f(struct S *o, int n)` that fills `*o` and returns `o`, and the lift prints that reading,
+  // which types its own call. The two readings agree inside the lifted program.
   {
     sym: 'sretbody_selfret',
     src:
@@ -5003,8 +5004,37 @@ export const SYNTHETIC: SynthSpec[] = [
       '        t = sretbody_selfret(n - 1);\n        t.a += 1;\n' +
       '    } else {\n        t.a = 0; t.b = n; t.c = gk;\n    }\n    return t;\n}',
     features: ['struct-return'],
-    toolchains: ['agbcc'],
+    toolchains: [...FIVE],
     ctx: 'struct S { int a, b, c; };\nextern int gk;',
+  },
+  // …and where the caller reads less of the object than the call writes: `t` is read at `t.a` alone
+  // beside a second struct `r`, and the call fills all 12 bytes of `t`. A writer nothing bounds is held
+  // by the escape rules, not by the extent of what this function reads: the frame is kept as one
+  // object, or the lift declines.
+  {
+    sym: 'sretbody_selfpart',
+    src:
+      'struct S { int a, b, c; };\nextern int gk;\n' +
+      'struct S sretbody_selfpart(int n)\n{\n    struct S t, r;\n    if (n > 0) {\n' +
+      '        t = sretbody_selfpart(n - 1);\n        r.a = t.a + 1;\n' +
+      '    } else {\n        r.a = gk;\n    }\n    r.b = n; r.c = 0;\n    return r;\n}',
+    features: ['struct-return'],
+    toolchains: [...FIVE],
+    ctx: 'struct S { int a, b, c; };\nextern int gk;',
+  },
+  // …and where the function's own body writes through argument 0 at a runtime index: what its own
+  // call may write into `t` is bounded by the escape rules too, so no constant extent of the body's
+  // accesses is asked for. Its returns hand back `o`, so agbcc's return scan proves nothing here either.
+  {
+    sym: 'sretbody_selfidx',
+    src:
+      'extern int gk;\n' +
+      'int *sretbody_selfidx(int *o, int n)\n{\n    int t[4];\n    if (n > 0) {\n' +
+      '        sretbody_selfidx(t, n - 1);\n        o[n & 3] = t[(n - 1) & 3] + 1;\n' +
+      '    } else {\n        o[0] = gk;\n    }\n    return o;\n}',
+    features: ['stack-addr'],
+    toolchains: [...FIVE],
+    ctx: 'extern int gk;',
   },
   // …and a body that returns a constant is no struct return either, on every compiler that hands the
   // pointer back at each return: agbcc and the three O32 ones (`move v0, a0`, measured at the field).
