@@ -1236,9 +1236,9 @@ interface UseIndex {
   opIndex: Map<Op, number>;
   opBlock: Map<Op, Block>;
   blockPos: Map<Block, number>;
-  /** True if `def`'s value is still needed after a call — a call lies strictly between the def and
-   *  one of its `consumers`. Such a value survives in a callee-saved register (a local), which is
-   *  what materializing it reproduces. */
+  /** True if `def`'s value is still needed after a call — a call lies between the def and one of
+   *  its `consumers`, by position AND on a CFG path from the def to that consumer. Such a value
+   *  survives in a callee-saved register (a local), which is what materializing it reproduces. */
   liveAcrossCall(def: Op, consumers: Op[]): boolean;
 }
 
@@ -1254,30 +1254,60 @@ function indexUses(fn: Fn, returnsVoid: boolean): UseIndex {
       opBlock.set(op, b);
     });
   }
-  // Linear program position (block order, then op order): a call "between" a def and a use is one
-  // whose position lies strictly between them. This is a PROXY for "a call on a def→use path", not
-  // the real dataflow: it checks position order only, not reachability. It can therefore FALSE-
-  // POSITIVE — a call in a forward SIBLING branch (never traversed on the def→use path) still sits
-  // between them by position (e.g. `def; if(c){call;ret} else {…use…use}`), and back-edges are not
-  // modelled either. That is SAFE ONLY BECAUSE the caller materializes exactly `const` ops: a const
-  // is a relocation-invariant leaf whose def dominates every use, so binding it to a local is
-  // UNCONDITIONALLY semantics-preserving on every path — a false positive costs at most a match (an
-  // extra `v =` the compiler would have re-inlined), caught by the zero-lost gate, never wrong C.
-  // RE-VERIFY this before widening the whitelist to any value that is not path-independent or that
-  // carries a use-site cast (an address computation `&g + i`), for which a false positive is unsound.
+  // A call is "between" a def and a use when it lies after the def and before the use in linear
+  // program position (block order, then op order) AND on a CFG path from the def to the use that
+  // does not re-enter the def's block (re-entering it re-executes the def, so the value the use reads
+  // there is a fresh one). Position alone FALSE-POSITIVES on a call in a forward SIBLING branch:
+  // `k = 99999; if (x > k) { f(p, k); return 0; } f(p, x); return 1;` puts the second arm's call
+  // between the `ldr` and nothing it reaches, and agbcc (pokeemerald GiveBerryPowder) compiles the
+  // literal written twice, not the local. The path test only NARROWS the position test, so it never
+  // names a value the position test left inline. Back edges stay unmodelled (a call after a loop's
+  // last use reaches that use only around the back edge, and position says no).
+  // SAFE ONLY BECAUSE the caller materializes exactly `const` ops: a const is a relocation-invariant
+  // leaf whose def dominates every use, so binding it to a local is UNCONDITIONALLY semantics-
+  // preserving and inlining it is too — either answer costs at most a match, caught by the zero-lost
+  // gate, never wrong C. RE-VERIFY this before widening the whitelist to any value that is not
+  // path-independent or that carries a use-site cast (an address computation `&g + i`).
   const linPos = (op: Op): number => blockPos.get(opBlock.get(op)!)! * 1e6 + opIndex.get(op)!;
-  const callPos: number[] = [];
+  const calls: Op[] = [];
   for (const b of fn.blocks) {
     for (const op of b.ops) {
       if (op.opcode === 'call') {
-        callPos.push(linPos(op));
+        calls.push(op);
       }
     }
   }
+  const { reachAvoiding } = makeReach();
+  const avoidingCache = new Map<Block, Map<Block, Set<Block>>>();
+  const reachedAvoiding = (from: Block, avoid: Block): Set<Block> => {
+    let byFrom = avoidingCache.get(avoid);
+    if (!byFrom) {
+      avoidingCache.set(avoid, (byFrom = new Map()));
+    }
+    let r = byFrom.get(from);
+    if (!r) {
+      byFrom.set(from, (r = reachAvoiding(from, avoid)));
+    }
+    return r;
+  };
+  /** `to` (a later op) is reachable from `from` without re-entering `defBlk` */
+  const reaches = (from: Op, to: Op, defBlk: Block): boolean => {
+    const fb = opBlock.get(from)!;
+    const tb = opBlock.get(to)!;
+    if (fb === tb && opIndex.get(to)! > opIndex.get(from)!) {
+      return true;
+    }
+    return tb !== defBlk && reachedAvoiding(fb, defBlk).has(tb);
+  };
   const liveAcrossCall = (def: Op, consumers: Op[]): boolean => {
     const dp = linPos(def);
-    const usePos = consumers.map(linPos);
-    return callPos.some((c) => c > dp && usePos.some((u) => u > c));
+    const defBlk = opBlock.get(def)!;
+    return calls.some((call) => {
+      const c = linPos(call);
+      return (
+        c > dp && reaches(def, call, defBlk) && consumers.some((use) => linPos(use) > c && reaches(call, use, defBlk))
+      );
+    });
   };
   for (const b of fn.blocks) {
     b.ops.forEach((op, i) => {
