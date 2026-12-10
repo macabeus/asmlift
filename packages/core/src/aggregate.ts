@@ -112,6 +112,54 @@ export function aggregateType(
   return { kind: 'struct', name, fields, size: placed.size, declared: spelling };
 }
 
+/** A declared struct as the ELEMENT of an array a declaration context declares is typed for the
+ *  structurer (structuring-options.ts): `aggregateType`'s fields, and a field for each nested struct
+ *  or union member that is no array, typed by its own members the same way (a union's at offset 0),
+ *  so that every step of a member path through it (`g[i].u.s.m`) types. An access names the
+ *  scalar at the end of the path (memory-access.ts `declaredElementMember`); no declaration is
+ *  printed from these fields, since the declarations block defines the element from its
+ *  declaration (declare.ts), and a nested type's `name` (`<element>_<member>`) is never spelled.
+ *  Kept apart from `aggregateType`, whose callers read a nested member's lack of a field as its
+ *  bytes being untyped (`nestsFloat`, frontend/own-struct-return.ts). */
+export function declaredElementType(
+  name: string,
+  spelling: string,
+  layout: AggregateLayout,
+  target: TargetDescription,
+): IrType | undefined {
+  return layout.kind === 'struct' ? nestedType(name, layout, target, spelling) : undefined;
+}
+
+function nestedType(
+  name: string,
+  layout: AggregateLayout,
+  target: TargetDescription,
+  spelling?: string,
+): IrType | undefined {
+  const placed = place(layout, target);
+  if (placed === undefined) {
+    return undefined;
+  }
+  const fields: StructField[] = [];
+  for (const [i, m] of layout.members!.entries()) {
+    const type =
+      m.bits !== undefined
+        ? undefined
+        : typeof m.type === 'string'
+          ? scalarType(m.type)
+          : m.dims === undefined
+            ? nestedType(`${name}_${m.name}`, m.type, target)
+            : undefined;
+    if (type !== undefined) {
+      const typed = (m.dims ?? []).reduceRight<IrType>((elem, n) => T.array(elem, n), type);
+      fields.push({ off: placed.offsets[i], type: typed, name: m.name });
+    }
+  }
+  return layout.kind === 'union'
+    ? { kind: 'union', members: fields, size: placed.size }
+    : { kind: 'struct', name, fields, size: placed.size, ...(spelling !== undefined ? { declared: spelling } : {}) };
+}
+
 /** Whether a member `aggregateType` gives no field — a nested struct or union — holds a float at
  *  any depth. Its bytes are then read untyped, as the word, and nothing downstream sees the float
  *  that `*(s32 *)&s` would convert under a float reader (structure.ts `floatMemberBits` sees only

@@ -103,6 +103,43 @@ const CP2 = `cp2:
 \t.word\tgCells
 `;
 
+// A member inside a nested union, agbcc's own code for
+//   union __attribute__((packed)) V { struct __attribute__((packed)) { u8 lo; u8 hi; } split; u16 all; };
+//   struct S2 { u32 p; u16 x; union V v; u8 b; u8 pad[3]; };  extern struct S2 g2[4];
+//   void un(u32 i, u8 x) { g2[i].v.split.hi = x; g2[i].x = 5; }
+//   u32 uh(u32 i) { return g2[i].v.split.lo + g2[i].x; }
+// The lift of each is byte-identical to it.
+const UN = `un:
+\tldr\tr3, .L3
+\tlsl\tr2, r0, #0x1
+\tadd\tr2, r2, r0
+\tlsl\tr2, r2, #0x2
+\tadd\tr2, r2, r3
+\tstrb\tr1, [r2, #0x7]
+\tmov\tr0, #0x5
+\tstrh\tr0, [r2, #0x4]
+\tbx\tlr
+.L3:
+\t.word\tg2
+`;
+
+const UH = `uh:
+\tldr\tr2, .L6
+\tlsl\tr1, r0, #0x1
+\tadd\tr1, r1, r0
+\tlsl\tr1, r1, #0x2
+\tadd\tr1, r1, r2
+\tldrb\tr0, [r1, #0x6]
+\tldrh\tr1, [r1, #0x4]
+\tadd\tr0, r0, r1
+\tbx\tlr
+.L6:
+\t.word\tg2
+`;
+
+const V = 'union __attribute__((packed)) V { struct __attribute__((packed)) { u8 lo; u8 hi; } split; u16 all; };\n';
+const S2 = 'struct S2 { u32 p; u16 x; union V v; u8 b; u8 pad[3]; };\nextern struct S2 g2[4];';
+
 const TYPES = 'typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef short s16;\n';
 const S = 'struct S { u32 p; u16 a; u16 b; s16 c; u8 d; };\n';
 
@@ -118,6 +155,8 @@ const lift = (asm: string, ctx: string | undefined) =>
       h: { params: ['u32'], returns: 's32' },
       fpc: { params: ['u32'], returns: 's32' },
       ptr: { params: ['u32', 'u16'], returnsVoid: true },
+      un: { params: ['u32', 'u8'], returnsVoid: true },
+      uh: { params: ['u32'], returns: 'u32' },
     },
   }).source;
 
@@ -210,6 +249,35 @@ describe('a struct-array member spelled through the declared array', () => {
     const src = lift(PTR, `${S}extern struct S g[4];`);
     expect(src).not.toMatch(/\bg\[a0\]/);
     expect(src).toContain('&g)[a0].field_4 = a1;');
+  });
+
+  test('a member inside a nested union and struct is named by its path', () => {
+    expect(lift(UN, V + S2)).toMatch(/\bg2\[a0\]\.v\.split\.hi = a1;/);
+    const src = lift(UH, V + S2);
+    expect(src).toMatch(/\bg2\[a0\]\.v\.split\.lo \+ g2\[a0\]\.x\b/);
+    expect(src).not.toContain('&g2');
+  });
+
+  test('of two union arms at the byte, the one of the access width is named', () => {
+    // `all` starts at the byte too, but is a halfword: the byte read is `split.lo`
+    const wide =
+      'union __attribute__((packed)) W { u16 all; struct __attribute__((packed)) { u8 lo; u8 hi; } split; };\n';
+    expect(lift(UH, wide + S2.replace('union V', 'union W'))).toMatch(/\bg2\[a0\]\.v\.split\.lo\b/);
+  });
+
+  test('two union arms the access cannot tell apart keep the cast', () => {
+    const twins =
+      'union __attribute__((packed)) T { struct __attribute__((packed)) { u8 lo; u8 hi; } split; struct __attribute__((packed)) { u8 a; u8 b; } other; };\n';
+    const src = lift(UH, twins + S2.replace('union V', 'union T'));
+    expect(src).not.toMatch(/\bg2\[a0\]\.v\b/);
+    // the member no union holds is still named
+    expect(src).toMatch(/\bg2\[a0\]\.x\b/);
+  });
+
+  test('a nested member of another sign keeps the cast', () => {
+    const signed =
+      'typedef signed char s8;\nunion __attribute__((packed)) V { struct __attribute__((packed)) { s8 lo; u8 hi; } split; u16 all; };\n';
+    expect(lift(UH, signed + S2)).not.toMatch(/\.split\.lo\b/);
   });
 
   test('a store of another sign takes it: a store truncates to the member whatever its type', () => {

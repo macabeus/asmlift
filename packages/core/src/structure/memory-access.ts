@@ -893,8 +893,12 @@ export interface DeclaredMemberAccess {
   readonly element: DeclaredElementInfo | undefined;
   /** the byte stride the asm scales the index by */
   readonly stride: number;
-  /** the declared element's member that starts at the access's byte, if any */
-  readonly member: StructField | undefined;
+  /** every integer the declared element holds that starts at the access's byte: a member, or one
+   *  reached through nested structs and unions (`declaredLeaves`), one per union arm */
+  readonly leaves: readonly DeclaredLeaf[];
+  /** the leaf the access names: the only one, or of several the only one of the access's width
+   *  and (for a load) extension */
+  readonly member: DeclaredLeaf | undefined;
   /** the type the cast spelling reads or writes there: the recovered element's field */
   readonly access: IrType | undefined;
   readonly isStore: boolean;
@@ -912,9 +916,14 @@ export interface DeclaredMemberAccess {
  *  the ARRAY_REF's (`struct S *p = &g[i]; p->a = x;` compiles that way, and its lift through the
  *  cast is IDENTICAL while `g[i].a` moves the base load ahead of the scale).
  *
- *  WHAT IT DOES NOT ADMIT YET, each keeping the cast: a member of a nested struct or an array
- *  member (`aggregateType` gives neither a field), a pointer member read or written as a word
- *  (`no-member`, whose scalar test takes integers only), a rank-2 array (`rank`), and every lift
+ *  A member of a nested struct or union is named by its path (`g[i].u.s.m`, `declaredLeaves`): the
+ *  path names the bytes the cast form does wherever the integer at its end starts at the accessed
+ *  byte, and of several union arms there the one of the access's width and extension reads the
+ *  value the cast form does (`union-arm` refuses when none or two are).
+ *
+ *  WHAT IT DOES NOT ADMIT YET, each keeping the cast: an array member, or an element of one, a
+ *  pointer member read or written as a word (`no-member`, whose leaves are integers only), a
+ *  rank-2 array (`rank`), and every lift
  *  with no symbol map (`/raw-globals` and a map-less row). The lookup sits on the symbol context
  *  although the declaration context alone states the element, so that the map-less sibling stays
  *  the fan's one cast candidate and both readings rank.
@@ -952,10 +961,17 @@ export const DECLARED_MEMBER_GATES: readonly Gate<DeclaredMemberAccess>[] = [
   },
   {
     id: 'no-member',
-    why: 'no scalar member of the declared element starts at the accessed byte',
+    why: 'no integer member of the declared element, at any depth, starts at the accessed byte',
     sound: true,
     guardedBy: 'declared-element-member.test.ts: an offset no member starts at keeps the cast',
-    rejects: (c) => c.element !== undefined && (c.member === undefined || c.member.type.kind !== 'int'),
+    rejects: (c) => c.element !== undefined && c.leaves.length === 0,
+  },
+  {
+    id: 'union-arm',
+    why: 'several union arms start at the accessed byte and the access picks none of them by its width and extension',
+    sound: true,
+    guardedBy: 'declared-element-member.test.ts: two union arms the access cannot tell apart keep the cast',
+    rejects: (c) => c.leaves.length > 1 && c.member === undefined,
   },
   {
     id: 'member-type',
@@ -994,14 +1010,23 @@ function declaredElementMember(
 ): Expr | null {
   const element = sym?.arrayElement?.(name);
   const declared = element?.type.kind === 'struct' ? element.type : undefined;
+  const access =
+    recovered.kind === 'ptr' && recovered.to.kind === 'struct'
+      ? recovered.to.fields.find((f) => f.off === fieldOff)?.type
+      : undefined;
+  const leaves = declared === undefined ? [] : declaredLeaves(declared, fieldOff);
+  const fits = (l: DeclaredLeaf): boolean =>
+    l.type.kind === 'int' &&
+    access?.kind === 'int' &&
+    l.type.width === access.width &&
+    (how.isStore || l.type.signed === access.signed);
+  const picked = leaves.filter(fits);
   const ctx: DeclaredMemberAccess = {
     element,
     stride: elemSize,
-    member: declared?.fields.find((f) => f.off === fieldOff),
-    access:
-      recovered.kind === 'ptr' && recovered.to.kind === 'struct'
-        ? recovered.to.fields.find((f) => f.off === fieldOff)?.type
-        : undefined,
+    leaves,
+    member: leaves.length === 1 ? leaves[0] : picked.length === 1 ? picked[0] : undefined,
+    access,
     ...how,
     baseFirst: sym?.baseFirst?.(name) === true,
   };
@@ -1016,7 +1041,33 @@ function declaredElementMember(
     signed,
     baseElem: element!.type,
   };
-  return { k: 'field', base: index, name: ctx.member!.name };
+  const [first, ...rest] = ctx.member!.path;
+  return rest.reduce<Expr>((base, n) => ({ k: 'field', base, name: n, dot: true }), {
+    k: 'field',
+    base: index,
+    name: first,
+  });
+}
+
+/** An integer a declared element holds, with the member path that names it from the element. */
+export interface DeclaredLeaf {
+  readonly path: readonly string[];
+  readonly type: IrType;
+}
+
+/** Every integer in `st` that starts at byte `off`: a field of `st` itself, or one inside a nested
+ *  struct or union field (`aggregate.ts` `declaredElementType` types those), each union arm
+ *  that holds one. An array, a pointer, a float or a field `st` does not type is no leaf. */
+export function declaredLeaves(st: IrType, off: number, path: readonly string[] = []): DeclaredLeaf[] {
+  const fields = st.kind === 'struct' ? st.fields : st.kind === 'union' ? st.members : [];
+  return fields.flatMap((f) => {
+    const at = path.concat(f.name);
+    if (f.type.kind === 'struct' || f.type.kind === 'union') {
+      const size = f.type.size;
+      return size !== undefined && off >= f.off && off < f.off + size ? declaredLeaves(f.type, off - f.off, at) : [];
+    }
+    return f.off === off && f.type.kind === 'int' ? [{ path: at, type: f.type }] : [];
+  });
 }
 
 // A variable-index array access `base[index]`; `base[index].field_K` when a `fieldOff` marks an
