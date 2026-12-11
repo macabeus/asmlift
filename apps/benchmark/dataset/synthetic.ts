@@ -4068,6 +4068,16 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'void g(void);',
     proto: { g: { params: 0, returnsVoid: true }, parshrcast: { returnsVoid: true } },
   },
+  // The same parameter read three times: one `lsl #16` in the prologue, its plain read taken whole
+  // there (`lsr #16`), and each shifted read merged into its own `lsr` after the call.
+  {
+    sym: 'parshrtwo',
+    src: 'void g(void);\nvoid parshrtwo(u32 *p, u16 n){ g(); p[0] = n >> 1; p[1] = n >> 2; p[2] = n; }',
+    features: ['narrow'],
+    toolchains: ['agbcc'],
+    ctx: 'void g(void);',
+    proto: { g: { params: 0, returnsVoid: true }, parshrtwo: { returnsVoid: true } },
+  },
   // No mwcc_242_81 on `hipress`: one of the scored candidates sends mwcc -O4's global optimizer
   // into a non-terminating compile (>15 min CPU-bound on a single cand.c), which would stall
   // every full run. The homes it measures (hi-reg parking, ip counter) are Thumb/MIPS facts.

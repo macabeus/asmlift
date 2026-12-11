@@ -486,9 +486,82 @@ ${body}  %3: unk32 = ${shr} %2 {imm=17}
     expect(ops).toEqual(['zext16', 'call', 'shr_u1', 'store4', 'ret']);
   });
 
+  test('a parameter read more than once: each right shift of the one `shl` reads one extension', () => {
+    // `g(); s[0] = n >> 1; if (c) s[1] = n >> 3;` over `u16 n`: `lsl #16`, then `lsr #17`/`lsr #19`
+    const lifted = `fn f {
+^bb0(%0: s32*, %1: unk32, %4: unk32):
+  %2: unk32 = shl %1 {imm=16}
+  %9: unk32 = call {target="g"}
+  %3: unk32 = shr_u %2 {imm=17}
+  store %0, %3 {off=0, width=4}
+  cond_br %4, ^bb1(), ^bb2()
+^bb1():
+  %5: unk32 = shr_u %2 {imm=19}
+  store %0, %5 {off=4, width=4}
+  br ^bb2()
+^bb2():
+  ret
+}
+`;
+    const fn = parse(lifted);
+    const scales = emptyScaleRecord();
+    expect(foldScaledExtensions(fn, poolOrderOf(fn), scales)).toBe(2);
+    dce(fn);
+    verify(fn);
+    expect(fn.blocks[0].ops.filter((o) => o.opcode === 'zext')).toHaveLength(1);
+    expect(narrowEntryParams(fn, 'prologue-extension')).toBe(1);
+    expect(print(fn)).toMatch(/= shr_u %1 \{imm=1\}[\s\S]*= shr_u %1 \{imm=3\}/);
+    // unclaimed, both go back to the lifted pairs off one `shl`
+    const back = parse(lifted);
+    const kept = emptyScaleRecord();
+    foldScaledExtensions(back, poolOrderOf(back), kept);
+    dce(back);
+    expect(restoreUnclaimedScales(back, kept)).toBe(2);
+    dce(back);
+    expect(print(back)).toBe(print(parse(lifted)));
+  });
+
+  test("a plain read of the parameter is the extension's other half, and the split's extension replaces it", () => {
+    // `g(); s[0] = n >> 1; s[1] = n;`: `lsl r5,r1,#16 / lsr r6,r5,#16` in the prologue, the idiom
+    // patterns' `zext16(p)` for the second
+    const fn = parse(`fn f {
+^bb0(%0: s32*, %1: unk32):
+  %2: unk32 = shl %1 {imm=16}
+  %6: unk32 = zext %1 {width=16}
+  %9: unk32 = call {target="g"}
+  %3: unk32 = shr_u %2 {imm=17}
+  store %0, %3 {off=0, width=4}
+  store %0, %6 {off=4, width=4}
+  ret
+}
+`);
+    expect(foldScaledExtensions(fn)).toBe(1);
+    dce(fn);
+    verify(fn);
+    expect(fn.blocks[0].ops.filter((o) => o.opcode === 'zext')).toHaveLength(1);
+    expect(narrowEntryParams(fn, 'prologue-extension')).toBe(1);
+    // an extension at another width, or a raw read, is not the same declaration
+    const other = (line: string) =>
+      splitParamPairs(
+        parse(`fn f {
+^bb0(%0: s32*, %1: unk32):
+  %2: unk32 = shl %1 {imm=16}
+${line}
+  %3: unk32 = shr_u %2 {imm=17}
+  store %0, %3 {off=0, width=4}
+  store %0, %6 {off=4, width=4}
+  ret
+}
+`),
+      ).size;
+    expect(other('  %6: unk32 = zext %1 {width=8}')).toBe(0);
+    expect(other('  %6: unk32 = sext %1 {width=16}')).toBe(0);
+    expect(other('  %6: unk32 = add %1, %1')).toBe(0);
+  });
+
   test('refusals: a signed shift, a second reader, a body value, a width no cast spells', () => {
     expect(splitParamPairs(parse(split('', 'shr_s'))).size).toBe(0);
-    // the parameter read again, and the `shl` read again
+    // the parameter read raw again, and the `shl` read raw again
     expect(splitParamPairs(parse(split('  store %0, %1 {off=4, width=4}\n'))).size).toBe(0);
     expect(splitParamPairs(parse(split('  store %0, %2 {off=4, width=4}\n'))).size).toBe(0);
     expect(
