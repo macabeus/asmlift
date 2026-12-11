@@ -557,6 +557,19 @@ ${line}
     expect(other('  %6: unk32 = zext %1 {width=8}')).toBe(0);
     expect(other('  %6: unk32 = sext %1 {width=16}')).toBe(0);
     expect(other('  %6: unk32 = add %1, %1')).toBe(0);
+    // a twin AHEAD of the `shl` is its own lifted pair, and its readers could precede the extension
+    const ahead = parse(`fn f {
+^bb0(%0: s32*, %1: unk32):
+  %6: unk32 = zext %1 {width=16}
+  store %0, %6 {off=4, width=4}
+  %2: unk32 = shl %1 {imm=16}
+  %3: unk32 = shr_u %2 {imm=17}
+  store %0, %3 {off=0, width=4}
+  ret
+}
+`);
+    expect(foldScaledExtensions(ahead)).toBe(0);
+    verify(ahead);
   });
 
   test('refusals: a signed shift, a second reader, a body value, a width no cast spells', () => {

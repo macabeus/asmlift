@@ -401,8 +401,12 @@ function splitParamExtensions(fn: Fn, order: PoolOrder, record: ScaleRecord): nu
     if (ext === undefined) {
       // A fold's extension is the one its restore rebuilds the pair from, so it must survive; two
       // of them over one parameter is a shape nothing makes, and is refused rather than guessed.
+      // The extension stands at the `shl` and takes over each twin's readers, so a twin ahead of
+      // the `shl` — its own lifted pair, not the extension's other half — is refused: its readers
+      // could come before the extension.
       const owned = twins.filter((t) => folded.has(t));
-      if (owned.length > 1) {
+      const at = entry.ops.indexOf(inner);
+      if (owned.length > 1 || twins.some((t) => !folded.has(t) && entry.ops.indexOf(t) < at)) {
         ext = null;
       } else {
         ext =
