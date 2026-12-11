@@ -948,11 +948,10 @@ export interface DeclaredMemberAccess {
 /** Which struct-array member accesses are spelled through the declared array. Every rule but
  *  the last two is sound: removed, the spelling names other bytes, reads another value, drops a
  *  qualifier, stores through a const lvalue, or (`no-declared-element`) has no element to spell.
- *  The last two are codegen rules, each keeping the cast where nothing says the source wrote the
- *  declared element: `pool-fold` for a constant byte a pool word may hold, and `base-order`, where
- *  both spellings name the same bytes, keeps the cast where the assembly
- *  scaled the index before it loaded the array's address, which is the pointer sum's order and not
- *  the ARRAY_REF's (`struct S *p = &g[i]; p->a = x;` compiles that way, and its lift through the
+ *  The last two are codegen rules, where both spellings name the same bytes and nothing says the
+ *  source wrote the declared element: `pool-fold`, a constant byte a pool word may hold, and
+ *  `base-order`, an assembly that scaled the index before it loaded the array's address, which is
+ *  the pointer sum's order and not the ARRAY_REF's (`struct S *p = &g[i]; p->a = x;` compiles that way, and its lift through the
  *  cast is IDENTICAL while `g[i].a` moves the base load ahead of the scale).
  *
  *  A member of a nested struct or union is named by its path (`g[i].u.s.m`, `declaredLeaves`): the
@@ -967,8 +966,7 @@ export interface DeclaredMemberAccess {
  *  before the scaled index (a lone word load, `g[i].b` as `add #4` and then `+ i * 32`, where the
  *  cast form puts the 4 in the load displacement): that element's base is `&g + 4`, which no
  *  caller reads as the array, because a pool word may hold the same literal sum
- *  (`globalConstByte`), and every lift
- *  with no symbol map (`/raw-globals` and a map-less row). The lookup sits on the symbol context
+ *  (`globalConstByte`), and every lift with no symbol map (`/raw-globals` and a map-less row). The lookup sits on the symbol context
  *  although the declaration context alone states the element, so that the map-less sibling stays
  *  the fan's one cast candidate and both readings rank.
  *
@@ -1157,10 +1155,10 @@ function declaredConstElement(
   sym: SymRenderCtx,
   how: { isStore: boolean; qualified: boolean },
 ): Expr | null {
-  // byte 0 is the bare pool word `g` either spelling loads, so the element names nothing the cast
-  // does not, and the cast stays
   const element = at === null ? undefined : sym.arrayElement?.(at.name);
   const size = element?.type.kind === 'struct' ? element.type.size : undefined;
+  // byte 0 is the bare pool word `g` either spelling loads, so the element names nothing the cast
+  // does not, and the cast stays
   if (at === null || size === undefined || size <= 0 || at.byte <= 0) {
     return null;
   }
@@ -1184,16 +1182,14 @@ function declaredConstElement(
  *  is what both constant-offset member lookups read: a struct global's (`structMemberAt`), and a
  *  declared struct array's element (`declaredConstElement`, the one reader of `unfolded`).
  *
- *  A PROXY, and the direction it fails in is the reason it stands. The frontend knows whether the
- *  byte was a pool word's addend (`.word g+K`) or code's (`.word g` then `add #k`, a second numeric
- *  pool word, `mov; lsl`), but emits every addend as an explicit `add` of a literal
- *  (frontend/thumb.ts `gaddr`), so by here a bare literal may be either, and only a non-literal
- *  tree is code's. A constant folder that turned `190 << 1` into 380 before this point would make
- *  the declared element a literal and refuse it, keeping the cast: a match lost (t_ce_k13, and
- *  declared-element-member.test.ts `a byte the code computed past the array address`), never a
- *  wrong spelling. The exact fact needs the addend carried from the pool word to here, a side
- *  record on every `Fn` or an attribute a raise fold could drop; until a row needs it, a literal
- *  past the immediate range (`ldr r2,=0x15f0; add`) keeps the cast. So does every SIGNED member
+ *  A PROXY that fails toward the cast. The frontend knows whether the byte was a pool word's addend
+ *  (`.word g+K`) or code's (`.word g` then `add #k`, a second numeric pool word, `mov; lsl`), but
+ *  emits every addend as an explicit `add` of a literal (frontend/thumb.ts `gaddr`), so by here a
+ *  bare literal may be either, and only a non-literal tree is code's. A constant folder that turned
+ *  `190 << 1` into 380 before this point would refuse the declared element: a match lost
+ *  (t_ce_k13, and declared-element-member.test.ts `a byte the code computed past the array
+ *  address`), never a wrong spelling. KNOWN GAP: the exact fact needs the addend carried from the
+ *  pool word to here, so a literal past the immediate range (`ldr r2,=0x15f0; add`) keeps the cast. So does every SIGNED member
  *  of a constant element: Thumb's `ldrsb`/`ldrsh` take only a register offset, so agbcc puts the
  *  byte in `mov rK,#k` against the bare pool word (`g_s2[0].v.split.hi` is `mov r0,#0x7; ldrsb
  *  r0,[r1,r0]`), and that register is the same literal sum. */

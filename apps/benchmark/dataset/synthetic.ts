@@ -9495,9 +9495,8 @@ export const SYNTHETIC: SynthSpec[] = [
   //   CONTROLS that must keep the cast (a gate refuses each): pointer member, rank 2, packed, union
   //     element, member array, bitfield, volatile array, enum member. The packed element is laid out
   //     since `packed` is read (proto-context.ts `packs`), and still keeps the cast: its u16 at byte
-  //     1 is read a byte at a time, which no member is. The nested member (t_cn_ry) was a control
-  //     until a member path through a nested struct or union was spelled (`declaredLeaves`), and
-  //     MATCHes either way.
+  //     1 is read a byte at a time, which no member is. The nested member (t_cn_ry) is no control:
+  //     its path is spelled (`declaredLeaves`), and it MATCHes either way.
   // A one-word struct or union element read bare (`struct { s32 a; } g[8]` -> `return g[a0];`) is a
   // noncompile on both sides and is not here.
   //

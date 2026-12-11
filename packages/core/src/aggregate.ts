@@ -143,7 +143,7 @@ function typedFields(
  *  structurer (structuring-options.ts): `aggregateType`'s fields, and a field for each nested struct
  *  or union member that is no array, typed by its own members the same way (a union's at offset 0),
  *  so that every step of a member path through it (`g[i].u.s.m`) types. An access names the
- *  scalar at the end of the path (memory-access.ts `declaredElementMember`); no declaration is
+ *  scalar at the end of the path (memory-access.ts `declaredMemberPath`); no declaration is
  *  printed from these fields, since the declarations block defines the element from its
  *  declaration (declare.ts), and a nested type's `name` (`<element>_<member>`) is never spelled.
  *  Kept apart from `aggregateType`, whose callers read a nested member's lack of a field as its

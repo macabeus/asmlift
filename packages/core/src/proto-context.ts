@@ -137,8 +137,8 @@ export interface ContextGlobals {
    *  `extern struct BgInfo gBgInfo[4];` is `{ spelling: 'struct BgInfo', dims: [4], layout }`. The
    *  structurer reads it to spell an element's member through the declaration (`gBgInfo[i].hOfs`,
    *  structure/memory-access.ts `declaredElementMember`). An array whose element is laid out by an
-   *  attribute other than `packed` (`packs`), has a member this cannot read, or whose inner extent is not a constant is left out;
-   *  so is one declared through an array typedef. The outermost extent is null where the
+   *  attribute other than `packed` (`packs`), has a member this cannot read, or whose inner extent
+   *  is not a constant is left out; so is one declared through an array typedef. The outermost extent is null where the
    *  declaration leaves it unsized (`extern struct S gS[];`). Absent reads as empty: a context
    *  read by an older reader states no element. */
   arrayElements?: ReadonlyMap<string, DeclaredArrayElement>;
@@ -649,13 +649,13 @@ interface QualifierScope {
   read: Map<string, boolean>;
 }
 
-/** Whether any byte of an object of type `t` is volatile (or, for a `const` scope, read-only): the type or an array's element is
- *  qualified, through the typedef names it is built on, or a struct or union in it has such a member.
- *  A pointer ends the walk at its own qualifiers, since what it points at is no byte of the object.
- *  A body that cannot be read, or bodies nested past the bound, is read as volatile: a qualifier
- *  placed where none was declared only keeps a read the compiler may have dropped. A tag with no
- *  body here has no member to qualify.
- *  A name met again while it is being read is a cycle, read as volatile (`once`). */
+/** Whether any byte of an object of type `t` carries the scope's qualifier: the type or an array's
+ *  element is qualified, through the typedef names it is built on, or a struct or union in it has
+ *  such a member. A pointer ends the walk at its own qualifiers, since what it points at is no byte
+ *  of the object. A body that cannot be read, or bodies nested past the bound, is read as
+ *  qualified: a qualifier placed where none was declared only keeps a read the compiler may have
+ *  dropped (`volatile`) or a cast on a store (`const`). A tag with no body here has no member to
+ *  qualify. A name met again while it is being read is a cycle, read as qualified (`once`). */
 function hasQualifiedStorage(t: DeclaredType, scope: QualifierScope, depth: number): boolean {
   if (depth > 32) {
     return true;
@@ -711,7 +711,7 @@ function hasQualifiedStorage(t: DeclaredType, scope: QualifierScope, depth: numb
     `body ${body.from}`,
     () =>
       // a C++ base's members are bytes of the object too, and a base with no body here (one a
-      // namespace defines, which this does not read) is read as volatile
+      // namespace defines, which this does not read) is read as qualified
       bases.some((b) => !definesBody(b, inner) || hasQualifiedStorage(b, inner, depth + 1)) ||
       members.some((m) =>
         // a C++ member typedef or static member is no byte of the object
@@ -788,7 +788,7 @@ const TAG_KEYWORDS: ReadonlySet<string> = new Set(['struct', 'class', 'union', '
 const BASE_WORDS: ReadonlySet<string> = new Set(['public', 'protected', 'private', 'virtual']);
 
 /** `read()`, remembered under `key`. A key met again while it is being read is a cycle no compiler
- *  lays out (`typedef T U; typedef U T;`, which C11 and C++ accept), read as volatile, for the same
+ *  lays out (`typedef T U; typedef U T;`, which C11 and C++ accept), read as qualified, for the same
  *  reason as an unreadable body. */
 function once(scope: QualifierScope, key: string, read: () => boolean): boolean {
   const known = scope.read.get(key);

@@ -142,8 +142,8 @@ function structDecl(tag: string, layout: SymbolStructField[] | undefined, size: 
  *  struct or union inline, and every type spelled so that it needs nothing else declared — a
  *  pointer as `void *`, an enum as an inline enum of its own, a scalar the prelude does not name
  *  as the prelude's type of its width and signedness, and a packed body (`AggregateLayout.packed`)
- *  packed. Its members are what size it, not what is
- *  read of it: no emitted expression names one (aggregate.ts `aggregateType`). */
+ *  marked packed. Its members are what size it, not what is read of it: no emitted expression
+ *  names one (aggregate.ts `aggregateType`). */
 function declaredStructDecl(tag: string, layout: AggregateLayout): string {
   let enums = 0;
   const scalar = (spelling: string): string => {
