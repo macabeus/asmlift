@@ -9717,6 +9717,26 @@ export const SYNTHETIC: SynthSpec[] = [
       candidateContext: `${STRESS_ARRAY_PRELUDE}${decls}`,
     };
   }),
+  // A store to one of two union arms of its width (core ir/types.ts `storeView`): a narrow store
+  // truncates to whichever arm it names, so the first unsigned one is the same object, the rule a
+  // raised union view takes. Compiled at agbcc -O2, the store through `split.hi` (s8) and through
+  // `other.b` (u8) are byte-identical.
+  (() => {
+    const decls =
+      'union __attribute__((packed)) T { struct __attribute__((packed)) { s8 lo; s8 hi; } split; struct __attribute__((packed)) { u8 a; u8 b; } other; };\n' +
+      'struct S3 { u32 p; u16 x; union T v; u8 b; u8 pad[3]; };\nextern struct S3 g_s3[8];';
+    const fn = 'void t_un_twin(u32 i, u8 x) { g_s3[i].v.split.hi = x; g_s3[i].x = 5; }';
+    return {
+      sym: 't_un_twin',
+      src: `${STRESS_ARRAY_PRELUDE}${decls}\n${fn}`,
+      features: ['array', 'global', 'struct', 'field', 'union', 'store', 'variable-index'],
+      toolchains: ['agbcc'],
+      ctx: `${STRESS_ARRAY_PRELUDE}${decls}\nvoid t_un_twin(u32 i, u8 x);`,
+      proto: { ...STRESS_ARRAY_CALLEES, t_un_twin: { params: ['u32', 'u8'], returnsVoid: true } },
+      symbols: STRESS_ARRAY_MAP,
+      candidateContext: `${STRESS_ARRAY_PRELUDE}${decls}`,
+    } satisfies SynthSpec;
+  })(),
   // pokeemerald src/pokemon_icon.c FreeMonIconPalette with its declarations (include/sprite.h,
   // include/pokemon_icon.h): the table index is its own statement, so agbcc loads the table base
   // after it, as a pointer sum would; the declared spelling hoists the base load above the index.
@@ -10694,6 +10714,21 @@ export const SYNTHETIC: SynthSpec[] = [
     features: ['global', 'pointer', 'array', 'struct', 'variable-index'],
     toolchains: ['agbcc'],
     ctx: 'u32 pmrow(s32 i);',
+    symbols: PROBE_GRID_MAP,
+  },
+  {
+    // pmrow's shape with a column past the first row (core structure/memory-access.ts
+    // `pointeeRowElement`): agbcc compiles `[i][15]` as `add #0x17` then `+ (i << 3)` and
+    // `[i + 1][7]` as `add #0xf` then `+ ((i + 1) << 3)`, two objects, so the constant past the
+    // member's first row stays a column, as the one member split (subscriptsFromExtents) reads it.
+    sym: 'pmrowcol',
+    src:
+      'struct Blob2 { u8 unk0; u8 unk1; u8 unk2; u8 unk3; u8 unk4; u8 unk5; u8 unk6; u8 unk7; u8 unk8[6][8]; s32 unk38; };\n' +
+      'extern struct Blob2 *gBlob;\n' +
+      'u32 pmrowcol(s32 i){ return gBlob->unk8[i + 1][7] + gBlob->unk8[i][15]; }',
+    features: ['global', 'pointer', 'array', 'struct', 'variable-index'],
+    toolchains: ['agbcc'],
+    ctx: 'u32 pmrowcol(s32 i);',
     symbols: PROBE_GRID_MAP,
   },
   {
