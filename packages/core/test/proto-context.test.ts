@@ -599,6 +599,24 @@ describe('prototypes from a declaration context', () => {
     expect(p.mkpe?.returnLayout?.members).toEqual([{ name: 'e', type: 'enum E' }]);
   });
 
+  // A packed body is laid out (`packs`), so its `packed: true` must pass the prototype validator:
+  // otherwise the whole entry is dropped and a call to it takes a guessed arity where it declined.
+  test('a packed by-value parameter or return, at any depth, keeps its prototype', () => {
+    const p = prototypesFromContext(
+      `typedef unsigned char u8; typedef unsigned short u16;
+       struct P2 { u8 a; u8 b; } __attribute__((packed)); void takeP2(struct P2 v); struct P2 m2(int);
+       union __attribute__((packed)) U { u16 all; struct __attribute__((packed)) { u8 lo; u8 hi; } split; };
+       struct H { u16 x; union U u; }; struct H mh(int); int other(int);`,
+      'c',
+    );
+    expect(Object.keys(p).sort()).toEqual(['m2', 'mh', 'other', 'takeP2']);
+    expect(p.takeP2?.byValueParams).toEqual([0]);
+    expect(p.takeP2?.byValueLayouts?.[0]?.packed).toBe(true);
+    expect(p.m2?.returnLayout?.packed).toBe(true);
+    expect(p.m2?.params).toEqual(['int']);
+    expect(validatePrototypes(p)).toEqual([]);
+  });
+
   // agbcc reads `__attribute` as `__attribute__` (c-parse.gperf:22-23); compiled, `mkw` below
   // returns in r0, since an attribute on a variable reaches only it
   // compiled, mwcc 4.3 lays `struct { char c; AI a; }` out in 16 bytes after

@@ -1340,13 +1340,16 @@ function layoutProblems(where: string, value: unknown): string[] {
   }
   const problems: string[] = [];
   for (const key of Object.keys(value)) {
-    if (key !== 'kind' && key !== 'members') {
-      problems.push(`${where}: unknown key "${key}" (expected "kind" or "members")`);
+    if (key !== 'kind' && key !== 'members' && key !== 'packed') {
+      problems.push(`${where}: unknown key "${key}" (expected "kind", "members" or "packed")`);
     }
   }
-  const { kind, members } = value as { kind?: unknown; members?: unknown };
+  const { kind, members, packed } = value as { kind?: unknown; members?: unknown; packed?: unknown };
   if (kind !== 'struct' && kind !== 'union') {
     problems.push(`${where}: "kind" must be "struct" or "union"`);
+  }
+  if (packed !== undefined && packed !== true) {
+    problems.push(`${where}: "packed" must be true when given`);
   }
   if (members === undefined) {
     return problems;

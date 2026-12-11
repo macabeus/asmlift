@@ -33,6 +33,19 @@ describe('accepts every form the type allows', () => {
         },
       },
     ],
+    [
+      'a packed struct return, nested packed union included (proto-context lays these out)',
+      {
+        f: {
+          returns: 'struct P',
+          returnLayout: {
+            kind: 'struct',
+            packed: true,
+            members: [{ name: 'u', type: { kind: 'union', packed: true, members: [{ name: 'a', type: 'u16' }] } }],
+          },
+        },
+      },
+    ],
     ['an empty proto — the frontend then guesses, which is a choice not a mistake', { f: {} }],
     ['an empty table', {}],
   ])('%s', (_label, table) => {
@@ -119,6 +132,7 @@ describe('refuses what would otherwise decompile at a guessed arity', () => {
       'a nested layout of no known kind',
       { f: { returnLayout: { kind: 'struct', members: [{ name: 'a', type: { kind: 'x' } }] } } },
     ],
+    ['a packed flag that is not true', { f: { returnLayout: { kind: 'struct', packed: false } } }],
     ['a layout beside a void return', { f: { returnsVoid: true, returnLayout: { kind: 'struct' } } }],
     ['a layout beside a scalar return', { f: { returns: 'u32', returnLayout: { kind: 'union' } } }],
   ])('%s', (_label, table) => {
