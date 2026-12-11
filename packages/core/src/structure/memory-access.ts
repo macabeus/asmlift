@@ -953,7 +953,8 @@ export interface DeclaredMemberAccess {
   readonly isStore: boolean;
   /** the access carries a qualifier, which only a cast has room for */
   readonly qualified: boolean;
-  /** the assembly loaded the array's address before it scaled the index (the order licence) */
+  /** the assembly loaded the array's address before it scaled the index (the order licence); a
+   *  constant element scales no index, so it is base first by construction */
   readonly baseFirst: boolean;
   /** a CONSTANT element `g[K].m` (`declaredConstElement`): K, and whether the assembly added the
    *  byte to the array's own address rather than to a pool word that holds it already */
@@ -961,9 +962,11 @@ export interface DeclaredMemberAccess {
 }
 
 /** Which struct-array member accesses are spelled through the declared array. Every rule but
- *  the last is sound: removed, the spelling names other bytes, reads another value, drops a
- *  qualifier, or (`no-declared-element`) has no element to spell. The last, `base-order`, is a
- *  codegen rule: both spellings name the same bytes, and it keeps the cast where the assembly
+ *  the last two is sound: removed, the spelling names other bytes, reads another value, drops a
+ *  qualifier, stores through a const lvalue, or (`no-declared-element`) has no element to spell.
+ *  The last two are codegen rules, each keeping the cast where nothing says the source wrote the
+ *  declared element: `pool-fold` for a constant byte a pool word may hold, and `base-order`, where
+ *  both spellings name the same bytes, keeps the cast where the assembly
  *  scaled the index before it loaded the array's address, which is the pointer sum's order and not
  *  the ARRAY_REF's (`struct S *p = &g[i]; p->a = x;` compiles that way, and its lift through the
  *  cast is IDENTICAL while `g[i].a` moves the base load ahead of the scale).
@@ -1017,9 +1020,8 @@ export const DECLARED_MEMBER_GATES: readonly Gate<DeclaredMemberAccess>[] = [
     why: 'a constant element outside the declared extent names no element of the array',
     sound: true,
     guardedBy: 'declared-element-member.test.ts: a constant element past the declared extent keeps the cast',
-    rejects: (c) =>
-      c.constant !== undefined &&
-      (c.constant.index < 0 || (c.element?.extent != null && c.constant.index >= c.element.extent)),
+    // `declaredConstElement` builds no negative index; an unsized array bounds nothing
+    rejects: (c) => c.constant !== undefined && c.constant.index >= (c.element?.extent ?? Infinity),
   },
   {
     id: 'stride',
@@ -1065,7 +1067,7 @@ export const DECLARED_MEMBER_GATES: readonly Gate<DeclaredMemberAccess>[] = [
     why: "the asm scaled the index before it loaded the array's address: the pointer sum's order, which the cast reproduces and the declared array's ARRAY_REF (base first) does not",
     sound: false,
     guardedBy: 'declared-element-member.test.ts: an element reached through a pointer to it keeps the cast',
-    rejects: (c) => c.constant === undefined && !c.baseFirst,
+    rejects: (c) => !c.baseFirst,
   },
 ];
 
