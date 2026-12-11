@@ -213,8 +213,10 @@ export function inlineConstBases(sfn: SFn): SFn | null {
 // anything mentions it, and its address is never taken, so every read sees the constant's value
 // converted to the local's type. Each read becomes exactly that value of exactly that type: a
 // narrower-than-int local promotes to `int` at every read, so the truncated value as an `int`
-// literal reads the same; an `s32` local is the literal itself; a `u32` local keeps its
-// unsignedness through a cast, since a bare literal would turn `x > v` signed against an `s32` x.
+// literal reads the same; an `s32` local is the literal itself, save INT_MIN, which C has no `int`
+// literal for (`-2147483648` is unsigned in C89) and which is read through an `(s32)` cast; a `u32`
+// local keeps its unsignedness through a cast, since a bare literal would turn `x > v` signed against
+// an `s32` x.
 interface ConstCtx {
   isInt: boolean;
   objectVolatile: boolean;
@@ -287,7 +289,11 @@ function readOfConst(type: Extract<SFn['locals'][number]['type'], { kind: 'int' 
     return { k: 'const', value: type.signed && m >= 1 << (w - 1) ? m - (1 << w) : m };
   }
   if (type.signed) {
-    return { k: 'const', value: value | 0 };
+    const v = value | 0;
+    // INT_MIN has no `int` literal in C: `-2147483648` is unary minus on an UNSIGNED 2147483648
+    // (C89 types a decimal past INT_MAX `unsigned long`), and every signed operation it reached
+    // would turn unsigned. The cast reads it back as the `s32` the local held.
+    return v === -0x80000000 ? { k: 'cast', to: type, e: { k: 'const', value: v } } : { k: 'const', value: v };
   }
   return { k: 'cast', to: type, e: { k: 'const', value: value >>> 0 } };
 }

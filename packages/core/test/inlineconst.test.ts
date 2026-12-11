@@ -54,6 +54,22 @@ test('a narrow local reads the value its type stores', () => {
   expect((retOf(u) as Extract<Expr, { k: 'bin' }>).r).toEqual({ k: 'const', value: 0x2345 });
 });
 
+test('an s32 local holding INT_MIN reads through an (s32) cast, since `-2147483648` is unsigned in C', () => {
+  const out = inlineConstScalars(fn(T.s(32), [set(-0x80000000), ...reads()]))!;
+  expect((retOf(out) as Extract<Expr, { k: 'bin' }>).r).toEqual({
+    k: 'cast',
+    to: T.s(32),
+    e: { k: 'const', value: -0x80000000 },
+  });
+  // the same value stored as 0x80000000 reads the same
+  const hi = inlineConstScalars(fn(T.s(32), [set(0x80000000), ...reads()]))!;
+  expect((retOf(hi) as Extract<Expr, { k: 'bin' }>).r).toEqual({
+    k: 'cast',
+    to: T.s(32),
+    e: { k: 'const', value: -0x80000000 },
+  });
+});
+
 test('a pointer or unknown-typed local is not a scalar constant', () => {
   expect(inlineConstScalars(fn(T.ptr(T.u(16)), [set(0x4000208), ...reads()]))).toBeNull();
   expect(inlineConstScalars(fn({ kind: 'unknown', width: 32 }, [set(5), ...reads()]))).toBeNull();

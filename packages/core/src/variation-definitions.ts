@@ -1586,7 +1586,8 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       'use, the callee-saved register the compiler kept it in. A literal written at each use is folded into ' +
       'that same register when the compiler reuses it past a call in the other arm of an `if`, or hoists a ' +
       "loop's literal bound out of a loop that calls, so the assembly does not say the source named it. A " +
-      '`u32` local keeps its unsignedness as a cast on each literal.',
+      '`u32` local keeps its unsignedness as a cast on each literal, and an `s32` INT_MIN reads through an ' +
+      '`(s32)` cast, since C has no `int` literal for it.',
     compilerBehavior:
       "The local's assignment is a statement of its own, so the constant is loaded where it stands; a " +
       'literal is loaded where the compiler first needs it, after the work ahead of it.',
