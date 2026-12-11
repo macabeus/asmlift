@@ -1587,11 +1587,18 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       'that same register when the compiler reuses it past a call in the other arm of an `if`, or hoists a ' +
       "loop's literal bound out of a loop that calls, so the assembly does not say the source named it. A " +
       '`u32` local keeps its unsignedness as a cast on each literal, and an `s32` INT_MIN reads through an ' +
-      '`(s32)` cast, since C has no `int` literal for it.',
+      '`(s32)` cast. With two or three such locals each proper subset is its own candidate too ' +
+      '(`inlineconst-v2`), since the source may name one constant and write another as a literal.',
     compilerBehavior:
       "The local's assignment is a statement of its own, so the constant is loaded where it stands; a " +
       'literal is loaded where the compiler first needs it, after the work ahead of it.',
     offeredWhen: { judges: 'each integer local holding a constant', gates: ['INLINECONST_GATES'] },
+    subject: {
+      meaning:
+        'The locals written as their constant, joined by hyphens: `inlineconst-v2` deletes only `v2`. With no ' +
+        'subject every eligible local is deleted. Subsets are enumerated up to three eligible locals.',
+      examples: ['inlineconst-v2', 'inlineconst-v0-v2'],
+    },
     example: {
       compiler: 'agbcc',
       unit: 'extern s32 D(s32 *); extern void S(s32 *, u32); s32 example(u32 a, s32 *p) { u32 v; u32 k; @ }',

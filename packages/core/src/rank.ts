@@ -46,7 +46,12 @@ import { armDisjointCandidates, coalesceCandidates } from './l3/coalesce';
 import type { Gate } from './l3/gates';
 import type { HoistPlacement } from './l3/hoist';
 import { homeSplitTag, homeSplitWithholds, splitHomeBases } from './l3/homesplit';
-import { inlinableConstBases, inlineConstBases, inlineConstScalars } from './l3/inlinebase';
+import {
+  inlinableConstBases,
+  inlineConstBases,
+  inlineConstScalars,
+  inlineConstSubsetCandidates,
+} from './l3/inlinebase';
 import { integerCells } from './l3/intcell';
 import { mulFirstSums } from './l3/mulfirst';
 import { nearBaseClusters } from './l3/nearbase';
@@ -1702,6 +1707,7 @@ export function enumerateCandidates(
     // agbcc CSEs a literal written twice into one register past a sibling arm's call (pokeemerald
     // GiveBerryPowder) and hoists a loop's literal bound into one, so the name is not in the asm.
     respell(['inlineconst'], () => inlineConstScalars(sfn));
+    // Its per-local subsets ride with `/volatile`'s below, where `respellEach` is in scope.
     // `/scopebase` — name a reused global base at the INNERMOST scope holding its uses
     // (l3/scopebase.ts). Distinct from basecse's function-top hoist, which the default already
     // carries: this one fires exactly where that placement would extend a live range the
@@ -1803,6 +1809,10 @@ export function enumerateCandidates(
       () => sfn,
       (s) => volatileSubsetCandidates(s),
     );
+    // `/inlineconst`'s per-local SUBSETS, for the same reason: which constants the source named is
+    // per constant, so a function naming one and writing another as a literal is matched only by
+    // the candidate deleting the one (l3/inlinebase.ts carries the ≤3 cap).
+    respellEach([], 'inlineconst', () => sfn, inlineConstSubsetCandidates);
     respell(['indexed'], () => reindexWalks(sfn));
     respell(['indexed', 'volatile'], () => {
       const kept = new Set<string>();

@@ -3897,6 +3897,24 @@ export const SYNTHETIC: SynthSpec[] = [
       's32 constarm(u32 amt);',
     proto: { dec: { params: 1 }, set: { params: 2, returnsVoid: true } },
   },
+  // TWO CONSTANTS, ONE NAMED AND ONE A LITERAL (`/inlineconst`'s per-local subsets,
+  // l3/inlinebase.ts): the source holds 88888 in `k` and writes 99999 at both reads, and the default
+  // names both, the second inside the else arm where its first consumer sits. Only the candidate
+  // deleting the one local reaches the literal's schedule (`inlineconst-v<n>`), and only the gate
+  // that admits an assignment whose later statements in its arm hold every read reaches that local.
+  {
+    sym: 'constpair',
+    src:
+      's32 dec(u32 *p);\n' +
+      'void set(u32 *p, u32 v);\n' +
+      's32 constpair(u32 amt, u32 *p){ u32 w, v, k; k = 88888; w = dec(p) + amt;' +
+      ' if (w > k) { set(p, k); return 0; } v = dec(p) + amt;' +
+      ' if (v > 99999) { set(p, 99999); return 2; } set(p, v); return 1; }',
+    features: ['value-home', 'branch'],
+    toolchains: FIVE,
+    ctx: 's32 dec(u32 *p);\nvoid set(u32 *p, u32 v);\ns32 constpair(u32 amt, u32 *p);',
+    proto: { dec: { params: 1 }, set: { params: 2, returnsVoid: true } },
+  },
   // A LITERAL LOOP BOUND IN A LOOP THAT CALLS (`/inlineconst`, l3/inlinebase.ts): loop.c hoists the
   // invariant bound into a callee-saved register, so the default names it (`v = 299`), and agbcc
   // loads the literal's register through `r0` where the named one is loaded straight into `r5`.

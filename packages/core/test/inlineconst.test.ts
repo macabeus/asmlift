@@ -1,16 +1,17 @@
 // The `/inlineconst` variation (l3/inlinebase.ts): an integer local holding one constant is deleted
 // and the constant written at each read, the scalar side of `/inlinebase`. These pin the gates (one
-// bare `const` assignment at the body's top level, nothing earlier mentions it, no address taken,
-// not volatile, read at least once), the value and type each read becomes, and the end-to-end shape
-// the default names and this candidate inlines (pokeemerald GiveBerryPowder).
+// bare `const` assignment whose later statements in its own list hold every read, no address taken,
+// not volatile, read at least once), the value and type each read becomes, the per-local subsets,
+// and the end-to-end shape the default names and this candidate inlines (pokeemerald
+// GiveBerryPowder).
 import { expect, test } from 'vitest';
 
 import { type IrType, T } from '../src/ir/types';
 import { type Expr, type SFn, type Stmt } from '../src/l3/ast';
-import { inlineConstScalars } from '../src/l3/inlinebase';
+import { inlineConstScalars, inlineConstSubsetCandidates } from '../src/l3/inlinebase';
 import { enumerateCandidates } from '../src/rank';
 import { ARMV4T_AGBCC } from '../src/target';
-import { joinVariations } from '../src/variation-tokens';
+import { joinVariations, withSubject } from '../src/variation-tokens';
 
 const fn = (type: IrType, body: Stmt[], extra: Partial<SFn['locals'][number]> = {}): SFn => ({
   name: 'f',
@@ -87,9 +88,71 @@ test('a scalar assigned twice is not one constant', () => {
   expect(inlineConstScalars(inc)).toBeNull();
 });
 
-test('a scalar assigned below the top level may not hold the constant on every path', () => {
+test('a scalar assigned in an arm and read after the arm declines', () => {
   const s = fn(T.s(32), [{ k: 'if', cond: a0, then: [set(5)], else: [] }, ...reads()]);
   expect(inlineConstScalars(s)).toBeNull();
+  // and a read in the condition of a loop whose body assigns it runs before the assignment
+  const loop = fn(T.s(32), [
+    { k: 'while', cond: k, body: [set(5), ...reads().slice(0, 1)] },
+    { k: 'return', value: a0 },
+  ]);
+  expect(inlineConstScalars(loop)).toBeNull();
+});
+
+test('a scalar assigned in an arm whose later statements hold every read is written as the constant there', () => {
+  const s = fn(T.s(32), [
+    { k: 'if', cond: a0, then: [set(5), ...reads()], else: [] },
+    { k: 'return', value: a0 },
+  ]);
+  const out = inlineConstScalars(s)!;
+  expect(out.locals).toEqual([]);
+  const arm = (out.body[0] as Extract<Stmt, { k: 'if' }>).then;
+  expect(arm).toHaveLength(2);
+  expect((arm[1] as Extract<Stmt, { k: 'return' }>).value).toEqual({
+    k: 'bin',
+    op: '>',
+    l: a0,
+    r: { k: 'const', value: 5 },
+  });
+  // and in a loop body, which re-runs the assignment ahead of its reads on every iteration
+  const loop = fn(T.s(32), [
+    { k: 'while', cond: a0, body: [set(5), ...reads().slice(0, 1)] },
+    { k: 'return', value: a0 },
+  ]);
+  expect(inlineConstScalars(loop)!.locals).toEqual([]);
+});
+
+test('a scalar assigned as a `for` init stands in no statement list and declines', () => {
+  const s = fn(T.s(32), [
+    { k: 'for', init: set(5), cond: { k: 'bin', op: '<', l: a0, r: k }, inc: [], body: [] },
+    { k: 'return', value: a0 },
+  ]);
+  expect(inlineConstScalars(s)).toBeNull();
+});
+
+test('two constant locals give each proper subset as its own candidate, named by its locals', () => {
+  const j: Expr = { k: 'var', name: 'j' };
+  const s: SFn = {
+    ...fn(T.s(32), []),
+    locals: [
+      { name: 'k', type: T.s(32) },
+      { name: 'j', type: T.s(32) },
+    ],
+    body: [
+      set(5),
+      { k: 'assign', name: 'j', value: { k: 'const', value: 7 } },
+      { k: 'exprstmt', value: { k: 'call', fn: 'g', args: [k, j] } },
+      { k: 'return', value: { k: 'bin', op: '+', l: k, r: j } },
+    ],
+  };
+  const subsets = inlineConstSubsetCandidates(s);
+  expect(subsets.map((c) => c.merged)).toEqual(['k', 'j']);
+  // a subject is any locals' names, since a constant's local need not be a `v<n>`
+  expect(withSubject('inlineconst', 'k-j')).toBe('inlineconst-k-j');
+  expect(subsets.map((c) => c.sfn.locals.map((l) => l.name))).toEqual([['j'], ['k']]);
+  expect(inlineConstScalars(s, new Set(['j']))!.locals.map((l) => l.name)).toEqual(['k']);
+  // one qualifying local has no proper subset: the plain candidate is the whole
+  expect(inlineConstSubsetCandidates(fn(T.s(32), [set(5), ...reads()]))).toEqual([]);
 });
 
 test('a scalar read in a loop above its assignment declines', () => {
