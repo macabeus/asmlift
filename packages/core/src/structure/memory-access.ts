@@ -568,7 +568,10 @@ function pointeeElement(
  *  base (`add r0, #0xf` and then the scaled index) for `gPtr->levelInfo[i][7]`, and takes the cast
  *  form's constant into the load's displacement (`ldrb r0, [r1, #0xf]`), so only an element read at
  *  its own byte 0 is spelled. gcc 2.7.2 and gcc2.7.2kmc put the constant in the displacement for
- *  both spellings, so a lift of theirs keeps the cast. */
+ *  both spellings, so a lift of theirs keeps the cast. That is a known gap on gcc 2.7.2 (-O1), where
+ *  the two are still two objects: the member form loads `gPtr` after the index scale, the cast
+ *  before it, so a source that wrote the member does not match. Telling them apart there needs
+ *  that order as evidence, not this channel. */
 function pointeeRowElement(
   baseExpr: Expr,
   idxExpr: Expr,
@@ -910,8 +913,11 @@ export function memAccess(
 // after the index scale. The cast form still matches through a pointer local assigned at first use,
 // the `first-use` placement ORDERBASE_HOISTS withholds (rank-variations.ts); the declared spelling
 // is the source's own reading and needs no extra candidate. It is taken only where it names the
-// bytes and the value the cast form does, on agbcc alone (`arrayShapeFromStride`; other compilers
-// unmeasured). Each refusal is a row of DECLARED_MEMBER_GATES, and the access then keeps the cast.
+// bytes and the value the cast form does, on agbcc alone (`arrayShapeFromStride`). The MIPS
+// compilers make two objects of the pair too (gcc 2.7.2 -O1 stores `g[i].vis` as `sb a1,g+16(v0)`,
+// %hi/%lo of the symbol around the scaled index, where the cast first materialises `la g`), but the
+// order licence below is agbcc's, and no MIPS evidence rule exists yet, so their lifts keep the
+// cast. Each refusal is a row of DECLARED_MEMBER_GATES, and the access then keeps the cast.
 
 /** One struct-array member access the declared spelling `g[i].member` is asked of. */
 export interface DeclaredMemberAccess {

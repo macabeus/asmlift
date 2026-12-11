@@ -124,7 +124,9 @@ function contextPointersOf(
  *  the builder, and a project context declares hundreds of arrays. Empty spreads
  *  nothing, so a lift with no such array gets the options it had. None on a target whose subscript
  *  of a declared array is not shown to be another object than the cast's (`arrayShapeFromStride`):
- *  the declared spelling is measured on agbcc alone. */
+ *  the declared spelling is built on agbcc alone. gcc 2.7.2, gcc2.7.2kmc and ido7.1 compile it as
+ *  another object too (structure/memory-access.ts, before DeclaredMemberAccess), but the gates'
+ *  order licence is agbcc's, so those targets keep the cast until they have their own. */
 const ELEMENTS = new WeakMap<
   ContextGlobals,
   Map<
