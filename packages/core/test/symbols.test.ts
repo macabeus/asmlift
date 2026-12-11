@@ -1148,6 +1148,20 @@ describe('a POINTER global with a known POINTEE spells the interior as gPtr->mem
     expect(src).toContain('gPtr->grid[a0][15]');
   });
 
+  // agbcc -O2's code for `gP->m[i][1][3]` and `gP->m[i][2][3]` against `struct { u8 a; u8 m[2][3][4];
+  // } *gP` (m at byte 1): `add #0x8` and `add #0xc`, then `+ i * 12`. A constant row inside the
+  // element is the same address folded into the same add, and is spelled in its extent, not
+  // folded into the column past it (`[i][0][7]`).
+  const rank3At1 = [{ name: 'm', offset: 1, size: 24, elemSize: 1, elemSigned: false, length: 24, dims: [2, 3, 4] }];
+  const RANK3 = (k: number) =>
+    '\tldr\tr1, .L1\n\tldr\tr2, [r1]\n\tlsl\tr1, r0, #0x1\n\tadd\tr1, r1, r0\n\tlsl\tr1, r1, #0x2\n' +
+    `\tadd\tr2, r2, #0x${k.toString(16)}\n\tadd\tr2, r2, r1\n\tldrb\tr0, [r2]\n\tbx\tlr\n.L1:\n\t.word\t0x03001234\n`;
+
+  test('a rank-3 row element spells its constant row inside the extent, not past the column', () => {
+    expect(run('f', RANK3(8), mapOf([[0x03001234, pointee(rank3At1)]]))).toContain('gPtr->m[a0][1][3]');
+    expect(run('f', RANK3(12), mapOf([[0x03001234, pointee(rank3At1)]]))).toContain('gPtr->m[a0][2][3]');
+  });
+
   test('a row element whose constant rides the load displacement, or another stride, keeps the cast', () => {
     expect(run('f', DISPLACED, mapOf([[0x03001234, pointee(rowAt8)]]))).not.toContain('->grid');
     // rows of 4 are not the 8-byte element the asm strides by

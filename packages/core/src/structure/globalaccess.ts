@@ -318,18 +318,44 @@ export function subscriptsFromExtents(
   const terms: { e: Expr; sign: 1 | -1 }[] = [];
   addTerms(residual, 1, terms);
   const taken = new Set<number>();
+  const free: boolean[] = [];
   const lead = strides.map((stride): Expr => {
     for (let i = 0; i < terms.length; i++) {
       const x = taken.has(i) || terms[i].sign !== 1 ? null : scaledBy(terms[i].e, stride);
       if (x) {
         taken.add(i);
+        free.push(false);
         return x;
       }
     }
+    free.push(true);
     return { k: 'const', value: 0 };
   });
   if (needRecovered && taken.size === 0) {
     return null;
+  }
+  // A residual left wholly CONSTANT is one address however it is split, so it is spelled inside the
+  // declared extents where it fits: down through the leading subscripts no term rode, each in its
+  // own extent, the column last (`[i][1][3]` for `i * 12 + 7` on a `[2][3][4]`, not `[i][0][7]`).
+  // A constant that cannot fit, as past a row a term holds (`[i][15]` on an `[6][8]`), stays the
+  // column it was: a row carried there is another object on agbcc.
+  const rest = terms.every((t, i) => taken.has(i) || t.e.k === 'const')
+    ? terms.reduce((a, t, i) => (taken.has(i) || t.e.k !== 'const' ? a : a + t.sign * t.e.value), 0)
+    : 0;
+  if (rest > 0 && Number.isSafeInteger(rest)) {
+    let left = rest;
+    const rows = lead.map((e, p): Expr | null => {
+      if (!free[p]) {
+        return e;
+      }
+      const q = Math.floor(left / strides[p]);
+      left -= q * strides[p];
+      return p === 0 || q < inner[p - 1] ? { k: 'const', value: q } : null;
+    });
+    const col = left / width;
+    if (left !== rest && rows.every((r) => r !== null) && Number.isInteger(col) && col < inner[inner.length - 1]) {
+      return { lead: rows as Expr[], idx: { k: 'const', value: col } };
+    }
   }
   let sum: Expr = { k: 'const', value: 0 };
   for (const [i, t] of terms.entries()) {
