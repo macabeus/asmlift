@@ -8,7 +8,7 @@ import { Fn, defOpMap } from '../src/ir/core';
 import { applyIdiomPatterns, decompile, liftStamped, raiseRecovered } from '../src/pipeline';
 import { seedNarrowStoreSigns, storedConstantSign } from '../src/raise/storesign';
 import { bareGlobalAccessFacts } from '../src/rank-declare';
-import { MIPS_GCC, TargetDescription } from '../src/target';
+import { ARMV4T_AGBCC, MIPS_GCC, TargetDescription } from '../src/target';
 
 test('the register a narrow constant was materialized into says which lvalue type it was converted to', () => {
   // [value, width, sign]
@@ -334,4 +334,151 @@ test("a struct-array element's field its load declared is not spelled for a stor
   expect(src).toContain(' u16 field_2;');
   expect(src).toContain('    ((s16 *)(a0 + a1))[1] = -104;\n');
   expect(src).toContain('    a0[a1].field_4 = 0;\n');
+});
+
+// A NARROW READ-MODIFY-WRITE OF ONE CELL (`seedRmwCellSigns`): the constant of the op carries the
+// cell's signedness on agbcc, both ways. Bodies as agbcc compiles them at the canonical flags:
+// `struct S { u8 pad[0x2d]; T b; }; void g(void); void f(struct S *p) { g(); p->b OP= K; g(); }`.
+const thumb = (...body: string[]) =>
+  [
+    '\t.code\t16',
+    '.text',
+    '\t.globl\tf',
+    '\t.thumb_func',
+    'f:',
+    '\tpush\t{r4, lr}',
+    '\tadd\tr4, r0, #0',
+    '\tbl\tg',
+    '\tadd\tr4, r4, #0x2d',
+    ...body.map((l) => `\t${l}`),
+    '\tbl\tg',
+    '\tpop\t{r4}',
+    '\tpop\t{r0}',
+    '\tbx\tr0',
+    '',
+  ].join('\n');
+const G = { prototypes: { g: { params: [], returnsVoid: true } } };
+const rmw = (asm: string, target: TargetDescription = ARMV4T_AGBCC) => {
+  const fn: Fn = liftStamped('f', asm, target, G.prototypes, undefined, undefined, undefined);
+  applyIdiomPatterns(fn, target);
+  raiseRecovered(fn, target);
+  return fn.blocks.flatMap((b) =>
+    b.ops.filter((o) => o.opcode === 'store' || o.opcode === 'load').map((o) => `${o.opcode}:${o.attrs.signed}`),
+  );
+};
+// s8 `&= -16` (also s8 `&= 0xf0` and a 4-bit bitfield store) / u8 `&= -16` or `&= 0xf0`
+const S8_AND = thumb('ldrb\tr1, [r4]', 'mov\tr0, #0x10', 'neg\tr0, r0', 'and\tr0, r0, r1', 'strb\tr0, [r4]');
+const U8_AND = thumb('ldrb\tr1, [r4]', 'mov\tr0, #0xf0', 'and\tr0, r0, r1', 'strb\tr0, [r4]');
+const withoutReading: TargetDescription = {
+  ...ARMV4T_AGBCC,
+  compilerBehaviors: { ...ARMV4T_AGBCC.compilerBehaviors, rmwConstantTakesCellSign: undefined },
+};
+
+test("a same-cell read-modify-write's constant stamps the cell's signedness on its load and its store", () => {
+  expect(rmw(S8_AND)).toEqual(['load:true', 'store:true']);
+  expect(rmw(U8_AND)).toEqual(['load:false', 'store:false']);
+  // s8 `|= 0x80` / `^= 0x80`: `mov #0x80; neg`
+  expect(rmw(thumb('ldrb\tr0, [r4]', 'mov\tr1, #0x80', 'neg\tr1, r1', 'orr\tr0, r0, r1', 'strb\tr0, [r4]'))).toEqual([
+    'load:true',
+    'store:true',
+  ]);
+  expect(rmw(thumb('ldrb\tr0, [r4]', 'mov\tr1, #0x80', 'eor\tr0, r0, r1', 'strb\tr0, [r4]'))).toEqual([
+    'load:false',
+    'store:false',
+  ]);
+  const src = (asm: string) => decompile('f', asm, ARMV4T_AGBCC, G).source;
+  expect(src(S8_AND)).toContain('void f(s8 *a0) {\n    g();\n    *(a0 + 45) = -16 & *(a0 + 45);\n');
+  expect(src(U8_AND)).toContain('void f(u8 *a0) {\n    g();\n    *(a0 + 45) = 240 & *(a0 + 45);\n');
+});
+
+test('refusals: the target, the sign bit, another cell, another reader, an effect between', () => {
+  expect(rmw(S8_AND, withoutReading)).toEqual(['load:false', 'store:undefined']);
+  // `&= 0x7f`: the narrow sign bit is clear, both types materialize it alike
+  expect(rmw(thumb('ldrb\tr1, [r4]', 'mov\tr0, #0x7f', 'and\tr0, r0, r1', 'strb\tr0, [r4]'))).toEqual([
+    'load:false',
+    'store:undefined',
+  ]);
+  // `p->b = p->c & 0xf0` (s8 b, u8 c): the load is another cell
+  expect(
+    rmw(thumb('ldrb\tr1, [r4, #1]', 'mov\tr0, #0x10', 'neg\tr0, r0', 'and\tr0, r0, r1', 'strb\tr0, [r4]')),
+  ).toEqual(['load:false', 'store:undefined']);
+  // the loaded value read again (`t = p->b; p->b = t & -16; p->c = t;`)
+  expect(
+    rmw(
+      thumb(
+        'ldrb\tr1, [r4]',
+        'mov\tr0, #0x10',
+        'neg\tr0, r0',
+        'and\tr0, r0, r1',
+        'strb\tr0, [r4]',
+        'strb\tr1, [r4, #1]',
+      ),
+    ),
+  ).toEqual(['load:false', 'store:undefined', 'store:undefined']);
+  // a store between the read and the write
+  expect(
+    rmw(
+      thumb(
+        'ldrb\tr1, [r4]',
+        'mov\tr2, #0',
+        'strb\tr2, [r4, #1]',
+        'mov\tr0, #0x10',
+        'neg\tr0, r0',
+        'and\tr0, r0, r1',
+        'strb\tr0, [r4]',
+      ),
+    ),
+  ).toEqual(['load:false', 'store:undefined', 'store:undefined']);
+  // a nested op: `p->b = (p->b | 1) & -16`
+  expect(
+    rmw(
+      thumb(
+        'ldrb\tr1, [r4]',
+        'mov\tr2, #1',
+        'orr\tr1, r1, r2',
+        'mov\tr0, #0x10',
+        'neg\tr0, r0',
+        'and\tr0, r0, r1',
+        'strb\tr0, [r4]',
+      ),
+    ),
+  ).toEqual(['load:false', 'store:undefined']);
+
+  // one constant register for two neighbouring cells, the second RMW nested (`-4 &`, then `-4 &` and
+  // `| 1`: kl2dct sub_0804DEF4's two bitfields)
+  expect(
+    rmw(
+      thumb(
+        'ldrb\tr2, [r4]',
+        'mov\tr1, #0x4',
+        'neg\tr1, r1',
+        'add\tr0, r1, #0',
+        'and\tr0, r0, r2',
+        'strb\tr0, [r4]',
+        'ldrb\tr0, [r4, #1]',
+        'and\tr1, r1, r0',
+        'mov\tr0, #1',
+        'orr\tr1, r1, r0',
+        'strb\tr1, [r4, #1]',
+      ),
+    ),
+  ).toEqual(['load:false', 'store:undefined', 'load:false', 'store:undefined']);
+  // another access overlapping the cell's bytes: a half RMW, then its low byte RMW'd (kl2dct
+  // sub_0804CBFC)
+  expect(
+    rmw(
+      thumb(
+        'ldrh\tr1, [r4]',
+        'mov\tr0, #0x10',
+        'neg\tr0, r0',
+        'and\tr0, r0, r1',
+        'strh\tr0, [r4]',
+        'ldrb\tr1, [r4]',
+        'mov\tr0, #0x8',
+        'neg\tr0, r0',
+        'and\tr0, r0, r1',
+        'strb\tr0, [r4]',
+      ),
+    ),
+  ).toEqual(['load:false', 'store:undefined', 'load:false', 'store:undefined']);
 });

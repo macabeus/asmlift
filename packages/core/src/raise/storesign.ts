@@ -35,7 +35,9 @@
 // or one only returned. Its register is the variable's, not the lvalue's, so the stamp can name a
 // type the source did not declare (`s16 *` there). It is not refused because nothing tells it
 // apart from a literal, and the spelling it gives recompiles to the register the target holds.
+import { constWord } from '../ir/bits';
 import { Fn, Op, Value, defOpMap } from '../ir/core';
+import { opSig } from '../ir/opcodes';
 import type { TargetDescription } from '../target';
 
 /** THE view a store's lvalue is seeded at, `width` bytes wide (`width` for a `store`, `elemSize`
@@ -69,9 +71,14 @@ export function storedConstantSign(value: number, width: number): boolean | null
   return reg === (low << (32 - bits)) >> (32 - bits) ? true : null;
 }
 
-/** Stamp `signed` on every narrow `store` whose stored constant witnesses its lvalue's signedness.
- *  Returns how many it stamped. */
+/** Stamp `signed` on every narrow `store` whose stored constant witnesses its lvalue's signedness,
+ *  then on every read-modify-write whose constant does ({@link seedRmwCellSigns}). Returns how many
+ *  stores it stamped. */
 export function seedNarrowStoreSigns(fn: Fn, target: TargetDescription): number {
+  return seedStoredConstantSigns(fn, target) + seedRmwCellSigns(fn, target);
+}
+
+function seedStoredConstantSigns(fn: Fn, target: TargetDescription): number {
   if (target.compilerBehaviors.narrowStoreConstantTakesLvalueType !== true) {
     return 0;
   }
@@ -120,6 +127,110 @@ export function seedNarrowStoreSigns(fn: Fn, target: TargetDescription): number 
   }
   return n;
 }
+
+// A NARROW READ-MODIFY-WRITE OF ONE CELL carries the cell's signedness in its constant on a compiler
+// that declares `compilerBehaviors.rmwConstantTakesCellSign` (target.ts says what was measured):
+//
+//     s8 b;  p->b &= -16;      ldrb / mov #16; neg / and / strb   →  and(load, -16)   →  signed
+//     u8 b;  p->b &= -16;      ldrb / mov #0xf0    / and / strb   →  and(load, 240)   →  unsigned
+//
+// The store is stamped as the seed above stamps one, and so is the LOAD: the frontend lifts the
+// `ldrb` as an unsigned load whatever the cell is, and raise/structs.ts lets a load's signedness
+// beat a store's stamp. Re-reading the load sign-extended changes no stored byte — its only reader
+// is the op, whose only reader is the store, which keeps the low `width` bytes, and those do not
+// depend on the extension (`and`/`or`/`xor` are bitwise). Hence the refusals:
+//   - the target does not declare the behavior;
+//   - the store already carries `signed`, or it is a word store;
+//   - the stored value is not `and`/`or`/`xor` of a `load` and a constant — any word `constWord`
+//     computes: agbcc builds -16 as `mov #16; neg`, or as `sub r1, #17` off a register holding 1 —
+//     with the load read by nothing else and the op read by nothing but the store: a nested op, a
+//     load or an op something else reads;
+//   - the constant's register is read again: agbcc materializes one constant for several RMWs of
+//     neighbouring cells, and where one of them is refused (kl2dct `sub_0804DEF4`: `-4 &` a byte,
+//     then `-4 &` and `| 1` the next one, two bitfields) a stamp on the other alone spells the pair
+//     at two signednesses, which recompiles to neither;
+//   - the load is not of the SAME cell — the same base value, offset and width — or it is in
+//     another block, or an op with an effect runs between it and the store: only the read and the
+//     write of one cell, back to back, is the RMW the behavior was measured on. `p->b = p->c & 0xf0`
+//     (s8 b, u8 c) is `mov #0xf0` on agbcc;
+//   - the load sign-extends and the constant says unsigned: the load's own extension is a reading
+//     too, and the constant does not overrule it;
+//   - any other access through the same base overlaps the cell's bytes: the stamp would retype a
+//     cell that access reads or writes too, or split it from a wider or narrower view of the same
+//     bytes (kl2dct `sub_0804CBFC`: a `u16` bitfield cleared with `0xfffff807`, then the low byte of
+//     the same half RMW'd, where an `s16` half beside a `u8` byte spells worse than the two unsigned);
+//   - the constant's narrow sign bit is clear, or it is neither extension of its low bits
+//     (`storedConstantSign`).
+/** Stamp `signed` on the store and the load of every narrow same-cell read-modify-write whose
+ *  constant witnesses the cell's signedness. Returns how many stores it stamped. */
+export function seedRmwCellSigns(fn: Fn, target: TargetDescription): number {
+  if (target.compilerBehaviors.rmwConstantTakesCellSign !== true) {
+    return 0;
+  }
+  const defs = defOpMap(fn);
+  const uses = new Map<Value, number>();
+  const bump = (v: Value) => uses.set(v, (uses.get(v) ?? 0) + 1);
+  // base → every constant-offset load and store through it
+  const accessesOf = new Map<Value, Op[]>();
+  for (const b of fn.blocks) {
+    for (const op of b.ops) {
+      op.operands.forEach(bump);
+      op.successors.forEach((s) => s.args.forEach(bump));
+      if (op.opcode === 'load' || op.opcode === 'store') {
+        (accessesOf.get(op.operands[0]) ?? accessesOf.set(op.operands[0], []).get(op.operands[0])!).push(op);
+      }
+    }
+  }
+  const overlaps = (a: Op, b: Op) => {
+    const [ao, aw, bo, bw] = [a.attrs.off, a.attrs.width, b.attrs.off, b.attrs.width] as number[];
+    return ao < bo + bw && bo < ao + aw;
+  };
+  const constOf = (v: Value): number | null => constWord({ defs }, v);
+  let n = 0;
+  for (const b of fn.blocks) {
+    b.ops.forEach((store, at) => {
+      const width = store.attrs.width as number;
+      if (store.opcode !== 'store' || store.attrs.signed !== undefined || (width !== 1 && width !== 2)) {
+        return;
+      }
+      const op = defs.get(store.operands[1]);
+      if (!op || !RMW_OPS.has(op.opcode) || uses.get(op.results[0]) !== 1) {
+        return;
+      }
+      const sides = op.operands.map((v) => ({ v, load: defs.get(v), k: constOf(v) }));
+      const load = sides.find((x) => x.load?.opcode === 'load')?.load;
+      const konst = sides.find((x) => x.k !== null);
+      const k = konst?.k;
+      if (
+        load === undefined ||
+        k === undefined ||
+        k === null ||
+        uses.get(konst!.v) !== 1 ||
+        uses.get(load.results[0]) !== 1 ||
+        load.operands[0] !== store.operands[0] ||
+        load.attrs.off !== store.attrs.off ||
+        load.attrs.width !== width ||
+        accessesOf.get(load.operands[0])!.some((o) => o !== load && o !== store && overlaps(o, load))
+      ) {
+        return;
+      }
+      const from = b.ops.indexOf(load);
+      if (from < 0 || b.ops.slice(from + 1, at).some((o) => opSig(o.opcode)?.effects === true)) {
+        return;
+      }
+      const signed = storedConstantSign(k, width);
+      if (signed === null || (load.attrs.signed === true && !signed)) {
+        return;
+      }
+      store.attrs.signed = signed;
+      load.attrs.signed = signed;
+      n++;
+    });
+  }
+  return n;
+}
+
+const RMW_OPS: ReadonlySet<string> = new Set(['and', 'or', 'xor']);
 
 /** The block params (not the entry's: those are the function's parameters) that nothing reads but
  *  a `ret` and the edges into other such params. */

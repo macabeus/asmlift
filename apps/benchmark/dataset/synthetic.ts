@@ -1037,6 +1037,51 @@ export const SYNTHETIC: SynthSpec[] = [
     features: ['struct', 'field', 'mixed-width'],
     toolchains: ALL,
   },
+  // A NARROW READ-MODIFY-WRITE OF ONE MEMBER (raise/storesign.ts, `rmwConstantTakesCellSign`). The
+  // store and the load are the same for an s8 and a u8 member; agbcc's constant is not: an s8 member's
+  // `&= -16` is `mov #16; neg`, a u8's `mov #0xf0`, so the constant is what types the member. The
+  // bitfield row is sa3's `Player_800D978` shape (`u8 lo : 4` cleared): agbcc does it in the byte's
+  // signed mode, and `s8` is a byte-identical spelling of it. The u8 twin pins the other direction.
+  {
+    sym: 'rmws8',
+    src: 'struct S{s32 a;u8 c;s8 b;};\nvoid rmws8(struct S*s){ s->a=0; s->c=1; s->b&=-16; }',
+    features: ['struct', 'field', 'store', 'mixed-width'],
+    toolchains: ['agbcc'],
+    ctx: 'struct S; void rmws8(struct S*);',
+    proto: { rmws8: { returnsVoid: true } },
+  },
+  {
+    sym: 'rmwu8',
+    src: 'struct S{s32 a;u8 c;u8 b;};\nvoid rmwu8(struct S*s){ s->a=0; s->c=1; s->b&=0xf0; }',
+    features: ['struct', 'field', 'store', 'mixed-width'],
+    toolchains: ['agbcc'],
+    ctx: 'struct S; void rmwu8(struct S*);',
+    proto: { rmwu8: { returnsVoid: true } },
+  },
+  {
+    sym: 'rmws8or',
+    src: 'struct S{s32 a;u8 c;s8 b;};\nvoid rmws8or(struct S*s){ s->a=0; s->c=1; s->b|=0x80; }',
+    features: ['struct', 'field', 'store', 'mixed-width'],
+    toolchains: ['agbcc'],
+    ctx: 'struct S; void rmws8or(struct S*);',
+    proto: { rmws8or: { returnsVoid: true } },
+  },
+  {
+    sym: 'rmws16',
+    src: 'struct S{s32 a;u16 c;s16 b;};\nvoid rmws16(struct S*s){ s->a=0; s->c=1; s->b&=-16; }',
+    features: ['struct', 'field', 'store', 'mixed-width'],
+    toolchains: ['agbcc'],
+    ctx: 'struct S; void rmws16(struct S*);',
+    proto: { rmws16: { returnsVoid: true } },
+  },
+  {
+    sym: 'rmwbits',
+    src: 'struct S{s32 a;u8 c;u8 lo:4;u8 hi:4;};\nvoid rmwbits(struct S*s){ s->a=0; s->c=1; s->lo=0; }',
+    features: ['struct', 'field', 'store', 'bitfield'],
+    toolchains: ['agbcc'],
+    ctx: 'struct S; void rmwbits(struct S*);',
+    proto: { rmwbits: { returnsVoid: true } },
+  },
   // A MEMBER PAST THE DISPLACEMENT RANGE, reached through an address the machine materialises first
   // (`adds r3, #38; strb r2, [r3]`; a Thumb byte displacement stops at 31, a halfword's at 62).
   // agbcc stores the member's loaded value in a different order from the cast `*((u8 *)s + 38)`:
