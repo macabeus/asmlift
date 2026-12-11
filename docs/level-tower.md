@@ -847,6 +847,16 @@ names at most one field by its offset and width, and the two readers that pick a
 offset pick it by width through one helper (ir/types.ts `intFieldAt`, which structure.ts
 `frameStructMember` and raise/aggmembers.ts `memberAt` share).
 
+One header-named union is this kind: one nested inside the element of a struct array the context
+declares (kleod's packed `union EntityInfo_8` inside `struct EntityInfo`). It is typed only so a
+member path through it types (`gEntityInfo[i].unk8.split.unk9`, aggregate.ts `declaredElementType`),
+with each arm a member at offset 0, a struct arm typed the same way, and the SIZE the declaration
+lays out (two bytes for that packed union, not agbcc's rounded four). It needs no name because
+nothing prints it: the declarations block defines the element from the header's own declaration
+(declare.ts), and an access names only the integer at the end of the path (structure/memory-access.ts
+`declaredMemberPath`). The arm it names is the one this kind's views are read by, the first that
+fits a load and `storeView`'s for a store.
+
 **A frame object is the second inhabitant.** The frame audit keeps a local area as one object in
 memory where a device or a callee holds its address, or where nothing escapes and the per-object
 model refuses the frame (a by-value struct parameter, spilled word by word over the spill slots and
