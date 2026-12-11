@@ -213,6 +213,32 @@ const PACKED_MAP: SymbolMap = new Map([
   ],
 ]);
 
+// The map the `sgmembs8` row below is fed: a struct global with an `s8` member at byte 5. agbcc has no
+// `ldrsb` with an immediate offset, so it reads that member as `ldrb [rN,#0x5]` sign-extended
+// (`lsl #24; asr #24`) against the bare pool word, while the cast `(s8)((u8 *)&gSm)[5]` folds the
+// byte into the pool word (`.word gSm+0x5`): only the member's own name reproduces the code.
+const SIGNED_MEMBER_MAP: SymbolMap = new Map([
+  [
+    0x03002000,
+    [
+      {
+        name: 'gSm',
+        kind: 'data' as const,
+        declared: true,
+        shape: 'struct' as const,
+        structName: 'Sm',
+        size: 8,
+        layout: [
+          { name: 'a', offset: 0, size: 4, signed: false },
+          { name: 'b', offset: 4, size: 1, signed: false },
+          { name: 'c', offset: 5, size: 1, signed: true },
+          { name: 'd', offset: 6, size: 2, signed: true },
+        ],
+      },
+    ],
+  ],
+]);
+
 // ═══ Maps for the CountCollectedGems attribution rows (attr/countgems) ══════════════════════
 // `PROBE_BLOB_MAP` is the first synthetic map to declare `shape: 'pointer'` with a `pointee`
 // layout — but symbol maps on synthetic rows are NOT new: `bfwordread`/`bfwordwrite` carry
@@ -9356,6 +9382,19 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'void bfwordwrite(unsigned v);',
     proto: { bfwordwrite: { returnsVoid: true } },
     symbols: PACKED_MAP,
+  },
+  // A struct global's `s8` member read at an immediate offset: agbcc's unsigned byte load sign-extended
+  // is the member (see SIGNED_MEMBER_MAP), named from the map's declared signedness.
+  {
+    sym: 'sgmembs8',
+    src:
+      'struct Sm { unsigned a; unsigned char b; signed char c; short d; };\n' +
+      'extern struct Sm gSm;\n' +
+      'int sgmembs8(int x){ return gSm.c + x; }',
+    features: ['struct', 'field', 'global', 'load'],
+    toolchains: ['agbcc'],
+    ctx: 'int sgmembs8(int x);',
+    symbols: SIGNED_MEMBER_MAP,
   },
 
   // `/scopebase` — WHICH SCOPE the hoisted base local is declared in. `l3/basecse.ts` hoists to
