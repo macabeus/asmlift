@@ -72,6 +72,7 @@ import {
   type SImage,
   type SStatic,
   type Stmt,
+  constantValue,
   mapExprChildren,
   mapStmtExprs,
   mentionedName,
@@ -84,38 +85,6 @@ import { localMentions, mentionsAnyLocal } from './mentions';
 /** `e` without the casts around it. */
 function bare(e: Expr): Expr {
   return e.k === 'cast' ? bare(e.e) : e;
-}
-
-/** The value of `e` where it is integer arithmetic on constants alone, or null. A copy's count is
- *  a constant the machine may build in several instructions — agbcc spells 256 and up as an 8-bit
- *  immediate shifted (`mov r2,#0x80; lsl r2,r2,#1`), which the tree keeps as `128 << 1`. */
-function constantValue(e: Expr): number | null {
-  const b = bare(e);
-  if (b.k === 'const') {
-    return b.value;
-  }
-  if (b.k !== 'bin') {
-    return null;
-  }
-  const l = constantValue(b.l);
-  const r = constantValue(b.r);
-  if (l === null || r === null) {
-    return null;
-  }
-  switch (b.op) {
-    case '+':
-      return l + r;
-    case '-':
-      return l - r;
-    case '*':
-      return l * r;
-    case '<<':
-      return r >= 0 && r < 32 ? l * 2 ** r : null;
-    case '|':
-      return l >= 0 && r >= 0 && l < 2 ** 31 && r < 2 ** 31 ? l | r : null;
-    default:
-      return null;
-  }
 }
 
 /** The object `e` names whole — `x` or `&x` — or null. */

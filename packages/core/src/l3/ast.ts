@@ -756,6 +756,46 @@ export function fieldSpellsDot(f: Extract<Expr, { k: 'field' }>): boolean {
   return dotBase(f) !== undefined || f.dot === true;
 }
 
+/** The value of `e` where it is integer arithmetic on constants alone (`+ - * << |`, under casts that
+ *  do not narrow), or null. THE one evaluator of a constant the machine built in several
+ *  instructions: agbcc spells 256 and up as an 8-bit immediate shifted (`mov r2,#0x80; lsl r2,r2,#1`),
+ *  which the tree keeps as `128 << 1` — a copy's count (l3/constinit.ts), or the byte of a declared
+ *  element past the immediate range (structure/memory-access.ts `constByteOfAddr`). A cast to fewer
+ *  than 32 bits would wrap the value, so it is none. */
+export function constantValue(e: Expr): number | null {
+  if (e.k === 'cast') {
+    return e.to.kind === 'int' && e.to.width < 32 ? null : constantValue(e.e);
+  }
+  if (e.k === 'const') {
+    return e.value;
+  }
+  if (e.k !== 'bin') {
+    return null;
+  }
+  const l = constantValue(e.l);
+  const r = constantValue(e.r);
+  if (l === null || r === null) {
+    return null;
+  }
+  const v =
+    e.op === '+'
+      ? l + r
+      : e.op === '-'
+        ? l - r
+        : e.op === '*'
+          ? l * r
+          : e.op === '<<'
+            ? r >= 0 && r < 32
+              ? l * 2 ** r
+              : null
+            : e.op === '|'
+              ? l >= 0 && r >= 0 && l < 2 ** 31 && r < 2 ** 31
+                ? l | r
+                : null
+              : null;
+  return v !== null && Number.isSafeInteger(v) ? v : null;
+}
+
 /** Structural equality of two expression trees. THE one copy of Expr deep-equal (like
  *  fieldSpellsDot/derefStrideOk), exhaustive under noImplicitReturns like the walkers below.
  *

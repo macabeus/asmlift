@@ -18,7 +18,7 @@ import {
   typeEquals,
   unionViewAt,
 } from '../ir/types';
-import { Expr } from '../l3/ast';
+import { Expr, constantValue } from '../l3/ast';
 import { type Gate, firstRejection } from '../l3/gates';
 import {
   type DeclaredField,
@@ -805,7 +805,10 @@ export function memAccess(
     // …an access at a CONSTANT byte of an array of structs the declaration context declares is a
     // member of one element, `g[K].m` (declaredConstElement), where the code says the byte was not
     // folded into a pool word.
-    const declared = declaredConstElement(baseExpr, off, width, signed, sym, { isStore, qualified: castQualified });
+    const declared = declaredConstElement(constByteOfAddr(baseExpr, off), width, signed, sym, {
+      isStore,
+      qualified: castQualified,
+    });
     if (declared !== null) {
       return declared;
     }
@@ -1137,14 +1140,12 @@ function declaredMemberPath(
  *  agbcc -O2: `g[13].vis = v`, `g[1].vis = v` and `g[0].vis = v` against their `((u8 *)&g)[K]`
  *  twins, each pair two objects. */
 function declaredConstElement(
-  baseExpr: Expr,
-  off: number,
+  at: { name: string; byte: number; unfolded: boolean } | null,
   width: number,
   signed: boolean,
   sym: SymRenderCtx,
   how: { isStore: boolean; qualified: boolean },
 ): Expr | null {
-  const at = constByteOfAddr(baseExpr, off);
   const element = at === null ? undefined : sym.arrayElement?.(at.name);
   const size = element?.type.kind === 'struct' ? element.type.size : undefined;
   if (at === null || size === undefined || size <= 0 || at.byte < 0) {
@@ -1166,7 +1167,21 @@ function declaredConstElement(
 /** The global and the constant byte an access at `off` past `baseExpr` reaches, where the base is
  *  `&g`, or `&g` plus a constant the code computed (a literal, or a tree of literals such as the
  *  `0xbe << 1` agbcc materializes a byte past an immediate in); `unfolded` says the byte cannot be
- *  a pool word's addend: it is the memory operand's alone, or one the code computed. */
+ *  a pool word's addend: it is the memory operand's alone, or one the code computed.
+ *
+ *  A PROXY, and the direction it fails in is the reason it stands. The frontend knows whether the
+ *  byte was a pool word's addend (`.word g+K`) or code's (`.word g` then `add #k`, a second numeric
+ *  pool word, `mov; lsl`), but emits every addend as an explicit `add` of a literal
+ *  (frontend/thumb.ts `gaddr`), so by here a bare literal may be either, and only a non-literal
+ *  tree is code's. A constant folder that turned `190 << 1` into 380 before this point would make
+ *  the declared element a literal and refuse it, keeping the cast: a match lost (t_ce_k13, and
+ *  declared-element-member.test.ts `a byte the code computed past the array address`), never a
+ *  wrong spelling. The exact fact needs the addend carried from the pool word to here, a side
+ *  record on every `Fn` or an attribute a raise fold could drop; until a row needs it, a literal
+ *  past the immediate range (`ldr r2,=0x15f0; add`) keeps the cast. So does every SIGNED member
+ *  of a constant element: Thumb's `ldrsb`/`ldrsh` take only a register offset, so agbcc puts the
+ *  byte in `mov rK,#k` against the bare pool word (`g_s2[0].v.split.hi` is `mov r0,#0x7; ldrsb
+ *  r0,[r1,r0]`), and that register is the same literal sum. */
 function constByteOfAddr(baseExpr: Expr, off: number): { name: string; byte: number; unfolded: boolean } | null {
   const top = addrIn(baseExpr);
   if (top) {
@@ -1180,29 +1195,16 @@ function constByteOfAddr(baseExpr: Expr, off: number): { name: string; byte: num
     [baseExpr.r, baseExpr.l],
   ] as const) {
     const g = addrIn(a);
-    const k = g === null ? undefined : constTree(b);
-    if (g !== null && k !== undefined) {
-      return { name: g.name, byte: k + off, unfolded: b.k !== 'const' };
+    const k = g === null ? null : constantValue(b);
+    if (g !== null && k !== null) {
+      let literal: Expr = b;
+      while (literal.k === 'cast') {
+        literal = literal.e;
+      }
+      return { name: g.name, byte: k + off, unfolded: literal.k !== 'const' };
     }
   }
   return null;
-}
-
-/** The value of a tree of integer literals under `+`, `-`, `*` and `<<`, or undefined. */
-function constTree(e: Expr): number | undefined {
-  if (e.k === 'const') {
-    return e.value;
-  }
-  if (e.k !== 'bin' || !['+', '-', '*', '<<'].includes(e.op)) {
-    return undefined;
-  }
-  const l = constTree(e.l);
-  const r = constTree(e.r);
-  if (l === undefined || r === undefined) {
-    return undefined;
-  }
-  const v = e.op === '+' ? l + r : e.op === '-' ? l - r : e.op === '*' ? l * r : r >= 0 && r < 31 ? l * 2 ** r : NaN;
-  return Number.isSafeInteger(v) ? v : undefined;
 }
 
 /** An integer a declared element holds, with the member path that names it from the element. */
@@ -1295,14 +1297,8 @@ export function arrayAccess(
     // `mov #0xb7; lsl #1` for byte 366 of a halfword), never a pool word's addend, which reaches
     // memAccess as a literal sum: the declared element's address (declaredConstElement)
     if (sym && idxExpr.k === 'const') {
-      const declared = declaredConstElement(
-        { k: 'bin', op: '+', l: baseExpr, r: { k: 'bin', op: '*', l: idxExpr, r: { k: 'const', value: elemSize } } },
-        0,
-        elemSize,
-        signed,
-        sym,
-        how,
-      );
+      const at = { name: baseExpr.name, byte: idxExpr.value * elemSize, unfolded: true };
+      const declared = declaredConstElement(at, elemSize, signed, sym, how);
       if (declared !== null) {
         return declared;
       }
