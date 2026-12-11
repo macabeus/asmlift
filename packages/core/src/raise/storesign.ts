@@ -145,22 +145,28 @@ function seedStoredConstantSigns(fn: Fn, target: TargetDescription): number {
 //     computes: agbcc builds -16 as `mov #16; neg`, or as `sub r1, #17` off a register holding 1 —
 //     with the load read by nothing else and the op read by nothing but the store: a nested op, a
 //     load or an op something else reads;
-//   - the constant's register is read again: agbcc materializes one constant for several RMWs of
-//     neighbouring cells, and where one of them is refused (kl2dct `sub_0804DEF4`: `-4 &` a byte,
-//     then `-4 &` and `| 1` the next one, two bitfields) a stamp on the other alone spells the pair
-//     at two signednesses, which recompiles to neither;
+//   - the constant's register is read by anything but RMWs this stamps: agbcc materializes one
+//     constant for several RMWs of neighbouring cells, and where one of them is refused (kl2dct
+//     `sub_0804DEF4`: `-4 &` a byte, then `-4 &` and `| 1` the next one, two bitfields) a stamp on
+//     the other alone spells the pair at two signednesses, which recompiles to neither;
 //   - the load is not of the SAME cell — the same base value, offset and width — or it is in
 //     another block, or an op with an effect runs between it and the store: only the read and the
 //     write of one cell, back to back, is the RMW the behavior was measured on. `p->b = p->c & 0xf0`
 //     (s8 b, u8 c) is `mov #0xf0` on agbcc;
 //   - the load sign-extends and the constant says unsigned: the load's own extension is a reading
 //     too, and the constant does not overrule it;
-//   - any other access through the same base overlaps the cell's bytes: the stamp would retype a
-//     cell that access reads or writes too, or split it from a wider or narrower view of the same
-//     bytes (kl2dct `sub_0804CBFC`: a `u16` bitfield cleared with `0xfffff807`, then the low byte of
-//     the same half RMW'd, where an `s16` half beside a `u8` byte spells worse than the two unsigned);
 //   - the constant's narrow sign bit is clear, or it is neither extension of its low bits
 //     (`storedConstantSign`).
+//
+// THE READING IS PER CELL, not per store: a cell is stamped only when every access through its base
+// that overlaps its bytes says the same thing about it — another RMW of the same cell this stamps
+// at the same sign (`p->b &= -16; g(); p->b &= -32;`, both `mov #k; neg`), or, for a signed cell, a
+// load of the same cell that already sign-extends. Anything else overlapping refuses every RMW of
+// the cell: the stamp would retype a cell that access reads or writes too, or split it from a wider
+// or narrower view of the same bytes (kl2dct `sub_0804CBFC`: a `u16` bitfield cleared with
+// `0xfffff807`, then the low byte of the same half RMW'd, where an `s16` half beside a `u8` byte
+// spells worse than the two unsigned). A refusal can take a shared constant's other RMWs with it,
+// so the two refusals are read to a fixed point.
 /** Stamp `signed` on the store and the load of every narrow same-cell read-modify-write whose
  *  constant witnesses the cell's signedness. Returns how many stores it stamped. */
 export function seedRmwCellSigns(fn: Fn, target: TargetDescription): number {
@@ -185,8 +191,10 @@ export function seedRmwCellSigns(fn: Fn, target: TargetDescription): number {
     const [ao, aw, bo, bw] = [a.attrs.off, a.attrs.width, b.attrs.off, b.attrs.width] as number[];
     return ao < bo + bw && bo < ao + aw;
   };
+  const sameCell = (a: Op, b: Op) => a.attrs.off === b.attrs.off && a.attrs.width === b.attrs.width;
   const constOf = (v: Value): number | null => constWord({ defs }, v);
-  let n = 0;
+  // Every RMW the per-store refusals admit, keyed by its load and by its store.
+  const rmws = new Map<Op, { store: Op; load: Op; konst: Value; signed: boolean }>();
   for (const b of fn.blocks) {
     b.ops.forEach((store, at) => {
       const width = store.attrs.width as number;
@@ -203,14 +211,13 @@ export function seedRmwCellSigns(fn: Fn, target: TargetDescription): number {
       const k = konst?.k;
       if (
         load === undefined ||
+        konst === undefined ||
         k === undefined ||
         k === null ||
-        uses.get(konst!.v) !== 1 ||
         uses.get(load.results[0]) !== 1 ||
         load.operands[0] !== store.operands[0] ||
         load.attrs.off !== store.attrs.off ||
-        load.attrs.width !== width ||
-        accessesOf.get(load.operands[0])!.some((o) => o !== load && o !== store && overlaps(o, load))
+        load.attrs.width !== width
       ) {
         return;
       }
@@ -222,10 +229,50 @@ export function seedRmwCellSigns(fn: Fn, target: TargetDescription): number {
       if (signed === null || (load.attrs.signed === true && !signed)) {
         return;
       }
-      store.attrs.signed = signed;
-      load.attrs.signed = signed;
-      n++;
+      const rmw = { store, load, konst: konst.v, signed };
+      rmws.set(load, rmw).set(store, rmw);
     });
+  }
+  // The per-cell and shared-constant refusals, to a fixed point (THE READING IS PER CELL).
+  const agrees = (o: Op, cell: { load: Op; signed: boolean }): boolean => {
+    if (!sameCell(o, cell.load)) {
+      return false;
+    }
+    const other = rmws.get(o);
+    if (other !== undefined) {
+      return other.signed === cell.signed;
+    }
+    return cell.signed && o.opcode === 'load' && o.attrs.signed === true;
+  };
+  for (let changed = true; changed;) {
+    changed = false;
+    const readers = new Map<Value, number>();
+    for (const [key, r] of rmws) {
+      if (key === r.store) {
+        readers.set(r.konst, (readers.get(r.konst) ?? 0) + 1);
+      }
+    }
+    for (const [key, r] of rmws) {
+      if (key !== r.store) {
+        continue;
+      }
+      const conflict = accessesOf
+        .get(r.load.operands[0])!
+        .some((o) => o !== r.load && o !== r.store && overlaps(o, r.load) && !agrees(o, r));
+      if (conflict || uses.get(r.konst) !== readers.get(r.konst)) {
+        rmws.delete(r.store);
+        rmws.delete(r.load);
+        changed = true;
+      }
+    }
+  }
+  let n = 0;
+  for (const [key, r] of rmws) {
+    if (key === r.store) {
+      r.store.attrs.signed = r.signed;
+      r.load.attrs.signed = r.signed;
+      n++;
+    }
   }
   return n;
 }

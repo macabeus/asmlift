@@ -1082,6 +1082,16 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'struct S; void rmwbits(struct S*);',
     proto: { rmwbits: { returnsVoid: true } },
   },
+  // The reading is per cell: two RMWs of one s8 member, each `mov #k; neg`, agree and type it
+  // together, where a per-store reading saw each as the other's overlapping access and kept u8.
+  {
+    sym: 'rmws8twice',
+    src: 'void g(void);\nstruct S{s32 a;u8 c;s8 b;};\nvoid rmws8twice(struct S*s){ s->a=0; s->b&=-16; g(); s->b&=-32; }',
+    features: ['struct', 'field', 'store', 'mixed-width'],
+    toolchains: ['agbcc'],
+    ctx: 'void g(void); struct S; void rmws8twice(struct S*);',
+    proto: { g: { params: 0, returnsVoid: true }, rmws8twice: { returnsVoid: true } },
+  },
   // A MEMBER PAST THE DISPLACEMENT RANGE, reached through an address the machine materialises first
   // (`adds r3, #38; strb r2, [r3]`; a Thumb byte displacement stops at 31, a halfword's at 62).
   // agbcc stores the member's loaded value in a different order from the cast `*((u8 *)s + 38)`:

@@ -482,3 +482,45 @@ test('refusals: the target, the sign bit, another cell, another reader, an effec
     ),
   ).toEqual(['load:false', 'store:undefined', 'load:false', 'store:undefined']);
 });
+
+test('the reading is per cell: RMWs of one cell that agree are stamped together, any disagreement refuses them all', () => {
+  const S8_AND_32 = ['ldrb\tr1, [r4]', 'mov\tr0, #0x20', 'neg\tr0, r0', 'and\tr0, r0, r1', 'strb\tr0, [r4]'];
+  const s8And = ['ldrb\tr1, [r4]', 'mov\tr0, #0x10', 'neg\tr0, r0', 'and\tr0, r0, r1', 'strb\tr0, [r4]'];
+  // `s8 b; p->b &= -16; g(); p->b &= -32;` — two witnesses of one sign
+  expect(rmw(thumb(...s8And, 'bl\tg', ...S8_AND_32))).toEqual(['load:true', 'store:true', 'load:true', 'store:true']);
+  // `p->b &= -16; p->b &= -16;` — one constant register for both RMWs of the cell
+  expect(
+    rmw(
+      thumb(
+        'ldrb\tr1, [r4]',
+        'mov\tr2, #0x10',
+        'neg\tr2, r2',
+        'add\tr0, r2, #0',
+        'and\tr0, r0, r1',
+        'strb\tr0, [r4]',
+        'ldrb\tr0, [r4]',
+        'and\tr2, r2, r0',
+        'strb\tr2, [r4]',
+      ),
+    ),
+  ).toEqual(['load:true', 'store:true', 'load:true', 'store:true']);
+  // a read of the cell that already sign-extends agrees with a signed witness
+  expect(rmw(thumb(...s8And, 'bl\tg', 'mov\tr0, #0', 'ldrsb\tr0, [r4, r0]', 'str\tr0, [r4, #4]'))).toEqual([
+    'load:true',
+    'store:true',
+    'load:true',
+    'store:undefined',
+  ]);
+  // `p->b &= -16; g(); p->b |= 1;` — the second RMW witnesses nothing
+  expect(rmw(thumb(...s8And, 'bl\tg', 'ldrb\tr1, [r4]', 'mov\tr0, #1', 'orr\tr0, r0, r1', 'strb\tr0, [r4]'))).toEqual([
+    'load:false',
+    'store:undefined',
+    'load:false',
+    'store:undefined',
+  ]);
+  // two witnesses of opposite signs, and a plain zero-extending read of the cell
+  expect(
+    rmw(thumb(...s8And, 'bl\tg', 'ldrb\tr1, [r4]', 'mov\tr0, #0xf0', 'and\tr0, r0, r1', 'strb\tr0, [r4]')),
+  ).toEqual(['load:false', 'store:undefined', 'load:false', 'store:undefined']);
+  expect(rmw(thumb(...s8And, 'bl\tg', 'ldrb\tr0, [r4]'))).toEqual(['load:false', 'store:undefined', 'load:false']);
+});
