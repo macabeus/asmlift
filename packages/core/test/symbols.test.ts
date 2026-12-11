@@ -152,6 +152,17 @@ describe('declaration shapes (P2)', () => {
     expect(src).toContain('gState'); // still named (interior/index spelling), just not a field
   });
 
+  test('a signed narrow load of an unsigned member keeps the cast: the bare member would zero-extend', () => {
+    // agbcc -O2's code for `return (s16)gS.m;` with `u16 m` at byte 4 (`mov r1,#4; ldrsh r0,[r0,r1]`):
+    // `return gS.m;` compiles to `ldrh`, another value for every m past 0x7fff
+    const body = '\tldr\tr0, .L1\n\tmov\tr1, #0x4\n\tldrsh\tr0, [r0, r1]\n\tbx\tlr\n.L1:\n\t.word\t0x03002000\n';
+    const layout = (signed: boolean) => [{ name: 'm', offset: 4, size: 2, signed }];
+    const map = (signed: boolean) =>
+      mapOf([[0x03002000, { name: 'gS', kind: 'data', shape: 'struct', size: 8, layout: layout(signed) }]]);
+    expect(run('f', body, map(false))).not.toContain('gS.m');
+    expect(run('f', body, map(true))).toContain('return gS.m;');
+  });
+
   // ── ARRAY RANK ────────────────────────────────────────────────────────────────────────────
   // `dims` is the rank the flat element count multiplies away. One subscript reaches an element
   // only on a rank-1 array; on `u16 g[4][0x400]`, `g[i]` is a ROW, so an element access has to

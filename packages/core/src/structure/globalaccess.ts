@@ -21,6 +21,7 @@ import {
   isBitfieldField,
   isPtrField,
   pointeeFields,
+  symbolFieldType,
 } from '../symbols';
 
 // `&gSym`, possibly wearing the value-context integer cast the additive lowering adds
@@ -398,20 +399,29 @@ export function memberQualsAllow(f: SymbolStructField, containerConst: boolean |
 }
 
 /** The member a `width`-byte access at byte `byte` of a struct global names, `gSym.member`: one at
- *  that offset and of that size, no array or bitfield, whose qualifiers allow the access. An ARRAY
- *  member would match a byte access by (offset, size) and spell `.x`, which is not an lvalue of
- *  that width; a plain read of a BITFIELD's bytes is not a read of its bits. */
+ *  that offset and of that size, no array or bitfield, whose qualifiers allow the access, and, for
+ *  a narrow load, whose declared type extends as the load does. An ARRAY member would match a byte
+ *  access by (offset, size) and spell `.x`, which is not an lvalue of that width; a plain read of a
+ *  BITFIELD's bytes is not a read of its bits; a signed narrow load (agbcc's `ldrsh r0,[r0,r1]`
+ *  for `(s16)gS.m`) named as a `u16` member reads another value, which no operator says to cast
+ *  back. A word load carries no extension, and the C type walk casts a member of the other
+ *  signedness where an operator needs one (`(s32)gS.w >> 3`). */
 export function structMemberAt(
   si: SymbolInfo,
   byte: number,
   width: number,
   isStore: boolean,
+  signed: boolean,
 ): DeclaredField | undefined {
   if (si.shape !== 'struct') {
     return undefined;
   }
+  const extendsAs = (x: DeclaredField): boolean => {
+    const t = symbolFieldType(x);
+    return isStore || width >= 4 || (t.kind === 'int' && t.signed === signed);
+  };
   const f = declaredFields(si.layout)?.find(
-    (x) => x.offset === byte && x.size === width && !isArrayField(x) && !isBitfieldField(x),
+    (x) => x.offset === byte && x.size === width && !isArrayField(x) && !isBitfieldField(x) && extendsAs(x),
   );
   return f !== undefined && memberQualsAllow(f, si.const, isStore) ? f : undefined;
 }

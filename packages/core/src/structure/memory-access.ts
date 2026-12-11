@@ -800,7 +800,7 @@ export function memAccess(
       // declaration on: a layout it declines whole is a layout with no nameable members, and a
       // union alias it drops for the first view at that offset is a name no declaration carries.
       // The named bitfield spelling has its own recognizer, on the extract shape: see lowerDef.
-      const fld = structMemberAt(si, gb.byte, width, isStore);
+      const fld = structMemberAt(si, gb.byte, width, isStore, signed);
       if (fld) {
         return { k: 'field', base: { k: 'var', name: gb.name }, name: fld.name, dot: true };
       }
