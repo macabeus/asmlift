@@ -1,0 +1,84 @@
+import { describe, expect, test } from 'vitest';
+
+import { T } from '../src/ir/types';
+import type { Expr, SFn, Stmt } from '../src/l3/ast';
+import { hoistStructGlobals } from '../src/l3/structbase';
+import type { SymbolInfo } from '../src/symbols';
+import { c } from './helpers';
+
+const avatar: SymbolInfo = {
+  name: 'gAvatar',
+  kind: 'data',
+  declared: true,
+  shape: 'struct',
+  structName: 'Avatar',
+  size: 8,
+  layout: [
+    { name: 'flags', offset: 0, size: 1, signed: false },
+    { name: 'state', offset: 1, size: 1, signed: true },
+    { name: 'bits', offset: 2, size: 1, signed: false, bitWidth: 3, bitOffset: 0 },
+    { name: 'buf', offset: 3, size: 1, signed: false, elemSize: 1, length: 1 },
+    { name: 'ptr', offset: 4, size: 4, pointer: true, pointeeSize: 2 },
+  ],
+};
+const info =
+  (over: Partial<SymbolInfo> = {}) =>
+  (n: string): SymbolInfo | undefined =>
+    n === 'gAvatar' ? { ...avatar, ...over } : undefined;
+const m = (name: string, g = 'gAvatar'): Expr => ({ k: 'field', base: { k: 'var', name: g }, name, dot: true });
+const call: Stmt = { k: 'exprstmt', value: { k: 'call', fn: 'step', args: [] } };
+const fn = (body: Stmt[]): SFn => ({
+  name: 'f',
+  params: [{ name: 'a0', type: T.s(32) }],
+  locals: [],
+  retType: T.void(),
+  body,
+});
+const twoSites = (a = 'flags', b = 'state'): Stmt[] => [
+  call,
+  { k: 'store', lval: m(a), value: c(1) },
+  { k: 'store', lval: m(b), value: m(a) },
+];
+
+describe('/structbase: a struct global reached through a pointer taken at entry', () => {
+  test('every member site reads through the local, assigned `&g` as the first statement', () => {
+    const out = hoistStructGlobals(fn(twoSites()), info());
+    const p: Expr = { k: 'var', name: 'p0' };
+    expect(out?.body).toEqual([
+      { k: 'assign', name: 'p0', value: { k: 'addr', name: 'gAvatar' } },
+      call,
+      { k: 'store', lval: { k: 'field', base: p, name: 'flags' }, value: c(1) },
+      { k: 'store', lval: { k: 'field', base: p, name: 'state' }, value: { k: 'field', base: p, name: 'flags' } },
+    ]);
+    // typed by the declaration's own tag, with the members the sites name
+    const t = out?.locals[0].type;
+    expect(t?.kind === 'ptr' && t.to.kind === 'struct' && [t.to.name, t.to.fields.map((f) => f.name)]).toEqual([
+      'Avatar',
+      ['flags', 'state'],
+    ]);
+  });
+
+  test('one site, no map entry, or a qualified global declines', () => {
+    expect(hoistStructGlobals(fn([call, { k: 'store', lval: m('flags'), value: c(1) }]), info())).toBeNull();
+    expect(hoistStructGlobals(fn(twoSites()), () => undefined)).toBeNull();
+    expect(hoistStructGlobals(fn(twoSites()), info({ volatile: true }))).toBeNull();
+    expect(hoistStructGlobals(fn(twoSites()), info({ const: true }))).toBeNull();
+    expect(hoistStructGlobals(fn(twoSites()), info({ layout: undefined }))).toBeNull();
+  });
+
+  test('a bitfield, array or pointer member among the sites declines the global', () => {
+    expect(hoistStructGlobals(fn(twoSites('flags', 'bits')), info())).toBeNull();
+    expect(hoistStructGlobals(fn(twoSites('flags', 'ptr')), info())).toBeNull();
+    expect(hoistStructGlobals(fn(twoSites('flags', 'buf')), info())).toBeNull();
+  });
+
+  test('a global the function mentions any other way is left alone', () => {
+    const bare: Stmt = { k: 'exprstmt', value: { k: 'call', fn: 'use', args: [{ k: 'var', name: 'gAvatar' }] } };
+    expect(hoistStructGlobals(fn([...twoSites(), bare]), info())).toBeNull();
+    const assigned: Stmt = { k: 'assign', name: 'gAvatar', value: c(0) };
+    expect(hoistStructGlobals(fn([...twoSites(), assigned]), info())).toBeNull();
+    // `&gAvatar` names the same object and stays as it is
+    const addr: Stmt = { k: 'exprstmt', value: { k: 'call', fn: 'use', args: [{ k: 'addr', name: 'gAvatar' }] } };
+    expect(hoistStructGlobals(fn([...twoSites(), addr]), info())?.body.at(-1)).toEqual(addr);
+  });
+});

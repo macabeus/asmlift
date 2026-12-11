@@ -164,6 +164,30 @@ const BGPTRS_MAP: SymbolMap = new Map([
   ],
 ]);
 
+// The map the `/structbase` row below is fed: a struct global of two byte members, the shape of
+// pokeemerald's `gPlayerAvatar` (`flags`, `runningState`) that pokeemerald:DoForcedMovement reads
+// and writes around its calls.
+const AVATAR_MAP: SymbolMap = new Map([
+  [
+    0x03005d00,
+    [
+      {
+        name: 'gAvatar',
+        kind: 'data' as const,
+        declared: true,
+        shape: 'struct' as const,
+        structName: 'Avatar',
+        size: 4,
+        layout: [
+          { name: 'flags', offset: 0, size: 1, signed: false },
+          { name: 'state', offset: 1, size: 1, signed: false },
+          { name: 'pad', offset: 2, size: 2, signed: false },
+        ],
+      },
+    ],
+  ],
+]);
+
 // The map the `/scopebase` row below is fed: a rank-2 u16 array global, the real
 // `gBgTilemapBufs` shape read off a project ELF. The RANK is the load-bearing part — with `dims`
 // the access renders as the bare `gBgTilemapBufs[0][i]`, whose base is a `var` that
@@ -9666,6 +9690,33 @@ export const SYNTHETIC: SynthSpec[] = [
   // something not a structure or union`, `pMap` being a `u16 *`. Recorded to keep this row out of
   // the map channel's price: `invalid operands to binary <<` is `bfwordread`'s error, and not one
   // this row has ever produced.
+  // `structbase` — a struct global reached through a pointer local taken at entry, which agbcc
+  // loads into a callee-saved register before the first call (pokeemerald:DoForcedMovement's
+  // shape). The dot spelling loads `.word gAvatar` after the call. `/structbase`
+  // (l3/structbase.ts) spells it, and only with the map: the row carries one. LADDER, off this
+  // row's own `[score]` table: the dot default 3, the map-less `/livebase` byte pointer 2,
+  // `/structbase` 0.
+  {
+    sym: 'structbase',
+    src:
+      'struct Avatar { unsigned char flags; unsigned char state; unsigned short pad; };\n' +
+      'extern struct Avatar gAvatar;\n' +
+      'int probe(int);\n' +
+      'void step(void);\n' +
+      'int structbase(int a){\n' +
+      '  struct Avatar *p = &gAvatar;\n' +
+      '  int r = probe(a);\n' +
+      '  p->flags |= 0x40;\n' +
+      '  if (r != 0) { step(); p->state = 2; return 0; }\n' +
+      '  p->state = 1;\n' +
+      '  return 1;\n' +
+      '}',
+    features: ['struct', 'global', 'value-home'],
+    toolchains: ['agbcc'],
+    ctx: 'int probe(int); void step(void); int structbase(int a);',
+    proto: { probe: { params: 1 }, step: { params: 0, returnsVoid: true } },
+    symbols: AVATAR_MAP,
+  },
   {
     sym: 'ptrelem',
     src:

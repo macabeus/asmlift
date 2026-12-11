@@ -64,6 +64,7 @@ import { type RegcopyTail, copyParamIntoProduct, registerishSpellings, stageLoop
 import { reindexWalks } from './l3/reindex';
 import { hoistScopedBases } from './l3/scopebase';
 import { sinkInitsIntoScope, sinkInitsToFirstUse } from './l3/sinkinit';
+import { hoistStructGlobals } from './l3/structbase';
 import type { SymbolRef } from './l3/symbol-refs';
 import { signedOverUnsignedCompare } from './l3/typing';
 import { type UnreduceResult, unreduceAccumulators } from './l3/unreduce';
@@ -2182,6 +2183,10 @@ export function enumerateCandidates(
     // `v = g(x); f((u8)a, (u8)v);` (l3/callsplit.ts). Offered only where no other argument can
     // observe the inner call, so the two spellings are one program; the differ referees.
     respell(['callsplit'], () => splitCallArgs(sfn, prototypes));
+    // `/structbase` — a declared struct global's members reached through a pointer local taken at
+    // entry, `struct S *p = &gS; p->m` (l3/structbase.ts). Needs the map's layout, so map-less
+    // trees never carry it; the dot spelling rides beside it and the differ referees.
+    respell(['structbase'], () => (mapSymbols ? hoistStructGlobals(sfn, (n) => mapSymbols.get(n)) : null));
     // `/int-cell` — every pointer cell spelled as the integer a project may have declared it,
     // `g = g + K` and no conversions (l3/intcell.ts). The default's `g = (void *)((u8 *)g + K)` is
     // right under a pointer declaration of g and rejected by CodeWarrior under an integer one, where
