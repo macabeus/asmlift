@@ -101,15 +101,42 @@ export function aggregateType(
   if (placed === undefined) {
     return undefined;
   }
+  return {
+    kind: 'struct',
+    name,
+    fields: typedFields(layout, placed.offsets, target),
+    size: placed.size,
+    declared: spelling,
+  };
+}
+
+/** The fields the IR types for `layout`'s members at their `offsets`: a scalar, a pointer, or an
+ *  array of either, and — with `nestUnder`, the name a nested type is built under — a nested
+ *  struct or union member that is no array, typed the same way ({@link declaredElementType}). A
+ *  bitfield is never a field. THE one builder, so the two entry points cannot come to type a
+ *  member differently. */
+function typedFields(
+  layout: AggregateLayout,
+  offsets: readonly number[],
+  target: TargetDescription,
+  nestUnder?: string,
+): StructField[] {
   const fields: StructField[] = [];
   for (const [i, m] of layout.members!.entries()) {
-    const scalar = m.bits === undefined && typeof m.type === 'string' ? scalarType(m.type) : undefined;
-    if (scalar !== undefined) {
-      const type = (m.dims ?? []).reduceRight<IrType>((elem, n) => T.array(elem, n), scalar);
-      fields.push({ off: placed.offsets[i], type, name: m.name });
+    const type =
+      m.bits !== undefined
+        ? undefined
+        : typeof m.type === 'string'
+          ? scalarType(m.type)
+          : nestUnder !== undefined && m.dims === undefined
+            ? nestedType(`${nestUnder}_${m.name}`, m.type, target)
+            : undefined;
+    if (type !== undefined) {
+      const typed = (m.dims ?? []).reduceRight<IrType>((elem, n) => T.array(elem, n), type);
+      fields.push({ off: offsets[i], type: typed, name: m.name });
     }
   }
-  return { kind: 'struct', name, fields, size: placed.size, declared: spelling };
+  return fields;
 }
 
 /** A declared struct as the ELEMENT of an array a declaration context declares is typed for the
@@ -140,21 +167,7 @@ function nestedType(
   if (placed === undefined) {
     return undefined;
   }
-  const fields: StructField[] = [];
-  for (const [i, m] of layout.members!.entries()) {
-    const type =
-      m.bits !== undefined
-        ? undefined
-        : typeof m.type === 'string'
-          ? scalarType(m.type)
-          : m.dims === undefined
-            ? nestedType(`${name}_${m.name}`, m.type, target)
-            : undefined;
-    if (type !== undefined) {
-      const typed = (m.dims ?? []).reduceRight<IrType>((elem, n) => T.array(elem, n), type);
-      fields.push({ off: placed.offsets[i], type: typed, name: m.name });
-    }
-  }
+  const fields = typedFields(layout, placed.offsets, target, name);
   return layout.kind === 'union'
     ? { kind: 'union', members: fields, size: placed.size }
     : { kind: 'struct', name, fields, size: placed.size, ...(spelling !== undefined ? { declared: spelling } : {}) };
