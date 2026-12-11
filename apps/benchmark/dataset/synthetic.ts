@@ -7380,6 +7380,29 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'void basehome(s32 a, s32 b, s32 *out);',
     proto: { basehome: { params: ['s32', 's32', 's32 *'], returnsVoid: true } },
   },
+  // `sinkarm` MATCH — `basehome`'s base used only inside an `if` arm, after the arm's first
+  // statement (the shape of sa3:sa2__sub_80078D4's DMA base). LADDER, read off this row's own
+  // `[score]` table: the base at the head (the default) 14, at the `if` (`/sinkinit`) 15, inside
+  // the arm at its first use (`/sinkinit-scoped`, l3/sinkinit.ts) 0. agbcc keeps statement order,
+  // so each placement loads the pool word at a different point.
+  {
+    sym: 'sinkarm',
+    src:
+      '#define gDma 0x040000D4\n' +
+      'void sinkarm(s32 a, s32 b, s32 *out){\n' +
+      '  s32 *p;\n' +
+      '  out[0] = a * b;\n' +
+      '  if (a < b) {\n' +
+      '    out[1] = a + b;\n' +
+      '    p = (s32 *)gDma;\n' +
+      '    p[0] = a; p[1] = b; p[2] = 0x85000001;\n' +
+      '  }\n' +
+      '}',
+    features: ['value-home', 'pointer', 'branch'],
+    toolchains: ['agbcc'],
+    ctx: 'void sinkarm(s32 a, s32 b, s32 *out);',
+    proto: { sinkarm: { params: ['s32', 's32', 's32 *'], returnsVoid: true } },
+  },
   {
     sym: 'foldhead',
     src:
