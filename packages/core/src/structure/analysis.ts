@@ -1257,14 +1257,11 @@ function indexUses(fn: Fn, returnsVoid: boolean): UseIndex {
   // Linear program position (block order, then op order): a call "between" a def and a use is one
   // whose position lies strictly between them. It checks position order, not reachability: a call
   // in a forward SIBLING branch (`def; if(c){call;ret} else {…use…use}`) counts, and back-edges are
-  // not modelled. That is THE CHOSEN DEFAULT, not a proxy waiting for a path test. A CFG-path test
-  // was built and measured, and it lost closeness: agbcc keeps some constants in a callee-saved
-  // register with no call on any def→use path (kl2dct sub_080481F4's DMA base, 130 compiled
-  // instructions under the position test against 146 under the path test, 134 in the target), and
-  // five gcc 2.7.2 switch rows scored worse. The sibling-arm reading it fixed (pokeemerald
-  // GiveBerryPowder, a literal written twice) is reached by `/inlineconst` instead (l3/inlinebase.ts),
-  // the ranked other side that writes the literal at each read. The asm does not say which spelling
-  // the source had, so both are enumerated and the differ picks.
+  // not modelled. That is the chosen default: a reachability test inlines constants agbcc keeps in a
+  // callee-saved register with no call on any def→use path (kl2dct sub_080481F4's DMA base) and
+  // scores five gcc 2.7.2 switch rows worse. The sibling-arm reading it misses (pokeemerald
+  // GiveBerryPowder, a literal written twice) is `/inlineconst`'s (l3/inlinebase.ts), the ranked
+  // other side that writes the literal at each read: the asm does not say which the source had.
   // Position order is SOUND ONLY BECAUSE the caller materializes exactly `const` ops: a const is a
   // relocation-invariant leaf whose def dominates every use, so binding it to a local is
   // semantics-preserving on every path. RE-VERIFY this before widening the whitelist to a value that

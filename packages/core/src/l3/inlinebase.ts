@@ -214,7 +214,7 @@ export function inlineConstBases(sfn: SFn): SFn | null {
 // with no call between at all (kl2dct sub_080481F4's DMA base), so the default stays the position
 // test and this is the differ-refereed other side, as `/inlinebase` is for an address.
 //
-// GATE (INLINECONST_GATES) — the local must be all of: an integer; not object-`volatile`; not
+// GATE (INLINECONST_GATES) — the local must be all of: an integer no wider than a word; not object-`volatile`; not
 // `frame`; assigned exactly once, by a bare `const` statement standing in a statement list (the
 // body, an arm, a loop body, a case body) whose LATER statements hold every read of it; never
 // address-taken; read at least once. Anything else DECLINES. The list need not be the body's top
@@ -233,7 +233,7 @@ export function inlineConstBases(sfn: SFn): SFn | null {
 // can name one and write another as a literal, and only the candidate deleting the one is right.
 // So `/inlineconst` deletes every qualifying local, and with two or three qualifying, each proper
 // non-empty subset is its own candidate too, named by its locals (`inlineconst-v2`), the mechanism
-// `/volatile`'s per-local subsets use. Above three the subsets are not offered (7 extra spellings
+// `/volatile`'s per-local subsets use. Above three the subsets are not offered (6 extra spellings
 // at three, 14 at four), and only the all-locals candidate stands; that cap is the price of keeping
 // the fan bounded. Each read becomes exactly that value of exactly that type: a
 // narrower-than-int local promotes to `int` at every read, so the truncated value as an `int`
