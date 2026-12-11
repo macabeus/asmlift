@@ -12,6 +12,9 @@
 // behind the pool load, paramwidth's `fused-behind-pool` keeps the parameter wide, and with nothing
 // claiming the scale it prints as lifted (`raw`) — as do the wide and signed cases.
 //
+// The split cases are the same question for a declared parameter read only shifted RIGHT
+// (`u16 n; n >> 1`): the `lsl` in the prologue, the merged `lsr #17` at the use.
+//
 // Toolchain-gated like the other agbcc tests (compileTargetAsm/scoreC use real agbcc).
 import { decompile } from '@asmlift/core/pipeline';
 import { ARMV4T_AGBCC, TOOLCHAIN_TARGETS } from '@asmlift/core/target';
@@ -51,6 +54,26 @@ const CASES: { name: string; c: string; signature: RegExp; raw: boolean }[] = [
     name: 'xspool',
     c: 'void xspool(u32 a) { gB = (u32)&gT + (u8)a * 4; }',
     signature: /^void xspool\([su]32 a0\)/m,
+    raw: true,
+  },
+  // THE SPLIT EXTENSION OF A PARAMETER: a declared `u16`/`u8` read only shifted right is `lsl` in the
+  // prologue and the merged `lsr #17`/`lsr #27` at the use; the body cast puts both at the use
+  {
+    name: 'xssplit',
+    c: 'void xssplit(u16 a, u8 b) { gA |= 4; gB = a >> 1; gC = b; }',
+    signature: /^void xssplit\(u16 a0, u8 a1\)/m,
+    raw: false,
+  },
+  {
+    name: 'xssplit8',
+    c: 'void xssplit8(u8 a, u8 b) { gA |= 4; gB = a >> 3; gC = b; }',
+    signature: /^void xssplit8\(u8 a0, u8 a1\)/m,
+    raw: false,
+  },
+  {
+    name: 'xssplitwide',
+    c: 'void xssplitwide(u32 a, u8 b) { gA |= 4; gB = (u16)a >> 1; gC = b; }',
+    signature: /^void xssplitwide\([su]32 a0, u8 a1\)/m,
     raw: true,
   },
 ];

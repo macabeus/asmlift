@@ -4039,6 +4039,35 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['agbcc'],
     ctx: 's16 argmul(u8 s, s16 x, s16 y);',
   },
+  // A NARROW PARAMETER READ ONLY SHIFTED RIGHT (raise/extscale.ts, THE SPLIT EXTENSION OF A
+  // PARAMETER): agbcc starts a declared `u16`/`u8` parameter's extension in the prologue (`lsl #16`)
+  // and merges its other half into the use (`lsr #17`), past the call; kleod `DecompressDma`'s
+  // `size >> 1`. The body cast `(u16)n >> 1` puts both shifts after the call: `parshrcast` is the
+  // control that keeps its parameter wide. The other toolchains give the two one object.
+  {
+    sym: 'parshr16',
+    src: 'void g(void);\nvoid parshr16(u32 *p, u16 n){ g(); *p = n >> 1; }',
+    features: ['narrow'],
+    toolchains: ['agbcc'],
+    ctx: 'void g(void);',
+    proto: { g: { params: 0, returnsVoid: true }, parshr16: { returnsVoid: true } },
+  },
+  {
+    sym: 'parshr8',
+    src: 'void g(void);\nvoid parshr8(u32 *p, u8 n){ g(); *p = n >> 3; }',
+    features: ['narrow'],
+    toolchains: ['agbcc'],
+    ctx: 'void g(void);',
+    proto: { g: { params: 0, returnsVoid: true }, parshr8: { returnsVoid: true } },
+  },
+  {
+    sym: 'parshrcast',
+    src: 'void g(void);\nvoid parshrcast(u32 *p, u32 n){ g(); *p = (u16)n >> 1; }',
+    features: ['narrow', 'cast'],
+    toolchains: ['agbcc'],
+    ctx: 'void g(void);',
+    proto: { g: { params: 0, returnsVoid: true }, parshrcast: { returnsVoid: true } },
+  },
   // No mwcc_242_81 on `hipress`: one of the scored candidates sends mwcc -O4's global optimizer
   // into a non-terminating compile (>15 min CPU-bound on a single cand.c), which would stall
   // every full run. The homes it measures (hi-reg parking, ip counter) are Thumb/MIPS facts.

@@ -14,6 +14,8 @@
 //                              for (i = 0; i < 5; i++) p[i] = (p[i] & 0xfff) | (b << 12); gB = a; }
 //   agbcc-extscale-numpool.s void extscale(u32 a, u16 *p) { u32 i;
 //                              for (i = 0; i < 5; i++) p[i] = (p[i] & 0xfff) | ((u8)a << 12); }
+//   agbcc-extsplit-narrow.s  void extsplit(u32 *s, u16 n) { g(); *s = n >> 1; }
+//   agbcc-extsplit-wide.s    void extsplit(u32 *s, u32 n) { g(); *s = (u16)n >> 1; }
 // The first two differ ONLY in where the `lsl r0, r0, #0x18` sits — prologue against body — and
 // must reach different signatures. The fourth is a body cast with nothing but a pool load ahead of
 // it, the shape paramwidth's scan cannot tell from a prologue. Toolchain-free: the round trip is
@@ -35,6 +37,7 @@ import {
   foldsShiftPairCasts,
   poolOrderOf,
   restoreUnclaimedScales,
+  splitParamPairs,
 } from '../src/raise/extscale';
 import { narrowEntryParams } from '../src/raise/paramwidth';
 import { PRE_RECOVERY_PASSES } from '../src/raise/pre-recovery';
@@ -121,7 +124,18 @@ describe('refusals — every other pair of shifts is left as it is', () => {
   });
 
   test('`R > L` is a bitfield extract, which scales nothing', () => {
-    expect(fold(pair(24, 28)).n).toBe(0);
+    // over a loaded value: the parameter's split extension (below) is the one `R > L` pair read
+    const extract = (shr: string) => `fn f {
+^bb0(%0: s32*, %1: s32*):
+  %2: unk32 = load %0 {off=0, signed=false, width=4}
+  %3: unk32 = shl %2 {imm=24}
+  %4: unk32 = ${shr} %3 {imm=28}
+  store %1, %4 {off=0, width=4}
+  ret
+}
+`;
+    expect(fold(extract('shr_u')).n).toBe(0);
+    expect(fold(extract('shr_s')).n).toBe(0);
     expect(fold(pair(16, 20, 'shr_s')).n).toBe(0);
   });
 
@@ -447,5 +461,87 @@ describe('what the fold hands the passes below it', () => {
     const src = source('entrylookup', 'agbcc-extscale-table.s');
     expect(src).toContain('void entrylookup(u8 a0)');
     expect(src).toMatch(/\)\[a0\]\.field_5/);
+  });
+});
+
+// THE SPLIT EXTENSION OF A PARAMETER: a declared `u16 n` read `n >> 1` is `lsl #16` in the prologue
+// and `lsr #17` at the use. The fixtures differ only in where the `lsl` sits.
+describe('the split extension of a parameter', () => {
+  const split = (body: string, shr = 'shr_u') => `fn f {
+^bb0(%0: s32*, %1: unk32):
+  %2: unk32 = shl %1 {imm=16}
+${body}  %3: unk32 = ${shr} %2 {imm=17}
+  store %0, %3 {off=0, width=4}
+  ret
+}
+`;
+
+  test('`p << 16 >>u 17` over an entry parameter is `zext16(p) >>u 1`, each half where it stood', () => {
+    const fn = parse(split('  %9: unk32 = call {target="g"}\n'));
+    verify(fn);
+    expect(foldScaledExtensions(fn)).toBe(1);
+    dce(fn);
+    verify(fn);
+    const ops = fn.blocks[0].ops.map((o) => `${o.opcode}${o.attrs.imm ?? o.attrs.width ?? ''}`);
+    expect(ops).toEqual(['zext16', 'call', 'shr_u1', 'store4', 'ret']);
+  });
+
+  test('refusals: a signed shift, a second reader, a body value, a width no cast spells', () => {
+    expect(splitParamPairs(parse(split('', 'shr_s'))).size).toBe(0);
+    // the parameter read again, and the `shl` read again
+    expect(splitParamPairs(parse(split('  store %0, %1 {off=4, width=4}\n'))).size).toBe(0);
+    expect(splitParamPairs(parse(split('  store %0, %2 {off=4, width=4}\n'))).size).toBe(0);
+    expect(
+      splitParamPairs(parse(split('').replace('shl %1 {imm=16}', 'shl %1 {imm=28}').replace('{imm=17}', '{imm=30}')))
+        .size,
+    ).toBe(0);
+    expect(splitParamPairs(parse(split('').replace('{imm=17}', '{imm=32}'))).size).toBe(0);
+    // `shl` in a block that is not the entry
+    expect(
+      splitParamPairs(
+        parse(`fn f {
+^bb0(%0: s32*, %1: unk32):
+  br ^bb1()
+^bb1():
+  %2: unk32 = shl %1 {imm=16}
+  %3: unk32 = shr_u %2 {imm=17}
+  store %0, %3 {off=0, width=4}
+  ret
+}
+`),
+      ).size,
+    ).toBe(0);
+  });
+
+  test('a split nobody claims goes back to the pair; one paramwidth takes stays split', () => {
+    const lifted = split('');
+    const fn = parse(lifted);
+    const scales = emptyScaleRecord();
+    foldScaledExtensions(fn, poolOrderOf(fn), scales);
+    dce(fn);
+    expect(restoreUnclaimedScales(fn, scales)).toBe(1);
+    dce(fn);
+    expect(print(fn)).toBe(print(parse(lifted)));
+
+    const taken = parse(lifted);
+    const kept = emptyScaleRecord();
+    foldScaledExtensions(taken, poolOrderOf(taken), kept);
+    dce(taken);
+    expect(narrowEntryParams(taken, 'prologue-extension')).toBe(1);
+    expect(restoreUnclaimedScales(taken, kept)).toBe(0);
+    expect(print(taken)).toMatch(/= shr_u %1 \{imm=1\}/);
+  });
+
+  test('the declared parameter is typed by its prologue half; the body cast keeps its parameter wide', () => {
+    const src = (file: string) =>
+      decompile('extsplit', corpus(file), ARMV4T_AGBCC, {
+        prototypes: { extsplit: { returnsVoid: true }, g: { params: [], returnsVoid: true } },
+      }).source;
+    expect(src('agbcc-extsplit-narrow.s')).toContain(
+      'void extsplit(s32 *a0, u16 a1) {\n    g();\n    *a0 = (u32)a1 >> 1;\n',
+    );
+    expect(src('agbcc-extsplit-wide.s')).toContain(
+      'void extsplit(s32 *a0, s32 a1) {\n    g();\n    *a0 = (u32)(a1 << 16) >> 17;\n',
+    );
   });
 });
