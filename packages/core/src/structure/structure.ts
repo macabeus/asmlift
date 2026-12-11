@@ -271,7 +271,7 @@ export {
   type BypassTailCandidate,
   BYPASS_TAIL_GATES,
 } from './loop-gates';
-export { edgeCopyOrdersDiffer } from './edge-copies';
+export { edgeCopyOrdersDiffer, hasClobberedCopyRead } from './edge-copies';
 export {
   type FreshMergeCarrier,
   FRESH_MERGE_GATES,
@@ -1213,6 +1213,9 @@ function structureRanked(
   //   - `/copy-defpos` (preferDefPosCopyOrder) REORDERS the copies of one edge and adds or drops
   //     none. rank.ts states the same thing from the variation side, in the terms that matter there: a
   //     reordering cannot rescue a spelling whose OFF sibling failed the boundary contracts.
+  //   - `/copy-name` (nameClobberedCopyReads) REORDERS one edge's copies the same way, putting a
+  //     temp in front of a reader for a cast that reader already computes. It adds or drops no copy,
+  //     so no copy changes its elision under it.
   //
   // `/merge-names` is asked LAST, and so only where it alone decides whether the guard runs: with
   // another of these on the guard runs at either value, and its reset pins the option off, so the
@@ -4956,6 +4959,8 @@ function structureRanked(
     }
   }
   const tempCounter = { n: 0 }; // per-function swap-cycle temp names (sequentialize)
+  // `/copy-name`: asked by `sequentialize` only where naming a reader would change the emission.
+  const nameCopyReads = (): boolean => tracked.read('nameClobberedCopyReads');
   /** One record per parameter slot an edge ACTUALLY carries, in the order the copies are to be
    *  laid out — everything `argAssignsFor` does except `sequentialize`. Split out because Regime-A
    *  switch recovery merges the records of a whole DISPATCH's edges and sequentializes the union
@@ -5082,6 +5087,7 @@ function structureRanked(
       varType,
       tempCounter,
       fn.name,
+      nameCopyReads,
     );
   /** THE DISPATCH HOIST (Regime-A switch recovery). Recovering a comparison tree COLLAPSES its
    *  test blocks, and an edge's only emission is its parallel copy — so every copy the dispatch's
@@ -5182,6 +5188,7 @@ function structureRanked(
       varType,
       tempCounter,
       fn.name,
+      nameCopyReads,
     );
   };
   const argAssigns = (

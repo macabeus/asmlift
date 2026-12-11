@@ -1026,6 +1026,30 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
     },
     implementedIn: STRUCTURE,
   },
+  'copy-name': {
+    title: 'Copies kept in order by naming a read',
+    summary: "a copy another copy reads is written first, with the reader's cast computed into a temp before it",
+    detail:
+      'On a path into a merge or a loop back edge, a copy `d = x` that another copy still reads cannot go ' +
+      "first as it is. The default puts the reader first; this keeps the order by computing the reader's " +
+      'integer cast that reads `d` into a temp, then writing `d`, then the reader. It is read only where a ' +
+      'reader of the first copy has every read of it under such a cast.',
+    compilerBehavior:
+      "agbcc keeps statement order: on `sa3:Base10DigitsToHexNibbles` it writes the loop variable's register " +
+      "before the OR that reads the old value's digit, which only the named spelling reproduces.",
+    offeredWhen: {
+      when: "Some edge's copy is built from another copy's destination; a structuring reads it only where that read sits under integer casts.",
+      decidedBy: { symbol: 'hasClobberedCopyRead', file: STRUCTURE },
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: 's32 Div(s32, s32); u16 example(u16 a0) { u16 v0; s32 v1; u8 t; u8 i; u16 r = 0; v0 = a0; for (i = 0; i <= 3; i++) { v1 = Div(v0, 10); @ } return r; }',
+      before: 'r = r | (u8)(v0 - v1 * 10) << (i << 2); v0 = v1;',
+      after: 't = (u8)(v0 - v1 * 10); v0 = v1; r = r | t << (i << 2);',
+      note: 'the copies at the end of the loop body',
+    },
+    implementedIn: STRUCTURE,
+  },
   'site-sense': {
     title: 'Branch sense read per condition',
     summary: "each folded `&&`/`||` condition takes its sense from the fold's own evidence",

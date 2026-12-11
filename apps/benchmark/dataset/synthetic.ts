@@ -7427,6 +7427,30 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'void sinkarm(s32 a, s32 b, s32 *out);',
     proto: { sinkarm: { params: ['s32', 's32', 's32 *'], returnsVoid: true } },
   },
+  // `copyname` — a loop back edge whose first copy (`a = q`) another copy reads under a narrowing
+  // cast, the digit the source named before writing the loop variable (sa3:Base10DigitsToHexNibbles'
+  // shape). agbcc keeps statement order, so the loop variable's register is written before the OR;
+  // the default emits the OR's copy first. `/copy-name` (structure/edge-copies.ts) names the digit.
+  // LADDER, off this row's own `[score]` table: the default 8, `/copy-name` 0.
+  {
+    sym: 'copyname',
+    src:
+      's32 Div(s32 a, s32 b);\n' +
+      'u16 copyname(u16 a){\n' +
+      '  u16 r = 0; u8 i;\n' +
+      '  for (i = 0; i <= 3; i++) {\n' +
+      '    s32 q = Div(a, 10);\n' +
+      '    u8 d = a - q * 10;\n' +
+      '    a = q;\n' +
+      '    r |= d << (i << 2);\n' +
+      '  }\n' +
+      '  return r;\n' +
+      '}',
+    features: ['narrow', 'value-home'],
+    toolchains: ['agbcc'],
+    ctx: 's32 Div(s32 a, s32 b); u16 copyname(u16 a);',
+    proto: { Div: { params: ['s32', 's32'], returns: 's32' }, copyname: { params: ['u16'], returns: 'u16' } },
+  },
   // `callnarrow` — a call's argument that narrows another call's result, written by the source as
   // its own statement first (the shape of pokeemerald:DrawListIndexNumber). agbcc narrows a nested
   // call's result right after the call; the split spelling narrows `a` first. LADDER, off this

@@ -98,6 +98,7 @@ const TOKENS = [
   { name: 'signed-cmp', variationKind: 'structure' },
   { name: 'fresh-merge', variationKind: 'structure' },
   { name: 'copy-defpos', variationKind: 'structure' },
+  { name: 'copy-name', variationKind: 'structure' },
   { name: 'site-sense', variationKind: 'structure' },
   { name: 'tail-copies', variationKind: 'structure' },
   { name: 'for-continue', variationKind: 'structure' },
