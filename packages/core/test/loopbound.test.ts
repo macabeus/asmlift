@@ -1,11 +1,11 @@
-// `/bound-local` (l3/loopbound.ts): a loop's constant bound held in a local assigned before the loop,
+// `/bound-local` (l3/regspell.ts `stageLoopBounds`): a loop's constant bound held in a local assigned before the loop,
 // for a strict compare a literal would have been canonicalized out of (sa3 GetSaveSectorChecksum).
 import { expect, test } from 'vitest';
 
 import { cBackend } from '../src/backend/c';
 import { parse } from '../src/ir/parse';
 import { verify } from '../src/ir/verify';
-import { stageLoopBounds } from '../src/l3/loopbound';
+import { stageLoopBounds } from '../src/l3/regspell';
 import { recoverTypes } from '../src/raise/recover';
 import { structure } from '../src/structure/structure';
 
@@ -52,4 +52,22 @@ test('a non-strict bound, the shape a literal compiles to, is left alone', () =>
 
 test('a bound of 1 or less is left alone', () => {
   expect(stageLoopBounds(structured(loopUntil('icmp_ult', 1)))).toBeNull();
+});
+
+test('the minted local takes no name a callee or a global already has', () => {
+  const sfn = structured(loopUntil('icmp_ult', 872));
+  // a call to `w0` and a read of a global `w1` ahead of the loop
+  const named = {
+    ...sfn,
+    body: [
+      { k: 'exprstmt', value: { k: 'call', fn: 'w0', args: [] } },
+      { k: 'exprstmt', value: { k: 'var', name: 'w1' } },
+      ...sfn.body,
+    ],
+  } as typeof sfn;
+  const staged = stageLoopBounds(named);
+  expect(staged).not.toBeNull();
+  expect(staged!.locals.map((l) => l.name)).toContain('w2');
+  expect(staged!.locals.map((l) => l.name)).not.toContain('w0');
+  expect(staged!.locals.map((l) => l.name)).not.toContain('w1');
 });

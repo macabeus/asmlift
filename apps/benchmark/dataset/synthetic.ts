@@ -3911,7 +3911,7 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 's32 mix(s32 a, s32 b);\ns32 loopinarg(s32 a, s32 b, s32 c, u8 e);',
     proto: { mix: { params: 2 } },
   },
-  // A LOOP BOUND HELD IN A LOCAL (`/bound-local`, l3/loopbound.ts): agbcc rewrites a literal `i < C`
+  // A LOOP BOUND HELD IN A LOCAL (`/bound-local`, l3/regspell.ts): agbcc rewrites a literal `i < C`
   // to `i <= C - 1` before register allocation, so the `cmp r1, r4; bcc` against a register holding
   // 0x368 is the local's (sa3 GetSaveSectorChecksum).
   {
@@ -3921,7 +3921,7 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['agbcc'],
     ctx: 'u32 boundlocal(u8 *p);',
   },
-  // A PRODUCT BUILT IN A COPY OF ITS PARAMETER (`/argmul`, l3/argmul.ts): agbcc keeps the copy as an
+  // A PRODUCT BUILT IN A COPY OF ITS PARAMETER (`/argmul`, l3/regspell.ts): agbcc keeps the copy as an
   // `add r3, r1, #0` ahead of the parameter's sign extension and multiplies into it (pokeemerald
   // MathUtil_Mul16Shift). The other toolchains build one object from the pair.
   {

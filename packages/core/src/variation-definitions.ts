@@ -222,7 +222,7 @@ export const TARGET_BEHAVIOR_READINGS: { readonly [B in GatingBehavior]: TargetB
     },
   },
   copiesParamIntoProduct: {
-    reads: 'builds a product of a parameter copied into a local apart from the inline product',
+    reads: 'can allocate a product of a parameter copied into a local apart from the inline product',
     witness: {
       compiler: 'agbcc',
       unit: 's16 example(u8 s, s16 x, s16 y) { @ }',
@@ -2011,7 +2011,7 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       'assembly compared a register the source loaded the constant into.',
     offeredWhen: {
       when: 'A loop condition compares against a constant greater than 1 with `<` or `>=`.',
-      decidedBy: { symbol: 'stageLoopBounds', file: l3('loopbound') },
+      decidedBy: { symbol: 'stageLoopBounds', file: l3('regspell') },
     },
     example: {
       compiler: 'agbcc',
@@ -2019,7 +2019,7 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       before: 'do { g += i; i += 4; } while (i < 0x368);',
       after: 'n = 0x368; do { g += i; i += 4; } while (i < n);',
     },
-    implementedIn: l3('loopbound'),
+    implementedIn: l3('regspell'),
     seeAlso: ['regcopy'],
   },
   argmul: {
@@ -2027,15 +2027,18 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
     summary: 'a product of a parameter is built in a local the parameter is copied into first',
     detail:
       'A top-level assignment or `return` that multiplies a parameter by an expression of parameters and ' +
-      'constants (`return (s16)(x * y / (1 << s));`) is written with the parameter copied into a new local ' +
-      'and the product assigned back into it before the statement (`v = x; v = v * y; return (s16)(v / (1 << s));`). ' +
-      'The first such product of each statement is written this way.',
+      'constants, both operands no wider than a word (`return (s16)(x * y / (1 << s));`), is written with the ' +
+      'parameter copied into a new local and the product assigned back into it before the statement ' +
+      '(`v = x; v = v * y; return (s16)(v / (1 << s));`). The first such product of each statement is written ' +
+      'this way, unless the statement evaluates it only past `&&` or `||`.',
     compilerBehavior:
-      "agbcc keeps the copy as a register move ahead of the parameter's sign extension and multiplies into " +
-      'the copy, where the inline product extends the incoming register itself.',
+      "agbcc can keep the copy as a register move ahead of the parameter's sign extension and multiply into " +
+      'the copy, where the inline product extends the incoming register itself. Whether it does depends on ' +
+      'register allocation (it does where a second narrow parameter is extended beside the product), so both ' +
+      'spellings are compiled.',
     offeredWhen: {
       when: 'A top-level assignment or `return` multiplies a parameter by an expression of parameters and constants.',
-      decidedBy: { symbol: 'copyParamIntoProduct', file: l3('argmul') },
+      decidedBy: { symbol: 'copyParamIntoProduct', file: l3('regspell') },
     },
     example: {
       compiler: 'agbcc',
@@ -2043,7 +2046,7 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       before: 'return (s16)(x * y / (1 << s));',
       after: 'v = x; v = v * y; return (s16)(v / (1 << s));',
     },
-    implementedIn: l3('argmul'),
+    implementedIn: l3('regspell'),
     seeAlso: ['regcopy', 'argcopy'],
   },
   initfirst: {

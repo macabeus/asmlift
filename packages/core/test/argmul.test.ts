@@ -1,10 +1,10 @@
-// `/argmul` (l3/argmul.ts): a product of a parameter built in a copy of the parameter
+// `/argmul` (l3/regspell.ts `copyParamIntoProduct`): a product of a parameter built in a copy of the parameter
 // (pokeemerald MathUtil_Mul16Shift: `result = x; result *= y; result /= (1 << s);`).
 import { expect, test } from 'vitest';
 
 import { T } from '../src/ir/types';
-import { copyParamIntoProduct } from '../src/l3/argmul';
 import type { Expr, SFn } from '../src/l3/ast';
+import { copyParamIntoProduct } from '../src/l3/regspell';
 
 const v = (name: string): Expr => ({ k: 'var', name });
 const fnOf = (value: Expr, addressed = false): SFn =>

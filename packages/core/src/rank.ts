@@ -40,7 +40,6 @@ import { verify } from './ir/verify';
 import { advancedBases } from './l3/advance';
 import { materializeArgBases } from './l3/argbase';
 import { argCopyCandidates } from './l3/argcopy';
-import { copyParamIntoProduct } from './l3/argmul';
 import { type LanguageBackend, type SFn, emitDraft } from './l3/ast';
 import { type BaseKey, admittedBases, hoistBaseLocals } from './l3/basecse';
 import { armDisjointCandidates, coalesceCandidates } from './l3/coalesce';
@@ -49,14 +48,13 @@ import type { HoistPlacement } from './l3/hoist';
 import { homeSplitTag, homeSplitWithholds, splitHomeBases } from './l3/homesplit';
 import { inlinableConstBases, inlineConstBases } from './l3/inlinebase';
 import { integerCells } from './l3/intcell';
-import { stageLoopBounds } from './l3/loopbound';
 import { mulFirstSums } from './l3/mulfirst';
 import { nearBaseClusters } from './l3/nearbase';
 import { spellOperandMembers } from './l3/offmember';
 import { parkParamsFirst } from './l3/parkfirst';
 import { pinMovedWrites } from './l3/pollpin';
 import { pointerFields } from './l3/ptrfield';
-import { type RegcopyTail, registerishSpellings } from './l3/regspell';
+import { type RegcopyTail, copyParamIntoProduct, registerishSpellings, stageLoopBounds } from './l3/regspell';
 import { reindexWalks } from './l3/reindex';
 import { hoistScopedBases } from './l3/scopebase';
 import { sinkInitsToFirstUse } from './l3/sinkinit';
@@ -2187,11 +2185,11 @@ export function enumerateCandidates(
       fresh: withSubject('regcopy', 'ret-fresh'),
     };
     registerishSpellings(sfn).forEach((alt) => respell([REGCOPY_VARIATION[alt.tail]], () => alt.sfn));
-    // `/bound-local` — a loop's constant bound held in a local (l3/loopbound.ts): offered only where
+    // `/bound-local` — a loop's constant bound held in a local (l3/regspell.ts): offered only where
     // the target rewrites a literal's strict compare away (`canonicalizesConstCompares`), so the
     // strict compare the lift reads is evidence of the register the source compared.
     respell(['bound-local'], () => stageLoopBounds(sfn));
-    // `/argmul` — a product of a parameter built in a copy of it (l3/argmul.ts): offered only where
+    // `/argmul` — a product of a parameter built in a copy of it (l3/regspell.ts): offered only where
     // the target builds the two spellings apart (`copiesParamIntoProduct`).
     respell(['argmul'], () => copyParamIntoProduct(sfn));
     return { sources };

@@ -1496,18 +1496,21 @@ export interface SpellingBehaviors {
   // agbcc's combine.c `simplify_comparison` does (`x < C` -> `x <= C - 1`, `x >= C` -> `x > C - 1`):
   // `while (i < 0x368)` compiles to `ldr =0x367; bls`, and only a bound the source held in a local
   // compiles to `cmp r1, r4; bcc` (sa3 GetSaveSectorChecksum). True is what lets a strict compare
-  // against a constant say the source compared a register, which l3/loopbound.ts's `/bound-local`
+  // against a constant say the source compared a register, which l3/regspell.ts's `/bound-local`
   // spells. Measured per toolchain on a loop bound: IDO 7.1 and gcc 2.7.2 `-O1` also build two
   // objects from the pair, but through unrolling and `sltiu` against `li; sltu`, where an
   // immediate compare is strict already, so no strict compare is evidence there; kmc `-O2` and
   // mwcc build one. Absent ⇒ the variation is never offered.
   canonicalizesConstCompares?: boolean;
-  // Does a product whose left operand is a parameter copied into a local first (`v = x; v = v * y;`)
-  // compile differently from the inline product (`x * y`)? agbcc's does: the copy keeps an `add r3,
-  // r1, #0` ahead of the parameter's extension and multiplies in place, where the inline product
-  // extends the incoming register itself (pokeemerald MathUtil_Mul16Shift). IDO 7.1, gcc 2.7.2 (both
-  // builds) and mwcc build one object from the pair at their canonical flags. True is what makes
-  // l3/argmul.ts's `/argmul` a candidate worth compiling. Absent ⇒ the variation is never offered.
+  // Can a product whose left operand is a parameter copied into a local first (`v = x; v = v * y;`)
+  // compile differently from the inline product (`x * y`)? agbcc's can: where a second narrow
+  // parameter is extended beside the product, the copy keeps an `add r3, r1, #0` ahead of the
+  // parameter's extension and multiplies in place, where the inline product extends the incoming
+  // register itself (pokeemerald MathUtil_Mul16Shift). It is a register-allocation outcome rather
+  // than a rule: s32 operands, a constant right operand or a lone narrow pair compile to one object.
+  // IDO 7.1, gcc 2.7.2 (both builds) and mwcc build one object from the MathUtil_Mul16Shift pair at
+  // their canonical flags. True is what makes l3/regspell.ts's `/argmul` a ranked candidate worth
+  // compiling. Absent ⇒ the variation is never offered.
   copiesParamIntoProduct?: boolean;
   // Does a STORE to a struct member past the ISA's displacement range compile differently from the
   // same store through a cast of the base (`p->f38 = v` against `*((u8 *)p + 38) = v`)? agbcc's
