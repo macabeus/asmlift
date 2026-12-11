@@ -59,7 +59,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     designatedInitializers: true,
     nearBaseSpan: 255,
     foldsConstAddrOffset: true,
-    canonicalizesConstCompares: true,
+    buildsLocalBoundApart: true,
     copiesParamIntoProduct: true,
     farMemberStoreOrder: true,
     farMemberBasePerAccess: { past: 0 },
@@ -77,6 +77,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
   },
   MIPS_IDO: {
     pollStoreMotion: 'hoists',
+    buildsLocalBoundApart: true,
     movesReadsPastBranches: true,
     // ControlFlowBehaviors
     coalesceLoopInit: true,
@@ -113,6 +114,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
   },
   MIPS_GCC: {
     pollStoreMotion: 'hoists',
+    buildsLocalBoundApart: true,
     // ControlFlowBehaviors
     coalesceLoopInit: true,
     preserveDivergentBranchSense: true,

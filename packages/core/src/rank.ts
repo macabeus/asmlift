@@ -2191,8 +2191,9 @@ export function enumerateCandidates(
     };
     registerishSpellings(sfn).forEach((alt) => respell([REGCOPY_VARIATION[alt.tail]], () => alt.sfn));
     // `/bound-local` — a loop's constant bound held in a local (l3/regspell.ts): offered only where
-    // the target rewrites a literal's strict compare away (`canonicalizesConstCompares`), so the
-    // strict compare the lift reads is evidence of the register the source compared.
+    // the target builds the held bound apart from the literal (`buildsLocalBoundApart`). On agbcc
+    // the strict compare the lift reads is evidence of the register the source compared; on MIPS
+    // it is a ranked guess, the register operand being what the lift erased.
     respell(['bound-local'], () => stageLoopBounds(sfn));
     // `/argmul` — a product of a parameter built in a copy of it (l3/regspell.ts): offered only where
     // the target builds the two spellings apart (`copiesParamIntoProduct`).

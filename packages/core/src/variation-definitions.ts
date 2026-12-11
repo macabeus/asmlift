@@ -163,8 +163,18 @@ export interface CodePointer {
  *  every shipped target that declares the behavior, that build one object (`same`) or two. A
  *  behavior no pair of spellings can show says why instead. */
 export type BehaviorWitness =
-  | { compiler: ExampleCompiler; unit: string; spellings: readonly [string, string]; compiles: 'same' | 'different' }
+  | CompiledWitness
+  /** one pair per compiler, where targets of more than one compiler declare the behavior */
+  | readonly CompiledWitness[]
   | { uncompiled: string };
+
+/** A pair of spellings one compiler builds into one object (`same`) or two. */
+export interface CompiledWitness {
+  compiler: ExampleCompiler;
+  unit: string;
+  spellings: readonly [string, string];
+  compiles: 'same' | 'different';
+}
 
 /** A compiler behavior as a reader reads it after "a target whose compiler", and its witness. */
 export interface TargetBehaviorReading {
@@ -212,14 +222,14 @@ export const TARGET_BEHAVIOR_READINGS: { readonly [B in GatingBehavior]: TargetB
       compiles: 'same',
     },
   },
-  canonicalizesConstCompares: {
-    reads: 'rewrites a strict compare against a positive constant to the non-strict one below it',
-    witness: {
-      compiler: 'agbcc',
-      unit: 'extern s32 g; void example(u32 a) { u32 i; i = 0; @ }',
-      spellings: ['do { g += i; i += 4; } while (i < 0x368);', 'do { g += i; i += 4; } while (i <= 0x367);'],
-      compiles: 'same',
-    },
+  buildsLocalBoundApart: {
+    reads: 'builds a loop compare against a bound held in a local apart from the compare against the literal',
+    witness: (['agbcc', 'ido', 'gcc'] as const).map((compiler) => ({
+      compiler,
+      unit: 'extern void h(u32); void example(u32 i) { u32 n; @ }',
+      spellings: ['do { h(i); i += 3; } while (i < 0x368);', 'n = 0x368; do { h(i); i += 3; } while (i < n);'] as const,
+      compiles: 'different' as const,
+    })),
   },
   copiesParamIntoProduct: {
     reads: 'can allocate a product of a parameter copied into a local apart from the inline product',
@@ -2031,7 +2041,9 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
     compilerBehavior:
       'agbcc rewrites a compare against a positive constant to the non-strict compare one below it (`i < 0x368` ' +
       'becomes `i <= 0x367`) before it allocates registers, so a strict compare against a constant in the ' +
-      'assembly compared a register the source loaded the constant into.',
+      'assembly compared a register the source loaded the constant into. IDO and both gcc 2.7.2 builds compare a ' +
+      'literal through an immediate (`sltiu`) and a held bound through a register (`li` then `sltu`), which the ' +
+      'lift does not keep, so there this is a candidate beside the literal rather than a reading of evidence.',
     offeredWhen: {
       when: 'A loop condition compares against a constant greater than 1 with `<` or `>=`.',
       decidedBy: { symbol: 'stageLoopBounds', file: l3('regspell') },

@@ -35,7 +35,7 @@
 // because each is offered only on a target that declares the behavior that makes it worth a
 // compile, where R1–R3 are offered everywhere:
 //   `/bound-local` (`stageLoopBounds`) — R2's constant staging at one more site, a LOOP CONDITION,
-//        for any constant operand (a bare literal included), on `canonicalizesConstCompares`.
+//        for any constant operand (a bare literal included), on `buildsLocalBoundApart`.
 //   `/argmul` (`copyParamIntoProduct`) — R1's copy-plus-in-place-update for a PARAMETER read by a
 //        product, on `copiesParamIntoProduct`. `l3/argcopy.ts` copies a pointer parameter for a
 //        region and stays apart: its obligation is region-shaped (see its header), this one's is a
@@ -416,14 +416,17 @@ export function registerishSpellings(sfn: SFn): RegcopySpelling[] {
 
 // ── `/bound-local`: a loop's constant bound held in a local assigned before the loop ──────────────
 //
-// GCC canonicalizes a compare against a constant before register allocation (agbcc combine.c
+// agbcc canonicalizes a compare against a constant before register allocation (combine.c
 // `simplify_comparison`): `x < C` becomes `x <= C - 1` and `x >= C` becomes `x > C - 1` for a
 // positive C, so a literal bound never reaches the object as a strict compare. A strict compare
 // against a constant in the asm therefore compared a REGISTER the source loaded the constant into:
 // `n = 0x368; do { … } while (i < n);` compiles on agbcc to `mov r4, #0xda; lsl r4, #2; … cmp r1,
 // r4; bcc`, while `while (i < 0x368)` compiles to `ldr r2, =0x367; … cmp r1, r2; bls` (sa3
 // `GetSaveSectorChecksum`). The lift reads that compare as the literal again, so this writes the
-// constant into a fresh local ahead of the loop and compares against the local.
+// constant into a fresh local ahead of the loop and compares against the local. On MIPS (gcc 2.7.2,
+// KMC gcc, IDO) the same pair compiles to `sltiu` against `li; sltu`, which the lift also erases,
+// so there the strict compare is the shape both spellings print rather than evidence, and the
+// candidate is a guess the differ referees (target.ts `buildsLocalBoundApart`).
 //
 // SCOPE (decline over approximate). The condition of a `while`, `do`-`while` or `for`, at any depth,
 // whose top node is an ordering compare against a constant-only operand of value C > 1 in the strict

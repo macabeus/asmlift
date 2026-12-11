@@ -3924,12 +3924,14 @@ export const SYNTHETIC: SynthSpec[] = [
   },
   // A LOOP BOUND HELD IN A LOCAL (`/bound-local`, l3/regspell.ts): agbcc rewrites a literal `i < C`
   // to `i <= C - 1` before register allocation, so the `cmp r1, r4; bcc` against a register holding
-  // 0x368 is the local's (sa3 GetSaveSectorChecksum).
+  // 0x368 is the local's (sa3 GetSaveSectorChecksum). gcc 2.7.2 at `-O1` compares the literal through
+  // `sltiu` and the local through `li; sltu`; KMC gcc's `-O2` strength-reduces this walk into one
+  // object either way, and IDO unrolls it.
   {
     sym: 'boundlocal',
     src: 'u32 boundlocal(u8 *p){ u32 s = 0; u32 i = 0; u32 n; n = 0x368; do { s += *(u32 *)(p + i); i += 4; } while (i < n); return s; }',
     features: ['value-home'],
-    toolchains: ['agbcc'],
+    toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc', 'ido7.1'],
     ctx: 'u32 boundlocal(u8 *p);',
   },
   // A PRODUCT BUILT IN A COPY OF ITS PARAMETER (`/argmul`, l3/regspell.ts): agbcc keeps the copy as an

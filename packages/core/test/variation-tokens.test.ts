@@ -322,10 +322,10 @@ describe('a target gate withholds a variation where its compiler behavior says',
   test('each shipped target withholds exactly these variations on their own', () => {
     expect(withheld(ARMV4T_AGBCC)).toEqual(['advance', 'int-cell']);
     const unfolding = ['offmember', 'basefold', 'unfolded', 'orderbase', 'orderbase-scoped', 'nearbase'];
-    // and `/bound-local`, whose strict compare is evidence only where a literal's is canonicalized away,
-    // and `/argmul`, whose two spellings agbcc alone builds apart
-    expect(withheld(MIPS_IDO)).toEqual([...unfolding, 'bound-local', 'argmul']);
-    expect(withheld(MIPS_GCC)).toEqual([...unfolding, 'bound-local', 'argmul']);
+    // and `/argmul`, whose two spellings agbcc alone builds apart; `/bound-local` only on mwcc, which
+    // builds a bound held in a local and the literal into one object
+    expect(withheld(MIPS_IDO)).toEqual([...unfolding, 'argmul']);
+    expect(withheld(MIPS_GCC)).toEqual([...unfolding, 'argmul']);
     expect(withheld(PPC_MWCC)).toEqual([...unfolding, 'bound-local', 'argmul']);
   });
 

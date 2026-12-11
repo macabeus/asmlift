@@ -146,7 +146,7 @@ const TOKENS = [
   {
     name: 'bound-local',
     variationKind: 'respell',
-    target: { behavior: 'canonicalizesConstCompares', declared: true },
+    target: { behavior: 'buildsLocalBoundApart', declared: true },
   },
   { name: 'argmul', variationKind: 'respell', target: { behavior: 'copiesParamIntoProduct', declared: true } },
   { name: 'initfirst', variationKind: 'respell' },

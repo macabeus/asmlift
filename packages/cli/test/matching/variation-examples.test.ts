@@ -10,6 +10,7 @@ import type { Prototypes } from '@asmlift/core/proto';
 import { prototypesFromContext } from '@asmlift/core/proto-context';
 import { ARMV4T_AGBCC, MIPS_GCC, MIPS_IDO, PPC_MWCC, TOOLCHAIN_TARGETS } from '@asmlift/core/target';
 import {
+  type CompiledWitness,
   EXAMPLE_COMPILER_TOOLCHAINS,
   EXAMPLE_FUNCTION,
   EXAMPLE_HOLE,
@@ -83,14 +84,20 @@ describe('every compiler behavior a target gate reads is shown by a compiled pai
       if ('uncompiled' in witness) {
         return;
       }
-      expect([...new Set(declaring.map((t) => t.compiler))]).toEqual([witness.compiler]);
-      expect(witness.unit.split(EXAMPLE_HOLE)).toHaveLength(2);
-      const compile = COMPILE[witness.compiler];
-      const [a, b] = witness.spellings.map((s) => compile(spell(witness.unit, s)));
-      expect(
-        scoreObjects(a, b, EXAMPLE_FUNCTION).match,
-        `${behavior}: the pair does not compile ${witness.compiles}`,
-      ).toBe(witness.compiles === 'same');
+      // one pair per declaring compiler: a reading one compiler shows says nothing of another's
+      const pairs: readonly CompiledWitness[] = Array.isArray(witness)
+        ? (witness as readonly CompiledWitness[])
+        : [witness as CompiledWitness];
+      expect([...new Set(declaring.map((t) => t.compiler))].sort()).toEqual(pairs.map((w) => w.compiler).sort());
+      for (const w of pairs) {
+        expect(w.unit.split(EXAMPLE_HOLE)).toHaveLength(2);
+        const compile = COMPILE[w.compiler];
+        const [a, b] = w.spellings.map((s) => compile(spell(w.unit, s)));
+        expect(
+          scoreObjects(a, b, EXAMPLE_FUNCTION).match,
+          `${behavior} on ${w.compiler}: the pair does not compile ${w.compiles}`,
+        ).toBe(w.compiles === 'same');
+      }
     });
   }
 });

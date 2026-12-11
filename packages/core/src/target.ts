@@ -1491,17 +1491,23 @@ export interface SpellingBehaviors {
   // and PPC lanes put the addend in the instruction by construction (`lui`/`%lo`, `lis`/`ori`),
   // so a surviving offset carries no information there. Absent ⇒ the row is never offered.
   foldsConstAddrOffset?: boolean;
-  // Does this compiler rewrite a compare against a positive constant to its non-strict neighbour
-  // before register allocation, so a literal bound never reaches the object as a strict compare?
-  // agbcc's combine.c `simplify_comparison` does (`x < C` -> `x <= C - 1`, `x >= C` -> `x > C - 1`):
-  // `while (i < 0x368)` compiles to `ldr =0x367; bls`, and only a bound the source held in a local
-  // compiles to `cmp r1, r4; bcc` (sa3 GetSaveSectorChecksum). True is what lets a strict compare
-  // against a constant say the source compared a register, which l3/regspell.ts's `/bound-local`
-  // spells. Measured per toolchain on a loop bound: IDO 7.1 and gcc 2.7.2 `-O1` also build two
-  // objects from the pair, but through unrolling and `sltiu` against `li; sltu`, where an
-  // immediate compare is strict already, so no strict compare is evidence there; kmc `-O2` and
-  // mwcc build one. Absent ⇒ the variation is never offered.
-  canonicalizesConstCompares?: boolean;
+  // Does this compiler build a loop compare against a bound the source held in a local apart from
+  // the same compare against the literal? True is what makes l3/regspell.ts's `/bound-local` worth
+  // a compile. The lift prints both as the literal, and what tells them apart in the object differs
+  // per compiler:
+  //   - agbcc: combine.c `simplify_comparison` rewrites a literal's `x < C` to `x <= C - 1` before
+  //     register allocation, so `while (i < 0x368)` compiles to `ldr =0x367; bls` and only a held
+  //     bound compiles to `cmp r1, r4; bcc` (sa3 GetSaveSectorChecksum). A strict compare against
+  //     a constant is evidence of the register here.
+  //   - gcc 2.7.2 (both builds) and IDO 7.1: a literal that fits the immediate compares through
+  //     `sltiu`/`slti`, a held bound through `li s1, C` and `sltu`/`slt` against the register. The
+  //     lift erases which, so the candidate is a ranked guess beside the literal, not evidence.
+  //     A loop that strength reduction rewrites (a pointer walk at `-O2`) builds one object from
+  //     the pair, which costs the candidate's compile and nothing else.
+  // MEASURED at canonical flags on `do { h(i); i += 3; } while (i < 0x368);` against the same loop
+  // over `n = 0x368`: agbcc, IDO 7.1, gcc 2.7.2 (`-O1` and `-O2`) and KMC gcc (`-O2`) build two
+  // objects; mwcc builds one, so it leaves this absent. Absent ⇒ the variation is never offered.
+  buildsLocalBoundApart?: boolean;
   // Can a product whose left operand is a parameter copied into a local first (`v = x; v = v * y;`)
   // compile differently from the inline product (`x * y`)? agbcc's can: where a second narrow
   // parameter is extended beside the product, the copy keeps an `add r3, r1, #0` ahead of the
@@ -1797,7 +1803,7 @@ export const ARMV4T_AGBCC: TargetDescription = {
     nearBaseSpan: 255,
     volatileReadsExtendInRegister: true,
     foldsConstAddrOffset: true,
-    canonicalizesConstCompares: true,
+    buildsLocalBoundApart: true,
     copiesParamIntoProduct: true,
     farMemberStoreOrder: true,
     farMemberBasePerAccess: { past: 0 },
@@ -1998,6 +2004,8 @@ export const MIPS_IDO: TargetDescription = {
   compilerBehaviors: {
     // a plain store of an invariant value in a poll loop is written once ahead of it (the field)
     pollStoreMotion: 'hoists',
+    // a loop bound held in a local compares through `slt`/`sltu`, the literal through the immediate (the field)
+    buildsLocalBoundApart: true,
     // and a read past one of the loop's branches is loaded once ahead of it (the field)
     movesReadsPastBranches: true,
     plainCharSigned: false,
@@ -2140,6 +2148,9 @@ export const MIPS_GCC: TargetDescription = {
     // COMPILED on KMC gcc 2.7.2; Mario Party 3's gcc 2.7.2 is unmeasured, and refusing the store
     // there costs a lift, never a wrong one
     pollStoreMotion: 'hoists',
+    // a loop bound held in a local compares through `sltu`, the literal through `sltiu`, on both
+    // toolchains this description serves (the field)
+    buildsLocalBoundApart: true,
     plainCharSigned: true,
     contractsFloatProducts: false,
     coalesceLoopInit: true,
