@@ -21,6 +21,7 @@ import { Fn, Op, Value, defOpMap, mkOp } from '../ir/core';
 import { carryDiscipline } from '../ir/discipline';
 import { nextStructIndex } from '../ir/struct-names';
 import { IrType, StructField, T, scalarTypeForAccess } from '../ir/types';
+import { RMW_CELL_SIGN } from '../target';
 import { collectStructs } from './structs';
 
 interface Scaled {
@@ -273,6 +274,7 @@ export function recognizeStructArrays(fn: Fn, aggregateBoundary: number | undefi
             attrs: carryDiscipline(op, {
               elemSize: stride,
               signed: op.attrs.signed as boolean,
+              ...(op.attrs[RMW_CELL_SIGN] === true && { [RMW_CELL_SIGN]: true }),
               fieldOff: op.attrs.off as number,
               ...(op.attrs.listOrder === true && { listOrder: true }),
             }),

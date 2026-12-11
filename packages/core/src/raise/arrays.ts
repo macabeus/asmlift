@@ -21,6 +21,7 @@
 // indistinguishable there.
 import { Fn, Op, Value, defOpMap, mkOp, mkValue, replaceAllUsesWith } from '../ir/core';
 import { carryDiscipline } from '../ir/discipline';
+import { RMW_CELL_SIGN } from '../target';
 
 // If `addr` is `add(base, shl(index, k))` with `1 << k === width`, return {base, index}.
 // The `add` is commutative, so the scaled side may be either operand.
@@ -66,6 +67,7 @@ export function recognizeArrays(fn: Fn): number {
           attrs: carryDiscipline(op, {
             elemSize: op.attrs.width as number,
             signed: op.attrs.signed as boolean,
+            ...(op.attrs[RMW_CELL_SIGN] === true && { [RMW_CELL_SIGN]: true }),
             ...(op.attrs.listOrder === true && { listOrder: true }),
           }),
         });

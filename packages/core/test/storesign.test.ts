@@ -6,6 +6,7 @@ import { expect, test } from 'vitest';
 import type { AsmData } from '../src/frontend/asmdata';
 import { Fn, defOpMap } from '../src/ir/core';
 import { applyIdiomPatterns, decompile, liftStamped, raiseRecovered } from '../src/pipeline';
+import { globalsFromContext } from '../src/proto-context';
 import { seedNarrowStoreSigns, storedConstantSign } from '../src/raise/storesign';
 import { bareGlobalAccessFacts } from '../src/rank-declare';
 import { ARMV4T_AGBCC, MIPS_GCC, TargetDescription } from '../src/target';
@@ -523,4 +524,37 @@ test('the reading is per cell: RMWs of one cell that agree are stamped together,
     rmw(thumb(...s8And, 'bl\tg', 'ldrb\tr1, [r4]', 'mov\tr0, #0xf0', 'and\tr0, r0, r1', 'strb\tr0, [r4]')),
   ).toEqual(['load:false', 'store:undefined', 'load:false', 'store:undefined']);
   expect(rmw(thumb(...s8And, 'bl\tg', 'ldrb\tr0, [r4]'))).toEqual(['load:false', 'store:undefined', 'load:false']);
+});
+
+// agbcc -O2 of `void y1(void) { gV.f = 0; }` over `struct V { u16 chk; u8 pad[0x437]; u8 f:1; u8 g:7;
+// u32 x; }; extern volatile struct V gV;`: the stamp re-reads the `ldrb` as a signed cell, but the
+// machine extended nothing, so the read stays as volatile as the store
+// (`*(volatile s8 *)p = -2 & *(volatile s8 *)p` compiles to the same ldrb/and/strb).
+test('an RMW stamp of a declared-volatile cell keeps its read volatile', () => {
+  const asm = [
+    'y1:',
+    '\tldr\tr0, .L3',
+    '\tldr\tr1, .L3+0x4',
+    '\tadd\tr0, r0, r1',
+    '\tldrb\tr2, [r0]',
+    '\tmov\tr1, #0x2',
+    '\tneg\tr1, r1',
+    '\tand\tr1, r1, r2',
+    '\tstrb\tr1, [r0]',
+    '\tbx\tlr',
+    '.L3:',
+    '\t.word\tgV',
+    '\t.word\t0x439',
+    '',
+  ].join('\n');
+  const contextGlobals = globalsFromContext(
+    'typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32;\n' +
+      'struct V { u16 chk; u8 pad[0x437]; u8 f:1; u8 g:7; u32 x; }; extern volatile struct V gV;\n',
+    'c',
+  );
+  const src = decompile('y1', asm, ARMV4T_AGBCC, {
+    prototypes: { y1: { params: [], returnsVoid: true } },
+    contextGlobals,
+  }).source;
+  expect(src).toContain('((volatile s8 *)&gV)[1081] = -2 & ((volatile s8 *)&gV)[1081];');
 });

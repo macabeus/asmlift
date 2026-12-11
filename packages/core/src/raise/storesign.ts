@@ -40,7 +40,7 @@
 import { constWord } from '../ir/bits';
 import { Fn, Op, Value, defOpMap } from '../ir/core';
 import { opSig } from '../ir/opcodes';
-import type { TargetDescription } from '../target';
+import { RMW_CELL_SIGN, type TargetDescription } from '../target';
 
 /** THE view a store's lvalue is seeded at, `width` bytes wide (`width` for a `store`, `elemSize`
  *  for an `astore`): the `signed` a recovery recorded on it — this pass's stamp, or a member
@@ -140,7 +140,10 @@ function seedStoredConstantSigns(fn: Fn, target: TargetDescription): number {
 // `ldrb` as an unsigned load whatever the cell is, and raise/structs.ts lets a load's signedness
 // beat a store's stamp. Re-reading the load sign-extended changes no stored byte — its only reader
 // is the op, whose only reader is the store, which keeps the low `width` bytes, and those do not
-// depend on the extension (`and`/`or`/`xor` are bitwise). Hence the refusals:
+// depend on the extension (`and`/`or`/`xor` are bitwise). The load carries `RMW_CELL_SIGN` beside
+// that `signed`: the machine extended nothing, so the read of a cell declared volatile stays one
+// the source could have made through a `volatile` lvalue (target.ts `readCouldBeVolatile`), as
+// its store does. Hence the refusals:
 //   - the target does not declare the behavior;
 //   - the store already carries `signed`, or it is a word store;
 //   - the stored value is not `and`/`or`/`xor` of a `load` and a constant — any word `constWord`
@@ -273,6 +276,7 @@ export function seedRmwCellSigns(fn: Fn, target: TargetDescription): number {
     if (key === r.store) {
       r.store.attrs.signed = r.signed;
       r.load.attrs.signed = r.signed;
+      r.load.attrs[RMW_CELL_SIGN] = true;
       n++;
     }
   }

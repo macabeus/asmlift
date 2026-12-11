@@ -145,17 +145,26 @@ export function sourceReach(read: SourceRead, off: number): { lo: number; hi: nu
   };
 }
 
+/** The attr raise/storesign.ts puts beside the `signed` it stamps on the load of a read-modify-write:
+ *  that `signed` is the CELL's reading, not an extension the machine made. The load is a plain
+ *  `ldrb`/`ldrh`, and `*(volatile s8 *)p = -2 & *(volatile s8 *)p` compiles to it too, since the
+ *  store drops the extension. `readCouldBeVolatile` reads past it, and every pass that rebuilds such
+ *  a load carries it (raise/arrays.ts, raise/struct-arrays.ts). */
+export const RMW_CELL_SIGN = 'rmwCellSign';
+
 /** Could the source have made this read through a `volatile` lvalue, on a compiler that behaves as
  *  `behaviors` says? Not a sign-extending narrow load where the compiler extends a qualified narrow
  *  read in a register (`volatileReadsExtendInRegister`): the qualified read is another instruction
- *  sequence. The device pin (frontend/device-pins.ts) and the `declared` stamp
+ *  sequence. A `signed` that is a read-modify-write's cell reading (`RMW_CELL_SIGN`) is no such
+ *  extension. The device pin (frontend/device-pins.ts) and the `declared` stamp
  *  (raise/declared-volatile.ts) both ask it, so the two placements read one load the same way. */
 export function readCouldBeVolatile(
   behaviors: Pick<TargetDescription['compilerBehaviors'], 'volatileReadsExtendInRegister'>,
   op: Op,
 ): boolean {
   const width = (op.opcode === 'aload' ? op.attrs.elemSize : op.attrs.width) as number;
-  return !(behaviors.volatileReadsExtendInRegister === true && op.attrs.signed === true && width < 4);
+  const extends_ = op.attrs.signed === true && op.attrs[RMW_CELL_SIGN] !== true;
+  return !(behaviors.volatileReadsExtendInRegister === true && extends_ && width < 4);
 }
 
 /** How a compiler that behaves as `behaviors` says moves a plain store out of a poll loop
