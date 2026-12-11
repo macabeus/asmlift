@@ -1428,7 +1428,9 @@ describe('a loop whose exit jumps over an `else`', () => {
       breakTailGates: without(BREAK_TAIL_GATES, 'shared-cycle-before-last-resort'),
     });
     expect(copy.src).not.toMatch(/v\d = 1;\n {16}break;/);
-    expect(copy.src).toMatch(/\} while \(v\d < a0\);\n {16}v\d = v\d;\n {16}break;/);
+    // the arm's own copy of the loop runs in the join's variable itself: `ping` sits in the sibling
+    // arm, on no path from `v0 + 100` to the loop, so nothing makes the copy hold it apart
+    expect(copy.src).toMatch(/\} while \(v\d < a0\);\n {16}break;/);
     expect(copy.agreement).toEqual({ judged: 300, disagree: 0 });
     expect(copy.shipped).toEqual({ judged: 300, disagree: 0 });
   });
