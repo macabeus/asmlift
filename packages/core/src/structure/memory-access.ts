@@ -1005,7 +1005,8 @@ export const DECLARED_MEMBER_GATES: readonly Gate<DeclaredMemberAccess>[] = [
     id: 'read-only',
     why: 'a store names its target as an lvalue, and a const array, element or member is no modifiable one (C99 6.5.16p2): the cast form stores through a plain pointer',
     sound: true,
-    guardedBy: 'declared-element-member.test.ts: a store to a const struct array keeps the cast',
+    guardedBy:
+      'declared-element-member.test.ts: a store to a const struct array keeps the cast; a load from one is named',
     rejects: (c) => c.isStore && c.element?.readOnly === true,
   },
   {
@@ -1041,7 +1042,7 @@ export const DECLARED_MEMBER_GATES: readonly Gate<DeclaredMemberAccess>[] = [
     id: 'union-arm',
     why: "several union arms start at the accessed byte and none of them is of the access's width (and, for a load, extension), so every one names other bytes or reads another value. Of several that are, a raised union view's rule picks one (ir/types.ts `unionView`: a load's first, a store's `storeView`), each the same bytes read as the same type",
     sound: true,
-    guardedBy: 'declared-element-member.test.ts: two union arms the access cannot tell apart keep the cast',
+    guardedBy: 'declared-element-member.test.ts: union arms none of which is of the access extension keep the cast',
     rejects: (c) => c.leaves.length > 1 && c.member === undefined,
   },
   {
