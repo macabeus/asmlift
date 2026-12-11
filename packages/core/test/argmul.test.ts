@@ -65,3 +65,66 @@ test('a product whose right operand reads memory, or of an address-taken paramet
 test('a product with no parameter on its left is left alone', () => {
   expect(copyParamIntoProduct(fnOf({ k: 'bin', op: '*', l: { k: 'const', value: 3 }, r: v('a2') }))).toBeNull();
 });
+
+const wide = (type: ReturnType<typeof T.s>): SFn =>
+  ({
+    name: 'f',
+    params: [
+      { name: 'a0', type },
+      { name: 'a1', type },
+    ],
+    locals: [],
+    ret: T.s(32),
+    body: [{ k: 'return', value: { k: 'bin', op: '*', l: v('a0'), r: v('a1') } }],
+  }) as unknown as SFn;
+
+test('a product wider than a word is left alone: no 32-bit local holds it', () => {
+  // `long long f(long long x, long long y) { return x * y; }`
+  expect(copyParamIntoProduct(wide(T.s(64)))).toBeNull();
+  expect(copyParamIntoProduct(wide(T.u(64)))).toBeNull();
+  // `(s32)(((s64)a * b) >> 16)`: s32 parameters widened by a cast (pokeemerald MathUtil_Mul32)
+  const cast = (name: string): Expr => ({ k: 'cast', to: T.s(64), e: v(name) });
+  const fx: SFn = {
+    ...wide(T.s(32)),
+    body: [
+      {
+        k: 'return',
+        value: {
+          k: 'cast',
+          to: T.s(32),
+          e: {
+            k: 'bin',
+            op: '>>',
+            l: { k: 'bin', op: '*', l: cast('a0'), r: cast('a1') },
+            r: { k: 'const', value: 16 },
+          },
+        },
+      },
+    ],
+  } as unknown as SFn;
+  expect(copyParamIntoProduct(fx)).toBeNull();
+});
+
+test('a product in the right operand of && or || is not staged ahead of the statement', () => {
+  // `return c < 8 && a * (b >> c) > 3;` — the shift runs only where c < 8
+  const guarded = (op: '&&' | '||'): Expr => ({
+    k: 'bin',
+    op,
+    l: { k: 'bin', op: '<', l: v('a0'), r: { k: 'const', value: 8 } },
+    r: { k: 'bin', op: '>', l: product, r: { k: 'const', value: 3 } },
+  });
+  expect(copyParamIntoProduct(fnOf(guarded('&&')))).toBeNull();
+  expect(copyParamIntoProduct(fnOf(guarded('||')))).toBeNull();
+  // the left operand always runs, so a product there is still taken
+  const left: Expr = {
+    k: 'bin',
+    op: '&&',
+    l: { k: 'bin', op: '>', l: product, r: { k: 'const', value: 3 } },
+    r: v('a0'),
+  };
+  expect(copyParamIntoProduct(fnOf(left))?.body[1]).toEqual({
+    k: 'assign',
+    name: 'w0',
+    value: { ...product, l: v('w0') },
+  });
+});
