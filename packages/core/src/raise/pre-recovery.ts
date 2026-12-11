@@ -228,7 +228,11 @@ export const PRE_RECOVERY_PASSES: PreRecoveryPass[] = [
   // stamps as sign-extending — a change to the value that load defines, sound only because the
   // load's one reader is a bitwise op whose one reader is the narrow store (raise/storesign.ts).
   // `dce: false` — it removes no op and leaves none without a reader.
-  { id: 'storesign', run: (fn, _self, _opts, target) => seedNarrowStoreSigns(fn, target), dce: false },
+  {
+    id: 'storesign',
+    run: (fn, self, _opts, target) => seedNarrowStoreSigns(fn, target, declaresVoidReturn(self)),
+    dce: false,
+  },
   { id: 'arrays', run: recognizeArrays, dce: true },
   // BEFORE the three struct synthesizers, and that is what the pass is FOR: `raise/structs.ts` is
   // the pass that refuses one offset read at two widths, and it can only see one width per offset

@@ -76,8 +76,8 @@ export function storedConstantSign(value: number, width: number): boolean | null
 /** Stamp `signed` on every narrow `store` whose stored constant witnesses its lvalue's signedness,
  *  then on every read-modify-write whose constant does ({@link seedRmwCellSigns}). Returns how many
  *  stores it stamped. */
-export function seedNarrowStoreSigns(fn: Fn, target: TargetDescription): number {
-  return seedStoredConstantSigns(fn, target) + seedRmwCellSigns(fn, target);
+export function seedNarrowStoreSigns(fn: Fn, target: TargetDescription, returnsVoid: boolean): number {
+  return seedStoredConstantSigns(fn, target) + seedRmwCellSigns(fn, target, returnsVoid);
 }
 
 function seedStoredConstantSigns(fn: Fn, target: TargetDescription): number {
@@ -174,19 +174,27 @@ function seedStoredConstantSigns(fn: Fn, target: TargetDescription): number {
 // so the two refusals are read to a fixed point.
 /** Stamp `signed` on the store and the load of every narrow same-cell read-modify-write whose
  *  constant witnesses the cell's signedness. Returns how many stores it stamped. */
-export function seedRmwCellSigns(fn: Fn, target: TargetDescription): number {
+export function seedRmwCellSigns(fn: Fn, target: TargetDescription, returnsVoid: boolean): number {
   if (target.compilerBehaviors.rmwConstantTakesCellSign !== true) {
     return 0;
   }
   const defs = defOpMap(fn);
   const uses = new Map<Value, number>();
   const bump = (v: Value) => uses.set(v, (uses.get(v) ?? 0) + 1);
+  // A `ret`'s operand is no reader where the function is DECLARED void: the frontend returns the
+  // return register at every `ret`, and pipeline.ts drops it only after this pass, so `gB &= -16`
+  // whose `and` agbcc leaves in r0 would read as two readers. Nor is an edge's argument into a
+  // param only such a `ret` reads. Only the declaration says so: a function the lift must type
+  // returns that register, and the re-read would change the value it returns.
+  const retOnly = returnsVoid ? retOnlyParams(fn) : new Set<Value>();
   // base → every constant-offset load and store through it
   const accessesOf = new Map<Value, Op[]>();
   for (const b of fn.blocks) {
     for (const op of b.ops) {
-      op.operands.forEach(bump);
-      op.successors.forEach((s) => s.args.forEach(bump));
+      if (!(returnsVoid && op.opcode === 'ret')) {
+        op.operands.forEach(bump);
+      }
+      op.successors.forEach((s) => s.args.forEach((v, i) => (retOnly.has(s.block.params[i]) ? undefined : bump(v))));
       if (op.opcode === 'load' || op.opcode === 'store') {
         (accessesOf.get(op.operands[0]) ?? accessesOf.set(op.operands[0], []).get(op.operands[0])!).push(op);
       }

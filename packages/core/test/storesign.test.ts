@@ -91,7 +91,7 @@ test('a store that already carries a signedness keeps it, and the pass reports o
   const fn = liftStamped('f', PAIR, MIPS_GCC, {}, undefined, undefined, undefined);
   const first = fn.blocks[0].ops.find((o) => o.opcode === 'store')!;
   first.attrs.signed = false;
-  expect(seedNarrowStoreSigns(fn, MIPS_GCC)).toBe(1);
+  expect(seedNarrowStoreSigns(fn, MIPS_GCC, false)).toBe(1);
   expect(first.attrs.signed).toBe(false);
   // nothing else moved: the stored values are the same consts
   const defs = defOpMap(fn);
@@ -524,6 +524,43 @@ test('the reading is per cell: RMWs of one cell that agree are stamped together,
     rmw(thumb(...s8And, 'bl\tg', 'ldrb\tr1, [r4]', 'mov\tr0, #0xf0', 'and\tr0, r0, r1', 'strb\tr0, [r4]')),
   ).toEqual(['load:false', 'store:undefined', 'load:false', 'store:undefined']);
   expect(rmw(thumb(...s8And, 'bl\tg', 'ldrb\tr0, [r4]'))).toEqual(['load:false', 'store:undefined', 'load:false']);
+});
+
+// agbcc -O2 of `extern s8 gB; void f(void) { gB &= -16; }`: the RMW's `and` lands in r0, which the
+// frontend returns at the `ret` until pipeline.ts drops a declared-void function's return operand,
+// after this pass.
+const GB_R0 = [
+  '\t.code\t16',
+  '.text',
+  '\t.globl\tf',
+  '\t.thumb_func',
+  'f:',
+  '\tldr\tr2, .L3',
+  '\tldrb\tr1, [r2]',
+  '\tmov\tr0, #0x10',
+  '\tneg\tr0, r0',
+  '\tand\tr0, r0, r1',
+  '\tstrb\tr0, [r2]',
+  '\tbx\tlr',
+  '.L3:',
+  '\t.word\tgB',
+  '',
+].join('\n');
+
+test("a declared-void function's return register is no reader of the RMW it holds", () => {
+  const signs = (protos: Record<string, { params: []; returnsVoid: boolean }>) => {
+    const fn: Fn = liftStamped('f', GB_R0, ARMV4T_AGBCC, protos, undefined, undefined, undefined);
+    applyIdiomPatterns(fn, ARMV4T_AGBCC);
+    raiseRecovered(fn, ARMV4T_AGBCC, {}, protos.f);
+    return fn.blocks.flatMap((b) =>
+      b.ops.filter((o) => o.opcode === 'store' || o.opcode === 'load').map((o) => `${o.opcode}:${o.attrs.signed}`),
+    );
+  };
+  expect(signs({ f: { params: [], returnsVoid: true } })).toEqual(['load:true', 'store:true']);
+  // undeclared, r0 may be the value returned, which the re-read would change
+  expect(signs({})).toEqual(['load:false', 'store:undefined']);
+  const VOIDF = { prototypes: { f: { params: [], returnsVoid: true } } };
+  expect(decompile('f', GB_R0, ARMV4T_AGBCC, VOIDF).source).toContain('-16 &');
 });
 
 // agbcc -O2 of `void y1(void) { gV.f = 0; }` over `struct V { u16 chk; u8 pad[0x437]; u8 f:1; u8 g:7;

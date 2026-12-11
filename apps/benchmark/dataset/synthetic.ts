@@ -1092,6 +1092,24 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'void g(void); struct S; void rmws8twice(struct S*);',
     proto: { g: { params: 0, returnsVoid: true }, rmws8twice: { returnsVoid: true } },
   },
+  // The RMW's value left in r0 at a void function's return: the declaration says r0 is no return,
+  // so the store is its one reader (agbcc `and r0, r1; strb r0, [r2]; bx lr`).
+  {
+    sym: 'rmws8ret',
+    src: 'extern s8 gB;\nvoid rmws8ret(void){ gB &= -16; }',
+    features: ['global', 'store', 'mixed-width'],
+    toolchains: ['agbcc'],
+    ctx: 'void rmws8ret(void);',
+    proto: { rmws8ret: { returnsVoid: true } },
+  },
+  {
+    sym: 'rmws16ret',
+    src: 'void rmws16ret(s16*p,s32 i){ p[i]&=-16; }',
+    features: ['array', 'store', 'mixed-width'],
+    toolchains: ['agbcc'],
+    ctx: 'void rmws16ret(s16*,s32);',
+    proto: { rmws16ret: { returnsVoid: true } },
+  },
   // A MEMBER PAST THE DISPLACEMENT RANGE, reached through an address the machine materialises first
   // (`adds r3, #38; strb r2, [r3]`; a Thumb byte displacement stops at 31, a halfword's at 62).
   // agbcc stores the member's loaded value in a different order from the cast `*((u8 *)s + 38)`:
