@@ -426,12 +426,14 @@ export function memberQualsAllow(f: SymbolStructField, containerConst: boolean |
 
 /** The member a `width`-byte access at byte `byte` of a struct global names, `gSym.member`: one at
  *  that offset and of that size, no array or bitfield, whose qualifiers allow the access, and, for
- *  a narrow load, whose declared type extends as the load does. An ARRAY member would match a byte
- *  access by (offset, size) and spell `.x`, which is not an lvalue of that width; a plain read of a
+ *  a SIGNED narrow load, whose declared type is signed. An ARRAY member would match a byte access by
+ *  (offset, size) and spell `.x`, which is not an lvalue of that width; a plain read of a
  *  BITFIELD's bytes is not a read of its bits; a signed narrow load (agbcc's `ldrsh r0,[r0,r1]`
  *  for `(s16)gS.m`) named as a `u16` member reads another value, which no operator says to cast
- *  back. A word load carries no extension, and the C type walk casts a member of the other
- *  signedness where an operator needs one (`(s32)gS.w >> 3`). */
+ *  back. An UNSIGNED narrow load of a signed member is the member under a cast to the load's type
+ *  (`structMemberRead`), which every compiler here reads with the unsigned load. A word load
+ *  carries no extension, and the C type walk casts a member of the other signedness where an
+ *  operator needs one (`(s32)gS.w >> 3`). */
 export function structMemberAt(
   si: SymbolInfo,
   byte: number,
@@ -444,12 +446,36 @@ export function structMemberAt(
   }
   const extendsAs = (x: DeclaredField): boolean => {
     const t = symbolFieldType(x);
-    return isStore || width >= 4 || (t.kind === 'int' && t.signed === signed);
+    return isStore || width >= 4 || !signed || (t.kind === 'int' && t.signed);
   };
   const f = declaredFields(si.layout)?.find(
     (x) => x.offset === byte && x.size === width && !isArrayField(x) && !isBitfieldField(x) && extendsAs(x),
   );
   return f !== undefined && memberQualsAllow(f, si.const, isStore) ? f : undefined;
+}
+
+/** A load or store of `width` bytes at byte `byte` of the struct global `name`, spelled as the
+ *  member `structMemberAt` finds: `gS.m`, or `(u8)gS.c` where an unsigned narrow load reads a
+ *  signed member. The bare member there would sign-extend (`return gS.c;` for agbcc's `ldrb`
+ *  alone), and the byte's own cast folds into a pool word of its own (`.word gS+0x5`) where
+ *  agbcc reads `(u8)gS.c` and `gS.c` alike against the bare `gS`. */
+export function structMemberRead(
+  si: SymbolInfo,
+  name: string,
+  byte: number,
+  width: number,
+  isStore: boolean,
+  signed: boolean,
+): Expr | undefined {
+  const f = structMemberAt(si, byte, width, isStore, signed);
+  if (f === undefined) {
+    return undefined;
+  }
+  const field: Expr = { k: 'field', base: { k: 'var', name }, name: f.name, dot: true };
+  const t = symbolFieldType(f);
+  return !isStore && width < 4 && !signed && t.kind === 'int' && t.signed
+    ? { k: 'cast', to: T.u(width * 8), e: field }
+    : field;
 }
 
 /** The members a symbol's declaration seats: a struct global's own, or a pointer global's

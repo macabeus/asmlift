@@ -42,7 +42,7 @@ import {
   memberQualsAllow,
   nestedGlobalOf,
   ptrMemberDecl,
-  structMemberAt,
+  structMemberRead,
   subscriptsFromExtents,
 } from './globalaccess';
 import { StructureError } from './structure-error';
@@ -781,9 +781,9 @@ export function memAccess(
       // declaration on: a layout it declines whole is a layout with no nameable members, and a
       // union alias it drops for the first view at that offset is a name no declaration carries.
       // The named bitfield spelling has its own recognizer, on the extract shape: see lowerDef.
-      const fld = structMemberAt(si, gb.byte, width, isStore, signed);
+      const fld = structMemberRead(si, gb.name, gb.byte, width, isStore, signed);
       if (fld) {
-        return { k: 'field', base: { k: 'var', name: gb.name }, name: fld.name, dot: true };
+        return fld;
       }
     }
     // …an access at a CONSTANT byte of an array of structs the declaration context declares is a
@@ -1314,10 +1314,10 @@ export function arrayAccess(
       const si = sym.info(at.name);
       const fld =
         si?.shape === 'struct' && !how.qualified
-          ? structMemberAt(si, at.byte, elemSize, how.isStore, signed)
+          ? structMemberRead(si, at.name, at.byte, elemSize, how.isStore, signed)
           : undefined;
       if (fld) {
-        return { k: 'field', base: { k: 'var', name: at.name }, name: fld.name, dot: true };
+        return fld;
       }
       const declared = declaredConstElement(at, elemSize, signed, sym, how);
       if (declared !== null) {

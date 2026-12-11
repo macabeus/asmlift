@@ -195,8 +195,18 @@ describe('declaration shapes (P2)', () => {
     expect(run('f', `${sext}\tmov\tr0, r1\n${tail}`, map(true))).toContain('return gS.c;');
     // an unsigned member keeps the sign extension the code applies
     expect(run('f', `${sext}\tmov\tr0, r1\n${tail}`, map(false))).toContain('return (s8)gS.c;');
+    // A zero-extended read of the same byte is the member under the load's cast: `(u8)gS.c` is the
+    // same `ldrb [r1,#0x5]` against the bare `gS`, and stored to a byte it is the member's bits
     const zext = '\tldr\tr0, .L1\n\tldrb\tr0, [r0, #0x5]\n';
-    expect(run('f', `${zext}${tail}`, map(true))).not.toContain('return gS.c;');
+    expect(run('f', `${zext}${tail}`, map(true))).toContain('return (u8)gS.c;');
+    // a struct global declared volatile reads through its member as well: `(s8)(u8)gS.c`, never the
+    // byte's cast, which agbcc folds into `.word gS+0x5`
+    const vmap = mapOf([
+      [0x03002000, { name: 'gS', kind: 'data', shape: 'struct', size: 8, layout: layout(true), volatile: true }],
+    ]);
+    const vsrc = run('f', `${sext}\tadd\tr0, r1, r0\n${tail}`, vmap);
+    expect(vsrc).toContain('gS.c');
+    expect(vsrc).not.toContain('&gS');
   });
 
   // ── ARRAY RANK ────────────────────────────────────────────────────────────────────────────
