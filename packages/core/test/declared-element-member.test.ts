@@ -369,6 +369,22 @@ describe('a member of a constant element spelled through the declared array', ()
     expect(liftE(D13, constPad)).not.toMatch(/\bg\[13\]/);
   });
 
+  // agbcc's code for `u32 w13(void) { return g[13].b >> 3; }` and `s32 w13s(void) { return
+  // (s32)g[13].b >> 3; }` against `struct W { u32 a; u32 b; u8 pad[24]; }`: a word load carries no
+  // extension, so the u32 member reads the value the s32 cast form does, and the C type walk casts
+  // it where an operator needs the sign. Each lift compiles byte-identical to its target.
+  test('a word load names an unsigned word member, cast where an operator needs the sign', () => {
+    const W = 'struct W { u32 a; u32 b; u8 pad[24]; };\nextern struct W g[20];';
+    const word = (name: string, shift: string) =>
+      fn(
+        name,
+        `ldr r0, .L3\nmov r1, #0xd2\nlsl r1, r1, #0x1\nadd r0, r0, r1\nldr r0, [r0]\n${shift} r0, r0, #0x3`,
+        'g',
+      );
+    expect(liftE(word('w13', 'lsr'), W)).toContain('return g[13].b >> 3;');
+    expect(liftE(word('w13s', 'asr'), W)).toContain('return (s32)g[13].b >> 3;');
+  });
+
   test('a constant byte no member starts at keeps the cast', () => {
     // byte 380 of 32-byte elements is byte 28 of g[11], inside a pad array
     const noVis = 'struct F { u16 x; u16 y; u8 pad[28]; };\nextern struct F g[20];';

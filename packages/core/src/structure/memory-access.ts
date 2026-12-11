@@ -957,7 +957,11 @@ export interface DeclaredMemberAccess {
  *
  *  WHAT IT DOES NOT ADMIT YET, each keeping the cast: an array member, or an element of one, a
  *  pointer member read or written as a word (`no-member`, whose leaves are integers only), a
- *  rank-2 array (`rank`), and every lift
+ *  rank-2 array (`rank`), a variable element whose member byte agbcc adds to the array's address
+ *  before the scaled index (a lone word load, `g[i].b` as `add #4` and then `+ i * 32`, where the
+ *  cast form puts the 4 in the load displacement): that element's base is `&g + 4`, which no
+ *  caller reads as the array, because a pool word may hold the same literal sum
+ *  (`globalConstByte`), and every lift
  *  with no symbol map (`/raw-globals` and a map-less row). The lookup sits on the symbol context
  *  although the declaration context alone states the element, so that the map-less sibling stays
  *  the fan's one cast candidate and both readings rank.
@@ -1025,13 +1029,16 @@ export const DECLARED_MEMBER_GATES: readonly Gate<DeclaredMemberAccess>[] = [
   },
   {
     id: 'member-type',
-    why: 'the member is not the access: another width names other bytes, another extension reads another value',
+    why: "the member is not the access: another width names other bytes, a narrow load's other extension reads another value. A word load has none, so a word member of the other sign reads the same bits, and the C type walk casts it where an operator needs the sign (`(s32)g[13].b >> 3`)",
     sound: true,
     guardedBy: 'declared-element-member.test.ts: a member of another width or a load of another sign keeps the cast',
     rejects: (c) => {
       const m = c.member?.type;
       const a = c.access;
-      return m?.kind === 'int' && (a?.kind !== 'int' || m.width !== a.width || (!c.isStore && m.signed !== a.signed));
+      return (
+        m?.kind === 'int' &&
+        (a?.kind !== 'int' || m.width !== a.width || (!c.isStore && m.width < 32 && m.signed !== a.signed))
+      );
     },
   },
   {
