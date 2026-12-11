@@ -9415,6 +9415,20 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'void sgmembst(unsigned char *p);',
     symbols: SIGNED_MEMBER_MAP,
   },
+  // A read-modify-write of a signed half member with a constant: no use reads past the member's
+  // bytes, so the bare member, whose own type agbcc builds the constant from (the pool word
+  // 0xffff8000; under a `(u16)` view it is `mov #0x80; lsl #8`).
+  {
+    sym: 'sgmembrmw',
+    src:
+      'struct Sm { unsigned a; unsigned char b; signed char c; short d; };\n' +
+      'extern struct Sm gSm;\n' +
+      'void sgmembrmw(void){ gSm.d ^= 0x8000; }',
+    features: ['struct', 'field', 'global', 'load', 'store'],
+    toolchains: ['agbcc'],
+    ctx: 'void sgmembrmw(void);',
+    symbols: SIGNED_MEMBER_MAP,
+  },
   // A volatile struct global's `s8` member, sign-extended: the volatile read keeps its own spelling
   // (`(s8)(u8)gSv.c`), and still names the member against the bare pool word.
   {

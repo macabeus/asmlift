@@ -199,6 +199,13 @@ describe('declaration shapes (P2)', () => {
     // same `ldrb [r1,#0x5]` against the bare `gS`, and stored to a byte it is the member's bits
     const zext = '\tldr\tr0, .L1\n\tldrb\tr0, [r0, #0x5]\n';
     expect(run('f', `${zext}${tail}`, map(true))).toContain('return (u8)gS.c;');
+    // ...unless no use reads past the member's byte: stored back at its width, the extension is
+    // immaterial and the bare member is the same program (agbcc builds `gS.c |= 0x80`'s constant
+    // from the member's own type, `mov #0x80; neg`, so the `(u8)` view would build another)
+    const rmw = '\tldr\tr1, .L1\n\tldrb\tr2, [r1, #0x5]\n\tadd\tr2, r2, #0x3\n\tstrb\tr2, [r1, #0x5]\n';
+    const rmwSrc = run('f', `${rmw}${tail}`, map(true));
+    expect(rmwSrc).toMatch(/gS\.c = gS\.c \+ 3;|gS\.c \+= 3;/);
+    expect(rmwSrc).not.toContain('(u8)');
     // a struct global declared volatile reads through its member as well: `(s8)(u8)gS.c`, never the
     // byte's cast, which agbcc folds into `.word gS+0x5`
     const vmap = mapOf([

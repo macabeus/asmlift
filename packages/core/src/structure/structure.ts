@@ -4009,6 +4009,24 @@ function structureRanked(
       ? value
       : pointerCellValue(value);
 
+  // A struct global's signed member read by the unsigned load is `(u8)gS.c` (globalaccess.ts
+  // `structMemberRead`): the bare member would sign-extend. Where no use reads a bit past the
+  // member's own bytes (`extensionImmaterial`: a store back at its width, the read-modify-write
+  // `gS.d ^= 0x8000`) the extension is immaterial and the bare member is the same program, and the
+  // one agbcc compiles to the target: under the cast it builds the constant at the unsigned width
+  // (`mov #0x80; lsl #8` for the pool word 0xffff8000 the member's own type gives).
+  let readBitsIndex: DemandedBitsIndex | undefined;
+  const bareWhereImmaterial = (d: Op, access: Expr, width: number): Expr =>
+    access.k === 'cast' &&
+    access.e.k === 'field' &&
+    access.e.dot === true &&
+    access.to.kind === 'int' &&
+    !access.to.signed &&
+    access.to.width === 8 * width &&
+    extensionImmaterial(fn, d, width, useSitesOf, () => (readBitsIndex ??= demandedBitsIndex(fn)))
+      ? access.e
+      : access;
+
   // A memory READ (`load`, else `aload`), spelled at the extension `signed` (the op's own, or the one a
   // sign-extension of it states: see `declaredExtendedRead`).
   const lowerRead = (d: Op, e: (v: Value) => Expr, signed: boolean): Expr => {
@@ -4036,7 +4054,7 @@ function structureRanked(
         qualifiedBy(d) === 'cast',
         frameArrayFor(d),
       );
-      return pointerElementRead(pinnedAccess(d, access), signed);
+      return pointerElementRead(pinnedAccess(d, bareWhereImmaterial(d, access, d.attrs.width as number)), signed);
     }
     // aload carries a runtime index operand (variable-index array access) — `base[index]`, or
     // `base[index].field_K` when it carries a `fieldOff` (array-of-STRUCT element access).
@@ -4054,7 +4072,7 @@ function structureRanked(
         frameArrayFor(d),
         { isStore: false, qualified: qualifiedBy(d) !== null },
       );
-      return pointerElementRead(pinnedAccess(d, access), signed);
+      return pointerElementRead(pinnedAccess(d, bareWhereImmaterial(d, access, d.attrs.elemSize as number)), signed);
     }
   };
 
