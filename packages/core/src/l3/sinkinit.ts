@@ -31,10 +31,49 @@
 // own plain cell and cannot fault — and every statement it crosses mentions the name nowhere, an
 // `&p` escape included (mentions.ts counts `addr` as a mention). All later evaluation can change
 // is where the allocator puts it.
-import type { SFn } from './ast';
+import type { SFn, Stmt } from './ast';
+import { stmtLists } from './ast';
 import { placeBaseLocals } from './hoist';
 
 export function sinkInitsToFirstUse(sfn: SFn): SFn | null {
   const { body, moved } = placeBaseLocals(sfn, [], 'first-use');
   return moved.length === 0 ? null : { ...sfn, body };
+}
+
+/**
+ * `/sinkinit-scoped` — the same run placed at `l3/hoist.ts`'s `scope`: an init whose every mention
+ * sits inside ONE nested list goes into that list, immediately before the first statement there
+ * that mentions it.
+ *
+ * WHY A SECOND CANDIDATE. agbcc keeps statement order, so a base used only inside an `if` arm has
+ * its pool word loaded where the source assigned it. Compiled on sa3:sa2__sub_80078D4's own
+ * context: `p0 = (s32 *)0x40000d4` above the `if` (what `/sinkinit` spells) and at the TOP of the
+ * arm both load it in the wrong place, and only assigning it right before its first use INSIDE the
+ * arm — after the arm's unrelated frame store — is byte-identical to the target. Which of the three
+ * the source wrote is per-function knowledge, so this rides beside `/sinkinit` and the head-placed
+ * default, and the differ referees.
+ *
+ * DECLINES (each a null, never an approximation):
+ *  - nothing landed in a nested list (`nested` empty): the placement degenerated to `first-use`,
+ *    and `/sinkinit` already carries that tree;
+ *  - any init landed inside a LOOP body, at any depth. The tree would still be right — the init
+ *    re-assigns one link-time constant per iteration — but no row has measured that spelling, and
+ *    `l3/scopebase.ts` owns loop-body bases with its own plan. This is the caller-side
+ *    half of `scopeSite`'s "a loop body is a list no shipped candidate can reach": the base-CSE
+ *    tables refuse such a base before placement, and this variation, which moves inits it did not
+ *    admit, refuses the site instead.
+ */
+export function sinkInitsIntoScope(sfn: SFn): SFn | null {
+  const { body, nested } = placeBaseLocals(sfn, [], 'scope');
+  if (nested.length === 0) {
+    return null;
+  }
+  const names = new Set(nested);
+  const inLoop = (list: readonly Stmt[], loop: boolean): boolean =>
+    list.some(
+      (s) =>
+        (loop && s.k === 'assign' && names.has(s.name)) ||
+        stmtLists(s).some((l) => inLoop(l, loop || s.k === 'while' || s.k === 'dowhile' || s.k === 'for')),
+    );
+  return inLoop(body, false) ? null : { ...sfn, body };
 }

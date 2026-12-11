@@ -62,7 +62,7 @@ import { pointerFields } from './l3/ptrfield';
 import { type RegcopyTail, copyParamIntoProduct, registerishSpellings, stageLoopBounds } from './l3/regspell';
 import { reindexWalks } from './l3/reindex';
 import { hoistScopedBases } from './l3/scopebase';
-import { sinkInitsToFirstUse } from './l3/sinkinit';
+import { sinkInitsIntoScope, sinkInitsToFirstUse } from './l3/sinkinit';
 import type { SymbolRef } from './l3/symbol-refs';
 import { signedOverUnsignedCompare } from './l3/typing';
 import { type UnreduceResult, unreduceAccumulators } from './l3/unreduce';
@@ -2172,6 +2172,11 @@ export function enumerateCandidates(
     // Which placement the source used is not derivable from the asm, so both are emitted and the
     // differ referees.
     respell(['sinkinit'], () => sinkInitsToFirstUse(sfn));
+    // `/sinkinit-scoped` — the same run at `scope`: an init whose every use sits inside one nested
+    // list goes into it, at its first use there (l3/sinkinit.ts `sinkInitsIntoScope`). Declines
+    // where that is `first-use`'s tree or lands in a loop body, so it adds a candidate only where
+    // the arm placement is a third program.
+    respell(['sinkinit-scoped'], () => sinkInitsIntoScope(sfn));
     // `/int-cell` — every pointer cell spelled as the integer a project may have declared it,
     // `g = g + K` and no conversions (l3/intcell.ts). The default's `g = (void *)((u8 *)g + K)` is
     // right under a pointer declaration of g and rejected by CodeWarrior under an integer one, where

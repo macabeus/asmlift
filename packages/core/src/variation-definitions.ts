@@ -2009,7 +2009,32 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       after: 'f(); g(); p = (u8 *)&gTbl; p[1] = 0;',
     },
     implementedIn: l3('sinkinit'),
-    seeAlso: ['livebase', 'nearbase', 'basefold'],
+    seeAlso: ['livebase', 'nearbase', 'basefold', 'sinkinit-scoped'],
+  },
+  'sinkinit-scoped': {
+    title: 'Base pointer assigned inside the block that uses it',
+    summary: 'a leading base-pointer assignment whose every use is in one nested block moves into it, at its first use',
+    detail:
+      'Where `sinkinit` stops at the top-level statement that first uses a base, this goes one level ' +
+      'further: a base used only inside one `if` arm (or `switch` case) is assigned inside that block, ' +
+      'immediately before its first use there. It declines when no base moves into a block, and when ' +
+      'one would land inside a loop body.',
+    compilerBehavior:
+      'agbcc keeps statement order, so the pool word is loaded where the base is assigned. On ' +
+      '`sa3:sa2__sub_80078D4` only the assignment inside the arm, after its first statement, gives the ' +
+      "target's bytes; above the `if` and at the top of the arm both differ.",
+    offeredWhen: {
+      when: 'The body starts with base-pointer assignments whose every use sits inside one nested block.',
+      decidedBy: { symbol: 'sinkInitsIntoScope', file: l3('sinkinit') },
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: CALLS + 'extern u8 gTbl[]; void example(s32 a) { u8 *p; @ }',
+      before: 'p = (u8 *)&gTbl; f(); if (a) { g(); p[1] = 0; }',
+      after: 'f(); if (a) { g(); p = (u8 *)&gTbl; p[1] = 0; }',
+    },
+    implementedIn: l3('sinkinit'),
+    seeAlso: ['sinkinit', 'orderbase-scoped'],
   },
   regcopy: {
     title: 'Register copies written out',

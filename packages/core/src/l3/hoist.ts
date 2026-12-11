@@ -166,7 +166,9 @@ function tally(list: readonly Stmt[]): Map<Stmt, number> {
  *  published C. Every gate table any caller pairs with `scope` keeps `BASECSE_GATES`' `loop` rule —
  *  `ORDERBASE_GATES`, the only roster table at this placement, ablates `cast-base` and `single-use`
  *  and nothing else — so a base with ANY use inside a loop is refused before a placement is
- *  consulted. Both halves are pinned in test/sinkinit.test.ts: neither table admits one, and where
+ *  consulted. The one caller that moves inits no table admitted, `/sinkinit-scoped`
+ *  (l3/sinkinit.ts `sinkInitsIntoScope`), refuses a loop-body SITE itself. All of it is pinned in
+ *  test/sinkinit.test.ts: neither table admits one, the variation declines one, and where
  *  the mechanism is handed such a base directly the tree it emits still dominates. Loop-body bases
  *  are `l3/scopebase.ts`'s, which plans its own local rather than moving this run. */
 function scopeSite(list: Stmt[], name: string): { list: Stmt[]; at: number } | null {
