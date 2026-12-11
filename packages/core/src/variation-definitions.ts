@@ -1190,8 +1190,9 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       'parameter itself (`do { a = a - …; } while (…);`), where nothing else still reads the parameter.',
     compilerBehavior:
       'agbcc gives the copy a register of its own and moves the parameter into it ahead of the loop, so where ' +
-      'the source assigned the parameter in place that copy is missing or lands elsewhere. IDO and gcc 2.7.2 ' +
-      'keep the parameter in place by default, so they are never offered this.',
+      'the source assigned the parameter in place that copy is missing or lands elsewhere. CodeWarrior (mwcc) ' +
+      'copies by default too, and is offered this as well. IDO and both gcc 2.7.2 builds (KMC included) keep ' +
+      'the parameter in place by default, so they are never offered this.',
     offeredWhen: {
       when: 'Structuring this lift without it gave a loop variable a fresh name where it could have kept the name of the value it starts from.',
       decidedBy: { symbol: 'STRUCTURE_VARIATIONS', file: RANK_VARIATIONS },
