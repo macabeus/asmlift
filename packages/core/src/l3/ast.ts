@@ -760,7 +760,7 @@ export function fieldSpellsDot(f: Extract<Expr, { k: 'field' }>): boolean {
  *  do not narrow), or null. THE one evaluator of a constant the machine built in several
  *  instructions: agbcc spells 256 and up as an 8-bit immediate shifted (`mov r2,#0x80; lsl r2,r2,#1`),
  *  which the tree keeps as `128 << 1` — a copy's count (l3/constinit.ts), or the byte of a declared
- *  element past the immediate range (structure/memory-access.ts `constByteOfAddr`). A cast to fewer
+ *  element past the immediate range (structure/memory-access.ts `globalConstByte`). A cast to fewer
  *  than 32 bits would wrap the value, so it is none. */
 export function constantValue(e: Expr): number | null {
   if (e.k === 'cast') {

@@ -614,28 +614,6 @@ function pointeeAccess(
     : null;
 }
 
-// The (name, byte offset) of a global access with a CONSTANT total offset — `&gSym` → off,
-// `&gSym + K` → K + off. The exact byte is what a struct-layout field lookup needs; a variable
-// residual returns null (no field spelling — falls through to the index/cast forms).
-function globalConstByte(baseExpr: Expr, off: number): { name: string; byte: number } | null {
-  const top = addrIn(baseExpr);
-  if (top) {
-    return { name: top.name, byte: off };
-  }
-  if (baseExpr.k === 'bin' && baseExpr.op === '+') {
-    for (const [a, b] of [
-      [baseExpr.l, baseExpr.r],
-      [baseExpr.r, baseExpr.l],
-    ] as const) {
-      const a2 = addrIn(a);
-      if (a2 && b.k === 'const') {
-        return { name: a2.name, byte: b.value + off };
-      }
-    }
-  }
-  return null;
-}
-
 /** The whole-element subscript a constant byte displacement denotes at a given element width — the
  *  `idxVal + off / width` fold every indexed spelling below shares, with the rule
  *  structure/globalaccess.ts `elementIndex` applies to a VARIABLE residual applied to the constant
@@ -808,7 +786,7 @@ export function memAccess(
     // …an access at a CONSTANT byte of an array of structs the declaration context declares is a
     // member of one element, `g[K].m` (declaredConstElement), where the code says the byte was not
     // folded into a pool word.
-    const declared = declaredConstElement(constByteOfAddr(baseExpr, off), width, signed, sym, {
+    const declared = declaredConstElement(gb, width, signed, sym, {
       isStore,
       qualified: castQualified,
     });
@@ -1166,9 +1144,11 @@ function declaredConstElement(
   sym: SymRenderCtx,
   how: { isStore: boolean; qualified: boolean },
 ): Expr | null {
+  // byte 0 is the bare pool word `g` either spelling loads, so the element names nothing the cast
+  // does not, and the cast stays
   const element = at === null ? undefined : sym.arrayElement?.(at.name);
   const size = element?.type.kind === 'struct' ? element.type.size : undefined;
-  if (at === null || size === undefined || size <= 0 || at.byte < 0) {
+  if (at === null || size === undefined || size <= 0 || at.byte <= 0) {
     return null;
   }
   const index = Math.floor(at.byte / size);
@@ -1187,7 +1167,9 @@ function declaredConstElement(
 /** The global and the constant byte an access at `off` past `baseExpr` reaches, where the base is
  *  `&g`, or `&g` plus a constant the code computed (a literal, or a tree of literals such as the
  *  `0xbe << 1` agbcc materializes a byte past an immediate in); `unfolded` says the byte cannot be
- *  a pool word's addend: it is the memory operand's alone, or one the code computed.
+ *  a pool word's addend: it is the memory operand's alone, or one the code computed. The exact byte
+ *  is what both constant-offset member lookups read: a struct global's (`structMemberAt`), and a
+ *  declared struct array's element (`declaredConstElement`, the one reader of `unfolded`).
  *
  *  A PROXY, and the direction it fails in is the reason it stands. The frontend knows whether the
  *  byte was a pool word's addend (`.word g+K`) or code's (`.word g` then `add #k`, a second numeric
@@ -1202,10 +1184,10 @@ function declaredConstElement(
  *  of a constant element: Thumb's `ldrsb`/`ldrsh` take only a register offset, so agbcc puts the
  *  byte in `mov rK,#k` against the bare pool word (`g_s2[0].v.split.hi` is `mov r0,#0x7; ldrsb
  *  r0,[r1,r0]`), and that register is the same literal sum. */
-function constByteOfAddr(baseExpr: Expr, off: number): { name: string; byte: number; unfolded: boolean } | null {
+function globalConstByte(baseExpr: Expr, off: number): { name: string; byte: number; unfolded: boolean } | null {
   const top = addrIn(baseExpr);
   if (top) {
-    return off > 0 ? { name: top.name, byte: off, unfolded: true } : null;
+    return { name: top.name, byte: off, unfolded: true };
   }
   if (baseExpr.k !== 'bin' || baseExpr.op !== '+') {
     return null;
@@ -1315,9 +1297,19 @@ export function arrayAccess(
     }
     // a CONSTANT subscript here is a byte the code computed at the access's own scale (agbcc's
     // `mov #0xb7; lsl #1` for byte 366 of a halfword), never a pool word's addend, which reaches
-    // memAccess as a literal sum: the declared element's address (declaredConstElement)
+    // memAccess as a literal sum: a struct global's member there (`gS.m` is `mov #190; lsl #1; add`
+    // against the bare pool word, its cast `.word gS+380`), as memAccess names one, or the declared
+    // element's address (declaredConstElement)
     if (sym && idxExpr.k === 'const') {
       const at = { name: baseExpr.name, byte: idxExpr.value * elemSize, unfolded: true };
+      const si = sym.info(at.name);
+      const fld =
+        si?.shape === 'struct' && !how.qualified
+          ? structMemberAt(si, at.byte, elemSize, how.isStore, signed)
+          : undefined;
+      if (fld) {
+        return { k: 'field', base: { k: 'var', name: at.name }, name: fld.name, dot: true };
+      }
       const declared = declaredConstElement(at, elemSize, signed, sym, how);
       if (declared !== null) {
         return declared;

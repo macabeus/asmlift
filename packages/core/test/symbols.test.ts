@@ -138,6 +138,21 @@ describe('declaration shapes (P2)', () => {
     expect(run('f', body, map)).toContain('return gState.timer;');
   });
 
+  test('a member past the immediate range, at a byte the code computed, is named too', () => {
+    // agbcc -O2's code for `return gS.m;` with `u16 m` at byte 380: `mov #190; lsl #1; add` against
+    // the bare pool word (the cast `*(u16 *)((u8 *)&gS + 380)` folds into `.word gS+380` instead)
+    const body =
+      '\tldr\tr0, .L1\n\tmov\tr1, #190\n\tlsl\tr1, r1, #1\n\tadd\tr0, r0, r1\n\tldrh\tr0, [r0]\n\tbx\tlr\n' +
+      '.L1:\n\t.word\t0x03002000\n';
+    const map = mapOf([
+      [
+        0x03002000,
+        { name: 'gS', kind: 'data', shape: 'struct', size: 384, layout: [{ name: 'm', offset: 380, size: 2 }] },
+      ],
+    ]);
+    expect(run('f', body, map)).toContain('return gS.m;');
+  });
+
   test('a width-mismatched field falls back to the cast spelling, never a wrong field name', () => {
     // byte load at offset 4, but the layout field there is 4 bytes wide
     const body = '\tldr\tr0, .L1\n\tldrb\tr0, [r0, #0x4]\n\tbx\tlr\n.L1:\n\t.word\t0x03002000\n';
