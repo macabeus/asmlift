@@ -944,8 +944,9 @@ export interface DeclaredMemberAccess {
   /** every integer the declared element holds that starts at the access's byte: a member, or one
    *  reached through nested structs and unions (`declaredLeaves`), one per union arm */
   readonly leaves: readonly DeclaredLeaf[];
-  /** the leaf the access names: the only one, or of several the only one of the access's width
-   *  and (for a load) extension */
+  /** the leaf the access names: the only one, or of several the one a raised union view takes
+   *  (ir/types.ts `unionView`): for a load the first of the access's width and extension, for a
+   *  store `storeView`'s */
   readonly member: DeclaredLeaf | undefined;
   /** the type the cast spelling reads or writes there: the recovered element's field */
   readonly access: IrType | undefined;
@@ -969,8 +970,9 @@ export interface DeclaredMemberAccess {
  *
  *  A member of a nested struct or union is named by its path (`g[i].u.s.m`, `declaredLeaves`): the
  *  path names the bytes the cast form does wherever the integer at its end starts at the accessed
- *  byte, and of several union arms there the one of the access's width and extension reads the
- *  value the cast form does (`union-arm` refuses when none or two are).
+ *  byte, and of several union arms there any one of the access's width and extension reads the
+ *  value the cast form does, so the first is named, as a raised union view names it (`union-arm`
+ *  refuses when none is).
  *
  *  WHAT IT DOES NOT ADMIT YET, each keeping the cast: an array member, or an element of one, a
  *  pointer member read or written as a word (`no-member`, whose leaves are integers only), a
@@ -1035,7 +1037,7 @@ export const DECLARED_MEMBER_GATES: readonly Gate<DeclaredMemberAccess>[] = [
   },
   {
     id: 'union-arm',
-    why: "several union arms start at the accessed byte and the access picks none of them: a load by its width and extension, a store by the rule a raised union view takes (ir/types.ts `storeView`), the width's only arm or its first unsigned one",
+    why: "several union arms start at the accessed byte and none of them is of the access's width (and, for a load, extension), so every one names other bytes or reads another value. Of several that are, a raised union view's rule picks one (ir/types.ts `unionView`: a load's first, a store's `storeView`), each the same bytes read as the same type",
     sound: true,
     guardedBy: 'declared-element-member.test.ts: two union arms the access cannot tell apart keep the cast',
     rejects: (c) => c.leaves.length > 1 && c.member === undefined,
@@ -1121,11 +1123,9 @@ function declaredMemberPath(
     member:
       leaves.length === 1
         ? leaves[0]
-        : picked.length === 1
-          ? picked[0]
-          : how.isStore
-            ? storeView(picked, (l) => (l.type.kind === 'int' ? l.type.signed : undefined))
-            : undefined,
+        : how.isStore
+          ? storeView(picked, (l) => (l.type.kind === 'int' ? l.type.signed : undefined))
+          : picked[0],
     access,
     ...how,
   };

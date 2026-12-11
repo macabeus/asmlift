@@ -270,10 +270,20 @@ describe('a struct-array member spelled through the declared array', () => {
     expect(lift(UH, wide + S2.replace('union V', 'union W'))).toMatch(/\bg2\[a0\]\.v\.split\.lo\b/);
   });
 
-  test('two union arms the access cannot tell apart keep the cast', () => {
+  test('a load of two union arms of its width and extension names the first, as a raised union view does', () => {
+    // both read the same bytes as the same type (ir/types.ts unionView); compiled with agbcc -O2,
+    // `g2[i].v.split.lo` and `g2[i].v.other.a` are byte-identical
     const twins =
       'union __attribute__((packed)) T { struct __attribute__((packed)) { u8 lo; u8 hi; } split; struct __attribute__((packed)) { u8 a; u8 b; } other; };\n';
     const src = lift(UH, twins + S2.replace('union V', 'union T'));
+    expect(src).toMatch(/\bg2\[a0\]\.v\.split\.lo \+ g2\[a0\]\.x\b/);
+    expect(src).not.toContain('&g2');
+  });
+
+  test('union arms none of which is of the access extension keep the cast', () => {
+    const signedTwins =
+      'typedef signed char s8;\nunion __attribute__((packed)) T { struct __attribute__((packed)) { s8 lo; s8 hi; } split; struct __attribute__((packed)) { s8 a; s8 b; } other; };\n';
+    const src = lift(UH, signedTwins + S2.replace('union V', 'union T'));
     expect(src).not.toMatch(/\bg2\[a0\]\.v\b/);
     // the member no union holds is still named
     expect(src).toMatch(/\bg2\[a0\]\.x\b/);

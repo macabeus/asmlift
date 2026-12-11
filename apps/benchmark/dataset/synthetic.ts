@@ -9737,6 +9737,26 @@ export const SYNTHETIC: SynthSpec[] = [
       candidateContext: `${STRESS_ARRAY_PRELUDE}${decls}`,
     } satisfies SynthSpec;
   })(),
+  // A load of one of two union arms of its width and extension (core ir/types.ts `unionView`): both
+  // read the same bytes as the same type, so the first is named, the rule a raised union view takes.
+  // The source names the second arm; compiled at agbcc -O2, `other.b` and `split.hi` are
+  // byte-identical, and the cast spelling places the array's address load after the index scale.
+  (() => {
+    const decls =
+      'union __attribute__((packed)) T { struct __attribute__((packed)) { u8 lo; u8 hi; } split; struct __attribute__((packed)) { u8 a; u8 b; } other; };\n' +
+      'struct S4 { u32 p; u16 x; union T v; u8 b; u8 pad[3]; };\nextern struct S4 g_s4[8];';
+    const fn = 'u32 t_un_twinld(u32 i) { return g_s4[i].v.other.b + g_s4[i].x; }';
+    return {
+      sym: 't_un_twinld',
+      src: `${STRESS_ARRAY_PRELUDE}${decls}\n${fn}`,
+      features: ['array', 'global', 'struct', 'field', 'union', 'load', 'variable-index'],
+      toolchains: ['agbcc'],
+      ctx: `${STRESS_ARRAY_PRELUDE}${decls}\nu32 t_un_twinld(u32 i);`,
+      proto: { ...STRESS_ARRAY_CALLEES, t_un_twinld: { params: ['u32'], returns: 'u32' } },
+      symbols: STRESS_ARRAY_MAP,
+      candidateContext: `${STRESS_ARRAY_PRELUDE}${decls}`,
+    } satisfies SynthSpec;
+  })(),
   // pokeemerald src/pokemon_icon.c FreeMonIconPalette with its declarations (include/sprite.h,
   // include/pokemon_icon.h): the table index is its own statement, so agbcc loads the table base
   // after it, as a pointer sum would; the declared spelling hoists the base load above the index.
