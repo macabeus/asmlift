@@ -108,6 +108,8 @@ function isConstExpr(e: Expr): boolean {
 /** The value of a constant-only expression, or null where it is not one (or uses an operator this
  *  does not fold). 32-bit wrapping, as the compilers fold it. `isConstExpr` asks the shape question
  *  for R2; this asks for the value, which `/bound-local` needs to read the compare's direction.
+ *  (l3/ast.ts `constantValue` is the exact evaluator a byte offset or a count reads, which declines
+ *  where this wraps: see its comment for why the two stay apart.)
  *  (unreduce.ts `foldConsts` is a narrower fold to an `Expr` over `+`, `*` and `<<`, kept where it is
  *  because widening it changes which starts unreduce relates.) */
 function constValue(e: Expr): number | null {

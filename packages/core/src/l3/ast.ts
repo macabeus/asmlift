@@ -757,11 +757,16 @@ export function fieldSpellsDot(f: Extract<Expr, { k: 'field' }>): boolean {
 }
 
 /** The value of `e` where it is integer arithmetic on constants alone (`+ - * << |`, under casts that
- *  do not narrow), or null. THE one evaluator of a constant the machine built in several
+ *  do not narrow), or null. The EXACT evaluator of a constant the machine built in several
  *  instructions: agbcc spells 256 and up as an 8-bit immediate shifted (`mov r2,#0x80; lsl r2,r2,#1`),
  *  which the tree keeps as `128 << 1` — a copy's count (l3/constinit.ts), or the byte of a declared
  *  element past the immediate range (structure/memory-access.ts `globalConstByte`). A cast to fewer
- *  than 32 bits would wrap the value, so it is none. */
+ *  than 32 bits would wrap the value, so it is none; so is a result past a safe integer, where a
+ *  count or a byte offset has no meaning. Its one sibling is l3/regspell.ts `constValue`, which
+ *  wraps at 32 bits as the compilers fold and reads unary `-`/`~`, `&` and `^`: the value a
+ *  compare's operand has at run time, which is the question `/bound-local` asks there. The two are
+ *  kept apart because they answer different questions: an address or a count that wrapped is not
+ *  the byte the code reaches, so this one declines where that one wraps. */
 export function constantValue(e: Expr): number | null {
   if (e.k === 'cast') {
     return e.to.kind === 'int' && e.to.width < 32 ? null : constantValue(e.e);
