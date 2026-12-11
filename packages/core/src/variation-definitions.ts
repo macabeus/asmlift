@@ -2061,6 +2061,31 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
     implementedIn: l3('callsplit'),
     seeAlso: ['sinkinit'],
   },
+  structbase: {
+    title: 'Struct global through a pointer taken at entry',
+    summary: "a declared struct global's members are reached through a pointer local assigned at the top",
+    detail:
+      'Where the lift reads and writes `gS.m`, this assigns `p = &gS;` as the first statement and spells ' +
+      'every member access `p->m`. It needs the symbol map: a global reached only through its members at ' +
+      'two or more sites, with a layout, not `volatile` or `const`, and whose members there are plain ' +
+      'integers.',
+    compilerBehavior:
+      "agbcc loads the global's address where the source took it: the pointer assigned at entry is loaded " +
+      'before the first call and held across it. On `pokeemerald:DoForcedMovement` only that spelling ' +
+      "gives the target's bytes.",
+    offeredWhen: {
+      when: 'A struct global with a layout is reached only through its members, at two or more sites.',
+      decidedBy: { symbol: 'hoistStructGlobals', file: l3('structbase') },
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: CALLS + 'struct S { u8 a; u8 b; }; extern struct S gS; void example(void) { struct S *p; @ }',
+      before: 'f(); gS.a = 1; g(); gS.b = 2;',
+      after: 'p = &gS; f(); p->a = 1; g(); p->b = 2;',
+    },
+    implementedIn: l3('structbase'),
+    seeAlso: ['livebase', 'sinkinit'],
+  },
   regcopy: {
     title: 'Register copies written out',
     summary: 'register copies the structurer merged away are written back as locals',
