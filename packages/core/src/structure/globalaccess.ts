@@ -21,6 +21,7 @@ import {
   isBitfieldField,
   isPtrField,
   pointeeFields,
+  symbolFieldType,
 } from '../symbols';
 
 // `&gSym`, possibly wearing the value-context integer cast the additive lowering adds
@@ -317,18 +318,44 @@ export function subscriptsFromExtents(
   const terms: { e: Expr; sign: 1 | -1 }[] = [];
   addTerms(residual, 1, terms);
   const taken = new Set<number>();
+  const free: boolean[] = [];
   const lead = strides.map((stride): Expr => {
     for (let i = 0; i < terms.length; i++) {
       const x = taken.has(i) || terms[i].sign !== 1 ? null : scaledBy(terms[i].e, stride);
       if (x) {
         taken.add(i);
+        free.push(false);
         return x;
       }
     }
+    free.push(true);
     return { k: 'const', value: 0 };
   });
   if (needRecovered && taken.size === 0) {
     return null;
+  }
+  // A residual left wholly CONSTANT is one address however it is split, so it is spelled inside the
+  // declared extents where it fits: down through the leading subscripts no term rode, each in its
+  // own extent, the column last (`[i][1][3]` for `i * 12 + 7` on a `[2][3][4]`, not `[i][0][7]`).
+  // A constant that cannot fit, as past a row a term holds (`[i][15]` on an `[6][8]`), stays the
+  // column it was: a row carried there is another object on agbcc.
+  const rest = terms.every((t, i) => taken.has(i) || t.e.k === 'const')
+    ? terms.reduce((a, t, i) => (taken.has(i) || t.e.k !== 'const' ? a : a + t.sign * t.e.value), 0)
+    : 0;
+  if (rest > 0 && Number.isSafeInteger(rest)) {
+    let left = rest;
+    const rows = lead.map((e, p): Expr | null => {
+      if (!free[p]) {
+        return e;
+      }
+      const q = Math.floor(left / strides[p]);
+      left -= q * strides[p];
+      return p === 0 || q < inner[p - 1] ? { k: 'const', value: q } : null;
+    });
+    const col = left / width;
+    if (left !== rest && rows.every((r) => r !== null) && Number.isInteger(col) && col < inner[inner.length - 1]) {
+      return { lead: rows as Expr[], idx: { k: 'const', value: col } };
+    }
   }
   let sum: Expr = { k: 'const', value: 0 };
   for (const [i, t] of terms.entries()) {
@@ -398,22 +425,57 @@ export function memberQualsAllow(f: SymbolStructField, containerConst: boolean |
 }
 
 /** The member a `width`-byte access at byte `byte` of a struct global names, `gSym.member`: one at
- *  that offset and of that size, no array or bitfield, whose qualifiers allow the access. An ARRAY
- *  member would match a byte access by (offset, size) and spell `.x`, which is not an lvalue of
- *  that width; a plain read of a BITFIELD's bytes is not a read of its bits. */
+ *  that offset and of that size, no array or bitfield, whose qualifiers allow the access, and, for
+ *  a SIGNED narrow load, whose declared type is signed. An ARRAY member would match a byte access by
+ *  (offset, size) and spell `.x`, which is not an lvalue of that width; a plain read of a
+ *  BITFIELD's bytes is not a read of its bits; a signed narrow load (agbcc's `ldrsh r0,[r0,r1]`
+ *  for `(s16)gS.m`) named as a `u16` member reads another value, which no operator says to cast
+ *  back. An UNSIGNED narrow load of a signed member is the member under a cast to the load's type
+ *  (`structMemberRead`), which every compiler here reads with the unsigned load. A word load
+ *  carries no extension, and the C type walk casts a member of the other signedness where an
+ *  operator needs one (`(s32)gS.w >> 3`). */
 export function structMemberAt(
   si: SymbolInfo,
   byte: number,
   width: number,
   isStore: boolean,
+  signed: boolean,
 ): DeclaredField | undefined {
   if (si.shape !== 'struct') {
     return undefined;
   }
+  const extendsAs = (x: DeclaredField): boolean => {
+    const t = symbolFieldType(x);
+    return isStore || width >= 4 || !signed || (t.kind === 'int' && t.signed);
+  };
   const f = declaredFields(si.layout)?.find(
-    (x) => x.offset === byte && x.size === width && !isArrayField(x) && !isBitfieldField(x),
+    (x) => x.offset === byte && x.size === width && !isArrayField(x) && !isBitfieldField(x) && extendsAs(x),
   );
   return f !== undefined && memberQualsAllow(f, si.const, isStore) ? f : undefined;
+}
+
+/** A load or store of `width` bytes at byte `byte` of the struct global `name`, spelled as the
+ *  member `structMemberAt` finds: `gS.m`, or `(u8)gS.c` where an unsigned narrow load reads a
+ *  signed member. The bare member there would sign-extend (`return gS.c;` for agbcc's `ldrb`
+ *  alone), and the byte's own cast folds into a pool word of its own (`.word gS+0x5`) where
+ *  agbcc reads `(u8)gS.c` and `gS.c` alike against the bare `gS`. */
+export function structMemberRead(
+  si: SymbolInfo,
+  name: string,
+  byte: number,
+  width: number,
+  isStore: boolean,
+  signed: boolean,
+): Expr | undefined {
+  const f = structMemberAt(si, byte, width, isStore, signed);
+  if (f === undefined) {
+    return undefined;
+  }
+  const field: Expr = { k: 'field', base: { k: 'var', name }, name: f.name, dot: true };
+  const t = symbolFieldType(f);
+  return !isStore && width < 4 && !signed && t.kind === 'int' && t.signed
+    ? { k: 'cast', to: T.u(width * 8), e: field }
+    : field;
 }
 
 /** The members a symbol's declaration seats: a struct global's own, or a pointer global's

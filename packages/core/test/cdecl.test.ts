@@ -332,7 +332,7 @@ describe('a declaration', () => {
 });
 
 describe('attributes, by the site they were written at', () => {
-  test('ahead of a body, after union and enum, and straight after the body', () => {
+  test('in the tag, ahead of the keyword, and straight after the body', () => {
     const ctx = parseDeclarations(
       `
       union __attribute__((packed)) U { u8 a; } __attribute__((aligned(4)));
@@ -342,8 +342,8 @@ describe('attributes, by the site they were written at', () => {
       'c',
     );
     expect(ctx.declarations.map((d) => attributes(d.specifiers.attributes))).toEqual([
-      ['before-body __attribute__((packed))', 'after-body __attribute__((aligned(4)))'],
-      ['before-body __attribute__((packed))'],
+      ['in-tag __attribute__((packed))', 'after-body __attribute__((aligned(4)))'],
+      ['in-tag __attribute__((packed))'],
       ['before-body __attribute__((aligned(8)))', 'specifier __attribute__((unused))'],
     ]);
   });

@@ -928,7 +928,7 @@ export function makePointerSpelling(deps: PointerSpellingDeps): PointerSpelling 
     if (si === undefined || si.volatile) {
       return false;
     }
-    const member = structMemberAt(si, byte, 4, true);
+    const member = structMemberAt(si, byte, 4, true, false);
     const lval: Expr | undefined =
       si.shape === 'scalar'
         ? byte === 0 && scalarGlobals.has(name)

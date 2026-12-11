@@ -141,8 +141,9 @@ function structDecl(tag: string, layout: SymbolStructField[] | undefined, size: 
  *  it out as it lays out theirs: each member in order with its extents and bit width, a nested
  *  struct or union inline, and every type spelled so that it needs nothing else declared — a
  *  pointer as `void *`, an enum as an inline enum of its own, a scalar the prelude does not name
- *  as the prelude's type of its width and signedness. Its members are what size it, not what is
- *  read of it: no emitted expression names one (aggregate.ts `aggregateType`). */
+ *  as the prelude's type of its width and signedness, and a packed body (`AggregateLayout.packed`)
+ *  marked packed. Its members are what size it, not what is read of it: no emitted expression
+ *  names one (aggregate.ts `aggregateType`). */
 function declaredStructDecl(tag: string, layout: AggregateLayout): string {
   let enums = 0;
   const scalar = (spelling: string): string => {
@@ -162,16 +163,20 @@ function declaredStructDecl(tag: string, layout: AggregateLayout): string {
     const bits = declaredWidth(s);
     return `${/^u\d|\bunsigned\b/.test(s) ? 'u' : 's'}${bits}`;
   };
+  // a packed body is marked straight after its brace, the one site gcc 2.7.2 reads it at too
+  // (proto-context.ts `packs`)
+  const packed = (l: AggregateLayout): string => (l.packed ? ' __attribute__((packed))' : '');
   const body = (members: readonly AggregateMember[]): string =>
     members
       .map((m) => {
-        const type = typeof m.type === 'string' ? scalar(m.type) : `${m.type.kind} { ${body(m.type.members!)} }`;
+        const type =
+          typeof m.type === 'string' ? scalar(m.type) : `${m.type.kind} { ${body(m.type.members!)} }${packed(m.type)}`;
         const declarator = `${m.name}${(m.dims ?? []).map((n) => `[${n}]`).join('')}`;
         const bits = m.bits !== undefined ? ` : ${m.bits}` : '';
         return `${type}${type.endsWith('*') || declarator === '' ? '' : ' '}${declarator}${bits};`;
       })
       .join(' ');
-  return `${layout.kind} ${tag} { ${body(layout.members!)} };`;
+  return `${layout.kind} ${tag} { ${body(layout.members!)} }${packed(layout)};`;
 }
 
 /**

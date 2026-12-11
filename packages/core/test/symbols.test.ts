@@ -138,6 +138,21 @@ describe('declaration shapes (P2)', () => {
     expect(run('f', body, map)).toContain('return gState.timer;');
   });
 
+  test('a member past the immediate range, at a byte the code computed, is named too', () => {
+    // agbcc -O2's code for `return gS.m;` with `u16 m` at byte 380: `mov #190; lsl #1; add` against
+    // the bare pool word (the cast `*(u16 *)((u8 *)&gS + 380)` folds into `.word gS+380` instead)
+    const body =
+      '\tldr\tr0, .L1\n\tmov\tr1, #190\n\tlsl\tr1, r1, #1\n\tadd\tr0, r0, r1\n\tldrh\tr0, [r0]\n\tbx\tlr\n' +
+      '.L1:\n\t.word\t0x03002000\n';
+    const map = mapOf([
+      [
+        0x03002000,
+        { name: 'gS', kind: 'data', shape: 'struct', size: 384, layout: [{ name: 'm', offset: 380, size: 2 }] },
+      ],
+    ]);
+    expect(run('f', body, map)).toContain('return gS.m;');
+  });
+
   test('a width-mismatched field falls back to the cast spelling, never a wrong field name', () => {
     // byte load at offset 4, but the layout field there is 4 bytes wide
     const body = '\tldr\tr0, .L1\n\tldrb\tr0, [r0, #0x4]\n\tbx\tlr\n.L1:\n\t.word\t0x03002000\n';
@@ -150,6 +165,55 @@ describe('declaration shapes (P2)', () => {
     const src = run('f', body, map);
     expect(src).not.toContain('.timer');
     expect(src).toContain('gState'); // still named (interior/index spelling), just not a field
+  });
+
+  test('a signed narrow load of an unsigned member keeps the cast: the bare member would zero-extend', () => {
+    // agbcc -O2's code for `return (s16)gS.m;` with `u16 m` at byte 4 (`mov r1,#4; ldrsh r0,[r0,r1]`):
+    // `return gS.m;` compiles to `ldrh`, another value for every m past 0x7fff
+    const body = '\tldr\tr0, .L1\n\tmov\tr1, #0x4\n\tldrsh\tr0, [r0, r1]\n\tbx\tlr\n.L1:\n\t.word\t0x03002000\n';
+    const layout = (signed: boolean) => [{ name: 'm', offset: 4, size: 2, signed }];
+    const map = (signed: boolean) =>
+      mapOf([[0x03002000, { name: 'gS', kind: 'data', shape: 'struct', size: 8, layout: layout(signed) }]]);
+    expect(run('f', body, map(false))).not.toContain('gS.m');
+    expect(run('f', body, map(true))).toContain('return gS.m;');
+  });
+
+  test('an unsigned byte load sign-extended at a declared s8 member is the member', () => {
+    // agbcc -O2 has no `ldrsb` with an immediate offset, so `return gS.c + a0;` with `s8 c` at
+    // byte 5 is `ldrb [r1,#0x5]; lsl #24; asr #24` against the bare pool word `gS`. The cast
+    // `(s8)((u8 *)&gS)[5]` folds into `.word gS+0x5`, so the member is the spelling that matches.
+    // A zero-extended read of the same byte is not the member: `return gS.c;` would sign-extend.
+    const sext = '\tldr\tr1, .L1\n\tldrb\tr1, [r1, #0x5]\n\tlsl\tr1, r1, #24\n\tasr\tr1, r1, #24\n';
+    const tail = '\tbx\tlr\n.L1:\n\t.word\t0x03002000\n';
+    const layout = (signed: boolean) => [
+      { name: 'b', offset: 4, size: 1, signed: false },
+      { name: 'c', offset: 5, size: 1, signed },
+    ];
+    const map = (signed: boolean) =>
+      mapOf([[0x03002000, { name: 'gS', kind: 'data', shape: 'struct', size: 8, layout: layout(signed) }]]);
+    expect(run('f', `${sext}\tadd\tr0, r1, r0\n${tail}`, map(true))).toContain('return gS.c + a0;');
+    expect(run('f', `${sext}\tmov\tr0, r1\n${tail}`, map(true))).toContain('return gS.c;');
+    // an unsigned member keeps the sign extension the code applies
+    expect(run('f', `${sext}\tmov\tr0, r1\n${tail}`, map(false))).toContain('return (s8)gS.c;');
+    // A zero-extended read of the same byte is the member under the load's cast: `(u8)gS.c` is the
+    // same `ldrb [r1,#0x5]` against the bare `gS`, and stored to a byte it is the member's bits
+    const zext = '\tldr\tr0, .L1\n\tldrb\tr0, [r0, #0x5]\n';
+    expect(run('f', `${zext}${tail}`, map(true))).toContain('return (u8)gS.c;');
+    // ...unless no use reads past the member's byte: stored back at its width, the extension is
+    // immaterial and the bare member is the same program (agbcc builds `gS.c |= 0x80`'s constant
+    // from the member's own type, `mov #0x80; neg`, so the `(u8)` view would build another)
+    const rmw = '\tldr\tr1, .L1\n\tldrb\tr2, [r1, #0x5]\n\tadd\tr2, r2, #0x3\n\tstrb\tr2, [r1, #0x5]\n';
+    const rmwSrc = run('f', `${rmw}${tail}`, map(true));
+    expect(rmwSrc).toMatch(/gS\.c = gS\.c \+ 3;|gS\.c \+= 3;/);
+    expect(rmwSrc).not.toContain('(u8)');
+    // a struct global declared volatile reads through its member as well: `(s8)(u8)gS.c`, never the
+    // byte's cast, which agbcc folds into `.word gS+0x5`
+    const vmap = mapOf([
+      [0x03002000, { name: 'gS', kind: 'data', shape: 'struct', size: 8, layout: layout(true), volatile: true }],
+    ]);
+    const vsrc = run('f', `${sext}\tadd\tr0, r1, r0\n${tail}`, vmap);
+    expect(vsrc).toContain('gS.c');
+    expect(vsrc).not.toContain('&gS');
   });
 
   // ── ARRAY RANK ────────────────────────────────────────────────────────────────────────────
@@ -1085,6 +1149,65 @@ describe('a POINTER global with a known POINTEE spells the interior as gPtr->mem
     // each spelling type-checks against exactly one of them.
     const flat = run('f', derefAt('ldrb\tr0, [r1]', twoTerms), mapOf([[0x03001234, pointee(ranked([48]))]]));
     expect(flat).toContain('gPtr->grid[a0 + (a2 << 3)]');
+  });
+
+  // A struct-array element (raise/struct-arrays.ts) one ROW wide, at a constant past the pointer's
+  // value: agbcc's own code for `u32 m(u32 i) { return gP->grid[i][7] + gP->grid[i + 1][0]; }`
+  // against `struct { u8 a[8]; u8 grid[6][8]; } *gP`, which materialises each row's base (`add #0xf`,
+  // `add #0x8`) before it adds the scaled index. The cast spelling, `((struct E0 *)((u8 *)gP +
+  // 15))[i].f`, compiles to a load displacement instead (`ldrb r0, [r1, #0xf]`), which keeps it.
+  const rowAt8 = [{ name: 'grid', offset: 8, size: 48, elemSize: 1, elemSigned: false, length: 48, dims: [6, 8] }];
+  const ROWS =
+    '\tldr\tr1, .L1\n\tldr\tr2, [r1]\n\tlsl\tr3, r0, #0x3\n\tadd\tr1, r2, #0\n\tadd\tr1, r1, #0xf\n' +
+    '\tadd\tr1, r1, r3\n\tldrb\tr1, [r1]\n\tadd\tr0, r0, #0x1\n\tlsl\tr0, r0, #0x3\n\tadd\tr2, r2, #0x8\n' +
+    '\tadd\tr2, r2, r0\n\tldrb\tr0, [r2]\n\tadd\tr1, r1, r0\n\tadd\tr0, r1, #0\n\tbx\tlr\n.L1:\n\t.word\t0x03001234\n';
+  const DISPLACED =
+    '\tadd\tr1, r0, #0\n\tldr\tr0, .L1\n\tldr\tr0, [r0]\n\tlsl\tr1, r1, #0x3\n\tadd\tr1, r1, r0\n' +
+    '\tldrb\tr0, [r1, #0xf]\n\tldrb\tr1, [r1, #0x10]\n\tadd\tr0, r0, r1\n\tbx\tlr\n.L1:\n\t.word\t0x03001234\n';
+
+  test('a struct-array element one row of a rank-2 member is that row, at the column the constant names', () => {
+    const src = run('f', ROWS, mapOf([[0x03001234, pointee(rowAt8)]]));
+    expect(src).toContain('gPtr->grid[a0][7]');
+    expect(src).toContain('gPtr->grid[a0 + 1][0]');
+    expect(src).not.toContain('struct Elem');
+  });
+
+  // agbcc's code for `gP->grid[i + 1][7] + gP->grid[i][15]`: the second is `add #0x17` then
+  // `+ (i << 3)`, a column past the row, which the one member split (subscriptsFromExtents) keeps a
+  // column. Carrying it into the row, `[i + 1][7]`, names the first access's object again.
+  const PAST_ROW =
+    '\tadd\tr3, r0, #0\n\tldr\tr0, .L1\n\tldr\tr2, [r0]\n\tadd\tr1, r3, #0x1\n\tlsl\tr1, r1, #0x3\n' +
+    '\tadd\tr0, r2, #0\n\tadd\tr0, r0, #0xf\n\tadd\tr0, r0, r1\n\tldrb\tr0, [r0]\n\tlsl\tr3, r3, #0x3\n' +
+    '\tadd\tr2, r2, #0x17\n\tadd\tr2, r2, r3\n\tldrb\tr1, [r2]\n\tadd\tr0, r0, r1\n\tbx\tlr\n.L1:\n\t.word\t0x03001234\n';
+
+  test('a row element whose constant passes the first row keeps that constant a column', () => {
+    const src = run('f', PAST_ROW, mapOf([[0x03001234, pointee(rowAt8)]]));
+    expect(src).toContain('gPtr->grid[a0 + 1][7]');
+    expect(src).toContain('gPtr->grid[a0][15]');
+  });
+
+  // agbcc -O2's code for `gP->m[i][1][3]` and `gP->m[i][2][3]` against `struct { u8 a; u8 m[2][3][4];
+  // } *gP` (m at byte 1): `add #0x8` and `add #0xc`, then `+ i * 12`. A constant row inside the
+  // element is the same address folded into the same add, and is spelled in its extent, not
+  // folded into the column past it (`[i][0][7]`).
+  const rank3At1 = [{ name: 'm', offset: 1, size: 24, elemSize: 1, elemSigned: false, length: 24, dims: [2, 3, 4] }];
+  const RANK3 = (k: number) =>
+    '\tldr\tr1, .L1\n\tldr\tr2, [r1]\n\tlsl\tr1, r0, #0x1\n\tadd\tr1, r1, r0\n\tlsl\tr1, r1, #0x2\n' +
+    `\tadd\tr2, r2, #0x${k.toString(16)}\n\tadd\tr2, r2, r1\n\tldrb\tr0, [r2]\n\tbx\tlr\n.L1:\n\t.word\t0x03001234\n`;
+
+  test('a rank-3 row element spells its constant row inside the extent, not past the column', () => {
+    expect(run('f', RANK3(8), mapOf([[0x03001234, pointee(rank3At1)]]))).toContain('gPtr->m[a0][1][3]');
+    expect(run('f', RANK3(12), mapOf([[0x03001234, pointee(rank3At1)]]))).toContain('gPtr->m[a0][2][3]');
+  });
+
+  test('a row element whose constant rides the load displacement, or another stride, keeps the cast', () => {
+    expect(run('f', DISPLACED, mapOf([[0x03001234, pointee(rowAt8)]]))).not.toContain('->grid');
+    // rows of 4 are not the 8-byte element the asm strides by
+    const rows4 = [{ ...rowAt8[0], dims: [12, 4] }];
+    expect(run('f', ROWS, mapOf([[0x03001234, pointee(rows4)]]))).not.toContain('->grid');
+    // a member the map states no rank for is not split into rows
+    const flat = [{ ...rowAt8[0], dims: undefined }];
+    expect(run('f', ROWS, mapOf([[0x03001234, pointee(flat)]]))).not.toContain('->grid');
   });
 
   test('a rank the residual cannot be split along still spells every subscript, never a row', () => {

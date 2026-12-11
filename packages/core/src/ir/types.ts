@@ -232,11 +232,17 @@ export function unionView(
     const e = elemOf(m.type);
     return e.kind === 'int' ? e.signed : undefined;
   };
-  const view =
-    width === 4 || (isStore && wide.length === 1)
-      ? wide[0]
-      : wide.find((m) => signOf(m) === (isStore ? false : signed));
+  const view = width === 4 ? wide[0] : isStore ? storeView(wide, signOf) : wide.find((m) => signOf(m) === signed);
   return { view, index: view?.type.kind === 'array' ? at / width : null };
+}
+
+/** Which of the union views of a store's width the store names: the only one, else the first
+ *  unsigned one, else none. A narrow store carries no extension — it truncates to whichever view
+ *  it names — so every one of them is the same object, and the rule only has to be ONE rule: a
+ *  raised union's view (`unionView`) and a declared union's arm (structure/memory-access.ts
+ *  `declaredMemberPath`) both ask it. */
+export function storeView<V>(wide: readonly V[], signOf: (v: V) => boolean | undefined): V | undefined {
+  return wide.length === 1 ? wide[0] : wide.find((v) => signOf(v) === false);
 }
 
 export function typeToString(t: IrType): string {

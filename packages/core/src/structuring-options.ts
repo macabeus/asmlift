@@ -11,7 +11,7 @@
 // spread wins over an earlier one with the same key, so moving an input changes which value a
 // shared key ends with. A site that sets more (rank.ts's per-candidate settings) spreads this
 // object first and its own keys after it.
-import { aggregateTag, aggregateType } from './aggregate';
+import { aggregateTag, declaredElementType } from './aggregate';
 import type { IrType } from './ir/types';
 import type { LanguageBackend } from './l3/ast';
 import { type FnProto, type Prototypes, declaresVoidReturn } from './proto';
@@ -124,10 +124,18 @@ function contextPointersOf(
  *  the builder, and a project context declares hundreds of arrays. Empty spreads
  *  nothing, so a lift with no such array gets the options it had. None on a target whose subscript
  *  of a declared array is not shown to be another object than the cast's (`arrayShapeFromStride`):
- *  the declared spelling is measured on agbcc alone. */
+ *  the declared spelling is built on agbcc alone. gcc 2.7.2, gcc2.7.2kmc and ido7.1 compile it as
+ *  another object too (structure/memory-access.ts, before DeclaredMemberAccess), but the gates'
+ *  order licence is agbcc's, so those targets keep the cast until they have their own. */
 const ELEMENTS = new WeakMap<
   ContextGlobals,
-  Map<TargetDescription, ReadonlyMap<string, { readonly type: IrType; readonly rank: number }>>
+  Map<
+    TargetDescription,
+    ReadonlyMap<
+      string,
+      { readonly type: IrType; readonly rank: number; readonly extent: number | null; readonly readOnly: boolean }
+    >
+  >
 >();
 function contextArrayElementsOf(
   context: ContextGlobals | undefined,
@@ -147,14 +155,17 @@ function contextArrayElementsOf(
   }
   let laid = perTarget.get(target);
   if (laid === undefined) {
-    const out = new Map<string, { readonly type: IrType; readonly rank: number }>();
+    const out = new Map<
+      string,
+      { readonly type: IrType; readonly rank: number; readonly extent: number | null; readonly readOnly: boolean }
+    >();
     for (const [name, el] of context.arrayElements) {
       // the element's own qualifiers are the array's (`volatile` reaches the gate through
       // `contextGlobals.volatiles`), not part of the struct's name
       const named = aggregateTag(el.spelling);
-      const type = named === undefined ? undefined : aggregateType(named.tag, named.spelling, el.layout, target);
+      const type = named === undefined ? undefined : declaredElementType(named.tag, named.spelling, el.layout, target);
       if (type?.kind === 'struct' && type.size !== undefined && type.size > 0) {
-        out.set(name, { type, rank: el.dims.length });
+        out.set(name, { type, rank: el.dims.length, extent: el.dims[0] ?? null, readOnly: el.readOnly });
       }
     }
     laid = out;

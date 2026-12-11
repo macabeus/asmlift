@@ -408,13 +408,18 @@ export interface StructureOptions extends ArithCompilerFacts {
    *  candidate compiles against, whichever names it spells. */
   contextGlobals?: ContextGlobals;
   /** `contextGlobals.arrayElements` laid out on this target: each context-declared array of a
-   *  struct, its element as an IR struct (`aggregate.ts` `aggregateType`, named members at the
-   *  target's offsets) and the array's rank. Built where the target is in hand
+   *  struct, its element as an IR struct (`aggregate.ts` `declaredElementType`, named members at
+   *  the target's offsets, nested ones included), the array's rank, its outermost extent (null where
+   *  unsized) and whether a byte of it is `const` (`DeclaredArrayElement.readOnly`). Built where the
+   *  target is in hand
    *  (structuring-options.ts), on a target whose declared-array subscript is its own object
    *  (`arrayShapeFromStride`); an element this target does not size is left out. Read where an
    *  element's member is spelled through the declared array (memory-access.ts
    *  `declaredElementMember`). */
-  contextArrayElements?: ReadonlyMap<string, { readonly type: IrType; readonly rank: number }>;
+  contextArrayElements?: ReadonlyMap<
+    string,
+    { readonly type: IrType; readonly rank: number; readonly extent: number | null; readonly readOnly: boolean }
+  >;
 }
 
 /** Where one `if`, comparison tree or jump table took the join past its early returns

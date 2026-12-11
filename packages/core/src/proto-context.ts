@@ -87,7 +87,7 @@ export interface ContextGlobals {
    *  this set where it would read the map's `shape`. A type this cannot resolve — an unexpanded
    *  macro — is left out, which keeps the usage-inferred spelling. */
   aggregates: ReadonlySet<string>;
-  /** The objects any byte of which is volatile (`hasVolatileStorage`): the object, an array's
+  /** The objects any byte of which is volatile (`hasQualifiedStorage`): the object, an array's
    *  element, a typedef in its chain, or a member of a struct or union in it, nested or anonymous.
    *  A body this cannot read counts as volatile. The set is not per byte: a read of the plain member
    *  of `struct { vu16 a; u16 b; }` is placed too, which costs at most a read the compiler kept that
@@ -137,8 +137,8 @@ export interface ContextGlobals {
    *  `extern struct BgInfo gBgInfo[4];` is `{ spelling: 'struct BgInfo', dims: [4], layout }`. The
    *  structurer reads it to spell an element's member through the declaration (`gBgInfo[i].hOfs`,
    *  structure/memory-access.ts `declaredElementMember`). An array whose element is laid out by an
-   *  attribute, has a member this cannot read, or whose inner extent is not a constant is left out;
-   *  so is one declared through an array typedef. The outermost extent is null where the
+   *  attribute other than `packed` (`packs`), has a member this cannot read, or whose inner extent
+   *  is not a constant is left out; so is one declared through an array typedef. The outermost extent is null where the
    *  declaration leaves it unsized (`extern struct S gS[];`). Absent reads as empty: a context
    *  read by an older reader states no element. */
   arrayElements?: ReadonlyMap<string, DeclaredArrayElement>;
@@ -188,6 +188,10 @@ export interface DeclaredArrayElement {
   dims: (number | null)[];
   /** the element's members, which the target lays out (`aggregate.ts`) */
   layout: AggregateLayout;
+  /** some byte of the array is `const` (`hasQualifiedStorage`): the array itself, its element type
+   *  or a member at any depth, or a body this cannot read. Not per byte, like `volatiles`: a store
+   *  to the plain member beside a const one keeps its cast, which costs a spelling, never valid C. */
+  readOnly: boolean;
 }
 
 /** What one declared object that is no aggregate occupies ({@link ContextGlobals.storage}). */
@@ -227,7 +231,15 @@ export function structNamed(
 export function globalsFromContext(src: string, language: Language): ContextGlobals {
   const ctx = parseDeclarations(src, language);
   const table = typeTable(ctx);
-  const scope: VolatileScope = { table, typedefs: typedefTypes(ctx), bodies: tagBodies(ctx), ctx, read: new Map() };
+  const scope: QualifierScope = {
+    qualifier: 'volatile',
+    table,
+    typedefs: typedefTypes(ctx),
+    bodies: tagBodies(ctx),
+    ctx,
+    read: new Map(),
+  };
+  const constScope: QualifierScope = { ...scope, qualifier: 'const', read: new Map() };
   const layoutOf = layoutReader(ctx, table);
   const arrayElements = new Map<string, DeclaredArrayElement>();
   const aggregates = new Set<string>();
@@ -266,7 +278,7 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
         aggregates.add(x.name);
         const element = arrayElement(t, table, layoutOf, ctx.tokens);
         if (element !== undefined) {
-          arrayElements.set(x.name, element);
+          arrayElements.set(x.name, { ...element, readOnly: hasQualifiedStorage(t, constScope, 0) });
         }
         const scalar = arrayScalarElement(t, table, scope.typedefs, ctx.tokens);
         if (scalar !== undefined) {
@@ -278,11 +290,11 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
           pointers.add(x.name);
         }
       }
-      if (hasVolatileStorage(t, scope, 0)) {
+      if (hasQualifiedStorage(t, scope, 0)) {
         volatiles.add(x.name);
       }
       const pointee = pointeeOf(t, scope.typedefs);
-      if (pointee !== undefined && (namedByTypeof(pointee) || hasVolatileStorage(pointee, scope, 0))) {
+      if (pointee !== undefined && (namedByTypeof(pointee) || hasQualifiedStorage(pointee, scope, 0))) {
         pointeeVolatiles.add(x.name);
       }
     }
@@ -421,7 +433,7 @@ function arrayElement(
   table: TypeTable,
   layoutOf: LayoutOf,
   tokens: Tokens,
-): DeclaredArrayElement | undefined {
+): Omit<DeclaredArrayElement, 'readOnly'> | undefined {
   if (t.derivations.length === 0 || !t.derivations.every((d) => d.kind === 'array')) {
     return undefined;
   }
@@ -624,10 +636,12 @@ function typedefTypes(ctx: ParsedContext): Map<string, DeclaredType> {
   return out;
 }
 
-/** What `hasVolatileStorage` reads a type through, and what it has already read: each typedef name
+/** What `hasQualifiedStorage` reads a type through, and what it has already read: each typedef name
  *  and each body by its first token, so a type every member reaches through the same typedefs
- *  (`mActor_name_t`, then `u16`) is walked once, and a long chain of them costs no nesting depth. */
-interface VolatileScope {
+ *  (`mActor_name_t`, then `u16`) is walked once, and a long chain of them costs no nesting depth.
+ *  `qualifier` is the one the walk looks for; a scope reads one, since `read` remembers answers. */
+interface QualifierScope {
+  qualifier: 'volatile' | 'const';
   table: TypeTable;
   typedefs: ReadonlyMap<string, DeclaredType>;
   bodies: ReadonlyMap<string, Range>;
@@ -635,20 +649,20 @@ interface VolatileScope {
   read: Map<string, boolean>;
 }
 
-/** Whether any byte of an object of type `t` is volatile: the type or an array's element is
- *  qualified, through the typedef names it is built on, or a struct or union in it has such a member.
- *  A pointer ends the walk at its own qualifiers, since what it points at is no byte of the object.
- *  A body that cannot be read, or bodies nested past the bound, is read as volatile: a qualifier
- *  placed where none was declared only keeps a read the compiler may have dropped. A tag with no
- *  body here has no member to qualify.
- *  A name met again while it is being read is a cycle, read as volatile (`once`). */
-function hasVolatileStorage(t: DeclaredType, scope: VolatileScope, depth: number): boolean {
+/** Whether any byte of an object of type `t` carries the scope's qualifier: the type or an array's
+ *  element is qualified, through the typedef names it is built on, or a struct or union in it has
+ *  such a member. A pointer ends the walk at its own qualifiers, since what it points at is no byte
+ *  of the object. A body that cannot be read, or bodies nested past the bound, is read as
+ *  qualified: a qualifier placed where none was declared only keeps a read the compiler may have
+ *  dropped (`volatile`) or a cast on a store (`const`). A tag with no body here has no member to
+ *  qualify. A name met again while it is being read is a cycle, read as qualified (`once`). */
+function hasQualifiedStorage(t: DeclaredType, scope: QualifierScope, depth: number): boolean {
   if (depth > 32) {
     return true;
   }
   for (const x of t.derivations) {
     if (x.kind === 'pointer') {
-      return x.qualifiers.includes('volatile');
+      return x.qualifiers.includes(scope.qualifier);
     }
     if (x.kind !== 'array') {
       return false;
@@ -657,7 +671,10 @@ function hasVolatileStorage(t: DeclaredType, scope: VolatileScope, depth: number
   // GNU's alternate spellings, which the declaration parser keeps as words it does not know, or as
   // the type's own name when a typedef name follows (`__volatile__ u8 a;`)
   const words = t.type.kind === 'words' ? [...t.type.words, ...t.unknownWords] : t.unknownWords;
-  if (t.qualifiers.includes('volatile') || words.some((w) => w === '__volatile' || w === '__volatile__')) {
+  if (
+    t.qualifiers.includes(scope.qualifier) ||
+    words.some((w) => w === `__${scope.qualifier}` || w === `__${scope.qualifier}__`)
+  ) {
     return true;
   }
   let body: Range | undefined;
@@ -671,7 +688,7 @@ function hasVolatileStorage(t: DeclaredType, scope: VolatileScope, depth: number
     const next = scope.typedefs.get(name);
     if (next !== undefined) {
       const resolves = next.type.kind === 'words' && next.type.words.length === 1 && next.type.words[0] === name;
-      return !resolves && once(scope, `typedef ${name}`, () => hasVolatileStorage(next, scope, depth));
+      return !resolves && once(scope, `typedef ${name}`, () => hasQualifiedStorage(next, scope, depth));
     }
     body = scope.table.named.get(name)?.body ?? scope.bodies.get(name);
   }
@@ -687,23 +704,23 @@ function hasVolatileStorage(t: DeclaredType, scope: VolatileScope, depth: number
   // scope of their own. That scope also reads a body defined elsewhere through it, which can only
   // leave more out.
   const local = typedefTypes({ ...scope.ctx, declarations: members });
-  const inner: VolatileScope =
+  const inner: QualifierScope =
     local.size === 0 ? scope : { ...scope, typedefs: new Map([...scope.typedefs, ...local]), read: new Map() };
   return once(
     scope,
     `body ${body.from}`,
     () =>
       // a C++ base's members are bytes of the object too, and a base with no body here (one a
-      // namespace defines, which this does not read) is read as volatile
-      bases.some((b) => !definesBody(b, inner) || hasVolatileStorage(b, inner, depth + 1)) ||
+      // namespace defines, which this does not read) is read as qualified
+      bases.some((b) => !definesBody(b, inner) || hasQualifiedStorage(b, inner, depth + 1)) ||
       members.some((m) =>
         // a C++ member typedef or static member is no byte of the object
         m.specifiers.typedef || m.specifiers.storage.includes('static')
           ? false
           : m.declarators.length === 0
-            ? hasVolatileStorage(declaredType(m.specifiers, []), inner, depth + 1)
+            ? hasQualifiedStorage(declaredType(m.specifiers, []), inner, depth + 1)
             : m.declarators.some((x) =>
-                hasVolatileStorage(declaredType(m.specifiers, x.derivations), inner, depth + 1),
+                hasQualifiedStorage(declaredType(m.specifiers, x.derivations), inner, depth + 1),
               ),
       ),
   );
@@ -762,7 +779,7 @@ function baseClause(ctx: ParsedContext, body: Range): DeclaredType[] | undefined
 }
 
 /** Whether the base `b` names a typedef or a body this context defines. */
-function definesBody(b: DeclaredType, scope: VolatileScope): boolean {
+function definesBody(b: DeclaredType, scope: QualifierScope): boolean {
   const name = b.spelling;
   return scope.typedefs.has(name) || scope.table.named.get(name)?.body !== undefined || scope.bodies.has(name);
 }
@@ -771,9 +788,9 @@ const TAG_KEYWORDS: ReadonlySet<string> = new Set(['struct', 'class', 'union', '
 const BASE_WORDS: ReadonlySet<string> = new Set(['public', 'protected', 'private', 'virtual']);
 
 /** `read()`, remembered under `key`. A key met again while it is being read is a cycle no compiler
- *  lays out (`typedef T U; typedef U T;`, which C11 and C++ accept), read as volatile, for the same
+ *  lays out (`typedef T U; typedef U T;`, which C11 and C++ accept), read as qualified, for the same
  *  reason as an unreadable body. */
-function once(scope: VolatileScope, key: string, read: () => boolean): boolean {
+function once(scope: QualifierScope, key: string, read: () => boolean): boolean {
   const known = scope.read.get(key);
   if (known !== undefined) {
     return known;
@@ -823,6 +840,7 @@ function typeTable(ctx: ParsedContext): TypeTable {
   const table: TableBuilder = {
     typedefs: new Map(),
     tagged: new Map(),
+    packedTags: new Set(),
     named: new Map(),
     unspelledPointers: new Set(),
     enums: new Set(),
@@ -834,7 +852,7 @@ function typeTable(ctx: ParsedContext): TypeTable {
     const tag = d.specifiers.type.kind === 'tag' ? d.specifiers.type : undefined;
     const attributes = d.specifiers.typedef || tag?.body !== undefined ? ownAttributes(d) : [];
     table.realigned ||= realigns(d, attributes);
-    const unsizedEnum = tag !== undefined && readTag(table, d, tag, laysOut(d, attributes), ctx);
+    const unsizedEnum = tag !== undefined && readTag(table, d, tag, laysOut(d, attributes), packs(d.specifiers), ctx);
     if (d.specifiers.typedef && attributes.length === 0) {
       readTypedefs(table, d, unsizedEnum);
     }
@@ -847,8 +865,10 @@ interface TableBuilder {
   /** each typedef name, and the type it stands for, before resolution */
   typedefs: Map<string, DeclaredType>;
   /** struct and union bodies by `struct Tag` spelling; none for a body an attribute lays out
-   *  (`laysOut`) */
+   *  (`laysOut`), unless all it says is `packed` (`packs`) */
   tagged: Map<string, Range | undefined>;
+  /** the `struct Tag` spellings of the bodies in `tagged` declared packed (`packs`) */
+  packedTags: Set<string>;
   /** struct and union bodies by a typedef name bound to a body, which resolves to itself and spells
    *  no keyword — as C++ spells every tag, a declared one with no body included */
   named: Map<string, { kind: AggregateLayout['kind']; body?: Range }>;
@@ -871,19 +891,27 @@ interface TableBuilder {
 type TypeTable = Readonly<Omit<TableBuilder, 'wideEnumerators'>>;
 
 /** What a struct, union, enum or class specifier says about its tag; whether it defines an enum
- *  the target does not size (`unsizedEnums`). `attributed`: an attribute lays its body out. */
+ *  the target does not size (`unsizedEnums`). `attributed`: an attribute lays its body out;
+ *  `packed`: all it says is that a struct or union body is packed (`packs`). */
 function readTag(
   table: TableBuilder,
   d: Declaration,
   tag: Extract<TypeSpecifier, { kind: 'tag' }>,
   attributed: boolean,
+  packed: boolean,
   ctx: ParsedContext,
 ): boolean {
   const name = tag.tag !== undefined && WORD.test(tag.tag) ? tag.tag : undefined;
   const { body, keyword } = tag;
   const aggregate = keyword === 'struct' || keyword === 'union' ? keyword : undefined;
   if (aggregate !== undefined && body !== undefined && name !== undefined && !tag.base) {
-    table.tagged.set(`${aggregate} ${name}`, attributed ? undefined : body);
+    const key = `${aggregate} ${name}`;
+    table.tagged.set(key, attributed && !packed ? undefined : body);
+    if (packed) {
+      table.packedTags.add(key);
+    } else {
+      table.packedTags.delete(key);
+    }
   }
   // In C++ a class is a struct too. Its body (access labels, member functions), or one after a
   // base clause, whose members start past the base's, is none this lays out: the kind is known and
@@ -1104,9 +1132,29 @@ function functionTypedefs(ctx: ParsedContext): Map<string, DeclaredType> {
  *  One elsewhere on a variable reaches that variable alone; one elsewhere in a typedef is read as
  *  moving it too, whatever it says (`realigns` has what it may do). */
 function laysOut(d: Declaration, attributes: readonly Attribute[]): boolean {
-  return d.specifiers.typedef
-    ? attributes.length > 0
-    : d.specifiers.attributes.some((a) => a.site === 'before-body' || a.site === 'after-body');
+  return d.specifiers.typedef ? attributes.length > 0 : d.specifiers.attributes.some(bodyAttribute);
+}
+
+/** Whether an attribute among a declaration's specifiers is written where it may lay out the body
+ *  the declaration defines (`laysOut`). */
+const bodyAttribute = (a: Attribute): boolean =>
+  a.site === 'in-tag' || a.site === 'before-body' || a.site === 'after-body';
+
+/** `__attribute__((packed))`, and nothing else in it, in any of gcc's spellings of either word. */
+const PACKED = /^__attribute(?:__)?\s*\(\(\s*(?:__)?packed(?:__)?\s*\)\)$/;
+
+/** Whether the attributes that lay out a struct or union body (`laysOut`) say only that it is packed,
+ *  written as the type's own — in the tag or straight after the body, never ahead of the keyword,
+ *  which compiled packs nothing (`Attribute`). Such a body is laid out (`AggregateLayout.packed`):
+ *  gcc's c-common.c:444-446 sets TYPE_PACKED on it and nothing more, and stor-layout.c aligns each
+ *  member to a byte and drops STRUCTURE_SIZE_BOUNDARY's rounding (aggregate.ts `place`). A typedef's
+ *  attributes are read by no rule here, so a typedef carrying one is not packed but unread. */
+function packs(specifiers: Declaration['specifiers']): boolean {
+  if (specifiers.typedef) {
+    return false;
+  }
+  const own = specifiers.attributes.filter(bodyAttribute);
+  return own.length > 0 && own.every((a) => a.site !== 'before-body' && PACKED.test(a.text));
 }
 
 /** Whether a typedef in this declaration may change, after its layout, a type no body here stands
@@ -1237,7 +1285,8 @@ function layoutReader(ctx: ParsedContext, table: TypeTable): LayoutOf {
     if (kind !== undefined) {
       const body = tag !== undefined ? table.tagged.get(tag) : table.named.get(name)?.body;
       const members = body === undefined || table.realigned ? undefined : readMembers(body, depth);
-      layout = members === undefined ? { kind } : { kind, members };
+      const packed = tag !== undefined && table.packedTags.has(tag);
+      layout = members === undefined ? { kind } : { kind, members, ...(packed ? { packed: true as const } : {}) };
     }
     laidOut.set(key, layout);
     return layout;
@@ -1262,10 +1311,17 @@ function layoutReader(ctx: ParsedContext, table: TypeTable): LayoutOf {
     return out;
   };
   // One member declaration's members: a static, a typedef or a declaration of no name is none this
-  // places.
+  // places, and nor is one carrying an attribute, unless all it says is that the struct or union
+  // body it defines inline is packed (`packs`).
   const members = (m: Declaration, depth: number): AggregateMember[] | undefined => {
     const s = m.specifiers;
-    if (s.typedef || s.storage.length > 0 || m.declarators.length === 0 || ownAttributes(m).length > 0) {
+    const inlineBody = s.type.kind === 'tag' && s.type.body !== undefined;
+    const packed = inlineBody && packs(s);
+    const attributed = ownAttributes(m).length > 0;
+    if (s.typedef || s.storage.length > 0 || m.declarators.length === 0 || (attributed && !packed)) {
+      return undefined;
+    }
+    if (packed && ownAttributes(m).some((a) => !bodyAttribute(a))) {
       return undefined;
     }
     let inline: AggregateLayout | undefined;
@@ -1278,7 +1334,7 @@ function layoutReader(ctx: ParsedContext, table: TypeTable): LayoutOf {
       if (read === undefined) {
         return undefined;
       }
-      inline = { kind, members: read };
+      inline = { kind, members: read, ...(packed ? { packed: true as const } : {}) };
     }
     const out: AggregateMember[] = [];
     for (const d of m.declarators) {

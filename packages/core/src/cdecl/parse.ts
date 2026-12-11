@@ -44,12 +44,16 @@ export type Qualifier = 'const' | 'volatile';
 
 export type TagKeyword = 'struct' | 'union' | 'enum' | 'class';
 
-/** An `__attribute__((…))` or `__declspec(…)`, by its source text and where it was written: among
- *  the specifiers ahead of a tag's body, straight after that body, elsewhere among the specifiers,
- *  or on a declarator. A member's attributes are its own declaration's. */
+/** An `__attribute__((…))` or `__declspec(…)`, by its source text and where it was written: inside
+ *  a tag's specifier, between its keyword and its body (`in-tag`); among the specifiers ahead of
+ *  the keyword of a tag that has a body (`before-body`); straight after that body; elsewhere among
+ *  the specifiers; or on a declarator. A member's attributes are its own declaration's. The first
+ *  and the third are the type's own (gcc's c-parse.in `structsp`); compiled, agbcc and gcc 2.7.2
+ *  lay `__attribute__((packed)) struct P2 { char c; int i; };` out in 8 bytes, unpacked, and both
+ *  refuse it on a member. */
 export interface Attribute {
   readonly text: string;
-  readonly site: 'specifier' | 'before-body' | 'after-body' | 'declarator';
+  readonly site: 'specifier' | 'in-tag' | 'before-body' | 'after-body' | 'declarator';
 }
 
 export type TypeSpecifier =
@@ -687,7 +691,7 @@ class Parser {
 
   beforeBody(s: Specifiers): void {
     while (this.isAttribute(this.i)) {
-      s.attributes.push(this.attribute('before-body'));
+      s.attributes.push(this.attribute('in-tag'));
     }
   }
 

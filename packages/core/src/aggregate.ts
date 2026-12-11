@@ -42,12 +42,18 @@ function place(
   layout: AggregateLayout,
   target: TargetDescription,
 ): { size: number; align: number; offsets: number[] } | undefined {
-  const { aggregateBoundary, largestAlignment, bitfieldPacking } = target.compilerBehaviors;
+  const { aggregateBoundary, largestAlignment, bitfieldPacking, packedAttribute } = target.compilerBehaviors;
   if (layout.members === undefined || aggregateBoundary === undefined || largestAlignment === undefined) {
     return undefined;
   }
+  // packed: every member at the next byte and no rounding (`packedAttribute`); a packed bitfield is
+  // placed by a rule not read here
+  const packed = layout.packed === true;
+  if (packed && (packedAttribute !== 'byte' || layout.members.some((m) => m.bits !== undefined))) {
+    return undefined;
+  }
   let bits = 0;
-  let align = aggregateBoundary;
+  let align = packed ? 1 : aggregateBoundary;
   const offsets: number[] = [];
   for (const m of layout.members) {
     if (m.bits !== undefined) {
@@ -61,10 +67,11 @@ function place(
       bits = layout.kind === 'struct' ? bits + m.bits : Math.max(bits, m.bits);
       continue;
     }
-    const one = memberSize(m, target);
-    if (one === undefined) {
+    const sized = memberSize(m, target);
+    if (sized === undefined) {
       return undefined;
     }
+    const one = packed ? { size: sized.size, align: 1 } : sized;
     align = Math.max(align, one.align);
     if (layout.kind === 'struct') {
       offsets.push(roundUp(Math.ceil(bits / 8), one.align));
@@ -94,15 +101,76 @@ export function aggregateType(
   if (placed === undefined) {
     return undefined;
   }
+  return {
+    kind: 'struct',
+    name,
+    fields: typedFields(layout, placed.offsets, target),
+    size: placed.size,
+    declared: spelling,
+  };
+}
+
+/** The fields the IR types for `layout`'s members at their `offsets`: a scalar, a pointer, or an
+ *  array of either, and — with `nestUnder`, the name a nested type is built under — a nested
+ *  struct or union member that is no array, typed the same way ({@link declaredElementType}). A
+ *  bitfield is never a field. THE one builder, so the two entry points cannot come to type a
+ *  member differently. */
+function typedFields(
+  layout: AggregateLayout,
+  offsets: readonly number[],
+  target: TargetDescription,
+  nestUnder?: string,
+): StructField[] {
   const fields: StructField[] = [];
   for (const [i, m] of layout.members!.entries()) {
-    const scalar = m.bits === undefined && typeof m.type === 'string' ? scalarType(m.type) : undefined;
-    if (scalar !== undefined) {
-      const type = (m.dims ?? []).reduceRight<IrType>((elem, n) => T.array(elem, n), scalar);
-      fields.push({ off: placed.offsets[i], type, name: m.name });
+    const type =
+      m.bits !== undefined
+        ? undefined
+        : typeof m.type === 'string'
+          ? scalarType(m.type)
+          : nestUnder !== undefined && m.dims === undefined
+            ? nestedType(`${nestUnder}_${m.name}`, m.type, target)
+            : undefined;
+    if (type !== undefined) {
+      const typed = (m.dims ?? []).reduceRight<IrType>((elem, n) => T.array(elem, n), type);
+      fields.push({ off: offsets[i], type: typed, name: m.name });
     }
   }
-  return { kind: 'struct', name, fields, size: placed.size, declared: spelling };
+  return fields;
+}
+
+/** A declared struct as the ELEMENT of an array a declaration context declares is typed for the
+ *  structurer (structuring-options.ts): `aggregateType`'s fields, and a field for each nested struct
+ *  or union member that is no array, typed by its own members the same way (a union's at offset 0),
+ *  so that every step of a member path through it (`g[i].u.s.m`) types. An access names the
+ *  scalar at the end of the path (memory-access.ts `declaredMemberPath`); no declaration is
+ *  printed from these fields, since the declarations block defines the element from its
+ *  declaration (declare.ts), and a nested type's `name` (`<element>_<member>`) is never spelled.
+ *  Kept apart from `aggregateType`, whose callers read a nested member's lack of a field as its
+ *  bytes being untyped (`nestsFloat`, frontend/own-struct-return.ts). */
+export function declaredElementType(
+  name: string,
+  spelling: string,
+  layout: AggregateLayout,
+  target: TargetDescription,
+): IrType | undefined {
+  return layout.kind === 'struct' ? nestedType(name, layout, target, spelling) : undefined;
+}
+
+function nestedType(
+  name: string,
+  layout: AggregateLayout,
+  target: TargetDescription,
+  spelling?: string,
+): IrType | undefined {
+  const placed = place(layout, target);
+  if (placed === undefined) {
+    return undefined;
+  }
+  const fields = typedFields(layout, placed.offsets, target, name);
+  return layout.kind === 'union'
+    ? { kind: 'union', members: fields, size: placed.size }
+    : { kind: 'struct', name, fields, size: placed.size, ...(spelling !== undefined ? { declared: spelling } : {}) };
 }
 
 /** Whether a member `aggregateType` gives no field — a nested struct or union — holds a float at

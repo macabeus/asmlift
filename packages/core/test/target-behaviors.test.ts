@@ -73,6 +73,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     largestAlignment: 4,
     enumBytes: 4,
     bitfieldPacking: 'contiguous',
+    packedAttribute: 'byte',
     staticLayout: { aggregateAlign: 1, stringAlign: 4, zeroScalar: 'data' },
   },
   MIPS_IDO: {
@@ -148,6 +149,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     // AggregateLayoutBehaviors
     aggregateBoundary: 1,
     largestAlignment: 8,
+    packedAttribute: 'byte',
   },
   PPC_MWCC: {
     keepsInvariantReadsBesideStores: true,

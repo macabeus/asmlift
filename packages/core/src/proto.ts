@@ -159,6 +159,10 @@ export interface AggregateLayout {
   /** every member in declaration order; absent when one of them could not be read, which leaves
    *  the aggregate known to exist and nothing known about its shape */
   members?: AggregateMember[];
+  /** declared `__attribute__((packed))` as the type's own (proto-context.ts `packs`): each member at
+   *  the next byte and the whole not rounded, where the target states that reading
+   *  (`compilerBehaviors.packedAttribute`, aggregate.ts) */
+  packed?: true;
 }
 
 /** One member of an {@link AggregateLayout}. */
@@ -1336,13 +1340,16 @@ function layoutProblems(where: string, value: unknown): string[] {
   }
   const problems: string[] = [];
   for (const key of Object.keys(value)) {
-    if (key !== 'kind' && key !== 'members') {
-      problems.push(`${where}: unknown key "${key}" (expected "kind" or "members")`);
+    if (key !== 'kind' && key !== 'members' && key !== 'packed') {
+      problems.push(`${where}: unknown key "${key}" (expected "kind", "members" or "packed")`);
     }
   }
-  const { kind, members } = value as { kind?: unknown; members?: unknown };
+  const { kind, members, packed } = value as { kind?: unknown; members?: unknown; packed?: unknown };
   if (kind !== 'struct' && kind !== 'union') {
     problems.push(`${where}: "kind" must be "struct" or "union"`);
+  }
+  if (packed !== undefined && packed !== true) {
+    problems.push(`${where}: "packed" must be true when given`);
   }
   if (members === undefined) {
     return problems;

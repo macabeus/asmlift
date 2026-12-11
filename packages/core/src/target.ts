@@ -1661,6 +1661,19 @@ export interface AggregateLayoutBehaviors {
   // zero-width bitfield, which moves the next member to EMPTY_FIELD_BOUNDARY, is not placed.
   // ABSENT ⇒ unmeasured, and an aggregate with a bitfield is not sized.
   bitfieldPacking?: 'contiguous';
+  // What `__attribute__((packed))` written as a struct or union's own (proto-context.ts `packs`)
+  // does to its layout (`aggregate.ts`). 'byte' — every member is aligned to a byte and the whole
+  // is not rounded to `aggregateBoundary`: stor-layout.c:283-288 caps a DECL_PACKED field at
+  // BITS_PER_UNIT and :357-359 (a union :642-644) skips STRUCTURE_SIZE_BOUNDARY for a TYPE_PACKED
+  // record. A nested aggregate member keeps its own layout, and is placed at the next byte.
+  // MEASURED with `.word`s of `sizeof`, `__alignof__` and `&((T *)0)->m`: agbcc -O2 lays
+  // `union U { struct { u8 a; u8 b; } __attribute__((packed)) s; u16 all; } __attribute__((packed))`
+  // out at 2/1 (4/4 unpacked), `struct P { char c; int i; short s; } __attribute__((packed))` at 7/1
+  // with `i` at 1, and `struct { char c; struct P p; char d; }` at 12 with `d` at 8; gcc 2.7.2 -O1
+  // and gcc2.7.2kmc -O2 answer the same, with 9 for the last (their boundary is 1). ido7.1's cfe
+  // and mwcc_242_81 refuse the attribute (a syntax error; "illegal or unsupported __attribute__").
+  // ABSENT ⇒ unmeasured, and a packed aggregate is not sized.
+  packedAttribute?: 'byte';
   // How the compiler lays out a FUNCTION-SCOPE STATIC: the least alignment of an array, the
   // alignment of a string-literal initializer, and whether a zero scalar keeps its `.data`. The
   // bytes of a static do not say how the source declared it; these, with the alignment and
@@ -1840,6 +1853,7 @@ export const ARMV4T_AGBCC: TargetDescription = {
     enumBytes: 4,
     plainCharSigned: false,
     bitfieldPacking: 'contiguous',
+    packedAttribute: 'byte',
     roundTripsDoubleLiterals: true,
     // agbcc 2.9 (gcc/varasm.c `assemble_variable`, gcc/thumb.h): an array takes its element's
     // alignment (no DATA_ALIGNMENT); a declaration initialized by a STRING_CST is word-aligned —
@@ -2210,6 +2224,8 @@ export const MIPS_GCC: TargetDescription = {
     aggregateBoundary: 1,
     // MEASURED on BOTH toolchains this description serves, and on ido7.1: the probe at MIPS_IDO's.
     largestAlignment: 8,
+    // MEASURED on BOTH toolchains this description serves: the probes at the field.
+    packedAttribute: 'byte',
     // MEASURED on BOTH toolchains this description serves: the probes at the field.
     aggregateReturn: 'memory',
     structReturnHandsBackPointer: true,

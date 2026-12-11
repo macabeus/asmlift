@@ -15,10 +15,11 @@ import {
   isCastView,
   scalarTypeForAccess,
   spellsAccessType,
+  storeView,
   typeEquals,
   unionViewAt,
 } from '../ir/types';
-import { Expr } from '../l3/ast';
+import { Expr, constantValue } from '../l3/ast';
 import { type Gate, firstRejection } from '../l3/gates';
 import {
   type DeclaredField,
@@ -41,7 +42,7 @@ import {
   memberQualsAllow,
   nestedGlobalOf,
   ptrMemberDecl,
-  structMemberAt,
+  structMemberRead,
   subscriptsFromExtents,
 } from './globalaccess';
 import { StructureError } from './structure-error';
@@ -99,7 +100,11 @@ export interface SymRenderCtx {
 export interface DeclaredElementInfo {
   readonly type: IrType;
   readonly rank: number;
+  /** the outermost extent, null where the declaration leaves it unsized */
+  readonly extent: number | null;
   readonly volatile: boolean;
+  /** some byte of the array is `const` (proto-context.ts `DeclaredArrayElement.readOnly`) */
+  readonly readOnly: boolean;
 }
 
 // ── interior spelling through a POINTER-shaped global ────────────────────────────────────────
@@ -548,6 +553,42 @@ function pointeeElement(
   };
 }
 
+/** `gPtr->arr[i][c…]` for a member of a struct-array element (raise/struct-arrays.ts) whose base is
+ *  a pointer global's value plus a constant, `((struct Elem0 *)((u8 *)gPtr + 15))[i].field_0`,
+ *  where the element is one ROW of a multidimensional array member of the pointee the map declares.
+ *  The element's byte address, the constant plus `i * stride`, is handed to {@link pointeeElement}
+ *  as the byte residual it reads, so the row and column come out of the ONE split
+ *  (`subscriptsFromExtents`) every member subscript goes through: a constant past the member's
+ *  first row stays a column (`[i][15]`), as agbcc's `add #0x17` then `+ (i << 3)` says the source
+ *  wrote, not a carried row (`[i + 1][7]` is `add #0xf` then `+ ((i + 1) << 3)`, another object).
+ *  Taken only where the split reads the index itself as the outermost row (the stride is the
+ *  member's row stride), else null and the cast stands.
+ *
+ *  The evidence is {@link pointeeElement}'s own `off === 0` channel: agbcc materialises the member's
+ *  base (`add r0, #0xf` and then the scaled index) for `gPtr->levelInfo[i][7]`, and takes the cast
+ *  form's constant into the load's displacement (`ldrb r0, [r1, #0xf]`), so only an element read at
+ *  its own byte 0 is spelled. gcc 2.7.2 and gcc2.7.2kmc put the constant in the displacement for
+ *  both spellings, so a lift of theirs keeps the cast. That is a known gap on gcc 2.7.2 (-O1), where
+ *  the two are still two objects: the member form loads `gPtr` after the index scale, the cast
+ *  before it, so a source that wrote the member does not match. Telling them apart there needs
+ *  that order as evidence, not this channel. */
+function pointeeRowElement(
+  baseExpr: Expr,
+  idxExpr: Expr,
+  stride: number,
+  access: IrType | undefined,
+  isStore: boolean,
+  sym: SymRenderCtx,
+): Expr | null {
+  const pg = ptrGlobalBase(baseExpr, (n) => sym.info(n)?.shape === 'pointer');
+  if (pg === null || pg.idx !== null || access?.kind !== 'int') {
+    return null;
+  }
+  const bytes: Expr = { k: 'bin', op: '*', l: idxExpr, r: { k: 'const', value: stride } };
+  const e = pointeeElement({ ...pg, idx: bytes }, 0, access.width / 8, access.signed, isStore, sym);
+  return e?.k === 'index' && e.lead?.[0] === idxExpr ? e : null;
+}
+
 /** `gPtr->member` for an access through a pointer global's value, or null when the offset is not
  *  provably ONE member's (see the block comment above). A VARIABLE index is not this rule's
  *  constant-offset question at all and is handed to {@link pointeeElement}, which decides it on
@@ -574,28 +615,6 @@ function pointeeAccess(
   return p && f && spellsAccessType(f.signed, width, signed) && memberQualsAllow(f, p.const, isStore)
     ? { k: 'field', base: { k: 'var', name: pg.name }, name: f.name }
     : null;
-}
-
-// The (name, byte offset) of a global access with a CONSTANT total offset — `&gSym` → off,
-// `&gSym + K` → K + off. The exact byte is what a struct-layout field lookup needs; a variable
-// residual returns null (no field spelling — falls through to the index/cast forms).
-function globalConstByte(baseExpr: Expr, off: number): { name: string; byte: number } | null {
-  const top = addrIn(baseExpr);
-  if (top) {
-    return { name: top.name, byte: off };
-  }
-  if (baseExpr.k === 'bin' && baseExpr.op === '+') {
-    for (const [a, b] of [
-      [baseExpr.l, baseExpr.r],
-      [baseExpr.r, baseExpr.l],
-    ] as const) {
-      const a2 = addrIn(a);
-      if (a2 && b.k === 'const') {
-        return { name: a2.name, byte: b.value + off };
-      }
-    }
-  }
-  return null;
 }
 
 /** The whole-element subscript a constant byte displacement denotes at a given element width — the
@@ -762,10 +781,20 @@ export function memAccess(
       // declaration on: a layout it declines whole is a layout with no nameable members, and a
       // union alias it drops for the first view at that offset is a name no declaration carries.
       // The named bitfield spelling has its own recognizer, on the extract shape: see lowerDef.
-      const fld = structMemberAt(si, gb.byte, width, isStore);
+      const fld = structMemberRead(si, gb.name, gb.byte, width, isStore, signed);
       if (fld) {
-        return { k: 'field', base: { k: 'var', name: gb.name }, name: fld.name, dot: true };
+        return fld;
       }
+    }
+    // …an access at a CONSTANT byte of an array of structs the declaration context declares is a
+    // member of one element, `g[K].m` (declaredConstElement), where the code says the byte was not
+    // folded into a pool word.
+    const declared = declaredConstElement(gb, width, signed, sym, {
+      isStore,
+      qualified: castQualified,
+    });
+    if (declared !== null) {
+      return declared;
     }
     // …and the same idea one indirection down: an access at a CONSTANT offset through a POINTER
     // global's VALUE is a named member of what it points at (`gPtr->member`) when the map knows
@@ -884,8 +913,11 @@ export function memAccess(
 // after the index scale. The cast form still matches through a pointer local assigned at first use,
 // the `first-use` placement ORDERBASE_HOISTS withholds (rank-variations.ts); the declared spelling
 // is the source's own reading and needs no extra candidate. It is taken only where it names the
-// bytes and the value the cast form does, on agbcc alone (`arrayShapeFromStride`; other compilers
-// unmeasured). Each refusal is a row of DECLARED_MEMBER_GATES, and the access then keeps the cast.
+// bytes and the value the cast form does, on agbcc alone (`arrayShapeFromStride`). The MIPS
+// compilers make two objects of the pair too (gcc 2.7.2 -O1 stores `g[i].vis` as `sb a1,g+16(v0)`,
+// %hi/%lo of the symbol around the scaled index, where the cast first materialises `la g`), but the
+// order licence below is agbcc's, and no MIPS evidence rule exists yet, so their lifts keep the
+// cast. Each refusal is a row of DECLARED_MEMBER_GATES, and the access then keeps the cast.
 
 /** One struct-array member access the declared spelling `g[i].member` is asked of. */
 export interface DeclaredMemberAccess {
@@ -893,29 +925,48 @@ export interface DeclaredMemberAccess {
   readonly element: DeclaredElementInfo | undefined;
   /** the byte stride the asm scales the index by */
   readonly stride: number;
-  /** the declared element's member that starts at the access's byte, if any */
-  readonly member: StructField | undefined;
+  /** every integer the declared element holds that starts at the access's byte: a member, or one
+   *  reached through nested structs and unions (`declaredLeaves`), one per union arm */
+  readonly leaves: readonly DeclaredLeaf[];
+  /** the leaf the access names: the only one, or of several the one a raised union view takes
+   *  (ir/types.ts `unionView`): for a load the first of the access's width and extension, for a
+   *  store `storeView`'s */
+  readonly member: DeclaredLeaf | undefined;
   /** the type the cast spelling reads or writes there: the recovered element's field */
   readonly access: IrType | undefined;
   readonly isStore: boolean;
   /** the access carries a qualifier, which only a cast has room for */
   readonly qualified: boolean;
-  /** the assembly loaded the array's address before it scaled the index (the order licence) */
+  /** the assembly loaded the array's address before it scaled the index (the order licence); a
+   *  constant element scales no index, so it is base first by construction */
   readonly baseFirst: boolean;
+  /** a CONSTANT element `g[K].m` (`declaredConstElement`): K, and whether the assembly added the
+   *  byte to the array's own address rather than to a pool word that holds it already */
+  readonly constant?: { readonly index: number; readonly unfolded: boolean };
 }
 
 /** Which struct-array member accesses are spelled through the declared array. Every rule but
- *  the last is sound: removed, the spelling names other bytes, reads another value, drops a
- *  qualifier, or (`no-declared-element`) has no element to spell. The last, `base-order`, is a
- *  codegen rule: both spellings name the same bytes, and it keeps the cast where the assembly
- *  scaled the index before it loaded the array's address, which is the pointer sum's order and not
- *  the ARRAY_REF's (`struct S *p = &g[i]; p->a = x;` compiles that way, and its lift through the
+ *  the last two is sound: removed, the spelling names other bytes, reads another value, drops a
+ *  qualifier, stores through a const lvalue, or (`no-declared-element`) has no element to spell.
+ *  The last two are codegen rules, where both spellings name the same bytes and nothing says the
+ *  source wrote the declared element: `pool-fold`, a constant byte a pool word may hold, and
+ *  `base-order`, an assembly that scaled the index before it loaded the array's address, which is
+ *  the pointer sum's order and not the ARRAY_REF's (`struct S *p = &g[i]; p->a = x;` compiles that way, and its lift through the
  *  cast is IDENTICAL while `g[i].a` moves the base load ahead of the scale).
  *
- *  WHAT IT DOES NOT ADMIT YET, each keeping the cast: a member of a nested struct or an array
- *  member (`aggregateType` gives neither a field), a pointer member read or written as a word
- *  (`no-member`, whose scalar test takes integers only), a rank-2 array (`rank`), and every lift
- *  with no symbol map (`/raw-globals` and a map-less row). The lookup sits on the symbol context
+ *  A member of a nested struct or union is named by its path (`g[i].u.s.m`, `declaredLeaves`): the
+ *  path names the bytes the cast form does wherever the integer at its end starts at the accessed
+ *  byte, and of several union arms there any one of the access's width and extension reads the
+ *  value the cast form does, so the first is named, as a raised union view names it (`union-arm`
+ *  refuses when none is).
+ *
+ *  WHAT IT DOES NOT ADMIT YET, each keeping the cast: an array member, or an element of one, a
+ *  pointer member read or written as a word (`no-member`, whose leaves are integers only), a
+ *  rank-2 array (`rank`), a variable element whose member byte agbcc adds to the array's address
+ *  before the scaled index (a lone word load, `g[i].b` as `add #4` and then `+ i * 32`, where the
+ *  cast form puts the 4 in the load displacement): that element's base is `&g + 4`, which no
+ *  caller reads as the array, because a pool word may hold the same literal sum
+ *  (`globalConstByte`), and every lift with no symbol map (`/raw-globals` and a map-less row). The lookup sits on the symbol context
  *  although the declaration context alone states the element, so that the map-less sibling stays
  *  the fan's one cast candidate and both readings rank.
  *
@@ -937,11 +988,27 @@ export const DECLARED_MEMBER_GATES: readonly Gate<DeclaredMemberAccess>[] = [
     rejects: (c) => c.qualified || c.element?.volatile === true,
   },
   {
+    id: 'read-only',
+    why: 'a store names its target as an lvalue, and a const array, element or member is no modifiable one (C99 6.5.16p2): the cast form stores through a plain pointer',
+    sound: true,
+    guardedBy:
+      'declared-element-member.test.ts: a store to a const struct array keeps the cast; a load from one is named',
+    rejects: (c) => c.isStore && c.element?.readOnly === true,
+  },
+  {
     id: 'rank',
     why: 'a multidimensional array needs a row subscript this spelling does not place',
     sound: true,
     guardedBy: 'declared-element-member.test.ts: a rank-2 struct array keeps the cast',
     rejects: (c) => c.element !== undefined && c.element.rank !== 1,
+  },
+  {
+    id: 'extent',
+    why: 'a constant element outside the declared extent names no element of the array',
+    sound: true,
+    guardedBy: 'declared-element-member.test.ts: a constant element past the declared extent keeps the cast',
+    // `declaredConstElement` builds no negative index; an unsized array bounds nothing
+    rejects: (c) => c.constant !== undefined && c.constant.index >= (c.element?.extent ?? Infinity),
   },
   {
     id: 'stride',
@@ -952,21 +1019,38 @@ export const DECLARED_MEMBER_GATES: readonly Gate<DeclaredMemberAccess>[] = [
   },
   {
     id: 'no-member',
-    why: 'no scalar member of the declared element starts at the accessed byte',
+    why: 'no integer member of the declared element, at any depth, starts at the accessed byte',
     sound: true,
     guardedBy: 'declared-element-member.test.ts: an offset no member starts at keeps the cast',
-    rejects: (c) => c.element !== undefined && (c.member === undefined || c.member.type.kind !== 'int'),
+    rejects: (c) => c.element !== undefined && c.leaves.length === 0,
+  },
+  {
+    id: 'union-arm',
+    why: "several union arms start at the accessed byte and none of them is of the access's width (and, for a load, extension), so every one names other bytes or reads another value. Of several that are, a raised union view's rule picks one (ir/types.ts `unionView`: a load's first, a store's `storeView`), each the same bytes read as the same type",
+    sound: true,
+    guardedBy: 'declared-element-member.test.ts: union arms none of which is of the access extension keep the cast',
+    rejects: (c) => c.leaves.length > 1 && c.member === undefined,
   },
   {
     id: 'member-type',
-    why: 'the member is not the access: another width names other bytes, another extension reads another value',
+    why: "the member is not the access: another width names other bytes, a narrow load's other extension reads another value. A word load has none, so a word member of the other sign reads the same bits, and the C type walk casts it where an operator needs the sign (`(s32)g[13].b >> 3`)",
     sound: true,
     guardedBy: 'declared-element-member.test.ts: a member of another width or a load of another sign keeps the cast',
     rejects: (c) => {
       const m = c.member?.type;
       const a = c.access;
-      return m?.kind === 'int' && (a?.kind !== 'int' || m.width !== a.width || (!c.isStore && m.signed !== a.signed));
+      return (
+        m?.kind === 'int' &&
+        (a?.kind !== 'int' || m.width !== a.width || (!c.isStore && m.width < 32 && m.signed !== a.signed))
+      );
     },
+  },
+  {
+    id: 'pool-fold',
+    why: "a literal byte summed into the array's address is the pool word agbcc folds the cast's constant offset into (`.word g+0x2c`) as well as the add it emits for the declared element, so nothing says which the source wrote",
+    sound: false,
+    guardedBy: 'declared-element-member.test.ts: a constant byte the pool word may hold keeps the cast',
+    rejects: (c) => c.constant !== undefined && !c.constant.unfolded,
   },
   {
     id: 'base-order',
@@ -992,18 +1076,50 @@ function declaredElementMember(
   sym: SymRenderCtx | undefined,
   how: { isStore: boolean; qualified: boolean },
 ): Expr | null {
+  const access =
+    recovered.kind === 'ptr' && recovered.to.kind === 'struct'
+      ? recovered.to.fields.find((f) => f.off === fieldOff)?.type
+      : undefined;
+  return declaredMemberPath(name, idxExpr, fieldOff, elemSize, signed, access, sym, {
+    ...how,
+    baseFirst: sym?.baseFirst?.(name) === true,
+  });
+}
+
+/** `g[idx].path` for the member at byte `fieldOff` of an element of the declared array `name`, when
+ *  DECLARED_MEMBER_GATES admit it, else null. `access` is the type the cast spelling reads or
+ *  writes there. */
+function declaredMemberPath(
+  name: string,
+  idxExpr: Expr,
+  fieldOff: number,
+  elemSize: number,
+  signed: boolean,
+  access: IrType | undefined,
+  sym: SymRenderCtx | undefined,
+  how: Pick<DeclaredMemberAccess, 'isStore' | 'qualified' | 'baseFirst' | 'constant'>,
+): Expr | null {
   const element = sym?.arrayElement?.(name);
   const declared = element?.type.kind === 'struct' ? element.type : undefined;
+  const leaves = declared === undefined ? [] : declaredLeaves(declared, fieldOff);
+  const fits = (l: DeclaredLeaf): boolean =>
+    l.type.kind === 'int' &&
+    access?.kind === 'int' &&
+    l.type.width === access.width &&
+    (how.isStore || l.type.signed === access.signed);
+  const picked = leaves.filter(fits);
   const ctx: DeclaredMemberAccess = {
     element,
     stride: elemSize,
-    member: declared?.fields.find((f) => f.off === fieldOff),
-    access:
-      recovered.kind === 'ptr' && recovered.to.kind === 'struct'
-        ? recovered.to.fields.find((f) => f.off === fieldOff)?.type
-        : undefined,
+    leaves,
+    member:
+      leaves.length === 1
+        ? leaves[0]
+        : how.isStore
+          ? storeView(picked, (l) => (l.type.kind === 'int' ? l.type.signed : undefined))
+          : picked[0],
+    access,
     ...how,
-    baseFirst: sym?.baseFirst?.(name) === true,
   };
   if (firstRejection(DECLARED_MEMBER_GATES, ctx) !== null) {
     return null;
@@ -1016,7 +1132,111 @@ function declaredElementMember(
     signed,
     baseElem: element!.type,
   };
-  return { k: 'field', base: index, name: ctx.member!.name };
+  const [first, ...rest] = ctx.member!.path;
+  return rest.reduce<Expr>((base, n) => ({ k: 'field', base, name: n, dot: true }), {
+    k: 'field',
+    base: index,
+    name: first,
+  });
+}
+
+/** `g[K].m` for an access at a CONSTANT byte of an array of structs the declaration context
+ *  declares, or null (DECLARED_MEMBER_GATES). agbcc compiles the declared element's address as the
+ *  array's own pool word plus the byte, in the memory operand or in code (`mov #0xbe; lsl #1; add`
+ *  for byte 380), where it folds the cast's constant into the pool word (`.word g+0x17c`): so the
+ *  byte reached through the operand of a bare `&g`, or through a constant the code computed, is the
+ *  declared element's, and a literal summed into `&g` may be either (`pool-fold`). Compiled with
+ *  agbcc -O2: `g[13].vis = v`, `g[1].vis = v` and `g[0].vis = v` against their `((u8 *)&g)[K]`
+ *  twins, each pair two objects. */
+function declaredConstElement(
+  at: { name: string; byte: number; unfolded: boolean } | null,
+  width: number,
+  signed: boolean,
+  sym: SymRenderCtx,
+  how: { isStore: boolean; qualified: boolean },
+): Expr | null {
+  const element = at === null ? undefined : sym.arrayElement?.(at.name);
+  const size = element?.type.kind === 'struct' ? element.type.size : undefined;
+  // byte 0 is the bare pool word `g` either spelling loads, so the element names nothing the cast
+  // does not, and the cast stays
+  if (at === null || size === undefined || size <= 0 || at.byte <= 0) {
+    return null;
+  }
+  const index = Math.floor(at.byte / size);
+  return declaredMemberPath(
+    at.name,
+    { k: 'const', value: index },
+    at.byte - index * size,
+    size,
+    signed,
+    scalarTypeForAccess(width, signed),
+    sym,
+    { ...how, baseFirst: true, constant: { index, unfolded: at.unfolded } },
+  );
+}
+
+/** The global and the constant byte an access at `off` past `baseExpr` reaches, where the base is
+ *  `&g`, or `&g` plus a constant the code computed (a literal, or a tree of literals such as the
+ *  `0xbe << 1` agbcc materializes a byte past an immediate in); `unfolded` says the byte cannot be
+ *  a pool word's addend: it is the memory operand's alone, or one the code computed. The exact byte
+ *  is what both constant-offset member lookups read: a struct global's (`structMemberAt`), and a
+ *  declared struct array's element (`declaredConstElement`, the one reader of `unfolded`).
+ *
+ *  A PROXY that fails toward the cast. The frontend knows whether the byte was a pool word's addend
+ *  (`.word g+K`) or code's (`.word g` then `add #k`, a second numeric pool word, `mov; lsl`), but
+ *  emits every addend as an explicit `add` of a literal (frontend/thumb.ts `gaddr`), so by here a
+ *  bare literal may be either, and only a non-literal tree is code's. A constant folder that turned
+ *  `190 << 1` into 380 before this point would refuse the declared element: a match lost
+ *  (t_ce_k13, and declared-element-member.test.ts `a byte the code computed past the array
+ *  address`), never a wrong spelling. KNOWN GAP: the exact fact needs the addend carried from the
+ *  pool word to here, so a literal past the immediate range (`ldr r2,=0x15f0; add`) keeps the cast. So does every SIGNED member
+ *  of a constant element: Thumb's `ldrsb`/`ldrsh` take only a register offset, so agbcc puts the
+ *  byte in `mov rK,#k` against the bare pool word (`g_s2[0].v.split.hi` is `mov r0,#0x7; ldrsb
+ *  r0,[r1,r0]`), and that register is the same literal sum. */
+function globalConstByte(baseExpr: Expr, off: number): { name: string; byte: number; unfolded: boolean } | null {
+  const top = addrIn(baseExpr);
+  if (top) {
+    return { name: top.name, byte: off, unfolded: true };
+  }
+  if (baseExpr.k !== 'bin' || baseExpr.op !== '+') {
+    return null;
+  }
+  for (const [a, b] of [
+    [baseExpr.l, baseExpr.r],
+    [baseExpr.r, baseExpr.l],
+  ] as const) {
+    const g = addrIn(a);
+    const k = g === null ? null : constantValue(b);
+    if (g !== null && k !== null) {
+      let literal: Expr = b;
+      while (literal.k === 'cast') {
+        literal = literal.e;
+      }
+      return { name: g.name, byte: k + off, unfolded: literal.k !== 'const' };
+    }
+  }
+  return null;
+}
+
+/** An integer a declared element holds, with the member path that names it from the element. */
+export interface DeclaredLeaf {
+  readonly path: readonly string[];
+  readonly type: IrType;
+}
+
+/** Every integer in `st` that starts at byte `off`: a field of `st` itself, or one inside a nested
+ *  struct or union field (`aggregate.ts` `declaredElementType` types those), each union arm
+ *  that holds one. An array, a pointer, a float or a field `st` does not type is no leaf. */
+export function declaredLeaves(st: IrType, off: number, path: readonly string[] = []): DeclaredLeaf[] {
+  const fields = st.kind === 'struct' ? st.fields : st.kind === 'union' ? st.members : [];
+  return fields.flatMap((f) => {
+    const at = path.concat(f.name);
+    if (f.type.kind === 'struct' || f.type.kind === 'union') {
+      const size = f.type.size;
+      return size !== undefined && off >= f.off && off < f.off + size ? declaredLeaves(f.type, off - f.off, at) : [];
+    }
+    return f.off === off && f.type.kind === 'int' ? [{ path: at, type: f.type }] : [];
+  });
 }
 
 // A variable-index array access `base[index]`; `base[index].field_K` when a `fieldOff` marks an
@@ -1084,6 +1304,26 @@ export function arrayAccess(
     if (bare !== null) {
       return bare;
     }
+    // a CONSTANT subscript here is a byte the code computed at the access's own scale (agbcc's
+    // `mov #0xb7; lsl #1` for byte 366 of a halfword), never a pool word's addend, which reaches
+    // memAccess as a literal sum: a struct global's member there (`gS.m` is `mov #190; lsl #1; add`
+    // against the bare pool word, its cast `.word gS+380`), as memAccess names one, or the declared
+    // element's address (declaredConstElement)
+    if (sym && idxExpr.k === 'const') {
+      const at = { name: baseExpr.name, byte: idxExpr.value * elemSize, unfolded: true };
+      const si = sym.info(at.name);
+      const fld =
+        si?.shape === 'struct' && !how.qualified
+          ? structMemberRead(si, at.name, at.byte, elemSize, how.isStore, signed)
+          : undefined;
+      if (fld) {
+        return fld;
+      }
+      const declared = declaredConstElement(at, elemSize, signed, sym, how);
+      if (declared !== null) {
+        return declared;
+      }
+    }
     return { k: 'index', base: baseExpr, idx: idxExpr, width: elemSize, signed };
   }
   const bt = base.type;
@@ -1113,6 +1353,14 @@ export function arrayAccess(
     };
   }
   if (fieldOff !== undefined) {
+    // a row of a multidimensional member of a pointer global's pointee (pointeeRowElement)
+    if (sym && fieldOff === 0) {
+      const field = bt.kind === 'ptr' && bt.to.kind === 'struct' ? bt.to.fields.find((f) => f.off === 0) : undefined;
+      const row = pointeeRowElement(baseExpr, idxExpr, elemSize, field?.type, how.isStore, sym);
+      if (row !== null) {
+        return row;
+      }
+    }
     // the array the context declares, subscripted itself: agbcc's ARRAY_REF object (see above)
     if (baseExpr.k === 'addr') {
       const declared = declaredElementMember(baseExpr.name, bt, idxExpr, fieldOff, elemSize, signed, sym, how);

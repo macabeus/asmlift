@@ -159,7 +159,7 @@ import { returnType } from '../raise/recover';
 import { storeSigned } from '../raise/storesign';
 import { collectStructs } from '../raise/structs';
 import { type StrideDerived, strideDerivedParams } from '../raise/unpre';
-import { type SymbolInfo, declaredPlainThroughout } from '../symbols';
+import { type SymbolInfo, declaredFields, declaredPlainThroughout, symbolFieldType } from '../symbols';
 import { shortCircuitGuardedValues } from './analysis';
 import { ARITH_TO_BIN, CMP_TO_BIN, COMMUTATIVE_BIN, FCMP_TO_BIN, FLOAT_TO_BIN } from './arith-ops';
 import { exprVars, mkIf, recognizeForLoops, spellUpdateInCond, stampOrderedBases } from './ast-rewrites';
@@ -4009,6 +4009,24 @@ function structureRanked(
       ? value
       : pointerCellValue(value);
 
+  // A struct global's signed member read by the unsigned load is `(u8)gS.c` (globalaccess.ts
+  // `structMemberRead`): the bare member would sign-extend. Where no use reads a bit past the
+  // member's own bytes (`extensionImmaterial`: a store back at its width, the read-modify-write
+  // `gS.d ^= 0x8000`) the extension is immaterial and the bare member is the same program, and the
+  // one agbcc compiles to the target: under the cast it builds the constant at the unsigned width
+  // (`mov #0x80; lsl #8` for the pool word 0xffff8000 the member's own type gives).
+  let readBitsIndex: DemandedBitsIndex | undefined;
+  const bareWhereImmaterial = (d: Op, access: Expr, width: number): Expr =>
+    access.k === 'cast' &&
+    access.e.k === 'field' &&
+    access.e.dot === true &&
+    access.to.kind === 'int' &&
+    !access.to.signed &&
+    access.to.width === 8 * width &&
+    extensionImmaterial(fn, d, width, useSitesOf, () => (readBitsIndex ??= demandedBitsIndex(fn)))
+      ? access.e
+      : access;
+
   // A memory READ (`load`, else `aload`), spelled at the extension `signed` (the op's own, or the one a
   // sign-extension of it states: see `declaredExtendedRead`).
   const lowerRead = (d: Op, e: (v: Value) => Expr, signed: boolean): Expr => {
@@ -4036,7 +4054,7 @@ function structureRanked(
         qualifiedBy(d) === 'cast',
         frameArrayFor(d),
       );
-      return pointerElementRead(pinnedAccess(d, access), signed);
+      return pointerElementRead(pinnedAccess(d, bareWhereImmaterial(d, access, d.attrs.width as number)), signed);
     }
     // aload carries a runtime index operand (variable-index array access) — `base[index]`, or
     // `base[index].field_K` when it carries a `fieldOff` (array-of-STRUCT element access).
@@ -4054,7 +4072,7 @@ function structureRanked(
         frameArrayFor(d),
         { isStore: false, qualified: qualifiedBy(d) !== null },
       );
-      return pointerElementRead(pinnedAccess(d, access), signed);
+      return pointerElementRead(pinnedAccess(d, bareWhereImmaterial(d, access, d.attrs.elemSize as number)), signed);
     }
   };
 
@@ -4066,8 +4084,11 @@ function structureRanked(
   // (`.word gT+0x3; ldrb [r1, #0]`), so a nonmatch where the bare element is the target's bytes.
   //
   // The read is re-spelled signed and taken only where it comes back as a DECLARED ARRAY's element
-  // (the one bare-array gate, `bareArrayIndex`, which checks the declared extension): the
-  // declaration is the evidence the source read an `s8`. Anywhere else the cast stays.
+  // (the one bare-array gate, `bareArrayIndex`, which checks the declared extension) or as a
+  // struct global's DECLARED `s8` MEMBER (globalaccess.ts `structMemberRead`, which reads it by the
+  // unsigned load as `(u8)gS.c`): the declaration is the evidence the source read an `s8`. agbcc
+  // reads `gS.c` at an immediate offset as the same `ldrb; lsl; asr`, so the member drops the
+  // `(u8)` and the extension both. Anywhere else the cast stays.
   //
   // BYTES ONLY, BY MEASUREMENT: every target here has a signed HALF load the bare element compiles
   // to (agbcc `mov r2, #6; ldrsh` for `gH[3]` and for `(s16)((u16 *)gH)[3]` alike, mwcc `lha`), and on
@@ -4098,6 +4119,14 @@ function structureRanked(
       return null;
     }
     const read = lowerRead(ld, e, true);
+    // a struct global's signed member read by the unsigned load is `(u8)gS.c` (structMemberRead)
+    const member = read.k === 'cast' && read.e.k === 'field' ? read.e : read;
+    if (member.k === 'field' && member.dot === true && member.base.k === 'var') {
+      const si = symCtx?.info(member.base.name);
+      const fld = si?.shape === 'struct' ? declaredFields(si.layout)?.find((f) => f.name === member.name) : undefined;
+      const t = fld === undefined ? undefined : symbolFieldType(fld);
+      return t?.kind === 'int' && t.signed && fld!.size === 1 ? member : null;
+    }
     if (read.k !== 'index' || read.base.k !== 'var' || read.signed !== true || read.width !== 1) {
       return null;
     }
