@@ -178,6 +178,27 @@ describe('declaration shapes (P2)', () => {
     expect(run('f', body, map(true))).toContain('return gS.m;');
   });
 
+  test('an unsigned byte load sign-extended at a declared s8 member is the member', () => {
+    // agbcc -O2 has no `ldrsb` with an immediate offset, so `return gS.c + a0;` with `s8 c` at
+    // byte 5 is `ldrb [r1,#0x5]; lsl #24; asr #24` against the bare pool word `gS`. The cast
+    // `(s8)((u8 *)&gS)[5]` folds into `.word gS+0x5`, so the member is the spelling that matches.
+    // A zero-extended read of the same byte is not the member: `return gS.c;` would sign-extend.
+    const sext = '\tldr\tr1, .L1\n\tldrb\tr1, [r1, #0x5]\n\tlsl\tr1, r1, #24\n\tasr\tr1, r1, #24\n';
+    const tail = '\tbx\tlr\n.L1:\n\t.word\t0x03002000\n';
+    const layout = (signed: boolean) => [
+      { name: 'b', offset: 4, size: 1, signed: false },
+      { name: 'c', offset: 5, size: 1, signed },
+    ];
+    const map = (signed: boolean) =>
+      mapOf([[0x03002000, { name: 'gS', kind: 'data', shape: 'struct', size: 8, layout: layout(signed) }]]);
+    expect(run('f', `${sext}\tadd\tr0, r1, r0\n${tail}`, map(true))).toContain('return gS.c + a0;');
+    expect(run('f', `${sext}\tmov\tr0, r1\n${tail}`, map(true))).toContain('return gS.c;');
+    // an unsigned member keeps the sign extension the code applies
+    expect(run('f', `${sext}\tmov\tr0, r1\n${tail}`, map(false))).toContain('return (s8)gS.c;');
+    const zext = '\tldr\tr0, .L1\n\tldrb\tr0, [r0, #0x5]\n';
+    expect(run('f', `${zext}${tail}`, map(true))).not.toContain('return gS.c;');
+  });
+
   // ── ARRAY RANK ────────────────────────────────────────────────────────────────────────────
   // `dims` is the rank the flat element count multiplies away. One subscript reaches an element
   // only on a rank-1 array; on `u16 g[4][0x400]`, `g[i]` is a ROW, so an element access has to

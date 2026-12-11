@@ -159,7 +159,7 @@ import { returnType } from '../raise/recover';
 import { storeSigned } from '../raise/storesign';
 import { collectStructs } from '../raise/structs';
 import { type StrideDerived, strideDerivedParams } from '../raise/unpre';
-import { type SymbolInfo, declaredPlainThroughout } from '../symbols';
+import { type SymbolInfo, declaredFields, declaredPlainThroughout, symbolFieldType } from '../symbols';
 import { shortCircuitGuardedValues } from './analysis';
 import { ARITH_TO_BIN, CMP_TO_BIN, COMMUTATIVE_BIN, FCMP_TO_BIN, FLOAT_TO_BIN } from './arith-ops';
 import { exprVars, mkIf, recognizeForLoops, spellUpdateInCond, stampOrderedBases } from './ast-rewrites';
@@ -4066,8 +4066,12 @@ function structureRanked(
   // (`.word gT+0x3; ldrb [r1, #0]`), so a nonmatch where the bare element is the target's bytes.
   //
   // The read is re-spelled signed and taken only where it comes back as a DECLARED ARRAY's element
-  // (the one bare-array gate, `bareArrayIndex`, which checks the declared extension): the
-  // declaration is the evidence the source read an `s8`. Anywhere else the cast stays.
+  // (the one bare-array gate, `bareArrayIndex`, which checks the declared extension) or as a
+  // struct global's DECLARED `s8` MEMBER (`structMemberAt`, which names a narrow member only where
+  // its declared type extends as the load does): the declaration is the evidence the source read
+  // an `s8`. agbcc reads `gS.c` at an immediate offset as the same `ldrb; lsl; asr`, and without
+  // this the unsigned load names no member and the cast folds into a pool word of its own
+  // (`.word gS+0x5`). Anywhere else the cast stays.
   //
   // BYTES ONLY, BY MEASUREMENT: every target here has a signed HALF load the bare element compiles
   // to (agbcc `mov r2, #6; ldrsh` for `gH[3]` and for `(s16)((u16 *)gH)[3]` alike, mwcc `lha`), and on
@@ -4098,6 +4102,12 @@ function structureRanked(
       return null;
     }
     const read = lowerRead(ld, e, true);
+    if (read.k === 'field' && read.dot === true && read.base.k === 'var') {
+      const si = symCtx?.info(read.base.name);
+      const fld = si?.shape === 'struct' ? declaredFields(si.layout)?.find((f) => f.name === read.name) : undefined;
+      const t = fld === undefined ? undefined : symbolFieldType(fld);
+      return t?.kind === 'int' && t.signed && fld!.size === 1 ? read : null;
+    }
     if (read.k !== 'index' || read.base.k !== 'var' || read.signed !== true || read.width !== 1) {
       return null;
     }
