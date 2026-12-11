@@ -42,6 +42,7 @@ import { materializeArgBases } from './l3/argbase';
 import { argCopyCandidates } from './l3/argcopy';
 import { type LanguageBackend, type SFn, emitDraft } from './l3/ast';
 import { type BaseKey, admittedBases, hoistBaseLocals } from './l3/basecse';
+import { splitCallArgs } from './l3/callsplit';
 import { armDisjointCandidates, coalesceCandidates } from './l3/coalesce';
 import type { Gate } from './l3/gates';
 import type { HoistPlacement } from './l3/hoist';
@@ -2177,6 +2178,10 @@ export function enumerateCandidates(
     // where that is `first-use`'s tree or lands in a loop body, so it adds a candidate only where
     // the arm placement is a third program.
     respell(['sinkinit-scoped'], () => sinkInitsIntoScope(sfn));
+    // `/callsplit` — a call's one narrowed call argument written as its own statement first,
+    // `v = g(x); f((u8)a, (u8)v);` (l3/callsplit.ts). Offered only where no other argument can
+    // observe the inner call, so the two spellings are one program; the differ referees.
+    respell(['callsplit'], () => splitCallArgs(sfn, prototypes));
     // `/int-cell` — every pointer cell spelled as the integer a project may have declared it,
     // `g = g + K` and no conversions (l3/intcell.ts). The default's `g = (void *)((u8 *)g + K)` is
     // right under a pointer declaration of g and rejected by CodeWarrior under an integer one, where

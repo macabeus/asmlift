@@ -2036,6 +2036,31 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
     implementedIn: l3('sinkinit'),
     seeAlso: ['sinkinit', 'orderbase-scoped'],
   },
+  callsplit: {
+    title: 'Narrowed call argument as its own statement',
+    summary: "a call argument that narrows another call's result is computed into a local first",
+    detail:
+      'Where one argument of a call is a narrowing cast of another call, `f((u8)a, (u8)g(x))`, the inner ' +
+      'call is written as its own statement into an `s32` local, `v = g(x); f((u8)a, (u8)v);`. It is ' +
+      'offered only where every other argument reads nothing the inner call could change: constants, ' +
+      'addresses, and parameters or locals whose address is never taken.',
+    compilerBehavior:
+      "agbcc narrows the nested call's result right after the call, before the other arguments; the split " +
+      'spelling narrows the other arguments first. On `pokeemerald:DrawListIndexNumber` only the split ' +
+      "spelling gives the target's bytes.",
+    offeredWhen: {
+      when: 'A call statement has exactly one argument that narrows a call, and every other argument is call-blind.',
+      decidedBy: { symbol: 'splitCallArgs', file: l3('callsplit') },
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: 'void take(u8 a, u8 b); s32 width(s32 c); void example(s32 a, s32 c) { s32 v; @ }',
+      before: 'take((u8)a, (u8)width(c));',
+      after: 'v = width(c); take((u8)a, (u8)v);',
+    },
+    implementedIn: l3('callsplit'),
+    seeAlso: ['sinkinit'],
+  },
   regcopy: {
     title: 'Register copies written out',
     summary: 'register copies the structurer merged away are written back as locals',

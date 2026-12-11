@@ -7517,6 +7517,29 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'void sinkarm(s32 a, s32 b, s32 *out);',
     proto: { sinkarm: { params: ['s32', 's32', 's32 *'], returnsVoid: true } },
   },
+  // `callnarrow` — a call's argument that narrows another call's result, written by the source as
+  // its own statement first (the shape of pokeemerald:DrawListIndexNumber). agbcc narrows a nested
+  // call's result right after the call; the split spelling narrows `a` first. LADDER, off this
+  // row's own `[score]` table: the nested default 8, `/callsplit` (l3/callsplit.ts) 0.
+  {
+    sym: 'callnarrow',
+    src:
+      'void take(u8 a, s32 k, u8 b);\n' +
+      's32 width(s32 c);\n' +
+      'void callnarrow(s32 a, s32 c){\n' +
+      '  s32 w;\n' +
+      '  w = width(c + 1);\n' +
+      '  take(a, 2, w);\n' +
+      '}',
+    features: ['multi-arg', 'narrow'],
+    toolchains: ['agbcc'],
+    ctx: 'void take(u8 a, s32 k, u8 b); s32 width(s32 c); void callnarrow(s32 a, s32 c);',
+    proto: {
+      take: { params: ['u8', 's32', 'u8'], returnsVoid: true },
+      width: { params: ['s32'], returns: 's32' },
+      callnarrow: { params: ['s32', 's32'], returnsVoid: true },
+    },
+  },
   {
     sym: 'foldhead',
     src:

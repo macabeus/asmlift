@@ -147,6 +147,7 @@ const TOKENS = [
   { name: 'argcopy', variationKind: 'respell', subject: /[A-Za-z_]\w*@[\d.]+/ },
   { name: 'sinkinit', variationKind: 'respell' },
   { name: 'sinkinit-scoped', variationKind: 'respell' },
+  { name: 'callsplit', variationKind: 'respell' },
   { name: 'regcopy', variationKind: 'respell', subject: /ret|ret-fresh/ },
   {
     name: 'bound-local',
