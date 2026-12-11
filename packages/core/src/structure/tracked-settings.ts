@@ -62,6 +62,11 @@ export interface TrackedValues {
    *  compiler laid out is two-sided inside one compiler, so the differ referees it per row. Inert
    *  on an unmeasured pred, where the proxy is already what runs. */
   preferDefPosCopyOrder?: boolean;
+  /** Keep an edge's copy order where another copy reads the first copy's destination, by naming
+   *  the reader's integer casts that read it into temps first (structure/edge-copies.ts
+   *  `sequentialize`) — the `/copy-name` ranked sibling of the default, which emits the reader
+   *  first. Read only where it would change the emission. */
+  nameClobberedCopyReads?: boolean;
   /** Merge two variables that a merge copy would join, when the values under them never interfere
    *  (structure/namecoalesce.ts). Off by default; rank.ts enumerates the ON spelling as the
    *  `/merge-names` variation. Which variables the compiler's own coalescer shared is not derivable
@@ -79,6 +84,7 @@ export const TRACKED_OPTIONS = [
   'negateJoinedBranchSense',
   'senseFromFoldEvidence',
   'preferDefPosCopyOrder',
+  'nameClobberedCopyReads',
   'coalesceMergeNames',
 ] as const satisfies readonly TrackedOption[];
 
@@ -111,6 +117,7 @@ export class TrackedSettings {
       negateJoinedBranchSense: values.negateJoinedBranchSense ?? preserveDivergentBranchSense,
       senseFromFoldEvidence: values.senseFromFoldEvidence ?? false,
       preferDefPosCopyOrder: values.preferDefPosCopyOrder ?? false,
+      nameClobberedCopyReads: values.nameClobberedCopyReads ?? false,
       coalesceMergeNames: values.coalesceMergeNames ?? false,
     };
     this.#pinned = pinned;
