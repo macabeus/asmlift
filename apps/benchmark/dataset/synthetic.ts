@@ -239,6 +239,12 @@ const SIGNED_MEMBER_MAP: SymbolMap = new Map([
   ],
 ]);
 
+// The same struct declared volatile, for the `sgmembvol` row: the member's name is still the only
+// spelling that reads against the bare pool word.
+const VOLATILE_SIGNED_MEMBER_MAP: SymbolMap = new Map([
+  [0x03002000, [{ ...SIGNED_MEMBER_MAP.get(0x03002000)![0]!, name: 'gSv', volatile: true }]],
+]);
+
 // ═══ Maps for the CountCollectedGems attribution rows (attr/countgems) ══════════════════════
 // `PROBE_BLOB_MAP` is the first synthetic map to declare `shape: 'pointer'` with a `pointee`
 // layout — but symbol maps on synthetic rows are NOT new: `bfwordread`/`bfwordwrite` carry
@@ -9395,6 +9401,32 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['agbcc'],
     ctx: 'int sgmembs8(int x);',
     symbols: SIGNED_MEMBER_MAP,
+  },
+  // The same member read by the unsigned load alone (`ldrb [rN,#0x5]` stored to a byte): the member
+  // under the load's cast, `(u8)gSm.c`, never the byte's cast, which folds into `.word gSm+0x5`.
+  {
+    sym: 'sgmembst',
+    src:
+      'struct Sm { unsigned a; unsigned char b; signed char c; short d; };\n' +
+      'extern struct Sm gSm;\n' +
+      'void sgmembst(unsigned char *p){ *p = gSm.c; }',
+    features: ['struct', 'field', 'global', 'load'],
+    toolchains: ['agbcc'],
+    ctx: 'void sgmembst(unsigned char *p);',
+    symbols: SIGNED_MEMBER_MAP,
+  },
+  // A volatile struct global's `s8` member, sign-extended: the volatile read keeps its own spelling
+  // (`(s8)(u8)gSv.c`), and still names the member against the bare pool word.
+  {
+    sym: 'sgmembvol',
+    src:
+      'struct Sm { unsigned a; unsigned char b; signed char c; short d; };\n' +
+      'extern volatile struct Sm gSv;\n' +
+      'int sgmembvol(int x){ return gSv.c + x; }',
+    features: ['struct', 'field', 'global', 'load'],
+    toolchains: ['agbcc'],
+    ctx: 'int sgmembvol(int x);',
+    symbols: VOLATILE_SIGNED_MEMBER_MAP,
   },
 
   // `/scopebase` — WHICH SCOPE the hoisted base local is declared in. `l3/basecse.ts` hoists to
