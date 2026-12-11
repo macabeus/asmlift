@@ -11,8 +11,10 @@
 //
 // This pass records that as the store's `signed` attr, the slot an `astore` already carries for a
 // member's recorded signedness; raise/arrays.ts and raise/struct-arrays.ts carry it into the
-// `astore` they make. It changes no op and no value: what it moves is which view of the cell the C
-// spells, and both views store the same bytes.
+// `astore` they make. That stamp changes no op and no value: what it moves is which view of the
+// cell the C spells, and both views store the same bytes. The read-modify-write reading below also
+// re-reads its LOAD sign-extended, which does change the value that load defines; it says why no
+// stored byte moves.
 //
 // It refuses (leaves the attr unset, so the convention stands) for:
 //   - a target that does not declare the behavior;
