@@ -274,6 +274,16 @@ describe('a struct-array member spelled through the declared array', () => {
     expect(src).toMatch(/\bg2\[a0\]\.x\b/);
   });
 
+  test('a store to two union arms of its width names the first unsigned one, as a raised union view does', () => {
+    // a store truncates to whichever arm it names, so both are the same object (ir/types.ts storeView)
+    const twins =
+      'union __attribute__((packed)) T { struct __attribute__((packed)) { u8 lo; u8 hi; } split; struct __attribute__((packed)) { u8 a; u8 b; } other; };\n';
+    expect(lift(UN, twins + S2.replace('union V', 'union T'))).toMatch(/\bg2\[a0\]\.v\.split\.hi = a1;/);
+    const signedFirst =
+      'typedef signed char s8;\nunion __attribute__((packed)) T { struct __attribute__((packed)) { s8 lo; s8 hi; } split; struct __attribute__((packed)) { u8 a; u8 b; } other; };\n';
+    expect(lift(UN, signedFirst + S2.replace('union V', 'union T'))).toMatch(/\bg2\[a0\]\.v\.other\.b = a1;/);
+  });
+
   test('a nested member of another sign keeps the cast', () => {
     const signed =
       'typedef signed char s8;\nunion __attribute__((packed)) V { struct __attribute__((packed)) { s8 lo; u8 hi; } split; u16 all; };\n';

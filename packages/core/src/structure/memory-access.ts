@@ -15,6 +15,7 @@ import {
   isCastView,
   scalarTypeForAccess,
   spellsAccessType,
+  storeView,
   typeEquals,
   unionViewAt,
 } from '../ir/types';
@@ -1025,7 +1026,7 @@ export const DECLARED_MEMBER_GATES: readonly Gate<DeclaredMemberAccess>[] = [
   },
   {
     id: 'union-arm',
-    why: 'several union arms start at the accessed byte and the access picks none of them by its width and extension',
+    why: "several union arms start at the accessed byte and the access picks none of them: a load by its width and extension, a store by the rule a raised union view takes (ir/types.ts `storeView`), the width's only arm or its first unsigned one",
     sound: true,
     guardedBy: 'declared-element-member.test.ts: two union arms the access cannot tell apart keep the cast',
     rejects: (c) => c.leaves.length > 1 && c.member === undefined,
@@ -1108,7 +1109,14 @@ function declaredMemberPath(
     element,
     stride: elemSize,
     leaves,
-    member: leaves.length === 1 ? leaves[0] : picked.length === 1 ? picked[0] : undefined,
+    member:
+      leaves.length === 1
+        ? leaves[0]
+        : picked.length === 1
+          ? picked[0]
+          : how.isStore
+            ? storeView(picked, (l) => (l.type.kind === 'int' ? l.type.signed : undefined))
+            : undefined,
     access,
     ...how,
   };
