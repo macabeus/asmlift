@@ -3873,11 +3873,11 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['ido7.1'],
     ctx: 'int ringread(int *p, int i);',
   },
-  // A CONSTANT read in one arm past a call in the OTHER arm (structure/analysis.ts `liveAcrossCall`):
-  // no path from the `ldr =99999` through the fall-through arm's call reaches the taken arm's use,
-  // so the constant is not live across that call and the source's literal is the spelling. agbcc
-  // builds `k = 99999` with the sum scheduled after the pool load, and the literal with it before
-  // (pokeemerald GiveBerryPowder's shape).
+  // A CONSTANT read in one arm past a call in the OTHER arm (`/inlineconst`, l3/inlinebase.ts): the
+  // fall-through arm's call lies between the `ldr =99999` and the taken arm's use by position, so
+  // structure/analysis.ts `liveAcrossCall` names it, and agbcc CSEs the literal written twice into
+  // that one register anyway. agbcc builds `k = 99999` with the sum scheduled after the pool load,
+  // and the literal with it before (pokeemerald GiveBerryPowder's shape).
   {
     sym: 'constarm',
     src:
@@ -3896,6 +3896,17 @@ export const SYNTHETIC: SynthSpec[] = [
       'void set(u32 *p, u32 v);\n' +
       's32 constarm(u32 amt);',
     proto: { dec: { params: 1 }, set: { params: 2, returnsVoid: true } },
+  },
+  // A LITERAL LOOP BOUND IN A LOOP THAT CALLS (`/inlineconst`, l3/inlinebase.ts): loop.c hoists the
+  // invariant bound into a callee-saved register, so the default names it (`v = 299`), and agbcc
+  // loads the literal's register through `r0` where the named one is loaded straight into `r5`.
+  {
+    sym: 'constloop',
+    src: 'void sink(s32 a);\nvoid constloop(s32 a){ while (a < 300) { sink(a); a++; } }',
+    features: ['value-home'],
+    toolchains: FIVE,
+    ctx: 'void sink(s32 a);\nvoid constloop(s32 a);',
+    proto: { sink: { params: 1, returnsVoid: true } },
   },
   // A LOOP VARIABLE ASSIGNED IN ITS PARAMETER (`/loop-in-arg`, structure.ts `adoptLoopInitNames`) on
   // the two targets whose default copies it into a fresh local: agbcc moves the copy into its own

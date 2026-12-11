@@ -116,6 +116,7 @@ const TOKENS = [
   { name: 'ptr-field', variationKind: 'respell' },
   { name: 'offmember', variationKind: 'respell', target: { behavior: 'foldsConstAddrOffset', declared: true } },
   { name: 'inlinebase', variationKind: 'respell' },
+  { name: 'inlineconst', variationKind: 'respell' },
   { name: 'scopebase', variationKind: 'respell' },
   { name: 'regionbase', variationKind: 'respell' },
   { name: 'coalesce', variationKind: 'respell', subject: LOCALS },

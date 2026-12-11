@@ -46,7 +46,7 @@ import { armDisjointCandidates, coalesceCandidates } from './l3/coalesce';
 import type { Gate } from './l3/gates';
 import type { HoistPlacement } from './l3/hoist';
 import { homeSplitTag, homeSplitWithholds, splitHomeBases } from './l3/homesplit';
-import { inlinableConstBases, inlineConstBases } from './l3/inlinebase';
+import { inlinableConstBases, inlineConstBases, inlineConstScalars } from './l3/inlinebase';
 import { integerCells } from './l3/intcell';
 import { mulFirstSums } from './l3/mulfirst';
 import { nearBaseClusters } from './l3/nearbase';
@@ -1697,6 +1697,11 @@ export function enumerateCandidates(
       const r = inlineConstBases(sfn);
       return r ? volatileValueLocals(r) : null;
     });
+    // `/inlineconst` — the same question for a SCALAR constant (l3/inlinebase.ts): a local the value
+    // home named for a `const` read past a call by position, written as the literal at each read.
+    // agbcc CSEs a literal written twice into one register past a sibling arm's call (pokeemerald
+    // GiveBerryPowder) and hoists a loop's literal bound into one, so the name is not in the asm.
+    respell(['inlineconst'], () => inlineConstScalars(sfn));
     // `/scopebase` — name a reused global base at the INNERMOST scope holding its uses
     // (l3/scopebase.ts). Distinct from basecse's function-top hoist, which the default already
     // carries: this one fires exactly where that placement would extend a live range the

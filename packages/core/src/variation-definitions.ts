@@ -1565,7 +1565,29 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       after: 'for (i = 0; i < n; i++) { *(u16 *)0x4000208 = i; f(); }',
     },
     implementedIn: l3('inlinebase'),
-    seeAlso: ['vol-slot', 'volatile'],
+    seeAlso: ['vol-slot', 'volatile', 'inlineconst'],
+  },
+  inlineconst: {
+    title: 'Constant written at each read',
+    summary: 'a local holding one constant is deleted and the constant written at each read',
+    detail:
+      'Structuring holds a constant with several consumers in a local when a call lies between it and a ' +
+      'use, the callee-saved register the compiler kept it in. A literal written at each use is folded into ' +
+      'that same register when the compiler reuses it past a call in the other arm of an `if`, or hoists a ' +
+      "loop's literal bound out of a loop that calls, so the assembly does not say the source named it. A " +
+      '`u32` local keeps its unsignedness as a cast on each literal.',
+    compilerBehavior:
+      "The local's assignment is a statement of its own, so the constant is loaded where it stands; a " +
+      'literal is loaded where the compiler first needs it, after the work ahead of it.',
+    offeredWhen: { judges: 'each integer local holding a constant', gates: ['INLINECONST_GATES'] },
+    example: {
+      compiler: 'agbcc',
+      unit: 'extern s32 D(s32 *); extern void S(s32 *, u32); s32 example(u32 a, s32 *p) { u32 v; u32 k; @ }',
+      before: 'k = 99999; v = D(p) + a; if (v > k) { S(p, k); return 0; } S(p, v); return 1;',
+      after: 'v = D(p) + a; if (v > 99999) { S(p, 99999); return 0; } S(p, v); return 1;',
+    },
+    implementedIn: l3('inlinebase'),
+    seeAlso: ['inlinebase', 'bound-local'],
   },
   scopebase: {
     title: 'Base pointer at its innermost scope',

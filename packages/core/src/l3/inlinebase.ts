@@ -56,7 +56,7 @@
 //
 // The idiom it recovers is every GBA project's register macro: `*(vu16 *)0x4000208` is what
 // `REG_IME` expands to, so the deleted local is not merely an undone home.
-import { type Expr, type SFn, mapExprChildren, mapStmtExprs } from './ast';
+import { type Expr, type SFn, mapExprChildren, mapFusedGuardTests, mapStmtExprs } from './ast';
 import { type Gate, firstRejection } from './gates';
 import { type Mentions, localMentions } from './mentions';
 
@@ -189,5 +189,152 @@ export function inlineConstBases(sfn: SFn): SFn | null {
     return mapExprChildren(e, sub);
   };
   const body = sfn.body.filter((s) => !(s.k === 'assign' && inline.has(s.name))).map((s) => mapStmtExprs(s, sub));
+  return { ...sfn, locals: sfn.locals.filter((l) => !inline.has(l.name)), body };
+}
+
+// ── `/inlineconst`: the same question for a SCALAR constant ──────────────────────────────────────
+//
+// structure/analysis.ts names a `const` with 2+ consumers when a call lies between it and a use by
+// linear position (`liveAcrossCall`), because a value the compiler needs past a call survives in a
+// callee-saved register. The register is real, but the name is not derivable either way: agbcc CSEs
+// a literal written twice into one register past a SIBLING arm's call (pokeemerald GiveBerryPowder,
+// `if (v + a > 99999) { SetBerryPowder(p, 99999); return 0; }`, which no path through the other
+// arm's call connects), and loop.c hoists a loop-invariant literal bound into a callee-saved
+// register whichever way the source spelled it (`while (a < 300) { h(a); a++; }`). A CFG-path test
+// in place of the position test fixes the first and breaks a constant agbcc keeps in a register
+// with no call between at all (kl2dct sub_080481F4's DMA base), so the default stays the position
+// test and this is the differ-refereed other side, as `/inlinebase` is for an address.
+//
+// GATE (INLINECONST_GATES) — the local must be all of: an integer; not object-`volatile`; not
+// `frame`; assigned exactly once, by a bare `const` statement at the body's TOP LEVEL that no earlier
+// statement's mention precedes; never address-taken; read at least once. Anything else DECLINES.
+//
+// SEMANTICS BY CONSTRUCTION: the local is assigned once, from a compile-time constant, before
+// anything mentions it, and its address is never taken, so every read sees the constant's value
+// converted to the local's type. Each read becomes exactly that value of exactly that type: a
+// narrower-than-int local promotes to `int` at every read, so the truncated value as an `int`
+// literal reads the same; an `s32` local is the literal itself; a `u32` local keeps its
+// unsignedness through a cast, since a bare literal would turn `x > v` signed against an `s32` x.
+interface ConstCtx {
+  isInt: boolean;
+  objectVolatile: boolean;
+  hasFrame: boolean;
+  m: Mentions;
+}
+
+export const INLINECONST_GATES: readonly Gate<ConstCtx>[] = [
+  {
+    id: 'non-int',
+    why: 'only an integer local is substituted here; an address is `/inlinebase`’s, and a float or aggregate is no literal',
+    sound: true,
+    guardedBy: 'inlineconst.test.ts: a pointer or unknown-typed local is not a scalar constant',
+    rejects: (c) => !c.isInt,
+  },
+  {
+    id: 'object-volatile',
+    why: 'every read of a volatile local is an access the literal would delete',
+    sound: true,
+    guardedBy: 'inlineconst.test.ts: a volatile or frame scalar local declines',
+    rejects: (c) => c.objectVolatile,
+  },
+  {
+    id: 'frame',
+    why: 'a stack slot the assembly used is a fact about the function, not a spelling to undo',
+    sound: false,
+    rejects: (c) => c.hasFrame,
+  },
+  {
+    id: 'multi-assign',
+    why: 'a name assigned more than once is not one constant',
+    sound: true,
+    guardedBy: 'inlineconst.test.ts: a scalar assigned twice is not one constant',
+    rejects: (c) => c.m.assigns !== 1,
+  },
+  {
+    id: 'const-init',
+    why: 'only a bare `const` at the body’s top level is a value available on every path',
+    sound: true,
+    guardedBy: 'inlineconst.test.ts: a scalar assigned below the top level may not hold the constant on every path',
+    rejects: (c) => c.m.topAssignAt === null || c.m.constValue === null,
+  },
+  {
+    id: 'use-before-assign',
+    why: 'a mention ahead of the assignment reads something the constant does not stand for',
+    sound: true,
+    guardedBy: 'inlineconst.test.ts: a scalar read in a loop above its assignment declines',
+    rejects: (c) => c.m.firstAt !== c.m.topAssignAt,
+  },
+  {
+    id: 'addr-taken',
+    why: 'a deleted local has no address to take',
+    sound: true,
+    guardedBy: 'inlineconst.test.ts: an address-taken scalar declines',
+    rejects: (c) => c.m.addrTaken !== 0,
+  },
+  {
+    id: 'unread',
+    why: 'a local nothing reads has no use to spell the constant at',
+    sound: false,
+    rejects: (c) => c.m.baseUses + c.m.otherUses === 0,
+  },
+];
+
+/** The value a read of `type` sees after `value` is stored in it, as the expression a read becomes. */
+function readOfConst(type: Extract<SFn['locals'][number]['type'], { kind: 'int' }>, value: number): Expr {
+  const w = type.width;
+  if (w < 32) {
+    const m = value & ((1 << w) - 1);
+    return { k: 'const', value: type.signed && m >= 1 << (w - 1) ? m - (1 << w) : m };
+  }
+  if (type.signed) {
+    return { k: 'const', value: value | 0 };
+  }
+  return { k: 'cast', to: type, e: { k: 'const', value: value >>> 0 } };
+}
+
+function planScalars(sfn: SFn): Map<string, Expr> {
+  const t = localMentions(sfn);
+  const out = new Map<string, Expr>();
+  for (const l of sfn.locals) {
+    const m = t.get(l.name);
+    if (
+      m === undefined ||
+      firstRejection(INLINECONST_GATES, {
+        isInt: l.type.kind === 'int' && l.type.width <= 32,
+        objectVolatile: l.volatile !== undefined,
+        hasFrame: l.frame !== undefined,
+        m,
+      }) !== null ||
+      l.type.kind !== 'int'
+    ) {
+      continue;
+    }
+    out.set(l.name, readOfConst(l.type, m.constValue!));
+  }
+  return out;
+}
+
+/** The `/inlineconst` candidate — every scalar local holding one constant deleted and the constant
+ *  written at each read — or null when no local qualifies. Read-only, like `inlineConstBases`. */
+export function inlineConstScalars(sfn: SFn): SFn | null {
+  const inline = planScalars(sfn);
+  if (inline.size === 0) {
+    return null;
+  }
+  const fresh = (e: Expr): Expr => (e.k === 'cast' ? { ...e, e: { ...e.e } } : { ...e });
+  const sub = (e: Expr): Expr => {
+    if (e.k === 'var') {
+      const at = inline.get(e.name);
+      if (at !== undefined) {
+        return fresh(at);
+      }
+    }
+    return mapExprChildren(e, sub);
+  };
+  // a fused guard's test is no expression the tree prints, but the contract reads it as the
+  // condition it guards, so a bound read there is spelled the same way
+  const body = sfn.body
+    .filter((s) => !(s.k === 'assign' && inline.has(s.name)))
+    .map((s) => mapFusedGuardTests(mapStmtExprs(s, sub), sub));
   return { ...sfn, locals: sfn.locals.filter((l) => !inline.has(l.name)), body };
 }
