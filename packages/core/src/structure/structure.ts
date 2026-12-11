@@ -403,6 +403,7 @@ function assertDefaultAccepts(
     jumpToSharedCases: false,
     spellCountedLoopsFor: false,
     stepSecondCounters: false,
+    adoptLoopInitNames: false,
   };
   if (memo === undefined) {
     structure(fn, reset, hooks, undefined, facts);
@@ -802,6 +803,7 @@ function structureLadder(
           onCaseCopied: hooks.onCaseCopied && hold(hooks.onCaseCopied),
           onForOffered: hooks.onForOffered && hold(hooks.onForOffered),
           onForStepsOffered: hooks.onForStepsOffered && hold(hooks.onForStepsOffered),
+          onLoopInitCopied: hooks.onLoopInitCopied && hold(hooks.onLoopInitCopied),
           onJoinPastReturns: hooks.onJoinPastReturns && hold(hooks.onJoinPastReturns),
         },
         memo,
@@ -980,7 +982,8 @@ function structureRanked(
 ): SFn {
   const {
     returnsVoid = false,
-    coalesceLoopInit = false,
+    coalesceLoopInit: targetCoalescesLoopInit = false,
+    adoptLoopInitNames = false,
     tracked = DEFAULT_TRACKED_SETTINGS,
     branchSenseFlipSites,
     orderArgCopiesByWriteOrder = true,
@@ -1229,6 +1232,7 @@ function structureRanked(
     jumpToSharedCases ||
     spellCountedLoopsFor ||
     stepSecondCounters ||
+    adoptLoopInitNames ||
     tracked.read('coalesceMergeNames')
   ) {
     // The observation hooks are this setting's, not the default's: dropped for that run, which also
@@ -1244,6 +1248,7 @@ function structureRanked(
         onCaseCopied: undefined,
         onForOffered: undefined,
         onForStepsOffered: undefined,
+        onLoopInitCopied: undefined,
         onCounterSignRefused: undefined,
         onJoinPastReturns: undefined,
         onJoinReadsAsCopies: undefined,
@@ -2947,6 +2952,8 @@ function structureRanked(
     }
     return pos.idx;
   };
+  // `/loop-in-arg` asks the target's coalescing where the target's default does not.
+  const coalesceLoopInit = targetCoalescesLoopInit || adoptLoopInitNames;
   // ONE seeding routine for self-loop and structured-loop headers. On a coalesceLoopInit target,
   // keep the induction variable in its entry (forward-edge) value's register — reproducing a
   // compiler that mutates the arg register across the loop instead of copying to a fresh local,
@@ -2964,11 +2971,17 @@ function structureRanked(
     header.params.forEach((p, i) => {
       if (!varName.has(p)) {
         let name: string | undefined;
-        if (coalesceLoopInit) {
+        // With the option off, the same scan only WITNESSES that the option would have adopted a
+        // name here (`onLoopInitCopied`), and runs only where something listens.
+        if (coalesceLoopInit || hooks.onLoopInitCopied !== undefined) {
           for (const fp of forwardPreds) {
             const nm = varName.get(successorTo(fp, header)?.args[i] as Value);
             if (nm && !exclude.has(nm) && canTakeName(p, header, nm)) {
-              name = nm;
+              if (coalesceLoopInit) {
+                name = nm;
+              } else {
+                hooks.onLoopInitCopied?.();
+              }
               break;
             }
           }

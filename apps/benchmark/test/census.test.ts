@@ -83,7 +83,7 @@ describe("the properties of the winners' variations rank.ts argues from", () => 
       // a local array of pointers read through agbcc's stepped frame pointer, then a call
       'synthetic:stkword_ix:agbcc  unsigned/unreduce',
       // the case-label goto's control, a counted loop over `gE[i]` whose index mwcc reduced
-      'synthetic:sw_gotocase_inner:mwcc_242_81  signed/unreduce',
+      'synthetic:sw_gotocase_inner:mwcc_242_81  signed/copy-defpos/loop-in-arg/unreduce',
       // a switch on `p[i]` in a counted loop: the mwcc controls of the stolen-likely-slot rows
       'synthetic:sw_h3:mwcc_242_81  signed/unreduce',
       'synthetic:sw_h4:mwcc_242_81  signed/unreduce',

@@ -97,7 +97,8 @@ export interface StructureVariation {
     | 'tailCopies'
     | 'forContinue'
     | 'forSteps'
-    | 'caseGoto';
+    | 'caseGoto'
+    | 'loopInArg';
   name: VariationName;
   options: (on: boolean) => Parameters<typeof structureChecked>[1];
   /** The READ-TRACKED variations: this one is the tracked option named here
@@ -107,7 +108,7 @@ export interface StructureVariation {
   tracked?: TrackedOption;
   sharedGate?: (sharedLift: Fn, defs: Map<Value, Op>) => boolean;
   perLiftGate?: (fn: Fn) => boolean;
-  offWitness?: 'onTailFallerKept' | 'onForOffered' | 'onForStepsOffered' | 'onCaseCopied';
+  offWitness?: 'onTailFallerKept' | 'onForOffered' | 'onForStepsOffered' | 'onCaseCopied' | 'onLoopInitCopied';
   beside?: StructureVariation['flag'];
   strip: boolean;
 }
@@ -504,6 +505,28 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
     name: 'case-goto',
     options: (on) => ({ jumpToSharedCases: on }),
     offWitness: 'onCaseCopied',
+    strip: true,
+  },
+  // `/loop-in-arg` — A LOOP VARIABLE KEPT IN THE VARIABLE ITS ENTRY VALUE CAME FROM (structure.ts
+  // `adoptLoopInitNames`, `seedLoopParams`), on a target whose default copies it into a fresh local
+  // (`coalesceLoopInit` off: agbcc, mwcc). Whether the source assigned the parameter in place
+  // (`a0 = a0 - …;`) or copied it first (`r = a0; … r = r - …;`) is a register choice the asm
+  // only shows through where the copy lands, and agbcc answers both ways: the copy compiles to an
+  // `add r4, r0, #0` the in-place spelling does not have (sa3 `sa2__sub_8085654`, 7/32 copied and
+  // a match in place), while most loops seeded from a parameter recompile only from the copy. So
+  // the differ referees it per row.
+  //
+  // Gated EXACTLY, by its OFF sibling's structuring (`offWitness`): the option changes only a loop
+  // header parameter that could take its entry value's name (`canTakeName`), and the OFF sibling
+  // reports meeting one (`onLoopInitCopied`). On a target that coalesces already the hook never
+  // fires, so the setting is never structured there. In the strip closure, and reset by
+  // `assertDefaultAccepts`: a name adopted at a loop header changes which edge copies elide, which
+  // the loop emitters' hazard checks read.
+  {
+    flag: 'loopInArg',
+    name: 'loop-in-arg',
+    options: (on) => ({ adoptLoopInitNames: on }),
+    offWitness: 'onLoopInitCopied',
     strip: true,
   },
 ];

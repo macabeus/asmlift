@@ -1491,6 +1491,33 @@ export interface SpellingBehaviors {
   // and PPC lanes put the addend in the instruction by construction (`lui`/`%lo`, `lis`/`ori`),
   // so a surviving offset carries no information there. Absent ⇒ the row is never offered.
   foldsConstAddrOffset?: boolean;
+  // Does this compiler build a loop compare against a bound the source held in a local apart from
+  // the same compare against the literal? True is what makes l3/regspell.ts's `/bound-local` worth
+  // a compile. The lift prints both as the literal, and what tells them apart in the object differs
+  // per compiler:
+  //   - agbcc: combine.c `simplify_comparison` rewrites a literal's `x < C` to `x <= C - 1` before
+  //     register allocation, so `while (i < 0x368)` compiles to `ldr =0x367; bls` and only a held
+  //     bound compiles to `cmp r1, r4; bcc` (sa3 GetSaveSectorChecksum). A strict compare against
+  //     a constant is evidence of the register here.
+  //   - gcc 2.7.2 (both builds) and IDO 7.1: a literal that fits the immediate compares through
+  //     `sltiu`/`slti`, a held bound through `li s1, C` and `sltu`/`slt` against the register. The
+  //     lift erases which, so the candidate is a ranked guess beside the literal, not evidence.
+  //     A loop that strength reduction rewrites (a pointer walk at `-O2`) builds one object from
+  //     the pair, which costs the candidate's compile and nothing else.
+  // MEASURED at canonical flags on `do { h(i); i += 3; } while (i < 0x368);` against the same loop
+  // over `n = 0x368`: agbcc, IDO 7.1, gcc 2.7.2 (`-O1` and `-O2`) and KMC gcc (`-O2`) build two
+  // objects; mwcc builds one, so it leaves this absent. Absent ⇒ the variation is never offered.
+  buildsLocalBoundApart?: boolean;
+  // Can a product whose left operand is a parameter copied into a local first (`v = x; v = v * y;`)
+  // compile differently from the inline product (`x * y`)? agbcc's can: where a second narrow
+  // parameter is extended beside the product, the copy keeps an `add r3, r1, #0` ahead of the
+  // parameter's extension and multiplies in place, where the inline product extends the incoming
+  // register itself (pokeemerald MathUtil_Mul16Shift). It is a register-allocation outcome rather
+  // than a rule: s32 operands, a constant right operand or a lone narrow pair compile to one object.
+  // IDO 7.1, gcc 2.7.2 (both builds) and mwcc build one object from the MathUtil_Mul16Shift pair at
+  // their canonical flags. True is what makes l3/regspell.ts's `/argmul` a ranked candidate worth
+  // compiling. Absent ⇒ the variation is never offered.
+  copiesParamIntoProduct?: boolean;
   // Does a STORE to a struct member past the ISA's displacement range compile differently from the
   // same store through a cast of the base (`p->f38 = v` against `*((u8 *)p + 38) = v`)? agbcc's
   // does: expand_assignment (gcc/expr.c) expands only the base of a COMPONENT_REF target (:2535)
@@ -1776,6 +1803,8 @@ export const ARMV4T_AGBCC: TargetDescription = {
     nearBaseSpan: 255,
     volatileReadsExtendInRegister: true,
     foldsConstAddrOffset: true,
+    buildsLocalBoundApart: true,
+    copiesParamIntoProduct: true,
     farMemberStoreOrder: true,
     farMemberBasePerAccess: { past: 0 },
     foldsPointerAdvance: true,
@@ -1975,6 +2004,8 @@ export const MIPS_IDO: TargetDescription = {
   compilerBehaviors: {
     // a plain store of an invariant value in a poll loop is written once ahead of it (the field)
     pollStoreMotion: 'hoists',
+    // a loop bound held in a local compares through `slt`/`sltu`, the literal through the immediate (the field)
+    buildsLocalBoundApart: true,
     // and a read past one of the loop's branches is loaded once ahead of it (the field)
     movesReadsPastBranches: true,
     plainCharSigned: false,
@@ -2117,6 +2148,9 @@ export const MIPS_GCC: TargetDescription = {
     // COMPILED on KMC gcc 2.7.2; Mario Party 3's gcc 2.7.2 is unmeasured, and refusing the store
     // there costs a lift, never a wrong one
     pollStoreMotion: 'hoists',
+    // a loop bound held in a local compares through `sltu`, the literal through `sltiu`, on both
+    // toolchains this description serves (the field)
+    buildsLocalBoundApart: true,
     plainCharSigned: true,
     contractsFloatProducts: false,
     coalesceLoopInit: true,

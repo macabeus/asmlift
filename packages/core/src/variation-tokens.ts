@@ -58,6 +58,10 @@ export interface VariationToken {
 /** The local names a multi-result variation's subject lists, `-`-joined: `v0-v1`, `p0-p1-p2`. */
 const LOCALS = /[a-z]+\d+(?:-[a-z]+\d+)*/;
 
+/** Any C names, `-`-joined: a subject naming locals the structurer may have given a word name
+ *  (`result`, `i`), not only a `v<n>`. */
+const C_NAMES = /[A-Za-z_]\w*(?:-[A-Za-z_]\w*)*/;
+
 /** Every variation, grouped by kind in name order. The order of this table is not published
  *  behaviour: enumeration order is decided in `rank.ts` and `rank-variations.ts`, never here. */
 const TOKENS = [
@@ -99,6 +103,7 @@ const TOKENS = [
   { name: 'for-continue', variationKind: 'structure' },
   { name: 'for-steps', variationKind: 'structure' },
   { name: 'case-goto', variationKind: 'structure' },
+  { name: 'loop-in-arg', variationKind: 'structure' },
   // respell: the structured tree rewritten
   { name: 'unmerge', variationKind: 'respell' },
   { name: 'case-end-goto', variationKind: 'respell' },
@@ -115,6 +120,7 @@ const TOKENS = [
   { name: 'ptr-field', variationKind: 'respell' },
   { name: 'offmember', variationKind: 'respell', target: { behavior: 'foldsConstAddrOffset', declared: true } },
   { name: 'inlinebase', variationKind: 'respell' },
+  { name: 'inlineconst', variationKind: 'respell', subject: C_NAMES },
   { name: 'scopebase', variationKind: 'respell' },
   { name: 'regionbase', variationKind: 'respell' },
   { name: 'coalesce', variationKind: 'respell', subject: LOCALS },
@@ -141,6 +147,12 @@ const TOKENS = [
   { name: 'argcopy', variationKind: 'respell', subject: /[A-Za-z_]\w*@[\d.]+/ },
   { name: 'sinkinit', variationKind: 'respell' },
   { name: 'regcopy', variationKind: 'respell', subject: /ret|ret-fresh/ },
+  {
+    name: 'bound-local',
+    variationKind: 'respell',
+    target: { behavior: 'buildsLocalBoundApart', declared: true },
+  },
+  { name: 'argmul', variationKind: 'respell', target: { behavior: 'copiesParamIntoProduct', declared: true } },
   { name: 'initfirst', variationKind: 'respell' },
   { name: 'pollguard', variationKind: 'respell' },
   { name: 'pollread', variationKind: 'respell' },

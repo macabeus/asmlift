@@ -46,7 +46,12 @@ import { armDisjointCandidates, coalesceCandidates } from './l3/coalesce';
 import type { Gate } from './l3/gates';
 import type { HoistPlacement } from './l3/hoist';
 import { homeSplitTag, homeSplitWithholds, splitHomeBases } from './l3/homesplit';
-import { inlinableConstBases, inlineConstBases } from './l3/inlinebase';
+import {
+  inlinableConstBases,
+  inlineConstBases,
+  inlineConstScalars,
+  inlineConstSubsetCandidates,
+} from './l3/inlinebase';
 import { integerCells } from './l3/intcell';
 import { mulFirstSums } from './l3/mulfirst';
 import { nearBaseClusters } from './l3/nearbase';
@@ -54,7 +59,7 @@ import { spellOperandMembers } from './l3/offmember';
 import { parkParamsFirst } from './l3/parkfirst';
 import { pinMovedWrites } from './l3/pollpin';
 import { pointerFields } from './l3/ptrfield';
-import { type RegcopyTail, registerishSpellings } from './l3/regspell';
+import { type RegcopyTail, copyParamIntoProduct, registerishSpellings, stageLoopBounds } from './l3/regspell';
 import { reindexWalks } from './l3/reindex';
 import { hoistScopedBases } from './l3/scopebase';
 import { sinkInitsToFirstUse } from './l3/sinkinit';
@@ -1697,6 +1702,12 @@ export function enumerateCandidates(
       const r = inlineConstBases(sfn);
       return r ? volatileValueLocals(r) : null;
     });
+    // `/inlineconst` — the same question for a SCALAR constant (l3/inlinebase.ts): a local the value
+    // home named for a `const` read past a call by position, written as the literal at each read.
+    // agbcc CSEs a literal written twice into one register past a sibling arm's call (pokeemerald
+    // GiveBerryPowder) and hoists a loop's literal bound into one, so the name is not in the asm.
+    respell(['inlineconst'], () => inlineConstScalars(sfn));
+    // Its per-local subsets ride with `/volatile`'s below, where `respellEach` is in scope.
     // `/scopebase` — name a reused global base at the INNERMOST scope holding its uses
     // (l3/scopebase.ts). Distinct from basecse's function-top hoist, which the default already
     // carries: this one fires exactly where that placement would extend a live range the
@@ -1798,6 +1809,10 @@ export function enumerateCandidates(
       () => sfn,
       (s) => volatileSubsetCandidates(s),
     );
+    // `/inlineconst`'s per-local SUBSETS, for the same reason: which constants the source named is
+    // per constant, so a function naming one and writing another as a literal is matched only by
+    // the candidate deleting the one (l3/inlinebase.ts carries the ≤3 cap).
+    respellEach([], 'inlineconst', () => sfn, inlineConstSubsetCandidates);
     respell(['indexed'], () => reindexWalks(sfn));
     respell(['indexed', 'volatile'], () => {
       const kept = new Set<string>();
@@ -2185,6 +2200,14 @@ export function enumerateCandidates(
       fresh: withSubject('regcopy', 'ret-fresh'),
     };
     registerishSpellings(sfn).forEach((alt) => respell([REGCOPY_VARIATION[alt.tail]], () => alt.sfn));
+    // `/bound-local` — a loop's constant bound held in a local (l3/regspell.ts): offered only where
+    // the target builds the held bound apart from the literal (`buildsLocalBoundApart`). On agbcc
+    // the strict compare the lift reads is evidence of the register the source compared; on MIPS
+    // it is a ranked guess, the register operand being what the lift erased.
+    respell(['bound-local'], () => stageLoopBounds(sfn));
+    // `/argmul` — a product of a parameter built in a copy of it (l3/regspell.ts): offered only where
+    // the target builds the two spellings apart (`copiesParamIntoProduct`).
+    respell(['argmul'], () => copyParamIntoProduct(sfn));
     return { sources };
   };
   // The SYMBOL-MAP spelling is itself a ranked VARIATION on the same footing as signedness/branch

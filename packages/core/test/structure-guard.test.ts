@@ -358,6 +358,34 @@ test('fresh-locals spelling: no coalescing when coalesceLoopInit is off', () => 
   );
 });
 
+// `/loop-in-arg` (adoptLoopInitNames) asks the coalescing on a target whose default copies: the same
+// tree `coalesceLoopInit` builds, the same exclusion of a live enclosing loop variable included.
+test('adoptLoopInitNames coalesces as coalesceLoopInit does', () => {
+  const fn = parse(CROSS_LEVEL_COLLIDE);
+  verify(fn);
+  recoverTypes(fn);
+  const src = cBackend.emit(structure(fn, { adoptLoopInitNames: true }));
+  expect(src).toBe(cBackend.emit(structure(fn, { coalesceLoopInit: true })));
+  expect(src).toContain('while (a0 > 0) {');
+});
+
+// The OFF sibling's witness: fired where a header param could have taken its entry value's name,
+// never where the coalescing is already on (so `/loop-in-arg` is never structured there).
+test('onLoopInitCopied fires only where a fresh name was taken over an adoptable one', () => {
+  const fn = parse(CROSS_LEVEL_COLLIDE);
+  verify(fn);
+  recoverTypes(fn);
+  let fired = 0;
+  structure(fn, {}, { onLoopInitCopied: () => fired++ });
+  expect(fired).toBeGreaterThan(0);
+  fired = 0;
+  structure(fn, { coalesceLoopInit: true }, { onLoopInitCopied: () => fired++ });
+  expect(fired).toBe(0);
+  fired = 0;
+  structure(fn, { adoptLoopInitNames: true }, { onLoopInitCopied: () => fired++ });
+  expect(fired).toBe(0);
+});
+
 test('P3 recovers a reducible nested loop (outer `while` wrapping an inner `while`)', () => {
   const fn = parse(NESTED_LOOP);
   verify(fn);

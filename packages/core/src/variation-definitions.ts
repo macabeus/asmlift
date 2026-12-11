@@ -163,8 +163,18 @@ export interface CodePointer {
  *  every shipped target that declares the behavior, that build one object (`same`) or two. A
  *  behavior no pair of spellings can show says why instead. */
 export type BehaviorWitness =
-  | { compiler: ExampleCompiler; unit: string; spellings: readonly [string, string]; compiles: 'same' | 'different' }
+  | CompiledWitness
+  /** one pair per compiler, where targets of more than one compiler declare the behavior */
+  | readonly CompiledWitness[]
   | { uncompiled: string };
+
+/** A pair of spellings one compiler builds into one object (`same`) or two. */
+export interface CompiledWitness {
+  compiler: ExampleCompiler;
+  unit: string;
+  spellings: readonly [string, string];
+  compiles: 'same' | 'different';
+}
 
 /** A compiler behavior as a reader reads it after "a target whose compiler", and its witness. */
 export interface TargetBehaviorReading {
@@ -210,6 +220,24 @@ export const TARGET_BEHAVIOR_READINGS: { readonly [B in GatingBehavior]: TargetB
         '*(s32 *)g = a; g = g + 4; sink(); return (gLimit ^ g) < 1;',
       ],
       compiles: 'same',
+    },
+  },
+  buildsLocalBoundApart: {
+    reads: 'builds a loop compare against a bound held in a local apart from the compare against the literal',
+    witness: (['agbcc', 'ido', 'gcc'] as const).map((compiler) => ({
+      compiler,
+      unit: 'extern void h(u32); void example(u32 i) { u32 n; @ }',
+      spellings: ['do { h(i); i += 3; } while (i < 0x368);', 'n = 0x368; do { h(i); i += 3; } while (i < n);'] as const,
+      compiles: 'different' as const,
+    })),
+  },
+  copiesParamIntoProduct: {
+    reads: 'can allocate a product of a parameter copied into a local apart from the inline product',
+    witness: {
+      compiler: 'agbcc',
+      unit: 's16 example(u8 s, s16 x, s16 y) { @ }',
+      spellings: ['s32 v; v = x; v = v * y; return (s16)(v / (1 << s));', 'return (s16)(x * y / (1 << s));'],
+      compiles: 'different',
     },
   },
   foldsPointerAdvance: {
@@ -1163,6 +1191,32 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
     implementedIn: STRUCTURE,
     seeAlso: ['tail-copies'],
   },
+  'loop-in-arg': {
+    title: 'Loop variable kept in its parameter',
+    summary: 'a loop variable whose first value is a parameter is assigned in that parameter instead of a copy',
+    detail:
+      'A loop variable that starts from a parameter is written by default as a fresh local the parameter is ' +
+      'copied into before the loop (`r = a; do { r = r - …; } while (…);`). This writes the loop on the ' +
+      'parameter itself (`do { a = a - …; } while (…);`), where nothing else still reads the parameter.',
+    compilerBehavior:
+      'agbcc gives the copy a register of its own and moves the parameter into it ahead of the loop, so where ' +
+      'the source assigned the parameter in place that copy is missing or lands elsewhere. CodeWarrior (mwcc) ' +
+      'copies by default too, and is offered this as well. IDO and both gcc 2.7.2 builds (KMC included) keep ' +
+      'the parameter in place by default, so they are never offered this.',
+    offeredWhen: {
+      when: 'Structuring this lift without it gave a loop variable a fresh name where it could have kept the name of the value it starts from.',
+      decidedBy: { symbol: 'STRUCTURE_VARIATIONS', file: RANK_VARIATIONS },
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: 's32 example(s32 a, s32 b, u8 n) { @ }',
+      before: 's32 r; u8 i; r = a; i = n; do { r = r - ((r - b) >> 2); i--; } while (i != 255); return r;',
+      after: 'do { a = a - ((a - b) >> 2); n--; } while (n != 255); return a;',
+      note: 'both spellings run the same loop; only where the parameter lives differs',
+    },
+    implementedIn: STRUCTURE,
+    seeAlso: ['fresh-merge'],
+  },
 
   // ── respell ─────────────────────────────────────────────────────────────────────────────────
   unmerge: {
@@ -1522,7 +1576,37 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       after: 'for (i = 0; i < n; i++) { *(u16 *)0x4000208 = i; f(); }',
     },
     implementedIn: l3('inlinebase'),
-    seeAlso: ['vol-slot', 'volatile'],
+    seeAlso: ['vol-slot', 'volatile', 'inlineconst'],
+  },
+  inlineconst: {
+    title: 'Constant written at each read',
+    summary: 'a local holding one constant is deleted and the constant written at each read',
+    detail:
+      'Structuring holds a constant with several consumers in a local when a call lies between it and a ' +
+      'use, the callee-saved register the compiler kept it in. A literal written at each use is folded into ' +
+      'that same register when the compiler reuses it past a call in the other arm of an `if`, or hoists a ' +
+      "loop's literal bound out of a loop that calls, so the assembly does not say the source named it. A " +
+      '`u32` local keeps its unsignedness as a cast on each literal, and an `s32` INT_MIN reads through an ' +
+      '`(s32)` cast. With two or three such locals each proper subset is its own candidate too ' +
+      '(`inlineconst-v2`), since the source may name one constant and write another as a literal.',
+    compilerBehavior:
+      "The local's assignment is a statement of its own, so the constant is loaded where it stands; a " +
+      'literal is loaded where the compiler first needs it, after the work ahead of it.',
+    offeredWhen: { judges: 'each integer local holding a constant', gates: ['INLINECONST_GATES'] },
+    subject: {
+      meaning:
+        'The locals written as their constant, joined by hyphens: `inlineconst-v2` deletes only `v2`. With no ' +
+        'subject every eligible local is deleted. Subsets are enumerated up to three eligible locals.',
+      examples: ['inlineconst-v2', 'inlineconst-v0-v2'],
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: 'extern s32 D(s32 *); extern void S(s32 *, u32); s32 example(u32 a, s32 *p) { u32 v; u32 k; @ }',
+      before: 'k = 99999; v = D(p) + a; if (v > k) { S(p, k); return 0; } S(p, v); return 1;',
+      after: 'v = D(p) + a; if (v > 99999) { S(p, 99999); return 0; } S(p, v); return 1;',
+    },
+    implementedIn: l3('inlinebase'),
+    seeAlso: ['inlinebase', 'bound-local'],
   },
   scopebase: {
     title: 'Base pointer at its innermost scope',
@@ -1954,6 +2038,59 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
     },
     implementedIn: l3('regspell'),
     seeAlso: ['coalesce', 'merge-names'],
+  },
+  'bound-local': {
+    title: 'Loop bound held in a local',
+    summary: "a loop's constant bound is assigned to a local before the loop and compared from there",
+    detail:
+      'A loop whose condition compares against a constant with `<` or `>=` (`while (i < 0x368)`) is written ' +
+      'with the constant in a new local assigned just before the loop, and the condition reads the local ' +
+      '(`n = 0x368; while (i < n)`). Every loop of the function whose condition has that shape is written this way.',
+    compilerBehavior:
+      'agbcc rewrites a compare against a positive constant to the non-strict compare one below it (`i < 0x368` ' +
+      'becomes `i <= 0x367`) before it allocates registers, so a strict compare against a constant in the ' +
+      'assembly compared a register the source loaded the constant into. IDO and both gcc 2.7.2 builds compare a ' +
+      'literal through an immediate (`sltiu`) and a held bound through a register (`li` then `sltu`), which the ' +
+      'lift does not keep, so there this is a candidate beside the literal rather than a reading of evidence.',
+    offeredWhen: {
+      when: 'A loop condition compares against a constant greater than 1 with `<` or `>=`.',
+      decidedBy: { symbol: 'stageLoopBounds', file: l3('regspell') },
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: 'extern s32 g; void example(u32 a) { u32 i; u32 n; i = 0; @ }',
+      before: 'do { g += i; i += 4; } while (i < 0x368);',
+      after: 'n = 0x368; do { g += i; i += 4; } while (i < n);',
+    },
+    implementedIn: l3('regspell'),
+    seeAlso: ['regcopy'],
+  },
+  argmul: {
+    title: 'Parameter copied into its product',
+    summary: 'a product of a parameter is built in a local the parameter is copied into first',
+    detail:
+      'A top-level assignment or `return` that multiplies a parameter by an expression of parameters and ' +
+      'constants, both operands no wider than a word (`return (s16)(x * y / (1 << s));`), is written with the ' +
+      'parameter copied into a new local and the product assigned back into it before the statement ' +
+      '(`v = x; v = v * y; return (s16)(v / (1 << s));`). The first such product of each statement is written ' +
+      'this way, unless the statement evaluates it only past `&&` or `||`.',
+    compilerBehavior:
+      "agbcc can keep the copy as a register move ahead of the parameter's sign extension and multiply into " +
+      'the copy, where the inline product extends the incoming register itself. Whether it does depends on ' +
+      'register allocation (it does where a second narrow parameter is extended beside the product), so both ' +
+      'spellings are compiled.',
+    offeredWhen: {
+      when: 'A top-level assignment or `return` multiplies a parameter by an expression of parameters and constants.',
+      decidedBy: { symbol: 'copyParamIntoProduct', file: l3('regspell') },
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: 's16 example(u8 s, s16 x, s16 y) { s32 v; @ }',
+      before: 'return (s16)(x * y / (1 << s));',
+      after: 'v = x; v = v * y; return (s16)(v / (1 << s));',
+    },
+    implementedIn: l3('regspell'),
+    seeAlso: ['regcopy', 'argcopy'],
   },
   initfirst: {
     title: 'Loop start before its guard',

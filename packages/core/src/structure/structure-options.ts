@@ -55,6 +55,10 @@ export interface StructureOptions extends ArithCompilerFacts {
   pollStoreMotion?: 'sinks' | 'hoists';
   keepsLoopInvariantReads?: boolean;
   coalesceLoopInit?: boolean;
+  /** Keep a loop variable in the variable its entry value came from (a parameter, most often) as
+   *  `coalesceLoopInit` does, on a target whose default copies it into a fresh local. rank.ts's
+   *  `/loop-in-arg` variation. Inert where `coalesceLoopInit` is on already. */
+  adoptLoopInitNames?: boolean;
   /** The options whose reads are tracked (structure/tracked-settings.ts `TrackedValues`): the two
    *  branch-sense booleans, `senseFromFoldEvidence`, `preferDefPosCopyOrder` and
    *  `coalesceMergeNames`. Absent ⇒ every one at its default. `structure()` reads them through
@@ -530,6 +534,13 @@ export interface StructureHooks {
    *  that never fires this builds the same tree as the same options with it on, so rank.ts skips
    *  `/for-steps` on its sibling. Not fired by `assertDefaultAccepts`' structuring. */
   onForStepsOffered?: () => void;
+  /** Fired each time a loop header's parameter could take the name of the value one of its entry
+   *  edges carries (`canTakeName`), and takes a fresh name instead because neither
+   *  `coalesceLoopInit` nor `adoptLoopInitNames` is on: the one place `adoptLoopInitNames` changes
+   *  what the structurer reads. A structuring with that option off that never fires it builds the
+   *  same tree as the same options with it on, so rank.ts skips `/loop-in-arg` on its sibling. Not
+   *  fired by `assertDefaultAccepts`' structuring. */
+  onLoopInitCopied?: () => void;
   /** Fired each time `bound-plus-one-counter-wraps` is the rule that refuses a reading of a latch's
    *  `!=` test: the one refusal of `forPlanAt` that reads how the signedness pin declared the
    *  counter, so the other pin may take the `for` this one cannot. Unheld: it fires from every
