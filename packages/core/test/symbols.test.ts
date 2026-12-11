@@ -1108,6 +1108,20 @@ describe('a POINTER global with a known POINTEE spells the interior as gPtr->mem
     expect(src).not.toContain('struct Elem');
   });
 
+  // agbcc's code for `gP->grid[i + 1][7] + gP->grid[i][15]`: the second is `add #0x17` then
+  // `+ (i << 3)`, a column past the row, which the one member split (subscriptsFromExtents) keeps a
+  // column. Carrying it into the row, `[i + 1][7]`, names the first access's object again.
+  const PAST_ROW =
+    '\tadd\tr3, r0, #0\n\tldr\tr0, .L1\n\tldr\tr2, [r0]\n\tadd\tr1, r3, #0x1\n\tlsl\tr1, r1, #0x3\n' +
+    '\tadd\tr0, r2, #0\n\tadd\tr0, r0, #0xf\n\tadd\tr0, r0, r1\n\tldrb\tr0, [r0]\n\tlsl\tr3, r3, #0x3\n' +
+    '\tadd\tr2, r2, #0x17\n\tadd\tr2, r2, r3\n\tldrb\tr1, [r2]\n\tadd\tr0, r0, r1\n\tbx\tlr\n.L1:\n\t.word\t0x03001234\n';
+
+  test('a row element whose constant passes the first row keeps that constant a column', () => {
+    const src = run('f', PAST_ROW, mapOf([[0x03001234, pointee(rowAt8)]]));
+    expect(src).toContain('gPtr->grid[a0 + 1][7]');
+    expect(src).toContain('gPtr->grid[a0][15]');
+  });
+
   test('a row element whose constant rides the load displacement, or another stride, keeps the cast', () => {
     expect(run('f', DISPLACED, mapOf([[0x03001234, pointee(rowAt8)]]))).not.toContain('->grid');
     // rows of 4 are not the 8-byte element the asm strides by

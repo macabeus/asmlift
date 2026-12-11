@@ -550,20 +550,22 @@ function pointeeElement(
   };
 }
 
-/** `gPtr->arr[i + r][c…]` for a member of a struct-array element (raise/struct-arrays.ts) whose base
- *  is a pointer global's value plus a constant, `((struct Elem0 *)((u8 *)gPtr + 15))[i].field_0`,
- *  where the element is one ROW of a multidimensional array member of the pointee the map declares:
- *  the element stride is the member's outermost row stride, the access is one element of the member
- *  (width and extension), and the constant lands inside the member. The row the constant starts in
- *  adds to the index; the rest of it is the column. Null otherwise, and the cast stands.
+/** `gPtr->arr[i][c…]` for a member of a struct-array element (raise/struct-arrays.ts) whose base is
+ *  a pointer global's value plus a constant, `((struct Elem0 *)((u8 *)gPtr + 15))[i].field_0`,
+ *  where the element is one ROW of a multidimensional array member of the pointee the map declares.
+ *  The element's byte address, the constant plus `i * stride`, is handed to {@link pointeeElement}
+ *  as the byte residual it reads, so the row and column come out of the ONE split
+ *  (`subscriptsFromExtents`) every member subscript goes through: a constant past the member's
+ *  first row stays a column (`[i][15]`), as agbcc's `add #0x17` then `+ (i << 3)` says the source
+ *  wrote, not a carried row (`[i + 1][7]` is `add #0xf` then `+ ((i + 1) << 3)`, another object).
+ *  Taken only where the split reads the index itself as the outermost row (the stride is the
+ *  member's row stride), else null and the cast stands.
  *
- *  The same two channels {@link pointeeElement} reads decide it: agbcc materialises the member's
+ *  The evidence is {@link pointeeElement}'s own `off === 0` channel: agbcc materialises the member's
  *  base (`add r0, #0xf` and then the scaled index) for `gPtr->levelInfo[i][7]`, and takes the cast
- *  form's constant into the load's displacement (`ldrb r0, [r1, #0xf]`), so the rule is taken only
- *  where the element's own byte is 0 — the constant is all in the base. Compiled at agbcc -O2 against
- *  `u8 levelInfo[6][8]` at byte 8, the two spellings are those two objects; gcc 2.7.2 and
- *  gcc2.7.2kmc put the constant in the displacement for both, so a lift of theirs keeps the cast.
- *  The rank must be the map's and the declaration's, as {@link pointeeElement} requires. */
+ *  form's constant into the load's displacement (`ldrb r0, [r1, #0xf]`), so only an element read at
+ *  its own byte 0 is spelled. gcc 2.7.2 and gcc2.7.2kmc put the constant in the displacement for
+ *  both spellings, so a lift of theirs keeps the cast. */
 function pointeeRowElement(
   baseExpr: Expr,
   idxExpr: Expr,
@@ -576,51 +578,9 @@ function pointeeRowElement(
   if (pg === null || pg.idx !== null || access?.kind !== 'int') {
     return null;
   }
-  const width = access.width / 8;
-  const p = spellablePointee(pg.name, sym);
-  const f = p?.fields.find(
-    (m) => isArrayField(m) && m.elemSize === width && m.offset <= pg.byte && pg.byte < m.offset + m.size,
-  );
-  if (!p || !f || f.dims === undefined || !spellsAccessType(f.elemSigned, width, access.signed)) {
-    return null;
-  }
-  if (!memberQualsAllow(f, p.const, isStore)) {
-    return null;
-  }
-  const inner = structFieldInnerExtents(f);
-  const decl = declaredArrayShape(f);
-  if (
-    inner === null ||
-    inner.length === 0 ||
-    decl.extents.length !== inner.length + 1 ||
-    !typeEquals(decl.elem, T.int(width * 8, f.elemSigned!))
-  ) {
-    return null;
-  }
-  const rowStride = inner.reduce((n, d) => n * d, width);
-  const rel = pg.byte - f.offset;
-  if (rowStride !== stride || rel % width !== 0) {
-    return null;
-  }
-  const row = Math.floor(rel / rowStride);
-  // the column, split over the inner extents, innermost last
-  let k = (rel - row * rowStride) / width;
-  const columns: Expr[] = [];
-  for (const d of [...inner].reverse()) {
-    columns.unshift({ k: 'const', value: k % d });
-    k = Math.floor(k / d);
-  }
-  const subscripts = [addOffset(idxExpr, row), ...columns];
-  return {
-    k: 'index',
-    base: { k: 'field', base: { k: 'var', name: pg.name }, name: f.name },
-    idx: subscripts[subscripts.length - 1],
-    width,
-    signed: access.signed,
-    lead: subscripts.slice(0, -1),
-    // as pointeeElement states it: the base is a `field` off an untyped `var`
-    baseElem: T.int(width * 8, f.elemSigned!),
-  };
+  const bytes: Expr = { k: 'bin', op: '*', l: idxExpr, r: { k: 'const', value: stride } };
+  const e = pointeeElement({ ...pg, idx: bytes }, 0, access.width / 8, access.signed, isStore, sym);
+  return e?.k === 'index' && e.lead?.[0] === idxExpr ? e : null;
 }
 
 /** `gPtr->member` for an access through a pointer global's value, or null when the offset is not
