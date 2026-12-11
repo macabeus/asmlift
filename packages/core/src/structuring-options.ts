@@ -129,7 +129,10 @@ const ELEMENTS = new WeakMap<
   ContextGlobals,
   Map<
     TargetDescription,
-    ReadonlyMap<string, { readonly type: IrType; readonly rank: number; readonly extent: number | null }>
+    ReadonlyMap<
+      string,
+      { readonly type: IrType; readonly rank: number; readonly extent: number | null; readonly readOnly: boolean }
+    >
   >
 >();
 function contextArrayElementsOf(
@@ -150,14 +153,17 @@ function contextArrayElementsOf(
   }
   let laid = perTarget.get(target);
   if (laid === undefined) {
-    const out = new Map<string, { readonly type: IrType; readonly rank: number; readonly extent: number | null }>();
+    const out = new Map<
+      string,
+      { readonly type: IrType; readonly rank: number; readonly extent: number | null; readonly readOnly: boolean }
+    >();
     for (const [name, el] of context.arrayElements) {
       // the element's own qualifiers are the array's (`volatile` reaches the gate through
       // `contextGlobals.volatiles`), not part of the struct's name
       const named = aggregateTag(el.spelling);
       const type = named === undefined ? undefined : declaredElementType(named.tag, named.spelling, el.layout, target);
       if (type?.kind === 'struct' && type.size !== undefined && type.size > 0) {
-        out.set(name, { type, rank: el.dims.length, extent: el.dims[0] ?? null });
+        out.set(name, { type, rank: el.dims.length, extent: el.dims[0] ?? null, readOnly: el.readOnly });
       }
     }
     laid = out;

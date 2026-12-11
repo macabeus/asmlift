@@ -103,6 +103,8 @@ export interface DeclaredElementInfo {
   /** the outermost extent, null where the declaration leaves it unsized */
   readonly extent: number | null;
   readonly volatile: boolean;
+  /** some byte of the array is `const` (proto-context.ts `DeclaredArrayElement.readOnly`) */
+  readonly readOnly: boolean;
 }
 
 // ── interior spelling through a POINTER-shaped global ────────────────────────────────────────
@@ -993,6 +995,13 @@ export const DECLARED_MEMBER_GATES: readonly Gate<DeclaredMemberAccess>[] = [
     sound: true,
     guardedBy: 'declared-element-member.test.ts: a volatile struct array keeps the cast',
     rejects: (c) => c.qualified || c.element?.volatile === true,
+  },
+  {
+    id: 'read-only',
+    why: 'a store names its target as an lvalue, and a const array, element or member is no modifiable one (C99 6.5.16p2): the cast form stores through a plain pointer',
+    sound: true,
+    guardedBy: 'declared-element-member.test.ts: a store to a const struct array keeps the cast',
+    rejects: (c) => c.isStore && c.element?.readOnly === true,
   },
   {
     id: 'rank',

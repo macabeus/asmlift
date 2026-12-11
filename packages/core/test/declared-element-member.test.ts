@@ -187,6 +187,11 @@ describe('a struct-array member spelled through the declared array', () => {
     expect(lift(F, `${S}extern u32 gOtherArray[4];`)).toContain('&g)[a0]');
   });
 
+  test('a store to a const struct array keeps the cast; a load from one is named', () => {
+    expect(lift(F, `${S}extern const struct S g[4];`)).not.toMatch(/\bg\[a0\]\.a\b/);
+    expect(lift(H, `${S}extern const struct S g[4];`)).toMatch(/\bg\[a0\]\.a\b/);
+  });
+
   test('a volatile struct array keeps the cast', () => {
     expect(lift(F, `${S}extern volatile struct S g[4];`)).not.toMatch(/\bg\[a0\]\.a\b/);
   });
@@ -341,6 +346,17 @@ describe('a member of a constant element spelled through the declared array', ()
     expect(liftE(D13, 'extern struct E g[13];')).not.toMatch(/\bg\[13\]/);
     // an unsized array bounds nothing
     expect(liftE(D13, 'extern struct E g[];')).toMatch(/\bg\[13\]\.vis = a0;/);
+  });
+
+  // a store names its target as an lvalue, which a const object is not (C99 6.5.16p2): agbcc only
+  // warns, and the code is the same, but the C would be invalid
+  test('a store to a const struct array, or one with a const member, keeps the cast', () => {
+    expect(liftE(D13, 'extern const struct E g[20];')).not.toMatch(/\bg\[13\]/);
+    const constVis = 'struct E2 { u16 x; u16 y; u8 pad[12]; const u8 vis; u8 more[11]; };\nextern struct E2 g[20];';
+    expect(liftE(D13, constVis)).not.toMatch(/\bg\[13\]/);
+    const constPad =
+      'typedef const u8 cu8;\nstruct E3 { u16 x; u16 y; cu8 pad[12]; u8 vis; u8 more[11]; };\nextern struct E3 g[20];';
+    expect(liftE(D13, constPad)).not.toMatch(/\bg\[13\]/);
   });
 
   test('a constant byte no member starts at keeps the cast', () => {
