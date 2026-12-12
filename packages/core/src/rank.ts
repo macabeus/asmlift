@@ -2185,8 +2185,11 @@ export function enumerateCandidates(
     respell(['callsplit'], () => splitCallArgs(sfn, prototypes));
     // `/structbase` — a declared struct global's members reached through a pointer local taken at
     // entry, `struct S *p = &gS; p->m` (l3/structbase.ts). Needs the map's layout, so map-less
-    // trees never carry it; the dot spelling rides beside it and the differ referees.
-    respell(['structbase'], () => (mapSymbols ? hoistStructGlobals(sfn, (n) => mapSymbols.get(n)) : null));
+    // trees never carry it; the local is typed as the context declares the global where one does.
+    // The dot spelling rides beside it and the differ referees.
+    respell(['structbase'], () =>
+      mapSymbols ? hoistStructGlobals(sfn, (n) => mapSymbols.get(n), opts.contextGlobals) : null,
+    );
     // `/int-cell` — every pointer cell spelled as the integer a project may have declared it,
     // `g = g + K` and no conversions (l3/intcell.ts). The default's `g = (void *)((u8 *)g + K)` is
     // right under a pointer declaration of g and rejected by CodeWarrior under an integer one, where

@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'vitest';
 
+import { cType } from '../src/backend/cfamily';
 import { T } from '../src/ir/types';
 import type { Expr, SFn, Stmt } from '../src/l3/ast';
 import { hoistStructGlobals } from '../src/l3/structbase';
+import { globalsFromContext } from '../src/proto-context';
 import type { SymbolInfo } from '../src/symbols';
 import { c } from './helpers';
 
@@ -80,5 +82,22 @@ describe('/structbase: a struct global reached through a pointer taken at entry'
     // `&gAvatar` names the same object and stays as it is
     const addr: Stmt = { k: 'exprstmt', value: { k: 'call', fn: 'use', args: [{ k: 'addr', name: 'gAvatar' }] } };
     expect(hoistStructGlobals(fn([...twoSites(), addr]), info())?.body.at(-1)).toEqual(addr);
+  });
+
+  test('the local is typed as the context declares the global: an untagged typedef by its alias', () => {
+    const local = (ctx: string): string | null => {
+      const out = hoistStructGlobals(fn(twoSites()), info(), globalsFromContext(ctx, 'c'));
+      return out === null ? null : cType(out.locals[0].type);
+    };
+    const body = '{ unsigned char flags; signed char state; }';
+    // `struct Avatar` under this context is an incomplete type no member access compiles through
+    expect(local(`typedef struct ${body} Avatar; extern Avatar gAvatar;`)).toBe('Avatar *');
+    expect(local(`struct Avatar ${body}; extern struct Avatar gAvatar;`)).toBe('struct Avatar *');
+    expect(local(`typedef struct A0 ${body} Avatar; extern Avatar gAvatar;`)).toBe('Avatar *');
+    // a context that does not declare it leaves the map's tag, which the declarations block defines
+    expect(local('extern int gOther;')).toBe('struct Avatar *');
+    // declared volatile, or as no struct, it declines
+    expect(local(`typedef struct ${body} Avatar; extern volatile Avatar gAvatar;`)).toBeNull();
+    expect(local('extern int gAvatar;')).toBeNull();
   });
 });
