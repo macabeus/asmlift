@@ -2075,7 +2075,7 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       'spelling narrows the other arguments first. On `pokeemerald:DrawListIndexNumber` only the split ' +
       "spelling gives the target's bytes.",
     offeredWhen: {
-      when: 'A call in a statement, return or call argument has exactly one argument that narrows a call, and everything else evaluated beside it is call-blind.',
+      when: 'A call in a statement has exactly one argument that narrows a call, and all else evaluated beside it is call-blind.',
       decidedBy: { symbol: 'splitCallArgs', file: l3('callsplit') },
     },
     example: {
