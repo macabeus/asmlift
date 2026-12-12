@@ -300,6 +300,29 @@ test('a bitwise op of a NARROW value and a constant keeps the machine tree: c-ty
   }
 });
 
+test('an expression c-typeck shortens into a narrow type keeps the machine tree too', () => {
+  // `((q[2] ^ q[3]) & 0x30) & p[1]` and `((q[2] / 3) & 0x30) & p[1]` with u8 `q`: the bitwise op
+  // of narrow operands and the narrow quotient are done in the narrow type, so the folder re-pairs
+  // nothing; `(q[2] + q[3])` is an int and re-pairs as a word does
+  const withX = (x: string): string => `fn cshort {
+^bb0(%0: unk32, %1: unk32):
+  %2: s32 = load %0 {off=2, signed=false, width=1}
+  %3: s32 = load %0 {off=3, signed=false, width=1}
+  %9: s32 = const {value=3}
+${x}  %5: s32 = const {value=48}
+  %6: s32 = and %4, %5
+  %7: s32 = load %1 {off=4, signed=false, width=4}
+  %8: s32 = and %6, %7
+  ret %8
+}`;
+  for (const target of [ARMV4T_AGBCC, MIPS_GCC]) {
+    const opts = structureOptionsFor(target, false);
+    expect(emitWith(withX('  %4: s32 = xor %2, %3\n'), opts)).toMatch(/return \(a0\[2\] \^ a0\[3\]\) & 48 & /);
+    expect(emitWith(withX('  %4: s32 = udiv %2, %9\n'), opts)).toMatch(/return \(u32\)a0\[2\] \/ 3 & 48 & /);
+    expect(emitWith(withX('  %4: s32 = add %2, %3\n'), opts)).not.toMatch(/return a0\[2\] \+ a0\[3\] & 48 & /);
+  }
+});
+
 test('agbcc: a constant it stages (`248 << 1`) is a constant operand too', () => {
   // the machine tree `(a1 + a2 & 248 << 1) & a0[1]`, X evaluated first: `X & (Y & C)`
   const ir = `fn cstaged {

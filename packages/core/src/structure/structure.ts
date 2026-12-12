@@ -4338,7 +4338,8 @@ function structureRanked(
       // on `'operand-order'`: both spellings build one object unless the value outlives the product,
       // and then agbcc copies the LEFT operand into the destination (`mov r0, rY; mul r0, rX`).
       // Commutative and effect-free only: a 32-bit integer product with no call or marker in it.
-      // A bitwise `X | C` whose X is NARROW (a narrow load or extension) is left as it is: c-typeck
+      // A bitwise `X | C` whose X is NARROW (a narrow load or extension, or an expression c-typeck
+      // shortened into a narrow type, such as `q[2] ^ q[3]`) is left as it is: c-typeck
       // `shorten`s it to the narrow type, so the folder sees a conversion and re-associates nothing
       // (`(q[2] | 0x30) | p[1]` with u8 `q` compiles as written; a multiply is never shortened).
       // It reads the operands lowerDef already rendered (`ops`) and renders nothing itself: e() is
@@ -4349,15 +4350,33 @@ function structureRanked(
           return null;
         }
         const intWord = (t: IrType | undefined): boolean => t?.kind === 'int' && t.width <= 32;
+        // A value C holds in a NARROW type: a narrow read or extension, or an expression c-typeck
+        // shortens into one — a bitwise op whose non-constant operands are all narrow, or a quotient
+        // or remainder of a narrow dividend (`q[2] ^ q[3]`, `q[2] / 3` with u8 `q`). A right shift by
+        // a constant is shortened too, but measured to re-associate as a word on every gcc 2.x, so
+        // it is not one. Over-reading narrow only keeps the machine tree, the spelling without this rule.
+        const narrowMemo = new Map<Value, boolean>();
         const narrowValue = (o: Value): boolean => {
+          const known = narrowMemo.get(o);
+          if (known !== undefined) {
+            return known;
+          }
+          narrowMemo.set(o, false); // a cycle through a phi is no proof
           const od = defs.get(o);
-          return (
+          const operands = od?.operands.filter((q) => defs.get(q)?.opcode !== 'const') ?? [];
+          const narrow =
             (o.type.kind === 'int' && o.type.width < 32) ||
             od?.opcode === 'sext' ||
             od?.opcode === 'zext' ||
             (od?.opcode === 'load' && (od.attrs.width as number) < 4) ||
-            (od?.opcode === 'aload' && (od.attrs.elemSize as number) < 4)
-          );
+            (od?.opcode === 'aload' && (od.attrs.elemSize as number) < 4) ||
+            ((od?.opcode === 'and' || od?.opcode === 'or' || od?.opcode === 'xor') &&
+              operands.length > 0 &&
+              operands.every((q) => narrowValue(q))) ||
+            ((od?.opcode === 'udiv' || od?.opcode === 'sdiv' || od?.opcode === 'umod' || od?.opcode === 'smod') &&
+              narrowValue(od.operands[0]!));
+          narrowMemo.set(o, narrow);
+          return narrow;
         };
         const factorOf = (v: Value, p: Expr): { x: Expr; c: Expr } | null => {
           if (varName.has(v) || activeSub?.has(v) === true || defs.get(v)?.opcode !== m.opcode || !intWord(v.type)) {

@@ -4034,7 +4034,8 @@ export const SYNTHETIC: SynthSpec[] = [
   // printed as it is recompiles to another object on gcc 2.x. `bitassoc`'s mask is a constant
   // agbcc stages (`mov #248; lsl #1`), `bitassoc2` re-pairs the constant to the other side.
   // `bitnarrow` is the control: a narrow `q[2] | 0x30` is done in the narrow type (c-typeck
-  // `shorten`), the folder re-pairs nothing, and the machine tree is the source.
+  // `shorten`), the folder re-pairs nothing, and the machine tree is the source. `bitnarrowx` is
+  // the same control for a narrow EXPRESSION, the `^` of two narrow reads c-typeck shortens too.
   {
     sym: 'bitassoc',
     src: 'int bitassoc(int *p, int a, int b){ return ((a + b) & 0x1f0) & (p[1] >> 3); }',
@@ -4055,6 +4056,13 @@ export const SYNTHETIC: SynthSpec[] = [
     features: ['narrow'],
     toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc'],
     ctx: 'int bitnarrow(int *p, u8 *q);',
+  },
+  {
+    sym: 'bitnarrowx',
+    src: 'int bitnarrowx(int *p, u8 *q){ return ((q[2] ^ q[3]) & 0x30) & p[1]; }',
+    features: ['narrow'],
+    toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc'],
+    ctx: 'int bitnarrowx(int *p, u8 *q);',
   },
   {
     sym: 'bg_mix',
