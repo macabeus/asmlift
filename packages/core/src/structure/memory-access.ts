@@ -828,11 +828,15 @@ export function memAccess(
   // the same way out of the whole byte residual, its column included: `sp0[i][1]` for
   // `(u32)sp0 + 2 + (i << 2)`. Not an arm of `/flat-rank`: the rows are the declaration's, which
   // the cast form would read through another type.
+  // A STORE into it takes the element's declared extension: a store extends nothing, so its own
+  // `signed` (false for every `strh`/`strb`) is no witness against an `s16` the loads declared
+  // (frame-objects.ts `stampRows`), and `sp0[i][1] = x` truncates the same either way.
   const nb = frameArray !== undefined ? nestedByteBase(baseExpr, off) : null;
   const rowed = nb !== null ? frameArray!(nb.name) : undefined;
+  const rowSigned = isStore && rowed !== undefined ? (rowed.elemSigned ?? false) : signed;
   const rows =
     rowed !== undefined && (rowed.dims?.length ?? 0) > 1
-      ? declaredSubscripts(rowed, nb!.residual, width, signed, false)
+      ? declaredSubscripts(rowed, nb!.residual, width, rowSigned, false)
       : null;
   if (rows !== null) {
     return {
@@ -840,7 +844,7 @@ export function memAccess(
       base: { k: 'var', name: nb!.name },
       idx: rows.idx,
       width,
-      signed,
+      signed: rowSigned,
       lead: rows.lead,
       subscript: true,
       ...addressEvidence,

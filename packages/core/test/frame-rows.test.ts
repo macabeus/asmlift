@@ -62,6 +62,14 @@ const RANK3 = fn(
     '\tadd\tr1, r2, r3\n\tldrh\tr1, [r1]\n\tadd\tr2, r2, #0x2\n\tadd\tr2, r2, r3\n\tldrh\tr2, [r2]\n',
 ).replace('\tbl\tuse\n', '\tbl\tuse3\n');
 
+// s16 sp0[6][2]; fill(sp0); sp0[a][1] = b; use(sp0[b][1], sp0[a][0]): a `strh` into a signed array
+const S16_STORE =
+  'f:\n\tpush\t{r4, r5, lr}\n\tadd\tsp, sp, #-0x18\n\tadd\tr5, r0, #0\n\tadd\tr4, r1, #0\n\tlsl\tr5, r5, #0x18\n' +
+  '\tlsr\tr5, r5, #0x18\n\tlsl\tr4, r4, #0x18\n\tlsr\tr4, r4, #0x18\n\tmov\tr0, sp\n\tbl\tfill\n\tlsl\tr5, r5, #0x2\n' +
+  '\tmov\tr0, sp\n\tadd\tr0, r0, #0x2\n\tadd\tr1, r0, r5\n\tstrh\tr4, [r1]\n\tlsl\tr4, r4, #0x2\n\tadd\tr0, r0, r4\n' +
+  '\tmov\tr1, #0x0\n\tldrsh\tr0, [r0, r1]\n\tmov\tr2, sp\n\tadd\tr1, r2, r5\n\tmov\tr2, #0x0\n\tldrsh\tr1, [r1, r2]\n' +
+  '\tbl\tuse\n\tadd\tsp, sp, #0x18\n\tpop\t{r4, r5}\n\tpop\t{r0}\n\tbx\tr0\n';
+
 const objectOf = (asm: string, target: TargetDescription = ARMV4T_AGBCC): Op => {
   const lifted = liftStamped('f', asm, target, prototypes, undefined, undefined, undefined);
   const laddrs = lifted.blocks.flatMap((b) => b.ops).filter((op) => op.opcode === 'laddr');
@@ -103,6 +111,10 @@ describe('a frame array declared by its rows', () => {
     const u8 = decompile('f', U8, ARMV4T_AGBCC, { prototypes }).source;
     expect(u8).toContain('    u8 sp0[4][4];\n');
     expect(u8).toContain('use(sp0[a0 & 3][1], sp0[a1 & 3][3]);');
+    // a store into a signed array takes its declared element: a `strh` extends nothing
+    const store = decompile('f', S16_STORE, ARMV4T_AGBCC, { prototypes }).source;
+    expect(store).toContain('    s16 sp0[6][2];\n');
+    expect(store).toContain('sp0[a0][1] = a1;');
     // the struct row keeps the storage and its casts
     expect(decompile('f', STRUCT_ROW, ARMV4T_AGBCC, { prototypes }).source).toContain('    u8 sp0[24];\n');
   });
