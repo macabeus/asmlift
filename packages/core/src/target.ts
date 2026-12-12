@@ -785,6 +785,10 @@ export interface FrameLayoutBehaviors {
   // element is no witness: a struct row of words is word-aligned too, and compiles the same.
   // MEASURED at canonical flags: on ido7.1, gcc2.7.2, gcc2.7.2kmc and mwcc_242_81 the rank-2 array
   // and the struct row compile alike, so the base does not say which the source had. Absent there.
+  // KNOWN GAP on gcc2.7.2 and gcc2.7.2kmc: either declared form would match there, and asmlift
+  // offers neither — it keeps `u8 sp16[24]` read through `((struct Elem1 *)((u32)sp16 + 2))[i]`,
+  // which compiles unlike both (the `andi` order, `addu v0, v0, v1` for `addu v1, v1, v0`). The
+  // synthetic row `framerows` records it on every toolchain.
   columnBeforeRowFrameBase?: boolean;
   // Arguments past the argument registers are staged into an area this function RESERVES at the
   // BOTTOM of its own frame — `[sp,#0]` upward, one word each — rather than pushed at the call

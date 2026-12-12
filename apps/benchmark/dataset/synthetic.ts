@@ -21710,7 +21710,7 @@ export const SYNTHETIC: SynthSpec[] = [
       '  take(t[a * 3 + b][0], t[a * 3 + b][1]);\n' +
       '}',
     features: ['array', 'variable-index', 'narrow'],
-    toolchains: ['agbcc'],
+    toolchains: [...FIVE],
     ctx:
       'void fill(void *p);\n' +
       'void take(s32 x, s32 y);\n' +
