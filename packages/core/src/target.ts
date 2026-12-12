@@ -1259,12 +1259,18 @@ export interface LoadBehaviors {
   defOrderLoadPairs?: boolean;
   // Does a product of a NAMED load (`v = p[0]; ... v * q[3]`) and a fresh load compile to its
   // loads in source operand order, so that `defOrderLoadPairs`' def-order reading holds for it too?
-  // agbcc's does: local-alloc's update_equiv_regs moves a load whose register is set and used once
-  // from unchanged memory down to that use, and there the two loads are emitted in operand order
+  // agbcc's does for a SIGNED NARROW local (`short v = p[0];`, `s8 v = p[0];`): Thumb sign-extends
+  // such a local where it is read as an int, and combine folds the load into that extension, so
+  // the load moves down to the local's first use and is emitted there in operand order
   // (`v0 * a1[3]` loads `ldrsh r6,[r0,#0]` first, `a1[3] * v0` loads `a1[3]` first) while the Thumb
-  // `mul rd, rm` is the same either way (sa3 sa2__sub_808399C). A named load used again stays at
-  // its statement, and there both orders compile to one object: its register is live past the
-  // `mul`, so the destination is the other load's. Only ONE named side: two named
+  // `mul rd, rm` is the same either way (sa3 sa2__sub_808399C). How often the local is read does
+  // not matter: the extension is computed once, at the first use. An `int` local (its
+  // `ldrsh`/`ldrsb` IS the extension) and an unsigned narrow one (`ldrh`/`ldrb` zero-extend as they
+  // load) stay at their statement, ahead of the product (MEASURED: every pairing of a u8/s8/u16/
+  // s16/int memory read and local, read once and twice). There the gate still fires, harmlessly:
+  // the named load is already first in def order, and both source orders compile to one object
+  // (the lift declares such a local `s32`, so a row needs the narrow declaration as well as this
+  // order to reproduce the move). Only ONE named side: two named
   // values live past a call compile `mov r0, rX; mul r0, rY` with X the LEFT operand, so the
   // machine order is the signal there and def order would be wrong. MEASURED against the same
   // pair at canonical flags: IDO 7.1, gcc 2.7.2 (both builds) and mwcc keep the named load at its

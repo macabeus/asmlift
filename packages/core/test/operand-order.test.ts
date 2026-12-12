@@ -109,8 +109,8 @@ test('a var naming a MATERIALIZED load does not swap: its evaluation is not at t
   expect(src).toContain('return *a0 + v0;');
 });
 
-// ONE NAMED LOAD. agbcc's local-alloc moves a load whose register is set and used once from
-// unchanged memory down to that use, and emits it there in operand order (sa3 sa2__sub_808399C:
+// ONE NAMED LOAD. agbcc folds a signed narrow local's load into its sign extension at the local's
+// first use, however often it is read, and emits it there in operand order (sa3 sa2__sub_808399C:
 // `v0 * a1[3]` loads v0 first, `a1[3] * v0` loads a1[3] first), so on a compiler that declares
 // `namedLoadOperandInDefOrder` the def order is the source order for that product too.
 const NAMED_AT_USE = `fn namedfirst {

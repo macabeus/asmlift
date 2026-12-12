@@ -4471,14 +4471,16 @@ function structureRanked(
       // is the subtree evaluation order `constantFactorProduct` reads; this gate does not read it.
       // ...EXCEPT a product of exactly one named load and an inline load, on a compiler that
       // emits the named load at its first use in operand order (`namedLoadOperandInDefOrder`,
-      // agbcc: local-alloc moves a load used once down to that use). The named load could have
-      // been moved there only if nothing between it and the product pins it: no effect and no
+      // agbcc: a signed narrow local's load is folded into its extension at its first use, however
+      // often it is read; an `int` or unsigned narrow local stays at its statement). The named
+      // load could have been moved there only if nothing between it and the product pins it: no effect and no
       // other statement in between, in the product's own block. A load the compiler could not
       // move (a store or a call after it, `v = p[1]; p[1] = x; ... v * q[0]`) sits where the
       // statement put it, and its product's order is the allocator's; that keeps the machine
-      // order. A named load used again after the product also stays at its statement, but the
-      // gate still fires there, harmlessly: its register is live past the `mul`, so the
-      // destination is the inline load's and both orders build one object (measured on agbcc).
+      // order. A named load the compiler kept at its statement (an `int` or unsigned narrow local)
+      // also passes the gate, harmlessly: it is already first in def order, and both source orders
+      // build one object there (measured on agbcc). The gate reads the load's machine position,
+      // not the local's type, so it is right for both.
       // Two named sides keep the machine order: agbcc copies the LEFT operand
       // (`mov r0, rX; mul r0, rY`), so the machine order is the signal there.
       const namedLoadMovedToUse = (prod: Op, named: Op | null | undefined, both: boolean): boolean => {
