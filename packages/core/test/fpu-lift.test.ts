@@ -13,7 +13,7 @@ import { type Fn, type Op, type Value, mkOp, mkValue } from '../src/ir/core';
 import { parse } from '../src/ir/parse';
 import { T } from '../src/ir/types';
 import { verify } from '../src/ir/verify';
-import { decompile } from '../src/pipeline';
+import { decompile, raiseRecovered } from '../src/pipeline';
 import { MIPS_GCC, MIPS_IDO, PPC_MWCC, type TargetDescription } from '../src/target';
 
 const lift = (sym: string, asm: string, target: TargetDescription = MIPS_IDO) => decompile(sym, asm, target).source;
@@ -703,5 +703,107 @@ describe('a float load or store, built once for every FPU frontend', () => {
     ).toThrow(
       /'swc1' stores an FPU register that holds unk32, not a f32 — the word's bits as a float are not modelled/,
     );
+  });
+});
+
+// THE st3 CLASS, WITH A STORE LANDING FIRST. A test-only decode of a MIPS leaf — the arithmetic,
+// `li`, and `swc1`/`lwc1` through `fpMemoryOp` — handed to the return rule and the raise exactly as
+// the frontend hands a lifted function on: the `ret` reads `v0`, the float home `$f0` is appended
+// where `carriesFloatHome` says, and `settleReturnHome` decides. Before the rule read each `ret`,
+// a scan for a write to `$f0` made st3 `float st3(...){ ...; return a0 * a1; }`, dropping the 2.
+describe('the st3 class, with the float store decoded', () => {
+  const testDecode = (sym: string, lines: string[]) => {
+    const regs = new Map<string, Value>();
+    const params: Value[] = [];
+    const read = (r: string) => {
+      let v = regs.get(r);
+      if (v === undefined) {
+        v = mkValue(r.startsWith('$f') ? T.f32() : T.unk());
+        params.push(v);
+        regs.set(r, v);
+      }
+      return v;
+    };
+    const ops: Op[] = [];
+    const ARITH: Record<string, 'fmul' | 'fadd'> = { 'mul.s': 'fmul', 'add.s': 'fadd' };
+    for (const line of lines) {
+      const [mn, rest = ''] = line.split('\t');
+      const o = rest.split(',');
+      const mem = /^(-?\d+)\((\w+)\)$/.exec(o[1] ?? '');
+      if (ARITH[mn]) {
+        const r = mkValue(T.f32());
+        ops.push(mkOp(ARITH[mn], { operands: [read(o[1]), read(o[2])], results: [r] }));
+        regs.set(o[0], r);
+      } else if (mn === 'li') {
+        const r = mkValue(T.unk());
+        ops.push(mkOp('const', { results: [r], attrs: { value: Number(o[1]) } }));
+        regs.set(o[0], r);
+      } else if ((mn === 'swc1' || mn === 'lwc1') && mem) {
+        const access = { mnemonic: mn, bytes: 4 as const, base: read(mem[2]), off: Number(mem[1]) };
+        const op = fpMemoryOp(
+          sym,
+          T.f32(),
+          mn === 'swc1' ? { ...access, kind: 'store', value: read(o[0]) } : { ...access, kind: 'load' },
+        );
+        ops.push(op);
+        if (mn === 'lwc1') {
+          regs.set(o[0], op.results[0]);
+        }
+      } else {
+        expect(mn).toBe('jr'); // the delay slot is listed after it, and decoded in order
+      }
+    }
+    const ret = mkOp('ret', { operands: regs.has('v0') ? [regs.get('v0')!] : [] });
+    ops.push(ret);
+    const fn: Fn = {
+      name: sym,
+      blocks: [{ params, ops }],
+      writeOrder: undefined,
+      slotHomes: undefined,
+      paramEvidence: undefined,
+      localObjects: undefined,
+      asmLayout: undefined,
+    };
+    const f0 = regs.get('$f0');
+    const homes = [{ every: f0 !== undefined, defs: f0 ? [f0] : [], wrote: f0?.type.kind === 'float' }];
+    const rule = returnHomeRule(undefined);
+    const carries = carriesFloatHome(rule, homes, fn.blocks);
+    if (carries) {
+      ret.operands.push(f0!);
+    }
+    settleReturnHome(sym, fn, rule, [{ op: ret }], homes, carries, MIPS_GCC.fpu!, 'v0');
+    verify(fn);
+    return { fn, ret };
+  };
+  // GCC_KMC_TOOLCHAIN's listing of st3 (above), in execution order.
+  const ST3 = [
+    'mul.s\t$f0,$f12,$f14',
+    'add.s\t$f12,$f12,$f14',
+    'li\tv0,2',
+    'swc1\t$f0,0(a2)',
+    'jr\tra',
+    'swc1\t$f12,0(a3)',
+  ];
+
+  test('st3 returns the int 2, not the product it stored', () => {
+    const { fn, ret } = testDecode('st3', ST3);
+    const two = fn.blocks[0].ops.find((o) => o.opcode === 'const');
+    expect(two?.attrs.value).toBe(2);
+    expect(ret.operands).toEqual(two?.results);
+  });
+
+  // …and then it declines rather than printing the stores through an `s32 *`: recovery types each
+  // word access's base `s32 *`, and verify rule 4 refuses a float through it.
+  test('and its float stores decline at verify once recovery types their base', () => {
+    const { fn } = testDecode('st3', ST3);
+    expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'store' moves a f32 through a .* that holds none at 0/);
+  });
+
+  // `float ld(float b, float *p){ return *p + b; }`: the loaded float is computed on and returned.
+  test('a loaded float computed on is the float return, and declines at verify rather than printing s32', () => {
+    const { fn, ret } = testDecode('ld', ['lwc1\t$f4,0(a1)', 'jr\tra', 'add.s\t$f0,$f4,$f12']);
+    expect(ret.operands).toHaveLength(1);
+    expect(ret.operands[0].type).toEqual(T.f32());
+    expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'load' moves a f32 through a .* that holds none at 0/);
   });
 });
