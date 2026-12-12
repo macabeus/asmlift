@@ -53,6 +53,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     readsStayWhereWritten: true,
     reloadsLocalReread: true,
     narrowStoreConstantTakesLvalueType: true,
+    rmwConstantTakesCellSign: true,
     volatileReadsExtendInRegister: true,
     // SpellingBehaviors
     arrayShapeFromStride: true,

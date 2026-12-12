@@ -50,7 +50,8 @@
 // REFUSES — the pair is left as it is — when:
 //   • `R >= L`. `R == L` is the plain cast, which CAST_PATTERNS already folded; `R > L` keeps
 //     `32 - R` bits of `x << L` and scales nothing — a bitfield EXTRACT, structure/bitfields.ts's
-//     shape — so the two readings are disjoint by the shift amounts alone;
+//     shape — so the two readings are disjoint by the shift amounts alone. ONE `R > L` pair is
+//     read, apart from this fold: THE SPLIT EXTENSION OF A PARAMETER, below;
 //   • `32 - L` is not a C cast width (8 or 16) — `lsl #28; lsr #26` is `(x & 15) << 2`, which no
 //     cast spells;
 //   • either shift is the two-register form (no `imm`) or `R` is 0;
@@ -97,6 +98,37 @@
 // pool word lifts to `const`, the same op a `movs` does, and paramwidth's own header says why a
 // `movs` ahead of the pair decides nothing — so a body cast behind only a numeric pool load
 // (`& 0xfff` over a wide parameter in a loop) still narrows.
+//
+// THE SPLIT EXTENSION OF A PARAMETER. A declared `u16 n` read only as `n >> 1` is the same merge
+// with the right shift on the other side: `lsl #16` in the prologue, and the extension's `lsr #16`
+// merged into the use's `lsr #1` as `lsr #17`, however far into the body that use is. Compiled with
+// this benchmark's agbcc (kleod's `DecompressDma`, `size >> 1 | 0x80000000` after two calls):
+//
+//     void dd(u32 *s, void *d, u16 n)  { …calls… r[2] = n >> 1 | 0x80000000; }
+//         lsl r4,r2,#16 / …calls… / lsr r4,r4,#17
+//     void dd(u32 *s, void *d, u32 n)  { …calls… r[2] = (u16)n >> 1 | 0x80000000; }
+//         add r4,r2,#0 / …calls… / lsl r4,r4,#16 / lsr r4,r4,#17
+//
+// So `shr_u(shl(p, L), R)` with `R > L` over an entry parameter `p` is read as `zext(p, 32 - L)`
+// where the `shl` stood and `shr_u(.., R - L)` where the right shift stood, and raise/paramwidth.ts
+// judges the extension as it judges any other (its prologue position, its gates, the caller's
+// declaration). It is split ONLY there: the `shl` reads an ENTRY PARAMETER and sits in the entry
+// block, and every reader of the `shl` is such a right shift — a body value or a load shifted this
+// way is a bitfield extract, which this never touches. A parameter read more than once keeps the
+// one `lsl` and merges each read into its own shift (`s[0] = n >> 1; s[1] = n >> 2` after a call is
+// `lsl r5,r1,#16 / bl / lsr #17 / lsr #18`, in one block or two), and a plain read of `n` is the
+// extension's other half taken whole (`lsr r6,r5,#16` in the prologue), which the idiom patterns
+// have already made a `zext(p)`. So every right shift of the `shl` reads ONE extension, and the
+// parameter's other readers may be only extensions at the same width in the entry block, which that
+// one replaces — paramwidth narrows a parameter with one reader. A fold's extension of the same
+// parameter is the one reused, since its restore rebuilds the pair from it. Refused too:
+//   • `>>s`. agbcc does not split a signed declaration: `s16 n` read `n >> 1` is `lsl #16; asr #16`
+//     in the prologue and `lsl #16; asr #17` at the use, both halves at the use either way;
+//   • `32 - L` not a cast width, `R` past 31, a two-register shift — as for the fold.
+// gcc2.7.2, ido7.1 and mwcc_242_81 give the two declarations one object, and kmc moves only a
+// `move`; the pair is a Thumb shift pair, so it is read where CAST_PATTERNS is (the pass's gate). It
+// is recorded like a scale — `ScaleRecord.folded`, `behindPool` — so a split no width pass claims goes
+// back to the lifted pair.
 //
 // One extension per (`shl`, signedness): two folded scales of one sign off one `shl` — in two
 // blocks, `sub_8010184`'s shape — share it, and opposite signs get one each. The `shl` dies when
@@ -240,7 +272,8 @@ export function foldablePairs(fn: Fn, defs: Map<Value, Op> = defOpMap(fn)): Map<
  *  `fused-behind-pool` gate and {@link restoreUnclaimedScales}. One per pre-recovery run
  *  (`PreRecoveryFacts.scales`), keyed by op identity. */
 export interface ScaleRecord {
-  /** each scale the fold made → the extension it reads and the pair it replaced */
+  /** each scale the fold made → the extension it reads and the pair it replaced: a `shl` by
+   *  `l - r`, or, where `r > l` (THE SPLIT EXTENSION OF A PARAMETER), a `shr_u` by `r - l` */
   folded: Map<Op, { ext: Op; l: number; r: number }>;
   /** the extensions over an entry parameter whose `shl` the machine ran behind a pool load */
   behindPool: Set<Op>;
@@ -295,7 +328,124 @@ export function foldScaledExtensions(
     record.folded.set(scaled, { ext, l: 32 - m.width, r: 32 - m.width - m.shift });
     folded++;
   }
-  return folded;
+  return folded + splitParamExtensions(fn, order, record);
+}
+
+/** A split extension of an entry parameter, keyed by its right shift: the `shl`, the amounts, and
+ *  the parameter's other readers — each an extension at the split's width, which the split's
+ *  extension stands for. See THE SPLIT EXTENSION OF A PARAMETER. */
+export function splitParamPairs(fn: Fn): Map<Op, { inner: Op; l: number; r: number; twins: readonly Op[] }> {
+  const out = new Map<Op, { inner: Op; l: number; r: number; twins: readonly Op[] }>();
+  const entry = fn.blocks[0];
+  if (entry === undefined) {
+    return out;
+  }
+  const params = new Set(entry.params);
+  const readers = new Map<Value, Op[]>();
+  const edgeReads = new Set<Value>();
+  for (const b of fn.blocks) {
+    for (const op of b.ops) {
+      for (const v of op.operands) {
+        (readers.get(v) ?? readers.set(v, []).get(v)!).push(op);
+      }
+      op.successors.forEach((s) => s.args.forEach((v) => edgeReads.add(v)));
+    }
+  }
+  const splitAmount = (op: Op, l: number): number | null => {
+    const r = op.attrs.imm;
+    return op.opcode === 'shr_u' && op.operands.length === 1 && typeof r === 'number' && r > l && r < 32 ? r : null;
+  };
+  for (const inner of entry.ops) {
+    const p = inner.operands[0];
+    const l = inner.attrs.imm;
+    if (
+      inner.opcode !== 'shl' ||
+      inner.operands.length !== 1 ||
+      typeof l !== 'number' ||
+      !CAST_WIDTHS.has(32 - l) ||
+      !params.has(p) ||
+      edgeReads.has(p) ||
+      edgeReads.has(inner.results[0])
+    ) {
+      continue;
+    }
+    const shifts = readers.get(inner.results[0]) ?? [];
+    const twins = (readers.get(p) ?? []).filter((o) => o !== inner);
+    if (
+      shifts.length === 0 ||
+      shifts.some((o) => splitAmount(o, l) === null) ||
+      twins.some((o) => o.opcode !== 'zext' || o.attrs.width !== 32 - l || !entry.ops.includes(o)) ||
+      (readers.get(p) ?? []).filter((o) => o === inner).length !== 1
+    ) {
+      continue;
+    }
+    for (const op of shifts) {
+      out.set(op, { inner, l, r: splitAmount(op, l)!, twins });
+    }
+  }
+  return out;
+}
+
+/** Split every {@link splitParamPairs} pair into `zext(p)` at the `shl` and `shr_u(.., r - l)` at
+ *  the right shift, recorded in `record` as the fold's scales are. One extension per `shl`, and it
+ *  is the parameter's only one: a fold's extension of the same parameter at the same width is
+ *  reused, and any other extension of it the idiom patterns made is replaced by it. Returns the
+ *  number split. */
+function splitParamExtensions(fn: Fn, order: PoolOrder, record: ScaleRecord): number {
+  const entry = fn.blocks[0];
+  const folded = new Set([...record.folded.values()].map((f) => f.ext));
+  const exts = new Map<Op, Op | null>();
+  let n = 0;
+  for (const [op, { inner, l, r, twins }] of splitParamPairs(fn)) {
+    let ext = exts.get(inner);
+    if (ext === undefined) {
+      // A fold's extension is the one its restore rebuilds the pair from, so it must survive; two
+      // of them over one parameter is a shape nothing makes, and is refused rather than guessed.
+      // The extension stands at the `shl` and takes over each twin's readers, so a twin ahead of
+      // the `shl` — its own lifted pair, not the extension's other half — is refused: its readers
+      // could come before the extension.
+      const owned = twins.filter((t) => folded.has(t));
+      const at = entry.ops.indexOf(inner);
+      if (owned.length > 1 || twins.some((t) => !folded.has(t) && entry.ops.indexOf(t) < at)) {
+        ext = null;
+      } else {
+        ext =
+          owned[0] ??
+          mkOp('zext', {
+            operands: [inner.operands[0]],
+            results: [mkValue(inner.results[0].type)],
+            attrs: { width: 32 - l },
+          });
+        if (owned.length === 0) {
+          entry.ops.splice(entry.ops.indexOf(inner), 0, ext);
+          if (order.afterPoolLoad.has(inner)) {
+            record.behindPool.add(ext);
+          }
+        }
+        for (const t of twins) {
+          if (t !== ext) {
+            replaceAllUsesWith(fn, t.results[0], ext.results[0]);
+            entry.ops.splice(entry.ops.indexOf(t), 1);
+          }
+        }
+      }
+      exts.set(inner, ext);
+    }
+    if (ext === null) {
+      continue;
+    }
+    const shifted = mkOp('shr_u', {
+      operands: [ext.results[0]],
+      results: [mkValue(op.results[0].type)],
+      attrs: { imm: r - l },
+    });
+    const b = fn.blocks.find((x) => x.ops.includes(op))!;
+    b.ops.splice(b.ops.indexOf(op), 1, shifted);
+    replaceAllUsesWith(fn, op.results[0], shifted.results[0]);
+    record.folded.set(shifted, { ext, l, r });
+    n++;
+  }
+  return n;
 }
 
 /** Put back the machine's own pair wherever no pass below claimed what the fold exposed. Returns
@@ -313,14 +463,15 @@ export function restoreUnclaimedScales(fn: Fn, record: ScaleRecord): number {
   for (const b of fn.blocks) {
     for (const op of [...b.ops]) {
       const f = record.folded.get(op);
-      if (f === undefined || op.opcode !== 'shl' || op.operands[0] !== f.ext.results[0]) {
+      const split = f !== undefined && f.r > f.l;
+      if (f === undefined || op.opcode !== (split ? 'shr_u' : 'shl') || op.operands[0] !== f.ext.results[0]) {
         continue;
       }
       // The pair is rebuilt from the amounts RECORDED at the fold, so they must still be the ones
       // the two ops carry: a pass that re-scaled the `shl` or re-widened the extension in place
       // would make the recorded pair compute a different value. None does today; refuse, not guess.
       const extended = f.ext.opcode === 'zext' || f.ext.opcode === 'sext';
-      if (!extended || f.ext.attrs.width !== 32 - f.l || op.attrs.imm !== f.l - f.r) {
+      if (!extended || f.ext.attrs.width !== 32 - f.l || op.attrs.imm !== Math.abs(f.l - f.r)) {
         continue;
       }
       let shl = shls.get(f.ext);

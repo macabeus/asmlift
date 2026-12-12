@@ -6,9 +6,10 @@ import { expect, test } from 'vitest';
 import type { AsmData } from '../src/frontend/asmdata';
 import { Fn, defOpMap } from '../src/ir/core';
 import { applyIdiomPatterns, decompile, liftStamped, raiseRecovered } from '../src/pipeline';
+import { globalsFromContext } from '../src/proto-context';
 import { seedNarrowStoreSigns, storedConstantSign } from '../src/raise/storesign';
 import { bareGlobalAccessFacts } from '../src/rank-declare';
-import { MIPS_GCC, TargetDescription } from '../src/target';
+import { ARMV4T_AGBCC, MIPS_GCC, TargetDescription } from '../src/target';
 
 test('the register a narrow constant was materialized into says which lvalue type it was converted to', () => {
   // [value, width, sign]
@@ -334,4 +335,354 @@ test("a struct-array element's field its load declared is not spelled for a stor
   expect(src).toContain(' u16 field_2;');
   expect(src).toContain('    ((s16 *)(a0 + a1))[1] = -104;\n');
   expect(src).toContain('    a0[a1].field_4 = 0;\n');
+});
+
+// A NARROW READ-MODIFY-WRITE OF ONE CELL (`seedRmwCellSigns`): the constant of the op carries the
+// cell's signedness on agbcc, both ways. Bodies as agbcc compiles them at the canonical flags:
+// `struct S { u8 pad[0x2d]; T b; }; void g(void); void f(struct S *p) { g(); p->b OP= K; g(); }`.
+const thumb = (...body: string[]) =>
+  [
+    '\t.code\t16',
+    '.text',
+    '\t.globl\tf',
+    '\t.thumb_func',
+    'f:',
+    '\tpush\t{r4, lr}',
+    '\tadd\tr4, r0, #0',
+    '\tbl\tg',
+    '\tadd\tr4, r4, #0x2d',
+    ...body.map((l) => `\t${l}`),
+    '\tbl\tg',
+    '\tpop\t{r4}',
+    '\tpop\t{r0}',
+    '\tbx\tr0',
+    '',
+  ].join('\n');
+const G = { prototypes: { g: { params: [], returnsVoid: true } } };
+const rmw = (asm: string, target: TargetDescription = ARMV4T_AGBCC) => {
+  const fn: Fn = liftStamped('f', asm, target, G.prototypes, undefined, undefined, undefined);
+  applyIdiomPatterns(fn, target);
+  raiseRecovered(fn, target);
+  return fn.blocks.flatMap((b) =>
+    b.ops.filter((o) => o.opcode === 'store' || o.opcode === 'load').map((o) => `${o.opcode}:${o.attrs.signed}`),
+  );
+};
+// s8 `&= -16` (also s8 `&= 0xf0` and a 4-bit bitfield store) / u8 `&= -16` or `&= 0xf0`
+const S8_AND = thumb('ldrb\tr1, [r4]', 'mov\tr0, #0x10', 'neg\tr0, r0', 'and\tr0, r0, r1', 'strb\tr0, [r4]');
+const U8_AND = thumb('ldrb\tr1, [r4]', 'mov\tr0, #0xf0', 'and\tr0, r0, r1', 'strb\tr0, [r4]');
+const withoutReading: TargetDescription = {
+  ...ARMV4T_AGBCC,
+  compilerBehaviors: { ...ARMV4T_AGBCC.compilerBehaviors, rmwConstantTakesCellSign: undefined },
+};
+
+test("a same-cell read-modify-write's constant stamps the cell's signedness on its load and its store", () => {
+  expect(rmw(S8_AND)).toEqual(['load:true', 'store:true']);
+  expect(rmw(U8_AND)).toEqual(['load:false', 'store:false']);
+  // s8 `|= 0x80` / `^= 0x80`: `mov #0x80; neg`
+  expect(rmw(thumb('ldrb\tr0, [r4]', 'mov\tr1, #0x80', 'neg\tr1, r1', 'orr\tr0, r0, r1', 'strb\tr0, [r4]'))).toEqual([
+    'load:true',
+    'store:true',
+  ]);
+  expect(rmw(thumb('ldrb\tr0, [r4]', 'mov\tr1, #0x80', 'eor\tr0, r0, r1', 'strb\tr0, [r4]'))).toEqual([
+    'load:false',
+    'store:false',
+  ]);
+  const src = (asm: string) => decompile('f', asm, ARMV4T_AGBCC, G).source;
+  expect(src(S8_AND)).toContain('void f(s8 *a0) {\n    g();\n    *(a0 + 45) = -16 & *(a0 + 45);\n');
+  expect(src(U8_AND)).toContain('void f(u8 *a0) {\n    g();\n    *(a0 + 45) = 240 & *(a0 + 45);\n');
+});
+
+test('refusals: the target, the sign bit, another cell, another reader, an effect between', () => {
+  expect(rmw(S8_AND, withoutReading)).toEqual(['load:false', 'store:undefined']);
+  // `&= 0x7f`: the narrow sign bit is clear, both types materialize it alike
+  expect(rmw(thumb('ldrb\tr1, [r4]', 'mov\tr0, #0x7f', 'and\tr0, r0, r1', 'strb\tr0, [r4]'))).toEqual([
+    'load:false',
+    'store:undefined',
+  ]);
+  // `p->b = p->c & 0xf0` (s8 b, u8 c): the load is another cell
+  expect(
+    rmw(thumb('ldrb\tr1, [r4, #1]', 'mov\tr0, #0x10', 'neg\tr0, r0', 'and\tr0, r0, r1', 'strb\tr0, [r4]')),
+  ).toEqual(['load:false', 'store:undefined']);
+  // the loaded value read again (`t = p->b; p->b = t & -16; p->c = t;`)
+  expect(
+    rmw(
+      thumb(
+        'ldrb\tr1, [r4]',
+        'mov\tr0, #0x10',
+        'neg\tr0, r0',
+        'and\tr0, r0, r1',
+        'strb\tr0, [r4]',
+        'strb\tr1, [r4, #1]',
+      ),
+    ),
+  ).toEqual(['load:false', 'store:undefined', 'store:undefined']);
+  // a store between the read and the write
+  expect(
+    rmw(
+      thumb(
+        'ldrb\tr1, [r4]',
+        'mov\tr2, #0',
+        'strb\tr2, [r4, #1]',
+        'mov\tr0, #0x10',
+        'neg\tr0, r0',
+        'and\tr0, r0, r1',
+        'strb\tr0, [r4]',
+      ),
+    ),
+  ).toEqual(['load:false', 'store:undefined', 'store:undefined']);
+  // a nested op: `p->b = (p->b | 1) & -16`
+  expect(
+    rmw(
+      thumb(
+        'ldrb\tr1, [r4]',
+        'mov\tr2, #1',
+        'orr\tr1, r1, r2',
+        'mov\tr0, #0x10',
+        'neg\tr0, r0',
+        'and\tr0, r0, r1',
+        'strb\tr0, [r4]',
+      ),
+    ),
+  ).toEqual(['load:false', 'store:undefined']);
+
+  // one constant register for two neighbouring cells, the second RMW nested (`-4 &`, then `-4 &` and
+  // `| 1`: kl2dct sub_0804DEF4's two bitfields)
+  expect(
+    rmw(
+      thumb(
+        'ldrb\tr2, [r4]',
+        'mov\tr1, #0x4',
+        'neg\tr1, r1',
+        'add\tr0, r1, #0',
+        'and\tr0, r0, r2',
+        'strb\tr0, [r4]',
+        'ldrb\tr0, [r4, #1]',
+        'and\tr1, r1, r0',
+        'mov\tr0, #1',
+        'orr\tr1, r1, r0',
+        'strb\tr1, [r4, #1]',
+      ),
+    ),
+  ).toEqual(['load:false', 'store:undefined', 'load:false', 'store:undefined']);
+  // another access overlapping the cell's bytes: a half RMW, then its low byte RMW'd (kl2dct
+  // sub_0804CBFC)
+  expect(
+    rmw(
+      thumb(
+        'ldrh\tr1, [r4]',
+        'mov\tr0, #0x10',
+        'neg\tr0, r0',
+        'and\tr0, r0, r1',
+        'strh\tr0, [r4]',
+        'ldrb\tr1, [r4]',
+        'mov\tr0, #0x8',
+        'neg\tr0, r0',
+        'and\tr0, r0, r1',
+        'strb\tr0, [r4]',
+      ),
+    ),
+  ).toEqual(['load:false', 'store:undefined', 'load:false', 'store:undefined']);
+});
+
+test('the reading is per cell: RMWs of one cell that agree are stamped together, any disagreement refuses them all', () => {
+  const S8_AND_32 = ['ldrb\tr1, [r4]', 'mov\tr0, #0x20', 'neg\tr0, r0', 'and\tr0, r0, r1', 'strb\tr0, [r4]'];
+  const s8And = ['ldrb\tr1, [r4]', 'mov\tr0, #0x10', 'neg\tr0, r0', 'and\tr0, r0, r1', 'strb\tr0, [r4]'];
+  // `s8 b; p->b &= -16; g(); p->b &= -32;` — two witnesses of one sign
+  expect(rmw(thumb(...s8And, 'bl\tg', ...S8_AND_32))).toEqual(['load:true', 'store:true', 'load:true', 'store:true']);
+  // `p->b &= -16; p->b &= -16;` — one constant register for both RMWs of the cell
+  expect(
+    rmw(
+      thumb(
+        'ldrb\tr1, [r4]',
+        'mov\tr2, #0x10',
+        'neg\tr2, r2',
+        'add\tr0, r2, #0',
+        'and\tr0, r0, r1',
+        'strb\tr0, [r4]',
+        'ldrb\tr0, [r4]',
+        'and\tr2, r2, r0',
+        'strb\tr2, [r4]',
+      ),
+    ),
+  ).toEqual(['load:true', 'store:true', 'load:true', 'store:true']);
+  // a read of the cell that already sign-extends agrees with a signed witness
+  expect(rmw(thumb(...s8And, 'bl\tg', 'mov\tr0, #0', 'ldrsb\tr0, [r4, r0]', 'str\tr0, [r4, #4]'))).toEqual([
+    'load:true',
+    'store:true',
+    'load:true',
+    'store:undefined',
+  ]);
+  // `p->b &= -16; g(); p->b |= 1;` — the second RMW witnesses nothing
+  expect(rmw(thumb(...s8And, 'bl\tg', 'ldrb\tr1, [r4]', 'mov\tr0, #1', 'orr\tr0, r0, r1', 'strb\tr0, [r4]'))).toEqual([
+    'load:false',
+    'store:undefined',
+    'load:false',
+    'store:undefined',
+  ]);
+  // two witnesses of opposite signs, and a plain zero-extending read of the cell
+  expect(
+    rmw(thumb(...s8And, 'bl\tg', 'ldrb\tr1, [r4]', 'mov\tr0, #0xf0', 'and\tr0, r0, r1', 'strb\tr0, [r4]')),
+  ).toEqual(['load:false', 'store:undefined', 'load:false', 'store:undefined']);
+  expect(rmw(thumb(...s8And, 'bl\tg', 'ldrb\tr0, [r4]'))).toEqual(['load:false', 'store:undefined', 'load:false']);
+});
+
+// agbcc -O2 of `extern s8 gB; void f(void) { gB &= -16; }`: the RMW's `and` lands in r0, which the
+// frontend returns at the `ret` until pipeline.ts drops a declared-void function's return operand,
+// after this pass.
+const GB_R0 = [
+  '\t.code\t16',
+  '.text',
+  '\t.globl\tf',
+  '\t.thumb_func',
+  'f:',
+  '\tldr\tr2, .L3',
+  '\tldrb\tr1, [r2]',
+  '\tmov\tr0, #0x10',
+  '\tneg\tr0, r0',
+  '\tand\tr0, r0, r1',
+  '\tstrb\tr0, [r2]',
+  '\tbx\tlr',
+  '.L3:',
+  '\t.word\tgB',
+  '',
+].join('\n');
+
+test("a declared-void function's return register is no reader of the RMW it holds", () => {
+  const signs = (protos: Record<string, { params: []; returnsVoid: boolean }>) => {
+    const fn: Fn = liftStamped('f', GB_R0, ARMV4T_AGBCC, protos, undefined, undefined, undefined);
+    applyIdiomPatterns(fn, ARMV4T_AGBCC);
+    raiseRecovered(fn, ARMV4T_AGBCC, {}, protos.f);
+    return fn.blocks.flatMap((b) =>
+      b.ops.filter((o) => o.opcode === 'store' || o.opcode === 'load').map((o) => `${o.opcode}:${o.attrs.signed}`),
+    );
+  };
+  expect(signs({ f: { params: [], returnsVoid: true } })).toEqual(['load:true', 'store:true']);
+  // undeclared, r0 may be the value returned, which the re-read would change
+  expect(signs({})).toEqual(['load:false', 'store:undefined']);
+  const VOIDF = { prototypes: { f: { params: [], returnsVoid: true } } };
+  expect(decompile('f', GB_R0, ARMV4T_AGBCC, VOIDF).source).toContain('-16 &');
+});
+
+// agbcc -O2 of `void y1(void) { gV.f = 0; }` over `struct V { u16 chk; u8 pad[0x437]; u8 f:1; u8 g:7;
+// u32 x; }; extern volatile struct V gV;`: the stamp re-reads the `ldrb` as a signed cell, but the
+// machine extended nothing, so the read stays as volatile as the store
+// (`*(volatile s8 *)p = -2 & *(volatile s8 *)p` compiles to the same ldrb/and/strb).
+test('an RMW stamp of a declared-volatile cell keeps its read volatile', () => {
+  const asm = [
+    'y1:',
+    '\tldr\tr0, .L3',
+    '\tldr\tr1, .L3+0x4',
+    '\tadd\tr0, r0, r1',
+    '\tldrb\tr2, [r0]',
+    '\tmov\tr1, #0x2',
+    '\tneg\tr1, r1',
+    '\tand\tr1, r1, r2',
+    '\tstrb\tr1, [r0]',
+    '\tbx\tlr',
+    '.L3:',
+    '\t.word\tgV',
+    '\t.word\t0x439',
+    '',
+  ].join('\n');
+  const contextGlobals = globalsFromContext(
+    'typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32;\n' +
+      'struct V { u16 chk; u8 pad[0x437]; u8 f:1; u8 g:7; u32 x; }; extern volatile struct V gV;\n',
+    'c',
+  );
+  const src = decompile('y1', asm, ARMV4T_AGBCC, {
+    prototypes: { y1: { params: [], returnsVoid: true } },
+    contextGlobals,
+  }).source;
+  expect(src).toContain('((volatile s8 *)&gV)[1081] = -2 & ((volatile s8 *)&gV)[1081];');
+});
+
+// agbcc -O2 of `void e(u8 *p) { ((s8 *)p)[1] &= -16; }`: the constant says s8, but the own stated
+// entry types the parameter `u8 *`, and the lift spells the parameter's type from its cells, so a
+// stamp would print `s8 *a0` against the declaration (conflicting types). The declaration's
+// pointee is the source's word; a stated `s8 *` agrees and is stamped.
+test('an RMW off a parameter the stated entry types as a pointer to the other sign is not stamped', () => {
+  const asm = [
+    '\t.code\t16',
+    '.text',
+    '\t.globl\te',
+    '\t.thumb_func',
+    'e:',
+    '\tldrb\tr2, [r0, #0x1]',
+    '\tmov\tr1, #0x10',
+    '\tneg\tr1, r1',
+    '\tand\tr1, r1, r2',
+    '\tstrb\tr1, [r0, #0x1]',
+    '\tbx\tlr',
+    '',
+  ].join('\n');
+  const lift = (pointee: string) =>
+    decompile('e', asm, ARMV4T_AGBCC, { prototypes: { e: { params: [`${pointee} *`], returnsVoid: true } } }).source;
+  expect(lift('u8')).toContain('void e(u8 *a0) {\n    a0[1] = -16 & a0[1];\n');
+  expect(lift('const unsigned char')).toContain('void e(u8 *a0) {');
+  expect(lift('s8')).toContain('void e(s8 *a0) {\n    a0[1] = -16 & a0[1];\n');
+  // `void *` states no integer pointee: the constant's reading stands
+  expect(lift('void')).toContain('void e(s8 *a0) {');
+});
+
+// agbcc -O2 of the same RMW off a `u8 *` parameter reached through a `sub`, a loop's pointer and a
+// pointer a branch picks: every address the parameter may become is read off its stated pointee.
+test('an RMW whose address is derived from a parameter stated as a pointer to the other sign is not stamped', () => {
+  const thumb = (name: string, body: string[]) =>
+    ['\t.code\t16', '.text', `\t.globl\t${name}`, '\t.thumb_func', `${name}:`, ...body.map((l) => `\t${l}`), ''].join(
+      '\n',
+    );
+  const neg = thumb('n', [
+    'sub\tr0, r0, #1',
+    'ldrb\tr2, [r0]',
+    'mov\tr1, #16',
+    'neg\tr1, r1',
+    'and\tr1, r1, r2',
+    'strb\tr1, [r0]',
+    'bx\tlr',
+  ]);
+  const loop = thumb('l', [
+    'push\t{r4, r5, lr}',
+    'add\tr2, r0, #0',
+    'sub\tr3, r1, #1',
+    'mov\tr0, #1',
+    'neg\tr0, r0',
+    'cmp\tr3, r0',
+    'beq\t.L5',
+    'mov\tr5, #16',
+    'neg\tr5, r5',
+    'add\tr4, r0, #0',
+    '.L6:',
+    'ldrb\tr1, [r2]',
+    'add\tr0, r5, #0',
+    'and\tr0, r0, r1',
+    'strb\tr0, [r2]',
+    'add\tr2, r2, #1',
+    'sub\tr3, r3, #1',
+    'cmp\tr3, r4',
+    'bne\t.L6',
+    '.L5:',
+    'pop\t{r4, r5, pc}',
+  ]);
+  const sel = thumb('s', [
+    'push\t{lr}',
+    'add\tr3, r1, #0',
+    'cmp\tr2, #0',
+    'beq\t.L9',
+    'add\tr3, r0, #0',
+    '.L9:',
+    'ldrb\tr1, [r3, #1]',
+    'mov\tr0, #16',
+    'neg\tr0, r0',
+    'and\tr0, r0, r1',
+    'strb\tr0, [r3, #1]',
+    'pop\t{pc}',
+  ]);
+  const lift = (name: string, asm: string, params: string[]) =>
+    decompile(name, asm, ARMV4T_AGBCC, { prototypes: { [name]: { params, returnsVoid: true } } }).source;
+  expect(lift('n', neg, ['u8 *'])).toContain('void n(u8 *a0) {');
+  expect(lift('n', neg, ['u8 *const'])).toContain('void n(u8 *a0) {');
+  expect(lift('n', neg, ['s8 *'])).toContain('void n(s8 *a0) {');
+  expect(lift('l', loop, ['u8 *', 's32'])).toContain('void l(u8 *a0, s32 a1) {');
+  expect(lift('s', sel, ['u8 *', 'u8 *', 's32'])).toContain('void s(u8 *a0, u8 *a1, s32 a2) {');
+  expect(lift('s', sel, ['s8 *', 's8 *', 's32'])).toContain('void s(s8 *a0, s8 *a1, s32 a2) {');
 });

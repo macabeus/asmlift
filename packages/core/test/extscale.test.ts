@@ -14,6 +14,8 @@
 //                              for (i = 0; i < 5; i++) p[i] = (p[i] & 0xfff) | (b << 12); gB = a; }
 //   agbcc-extscale-numpool.s void extscale(u32 a, u16 *p) { u32 i;
 //                              for (i = 0; i < 5; i++) p[i] = (p[i] & 0xfff) | ((u8)a << 12); }
+//   agbcc-extsplit-narrow.s  void extsplit(u32 *s, u16 n) { g(); *s = n >> 1; }
+//   agbcc-extsplit-wide.s    void extsplit(u32 *s, u32 n) { g(); *s = (u16)n >> 1; }
 // The first two differ ONLY in where the `lsl r0, r0, #0x18` sits — prologue against body — and
 // must reach different signatures. The fourth is a body cast with nothing but a pool load ahead of
 // it, the shape paramwidth's scan cannot tell from a prologue. Toolchain-free: the round trip is
@@ -35,6 +37,7 @@ import {
   foldsShiftPairCasts,
   poolOrderOf,
   restoreUnclaimedScales,
+  splitParamPairs,
 } from '../src/raise/extscale';
 import { narrowEntryParams } from '../src/raise/paramwidth';
 import { PRE_RECOVERY_PASSES } from '../src/raise/pre-recovery';
@@ -121,7 +124,18 @@ describe('refusals — every other pair of shifts is left as it is', () => {
   });
 
   test('`R > L` is a bitfield extract, which scales nothing', () => {
-    expect(fold(pair(24, 28)).n).toBe(0);
+    // over a loaded value: the parameter's split extension (below) is the one `R > L` pair read
+    const extract = (shr: string) => `fn f {
+^bb0(%0: s32*, %1: s32*):
+  %2: unk32 = load %0 {off=0, signed=false, width=4}
+  %3: unk32 = shl %2 {imm=24}
+  %4: unk32 = ${shr} %3 {imm=28}
+  store %1, %4 {off=0, width=4}
+  ret
+}
+`;
+    expect(fold(extract('shr_u')).n).toBe(0);
+    expect(fold(extract('shr_s')).n).toBe(0);
     expect(fold(pair(16, 20, 'shr_s')).n).toBe(0);
   });
 
@@ -447,5 +461,173 @@ describe('what the fold hands the passes below it', () => {
     const src = source('entrylookup', 'agbcc-extscale-table.s');
     expect(src).toContain('void entrylookup(u8 a0)');
     expect(src).toMatch(/\)\[a0\]\.field_5/);
+  });
+});
+
+// THE SPLIT EXTENSION OF A PARAMETER: a declared `u16 n` read `n >> 1` is `lsl #16` in the prologue
+// and `lsr #17` at the use. The fixtures differ only in where the `lsl` sits.
+describe('the split extension of a parameter', () => {
+  const split = (body: string, shr = 'shr_u') => `fn f {
+^bb0(%0: s32*, %1: unk32):
+  %2: unk32 = shl %1 {imm=16}
+${body}  %3: unk32 = ${shr} %2 {imm=17}
+  store %0, %3 {off=0, width=4}
+  ret
+}
+`;
+
+  test('`p << 16 >>u 17` over an entry parameter is `zext16(p) >>u 1`, each half where it stood', () => {
+    const fn = parse(split('  %9: unk32 = call {target="g"}\n'));
+    verify(fn);
+    expect(foldScaledExtensions(fn)).toBe(1);
+    dce(fn);
+    verify(fn);
+    const ops = fn.blocks[0].ops.map((o) => `${o.opcode}${o.attrs.imm ?? o.attrs.width ?? ''}`);
+    expect(ops).toEqual(['zext16', 'call', 'shr_u1', 'store4', 'ret']);
+  });
+
+  test('a parameter read more than once: each right shift of the one `shl` reads one extension', () => {
+    // `g(); s[0] = n >> 1; if (c) s[1] = n >> 3;` over `u16 n`: `lsl #16`, then `lsr #17`/`lsr #19`
+    const lifted = `fn f {
+^bb0(%0: s32*, %1: unk32, %4: unk32):
+  %2: unk32 = shl %1 {imm=16}
+  %9: unk32 = call {target="g"}
+  %3: unk32 = shr_u %2 {imm=17}
+  store %0, %3 {off=0, width=4}
+  cond_br %4, ^bb1(), ^bb2()
+^bb1():
+  %5: unk32 = shr_u %2 {imm=19}
+  store %0, %5 {off=4, width=4}
+  br ^bb2()
+^bb2():
+  ret
+}
+`;
+    const fn = parse(lifted);
+    const scales = emptyScaleRecord();
+    expect(foldScaledExtensions(fn, poolOrderOf(fn), scales)).toBe(2);
+    dce(fn);
+    verify(fn);
+    expect(fn.blocks[0].ops.filter((o) => o.opcode === 'zext')).toHaveLength(1);
+    expect(narrowEntryParams(fn, 'prologue-extension')).toBe(1);
+    expect(print(fn)).toMatch(/= shr_u %1 \{imm=1\}[\s\S]*= shr_u %1 \{imm=3\}/);
+    // unclaimed, both go back to the lifted pairs off one `shl`
+    const back = parse(lifted);
+    const kept = emptyScaleRecord();
+    foldScaledExtensions(back, poolOrderOf(back), kept);
+    dce(back);
+    expect(restoreUnclaimedScales(back, kept)).toBe(2);
+    dce(back);
+    expect(print(back)).toBe(print(parse(lifted)));
+  });
+
+  test("a plain read of the parameter is the extension's other half, and the split's extension replaces it", () => {
+    // `g(); s[0] = n >> 1; s[1] = n;`: `lsl r5,r1,#16 / lsr r6,r5,#16` in the prologue, the idiom
+    // patterns' `zext16(p)` for the second
+    const fn = parse(`fn f {
+^bb0(%0: s32*, %1: unk32):
+  %2: unk32 = shl %1 {imm=16}
+  %6: unk32 = zext %1 {width=16}
+  %9: unk32 = call {target="g"}
+  %3: unk32 = shr_u %2 {imm=17}
+  store %0, %3 {off=0, width=4}
+  store %0, %6 {off=4, width=4}
+  ret
+}
+`);
+    expect(foldScaledExtensions(fn)).toBe(1);
+    dce(fn);
+    verify(fn);
+    expect(fn.blocks[0].ops.filter((o) => o.opcode === 'zext')).toHaveLength(1);
+    expect(narrowEntryParams(fn, 'prologue-extension')).toBe(1);
+    // an extension at another width, or a raw read, is not the same declaration
+    const other = (line: string) =>
+      splitParamPairs(
+        parse(`fn f {
+^bb0(%0: s32*, %1: unk32):
+  %2: unk32 = shl %1 {imm=16}
+${line}
+  %3: unk32 = shr_u %2 {imm=17}
+  store %0, %3 {off=0, width=4}
+  store %0, %6 {off=4, width=4}
+  ret
+}
+`),
+      ).size;
+    expect(other('  %6: unk32 = zext %1 {width=8}')).toBe(0);
+    expect(other('  %6: unk32 = sext %1 {width=16}')).toBe(0);
+    expect(other('  %6: unk32 = add %1, %1')).toBe(0);
+    // a twin AHEAD of the `shl` is its own lifted pair, and its readers could precede the extension
+    const ahead = parse(`fn f {
+^bb0(%0: s32*, %1: unk32):
+  %6: unk32 = zext %1 {width=16}
+  store %0, %6 {off=4, width=4}
+  %2: unk32 = shl %1 {imm=16}
+  %3: unk32 = shr_u %2 {imm=17}
+  store %0, %3 {off=0, width=4}
+  ret
+}
+`);
+    expect(foldScaledExtensions(ahead)).toBe(0);
+    verify(ahead);
+  });
+
+  test('refusals: a signed shift, a second reader, a body value, a width no cast spells', () => {
+    expect(splitParamPairs(parse(split('', 'shr_s'))).size).toBe(0);
+    // the parameter read raw again, and the `shl` read raw again
+    expect(splitParamPairs(parse(split('  store %0, %1 {off=4, width=4}\n'))).size).toBe(0);
+    expect(splitParamPairs(parse(split('  store %0, %2 {off=4, width=4}\n'))).size).toBe(0);
+    expect(
+      splitParamPairs(parse(split('').replace('shl %1 {imm=16}', 'shl %1 {imm=28}').replace('{imm=17}', '{imm=30}')))
+        .size,
+    ).toBe(0);
+    expect(splitParamPairs(parse(split('').replace('{imm=17}', '{imm=32}'))).size).toBe(0);
+    // `shl` in a block that is not the entry
+    expect(
+      splitParamPairs(
+        parse(`fn f {
+^bb0(%0: s32*, %1: unk32):
+  br ^bb1()
+^bb1():
+  %2: unk32 = shl %1 {imm=16}
+  %3: unk32 = shr_u %2 {imm=17}
+  store %0, %3 {off=0, width=4}
+  ret
+}
+`),
+      ).size,
+    ).toBe(0);
+  });
+
+  test('a split nobody claims goes back to the pair; one paramwidth takes stays split', () => {
+    const lifted = split('');
+    const fn = parse(lifted);
+    const scales = emptyScaleRecord();
+    foldScaledExtensions(fn, poolOrderOf(fn), scales);
+    dce(fn);
+    expect(restoreUnclaimedScales(fn, scales)).toBe(1);
+    dce(fn);
+    expect(print(fn)).toBe(print(parse(lifted)));
+
+    const taken = parse(lifted);
+    const kept = emptyScaleRecord();
+    foldScaledExtensions(taken, poolOrderOf(taken), kept);
+    dce(taken);
+    expect(narrowEntryParams(taken, 'prologue-extension')).toBe(1);
+    expect(restoreUnclaimedScales(taken, kept)).toBe(0);
+    expect(print(taken)).toMatch(/= shr_u %1 \{imm=1\}/);
+  });
+
+  test('the declared parameter is typed by its prologue half; the body cast keeps its parameter wide', () => {
+    const src = (file: string) =>
+      decompile('extsplit', corpus(file), ARMV4T_AGBCC, {
+        prototypes: { extsplit: { returnsVoid: true }, g: { params: [], returnsVoid: true } },
+      }).source;
+    expect(src('agbcc-extsplit-narrow.s')).toContain(
+      'void extsplit(s32 *a0, u16 a1) {\n    g();\n    *a0 = (u32)a1 >> 1;\n',
+    );
+    expect(src('agbcc-extsplit-wide.s')).toContain(
+      'void extsplit(s32 *a0, s32 a1) {\n    g();\n    *a0 = (u32)(a1 << 16) >> 17;\n',
+    );
   });
 });

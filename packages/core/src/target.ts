@@ -145,17 +145,26 @@ export function sourceReach(read: SourceRead, off: number): { lo: number; hi: nu
   };
 }
 
+/** The attr raise/storesign.ts puts beside the `signed` it stamps on the load of a read-modify-write:
+ *  that `signed` is the CELL's reading, not an extension the machine made. The load is a plain
+ *  `ldrb`/`ldrh`, and `*(volatile s8 *)p = -2 & *(volatile s8 *)p` compiles to it too, since the
+ *  store drops the extension. `readCouldBeVolatile` reads past it, and every pass that rebuilds such
+ *  a load carries it (raise/arrays.ts, raise/struct-arrays.ts). */
+export const RMW_CELL_SIGN = 'rmwCellSign';
+
 /** Could the source have made this read through a `volatile` lvalue, on a compiler that behaves as
  *  `behaviors` says? Not a sign-extending narrow load where the compiler extends a qualified narrow
  *  read in a register (`volatileReadsExtendInRegister`): the qualified read is another instruction
- *  sequence. The device pin (frontend/device-pins.ts) and the `declared` stamp
+ *  sequence. A `signed` that is a read-modify-write's cell reading (`RMW_CELL_SIGN`) is no such
+ *  extension. The device pin (frontend/device-pins.ts) and the `declared` stamp
  *  (raise/declared-volatile.ts) both ask it, so the two placements read one load the same way. */
 export function readCouldBeVolatile(
   behaviors: Pick<TargetDescription['compilerBehaviors'], 'volatileReadsExtendInRegister'>,
   op: Op,
 ): boolean {
   const width = (op.opcode === 'aload' ? op.attrs.elemSize : op.attrs.width) as number;
-  return !(behaviors.volatileReadsExtendInRegister === true && op.attrs.signed === true && width < 4);
+  const extends_ = op.attrs.signed === true && op.attrs[RMW_CELL_SIGN] !== true;
+  return !(behaviors.volatileReadsExtendInRegister === true && extends_ && width < 4);
 }
 
 /** How a compiler that behaves as `behaviors` says moves a plain store out of a poll loop
@@ -1296,6 +1305,26 @@ export interface LoadBehaviors {
   // ABSENT ⇒ the seed stands down and a narrow store keeps the unsigned view; a compiler opts IN
   // on its own probe.
   narrowStoreConstantTakesLvalueType?: boolean;
+  // Does the constant of a narrow READ-MODIFY-WRITE of one cell (`p->b &= -16`, `|=`, `^=`: a load of
+  // the cell, one `and`/`or`/`xor` with a constant, the store back at the same width) carry the
+  // cell's signedness? The stored register is the same for both cell types, so the store says
+  // nothing; the constant can. agbcc does the op of a SIGNED byte or half (or of a bitfield's byte) in
+  // that narrow mode and keeps the constant sign-extended (`mov #16; neg`), while an unsigned one is
+  // done over the zero-extended load in SImode, where combine masks the constant to the cell's
+  // nonzero bits (`mov #0xf0`; agbcc combine.c `simplify_and_const_int`, `constop &= nonzero`).
+  // MEASURED both ways on agbcc at -O2 (s8/u8 `&= -16`, `&= 0xf0`, `|= 0x80`, `^= 0x80`, s16/u16
+  // `&= -16`, a 4-bit bitfield store) by packages/cli/test/matching/narrow-store-constant.test.ts.
+  // At -O0 and -O1 the signed op is a `mov #15` clear instead, a shape the reader does not take, and
+  // `mov #0xf0` still comes from the unsigned cell only. Read by raise/storesign.ts. It is a fact
+  // about a SAME-CELL RMW only: `p->b = x & 0xf0` with an int `x` gives `mov #16; neg` for a u8
+  // lvalue too.
+  //
+  // ABSENT ⇒ no reading. Measured absent: gcc2.7.2 and gcc2.7.2kmc give one object for the two
+  // types; ido7.1's load (`lb`/`lbu`) already says it. CodeWarrior is refuted on the builds that
+  // share PPC_MWCC: at `-O4,p` mwcc_242_81 and mwcc_247_107 give `clrrwi` (-16) for an s8 `&= -16`
+  // but `rlwinm 24,27` (0xf0) for an s8 `&= 0xf0` too, and mwcc_233_163n gives `clrrwi` for a u8
+  // `&= -16`: the mask follows the literal. (At `-O0,p` all three re-mask with `clrlwi 24`.)
+  rmwConstantTakesCellSign?: boolean;
   // Does this compiler load a `volatile` narrow signed read zero-extended and sign-extend it in a
   // register, never in the load itself? agbcc: yes — `*(volatile s16 *)a` is `ldrh; lsl #16; asr
   // #16` and `volatile s8` is `ldrb; lsl; asr`, where the plain `s16` read is `ldrsh`: the
@@ -1842,6 +1871,8 @@ export const ARMV4T_AGBCC: TargetDescription = {
     // both `strh`. A stamp here then names one store's type, not necessarily each's (the `s16`
     // store is stamped unsigned, which is also the convention).
     narrowStoreConstantTakesLvalueType: true,
+    // MEASURED: the RMW bodies of the probe at the field, both directions.
+    rmwConstantTakesCellSign: true,
     aggregateBoundary: 4,
     largestAlignment: 4,
     aggregateReturn: 'apcs',

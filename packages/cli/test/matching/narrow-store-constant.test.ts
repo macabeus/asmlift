@@ -21,6 +21,7 @@ import { applyIdiomPatterns, decompile, liftStamped, raiseRecovered } from '@asm
 import { TOOLCHAIN_TARGETS, type TargetDescription } from '@asmlift/core/target';
 import {
   type MwccToolchainId,
+  assembleTarget,
   compileMipsGcc272Target,
   compileMipsGccTarget,
   compileMipsTarget,
@@ -260,3 +261,91 @@ describe('a narrow store of a constant recompiles byte-exact through the view it
     );
   }
 });
+
+// THE PROBE BEHIND `compilerBehaviors.rmwConstantTakesCellSign`: a narrow read-modify-write of one
+// cell. The stored register is the same for both cell types; agbcc's constant is not. `S` = the
+// store is stamped signed, `U` = unsigned, `-` = not stamped. rm11 is a 4-bit bitfield store, which
+// agbcc does in the byte's signed mode. Every other compiler declares no reading and stamps nothing.
+const RMW_CELL = (t: string) => `struct S { unsigned char pad[0x2d]; ${t}; };`;
+const RMW: [string, string, string][] = [
+  ['rm1', `${RMW_CELL('signed char b')} void rm1(struct S *p) { p->b &= -16; }`, 'S'],
+  ['rm2', `${RMW_CELL('unsigned char b')} void rm2(struct S *p) { p->b &= -16; }`, 'U'],
+  ['rm3', `${RMW_CELL('signed char b')} void rm3(struct S *p) { p->b &= 0xf0; }`, 'S'],
+  ['rm4', `${RMW_CELL('unsigned char b')} void rm4(struct S *p) { p->b &= 0xf0; }`, 'U'],
+  ['rm5', `${RMW_CELL('signed char b')} void rm5(struct S *p) { p->b |= 0x80; }`, 'S'],
+  ['rm6', `${RMW_CELL('unsigned char b')} void rm6(struct S *p) { p->b |= 0x80; }`, 'U'],
+  ['rm7', `${RMW_CELL('signed char b')} void rm7(struct S *p) { p->b ^= 0x80; }`, 'S'],
+  ['rm8', `${RMW_CELL('unsigned char b')} void rm8(struct S *p) { p->b ^= 0x80; }`, 'U'],
+  ['rm9', 'struct S { unsigned char pad[0x2c]; short b; }; void rm9(struct S *p) { p->b &= -16; }', 'S'],
+  ['rm10', 'struct S { unsigned char pad[0x2c]; unsigned short b; }; void rm10(struct S *p) { p->b &= -16; }', 'U'],
+  ['rm11', `${RMW_CELL('unsigned char lo:4; unsigned char hi:4')} void rm11(struct S *p) { p->lo = 0; }`, 'S'],
+];
+
+const stampOf = (sym: string, asm: string, target: TargetDescription): string =>
+  read(sym, asm, target)
+    .map((st) => (st.signed === undefined ? '-' : st.signed ? 'S' : 'U'))
+    .join('');
+
+describe("a narrow read-modify-write's constant says the cell's signedness where the target declares it", () => {
+  for (const [name, have, compile, target] of probes) {
+    test.runIf(have)(
+      name,
+      () => {
+        const reads = target.compilerBehaviors.rmwConstantTakesCellSign === true;
+        expect({ name, reads }).toEqual({ name, reads: name === 'agbcc' });
+        for (const [sym, c, want] of RMW) {
+          expect({ sym, stamp: stampOf(sym, compile(c, sym), target) }).toEqual({ sym, stamp: reads ? want : '-' });
+        }
+      },
+      BUDGET,
+    );
+  }
+
+  // WHY NO CodeWarrior build reads it: the reading would stamp a cell the source declared the other
+  // way. At -O4,p mwcc_242_81 does s8 `&= 0xf0` as `rlwinm 24,27`, the u8 constant, and
+  // mwcc_233_163n does u8 `&= -16` as `clrrwi`, the s8 one. (At -O0,p every build re-masks the
+  // result with `clrlwi 24`, a nested op the reader refuses.)
+  const PPC_READING = (t: TargetDescription): TargetDescription => ({
+    ...t,
+    compilerBehaviors: { ...t.compilerBehaviors, rmwConstantTakesCellSign: true },
+  });
+  const refuted: [MwccToolchainId, readonly string[], string, string][] = [
+    ['mwcc_242_81', PPC_FLAGS, 'rm3', 'U'],
+    ['mwcc_233_163n', PPC_FLAGS, 'rm2', 'S'],
+  ];
+  for (const [id, flags, sym, wrong] of refuted) {
+    test.runIf(ppcDockerGate('narrow-store-constant', id))(
+      `${id} ${flags.includes('-O0,p') ? '-O0,p' : '-O4,p'} would stamp ${sym} the other way`,
+      () => {
+        const [, c] = RMW.find(([s]) => s === sym)!;
+        const asm = compilePpcTarget(id, c, sym, flags).asm;
+        expect(stampOf(sym, asm, PPC_READING(TOOLCHAIN_TARGETS[id].description))).toBe(wrong);
+      },
+      BUDGET,
+    );
+  }
+});
+
+// The payoff, byte-exact: each RMW body recompiles to its own object through the stamped cell. The
+// two `|= 0x80` bodies (rm5, rm6) are skipped for a difference that is not their sign, the u8 one as
+// much as the s8 one: agbcc loads the cell into `r2` for the struct spelling and into `r1` for the
+// lift's pointer one, with the same constant on both sides.
+const RMW_ROUND_TRIP_SKIP = new Set(['rm5', 'rm6']);
+test(
+  'a narrow read-modify-write recompiles byte-exact on agbcc through the cell its constant witnessed',
+  () => {
+    const flags = TOOLCHAIN_TARGETS.agbcc.canonicalFlags;
+    for (const [sym, c] of RMW.filter(([s]) => !RMW_ROUND_TRIP_SKIP.has(s))) {
+      const asm = compileTargetAsm(c, flags);
+      const r = decompile(sym, asm, TOOLCHAIN_TARGETS.agbcc.description, {
+        prototypes: { [sym]: { params: ['void *'], returnsVoid: true } },
+      });
+      const cand = compileTargetAsm(r.source, flags);
+      expect({ sym, score: scoreObjects(assembleTarget(asm), assembleTarget(cand), sym).score }).toEqual({
+        sym,
+        score: 0,
+      });
+    }
+  },
+  BUDGET,
+);

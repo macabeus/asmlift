@@ -62,7 +62,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.54,
+        "rankSeconds": 0.36,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 AbsMax(s32 a0, s32 a1) {\n    if (a0 < 0) a0 = -a0;\n    if (a1 < 0) a1 = -a1;\n    if (a1 < a0) a1 = a0;\n    return a1;\n}\n",
@@ -231,7 +231,7 @@
             "candidates": 5
           }
         },
-        "rankSeconds": 0.72,
+        "rankSeconds": 0.97,
         "withheldCandidates": [
           {
             "variations": [
@@ -455,7 +455,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 1.45,
+        "rankSeconds": 1.12,
         "symbolsUsed": [
           {
             "name": "ewram_end",
@@ -762,7 +762,7 @@
             "candidates": 8
           }
         },
-        "rankSeconds": 3.83,
+        "rankSeconds": 2.75,
         "symbolsUsed": [
           {
             "name": "ewram_end",
@@ -975,7 +975,7 @@
             "candidates": 192
           }
         },
-        "rankSeconds": 5.08,
+        "rankSeconds": 4.19,
         "symbolsUsed": [
           {
             "name": "gInput",
@@ -1188,7 +1188,7 @@
             "withheld": 4
           }
         },
-        "rankSeconds": 0.54,
+        "rankSeconds": 0.45,
         "withheldCandidates": [
           {
             "variations": [
@@ -1446,7 +1446,7 @@
             "withheld": 20
           }
         },
-        "rankSeconds": 2.21,
+        "rankSeconds": 1.92,
         "withheldCandidates": [
           {
             "variations": [
@@ -2063,7 +2063,7 @@
             "candidates": 32
           }
         },
-        "rankSeconds": 5.09,
+        "rankSeconds": 4,
         "symbolsUsed": [
           {
             "name": "gOamFreeIndex",
@@ -2268,7 +2268,7 @@
             "candidates": 16
           }
         },
-        "rankSeconds": 4.38,
+        "rankSeconds": 3.24,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "struct Elem0 { s32 field_0; u8 _pad0[16]; };\nstruct Elem1 { s32 field_0; u8 _pad0[16]; };\nstruct Struct0 { u8 _pad0[104]; u8 field_104; u8 _pad1[2]; u8 field_107; };\nstruct Struct1 { u8 _pad0[305]; u8 field_305; };\nstruct Struct2 { s32 field_0; u8 _pad0[12]; u8 field_16; u8 field_17; u8 field_18; u8 _pad1[31]; u8 field_50; u16 field_52; u8 _pad2[808]; u16 field_862; u8 _pad3[5]; u8 field_869; u8 field_870; };\nvoid PackSaveSector(s32 *a0, struct Struct2 *a1) {\n    struct Elem1 *v0;\n    s32 v6;\n    s32 v2;\n    s32 v4;\n    s32 v7;\n    s16 i;\n    s16 j;\n    s16 k;\n    s16 v1;\n    s16 v3;\n    s16 v5;\n    s16 v8;\n    u8 *v9;\n    s32 v10;\n    u8 *v11;\n    volatile u16 sp48;\n    a0[0] = 1196707404;\n    a0[1] = a0[1] + 1;\n    a0[2] = a1->field_0;\n    i = 0;\n    do {\n        ((u16 *)(a0 + 3))[i] = ((u16 *)((u8 *)a1 + 4))[i];\n        i = (u16)(i + 1);\n    } while ((s16)i <= 5);\n    ((u8 *)a0)[24] = 0;\n    ((u8 *)a0)[25] = a1->field_16;\n    ((u8 *)a0)[26] = a1->field_17;\n    ((u8 *)a0)[27] = a1->field_18;\n    ((u8 *)a0)[28] = 0;\n    sp48 = a1->field_52;\n    v0 = (struct Elem1 *)((u8 *)a1 + 96 + 1 + 3);\n    j = 0;\n    do {\n        ((u16 *)((u8 *)a0 + 30))[j] = ((u16 *)((u8 *)v0 - 80))[j];\n        j = (u16)(j + 1);\n    } while ((s16)j <= 6);\n    k = 0;\n    do {\n        *(u8 *)(s32 *)((u8 *)(11 + a0) + k) = *((u8 *)a1 + 34 + k);\n        k = (u16)(k + 1);\n    } while ((s16)k <= 6);\n    v1 = 0;\n    do {\n        *(51 + (u8 *)a0 + v1) = *(41 + (u8 *)a1 + v1);\n        v1 = (u16)(v1 + 1);\n    } while ((s16)v1 <= 8);\n    v2 = 0;\n    do {\n        v3 = 0;\n        do {\n            *((u8 *)a0 + 62 + (v3 + (v2 << 16 >> 14))) = *(v3 + (v2 << 16 >> 14) + ((u8 *)a1 + 55));\n            v3 = (u16)(v3 + 1);\n        } while ((s16)v3 <= 3);\n        v2 = (u32)((v2 << 16) + (0x80 << 9)) >> 16;\n    } while ((s16)v2 <= 8);\n    *(u8 *)(a0 + 15) = a1->field_50;\n    *(u16 *)((u8 *)a0 + 98) = sp48;\n    *((u8 *)a0 + 61) = *((u8 *)a1 + 51);\n    *((u8 *)a0 + 98 + 2) = *((u8 *)a1 + 96);\n    *((u8 *)a0 + 61 + 40) = *((u8 *)a1 + 51 + 47);\n    *((u8 *)a0 + 98 + 2 + 2) = *((u8 *)a1 + 96 + 1);\n    *((u8 *)a0 + 103) = 0;\n    v4 = 0;\n    do {\n        ((struct Struct0 *)(s32 *)((u8 *)a0 + (s16)v4 * 20))->field_104 = *((u8 *)(struct Struct2 *)((u8 *)a1 + (s16)v4 * 20) + 116);\n        *((u8 *)(s32 *)((u8 *)a0 + (s16)v4 * 20) + 105) = *((u8 *)(struct Struct2 *)((u8 *)a1 + (s16)v4 * 20) + 117);\n        *((u8 *)(s32 *)((u8 *)a0 + (s16)v4 * 20) + 105 + 1) = *((u8 *)(struct Struct2 *)((u8 *)a1 + (s16)v4 * 20) + 119);\n        ((struct Struct0 *)(s32 *)((u8 *)a0 + (s16)v4 * 20))->field_107 = *((u8 *)(struct Struct2 *)((u8 *)a1 + (s16)v4 * 20) + 118);\n        ((struct Elem0 *)((u8 *)a0 + 61 + 40 + 7))[(s16)v4].field_0 = v0[(s16)v4].field_0;\n        v5 = 0;\n        do {\n            *(u16 *)((u8 *)a0 + 98 + 2 + 2 + 10 + ((v5 << 1) + (s16)v4 * 20)) = *(u16 *)((u8 *)a1 + 104 + ((v5 << 1) + (s16)v4 * 20));\n            v5 = (u16)(v5 + 1);\n        } while ((s16)v5 <= 5);\n        v4 = (u32)((v4 << 16) + (0x80 << 9)) >> 16;\n    } while ((s16)v4 <= 9);\n    v6 = 0;\n    do {\n        v7 = 0;\n        do {\n            v8 = 0;\n            do {\n                *(u8 *)(s32 *)((0x98 << 1) + (u8 *)(s32 *)((u8 *)a0 + ((v8 << 2) + (s16)v7 * 20 + (s16)v6 * 80))) = *(u8 *)(struct Struct2 *)((u8 *)(struct Struct2 *)((u8 *)a1 + ((v8 << 2) + (s16)v7 * 20 + (s16)v6 * 80)) + (0x96 << 1));\n                ((struct Struct1 *)(s32 *)((u8 *)a0 + ((v8 << 2) + (s16)v7 * 20 + (s16)v6 * 80)))->field_305 = *((u8 *)(struct Struct2 *)((u8 *)a1 + ((v8 << 2) + (s16)v7 * 20 + (s16)v6 * 80)) + 301);\n                *(u16 *)(s32 *)((0x97 << 1) + 4 + (u8 *)(s32 *)((u8 *)a0 + ((v8 << 2) + (s16)v7 * 20 + (s16)v6 * 80))) = ((u16 *)(struct Struct2 *)((u8 *)a1 + ((v8 << 2) + (s16)v7 * 20 + (s16)v6 * 80)))[151];\n                v8 = (u16)(v8 + 1);\n            } while ((s16)v8 <= 4);\n            v7 = (u32)((v7 << 16) + (0x80 << 9)) >> 16;\n        } while ((s16)v7 <= 3);\n        v6 = (u32)((v6 << 16) + (0x80 << 9)) >> 16;\n    } while ((s16)v6 <= 6);\n    switch (*(u16 *)(struct Struct2 *)((0xd7 << 2) + (u8 *)a1)) {\n        case 1:\n            *(u8 *)(s32 *)((u8 *)a0 + (0xd8 << 2)) = *(u16 *)(struct Struct2 *)((0xd7 << 2) + (u8 *)a1);\n            break;\n        case 2:\n            v9 = (u8 *)a0 + 865;\n            *v9 = 1;\n            break;\n        case 256:\n            v9 = (u8 *)a0 + 866;\n            *v9 = 1;\n            break;\n    }\n    switch (a1->field_862) {\n        case 1:\n            v10 = 0xd8 << 2;\n            *(u8 *)(s32 *)((u8 *)a0 + v10) = 2;\n            break;\n        case 2:\n            *((u8 *)a0 + 865) = a1->field_862;\n            break;\n        case 256:\n            v10 = 866;\n            *(u8 *)(s32 *)((u8 *)a0 + v10) = 2;\n            break;\n    }\n    switch (*(u16 *)(struct Struct2 *)((u8 *)a1 + (0xd8 << 2))) {\n        case 1:\n            v11 = (u8 *)(s32 *)((u8 *)a0 + (0xd8 << 2));\n            *v11 = 4;\n            break;\n        case 2:\n            v11 = (u8 *)a0 + 865;\n            *v11 = 4;\n            break;\n        case 256:\n            v11 = (u8 *)a0 + 866;\n            *v11 = 4;\n            break;\n    }\n    *(u8 *)(s32 *)((u8 *)a0 + (0xd9 << 2)) = *(u8 *)(struct Struct2 *)((u8 *)a1 + (0xd9 << 2));\n    *((u8 *)a0 + 869) = a1->field_869;\n    *((u8 *)a0 + 870) = a1->field_870;\n    *((u8 *)a0 + 871) = 0;\n    a0[218] = GetSaveSectorChecksum(a0);\n}\n",
@@ -2446,19 +2446,19 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.2,
+        "rankSeconds": 0.14,
         "symbolsUsed": [],
-        "outcome": "nonmatch",
-        "source": "struct Struct0 { u8 _pad0[4]; s32 field_4; u8 _pad1[31]; u8 field_39; u8 _pad2[5]; u8 field_45; };\nvoid Player_800D978(struct Struct0 *p) {\n    p->field_4 = p->field_4 & -131073;\n    p->field_39 = 1;\n    Player_StopSong(p, 114);\n    p->field_45 = -16 & p->field_45;\n    Player_8005380(p);\n}\n",
-        "score": 5,
+        "outcome": "match",
+        "source": "struct Struct0 { u8 _pad0[4]; s32 field_4; u8 _pad1[31]; u8 field_39; u8 _pad2[5]; s8 field_45; };\nvoid Player_800D978(struct Struct0 *p) {\n    p->field_4 = p->field_4 & -131073;\n    p->field_39 = 1;\n    Player_StopSong(p, 114);\n    p->field_45 = -16 & p->field_45;\n    Player_8005380(p);\n}\n",
+        "score": 0,
         "maxScore": 27,
         "compileErrors": null,
         "breakdown": {
           "insert": 0,
-          "delete": 2,
+          "delete": 0,
           "replace": 0,
-          "opMismatch": 1,
-          "argMismatch": 2
+          "opMismatch": 0,
+          "argMismatch": 0
         },
         "quality": {
           "score": 100,
@@ -2523,19 +2523,7 @@
         ]
       },
       "note": "A WRITE to a declared bitfield member (`u8 unk2D_0 : 4`). asmlift can only spell a bitfield as a READ of a named global carrying map-declared bitfield facts, so the read-modify-write comes out as a byte-width mask where agbcc masks at int width.",
-      "gapSize": {
-        "decompiler": "asmlift",
-        "score": 5,
-        "maxScore": 27,
-        "ratio": 0.18518518518518517,
-        "kinds": {
-          "insert": 0,
-          "delete": 2,
-          "replace": 0,
-          "opMismatch": 1,
-          "argMismatch": 2
-        }
-      },
+      "gapSize": null,
       "scripts": {
         "m2c": "#!/usr/bin/env bash\n# Reproduce m2c on `Player_800D978` — benchmark function sa3:Player_800D978:agbcc.\nset -euo pipefail\n\n# m2c checkout (https://github.com/matt-kempster/m2c); the benchmark pins commit 708d2d2:\n#   git clone https://github.com/matt-kempster/m2c && git -C m2c checkout 708d2d2cb2698f091a92492b328f73b24209f72d\nM2C_PATH='/path/to/m2c'\n# asmlift checkout — this function's context is the project's own vendored preprocessor\n# output, stored in the repo (referenced rather than embedded — it can be hundreds of KB):\nASMLIFT_PATH='/path/to/asmlift'\n\n# The exact agbcc `.s` text the benchmark fed m2c, verbatim.\ncat > in.s <<'ASM_INPUT'\n@ Generated by gcc 2.9-arm-000512 for Thumb/elf\n\t.code\t16\n.gcc2_compiled.:\n.text\n\t.align\t2, 0\n\t.globl\tPlayer_800D978\n\t.type\t Player_800D978,function\n\t.thumb_func\nPlayer_800D978:\n\tpush\t{r4, lr}\n\tadd\tr4, r0, #0\n\tldr\tr0, [r4, #0x4]\n\tldr\tr1, .L3\n\tand\tr0, r0, r1\n\tstr\tr0, [r4, #0x4]\n\tadd\tr1, r4, #0\n\tadd\tr1, r1, #0x27\n\tmov\tr0, #0x1\n\tstrb\tr0, [r1]\n\tadd\tr0, r4, #0\n\tmov\tr1, #0x72\n\tbl\tPlayer_StopSong\n\tadd\tr2, r4, #0\n\tadd\tr2, r2, #0x2d\n\tldrb\tr1, [r2]\n\tmov\tr0, #0x10\n\tneg\tr0, r0\n\tand\tr0, r0, r1\n\tstrb\tr0, [r2]\n\tadd\tr0, r4, #0\n\tbl\tPlayer_8005380\n\tpop\t{r4}\n\tpop\t{r0}\n\tbx\tr0\n.L4:\n\t.align\t2, 0\n.L3:\n\t.word\t-0x20001\n.Lfe1:\n\t.size\t Player_800D978,.Lfe1-Player_800D978\n\t.comm\tgCamera, 108\t@ 108\n\t.comm\tgUnknown_03001150, 1128\t@ 1128\n\n.text\n\t.align\t2, 0\nASM_INPUT\n\n# The project context the benchmark passed via --context: the VERBATIM vendored blob — this\n# function's translation unit run through the project's own preprocessor without the function, and\n# nothing added (where that preprocessor is CodeWarrior's, every other function body is removed too,\n# because m2c reads only declarations and cannot parse CodeWarrior's inline asm). How much that is\n# varies by project (a full header tree for some, a handful of typedefs for others); the file below\n# is the exact bytes, so read it rather than this comment.\ngunzip -kc \"$ASMLIFT_PATH/apps/benchmark/dataset/real/tu/sa3/ctx-85078b157e07.i.gz\" > ctx.h\n\nargs=(\n  --target gba            # ISA + compiler dialect (selects m2c's code-shape assumptions)\n  --function Player_800D978 # the symbol to decompile from in.s\n  --context ctx.h         # the project context header written above\n  --no-cache              # bypass m2c's on-disk cache — always a fresh run\n)\npython3 \"$M2C_PATH/m2c.py\" \"${args[@]}\" in.s\n",
         "asmlift": "#!/usr/bin/env bash\n# Reproduce asmlift on `Player_800D978` — benchmark function sa3:Player_800D978:agbcc.\nset -euo pipefail\n\n# asmlift checkout — run `pnpm install` there once, with this function's toolchain available\n# (`pnpm bench setup` fetches bench-owned toolchains + pinned project checkouts;\n# apps/benchmark/README lists the env-var overrides; .github/workflows/benchmark.yml shows a\n# complete from-scratch setup):\nASMLIFT_PATH='/path/to/asmlift'\n\n# This function's decomp project — the PINNED benchmark branch (provenance base + one\n# integration commit). Not needed to run this script (inputs are embedded/vendored); to\n# rebuild the project itself:\n#   git clone --branch asmlift-benchmark https://github.com/macabeus/sa3.git sa3\n#   make -C sa3\n#   make -C sa3 asmlift-elf   # derive the symbols ELF (DWARF types-sidecar)\n# SYMBOLS: this row ran WITH the project's symbol map (names + declaration shapes derived\n# from the ELF its decomp.yaml names), vendored at apps/benchmark/dataset/real/tu/sa3/symbols.json.gz\n#   sha256 of the decompressed map JSON: b4789705c5e3224adcef9e62521364d9c70d1e694cf45ad3a7f518f1f8bcb43f\n# Set PROJECT_PATH to your BUILT checkout of the project above (clone recipe in the comments);\n# step 1 then points the scoring config at the checkout's decomp.yaml (tools.asmlift.elf) —\n# the CLI loads the same map, so this run reproduces the row's named spellings. A missing\n# checkout/ELF warns and runs map-less (output may then differ from the row).\nPROJECT_PATH='/path/to/sa3'\n\n# ── Step 1: scoring inputs ───────────────────────────────────────────────────\n# Builds this function's target object (content-cached) and writes a decomp.yaml whose compile\n# command is the benchmark's own toolchain invocation — what --score-against compiles with. That\n# command carries the flags the target and every candidate compile with, and step 1 prints them:\n# the flags of this function's unit, copied from the project's build.\n# --project-root grafts the checkout's tools.asmlift.elf (the symbol map) into that decomp.yaml.\n# (progress goes to stderr so the script's stdout stays purely the decompiled source)\npnpm --dir \"$ASMLIFT_PATH\" bench target sa3:Player_800D978:agbcc --out \"$PWD\" --project-root \"$PROJECT_PATH\" 1>&2\n\n# ── Step 2: the input the benchmark fed asmlift, verbatim ────────────────────\n# The exact agbcc `.s` text.\ncat > in.asm <<'ASM_INPUT'\n@ Generated by gcc 2.9-arm-000512 for Thumb/elf\n\t.code\t16\n.gcc2_compiled.:\n.text\n\t.align\t2, 0\n\t.globl\tPlayer_800D978\n\t.type\t Player_800D978,function\n\t.thumb_func\nPlayer_800D978:\n\tpush\t{r4, lr}\n\tadd\tr4, r0, #0\n\tldr\tr0, [r4, #0x4]\n\tldr\tr1, .L3\n\tand\tr0, r0, r1\n\tstr\tr0, [r4, #0x4]\n\tadd\tr1, r4, #0\n\tadd\tr1, r1, #0x27\n\tmov\tr0, #0x1\n\tstrb\tr0, [r1]\n\tadd\tr0, r4, #0\n\tmov\tr1, #0x72\n\tbl\tPlayer_StopSong\n\tadd\tr2, r4, #0\n\tadd\tr2, r2, #0x2d\n\tldrb\tr1, [r2]\n\tmov\tr0, #0x10\n\tneg\tr0, r0\n\tand\tr0, r0, r1\n\tstrb\tr0, [r2]\n\tadd\tr0, r4, #0\n\tbl\tPlayer_8005380\n\tpop\t{r4}\n\tpop\t{r0}\n\tbx\tr0\n.L4:\n\t.align\t2, 0\n.L3:\n\t.word\t-0x20001\n.Lfe1:\n\t.size\t Player_800D978,.Lfe1-Player_800D978\n\t.comm\tgCamera, 108\t@ 108\n\t.comm\tgUnknown_03001150, 1128\t@ 1128\n\n.text\n\t.align\t2, 0\nASM_INPUT\n\n# The prototypes the benchmark fed asmlift: its callees' arities, void-ness and declared types.\ncat > proto.json <<'PROTO_INPUT'\n{\n  \"Player_StopSong\": {\n    \"params\": [\n      \"Player *\",\n      \"u16\"\n    ],\n    \"returnsVoid\": true\n  },\n  \"Player_8005380\": {\n    \"params\": [\n      \"Player *\"\n    ],\n    \"returnsVoid\": true\n  },\n  \"Player_800D978\": {\n    \"returnsVoid\": true,\n    \"params\": [\n      \"Player *\"\n    ],\n    \"paramNames\": [\n      \"p\"\n    ]\n  }\n}\nPROTO_INPUT\n\n# The project declarations the benchmark lifted this row against (asmlift's --context): the row's\n# vendored unit context, VERBATIM. What it declares decides spellings, e.g. a member of a struct\n# array the project declares is spelled through that array. It is not always the scoring rung\n# step 1 writes as ctx.i, which can be smaller.\ngunzip -kc \"$ASMLIFT_PATH/apps/benchmark/dataset/real/tu/sa3/ctx-85078b157e07.i.gz\" > declarations.i\n\n# ── Step 3: decompile + benchmark-grade scoring ──────────────────────────────\n# (real tier: candidates are scored INSIDE a project context — step 1 materializes ONE rung of\n# the benchmark's escalation ladder next to target.o as ctx.i, and the generated decomp.yaml\n# concatenates it ahead of every candidate. That rung is the one THIS ROW'S PUBLISHED SOURCE\n# stops at — the richest rung on a row asmlift declined — while the harness escalates PER\n# CANDIDATE. So this reproduces the row; it does not reproduce a CHANGED asmlift, whose new\n# candidate may name a project type this rung does not declare. See docs/ranked-repro.md,\n# \"What this vehicle does NOT reproduce\".)\nargs=(\n  in.asm                  # input: the disassembly text above\n  --target agbcc          # frontend + target description (ISA, calling convention, compiler idioms)\n  --name Player_800D978   # the symbol to decompile (multi-function input selects by name)\n  --proto proto.json      # the prototype hints above (callee arities / void-ness)\n  --config decomp.yaml    # the compile command from step 1\n  --context declarations.i # the project declarations above\n  --score-against target.o # rank the candidates, objdiff-score each; exit 0 only on byte-exact\n)\n# the checkout's own asmlift bin — the BUILT bundle, not the repo's TypeScript sources run\n# through a loader. That build output is gitignored, so a fresh clone's first `pnpm install`\n# cannot create this link (it warns `Failed to create bin … ENOENT` and skips it): run\n# `pnpm --filter @asmlift/cli build` in the checkout, then `pnpm install` again.\n\"$ASMLIFT_PATH/node_modules/.bin/asmlift\" \"${args[@]}\"\n"
@@ -2669,7 +2657,7 @@
             "candidates": 210
           }
         },
-        "rankSeconds": 12.38,
+        "rankSeconds": 10.35,
         "symbolsUsed": [
           {
             "name": "gFlags",
@@ -2859,7 +2847,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.49,
+        "rankSeconds": 0.14,
         "symbolsUsed": [
           {
             "name": "gRngPrevValue",
@@ -3055,7 +3043,7 @@
             "candidates": 80
           }
         },
-        "rankSeconds": 8.47,
+        "rankSeconds": 6.13,
         "symbolsUsed": [
           {
             "name": "unkFractions",
@@ -3234,7 +3222,7 @@
             "withheld": 4
           }
         },
-        "rankSeconds": 2.58,
+        "rankSeconds": 2.05,
         "withheldCandidates": [
           {
             "variations": [
@@ -3497,7 +3485,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.56,
+        "rankSeconds": 0.58,
         "symbolsUsed": [
           {
             "name": "gBgOffsetsHBlankPrimary",
@@ -3692,7 +3680,7 @@
             "withheld": 2
           }
         },
-        "rankSeconds": 1.58,
+        "rankSeconds": 1.19,
         "withheldCandidates": [
           {
             "variations": [
@@ -3925,7 +3913,7 @@
             "candidates": 12
           }
         },
-        "rankSeconds": 0.65,
+        "rankSeconds": 0.52,
         "symbolsUsed": [
           {
             "name": "gSineTable",
@@ -4084,7 +4072,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.22,
+        "rankSeconds": 0.14,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void sa2__sub_80838CC(s16 *a0, s16 *a1, u16 *a2) {\n    a2[0] = *(a0 + 3) * *(a1 + 0) + *(a0 + 0) * *(a1 + 3) + *(a0 + 1) * *(a1 + 2) - *(a0 + 2) * *(a1 + 1) >> 10;\n    a2[1] = *(a0 + 3) * *(a1 + 1) - *(a0 + 0) * *(a1 + 2) + *(a0 + 1) * *(a1 + 3) + *(a0 + 2) * *(a1 + 0) >> 10;\n    a2[2] = *(a0 + 3) * *(a1 + 2) + *(a0 + 0) * *(a1 + 1) - *(a0 + 1) * *(a1 + 0) + *(a0 + 2) * *(a1 + 3) >> 10;\n    a2[3] = *(a0 + 3) * *(a1 + 3) - *(a0 + 0) * *(a1 + 0) - *(a0 + 1) * *(a1 + 1) - *(a0 + 2) * *(a1 + 2) >> 10;\n}\n",
@@ -4230,7 +4218,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.22,
+        "rankSeconds": 0.14,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void sa2__sub_808399C(u16 *a0, s16 *a1) {\n    s16 v0;\n    s16 v1;\n    s16 v2;\n    v0 = *(s16 *)(a0 + 0);\n    v1 = *(s16 *)(a0 + 1);\n    v2 = *(s16 *)(a0 + 2);\n    a0[0] = *(s16 *)(a0 + 3) * *(a1 + 0) + *(a1 + 3) * v0 + *(a1 + 2) * v1 - *(a1 + 1) * v2 >> 10;\n    a0[1] = *(s16 *)(a0 + 3) * *(a1 + 1) - *(a1 + 2) * v0 + *(a1 + 3) * v1 + *(a1 + 0) * v2 >> 10;\n    a0[2] = *(s16 *)(a0 + 3) * *(a1 + 2) + *(a1 + 1) * v0 - *(a1 + 0) * v1 + *(a1 + 3) * v2 >> 10;\n    a0[3] = *(s16 *)(a0 + 3) * *(a1 + 3) - *(a1 + 0) * v0 - *(a1 + 1) * v1 - *(a1 + 2) * v2 >> 10;\n}\n",
@@ -4378,7 +4366,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.35,
+        "rankSeconds": 0.43,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 sa2__sub_808558C(u16 a0, u16 a1, u8 a2) {\n    s32 v0;\n    if ((u16)(a1 - a0 & (1 << a2) - 1) > (u32)(1 << a2) >> 1) {\n        v0 = (u16)(a1 - a0 & (1 << a2) - 1) - (1 << a2) << 16;\n    } else {\n        v0 = (u16)(a1 - a0 & (1 << a2) - 1) << 16;\n    }\n    return v0 >> 16;\n}\n",
@@ -4527,7 +4515,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.16,
+        "rankSeconds": 0.26,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 sa2__sub_80855C0(s32 a0, s32 a1, s32 a2, u8 a3) {\n    return a0 - (s32)((s64)a2 * (s64)(a0 - a1) >> a3);\n}\n",
@@ -4672,7 +4660,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.59,
+        "rankSeconds": 0.35,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 sa2__sub_8085654(s32 a0, s32 a1, s32 a2, u8 a3, u8 a4) {\n    s64 v0;\n    s64 v1;\n    do {\n        v0 = (s64)a2 * (s64)(a0 - a1);\n        v1 = v0 >> a3;\n        a0 = a0 - (s32)v1;\n        a4 = (u8)(a4 - 1);\n    } while (a4 != 255);\n    return a0;\n}\n",
@@ -4807,7 +4795,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.17,
+        "rankSeconds": 0.12,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 sa2__sub_80856DC(s32 a0, s32 a1, s32 a2) {\n    return (a0 * 7 + a1 * 6 - a2) / 12;\n}\n",
@@ -4949,7 +4937,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.16,
+        "rankSeconds": 0.1,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 sa2__sub_80856F8(s32 a0, s32 a1, s32 a2) {\n    return (a1 * 6 - a0 + a2 * 7) / 12;\n}\n",
@@ -5084,7 +5072,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.49,
+        "rankSeconds": 0.09,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 sa2__sub_8085714(s32 a0, s32 a1, s32 a2) {\n    return a0 + (a1 << 3) - a2 >> 3;\n}\n",
@@ -5219,7 +5207,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.19,
+        "rankSeconds": 0.11,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 sa2__sub_8085720(s32 a0, s32 a1, s32 a2) {\n    return (a1 << 3) - a0 + a2 >> 3;\n}\n",
@@ -5352,7 +5340,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.18,
+        "rankSeconds": 0.11,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 sa2__sub_8085758(u32 a0, u32 a1) {\n    return a1 - a0;\n}\n",
@@ -5486,7 +5474,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.16,
+        "rankSeconds": 0.11,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 sa2__sub_8085798(s32 a0, s32 a1, s32 a2) {\n    return a2 - a0 + (a2 - a0 >> 1) - (a1 >> 1);\n}\n",
@@ -5620,7 +5608,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.17,
+        "rankSeconds": 0.1,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 sa2__sub_808595C(s32 a0, s32 a1, s32 a2) {\n    return a1 - a0 + (a2 - a1 - (a1 - a0) >> 1);\n}\n",
@@ -5760,7 +5748,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.18,
+        "rankSeconds": 0.11,
         "symbolsUsed": [
           {
             "name": "gRngPrevValue",
@@ -5939,7 +5927,7 @@
             "candidates": 36
           }
         },
-        "rankSeconds": 3.34,
+        "rankSeconds": 2.63,
         "symbolsUsed": [
           {
             "name": "gSio32MultiLoadArea"
@@ -6157,7 +6145,7 @@
             "candidates": 192
           }
         },
-        "rankSeconds": 16.46,
+        "rankSeconds": 15.14,
         "symbolsUsed": [
           {
             "name": "gSio32MultiLoadArea"
@@ -6374,7 +6362,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.52,
+        "rankSeconds": 0.26,
         "symbolsUsed": [
           {
             "name": "gLoadedSaveGame",
@@ -6601,7 +6589,7 @@
             "candidates": 36
           }
         },
-        "rankSeconds": 4,
+        "rankSeconds": 0.88,
         "symbolsUsed": [
           {
             "name": "Player_8005380",
@@ -6764,7 +6752,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.3,
+        "rankSeconds": 0.22,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "struct Struct0 { u8 _pad0[4]; s32 field_4; u8 _pad1[12]; s32 field_20; u16 field_24; u16 field_26; u16 field_28; u8 _pad2[8]; u8 field_38; };\nvoid sub_800F0E8(struct Struct0 *a0) {\n    s32 v0;\n    u8 sp0[8];\n    v0 = sub_8012E18(1, a0, sp0, (u32)sp0 + 4);\n    if (v0 <= 0) {\n        a0->field_4 = a0->field_4 & -13;\n        a0->field_20 = a0->field_20 + (v0 << 8);\n        a0->field_38 = *(u8 *)sp0;\n        a0->field_26 = 0;\n        a0->field_28 = a0->field_24;\n    }\n}\n",
@@ -6963,7 +6951,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.28,
+        "rankSeconds": 0.34,
         "symbolsUsed": [
           {
             "name": "Player_8005380",
@@ -7155,7 +7143,7 @@
             "candidates": 84
           }
         },
-        "rankSeconds": 5,
+        "rankSeconds": 4.97,
         "symbolsUsed": [
           {
             "name": "gStageData",
@@ -7343,7 +7331,7 @@
             "candidates": 26
           }
         },
-        "rankSeconds": 3.67,
+        "rankSeconds": 0.76,
         "symbolsUsed": [
           {
             "name": "gStageData",
@@ -7533,7 +7521,7 @@
             "candidates": 12
           }
         },
-        "rankSeconds": 3.16,
+        "rankSeconds": 0.58,
         "symbolsUsed": [
           {
             "name": "gUnknown_080CF56C"
@@ -7707,7 +7695,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.43,
+        "rankSeconds": 0.28,
         "symbolsUsed": [
           {
             "name": "VramMalloc",
@@ -7941,7 +7929,7 @@
             "withheld": 1920
           }
         },
-        "rankSeconds": 66.9,
+        "rankSeconds": 57.15,
         "withheldCandidates": [
           {
             "variations": [
@@ -63279,7 +63267,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.21,
+        "rankSeconds": 0.13,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "struct Struct0 { u8 _pad0[4]; u16 field_4; u16 field_6; u8 _pad1[8]; s32 field_16; s32 field_20; };\ns32 sub_8060940(struct Struct0 *a0) {\n    u8 sp0[40];\n    s32 *p0;\n    u16 *p1;\n    p0 = (s32 *)sp0;\n    p0[1] = 0;\n    p0[7] = (s32)((u8 *)a0 + 24);\n    p0[4] = a0->field_16;\n    p0[5] = a0->field_20;\n    p1 = (u16 *)sp0;\n    p1[6] = a0->field_4;\n    p1[7] = a0->field_6;\n    p0[0] = 0;\n    ((u8 *)sp0)[8] = 0;\n    return sub_805C280(sp0);\n}\n",
@@ -63462,7 +63450,7 @@
             "candidates": 6
           }
         },
-        "rankSeconds": 0.6,
+        "rankSeconds": 0.65,
         "symbolsUsed": [
           {
             "name": "gCamera",
@@ -63661,7 +63649,7 @@
             "candidates": 16
           }
         },
-        "rankSeconds": 3.35,
+        "rankSeconds": 3.43,
         "symbolsUsed": [
           {
             "name": "gCurTask",
@@ -63818,7 +63806,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.15,
+        "rankSeconds": 0.1,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void sub_806FAFC(u16 *a0, u8 a1) {\n    switch (a1) {\n        case 0:\n        case 1:\n        case 2:\n            *(u8 *)(a0 + 49) = a1;\n            *(u8 *)(a0 + 49 + 20) = a1;\n            a0[24] = a1;\n            break;\n    }\n    *((u8 *)a0 + 99) = 255;\n    *((u8 *)a0 + 99 + 40) = -1;\n}\n",
@@ -64005,7 +63993,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.29,
+        "rankSeconds": 0.4,
         "symbolsUsed": [
           {
             "name": "Task_14_80717EC",
@@ -64156,7 +64144,7 @@
             "candidates": 6
           }
         },
-        "rankSeconds": 2.85,
+        "rankSeconds": 2.44,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "u8 * VerifyFlashSector_Core(u8 *a0, u8 *a1, u32 a2) {\n    s32 v0;\n    if (a2 != 0) {\n        v0 = a2 - 1;\n        while (*a1 == *a0) {\n            a1++;\n            a0++;\n            v0--;\n            if (v0 == -1) return (u8 *)0;\n        }\n        return a1 + 1 - 1;\n    }\n    return (u8 *)0;\n}\n",
@@ -64341,7 +64329,7 @@
             "candidates": 129
           }
         },
-        "rankSeconds": 4.84,
+        "rankSeconds": 4.1,
         "symbolsUsed": [
           {
             "name": "gVramHeapMaxTileSlots",
@@ -64544,7 +64532,7 @@
             "candidates": 216
           }
         },
-        "rankSeconds": 7.69,
+        "rankSeconds": 7.12,
         "symbolsUsed": [
           {
             "name": "ewram_end",

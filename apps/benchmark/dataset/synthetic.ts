@@ -1037,6 +1037,81 @@ export const SYNTHETIC: SynthSpec[] = [
     features: ['struct', 'field', 'mixed-width'],
     toolchains: ALL,
   },
+  // A NARROW READ-MODIFY-WRITE OF ONE MEMBER (raise/storesign.ts, `rmwConstantTakesCellSign`). The
+  // store and the load are the same for an s8 and a u8 member; agbcc's constant is not: an s8 member's
+  // `&= -16` is `mov #16; neg`, a u8's `mov #0xf0`, so the constant is what types the member. The
+  // bitfield row is sa3's `Player_800D978` shape (`u8 lo : 4` cleared): agbcc does it in the byte's
+  // signed mode, and `s8` is a byte-identical spelling of it. The u8 twin pins the other direction.
+  {
+    sym: 'rmws8',
+    src: 'struct S{s32 a;u8 c;s8 b;};\nvoid rmws8(struct S*s){ s->a=0; s->c=1; s->b&=-16; }',
+    features: ['struct', 'field', 'store', 'mixed-width'],
+    toolchains: ['agbcc'],
+    ctx: 'struct S; void rmws8(struct S*);',
+    proto: { rmws8: { returnsVoid: true } },
+  },
+  {
+    sym: 'rmwu8',
+    src: 'struct S{s32 a;u8 c;u8 b;};\nvoid rmwu8(struct S*s){ s->a=0; s->c=1; s->b&=0xf0; }',
+    features: ['struct', 'field', 'store', 'mixed-width'],
+    toolchains: ['agbcc'],
+    ctx: 'struct S; void rmwu8(struct S*);',
+    proto: { rmwu8: { returnsVoid: true } },
+  },
+  {
+    sym: 'rmws8or',
+    src: 'struct S{s32 a;u8 c;s8 b;};\nvoid rmws8or(struct S*s){ s->a=0; s->c=1; s->b|=0x80; }',
+    features: ['struct', 'field', 'store', 'mixed-width'],
+    toolchains: ['agbcc'],
+    ctx: 'struct S; void rmws8or(struct S*);',
+    proto: { rmws8or: { returnsVoid: true } },
+  },
+  {
+    sym: 'rmws16',
+    src: 'struct S{s32 a;u16 c;s16 b;};\nvoid rmws16(struct S*s){ s->a=0; s->c=1; s->b&=-16; }',
+    features: ['struct', 'field', 'store', 'mixed-width'],
+    toolchains: ['agbcc'],
+    ctx: 'struct S; void rmws16(struct S*);',
+    proto: { rmws16: { returnsVoid: true } },
+  },
+  {
+    sym: 'rmwbits',
+    src: 'struct S{s32 a;u8 c;u8 lo:4;u8 hi:4;};\nvoid rmwbits(struct S*s){ s->a=0; s->c=1; s->lo=0; }',
+    features: ['struct', 'field', 'store', 'bitfield'],
+    toolchains: ['agbcc'],
+    ctx: 'struct S; void rmwbits(struct S*);',
+    proto: { rmwbits: { returnsVoid: true } },
+  },
+  // The reading is per cell: two RMWs of one s8 member, each `mov #k; neg`, agree and type it
+  // together; neither is the other's overlapping access.
+  {
+    sym: 'rmws8twice',
+    src: 'void g(void);\nstruct S{s32 a;u8 c;s8 b;};\nvoid rmws8twice(struct S*s){ s->a=0; s->b&=-16; g(); s->b&=-32; }',
+    features: ['struct', 'field', 'store', 'mixed-width'],
+    toolchains: ['agbcc'],
+    ctx: 'void g(void); struct S; void rmws8twice(struct S*);',
+    proto: { g: { params: 0, returnsVoid: true }, rmws8twice: { returnsVoid: true } },
+  },
+  // The RMW's value left in r0 at a void function's return: the declaration says r0 is no return,
+  // so the store is its one reader (agbcc `and r0, r1; strb r0, [r2]; bx lr`). The `proto` states
+  // that void, as a real row's manifest does: the ctx line alone is the context's own entry, which
+  // is soft, and the lift returns r0 under it (raise/storesign.ts `seedRmwCellSigns`).
+  {
+    sym: 'rmws8ret',
+    src: 'extern s8 gB;\nvoid rmws8ret(void){ gB &= -16; }',
+    features: ['global', 'store', 'mixed-width'],
+    toolchains: ['agbcc'],
+    ctx: 'void rmws8ret(void);',
+    proto: { rmws8ret: { returnsVoid: true } },
+  },
+  {
+    sym: 'rmws16ret',
+    src: 'void rmws16ret(s16*p,s32 i){ p[i]&=-16; }',
+    features: ['array', 'store', 'mixed-width'],
+    toolchains: ['agbcc'],
+    ctx: 'void rmws16ret(s16*,s32);',
+    proto: { rmws16ret: { returnsVoid: true } },
+  },
   // A MEMBER PAST THE DISPLACEMENT RANGE, reached through an address the machine materialises first
   // (`adds r3, #38; strb r2, [r3]`; a Thumb byte displacement stops at 31, a halfword's at 62).
   // agbcc stores the member's loaded value in a different order from the cast `*((u8 *)s + 38)`:
@@ -3993,6 +4068,45 @@ export const SYNTHETIC: SynthSpec[] = [
     features: ['value-home'],
     toolchains: ['agbcc'],
     ctx: 's16 argmul(u8 s, s16 x, s16 y);',
+  },
+  // A NARROW PARAMETER READ ONLY SHIFTED RIGHT (raise/extscale.ts, THE SPLIT EXTENSION OF A
+  // PARAMETER): agbcc starts a declared `u16`/`u8` parameter's extension in the prologue (`lsl #16`)
+  // and merges its other half into the use (`lsr #17`), past the call; kleod `DecompressDma`'s
+  // `size >> 1`. The body cast `(u16)n >> 1` puts both shifts after the call: `parshrcast` is the
+  // control that keeps its parameter wide. The other toolchains give the two one object.
+  {
+    sym: 'parshr16',
+    src: 'void g(void);\nvoid parshr16(u32 *p, u16 n){ g(); *p = n >> 1; }',
+    features: ['narrow'],
+    toolchains: ['agbcc'],
+    ctx: 'void g(void);',
+    proto: { g: { params: 0, returnsVoid: true }, parshr16: { returnsVoid: true } },
+  },
+  {
+    sym: 'parshr8',
+    src: 'void g(void);\nvoid parshr8(u32 *p, u8 n){ g(); *p = n >> 3; }',
+    features: ['narrow'],
+    toolchains: ['agbcc'],
+    ctx: 'void g(void);',
+    proto: { g: { params: 0, returnsVoid: true }, parshr8: { returnsVoid: true } },
+  },
+  {
+    sym: 'parshrcast',
+    src: 'void g(void);\nvoid parshrcast(u32 *p, u32 n){ g(); *p = (u16)n >> 1; }',
+    features: ['narrow', 'cast'],
+    toolchains: ['agbcc'],
+    ctx: 'void g(void);',
+    proto: { g: { params: 0, returnsVoid: true }, parshrcast: { returnsVoid: true } },
+  },
+  // The same parameter read three times: one `lsl #16` in the prologue, its plain read taken whole
+  // there (`lsr #16`), and each shifted read merged into its own `lsr` after the call.
+  {
+    sym: 'parshrtwo',
+    src: 'void g(void);\nvoid parshrtwo(u32 *p, u16 n){ g(); p[0] = n >> 1; p[1] = n >> 2; p[2] = n; }',
+    features: ['narrow'],
+    toolchains: ['agbcc'],
+    ctx: 'void g(void);',
+    proto: { g: { params: 0, returnsVoid: true }, parshrtwo: { returnsVoid: true } },
   },
   // No mwcc_242_81 on `hipress`: one of the scored candidates sends mwcc -O4's global optimizer
   // into a non-terminating compile (>15 min CPU-bound on a single cand.c), which would stall
