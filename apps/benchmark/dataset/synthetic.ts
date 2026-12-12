@@ -3985,10 +3985,11 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['ido7.1', 'gcc2.7.2kmc', 'mwcc_242_81'],
     ctx: 's32 bg_area(s32 i);',
   },
-  // ONE NAMED LOAD IN A PRODUCT (target.ts `namedLoadOperandInDefOrder`): agbcc moves the once-set
-  // load of `x` down to its first use and emits it there in operand order, so `x * b[3]` loads `x`
-  // first and `b[3] * x` loads `b[3]` first, while the Thumb `mul` reads the same either way (sa3
-  // sa2__sub_808399C). The later products, behind the store, compile the same in either order.
+  // ONE NAMED LOAD IN A PRODUCT (target.ts `namedLoadOperandInDefOrder`): agbcc moves the load of
+  // `x`, set and used once, down to that use and emits it there in operand order, so `x * b[3]`
+  // loads `x` first and `b[3] * x` loads `b[3]` first, while the Thumb `mul` reads the same either
+  // way (sa3 sa2__sub_808399C). The later products, behind the store, compile the same in either
+  // order.
   {
     sym: 'mulnamed',
     src:

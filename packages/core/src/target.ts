@@ -1259,10 +1259,12 @@ export interface LoadBehaviors {
   defOrderLoadPairs?: boolean;
   // Does a product of a NAMED load (`v = p[0]; ... v * q[3]`) and a fresh load compile to its
   // loads in source operand order, so that `defOrderLoadPairs`' def-order reading holds for it too?
-  // agbcc's does: local-alloc's update_equiv_regs moves a load whose register is set once from
-  // unchanged memory down to its first use, and there the two loads are emitted in operand order
+  // agbcc's does: local-alloc's update_equiv_regs moves a load whose register is set and used once
+  // from unchanged memory down to that use, and there the two loads are emitted in operand order
   // (`v0 * a1[3]` loads `ldrsh r6,[r0,#0]` first, `a1[3] * v0` loads `a1[3]` first) while the Thumb
-  // `mul rd, rm` is the same either way (sa3 sa2__sub_808399C). Only ONE named side: two named
+  // `mul rd, rm` is the same either way (sa3 sa2__sub_808399C). A named load used again stays at
+  // its statement, and there both orders compile to one object: its register is live past the
+  // `mul`, so the destination is the other load's. Only ONE named side: two named
   // values live past a call compile `mov r0, rX; mul r0, rY` with X the LEFT operand, so the
   // machine order is the signal there and def order would be wrong. MEASURED against the same
   // pair at canonical flags: IDO 7.1, gcc 2.7.2 (both builds) and mwcc keep the named load at its

@@ -4463,15 +4463,22 @@ function structureRanked(
       // LIST order), both operand VALUES un-named (see below), and no effect moves (call, marker).
       // Which sides may move is the arithmetic's own decision (structure/pointer-spelling.ts
       // `pointerSide`, load-bearing for the stride rules), so the pair is handed to it.
+      // KNOWN GAP: agbcc expands op0's subtree first and the allocator picks a Thumb `mul`/`and`'s
+      // register order, so an arithmetic or narrow-load operand is in machine order only half the
+      // time (`(a - b) * p[1]` with u8 `p` lifts as `p[1] * (a - b)`, another object). The signal
+      // is the subtree evaluation order `constantFactorProduct` reads; this gate does not read it.
       // ...EXCEPT a product of exactly one named load and an inline load, on a compiler that
       // emits the named load at its first use in operand order (`namedLoadOperandInDefOrder`,
-      // agbcc: local-alloc moves the once-set load down to that use). The named load was moved
-      // there only if nothing between it and the product pins it: no effect and no other
-      // statement in between, in the product's own block. A load the compiler could not move
-      // (a store or a call after it, `v = p[1]; p[1] = x; ... v * q[0]`) or one whose register is
-      // already live sits where the statement put it, and its product's order is the
-      // allocator's; that keeps the machine order. Two named sides keep it too: agbcc copies the
-      // LEFT operand (`mov r0, rX; mul r0, rY`), so the machine order is the signal there.
+      // agbcc: local-alloc moves a load used once down to that use). The named load could have
+      // been moved there only if nothing between it and the product pins it: no effect and no
+      // other statement in between, in the product's own block. A load the compiler could not
+      // move (a store or a call after it, `v = p[1]; p[1] = x; ... v * q[0]`) sits where the
+      // statement put it, and its product's order is the allocator's; that keeps the machine
+      // order. A named load used again after the product also stays at its statement, but the
+      // gate still fires there, harmlessly: its register is live past the `mul`, so the
+      // destination is the inline load's and both orders build one object (measured on agbcc).
+      // Two named sides keep the machine order: agbcc copies the LEFT operand
+      // (`mov r0, rX; mul r0, rY`), so the machine order is the signal there.
       const namedLoadMovedToUse = (prod: Op, named: Op | null | undefined, both: boolean): boolean => {
         if (!namedLoadOperandInDefOrder || both || prod.opcode !== 'mul' || named === null || named === undefined) {
           return false;
