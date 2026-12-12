@@ -51,6 +51,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     // LoadBehaviors
     narrowParamWitness: 'prologue-extension',
     readsStayWhereWritten: true,
+    namedLoadOperandInDefOrder: true,
     reloadsLocalReread: true,
     narrowStoreConstantTakesLvalueType: true,
     rmwConstantTakesCellSign: true,
@@ -67,6 +68,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     foldsPointerAdvance: true,
     pointerIntConversionIsFree: true,
     keepsPointerSumAddend: true,
+    reassociatesConstantOperand: 'evaluation-order',
     plainCharSigned: false,
     roundTripsDoubleLiterals: true,
     // AggregateLayoutBehaviors
@@ -145,6 +147,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     // SpellingBehaviors
     designatedInitializers: true,
     keepsPointerSumAddend: true,
+    reassociatesConstantOperand: 'operand-order',
     plainCharSigned: true,
     contractsFloatProducts: false,
     // AggregateLayoutBehaviors

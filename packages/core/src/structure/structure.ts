@@ -144,6 +144,7 @@ import {
 import { constantImageRefusal } from '../l3/constinit';
 import { firstRejection } from '../l3/gates';
 import { pointerCellValue } from '../l3/ptrcell';
+import { isConstExpr } from '../l3/regspell';
 import { fittedDeclarations } from '../l3/symbol-refs';
 import {
   exprCType,
@@ -360,6 +361,11 @@ class CopyBudgetExceeded extends Error {
 // as it reads the same memory, which is exactly what the existing def→render barrier scan
 // (structure/analysis.ts) already proves before it lets one inline at all.
 const REPEATED_EFFECT = new Set(['call', 'opaque']);
+
+// The commutative, associative ops gcc 2.x's fold-const re-associates around a constant operand
+// (`associate:`, reached from MULT, BIT_AND, BIT_IOR and BIT_XOR; lowerDef `constantOperandProduct`).
+// PLUS/MINUS reach it too, and are not here: their sums are spelled by their own rules.
+const REASSOCIATED_OPS: ReadonlySet<string> = new Set(['mul', 'and', 'or', 'xor']);
 
 /** A CANDIDATE SPELLING MUST NEVER UNLOCK A FUNCTION THE PRIMARY DECLINES. `varName` is not only
  *  how values are spelled — the loop emitters' hazard predicates read it, and several ask "does
@@ -1006,6 +1012,8 @@ function structureRanked(
     designatedInitializers = false,
     strictPointerConversions = false,
     defOrderLoadPairs = true,
+    namedLoadOperandInDefOrder = false,
+    reassociatesConstantOperand,
     anchorConstCopies = false,
     anchorLoopEntryConsts = false,
     littleEndian = true,
@@ -4313,6 +4321,134 @@ function structureRanked(
       };
     }
     if (ARITH_TO_BIN[d.opcode]) {
+      // A PRODUCT WITH A CONSTANT FACTOR, under a compiler whose folder re-associates it
+      // (`reassociatesConstantOperand`, target.ts: gcc 2.x's fold-const builds `(A * C) * B` as
+      // `A * (B * C)` and `A * (B * C)` as `(A * C) * B`), and the same for `&`, `|` and `^` with a
+      // constant operand (REASSOCIATED_OPS; `*` stands for any of them below, the inner op is the
+      // outer's own opcode). The machine tree `mul(X * C, Y)` printed as it is recompiles to
+      // `X * (Y * C)`, another object, so it is printed as one of the two spellings the folder maps
+      // onto it: `Y * C * X` or `X * (Y * C)`. Which one the object reads per compiler: the operand
+      // position of `X * C` in the `mult` (`'operand-order'`), or which side the compiler evaluated
+      // first (`'evaluation-order'`): every inline op of `Y` ahead of every inline op of `X * C` is
+      // `Y * C * X`, every one after is `X * (Y * C)`, and interleaved proves neither, so the
+      // machine tree stays. A word read is evaluated where its ADDRESS is (`ldr r2, =gW` ahead of
+      // `X * C` under `gW * 12 * X`): expand defers the read itself to the multiply, as no extension
+      // forces it into a register. Where `Y` evaluates nothing here — a parameter, a value named in
+      // another block, a word read off a register base (`p[1]`) — the operand position decides as
+      // on `'operand-order'`: both spellings build one object unless the value outlives the product,
+      // and then agbcc copies the LEFT operand into the destination (`mov r0, rY; mul r0, rX`).
+      // Commutative and effect-free only: a 32-bit integer product with no call or marker in it.
+      // A bitwise `X | C` whose X is NARROW (a narrow load or extension, or an expression c-typeck
+      // shortened into a narrow type, such as `q[2] ^ q[3]`) is left as it is: c-typeck
+      // `shorten`s it to the narrow type, so the folder sees a conversion and re-associates nothing
+      // (`(q[2] | 0x30) | p[1]` with u8 `q` compiles as written; a multiply is never shortened).
+      // It reads the operands lowerDef already rendered (`ops`) and renders nothing itself: e() is
+      // not memoized, so a second render per operand would double the work at every level of a
+      // nested product.
+      const constantOperandProduct = (m: Op, ops: readonly [Expr, Expr]): Expr | null => {
+        if (reassociatesConstantOperand === undefined || m.operands.length !== 2) {
+          return null;
+        }
+        const intWord = (t: IrType | undefined): boolean => t?.kind === 'int' && t.width <= 32;
+        // A value C holds in a NARROW type: a narrow read or extension, or an expression c-typeck
+        // shortens into one — a bitwise op whose non-constant operands are all narrow, or a quotient
+        // or remainder of a narrow dividend (`q[2] ^ q[3]`, `q[2] / 3` with u8 `q`). A right shift by
+        // a constant is shortened too, but measured to re-associate as a word on every gcc 2.x, so
+        // it is not one. Over-reading narrow only keeps the machine tree, the spelling without this rule.
+        const narrowMemo = new Map<Value, boolean>();
+        const narrowValue = (o: Value): boolean => {
+          const known = narrowMemo.get(o);
+          if (known !== undefined) {
+            return known;
+          }
+          narrowMemo.set(o, false); // a cycle through a phi is no proof
+          const od = defs.get(o);
+          const operands = od?.operands.filter((q) => defs.get(q)?.opcode !== 'const') ?? [];
+          const narrow =
+            (o.type.kind === 'int' && o.type.width < 32) ||
+            od?.opcode === 'sext' ||
+            od?.opcode === 'zext' ||
+            (od?.opcode === 'load' && (od.attrs.width as number) < 4) ||
+            (od?.opcode === 'aload' && (od.attrs.elemSize as number) < 4) ||
+            ((od?.opcode === 'and' || od?.opcode === 'or' || od?.opcode === 'xor') &&
+              operands.length > 0 &&
+              operands.every((q) => narrowValue(q))) ||
+            ((od?.opcode === 'udiv' || od?.opcode === 'sdiv' || od?.opcode === 'umod' || od?.opcode === 'smod') &&
+              narrowValue(od.operands[0]!));
+          narrowMemo.set(o, narrow);
+          return narrow;
+        };
+        const factorOf = (v: Value, p: Expr): { x: Expr; c: Expr } | null => {
+          if (varName.has(v) || activeSub?.has(v) === true || defs.get(v)?.opcode !== m.opcode || !intWord(v.type)) {
+            return null;
+          }
+          // a constant agbcc stages (`mov r1, #248; lsl r1, #1` renders `248 << 1`) is a constant too
+          if (p.k !== 'bin' || p.op !== ARITH_TO_BIN[m.opcode] || isConstExpr(p.l) === isConstExpr(p.r)) {
+            return null;
+          }
+          // a bitwise op of a NARROW value and a constant is done in the narrow type (c-typeck's
+          // `shorten`), so the folder sees a conversion, not an `X | C` it could re-associate
+          if (m.opcode !== 'mul' && defs.get(v)!.operands.some((o) => narrowValue(o))) {
+            return null;
+          }
+          return isConstExpr(p.r) ? { x: p.l, c: p.r } : { x: p.r, c: p.l };
+        };
+        const [f0, f1] = [factorOf(m.operands[0], ops[0]), factorOf(m.operands[1], ops[1])];
+        if ((f0 === null) === (f1 === null) || !intWord(m.results[0]?.type)) {
+          return null;
+        }
+        const pv = f0 !== null ? m.operands[0] : m.operands[1];
+        const yv = f0 !== null ? m.operands[1] : m.operands[0];
+        const { x, c } = (f0 ?? f1)!;
+        const y = f0 !== null ? ops[1] : ops[0];
+        if (isConstExpr(y) || !intWord(yv.type) || exprHasEffect(x) || exprHasEffect(y)) {
+          return null;
+        }
+        // `mult Y, X*C` is `Y * (X * C)`, folded from `Y * C * X`
+        let yFirst = pv === m.operands[1];
+        if (reassociatesConstantOperand === 'evaluation-order') {
+          const blk = opBlock.get(m);
+          // the positions of the inline ops a value's expression evaluates in `blk`
+          const positions = (v: Value, out: number[], seen: Set<Op>): number[] => {
+            const o = defs.get(v);
+            if (o === undefined || seen.has(o) || o.opcode === 'const' || opBlock.get(o) !== blk) {
+              return out;
+            }
+            if (v !== pv && v !== yv && (varName.has(v) || activeSub?.has(v) === true)) {
+              return out;
+            }
+            seen.add(o);
+            out.push(opIndex.get(o)!);
+            for (const q of o.operands) {
+              positions(q, out, seen);
+            }
+            return out;
+          };
+          const yd = defs.get(yv);
+          const wordRead =
+            (yd?.opcode === 'load' && yd.attrs.width === 4) || (yd?.opcode === 'aload' && yd.attrs.elemSize === 4);
+          // a deferred word read is evaluated where its ADDRESS is: the read itself waits for the multiply
+          const ys =
+            wordRead && opBlock.get(yd) === blk
+              ? yd.operands.reduce((out, q) => positions(q, out, new Set([yd])), [] as number[])
+              : positions(yv, [], new Set());
+          const ps = positions(pv, [], new Set());
+          if (ps.length === 0) {
+            return null;
+          }
+          if (ys.length > 0 && Math.max(...ys) < Math.min(...ps)) {
+            yFirst = true;
+          } else if (ys.length > 0 && Math.max(...ps) < Math.min(...ys)) {
+            yFirst = false;
+          } else if (ys.length > 0) {
+            return null;
+          }
+        }
+        // `Y * C` is a product the asm never built, so it goes through the same table as the outer
+        // one: a Y that renders as a pointer (a pointer global's word) is spelled as its integer.
+        const yc = spellArith(m, y, c, false);
+        return yFirst ? spellArith(m, yc, x, false) : spellArith(m, x, yc, false);
+      };
       const l = e(d.operands[0]);
       const r = d.operands.length === 2 ? e(d.operands[1]) : ({ k: 'const', value: d.attrs.imm as number } as Expr);
       // A `+`/`|` over two IR `const`s that both RENDER as literals is the literal it is. After
@@ -4358,6 +4494,10 @@ function structureRanked(
           return { k: 'const', value };
         }
       }
+      const reassociated = REASSOCIATED_OPS.has(d.opcode) ? constantOperandProduct(d, [l, r]) : null;
+      if (reassociated !== null) {
+        return reassociated;
+      }
       // Commutative LOAD-PAIR operands re-spell in EVALUATION order. A commutative instruction's
       // operand order is an allocator artifact (`mul r0, r0, r2` reads dst-first, so the lift's
       // l/r is whichever load landed in the dst), but the order the compiler EVALUATED the
@@ -4367,10 +4507,37 @@ function structureRanked(
       // be same-block memory reads (a const already has its side; arithmetic defs get combined
       // out of source order — an ldmia-fed add reads def-reordered; cross-block positions do not
       // order evaluation), neither stamped `listOrder` (an ldmia-expanded load's own position is
-      // LIST order), both operand VALUES un-named (see below), and no effect moves (call, marker).
-      // Which sides may move is the arithmetic's own decision (structure/pointer-spelling.ts
-      // `pointerSide`, load-bearing for the stride rules), so the pair is handed to it.
+      // LIST order), both operand VALUES un-named but for one case (see below), and no effect moves
+      // (call, marker). Which sides may move is the arithmetic's own decision
+      // (structure/pointer-spelling.ts `pointerSide`, load-bearing for the stride rules), so the
+      // pair is handed to it.
+      // The named case: a product of exactly one named load and an inline load, on a compiler that
+      // emits the named load at its first use in operand order (`namedLoadOperandInDefOrder`;
+      // agbcc folds a signed narrow local's load into its extension at the first use). Only if
+      // nothing in the product's block pins the load between its def and the product: no effect,
+      // no other statement (`v = p[1]; p[1] = x; ... v * q[0]` keeps the load at its statement and
+      // the allocator's order). A load the compiler kept at its statement (an `int` or unsigned
+      // narrow local) passes too, harmlessly: it is already first in def order, and both source
+      // orders build one object there. Two named sides keep the machine order: agbcc copies the
+      // LEFT operand (`mov r0, rX; mul r0, rY`).
+      // KNOWN GAP: agbcc expands op0's subtree first and the allocator picks a Thumb `mul`/`and`'s
+      // register order, so an arithmetic or narrow-load operand is in machine order only half the
+      // time (`(a - b) * p[1]` with u8 `p` lifts as `p[1] * (a - b)`, another object). The signal
+      // is the subtree evaluation order `constantOperandProduct` reads; this gate does not read it.
+      const namedLoadMovedToUse = (prod: Op, named: Op | null | undefined, both: boolean): boolean => {
+        if (!namedLoadOperandInDefOrder || both || prod.opcode !== 'mul' || named === null || named === undefined) {
+          return false;
+        }
+        const blk = opBlock.get(prod);
+        if (blk === undefined || opBlock.get(named) !== blk) {
+          return false;
+        }
+        const from = opIndex.get(named)!;
+        const to = opIndex.get(prod)!;
+        return from < to && blk.ops.slice(from + 1, to).every((x) => !effectful(x) && !materialize.has(x));
+      };
       const [da, db] = [defs.get(d.operands[0]), defs.get(d.operands[1])];
+      const [na, nb] = [varName.has(d.operands[0]), varName.has(d.operands[1])];
       const loadPairReversed =
         COMMUTATIVE_BIN.has(ARITH_TO_BIN[d.opcode]) &&
         d.operands.length === 2 &&
@@ -4386,9 +4553,8 @@ function structureRanked(
         // its def statement, so re-ordering the reference re-orders nothing and only churns the
         // spelling away from the machine order the allocator saw. An inlined def — a deref, a
         // field, a bare scalar global (whose `var` node lowerDef itself mints) — evaluates at
-        // THIS site, wherever recovery spells it.
-        !varName.has(d.operands[0]) &&
-        !varName.has(d.operands[1]) &&
+        // THIS site, wherever recovery spells it. The one exception is `namedLoadMovedToUse`.
+        ((!na && !nb) || namedLoadMovedToUse(d, na ? da : nb ? db : null, na && nb)) &&
         activeSub?.has(d.operands[0]) !== true &&
         activeSub?.has(d.operands[1]) !== true &&
         !exprHasEffect(l) &&

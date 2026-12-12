@@ -3985,6 +3985,85 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['ido7.1', 'gcc2.7.2kmc', 'mwcc_242_81'],
     ctx: 's32 bg_area(s32 i);',
   },
+  // ONE NAMED LOAD IN A PRODUCT (target.ts `namedLoadOperandInDefOrder`): `x` is a signed narrow
+  // local, so agbcc folds its load into the sign extension at its first use and emits it there in
+  // operand order (an `int` or unsigned narrow `x` would stay at its statement), so `x * b[3]`
+  // loads `x` first and `b[3] * x` loads `b[3]` first, while the Thumb `mul` reads the same either
+  // way (sa3 sa2__sub_808399C). The later products, behind the store, compile the same in either
+  // order.
+  {
+    sym: 'mulnamed',
+    src:
+      'void mulnamed(u16 *a, s16 *b){ s16 x = a[0]; s16 y = a[1];\n' +
+      '  a[0] = ((s16)a[3] * b[0] + x * b[3] + y * b[2]) >> 10;\n' +
+      '  a[1] = ((s16)a[3] * b[1] - x * b[2] + y * b[3]) >> 10; }',
+    features: ['value-home', 'arithmetic', 'narrow'],
+    toolchains: ['agbcc'],
+    ctx: 'void mulnamed(u16 *a, s16 *b);',
+  },
+  // Its control: TWO named values live past a call. agbcc copies the LEFT operand
+  // (`mov r0, rX; mul r0, rY`), so the machine order is the source order and def order is not.
+  {
+    sym: 'mulnamed2',
+    src: 'void h(void);\nint mulnamed2(int *p){ int x = p[0]; int y = p[1]; h(); return y * x + x; }',
+    features: ['value-home', 'arithmetic'],
+    toolchains: ['agbcc'],
+    ctx: 'void h(void);\nint mulnamed2(int *p);',
+    proto: { h: { returnsVoid: true } },
+  },
+  // A PRODUCT WITH A CONSTANT FACTOR (target.ts `reassociatesConstantOperand`): gcc 2.x's fold-const
+  // builds `(Y * C) * X` as `Y * (X * C)`, so the machine tree `mul(X * 20, Y)` printed as it is
+  // recompiles to another object (pokeemerald CalculatePPWithBonus). `mulassoc` evaluates the narrow
+  // load first (`Y * C * X`), `mulassoc2` the shifted mask first (`X * (Y * C)`). IDO and mwcc build
+  // each spelling as written and keep the machine tree.
+  {
+    sym: 'mulassoc',
+    src: 'int mulassoc(u8 *p, int a, int b){ return p[1] + p[1] * 20 * ((a & b) >> 3) / 100; }',
+    features: ['arithmetic', 'narrow'],
+    toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc'],
+    ctx: 'int mulassoc(u8 *p, int a, int b);',
+  },
+  {
+    sym: 'mulassoc2',
+    src: 'int mulassoc2(u8 *p, int a, int b){ return p[1] + ((a & b) >> 3) * (p[1] * 20) / 100; }',
+    features: ['arithmetic', 'narrow'],
+    toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc'],
+    ctx: 'int mulassoc2(u8 *p, int a, int b);',
+  },
+  // The same fold for `&`, `|` and `^` with a constant operand: the machine tree `X & (Y & C)`
+  // printed as it is recompiles to another object on gcc 2.x. `bitassoc`'s mask is a constant
+  // agbcc stages (`mov #248; lsl #1`), `bitassoc2` re-pairs the constant to the other side.
+  // `bitnarrow` is the control: a narrow `q[2] | 0x30` is done in the narrow type (c-typeck
+  // `shorten`), the folder re-pairs nothing, and the machine tree is the source. `bitnarrowx` is
+  // the same control for a narrow EXPRESSION, the `^` of two narrow reads c-typeck shortens too.
+  {
+    sym: 'bitassoc',
+    src: 'int bitassoc(int *p, int a, int b){ return ((a + b) & 0x1f0) & (p[1] >> 3); }',
+    features: ['arithmetic'],
+    toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc'],
+    ctx: 'int bitassoc(int *p, int a, int b);',
+  },
+  {
+    sym: 'bitassoc2',
+    src: 'int bitassoc2(int *p, int a, int b){ return p[1] ^ ((a - b) ^ 0x7f); }',
+    features: ['arithmetic'],
+    toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc'],
+    ctx: 'int bitassoc2(int *p, int a, int b);',
+  },
+  {
+    sym: 'bitnarrow',
+    src: 'int bitnarrow(int *p, u8 *q){ return (q[2] | 0x30) | p[1]; }',
+    features: ['narrow'],
+    toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc'],
+    ctx: 'int bitnarrow(int *p, u8 *q);',
+  },
+  {
+    sym: 'bitnarrowx',
+    src: 'int bitnarrowx(int *p, u8 *q){ return ((q[2] ^ q[3]) & 0x30) & p[1]; }',
+    features: ['narrow'],
+    toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc'],
+    ctx: 'int bitnarrowx(int *p, u8 *q);',
+  },
   {
     sym: 'bg_mix',
     src:

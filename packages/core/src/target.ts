@@ -1257,6 +1257,21 @@ export interface LoadBehaviors {
   // ⇒ true — verified byte-exact on agbcc and IDO; a compiler whose scheduler is shown
   // re-ordering independent loads opts OUT here.
   defOrderLoadPairs?: boolean;
+  // Does a product of a NAMED load (`v = p[0]; ... v * q[3]`) and a fresh load compile to its
+  // loads in source operand order, so that `defOrderLoadPairs`' def-order reading holds for it too?
+  // agbcc's does for a SIGNED NARROW local (`short v = p[0];`, `s8 v = p[0];`), however often it is
+  // read: Thumb sign-extends such a local where it is read as an int, and combine folds the load
+  // into that extension, so the load moves down to the first use and is emitted there in operand
+  // order (`v0 * a1[3]` loads `ldrsh r6,[r0,#0]` first, `a1[3] * v0` loads `a1[3]` first) while the
+  // Thumb `mul rd, rm` is the same either way (sa3 sa2__sub_808399C). An `int` or unsigned narrow
+  // local stays at its statement, where both source orders compile to one object (MEASURED: every
+  // pairing of a u8/s8/u16/s16/int memory read and local, read once and twice). Only ONE named
+  // side: two named values live past a call compile `mov r0, rX; mul r0, rY` with X the LEFT
+  // operand, so def order would be wrong there. MEASURED against the same pair at canonical
+  // flags: IDO 7.1 keeps the named load at its statement, and gcc 2.7.2 (both builds) and mwcc
+  // read the `mult`/`mullw` operand order from the source, which the lift's machine order already
+  // reads. Absent ⇒ a named operand keeps the machine order.
+  namedLoadOperandInDefOrder?: boolean;
   // Does this compiler EMIT a memory read in the block the source SPELLED it in? One direction
   // only: the def-block placement rule (StructureOptions.readsStayWhereWritten) re-spells a read
   // at the block the asm performed it in, which reproduces the asm iff nothing sinks a spelled
@@ -1619,6 +1634,33 @@ export interface SpellingBehaviors {
   // base first, and mwcc_242_81 builds one (the cli matching suite's pointer-spelling.test.ts).
   // Absent ⇒ the integer sum and the integer temp.
   keepsPointerSumAddend?: boolean;
+  // Does the compiler's constant folder RE-ASSOCIATE a commutative op with a constant operand (a
+  // product with a constant factor, and the same for `&`, `|` and `^`), and how does the object say
+  // which spelling it came from? gcc 2.x's fold-const.c (`associate:`, through `split_tree`,
+  // reached from MULT_EXPR, BIT_AND_EXPR, BIT_IOR_EXPR and BIT_XOR_EXPR alike) builds a source
+  // `(A * C) * B` as `A * (B * C)` and a source `A * (B * C)` as `(A * C) * B`, so a machine
+  // product `mul(X * C, Y)` printed as the tree it is, `X * C * Y`, recompiles to `X * (Y * C)`:
+  // another object. Its inverses are `Y * C * X` (folded to `Y * (X * C)`) and `X * (Y * C)`
+  // (folded to `(X * C) * Y`), the same machine tree with the two operands of the outer product in
+  // either order, and the object tells them apart:
+  //   • `'evaluation-order'` (agbcc): expand evaluates the folded product's first operand first.
+  //     A narrow load in `Y` is emitted (with its extension) ahead of `X * C` under `Y * C * X`
+  //     and after it under `X * (Y * C)` (pokeemerald CalculatePPWithBonus loads `pp` first).
+  //     A word load is deferred to the product, so its address load is the one placed: a global's
+  //     `ldr rN, =gW` lands ahead of `X * C` or after it, and a word read off a register base
+  //     (`p[1]`) evaluates nothing ahead and builds one object from both spellings. The Thumb
+  //     `mul` operand order is the allocator's.
+  //   • `'operand-order'` (gcc 2.7.2, both builds): the `mult` operand order is the folded tree's,
+  //     `mult Y, X*C` from `Y * C * X` and `mult X*C, Y` from `X * (Y * C)` (gcc 2.7.2 at -O1 builds
+  //     both from one object where `Y` is a deferred word load; KMC at -O2 keeps them apart).
+  // MEASURED at canonical flags on `p[1] * 20 * ((a & b) >> 3)` and its three re-associations,
+  // and on `((a + b) & 0x1f0) & (p[1] >> 3)` for the bitwise ops: IDO 7.1 and mwcc build each
+  // spelling as written (no re-association), so they leave this absent, and an absent value
+  // prints the machine tree as it is. A round trip (compile, default lift, recompile) of 780
+  // generated probes on agbcc and both gcc 2.7.2 builds moved 791 pairs DIFF to MATCH and none
+  // MATCH to DIFF. Except a NARROW X: c-typeck shortens `X | C` to X's type, so the folder sees a
+  // conversion and leaves the tree as written.
+  reassociatesConstantOperand?: 'evaluation-order' | 'operand-order';
   // Whether a plain `char` is signed, read where a context declares a global `char` and the lift
   // asks whether a narrow read of it agrees with that declaration (structure.ts
   // `storageDisagrees`). The compiler's default, with no flag; `targetFor` applies the flags that
@@ -1853,6 +1895,8 @@ export const ARMV4T_AGBCC: TargetDescription = {
     pointerIntConversionIsFree: true,
     keepsPointerSumAddend: true,
     readsStayWhereWritten: true,
+    namedLoadOperandInDefOrder: true,
+    reassociatesConstantOperand: 'evaluation-order',
     switchBoundCase: 'taken',
     switchArmsFollowLayout: true,
     switchRequiresFrontLoadedTests: true,
@@ -2252,6 +2296,7 @@ export const MIPS_GCC: TargetDescription = {
     narrowStoreConstantTakesLvalueType: true,
     // MEASURED on BOTH toolchains this description serves, the pairs at the field.
     keepsPointerSumAddend: true,
+    reassociatesConstantOperand: 'operand-order',
     aggregateBoundary: 1,
     // MEASURED on BOTH toolchains this description serves, and on ido7.1: the probe at MIPS_IDO's.
     largestAlignment: 8,
