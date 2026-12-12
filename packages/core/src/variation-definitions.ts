@@ -2065,15 +2065,17 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
     summary: "a call argument that narrows another call's result is computed into a local first",
     detail:
       'Where one argument of a call is a narrowing cast of another call, `f((u8)a, (u8)g(x))`, the inner ' +
-      'call is written as its own statement into an `s32` local, `v = g(x); f((u8)a, (u8)v);`. It is ' +
-      'offered only where every other argument reads nothing the inner call could change: constants, ' +
-      'addresses, and parameters or locals whose address is never taken.',
+      'call is written as its own statement into an `s32` local, `v = g(x); f((u8)a, (u8)v);`, placed just ' +
+      'before the statement that holds the outer call, whether that call is the statement itself, its ' +
+      '`return` value or an argument of another call. It is offered only where everything evaluated beside ' +
+      'the outer call reads nothing the inner call could change: constants, addresses, and parameters or ' +
+      'locals whose address is never taken.',
     compilerBehavior:
       "agbcc narrows the nested call's result right after the call, before the other arguments; the split " +
       'spelling narrows the other arguments first. On `pokeemerald:DrawListIndexNumber` only the split ' +
       "spelling gives the target's bytes.",
     offeredWhen: {
-      when: 'A call statement has exactly one argument that narrows a call, and every other argument is call-blind.',
+      when: 'A call in a statement, return or call argument has exactly one argument that narrows a call, and everything else evaluated beside it is call-blind.',
       decidedBy: { symbol: 'splitCallArgs', file: l3('callsplit') },
     },
     example: {

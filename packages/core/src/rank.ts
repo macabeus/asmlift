@@ -2180,8 +2180,9 @@ export function enumerateCandidates(
     // the arm placement is a third program.
     respell(['sinkinit-scoped'], () => sinkInitsIntoScope(sfn));
     // `/callsplit` — a call's one narrowed call argument written as its own statement first,
-    // `v = g(x); f((u8)a, (u8)v);` (l3/callsplit.ts). Offered only where no other argument can
-    // observe the inner call, so the two spellings are one program; the differ referees.
+    // `v = g(x); f((u8)a, (u8)v);` (l3/callsplit.ts), wherever the outer call sits in a statement's
+    // value. Offered only where nothing evaluated beside it can observe the inner call, so the two
+    // spellings are one program; the differ referees.
     respell(['callsplit'], () => splitCallArgs(sfn, prototypes));
     // `/structbase` — a declared struct global's members reached through a pointer local taken at
     // entry, `struct S *p = &gS; p->m` (l3/structbase.ts). Needs the map's layout, so map-less

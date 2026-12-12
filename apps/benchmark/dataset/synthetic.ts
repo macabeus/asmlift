@@ -7515,6 +7515,29 @@ export const SYNTHETIC: SynthSpec[] = [
   // declaring them inside their blocks assemble to the SAME BYTES (`diff` of the two `.s`: empty),
   // so lexical scope is not the discriminator on this compiler and a block-scoped declaration is
   // not what closing this needs. One pseudo assigned three times is one long live range; three
+  // `callnarrowret` — `callnarrow`'s nested call under a `return`, whose outer call's value is the
+  // function's. The compiler fact is the argument list's, not the statement's: `/callsplit`
+  // (l3/callsplit.ts) hoists the inner call to a statement just before the `return`. LADDER, off
+  // this row's own `[score]` table: the nested default 8, `/callsplit` 0.
+  {
+    sym: 'callnarrowret',
+    src:
+      's32 take(u8 a, s32 k, u8 b);\n' +
+      's32 width(s32 c);\n' +
+      's32 callnarrowret(s32 a, s32 c){\n' +
+      '  s32 w;\n' +
+      '  w = width(c + 1);\n' +
+      '  return take(a, 2, w);\n' +
+      '}',
+    features: ['multi-arg', 'narrow'],
+    toolchains: ['agbcc'],
+    ctx: 's32 take(u8 a, s32 k, u8 b); s32 width(s32 c); s32 callnarrowret(s32 a, s32 c);',
+    proto: {
+      take: { params: ['u8', 's32', 'u8'], returns: 's32' },
+      width: { params: ['s32'], returns: 's32' },
+      callnarrowret: { params: ['s32', 's32'], returns: 's32' },
+    },
+  },
   // pseudos are three, and only the second lets the invariant be hoisted into the preheader and
   // held across the loop (`ldr r2, .L12` above `.L4` and `str r0, [r2]` in both arms of the
   // matching build, against a fresh `ldr r3, .L12+0x4` inside each arm at 34). `dmascope2` says
