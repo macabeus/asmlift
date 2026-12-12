@@ -4640,7 +4640,7 @@ figure the peaks above are in, and beside it the same with file-backed resident 
 | `pnpm bench run --tier real --project kleod --jobs 2` (51 rows), one big fan at a time  | 2026-12-04 |     5.06 GB |         5.53 GB | 1,591 s |         2.34 GB |
 
 **One big fan at a time.** The plan a fanned run writes lists the rows whose committed `fanSize`
-is 10,000 or more (`run/queue.ts` `BIG_FAN`; four kleod rows today, the fourth at 11,616, and no
+is 10,000 or more (`run/queue.ts` `BIG_FAN`; four kleod rows today, the fourth at 17,352, and no
 other row above 10,000). A shard claims one of them only while it holds the run directory's
 `heavy-token`, and gives the token back when it asks for its next row. A shard that meets a big fan
 while another shard holds the token passes it over and takes the next other row; once only big
@@ -4725,8 +4725,9 @@ real project it lifts a row of, that project's measured figure (`PEAK_BYTES.swee
 a tenth above the reading below; an unmeasured project at the dearest). A real row is not priced by
 its share. Its cost is its project's context and symbol map: `--project pokeemerald --tier real` is
 68 rows, 3% of the corpus, and peaked at 1.55-1.63 GB, which the share priced at 0.3 GB. To find
-the synthetic share, the sweep scans the artifact's bytes for its row ids. It does not parse the
-artifact: `JSON.parse` of the 63 MB file raises a one-row sweep's peak by ~0.2 GB. A
+the synthetic share, the sweep scans the artifact's bytes for its row ids. It parses only the
+artifact's small index and searches each project file's bytes: `JSON.parse` of the whole artifact
+raises a one-row sweep's peak by ~0.2 GB. A
 `--repeat` sweep keeps its first pass's records through the next and is budgeted at 2.5 GB. A
 scoped `--base` sweep has a floor of its own, 0.45 GB: its parent and the child lifting one side
 are alive at once, so one row against a base tree peaked at 0.39-0.41 GB, over the 0.3 GB floor a
@@ -4773,8 +4774,8 @@ its maximum resident set 1.88 GB and 1.86 GB. What a full bench saves has not be
 
 Most structure settings of a fan rebuild a tree an earlier setting built: the cross doubles for
 every variation, and a variation is inert on most functions. The tree dedup threw those away after
-structuring them. Five variations are now skipped before it — `/flip-branch`, `/flip-join`,
-`/site-sense`, `/merge-names` and `/copy-defpos`. Their options reach `structure()` only through
+structuring them. Six variations are now skipped before it — `/flip-branch`, `/flip-join`,
+`/site-sense`, `/merge-names`, `/copy-defpos` and `/copy-name`. Their options reach `structure()` only through
 `TrackedSettings.read` (`packages/core/src/structure/tracked-settings.ts`), which records the read,
 and a setting whose OFF sibling structured without reading its option is not structured: it would
 run the sibling's steps and build the sibling's tree. It is reported as the tree dedup it would
@@ -4811,10 +4812,10 @@ As bench rows on **2026-12-05**, every field but `rankSeconds` equal to the comm
 (401.2 s of rank time before, the section above), and `--tier real --only WorldMapScreenIsValidPath
 --jobs 1` 50.9 s on its one row (83.6 s before). What a full bench saves has not been measured.
 
-A sixth tracked option is one `STRUCTURE_VARIATIONS` entry naming it (`tracked`) and its reads
+A further tracked option is one `STRUCTURE_VARIATIONS` entry naming it (`tracked`) and its reads
 moved behind `TrackedSettings.read`; the audit over the corpus is what says the reads are all
 there. `packages/core/test/inert-skip-audit.test.ts` keeps a sample of that audit in the gate and
-shows it catches a dropped read of each of the five.
+shows it catches a dropped read of each of them but `/copy-name`.
 
 ### A mid-sized fan's worker starts on its fourth compile
 

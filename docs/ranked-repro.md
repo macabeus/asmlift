@@ -354,7 +354,7 @@ limit and nothing else, so it is **refused** beside a path that compiles nothing
 `--asm`) rather than accepted and dropped.
 
 **A row with no fan says so, and exits 2.** Neither of the ranked path's two calls can be assumed
-to return: on a `declined` row (303 of 1,200) enumeration THROWS on the same gap the published row
+to return: on a `declined` row (426 of 3,797) enumeration THROWS on the same gap the published row
 annotates — `enumerateCandidates` has no annotate mode — and on a `noncompile` row every candidate
 is refused, so there is no ranking to print. Both are answered with `asmlift: [fan] no fan …` and
 exit 2, and the noncompile case prints the whole `[dropped]`/`[withheld]` list first, because on
@@ -395,7 +395,7 @@ command is wrong by more than an order of magnitude at both ends of the tier.
 And on an **unscored** row it is not "the rung this row stopped at" at all: only `match`/`nonmatch`
 rows have a source that pins a rung, so for anything `declined`/`noncompile`/`failed` the caller
 falls back to the **richest** rung unconditionally (`cli.ts`, `publishedAsmliftSource` → `undefined`
-→ `ladder[ladder.length - 1]`) — **172 of the 421 real rows (41%)**, and the archetypal
+→ `ladder[ladder.length - 1]`) — **123 of the 421 real rows (29%)**, and the archetypal
 `/attribute-function` target. `real.ts`'s own comment says that fallback "is wrong whenever
 escalation stopped earlier, because a richer context can REJECT what a poorer one accepts". The
 stdout line names the rung either way and never says which case you are in.
@@ -511,7 +511,8 @@ says which, so say it beside the wall. `ASMLIFT_CANDCACHE=0` compiles every cand
   benchmark published. Four sources, in this order: `--cflags "<flags>"` first and above everything
   else, then the `objdiff.json` unit that defines the function, then the words already in your
   `compiler` command — and, when none of those answers, the toolchain's canonical set, which the
-  run takes WITHOUT refusing. That last one is the case this bullet exists for: it is a silent
+  run takes WITHOUT refusing unless that command takes its flags through `{{flags}}` (then it
+  refuses and asks for `--cflags`). That last one is the case this bullet exists for: it is a silent
   substitution, announced only on the line most readers skip. The run says which source it used, and
   a number quoted without reading that line is a number about an unknown compile:
 

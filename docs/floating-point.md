@@ -247,7 +247,7 @@ grep -rln "kind === 'int'\|kind: 'int'\|case 'int':" packages/core/src | wc -l
 
 **107 discrimination sites across 17 files**, counted at `e8db01a0`. Two of them are named in
 `ir/types.ts` as the reason `intWidth` has exactly one copy: `ir/verify.ts` reads a null width as "not subject to the rule, so
-pass" and `raise/runtime-helpers.ts` reads it as "refuse to fold". A float kind is null-width under
+pass" and `runtime-helpers.ts` reads it as "refuse to fold". A float kind is null-width under
 both readings and lands on opposite policies, so **a new kind reaches the verifier and the
 recogniser together or neither** — the file says so, and this is the first kind that would test it.
 
@@ -325,9 +325,8 @@ lifts `int st3(float a, float b, float *p, float *q){ *p = a * b; *q = a + b; re
 float return that drops the `2` — `fpu-lift.test.ts` pins that function. The return has to be read
 from the value that reaches each `ret`, which is what a function with a conversion or a compare
 already gets (`settleReturnHome`): the home whose value at every return was computed only to be
-returned, the own declaration where neither or both are, and a refusal without one. After it: `frsp` and the int/float conversions, which
-are what a function computing in both precisions needs, and the compares and `bc1t`/`bc1f`, the
-fifth thing §1 named.
+returned, the own declaration where neither or both are, and a refusal without one. After it: `frsp` and the conversions between the precisions, which are what a
+function computing in both precisions needs.
 
 **A double on agbcc is the same type without the file.** agbcc has no FPU and emits every `double`
 operation as a libgcc call over the register pairs a long long uses (`optabs.c:4022`, `thumb.h:632`,
@@ -347,9 +346,10 @@ so a helper's result still in r0 at a guessed call after it, read by nothing but
 that call's argument: `g(a / b)` lifts as `g(a0 / a1)` (`synthetic:divcall:agbcc`), where it once
 lifted as `g();` with the division deleted. Every such call is passed it: `if (c) g(s); else h();`
 and `if (c) g(s); else h(s);` are the same bytes, and lift as the second whichever call the trim
-takes first. A float result handed so to an UNDECLARED callee still declines
-(`synthetic:fcall:agbcc`): C hands such a callee a `float` promoted to a `double`, and the candidate
-declares a callee only from the prototypes it is given. Declared, a `float` parameter is the next one
+takes first. A float result handed so to an UNDECLARED callee is fitted a declaration
+(`synthetic:fcall:agbcc`): C would hand such a callee a `float` promoted to a `double`, so where the
+bytes show no promotion the word crossed as the float itself, and the candidate prints the callee's
+declaration marked `/* fitted */` (`raise/floathelpers.ts` `fitUndeclaredCalls`). Declared, a `float` parameter is the next one
 general word wherever it falls on a target with no FPU, as a `double` is the next two (`proto.ts`
 `declaredCallArgs` `floats`; `synthetic:fcallarg:agbcc`), spelled `float` or a typedef of it (`f32`),
 and a single argument the function hands back is the float it was handed where every return is a
@@ -365,8 +365,7 @@ kept and doubled through `__addsf3`), and `raise/unsigned-float.ts` rewrites tha
 call of the table's `uitofp` entry (`UNSIGNED_TO_SINGLE`, a name no symbol spells), which the fold keeps
 as `(float)(u32)x` (`u2f`) or refuses, and gaps, as it does any helper. Still declined on agbcc: `(double)u` (`optabs.c:3633-3655`, a
 conditional `__adddf3` of 2^32 that joins a 64-bit pair across the diamond, which the Thumb frontend
-refuses), a single-precision literal word, a float loaded from or stored to memory, a float
-result handed to an undeclared callee, and a float carried to the return across an edge — the
+refuses), a single-precision literal word, a float loaded from or stored to memory, and a float carried to the return across an edge — the
 join of `return a < b ? b : a`, or an argument returned with no float use of its own beside one
 that has (`if (a < b) return c; return a;`).
 

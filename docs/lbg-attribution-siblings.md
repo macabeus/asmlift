@@ -123,7 +123,7 @@ Nor can sub_0804C484 become a **real** row as things stand, and the reason is ne
 nor its provenance. The benchmark's pinned kleod checkout (`704fd74`) does carry it, renamed by the
 project's own symbol map to `StreamCmd_SetEntityTransform` in `src/gfx.c` — the same translation
 unit as `LoadBGTilemapData`. It is an `INCLUDE_ASM` stub, so no reference C exists for it, and all
-42 entries in `apps/benchmark/dataset/real/kleod.json` carry a `funcC`. A real row would need
+51 entries in `apps/benchmark/dataset/real/kleod.json` carry a `funcC`. A real row would need
 upstream to decompile it first.
 
 ## Reproduction

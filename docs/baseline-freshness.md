@@ -154,4 +154,5 @@ regenerated the artifact costs seconds.
 
 **Rebase before you regenerate the artifact, never after.** The regenerated artifact is the last
 commit on the branch, and rebasing past it both rewrites the commit it names (verdict 2 in
-`check-artifact-provenance.sh`) and hands you a conflict in a 24 MB JSON file with no merge driver.
+`check-artifact-provenance.sh`) and hands you a conflict in the artifact's per-project JSON files, the largest tens of MB, with no
+merge driver.
