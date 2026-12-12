@@ -7576,6 +7576,50 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'void maskchain(s32 d, s32 *out);',
     proto: { maskchain: { params: ['s32', 's32 *'], returnsVoid: true } },
   },
+  // A DEFAULT, THEN A READ-MODIFY-WRITE OF IT, SET INSIDE AN ARM: `v = K1; if (c) v |= K2;` where
+  // the default sits in an outer `if` (`rmwnest`) or a switch case (`rmwcase`, sa3:sub_804D360's
+  // shape). agbcc keeps both constants and the `orr`, mwcc keeps `li; bne; ori`, so the source
+  // names K1 once and the override reads it; asmlift's default copies the whole `0x80 << 3`
+  // expression into each edge of the merge instead (`v = K1 | K2` / `v = K1`), a different
+  // object. `/merge-home` already spelled the one-`if` form; these rows hold the scope that admits
+  // a default the join's other arms never run (structure/analysis.ts `mergeFeedHomes`). IDO and
+  // gcc 2.7.2 fold the RMW at compile time (`li v0,1024` in the delay slot, then `li v0,3072`) and
+  // kmc if-converts it, so on those three the rows are controls. `rmwnest` on mwcc_242_81 stays
+  // OPEN at 1: the source also writes `v = 0;` above the outer `if`, and `/defsite` cannot anchor
+  // that 0 once `/merge-home` names the default `v0` too, because `anchorConstCopies`
+  // (structure/structure.ts) refuses a merge variable whose name another SSA value claims. Each
+  // half alone is one instruction off (`signed/defsite` 1, `signed/flip-join/merge-home` 2).
+  {
+    sym: 'rmwnest',
+    src:
+      'void rmwnest(s32 c, s32 d, s32 *out){\n' +
+      '  s32 v = 0;\n' +
+      '  if (d) { v = 0x80 << 3; if (c == 2) v |= 0x80 << 4; }\n' +
+      '  out[0] = v; g();\n' +
+      '}',
+    features: ['value-home', 'branch'],
+    toolchains: FIVE,
+    ctx: 'void g(void);\nvoid rmwnest(s32 c, s32 d, s32 *out);',
+    proto: { rmwnest: { params: ['s32', 's32', 's32 *'], returnsVoid: true }, g: { params: 0, returnsVoid: true } },
+  },
+  {
+    sym: 'rmwcase',
+    src:
+      'void rmwcase(s16 a, u16 b, s32 *out){\n' +
+      '  s32 v = 0;\n' +
+      '  switch (a) {\n' +
+      '  case 0: v = 0x80 << 3; if (b == 2) v |= 0x80 << 4; break;\n' +
+      '  case 1: if (b == 2) v = 0x80 << 4; break;\n' +
+      '  case 2: v = 0x80 << 4; if (b == 0) v |= 0x80 << 3; break;\n' +
+      '  case 3: if (b == 0) v = 0x80 << 3; break;\n' +
+      '  }\n' +
+      '  out[0] = v | 0x80 << 5; g();\n' +
+      '}',
+    features: ['value-home', 'switch-arms'],
+    toolchains: FIVE,
+    ctx: 'void g(void);\nvoid rmwcase(s16 a, u16 b, s32 *out);',
+    proto: { rmwcase: { params: ['s16', 'u16', 's32 *'], returnsVoid: true }, g: { params: 0, returnsVoid: true } },
+  },
   // A REGION COPY THAT SURVIVES BECAUSE THE REGION BRANCHES INSIDE ITSELF. `/argcopy`
   // (l3/argcopy.ts) refuses a STRAIGHT-LINE region: one basic block, in which every compiler in
   // the matrix forward-propagates `p = a` and the candidate is a compile that buys nothing. A
