@@ -5,7 +5,8 @@
 //   3. SSA: each value defined once; every use is defined; def dominates use
 //   4. a float value is an operand or result of a float op, a conversion or a compare, or `ret` only
 //      — or a `double` operand of a call whose callee declares one there, or the result of a call
-//      whose callee is declared to return a `float` — and crosses an edge only
+//      whose callee is declared to return a `float`, or the result of a `load` or the value of a
+//      `store` at its own byte width through an address no type contradicts — and crosses an edge only
 //      into a block parameter of its own type; an `fconst` is a double, sixteen hex digits into an f64
 //   5. side data: a fn that carries a write-order record carries one for EVERY block, with every
 //      ordinal inside that block's own write count (ir/core.ts `WriteOrder`)
@@ -53,6 +54,37 @@ function verifyFloatCrossing(op: Op): void {
         : ins[0].kind === 'float' && typeEquals(ins[0], ins[1]) && intWidth(out) === 32;
   if (!ok) {
     throw new VerifyError(`'${op.opcode}' does not take ${ins.map(typeToString).join(', ')} to ${typeToString(out)}`);
+  }
+}
+
+/** A FLOAT IN MEMORY: the result of a `load` or the value of a `store`, never its address, at its own
+ *  byte width (a single or a float of no stated precision 4, a double 8) — and, once recovery has
+ *  typed the address, through a pointee that IS that float at that offset: the float itself, or a
+ *  struct member of that type at `off`. Any other pointee refuses, and that refusal is the point: a
+ *  4-byte access types its base `s32 *` (raise/recover.ts `scalarTypeForAccess`), and a float read
+ *  through it prints as an integer — a compare of two floats compiled as an integer compare, a store
+ *  that converts. Until a pass types the pointee a float, such an access declines here. The array
+ *  forms (`aload`, `astore`) take no float. */
+function verifyFloatAccess(op: Op): void {
+  const [addr, stored] = op.operands;
+  const float = op.opcode === 'load' ? op.results[0].type : stored.type;
+  if (addr.type.kind === 'float' || float.kind !== 'float') {
+    throw new VerifyError(`a float is the address of a '${op.opcode}', not what it moves`);
+  }
+  const bytes = float.width === 64 ? 8 : 4;
+  if (op.attrs.width !== bytes) {
+    throw new VerifyError(
+      `a '${op.opcode}' of ${String(op.attrs.width)} bytes moves a ${typeToString(float)}, which is ${bytes}`,
+    );
+  }
+  if (addr.type.kind === 'ptr') {
+    const to = addr.type.to;
+    const member = to.kind === 'struct' ? to.fields.find((f) => f.off === op.attrs.off)?.type : undefined;
+    if (!typeEquals(to, float) && (member === undefined || !typeEquals(member, float))) {
+      throw new VerifyError(
+        `a '${op.opcode}' moves a ${typeToString(float)} through a ${typeToString(addr.type)} that holds none at ${String(op.attrs.off)}`,
+      );
+    }
   }
 }
 
@@ -326,6 +358,8 @@ export function verify(fn: Fn): void {
             }
           } else if (FLOAT_COMPUTING.has(op.opcode)) {
             verifyFloatCrossing(op);
+          } else if (floats.length > 0 && (op.opcode === 'load' || op.opcode === 'store')) {
+            verifyFloatAccess(op);
           } else if (floats.length > 0 && op.opcode !== 'ret' && !floatsDeclared(op)) {
             throw new VerifyError(`a float value reaches '${op.opcode}', which does not compute on floats`);
           }

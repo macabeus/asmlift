@@ -2,7 +2,7 @@
 // verifier MUST reject; an untested safety net is a claim, not a net. Some cases are
 // constructed as object graphs because they cannot be expressed in well-formed syntax
 // (undefined-use, double-def).
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 
 import { Block, Fn, mkOp, mkValue } from '../src/ir/core';
 import { parse } from '../src/ir/parse';
@@ -236,4 +236,66 @@ test("rejects: an ordinal outside its block's own write count (a fold that moved
 
 test('accepts: a fn with NO record at all — parsed IR is unmeasured, not measured-as-nothing', () => {
   expect(() => verify(parse(MEASURED))).not.toThrow();
+});
+
+// RULE 4, A FLOAT IN MEMORY: the result of a `load` or the value of a `store`, at its own width, and
+// through no address type that says it holds something else. The FPU frontends' load and store
+// (frontend/fpu.ts `fpMemoryOp`) mint them with an unrecovered address; recovery then types a
+// 4-byte access's base `s32 *`, and a float through that pointee would print as an integer.
+describe('rule 4: a float in memory', () => {
+  const load = (addr: string, ty: string, width: number) =>
+    `fn f {\n^bb0(%0: ${addr}):\n  %1: ${ty} = load %0 {off=0, width=${width}, signed=true}\n  ret %1\n}\n`;
+  const store = (addr: string, ty: string, width: number) =>
+    `fn f {\n^bb0(%0: ${addr}, %1: ${ty}):\n  store %0, %1 {off=4, width=${width}}\n  ret\n}\n`;
+
+  test('accepts: a float loaded or stored at its width through an unrecovered address', () => {
+    expect(() => verify(parse(load('unk32', 'f32', 4)))).not.toThrow();
+    expect(() => verify(parse(load('unk32', 'f64', 8)))).not.toThrow();
+    expect(() => verify(parse(store('unk32', 'f32', 4)))).not.toThrow();
+  });
+
+  test('accepts: through a pointer to that float', () => {
+    expect(() => verify(parse(load('f32*', 'f32', 4)))).not.toThrow();
+    expect(() => verify(parse(store('f64*', 'f64', 8)))).not.toThrow();
+  });
+
+  test('rejects: through the s32 pointee recovery gives a word access', () => {
+    expect(() => verify(parse(load('s32*', 'f32', 4)))).toThrow(/moves a f32 through a .*that holds none at 0/);
+    expect(() => verify(parse(store('s32*', 'f32', 4)))).toThrow(/holds none at 4/);
+    expect(() => verify(parse(load('f64*', 'f32', 4)))).toThrow(VerifyError);
+  });
+
+  test('rejects: at a width other than the float', () => {
+    expect(() => verify(parse(load('unk32', 'f32', 8)))).toThrow(/of 8 bytes moves a f32, which is 4/);
+    expect(() => verify(parse(store('unk32', 'f64', 4)))).toThrow(/of 4 bytes moves a f64, which is 8/);
+  });
+
+  test('rejects: a float as the address', () => {
+    expect(() =>
+      verify(parse('fn f {\n^bb0(%0: f32):\n  %1: s32 = load %0 {off=0, width=4, signed=true}\n  ret %1\n}\n')),
+    ).toThrow(/a float is the address of a 'load'/);
+  });
+
+  test('accepts a struct member of that float at the offset, and rejects any other member', () => {
+    const st = T.struct('S', [
+      { name: 'i', off: 0, type: T.s() },
+      { name: 'x', off: 4, type: T.f32() },
+    ]);
+    const fnWith = (off: number) => {
+      const fn = parse(store('unk32', 'f32', 4));
+      fn.blocks[0].params[0].type = T.ptr(st);
+      fn.blocks[0].ops[0].attrs.off = off;
+      return fn;
+    };
+    expect(() => verify(fnWith(4))).not.toThrow();
+    expect(() => verify(fnWith(0))).toThrow(/holds none at 0/);
+  });
+
+  test('rejects: the array forms still take no float', () => {
+    expect(() =>
+      verify(
+        parse('fn f {\n^bb0(%0: unk32, %1: unk32):\n  %2: f32 = aload %0, %1 {elemSize=4, signed=true}\n  ret %2\n}\n'),
+      ),
+    ).toThrow(/a float value reaches 'aload'/);
+  });
 });
