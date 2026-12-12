@@ -230,7 +230,7 @@ export const PRE_RECOVERY_PASSES: PreRecoveryPass[] = [
   // `dce: false` — it removes no op and leaves none without a reader.
   {
     id: 'storesign',
-    run: (fn, self, _opts, target) => seedNarrowStoreSigns(fn, target, declaresVoidReturn(self)),
+    run: (fn, self, _opts, target) => seedNarrowStoreSigns(fn, target, self),
     dce: false,
   },
   { id: 'arrays', run: recognizeArrays, dce: true },

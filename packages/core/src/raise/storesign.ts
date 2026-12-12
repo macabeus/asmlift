@@ -40,6 +40,7 @@
 import { constWord } from '../ir/bits';
 import { Fn, Op, Value, defOpMap } from '../ir/core';
 import { opSig } from '../ir/opcodes';
+import { type FnProto, declaredSigned, declaresVoidReturn } from '../proto';
 import { RMW_CELL_SIGN, type TargetDescription } from '../target';
 
 /** THE view a store's lvalue is seeded at, `width` bytes wide (`width` for a `store`, `elemSize`
@@ -74,10 +75,10 @@ export function storedConstantSign(value: number, width: number): boolean | null
 }
 
 /** Stamp `signed` on every narrow `store` whose stored constant witnesses its lvalue's signedness,
- *  then on every read-modify-write whose constant does ({@link seedRmwCellSigns}). Returns how many
- *  stores it stamped. */
-export function seedNarrowStoreSigns(fn: Fn, target: TargetDescription, returnsVoid: boolean): number {
-  return seedStoredConstantSigns(fn, target) + seedRmwCellSigns(fn, target, returnsVoid);
+ *  then on every read-modify-write whose constant does ({@link seedRmwCellSigns}). `self` is the
+ *  function's own STATED entry, if any. Returns how many stores it stamped. */
+export function seedNarrowStoreSigns(fn: Fn, target: TargetDescription, self?: FnProto): number {
+  return seedStoredConstantSigns(fn, target) + seedRmwCellSigns(fn, target, self);
 }
 
 function seedStoredConstantSigns(fn: Fn, target: TargetDescription): number {
@@ -161,7 +162,13 @@ function seedStoredConstantSigns(fn: Fn, target: TargetDescription): number {
 //   - the load sign-extends and the constant says unsigned: the load's own extension is a reading
 //     too, and the constant does not overrule it;
 //   - the constant's narrow sign bit is clear, or it is neither extension of its low bits
-//     (`storedConstantSign`).
+//     (`storedConstantSign`);
+//   - the cell is addressed off a parameter (plus constant offsets) that the function's own STATED
+//     entry types as a pointer to an integer of the other signedness: `void e(u8 *p) {
+//     ((s8 *)p)[1] &= -16; }` is `mov #16; neg` on agbcc, but the lift spells the parameter's type
+//     from its cells, so the stamp would print `s8 *a0` against the declaration's `u8 *` — a
+//     conflicting-types noncompile where the unstamped `u8 *a0` compiles. The declaration is the
+//     source's word on that pointee; a `s8 *` one agrees and is stamped.
 //
 // THE READING IS PER CELL, not per store: a cell is stamped only when every access through its base
 // that overlaps its bytes says the same thing about it — another RMW of the same cell this stamps
@@ -174,11 +181,13 @@ function seedStoredConstantSigns(fn: Fn, target: TargetDescription): number {
 // so the two refusals are read to a fixed point.
 /** Stamp `signed` on the store and the load of every narrow same-cell read-modify-write whose
  *  constant witnesses the cell's signedness. Returns how many stores it stamped. */
-export function seedRmwCellSigns(fn: Fn, target: TargetDescription, returnsVoid: boolean): number {
+export function seedRmwCellSigns(fn: Fn, target: TargetDescription, self?: FnProto): number {
   if (target.compilerBehaviors.rmwConstantTakesCellSign !== true) {
     return 0;
   }
+  const returnsVoid = declaresVoidReturn(self);
   const defs = defOpMap(fn);
+  const pointeeSign = statedPointeeSigns(fn, self, defs);
   const uses = new Map<Value, number>();
   const bump = (v: Value) => uses.set(v, (uses.get(v) ?? 0) + 1);
   // A `ret`'s operand is no reader where the function is DECLARED void: the frontend returns the
@@ -245,6 +254,10 @@ export function seedRmwCellSigns(fn: Fn, target: TargetDescription, returnsVoid:
       if (signed === null || (load.attrs.signed === true && !signed)) {
         return;
       }
+      const stated = pointeeSign(store.operands[0]);
+      if (stated !== undefined && stated !== signed) {
+        return;
+      }
       const rmw = { store, load, konst: konst.v, signed };
       rmws.set(load, rmw).set(store, rmw);
     });
@@ -295,6 +308,26 @@ export function seedRmwCellSigns(fn: Fn, target: TargetDescription, returnsVoid:
 }
 
 const RMW_OPS: ReadonlySet<string> = new Set(['and', 'or', 'xor']);
+
+/** The signedness the own STATED entry declares for the integer pointee of the parameter an address
+ *  is a constant offset from (`u8 *` ⇒ false, `s8 *` ⇒ true), else `undefined`: no stated typed
+ *  list, an address off no entry parameter, or a pointee that is no integer (`void *`, a struct). */
+function statedPointeeSigns(fn: Fn, self: FnProto | undefined, defs: ReturnType<typeof defOpMap>) {
+  const declared = Array.isArray(self?.params) ? self.params : [];
+  const entry = fn.blocks[0]?.params ?? [];
+  return (address: Value): boolean | undefined => {
+    let v = address;
+    for (let d = defs.get(v); d?.opcode === 'add'; d = defs.get(v)) {
+      const k = d.operands.findIndex((o) => constWord({ defs }, o) !== null);
+      if (k < 0) {
+        break;
+      }
+      v = d.operands[1 - k];
+    }
+    const t = declared[entry.indexOf(v)]?.trim();
+    return t?.endsWith('*') && !t.includes('(') ? declaredSigned(t.slice(0, -1)) : undefined;
+  };
+}
 
 /** The block params (not the entry's: those are the function's parameters) that nothing reads but
  *  a `ret` and the edges into other such params. */

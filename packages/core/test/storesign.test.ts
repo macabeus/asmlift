@@ -91,7 +91,7 @@ test('a store that already carries a signedness keeps it, and the pass reports o
   const fn = liftStamped('f', PAIR, MIPS_GCC, {}, undefined, undefined, undefined);
   const first = fn.blocks[0].ops.find((o) => o.opcode === 'store')!;
   first.attrs.signed = false;
-  expect(seedNarrowStoreSigns(fn, MIPS_GCC, false)).toBe(1);
+  expect(seedNarrowStoreSigns(fn, MIPS_GCC)).toBe(1);
   expect(first.attrs.signed).toBe(false);
   // nothing else moved: the stored values are the same consts
   const defs = defOpMap(fn);
@@ -594,4 +594,32 @@ test('an RMW stamp of a declared-volatile cell keeps its read volatile', () => {
     contextGlobals,
   }).source;
   expect(src).toContain('((volatile s8 *)&gV)[1081] = -2 & ((volatile s8 *)&gV)[1081];');
+});
+
+// agbcc -O2 of `void e(u8 *p) { ((s8 *)p)[1] &= -16; }`: the constant says s8, but the own stated
+// entry types the parameter `u8 *`, and the lift spells the parameter's type from its cells, so a
+// stamp would print `s8 *a0` against the declaration (conflicting types). The declaration's
+// pointee is the source's word; a stated `s8 *` agrees and is stamped.
+test('an RMW off a parameter the stated entry types as a pointer to the other sign is not stamped', () => {
+  const asm = [
+    '\t.code\t16',
+    '.text',
+    '\t.globl\te',
+    '\t.thumb_func',
+    'e:',
+    '\tldrb\tr2, [r0, #0x1]',
+    '\tmov\tr1, #0x10',
+    '\tneg\tr1, r1',
+    '\tand\tr1, r1, r2',
+    '\tstrb\tr1, [r0, #0x1]',
+    '\tbx\tlr',
+    '',
+  ].join('\n');
+  const lift = (pointee: string) =>
+    decompile('e', asm, ARMV4T_AGBCC, { prototypes: { e: { params: [`${pointee} *`], returnsVoid: true } } }).source;
+  expect(lift('u8')).toContain('void e(u8 *a0) {\n    a0[1] = -16 & a0[1];\n');
+  expect(lift('const unsigned char')).toContain('void e(u8 *a0) {');
+  expect(lift('s8')).toContain('void e(s8 *a0) {\n    a0[1] = -16 & a0[1];\n');
+  // `void *` states no integer pointee: the constant's reading stands
+  expect(lift('void')).toContain('void e(s8 *a0) {');
 });
