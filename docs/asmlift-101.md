@@ -484,13 +484,13 @@ s32 clamp0(s32 a0) {
 **Scoring** (needs the real toolchain; `@asmlift/cli`): compile that C with agbcc, objdiff it
 against the original object → score 0, byte-exact match.
 
-**And when it can't?** Take `fcmp`, a corpus test function whose comparison is a float one. MIPS
-puts the result of `c.lt.s` in a coprocessor condition code and branches on it with `bc1f`, and
-that condition code is not modelled:
+**And when it can't?** Take `fsqrt`, a MIPS function that takes a double-precision square root
+with `sqrt.d`. That instruction reads and writes the floating-point register file, and the MIPS
+frontend does not model it:
 
 ```
-FrontendUnsupportedError: cannot lift 'fcmp': floating-point condition-code
-branch 'bc1f' at 0x8 — the FP condition code is not modelled
+FrontendUnsupportedError: cannot lift 'fsqrt @0x0': unmodelled floating-point instruction
+'sqrt.d' — it uses the floating-point register file ($f0, $f12), which this frontend does not model
 ```
 
 Typed error, precise location, honest reason. In annotate mode the same gap becomes an
