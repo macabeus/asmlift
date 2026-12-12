@@ -92,7 +92,7 @@ const KEEP_ADDRESSES = { addresses: false } as const;
 const FLIP: Record<string, string> = { '<': '>=', '<=': '>', '>': '<=', '>=': '<', '==': '!=', '!=': '==' };
 
 /** A const-only tree of depth ≥ 1 (`128 << 9`, `-(1 << 4)`) — the staged-constant shape. */
-function isConstExpr(e: Expr): boolean {
+export function isConstExpr(e: Expr): boolean {
   switch (e.k) {
     case 'const':
       return true;

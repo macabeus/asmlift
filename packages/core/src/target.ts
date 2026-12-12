@@ -1639,9 +1639,10 @@ export interface SpellingBehaviors {
   // base first, and mwcc_242_81 builds one (the cli matching suite's pointer-spelling.test.ts).
   // Absent ⇒ the integer sum and the integer temp.
   keepsPointerSumAddend?: boolean;
-  // Does the compiler's constant folder RE-ASSOCIATE a product with a constant factor, and how does
-  // the object say which spelling it came from? gcc 2.x's fold-const.c (`associate:`, through
-  // `split_tree`) builds a source `(A * C) * B` as `A * (B * C)` and a source `A * (B * C)` as
+  // Does the compiler's constant folder RE-ASSOCIATE a commutative op with a constant operand (a
+  // product with a constant factor, and the same for `&`, `|` and `^`), and how does the object say
+  // which spelling it came from? gcc 2.x's fold-const.c (`associate:`, through `split_tree`,
+  // reached from MULT_EXPR, BIT_AND_EXPR, BIT_IOR_EXPR and BIT_XOR_EXPR alike) builds a source `(A * C) * B` as `A * (B * C)` and a source `A * (B * C)` as
   // `(A * C) * B`, so a machine product `mul(X * C, Y)` printed as the tree it is, `X * C * Y`,
   // recompiles to `X * (Y * C)`: another object. Its inverses are `Y * C * X` (folded to
   // `Y * (X * C)`) and `X * (Y * C)` (folded to `(X * C) * Y`), the same machine tree with the two
@@ -1656,8 +1657,14 @@ export interface SpellingBehaviors {
   //     both from one object where `Y` is a deferred word load; KMC at -O2 keeps them apart).
   // MEASURED at canonical flags on `p[1] * 20 * ((a & b) >> 3)` and its three re-associations:
   // IDO 7.1 and mwcc build each spelling as written (no re-association), so they leave this
-  // absent, and an absent value prints the machine tree as it is.
-  reassociatesConstantFactor?: 'evaluation-order' | 'operand-order';
+  // absent, and an absent value prints the machine tree as it is. The same split holds for `&`, `|`
+  // and `^` (`((a + b) & 0x1f0) & (p[1] >> 3)`: the machine tree recompiles to another object on
+  // agbcc and both gcc 2.7.2 builds and to the same one on IDO and mwcc), and the same signal reads
+  // the spelling: a round trip (compile, default lift, recompile) of 780 generated probes, 600
+  // bitwise and 180 products, on agbcc and both gcc 2.7.2 builds moved 791 pairs DIFF to MATCH and
+  // none MATCH to DIFF. Except a NARROW X: c-typeck shortens `X | C` to X's type, so the folder
+  // sees a conversion and leaves the tree as written.
+  reassociatesConstantOperand?: 'evaluation-order' | 'operand-order';
   // Whether a plain `char` is signed, read where a context declares a global `char` and the lift
   // asks whether a narrow read of it agrees with that declaration (structure.ts
   // `storageDisagrees`). The compiler's default, with no flag; `targetFor` applies the flags that
@@ -1893,7 +1900,7 @@ export const ARMV4T_AGBCC: TargetDescription = {
     keepsPointerSumAddend: true,
     readsStayWhereWritten: true,
     namedLoadOperandInDefOrder: true,
-    reassociatesConstantFactor: 'evaluation-order',
+    reassociatesConstantOperand: 'evaluation-order',
     switchBoundCase: 'taken',
     switchArmsFollowLayout: true,
     switchRequiresFrontLoadedTests: true,
@@ -2293,7 +2300,7 @@ export const MIPS_GCC: TargetDescription = {
     narrowStoreConstantTakesLvalueType: true,
     // MEASURED on BOTH toolchains this description serves, the pairs at the field.
     keepsPointerSumAddend: true,
-    reassociatesConstantFactor: 'operand-order',
+    reassociatesConstantOperand: 'operand-order',
     aggregateBoundary: 1,
     // MEASURED on BOTH toolchains this description serves, and on ido7.1: the probe at MIPS_IDO's.
     largestAlignment: 8,

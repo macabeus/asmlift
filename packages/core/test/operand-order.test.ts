@@ -180,7 +180,7 @@ test('agbcc: a named load an effect pins ahead of its product keeps the machine 
 // `A * (B * C)` and `A * (B * C)` into `(A * C) * B`, so the machine tree `mul(X * C, Y)` printed
 // as it is recompiles to another object; it is printed as the spelling the folder maps onto it
 // (pokeemerald CalculatePPWithBonus: `pp * 20 * M`). Which of the two the object reads per compiler
-// (`reassociatesConstantFactor`): agbcc, the side evaluated first; gcc 2.7.2, the mult operand order.
+// (`reassociatesConstantOperand`): agbcc, the side evaluated first; gcc 2.7.2, the mult operand order.
 const productWith = (first: 'y' | 'x', yLeft: boolean): string => {
   const y = '  %3: s32 = load %0 {off=1, signed=false, width=1}\n';
   const x = '  %4: s32 = and %1, %2\n  %5: s32 = const {value=20}\n  %6: s32 = mul %4, %5\n';
@@ -239,7 +239,7 @@ gpm2:
 });
 
 test('a deep nested product renders each operand once, not twice per level', { timeout: 20000 }, () => {
-  // `p[0] * p[1] * ... * p[21]`: every level is a mul of a mul, which constantFactorProduct tests
+  // `p[0] * p[1] * ... * p[21]`: every level is a mul of a mul, which constantOperandProduct tests
   // for a constant factor. Rendering the operand again for that test doubled the work per level
   // (2^21 renders here), so this lift took over 10 s; reading lowerDef's own renders takes ms.
   const n = 22;
@@ -260,9 +260,65 @@ test('a deep nested product renders each operand once, not twice per level', { t
   expect(src).toContain(`a0[${n - 1}];`);
 });
 
+// The same fold-const `associate:` re-pairs `&`, `|` and `^` with a constant operand: the machine
+// tree `or(X | C, Y)` printed as it is recompiles to another object on gcc 2.x.
+const bitwiseWith = (op: 'and' | 'or' | 'xor', first: 'y' | 'x', yLeft: boolean, narrowX = false): string => {
+  const y = '  %3: s32 = load %0 {off=1, signed=false, width=1}\n';
+  const x = narrowX
+    ? '  %4: s32 = load %0 {off=2, signed=false, width=1}\n  %5: s32 = const {value=48}\n  %6: s32 = ' +
+      `${op} %4, %5\n`
+    : `  %4: s32 = add %1, %2\n  %5: s32 = const {value=48}\n  %6: s32 = ${op} %4, %5\n`;
+  return `fn cbit {
+^bb0(%0: unk32, %1: s32, %2: s32):
+${first === 'y' ? y + x : x + y}  %7: s32 = ${op} ${yLeft ? '%3, %6' : '%6, %3'}
+  ret %7
+}`;
+};
+
+test('agbcc and gcc 2.7.2: `&`, `|` and `^` with a constant operand re-spell as a product does', () => {
+  const agbcc = structureOptionsFor(ARMV4T_AGBCC, false);
+  const gcc = structureOptionsFor(MIPS_GCC, false);
+  for (const [op, tok] of [
+    ['and', '&'],
+    ['or', '|'],
+    ['xor', '^'],
+  ] as const) {
+    for (const yLeft of [true, false]) {
+      expect(emitWith(bitwiseWith(op, 'y', yLeft), agbcc)).toContain(`return a0[1] ${tok} 48 ${tok} a1 + a2;`);
+      expect(emitWith(bitwiseWith(op, 'x', yLeft), agbcc)).toContain(`return a1 + a2 ${tok} (a0[1] ${tok} 48);`);
+    }
+    expect(emitWith(bitwiseWith(op, 'y', true), gcc)).toContain(`return a0[1] ${tok} 48 ${tok} a1 + a2;`);
+    expect(emitWith(bitwiseWith(op, 'y', false), gcc)).toContain(`return a1 + a2 ${tok} (a0[1] ${tok} 48);`);
+  }
+});
+
+test('a bitwise op of a NARROW value and a constant keeps the machine tree: c-typeck shortens it', () => {
+  // `(q[2] | 0x30) | p[1]` with u8 `q` is done in the narrow type, and the folder re-pairs nothing
+  for (const target of [ARMV4T_AGBCC, MIPS_GCC]) {
+    const src = emitWith(bitwiseWith('or', 'y', false, true), structureOptionsFor(target, false));
+    expect(src).toContain('return a0[2] | 48 | a0[1];');
+  }
+});
+
+test('agbcc: a constant it stages (`248 << 1`) is a constant operand too', () => {
+  // the machine tree `(a1 + a2 & 248 << 1) & a0[1]`, X evaluated first: `X & (Y & C)`
+  const ir = `fn cstaged {
+^bb0(%0: unk32, %1: s32, %2: s32):
+  %3: s32 = add %1, %2
+  %4: s32 = const {value=248}
+  %5: s32 = const {value=1}
+  %6: s32 = shl %4, %5
+  %7: s32 = and %3, %6
+  %8: s32 = load %0 {off=1, signed=false, width=1}
+  %9: s32 = and %8, %7
+  ret %9
+}`;
+  expect(emitWith(ir, structureOptionsFor(ARMV4T_AGBCC, false))).toContain('return a1 + a2 & (a0[1] & 248 << 1);');
+});
+
 test('ido and mwcc do not re-associate: the machine tree prints as it is', () => {
   for (const target of [MIPS_IDO, PPC_MWCC]) {
-    expect(target.compilerBehaviors.reassociatesConstantFactor).toBeUndefined();
+    expect(target.compilerBehaviors.reassociatesConstantOperand).toBeUndefined();
     const src = emitWith(productWith('y', false), structureOptionsFor(target, false));
     expect(src).toContain('return (a1 & a2) * 20 * a0[1];');
   }

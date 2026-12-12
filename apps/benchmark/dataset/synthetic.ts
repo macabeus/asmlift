@@ -4011,7 +4011,7 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'void h(void);\nint mulnamed2(int *p);',
     proto: { h: { returnsVoid: true } },
   },
-  // A PRODUCT WITH A CONSTANT FACTOR (target.ts `reassociatesConstantFactor`): gcc 2.x's fold-const
+  // A PRODUCT WITH A CONSTANT FACTOR (target.ts `reassociatesConstantOperand`): gcc 2.x's fold-const
   // builds `(Y * C) * X` as `Y * (X * C)`, so the machine tree `mul(X * 20, Y)` printed as it is
   // recompiles to another object (pokeemerald CalculatePPWithBonus). `mulassoc` evaluates the narrow
   // load first (`Y * C * X`), `mulassoc2` the shifted mask first (`X * (Y * C)`). IDO and mwcc build
@@ -4029,6 +4029,32 @@ export const SYNTHETIC: SynthSpec[] = [
     features: ['arithmetic', 'narrow'],
     toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc'],
     ctx: 'int mulassoc2(u8 *p, int a, int b);',
+  },
+  // The same fold for `&`, `|` and `^` with a constant operand: the machine tree `X & (Y & C)`
+  // printed as it is recompiles to another object on gcc 2.x. `bitassoc`'s mask is a constant
+  // agbcc stages (`mov #248; lsl #1`), `bitassoc2` re-pairs the constant to the other side.
+  // `bitnarrow` is the control: a narrow `q[2] | 0x30` is done in the narrow type (c-typeck
+  // `shorten`), the folder re-pairs nothing, and the machine tree is the source.
+  {
+    sym: 'bitassoc',
+    src: 'int bitassoc(int *p, int a, int b){ return ((a + b) & 0x1f0) & (p[1] >> 3); }',
+    features: ['arithmetic'],
+    toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc'],
+    ctx: 'int bitassoc(int *p, int a, int b);',
+  },
+  {
+    sym: 'bitassoc2',
+    src: 'int bitassoc2(int *p, int a, int b){ return p[1] ^ ((a - b) ^ 0x7f); }',
+    features: ['arithmetic'],
+    toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc'],
+    ctx: 'int bitassoc2(int *p, int a, int b);',
+  },
+  {
+    sym: 'bitnarrow',
+    src: 'int bitnarrow(int *p, u8 *q){ return (q[2] | 0x30) | p[1]; }',
+    features: ['arithmetic', 'narrow'],
+    toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc'],
+    ctx: 'int bitnarrow(int *p, u8 *q);',
   },
   {
     sym: 'bg_mix',

@@ -194,9 +194,10 @@ export interface StructureOptions extends ArithCompilerFacts {
   // behavior of the same name says which compiler emits the named load at its first use, in
   // operand order).
   namedLoadOperandInDefOrder?: boolean;
-  // The compiler's constant folder re-associates a product with a constant factor, and which
-  // object signal says the spelling (the compiler behavior of the same name).
-  reassociatesConstantFactor?: 'evaluation-order' | 'operand-order';
+  // The compiler's constant folder re-associates a commutative op (`*`, `&`, `|`, `^`) with a
+  // constant operand, and which object signal says the spelling (the compiler behavior of the same
+  // name).
+  reassociatesConstantOperand?: 'evaluation-order' | 'operand-order';
   // Anchor a constant merge copy at its const op's ORIGINAL position instead of at the CFG edge:
   // `movs r9, #0` at entry ahead of a single-armed overwrite emits as a pre-initialization above
   // the `if`, not as its else-arm. A differ-refereed candidate variation (rank.ts `/defsite`), never a
