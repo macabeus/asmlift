@@ -87,6 +87,36 @@ export function globalByteBase(e: Expr): { name: string; residual: Expr } | null
  *  (`*(s8 *)((u32)sp0 + 3 + a0)`). `off` is the access's own displacement, summed into the same
  *  trailing constant. */
 export function nestedGlobalOf(e: Expr, width: number, off: number): { name: string; idx: Expr } | null {
+  const sum = nestedSum(e, off);
+  if (sum === null || sum.bias % width !== 0) {
+    return null;
+  }
+  const idx = sum.runtime === null ? { k: 'const' as const, value: 0 } : elementIndex(sum.runtime, width);
+  return idx === null ? null : { name: sum.name, idx: addOffset(idx, sum.bias / width) };
+}
+
+/** {@link nestedGlobalOf} before the division into elements: the one address in a `+` sum of any
+ *  depth and the BYTE residual beside it — the sum's runtime terms in order, then its constants and
+ *  `off` as one trailing term — for {@link subscriptsFromExtents}, which reads a row off the terms.
+ *  `(u32)sp0 + 2 + (i << 2)` is `sp0` and `(i << 2) + 2`. */
+export function nestedByteBase(e: Expr, off: number): { name: string; residual: Expr } | null {
+  const sum = nestedSum(e, off);
+  if (sum === null) {
+    return null;
+  }
+  const { name, runtime, bias } = sum;
+  const residual: Expr =
+    runtime === null
+      ? { k: 'const', value: bias }
+      : bias === 0
+        ? runtime
+        : { k: 'bin', op: '+', l: runtime, r: { k: 'const', value: bias } };
+  return { name, residual };
+}
+
+/** The one flattening both read: the sum's one address, its runtime terms in order (null for
+ *  none), and its constants summed with `off`. */
+function nestedSum(e: Expr, off: number): { name: string; runtime: Expr | null; bias: number } | null {
   const terms: Expr[] = [];
   const flatten = (x: Expr): void => {
     if (x.k === 'bin' && x.op === '+') {
@@ -106,11 +136,7 @@ export function nestedGlobalOf(e: Expr, width: number, off: number): { name: str
   const runtime = rest
     .filter((x) => x.k !== 'const')
     .reduce<Expr | null>((l, r) => (l === null ? r : { k: 'bin', op: '+', l, r }), null);
-  if (bias % width !== 0) {
-    return null;
-  }
-  const idx = runtime === null ? { k: 'const' as const, value: 0 } : elementIndex(runtime, width);
-  return idx === null ? null : { name: addrIn(at[0])!.name, idx: addOffset(idx, bias / width) };
+  return { name: addrIn(at[0])!.name, runtime, bias };
 }
 
 // THE one gate on the BARE-NAME array-global spelling (`gSym[i]` rather than `((T *)&gSym)[i]`),
@@ -258,7 +284,9 @@ function scaledBy(t: Expr, stride: number): Expr | null {
  *  leading stride is not strictly larger than the one below it (an extent of 1 makes two
  *  positions indistinguishable, so the split would be a guess); NO term is a non-constant
  *  multiple of a leading stride (there is nothing to recover and today's answer already spells
- *  the same address); or what remains does not divide into whole elements.
+ *  the same address) — unless `needRecovered` is false, as for a frame array declared by its rows
+ *  (structure.ts `framePartDecls`), whose flat `sp0[i]` would be a row, exactly the array MEMBER's
+ *  case in {@link subscriptsFromExtents}; or what remains does not divide into whole elements.
  *
  *  It does NOT refuse an unknown OUTERMOST extent (`dims: [null, 0x400]` — 8 symbols across the
  *  six vendored maps), and that is deliberate rather than an omission: only the INNER extents
@@ -272,6 +300,7 @@ export function declaredSubscripts(
   residual: Expr,
   width: number,
   signed: boolean,
+  needRecovered = true,
 ): { lead: Expr[]; idx: Expr } | null {
   if (!bareArrayElement(si, width, signed)) {
     return null;
@@ -280,7 +309,7 @@ export function declaredSubscripts(
   if (inner === null || inner.length === 0) {
     return null;
   }
-  return subscriptsFromExtents(inner, residual, width, true);
+  return subscriptsFromExtents(inner, residual, width, needRecovered);
 }
 
 /** THE split of a BYTE residual into a multidimensional array's subscripts, shared by the two

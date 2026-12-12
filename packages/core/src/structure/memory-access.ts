@@ -40,6 +40,7 @@ import {
   globalByteBase,
   globalOf,
   memberQualsAllow,
+  nestedByteBase,
   nestedGlobalOf,
   ptrMemberDecl,
   structMemberRead,
@@ -215,6 +216,14 @@ export function laddrType(op: Op): IrType {
   // …and a proven PART is declared with the element its accesses agree on, where they do
   // (frame-objects.ts `stampPartElements`): `elem` bytes, negative for a signed narrow one
   const partElem = op.attrs.elem as number | undefined;
+  // …and a lone array whose rows its accesses witness (frame-objects.ts `stampRows`) is declared
+  // by them, `cols` elements each
+  const cols = op.attrs.cols as number | undefined;
+  if (cols !== undefined) {
+    const w = Math.abs(partElem ?? 1);
+    const elem = scalarTypeForAccess(w, (partElem ?? 1) < 0);
+    return T.array(T.array(elem, cols), (op.attrs.count as number) / w / cols);
+  }
   if (partElem !== undefined) {
     const w = Math.abs(partElem);
     return T.array(scalarTypeForAccess(w, partElem < 0), (op.attrs.count as number) / w);
@@ -474,12 +483,14 @@ function spellablePointee(
  *  `structFieldInnerExtents`, `declaredArrayShape`, `subscriptsFromExtents`), so building that Ctx
  *  would run all of it on inputs the earlier gates reject.
  *
- *  A THIRD ROUTE TO THE SAME LEGALIZATION, deliberately not taken: peel `lead.length` array levels
- *  off the WALKED base type before the stride check, needing neither `baseElem` nor the global
- *  path's env lie (`noteGlobal(name, T.ptr(elem))`) — both of which exist only because
- *  `derefStrideOk` asks a SINGLE-subscript question of a node carrying `lead.length + 1`
- *  subscripts. It needs `gPtr` typed in the print env, a bigger change than this gap should
- *  carry. */
+ *  A THIRD ROUTE TO THE SAME LEGALIZATION, not taken HERE: peel `lead.length` array levels off the
+ *  WALKED base type before the stride check, needing neither `baseElem` nor the global path's env
+ *  lie (`noteGlobal(name, T.ptr(elem))`) — both of which exist only because `derefStrideOk` asks a
+ *  SINGLE-subscript question of a node carrying `lead.length + 1` subscripts. backend/cfamily.ts
+ *  `legalizedIndexBase` does peel them, for the frame array declared by its rows (the rows split
+ *  in `memAccess`), whose type the print env holds whole. This member path cannot use it until
+ *  `gPtr` is typed in the print env, a bigger change than this gap should carry, so it keeps
+ *  `baseElem`; the global paths keep their env lie, which the walk leaves unchanged. */
 function pointeeElement(
   pg: PtrGlobalBase,
   off: number,
@@ -812,6 +823,32 @@ export function memAccess(
     if (elem) {
       return { ...elem, ...addressEvidence };
     }
+  }
+  // …and an element of a frame array declared by its rows (structure.ts `framePartDecls`), split
+  // the same way out of the whole byte residual, its column included: `sp0[i][1]` for
+  // `(u32)sp0 + 2 + (i << 2)`. Not an arm of `/flat-rank`: the rows are the declaration's, which
+  // the cast form would read through another type.
+  // A STORE into it takes the element's declared extension: a store extends nothing, so its own
+  // `signed` (false for every `strh`/`strb`) is no witness against an `s16` the loads declared
+  // (frame-objects.ts `stampRows`), and `sp0[i][1] = x` truncates the same either way.
+  const nb = frameArray !== undefined ? nestedByteBase(baseExpr, off) : null;
+  const rowed = nb !== null ? frameArray!(nb.name) : undefined;
+  const rowSigned = isStore && rowed !== undefined ? (rowed.elemSigned ?? false) : signed;
+  const rows =
+    rowed !== undefined && (rowed.dims?.length ?? 0) > 1
+      ? declaredSubscripts(rowed, nb!.residual, width, rowSigned, false)
+      : null;
+  if (rows !== null) {
+    return {
+      k: 'index',
+      base: { k: 'var', name: nb!.name },
+      idx: rows.idx,
+      width,
+      signed: rowSigned,
+      lead: rows.lead,
+      subscript: true,
+      ...addressEvidence,
+    };
   }
   // …and the MULTIDIMENSIONAL bare-name spelling, which needs the byte terms globalOf's division
   // into elements has already merged: `g[r][i]`, where a term at the declared ROW stride is `r`.

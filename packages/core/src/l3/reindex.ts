@@ -382,8 +382,12 @@ function reindexExpr(e: Expr, walk: WalkLoop, iv: string): Expr | null {
     // NOTE: this rebuilds the node from parts, so any field not named here is DROPPED — and the
     // `index` node has exactly five optional ones (ast.ts): `lead`, `baseElem`, `operandOff`,
     // `baseOrdered`, `baseAdvanced`. `lead` is declined above (the deref side); it cannot arrive on
-    // the base side either, since `walk.base` is a local pointer and structuring only ever puts
-    // `lead` on an array GLOBAL's own name. Dropping the other four is right rather than merely
+    // the base side either, since the rebuilt base is the bare name `walk.base` with no subscript
+    // of its own. Structuring puts `lead` on an array GLOBAL's name (structure/globalaccess.ts), a
+    // map-declared MEMBER (structure/memory-access.ts `pointeeElement`) and a FRAME LOCAL declared
+    // by its rows (`sp0[i][k]`, memory-access.ts's rows split) — the last a local `var` base, but
+    // never one a walk steps through: frame-objects.ts `stampRows` refuses an object carried across
+    // a block edge, which a walk's pointer is. Dropping the other four is right rather than merely
     // harmless: `baseElem` states the element type of a base the C type walk cannot type, and the
     // rebuilt base is `{k:'var', name: walk.base}` — a LOCAL pointer, whose declared type the walk
     // reads straight out of the print env, so a statement about the base it replaced would describe

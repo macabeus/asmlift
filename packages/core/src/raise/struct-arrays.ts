@@ -129,7 +129,19 @@ export function recognizeStructArrays(fn: Fn, aggregateBoundary: number | undefi
     }
   }
 
+  // A frame array the audit declared by its rows (frame-objects.ts `stampRows`) is indexed by its
+  // declaration (`a[i][k]`), so neither it nor a column of it, `a + k`, is a struct row's base.
+  const rowed = (v: Value): boolean => {
+    const d = defs.get(v);
+    return d?.opcode === 'laddr'
+      ? d.attrs.cols !== undefined
+      : d?.opcode === 'add' && d.operands.some((o) => defs.get(o)?.opcode === 'laddr' && rowed(o));
+  };
+
   for (const [base, elems] of byBase) {
+    if (rowed(base)) {
+      continue;
+    }
     // The base must be RETYPABLE: still `unknown` (this pass runs before recovery seeds it, and
     // an already-recovered type must not be clobbered), agreed on ONE stride, and never itself a
     // DIRECT memory base (`arr->x` alongside `arr[i].y`: the retype would make memAccess resolve
