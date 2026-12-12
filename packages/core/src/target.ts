@@ -774,6 +774,18 @@ export interface FrameLayoutBehaviors {
   // 12, 8, 8, 20, 4 (4); gcc2.7.2 and gcc2.7.2kmc a@16 and b@24, 32, 24, 24, 40, 24 (8:
   // BIGGEST_ALIGNMENT on MIPS, for a BLKmode local); ido7.1 b@24 and a@36, 36, 40, 32, 44, 44 (4).
   addressTakenArrayAlignment?: 4 | 8;
+  // A constant COLUMN of a frame array of narrow elements is added to the array's address BEFORE
+  // the runtime row offset: `u16 a[6][2]`'s `a[i][1]` is `mov r0, sp / add r0, #0x2 / add r0, r1 /
+  // ldrh r0, [r0]`. agbcc gcc/expr.c:5487-5509 (expand_expr's get_inner_reference path) folds the
+  // constant bit position onto the object's address only where the object's alignment equals the
+  // access mode's, which an array of `u8`/`u16` elements meets and a struct row does not
+  // (STRUCTURE_SIZE_BOUNDARY 32, thumb.h:367): `struct { u16 x, y; } a[6]`'s `a[i].y` and the
+  // cast asmlift otherwise spells both read `ldrh r0, [r0, #0x2]` off `sp + row`. Read by the
+  // frame audit (frame-objects.ts `stampRows`), which declares such an object `T a[R][C]`. A word
+  // element is no witness: a struct row of words is word-aligned too, and compiles the same.
+  // MEASURED at canonical flags: on ido7.1, gcc2.7.2, gcc2.7.2kmc and mwcc_242_81 the rank-2 array
+  // and the struct row compile alike, so the base does not say which the source had. Absent there.
+  columnBeforeRowFrameBase?: boolean;
   // Arguments past the argument registers are staged into an area this function RESERVES at the
   // BOTTOM of its own frame — `[sp,#0]` upward, one word each — rather than pushed at the call
   // site. It is GCC's ACCUMULATE_OUTGOING_ARGS target macro, and it is what makes an outgoing
@@ -1949,6 +1961,7 @@ export const ARMV4T_AGBCC: TargetDescription = {
     spillSlotOrder: 'ascending',
     addressTakenArrayOrder: 'ascending', // MEASURED, the probe at the field
     addressTakenArrayAlignment: 4, // MEASURED, the probe at the field
+    columnBeforeRowFrameBase: true, // agbcc expr.c, compiled (see the field)
     // agbcc reserves the outgoing area with the rest of the frame (`add sp, sp, #-N` covers both)
     // and stages arguments 5+ into it at [sp,#0] upward — thumb.h's ACCUMULATE_OUTGOING_ARGS.
     stagesOutgoingArgsInFrame: true,

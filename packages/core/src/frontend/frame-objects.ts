@@ -479,7 +479,7 @@ function auditFrame({
   spillGates = SELF_HELD_SLOT_GATES,
   oneObject,
 }: FrameObjectAudit): FrameObjectVerdict {
-  const { laddrs: captures, foldedHere } = foldMovedCaptures(irBlocks, movedCaptures);
+  const { laddrs: captures, foldedHere, rebasedSums } = foldMovedCaptures(irBlocks, movedCaptures);
   // …and the audit runs for a licensed acceptance with no object at all, so the premise re-check
   // is total rather than resting on "the capture always survives into the IR".
   if (captures.length === 0 && !capturedObjectIsTheWholeFrame && escapesReliedOn.size === 0) {
@@ -561,6 +561,7 @@ function auditFrame({
         arrayAlignment: target.compilerBehaviors.addressTakenArrayAlignment,
         bigEndian: target.capabilities.endianness === 'big',
         storeMotion: pollStoreMotionAt(target.compilerBehaviors),
+        rowWitness: target.compilerBehaviors.columnBeforeRowFrameBase === true ? rebasedSums : undefined,
         fail,
       });
       return { policy: 'one-object', sinks };
@@ -1195,7 +1196,7 @@ function declaredStructs(irBlocks: readonly Block[]): FrameRange[] {
 function foldMovedCaptures(
   irBlocks: Block[],
   movedCaptures: ReadonlySet<Value>,
-): { laddrs: Op[]; foldedHere: Set<Op> } {
+): { laddrs: Op[]; foldedHere: Set<Op>; rebasedSums: Set<Value> } {
   const moved = new Set<Value>(movedCaptures);
   const foldedHere = new Set<Op>();
   const constOf = new Map<Value, number>();
@@ -1212,6 +1213,8 @@ function foldMovedCaptures(
   // the `add` of a capture and a runtime value that defines each value, for the index rebase
   const indexOf = new Map<Value, { base: Op; index: Value; sum: Op }>();
   const rebased = new Set<Op>();
+  // …and the sums a rebase made, each a constant the machine added AFTER the index
+  const rebasedSums = new Set<Value>();
   for (let changed = true; changed;) {
     changed = false;
     for (const blk of irBlocks) {
@@ -1231,6 +1234,7 @@ function foldMovedCaptures(
           });
           laddrOf.set(object.results[0], object);
           indexOf.set(moves.results[0], { base: object, index: sum0.index, sum: moves });
+          rebasedSums.add(moves.results[0]);
           moved.add(sum0.base.results[0]);
           foldedHere.add(object);
           rebased.add(sum0.sum);
@@ -1277,6 +1281,7 @@ function foldMovedCaptures(
         const moves = mkOp('add', { results: op.results, operands: [object.results[0], sum.index], attrs: op.attrs });
         laddrOf.set(object.results[0], object);
         indexOf.set(op.results[0], { base: object, index: sum.index, sum: moves });
+        rebasedSums.add(moves.results[0]);
         moved.add(sum.base.results[0]);
         foldedHere.add(object);
         rebased.add(sum.sum);
@@ -1319,7 +1324,7 @@ function foldMovedCaptures(
       }
     }
   }
-  return { laddrs, foldedHere };
+  return { laddrs, foldedHere, rebasedSums };
 }
 
 /** What the audit reads a value as: its defining op, its constant, the literal address it denotes,
@@ -3416,6 +3421,7 @@ function keepAsOneObject({
   arrayAlignment,
   bigEndian,
   storeMotion,
+  rowWitness,
   fail,
 }: {
   oneObject: FrameRange;
@@ -3434,6 +3440,10 @@ function keepAsOneObject({
   /** how the compiler moves a plain store out of a poll loop at these flags (target.ts
    *  `pollStoreMotionAt`), or undefined where it moves none */
   storeMotion: 'sinks' | 'hoists' | undefined;
+  /** where the compiler adds a narrow array's constant column to its address before the row
+   *  (target.ts `columnBeforeRowFrameBase`): the index sums whose constant was added after the
+   *  index instead (`foldMovedCaptures`), which no such column is; undefined elsewhere */
+  rowWitness: ReadonlySet<Value> | undefined;
   fail: Refuse;
 }): void {
   const kept = `the bytes [sp,#${from}) to [sp,#${to}) kept as one object`;
@@ -3649,6 +3659,8 @@ function keepAsOneObject({
   }
   if (laddrs.length > 1) {
     stampPartElements(irBlocks, laddrs, uses.accessOps);
+  } else if (twoWidths === undefined && rowWitness !== undefined) {
+    stampRows(irBlocks, object, uses.accessOps, rowWitness);
   }
   irBlocks[0].ops.unshift(...(arrayOrder === 'descending' ? [...laddrs].reverse() : laddrs));
 }
@@ -3997,12 +4009,8 @@ function stampPartElements(
   const bases = laddrs.map((d) => d.results[0]);
   const start = laddrs.map((d) => d.attrs.off as number);
   const end = laddrs.map((d) => (d.attrs.off as number) + (d.attrs.count as number));
-  const users = new Map<Value, Op[]>();
-  for (const op of irBlocks.flatMap((b) => b.ops)) {
-    op.operands.forEach((v) => (users.get(v) ?? users.set(v, []).get(v)!).push(op));
-  }
-  type Access = { width: number; at: number | null; load: boolean; signed: boolean | null; stamped: boolean };
-  const census = laddrs.map((): Access[] => []);
+  const entry = elementCensus(irBlocks);
+  const census = laddrs.map((): ElementAccess[] => []);
   for (const [op, { index }] of accessOps) {
     const fixed = bases.indexOf(op.operands[0]);
     const reach = index?.reach ?? null;
@@ -4011,6 +4019,27 @@ function stampPartElements(
     if (part < 0) {
       return;
     }
+    census[part].push(entry(op, fixed >= 0));
+  }
+  laddrs.forEach((d, i) => {
+    const elem = elementOf(census[i], start[i], d.attrs.count as number);
+    if (elem !== null && elem !== 1) {
+      d.attrs = { ...d.attrs, elem };
+    }
+  });
+}
+
+/** One access in an element census: its width, its offset off the object where it is fixed, and
+ *  what it says of the extension. */
+type ElementAccess = { width: number; at: number | null; load: boolean; signed: boolean | null; stamped: boolean };
+
+/** The census entry of each access, read off the IR as it stands. */
+function elementCensus(irBlocks: readonly Block[]): (op: Op, fixed: boolean) => ElementAccess {
+  const users = new Map<Value, Op[]>();
+  for (const op of irBlocks.flatMap((b) => b.ops)) {
+    op.operands.forEach((v) => (users.get(v) ?? users.set(v, []).get(v)!).push(op));
+  }
+  return (op, fixed) => {
     const width = op.attrs.width as number;
     const load = op.opcode === 'load';
     // …a sign extension as the frontend lifts it: mwcc's `extsb`, or the `lsl #24; asr #24` pair
@@ -4023,35 +4052,159 @@ function stampPartElements(
         users.get(u.results[0])!.every((s) => s.opcode === 'shr_s' && s.attrs.imm === 24));
     const readers = load ? (users.get(op.results[0]) ?? []) : [];
     const either = width === 1 && op.attrs.signed !== true && readers.length > 0 && readers.every(extends8);
-    census[part].push({
+    return {
       width,
-      at: fixed >= 0 ? (op.attrs.off as number) : null,
+      at: fixed ? (op.attrs.off as number) : null,
       load,
       signed: !load || either ? null : op.attrs.signed === true,
       stamped: !load && op.attrs.signed === true,
-    });
+    };
+  };
+}
+
+/** The element a whole census agrees on, as `elem` spells it (a width, negative for a signed
+ *  narrow one, `1` the storage default), or null where it agrees on none (see `stampPartElements`). */
+function elementOf(accesses: readonly ElementAccess[], start: number, count: number): number | null {
+  const widths = new Set(accesses.map((a) => a.width));
+  if (widths.size !== 1) {
+    return null;
   }
-  laddrs.forEach((d, i) => {
-    const accesses = census[i];
-    const widths = new Set(accesses.map((a) => a.width));
-    if (widths.size !== 1) {
+  const [w] = widths;
+  if (start % w !== 0 || count % w !== 0 || accesses.some((a) => a.at !== null && a.at % w !== 0)) {
+    return null;
+  }
+  const signs = new Set(accesses.flatMap((a) => (a.signed === null ? [] : [a.signed])));
+  if (signs.size > 1) {
+    return null;
+  }
+  const signed = signs.size === 1 ? [...signs][0] : accesses.some((a) => a.load || a.stamped);
+  return signed && w !== 4 ? -w : w;
+}
+
+/** THE ROWS OF A LONE FRAME ARRAY whose constant column the compiler added to its address before
+ *  the row (target.ts `columnBeforeRowFrameBase`), stamped `cols` (and `elem`, as a part's) on its
+ *  `laddr`, which declares it `T a[R][C]` (structure/memory-access.ts `laddrType`) and spells each
+ *  element `a[i][k]` (structure.ts `framePartDecls`). `u16 a[6][2]`'s `a[i][1]` is `(sp + 2) + i*4`,
+ *  where the struct row and the cast asmlift otherwise spells are `(sp + i*4) + 2`, a different
+ *  compile on agbcc: the bytes read are the same, and the base is the one fact that tells them apart.
+ *
+ *  Stamped only where every access agrees on one narrow element (`elementOf`: a word is no witness)
+ *  and every use of the object is an access at a fixed offset, a call it is handed to whole, or a
+ *  load or store at `(a + c) + x`, with `x` the machine's own scale of one row stride `S` (`shl`,
+ *  `mul`) shared by all of them, `c` a whole element inside one row, `S` a whole number of at least
+ *  two elements tiling the object — and at least one such `c` is not 0 and was added before the
+ *  index (`rebased` holds the sums where it was added after). One column added after refuses: the
+ *  object's own accesses then disagree about its shape. An access the audit qualified refuses too,
+ *  its qualifier needing the cast. */
+function stampRows(
+  irBlocks: readonly Block[],
+  object: Op,
+  accessOps: ReadonlyMap<Op, FrameAccessOp>,
+  rebased: ReadonlySet<Value>,
+): void {
+  const base = object.results[0];
+  const count = object.attrs.count as number;
+  const defOf = new Map<Value, Op>();
+  const users = new Map<Value, Op[]>();
+  const carried = new Set<Value>();
+  for (const op of irBlocks.flatMap((b) => b.ops)) {
+    op.results.forEach((v) => defOf.set(v, op));
+    op.operands.forEach((v) => (users.get(v) ?? users.set(v, []).get(v)!).push(op));
+    (op.successors ?? []).forEach((sx) => sx.args.forEach((v) => carried.add(v)));
+  }
+  if (carried.has(base)) {
+    return;
+  }
+  const constOf = (v: Value): number | undefined => {
+    const d = defOf.get(v);
+    return d?.opcode === 'const' ? (d.attrs.value as number) : undefined;
+  };
+  // the column a value addresses: 0 for the object, `c` for `add(object, c)`
+  const colOf = (v: Value): number | undefined => {
+    if (v === base) {
+      return 0;
+    }
+    const d = defOf.get(v);
+    if (d?.opcode !== 'add' || d.operands.length !== 2) {
+      return undefined;
+    }
+    const at = d.operands.indexOf(base);
+    return at < 0 ? undefined : constOf(d.operands[1 - at]);
+  };
+  // the row stride a value is the machine's scale of: the number every value of it is a multiple
+  // of (`linearFactor`: agbcc's `i * 6` is `((i << 1) + i) << 1`)
+  const strideOf = (v: Value): number => linearFactor({ defs: defOf, constOf }, v);
+  // …through the `+ 0` a register-offset load adds where it has no offset (agbcc's `ldrsh`)
+  const zeroOf = (u: Op): Value | undefined =>
+    u.opcode === 'add' && u.operands.length === 2 && constOf(u.operands[1]) === 0 ? u.results[0] : undefined;
+  const throughZero = (v: Value): Value => {
+    const d = defOf.get(v);
+    return d !== undefined && zeroOf(d) !== undefined ? d.operands[0] : v;
+  };
+  const accessAt = (u: Op, v: Value): boolean =>
+    (u.opcode === 'load' || u.opcode === 'store') && u.operands[0] === v && !u.operands.slice(1).includes(v);
+  const entry = elementCensus(irBlocks);
+  const census: ElementAccess[] = [];
+  const rows: { col: number; stride: number; before: boolean }[] = [];
+  for (const [op, { index }] of accessOps) {
+    if (op.attrs.volatile === true) {
       return;
     }
-    const [w] = widths;
-    const count = d.attrs.count as number;
-    if (start[i] % w !== 0 || count % w !== 0 || accesses.some((a) => a.at !== null && a.at % w !== 0)) {
+    if (index === undefined && op.operands[0] !== base) {
       return;
     }
-    const signs = new Set(accesses.flatMap((a) => (a.signed === null ? [] : [a.signed])));
-    if (signs.size > 1) {
+    census.push(entry(op, index === undefined));
+    if (index === undefined) {
+      continue;
+    }
+    const sum = defOf.get(throughZero(op.operands[0]));
+    if (sum?.opcode !== 'add' || sum.operands.length !== 2 || (op.attrs.off as number) !== 0) {
       return;
     }
-    const signed = signs.size === 1 ? [...signs][0] : accesses.some((a) => a.load || a.stamped);
-    const elem = signed && w !== 4 ? -w : w;
-    if (elem !== 1) {
-      d.attrs = { ...d.attrs, elem };
+    const k = sum.operands.findIndex((v) => colOf(v) !== undefined);
+    const stride = k < 0 ? 0 : strideOf(sum.operands[1 - k]);
+    if (stride === 0) {
+      return;
     }
-  });
+    rows.push({ col: colOf(sum.operands[k])!, stride, before: !rebased.has(sum.results[0]) });
+  }
+  // …and the object goes nowhere else: each use is an access, a call, a column, or a row sum
+  // whose every use is an access through it
+  const accessesOnly = (v: Value): boolean =>
+    !carried.has(v) &&
+    (users.get(v) ?? []).every((u) =>
+      zeroOf(u) !== undefined ? accessesOnly(zeroOf(u)!) : accessAt(u, v) && accessOps.has(u),
+    );
+  const sumsOnly = (v: Value): boolean =>
+    !carried.has(v) && (users.get(v) ?? []).every((s) => s.opcode === 'add' && accessesOnly(s.results[0]));
+  for (const u of users.get(base) ?? []) {
+    const column = u.opcode === 'add' && colOf(u.results[0]) !== undefined;
+    const ok =
+      (accessAt(u, base) && accessOps.has(u)) ||
+      u.opcode === 'call' ||
+      (column ? sumsOnly(u.results[0]) : u.opcode === 'add' && accessesOnly(u.results[0]));
+    if (!ok) {
+      return;
+    }
+  }
+  const elem = elementOf(census, 0, count);
+  const w = elem === null ? 0 : Math.abs(elem);
+  const strides = new Set(rows.map((r) => r.stride));
+  if (w !== 1 && w !== 2) {
+    return;
+  }
+  const [stride] = strides;
+  if (
+    strides.size !== 1 ||
+    stride % w !== 0 ||
+    stride / w < 2 ||
+    count % stride !== 0 ||
+    rows.some((r) => r.col < 0 || r.col >= stride || r.col % w !== 0 || (r.col !== 0 && !r.before)) ||
+    !rows.some((r) => r.col !== 0)
+  ) {
+    return;
+  }
+  object.attrs = { ...object.attrs, cols: stride / w, ...(elem !== null && elem !== 1 ? { elem } : {}) };
 }
 
 /** One object's shape: `count` elements of `width` bytes. */

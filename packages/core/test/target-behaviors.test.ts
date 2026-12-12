@@ -30,6 +30,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     spillSlotOrder: 'ascending',
     addressTakenArrayOrder: 'ascending',
     addressTakenArrayAlignment: 4,
+    columnBeforeRowFrameBase: true,
     stagesOutgoingArgsInFrame: true,
     localsAboveOutgoingArea: true,
     outgoingAreaNeverLoadedFrom: 0,

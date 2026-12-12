@@ -235,16 +235,32 @@ export function verify(fn: Fn): void {
             // …whose ELEMENT its accesses may agree on (frame-objects.ts `stampPartElements`): a
             // width that tiles the part, negative for a signed narrow one, never the default `u8`
             const elem = op.attrs.elem;
+            // …or a lone object's ROWS (frame-objects.ts `stampRows`): `cols` elements of at least
+            // two per row, the rows tiling it, never a part's or a union's
+            const cols = op.attrs.cols;
+            if (
+              cols !== undefined &&
+              (op.attrs.part === true ||
+                op.attrs.views !== undefined ||
+                typeof cols !== 'number' ||
+                !Number.isInteger(cols) ||
+                cols < 2 ||
+                (count / Math.abs((elem as number | undefined) ?? 1)) % cols !== 0)
+            ) {
+              throw new VerifyError(
+                `'laddr' cols is a lone object's row of two or more elements tiling its ${count} bytes, got ${String(cols)}`,
+              );
+            }
             if (
               elem !== undefined &&
-              (op.attrs.part !== true ||
+              ((op.attrs.part !== true && cols === undefined) ||
                 op.attrs.views !== undefined ||
                 ![2, 4, -1, -2].includes(elem as number) ||
                 count % Math.abs(elem as number) !== 0)
             ) {
               throw new VerifyError(
                 `'laddr' elem is a part's element width (2, 4; -1, -2 signed) tiling its ${count} bytes, ` +
-                  `got ${String(elem)}${op.attrs.part === true ? '' : ' on storage that is no part'}`,
+                  `got ${String(elem)}${op.attrs.part === true || cols !== undefined ? '' : ' on storage that is no part'}`,
               );
             }
             // …and storage accessed at two widths over one byte names the VIEWS a union of it

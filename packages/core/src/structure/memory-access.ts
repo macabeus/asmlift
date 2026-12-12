@@ -215,6 +215,14 @@ export function laddrType(op: Op): IrType {
   // …and a proven PART is declared with the element its accesses agree on, where they do
   // (frame-objects.ts `stampPartElements`): `elem` bytes, negative for a signed narrow one
   const partElem = op.attrs.elem as number | undefined;
+  // …and a lone array whose rows its accesses witness (frame-objects.ts `stampRows`) is declared
+  // by them, `cols` elements each
+  const cols = op.attrs.cols as number | undefined;
+  if (cols !== undefined) {
+    const w = Math.abs(partElem ?? 1);
+    const elem = scalarTypeForAccess(w, (partElem ?? 1) < 0);
+    return T.array(T.array(elem, cols), (op.attrs.count as number) / w / cols);
+  }
   if (partElem !== undefined) {
     const w = Math.abs(partElem);
     return T.array(scalarTypeForAccess(w, partElem < 0), (op.attrs.count as number) / w);
