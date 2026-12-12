@@ -24,7 +24,6 @@ import { type Gate, firstRejection } from '../l3/gates';
 import {
   type DeclaredField,
   type SymbolInfo,
-  arrayInnerExtents,
   declaredArrayShape,
   isArrayField,
   isBitfieldField,
@@ -34,7 +33,6 @@ import {
 import {
   addOffset,
   addrIn,
-  bareArrayElement,
   bareArrayLead,
   bareElementType,
   declaredSubscripts,
@@ -830,12 +828,10 @@ export function memAccess(
   // the cast form would read through another type.
   const nb = frameArray !== undefined ? nestedByteBase(baseExpr, off) : null;
   const rowed = nb !== null ? frameArray!(nb.name) : undefined;
-  const rowInner =
-    rowed !== undefined && (rowed.dims?.length ?? 0) > 1 && bareArrayElement(rowed, width, signed)
-      ? arrayInnerExtents(rowed)
-      : null;
   const rows =
-    rowInner !== null && rowInner.length > 0 ? subscriptsFromExtents(rowInner, nb!.residual, width, false) : null;
+    rowed !== undefined && (rowed.dims?.length ?? 0) > 1
+      ? declaredSubscripts(rowed, nb!.residual, width, signed, false)
+      : null;
   if (rows !== null) {
     return {
       k: 'index',
