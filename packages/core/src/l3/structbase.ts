@@ -18,12 +18,13 @@
 // different input, not a wider gate.
 //
 // WHERE IT FIRES. Each global the tree reads or writes ONLY as `gS.m` (a `field` with `dot` over
-// `var gS`), at two or more sites, whose symbol-map entry is a struct with a layout, neither
-// `volatile` nor `const` (the pointer would have to carry the qualifier, and dropping it changes
-// what an access means), and every member those sites name is a plain integer of that layout: no
-// bitfield, no array, no pointer member, a size of 1, 2 or 4 bytes with a stated signedness. A
-// global mentioned any other way (`gS` bare, a struct copy, an assignment to the name) is left
-// alone; `&gS` elsewhere is untouched and still names the same object.
+// `var gS`), at two or more sites, whose address the lift's entry block loads, whose symbol-map
+// entry is a struct with a layout, neither `volatile` nor `const` (the pointer would have to carry
+// the qualifier, and dropping it changes what an access means), and every member those sites name
+// is a plain integer of that layout: no bitfield, no array, no pointer member, a size of 1, 2 or 4
+// bytes with a stated signedness. A global mentioned any other way (`gS` bare, a struct copy, an
+// assignment to the name) is left alone; `&gS` elsewhere is untouched and still names the same
+// object.
 //
 // THE LOCAL'S TYPE IS SPELLED AS THE PROJECT DECLARES THE GLOBAL. Where a declaration context
 // declares `gS`, the local is typed by that declaration as written (`ContextGlobals.objectTypes`,
@@ -35,13 +36,22 @@
 // union, `structNamed`), or with a volatile byte, declines. With no context declaration, the map's tag
 // is the one the declarations block defines the global by, so it stays.
 //
+// ONLY A GLOBAL THE ENTRY BLOCK LOADS. A pointer taken at entry is loaded at entry: on agbcc
+// `p = &gS;` at the top compiles to a `.word gS` load in the entry block, ahead of its first branch
+// or call. Where the lift's entry block does not load `gS` (`entryAddressOrder` does not hold it),
+// the asm has already ruled this spelling out, so the pass does not offer it. Every /structbase
+// match loads the global there (pokeemerald:DoForcedMovement, synthetic:structbase).
+//
+// TWO SITES, NOT ONE. A bound on the fan, not a compiler fact. On a one-site probe (`p = &gS;
+// r = probe(a); p->state = r;`) the map-less `/basefold` `u8 *` local spells the load at entry
+// byte-identically, so the pointer would add readability there but no match.
+//
 // TWO OR MORE GLOBALS ARE TAKEN IN THE ORDER THE ENTRY BLOCK LOADS THEM. The pass exists because a
 // pointer taken at entry is loaded in SOURCE STATEMENT ORDER, ahead of its first use, so its first
 // use in the tree says nothing about where its init stood: `q = &gB; p = &gA;` loads `.word gB`
 // first however the body goes on to read them, and the inits in the other order compile to the
 // same loads swapped. The asm states that order — the `gaddr` loads of the lift's entry block
-// (`entryAddressOrder`) — and the inits follow it; a global the entry block does not load keeps
-// its first-mention place after those it does.
+// (`entryAddressOrder`) — and the inits follow it.
 //
 // SEMANTICS BY CONSTRUCTION. `p` holds `&gS` from the first statement on and is never written
 // again, so `p->m` names the cell `gS.m` named at every site, in the same order and with the same
@@ -99,8 +109,8 @@ export function entryAddressOrder(fn: Fn): string[] {
 export function hoistStructGlobals(
   sfn: SFn,
   info: (name: string) => SymbolInfo | undefined,
-  context?: Pick<ContextGlobals, 'declared' | 'objectTypes' | 'structTypes' | 'volatiles'>,
-  entryOrder: readonly string[] = [],
+  context: Pick<ContextGlobals, 'declared' | 'objectTypes' | 'structTypes' | 'volatiles'> | undefined,
+  entryOrder: readonly string[],
 ): SFn | null {
   const own = new Set([...sfn.params, ...sfn.locals].map((v) => v.name));
   const members = new Map<string, Set<string>>();
@@ -136,13 +146,9 @@ export function hoistStructGlobals(
   const hoisted = new Map<string, string>();
   const locals: SFn['locals'] = [];
   const inits: Stmt[] = [];
-  // Entry-block load order first; a global the entry block does not load keeps its first-mention
-  // place after them (the sort is stable).
-  const rank = (g: string): number => {
-    const i = entryOrder.indexOf(g);
-    return i < 0 ? entryOrder.length : i;
-  };
-  for (const [g, n] of [...sites].sort(([a], [b]) => rank(a) - rank(b))) {
+  // In entry-block load order, and only the globals that block loads.
+  for (const g of entryOrder) {
+    const n = sites.get(g) ?? 0;
     const si = own.has(g) || other.has(g) || n < 2 ? undefined : info(g);
     if (si?.shape !== 'struct' || si.layout === undefined || si.volatile || si.const) {
       continue;

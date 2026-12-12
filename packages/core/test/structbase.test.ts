@@ -38,6 +38,8 @@ const fn = (body: Stmt[]): SFn => ({
   retType: T.void(),
   body,
 });
+// the lift's entry block loads `.word gAvatar`
+const AT_ENTRY = ['gAvatar'];
 const twoSites = (a = 'flags', b = 'state'): Stmt[] => [
   call,
   { k: 'store', lval: m(a), value: c(1) },
@@ -46,7 +48,7 @@ const twoSites = (a = 'flags', b = 'state'): Stmt[] => [
 
 describe('/structbase: a struct global reached through a pointer taken at entry', () => {
   test('every member site reads through the local, assigned `&g` as the first statement', () => {
-    const out = hoistStructGlobals(fn(twoSites()), info());
+    const out = hoistStructGlobals(fn(twoSites()), info(), undefined, AT_ENTRY);
     const p: Expr = { k: 'var', name: 'p0' };
     expect(out?.body).toEqual([
       { k: 'assign', name: 'p0', value: { k: 'addr', name: 'gAvatar' } },
@@ -63,32 +65,34 @@ describe('/structbase: a struct global reached through a pointer taken at entry'
   });
 
   test('one site, no map entry, or a qualified global declines', () => {
-    expect(hoistStructGlobals(fn([call, { k: 'store', lval: m('flags'), value: c(1) }]), info())).toBeNull();
-    expect(hoistStructGlobals(fn(twoSites()), () => undefined)).toBeNull();
-    expect(hoistStructGlobals(fn(twoSites()), info({ volatile: true }))).toBeNull();
-    expect(hoistStructGlobals(fn(twoSites()), info({ const: true }))).toBeNull();
-    expect(hoistStructGlobals(fn(twoSites()), info({ layout: undefined }))).toBeNull();
+    expect(
+      hoistStructGlobals(fn([call, { k: 'store', lval: m('flags'), value: c(1) }]), info(), undefined, AT_ENTRY),
+    ).toBeNull();
+    expect(hoistStructGlobals(fn(twoSites()), () => undefined, undefined, AT_ENTRY)).toBeNull();
+    expect(hoistStructGlobals(fn(twoSites()), info({ volatile: true }), undefined, AT_ENTRY)).toBeNull();
+    expect(hoistStructGlobals(fn(twoSites()), info({ const: true }), undefined, AT_ENTRY)).toBeNull();
+    expect(hoistStructGlobals(fn(twoSites()), info({ layout: undefined }), undefined, AT_ENTRY)).toBeNull();
   });
 
   test('a bitfield, array or pointer member among the sites declines the global', () => {
-    expect(hoistStructGlobals(fn(twoSites('flags', 'bits')), info())).toBeNull();
-    expect(hoistStructGlobals(fn(twoSites('flags', 'ptr')), info())).toBeNull();
-    expect(hoistStructGlobals(fn(twoSites('flags', 'buf')), info())).toBeNull();
+    expect(hoistStructGlobals(fn(twoSites('flags', 'bits')), info(), undefined, AT_ENTRY)).toBeNull();
+    expect(hoistStructGlobals(fn(twoSites('flags', 'ptr')), info(), undefined, AT_ENTRY)).toBeNull();
+    expect(hoistStructGlobals(fn(twoSites('flags', 'buf')), info(), undefined, AT_ENTRY)).toBeNull();
   });
 
   test('a global the function mentions any other way is left alone', () => {
     const bare: Stmt = { k: 'exprstmt', value: { k: 'call', fn: 'use', args: [{ k: 'var', name: 'gAvatar' }] } };
-    expect(hoistStructGlobals(fn([...twoSites(), bare]), info())).toBeNull();
+    expect(hoistStructGlobals(fn([...twoSites(), bare]), info(), undefined, AT_ENTRY)).toBeNull();
     const assigned: Stmt = { k: 'assign', name: 'gAvatar', value: c(0) };
-    expect(hoistStructGlobals(fn([...twoSites(), assigned]), info())).toBeNull();
+    expect(hoistStructGlobals(fn([...twoSites(), assigned]), info(), undefined, AT_ENTRY)).toBeNull();
     // `&gAvatar` names the same object and stays as it is
     const addr: Stmt = { k: 'exprstmt', value: { k: 'call', fn: 'use', args: [{ k: 'addr', name: 'gAvatar' }] } };
-    expect(hoistStructGlobals(fn([...twoSites(), addr]), info())?.body.at(-1)).toEqual(addr);
+    expect(hoistStructGlobals(fn([...twoSites(), addr]), info(), undefined, AT_ENTRY)?.body.at(-1)).toEqual(addr);
   });
 
   test('the local is typed as the context declares the global: an untagged typedef by its alias', () => {
     const local = (ctx: string): string | null => {
-      const out = hoistStructGlobals(fn(twoSites()), info(), globalsFromContext(ctx, 'c'));
+      const out = hoistStructGlobals(fn(twoSites()), info(), globalsFromContext(ctx, 'c'), AT_ENTRY);
       return out === null ? null : cType(out.locals[0].type);
     };
     const body = '{ unsigned char flags; signed char state; }';
@@ -111,17 +115,31 @@ describe('/structbase: a struct global reached through a pointer taken at entry'
       { k: 'store', lval: m('flags', 'gB'), value: c(3) },
       { k: 'store', lval: m('state', 'gB'), value: c(4) },
     ] as Stmt[];
-    const inits = (order?: string[]): string[] | undefined =>
+    const inits = (order: string[]): string[] | undefined =>
       hoistStructGlobals(fn(body), both, undefined, order)
         ?.body.slice(0, 2)
         .map((s) => (s.k === 'assign' && s.value.k === 'addr' ? s.value.name : '?'));
-    // no load order known: first mention
-    expect(inits()).toEqual(['gAvatar', 'gB']);
+    expect(inits(['gAvatar', 'gB'])).toEqual(['gAvatar', 'gB']);
     // the entry block loads `gB` first
     expect(inits(['gB', 'gAvatar'])).toEqual(['gB', 'gAvatar']);
-    // a global the entry block does not load comes after those it does
-    expect(inits(['gB'])).toEqual(['gB', 'gAvatar']);
-    expect(inits(['gOther', 'gAvatar'])).toEqual(['gAvatar', 'gB']);
+  });
+
+  test('a global the entry block does not load is left to the dot spelling', () => {
+    // the asm loads `.word gAvatar` after a branch or a call: `p = &gAvatar;` at entry cannot be it
+    expect(hoistStructGlobals(fn(twoSites()), info(), undefined, [])).toBeNull();
+    expect(hoistStructGlobals(fn(twoSites()), info(), undefined, ['gOther'])).toBeNull();
+    // of two globals, only the one the entry block loads is taken
+    const second: SymbolInfo = { ...avatar, name: 'gB', structName: 'B' };
+    const both = (n: string): SymbolInfo | undefined => (n === 'gAvatar' ? avatar : n === 'gB' ? second : undefined);
+    const body = [
+      ...twoSites(),
+      { k: 'store', lval: m('flags', 'gB'), value: c(3) },
+      { k: 'store', lval: m('state', 'gB'), value: c(4) },
+    ] as Stmt[];
+    const out = hoistStructGlobals(fn(body), both, undefined, ['gB']);
+    expect(out?.body.filter((s) => s.k === 'assign').map((s) => s.k === 'assign' && s.value)).toEqual([
+      { k: 'addr', name: 'gB' },
+    ]);
   });
 
   test('the entry order is the address loads of the entry block, once each', () => {
@@ -136,7 +154,7 @@ describe('/structbase: a struct global reached through a pointer taken at entry'
   });
 
   test('the local and the declarations block name a tagless struct by the same placeholder', () => {
-    const out = hoistStructGlobals(fn(twoSites()), info({ structName: undefined }));
+    const out = hoistStructGlobals(fn(twoSites()), info({ structName: undefined }), undefined, AT_ENTRY);
     const t = out?.locals[0].type;
     expect(t?.kind === 'ptr' && t.to.kind === 'struct' && t.to.name).toBe(structTag('gAvatar', {}));
     expect(renderDeclarations([{ name: 'gAvatar', info: { ...avatar, structName: undefined } }])).toContain(

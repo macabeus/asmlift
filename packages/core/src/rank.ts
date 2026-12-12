@@ -883,8 +883,8 @@ export function enumerateCandidates(
   // differently), just as the structure variations do.
   const sharedLiftShapes = inferGlobalArrays(sharedLift, target);
   // The order the entry block loads global addresses in, off the same LIFTED form and for the same
-  // reason: `/structbase` takes its pointers in that order (l3/structbase.ts), and the folds below
-  // may move the loads it reads.
+  // reason: `/structbase` takes a pointer only to a global this block loads, in that order
+  // (l3/structbase.ts), and the folds below may move the loads it reads.
   const entryLoads = entryAddressOrder(sharedLift);
   applyIdiomPatterns(sharedLift, target, opts.patterns);
   runPreRecovery(sharedLift, target, () => verify(sharedLift), prototypes[name], {
@@ -2189,7 +2189,8 @@ export function enumerateCandidates(
     // spellings are one program; the differ referees.
     respell(['callsplit'], () => splitCallArgs(sfn, prototypes));
     // `/structbase` — a declared struct global's members reached through a pointer local taken at
-    // entry, `struct S *p = &gS; p->m` (l3/structbase.ts), taken in the entry block's load order.
+    // entry, `struct S *p = &gS; p->m` (l3/structbase.ts), for each global the entry block loads, in
+    // that block's load order.
     // Needs the map's layout, so map-less trees never carry it; the local is typed as the context
     // declares the global where one does. The dot spelling rides beside it and the differ referees.
     respell(['structbase'], () =>
