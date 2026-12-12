@@ -883,7 +883,7 @@ export function enumerateCandidates(
   // differently), just as the structure variations do.
   const sharedLiftShapes = inferGlobalArrays(sharedLift, target);
   // The order the entry block loads global addresses in, off the same LIFTED form and for the same
-  // reason: `/structbase` takes a pointer only to a global this block loads, in that order
+  // reason: `/structbase` takes a pointer only to a global this block loads before its first call, in that order
   // (l3/structbase.ts), and the folds below may move the loads it reads.
   const entryLoads = entryAddressOrder(sharedLift);
   applyIdiomPatterns(sharedLift, target, opts.patterns);

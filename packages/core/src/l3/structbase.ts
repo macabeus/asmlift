@@ -36,11 +36,17 @@
 // union, `structNamed`), or with a volatile byte, declines. With no context declaration, the map's tag
 // is the one the declarations block defines the global by, so it stays.
 //
-// ONLY A GLOBAL THE ENTRY BLOCK LOADS. A pointer taken at entry is loaded at entry: on agbcc
-// `p = &gS;` at the top compiles to a `.word gS` load in the entry block, ahead of its first branch
-// or call. Where the lift's entry block does not load `gS` (`entryAddressOrder` does not hold it),
-// the asm has already ruled this spelling out, so the pass does not offer it. Every /structbase
-// match loads the global there (pokeemerald:DoForcedMovement, synthetic:structbase).
+// ONLY A GLOBAL THE ENTRY BLOCK LOADS BEFORE ITS FIRST CALL. A bound on the fan, read off the
+// common case, not a compiler fact. Where `p` gets a register, agbcc compiles `p = &gS;` at the top
+// to a `.word gS` load in the entry block, ahead of its first branch or call, and holds it there;
+// every /structbase match loads the global so (pokeemerald:DoForcedMovement,
+// synthetic:structbase). So the pass offers the pointer only for a global whose address the lift's
+// entry block loads before that block's first call (`entryAddressOrder`); a global loaded later is
+// one the dot spelling already places. Under register pressure the premise fails: when `p` is left
+// without a hard register, reload rematerializes `&gS` at each use, the entry block loads nothing,
+// and the pointer spelling can still be byte-identical. That case is left to `/raw-globals`, whose
+// map-less `u8 *` local spells the same placement without the gate (on an agbcc probe with four
+// live call results across the uses, it matches where this pass is not offered).
 //
 // TWO SITES, NOT ONE. A bound on the fan, not a compiler fact. On a one-site probe (`p = &gS;
 // r = probe(a); p->state = r;`) the map-less `/basefold` `u8 *` local spells the load at entry
@@ -93,12 +99,15 @@ function contextSpelling(
   return structNamed(spelling, context) !== undefined ? spelling : null;
 }
 
-/** The globals whose address `fn`'s entry block loads, each once, in load order: the order the
- *  source took them in, where it took them at entry. Read off the LIFTED form, before any pass
- *  moves an op. */
+/** The globals whose address `fn`'s entry block loads before its first call, each once, in load
+ *  order: the order the source took them in, where it took them at entry. Read off the LIFTED
+ *  form, before any pass moves an op. */
 export function entryAddressOrder(fn: Fn): string[] {
   const order = new Set<string>();
   for (const op of fn.blocks[0]?.ops ?? []) {
+    if (op.opcode === 'call') {
+      break;
+    }
     if (op.opcode === 'gaddr' && typeof op.attrs.sym === 'string') {
       order.add(op.attrs.sym);
     }

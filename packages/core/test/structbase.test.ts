@@ -153,6 +153,12 @@ describe('/structbase: a struct global reached through a pointer taken at entry'
     expect(entryAddressOrder(lifted)).toEqual(['gB', 'gA']);
   });
 
+  test("the entry order stops at the entry block's first call", () => {
+    const op = (opcode: string, sym?: string) => ({ opcode, attrs: sym ? { sym } : {}, operands: [] });
+    const lifted = { blocks: [{ ops: [op('gaddr', 'gA'), op('call'), op('gaddr', 'gB')] }] } as unknown as Fn;
+    expect(entryAddressOrder(lifted)).toEqual(['gA']);
+  });
+
   test('the local and the declarations block name a tagless struct by the same placeholder', () => {
     const out = hoistStructGlobals(fn(twoSites()), info({ structName: undefined }), undefined, AT_ENTRY);
     const t = out?.locals[0].type;
