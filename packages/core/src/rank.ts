@@ -2189,8 +2189,8 @@ export function enumerateCandidates(
     // spellings are one program; the differ referees.
     respell(['callsplit'], () => splitCallArgs(sfn, prototypes));
     // `/structbase` — a declared struct global's members reached through a pointer local taken at
-    // entry, `struct S *p = &gS; p->m` (l3/structbase.ts), for each global the entry block loads, in
-    // that block's load order.
+    // entry, `struct S *p = &gS; p->m` (l3/structbase.ts), for each global the entry block loads
+    // before its first call, in that block's load order.
     // Needs the map's layout, so map-less trees never carry it; the local is typed as the context
     // declares the global where one does. The dot spelling rides beside it and the differ referees.
     respell(['structbase'], () =>

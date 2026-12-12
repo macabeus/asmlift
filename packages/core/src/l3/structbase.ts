@@ -4,7 +4,7 @@
 // THE COMPILER FACT. Both spellings reach the same cells through one `.word gS` pool load, and
 // agbcc keeps statement order, so WHERE that load sits is the source's choice. Spelled `gS.m`, the
 // address is loaded where the first access is; spelled through `p` assigned at the top of the
-// body, it is loaded at entry into a callee-saved register and held across every call that
+// body, agbcc loads it at entry into a callee-saved register and holds it across every call that
 // follows. Compiled on pokeemerald:DoForcedMovement's own context: `struct PlayerAvatar *p =
 // &gPlayerAvatar;` at entry with `p->flags` is byte-identical to the target, which loads
 // `.word gPlayerAvatar` before its first call; the dot spelling, and the pointer assigned at its
@@ -18,13 +18,13 @@
 // different input, not a wider gate.
 //
 // WHERE IT FIRES. Each global the tree reads or writes ONLY as `gS.m` (a `field` with `dot` over
-// `var gS`), at two or more sites, whose address the lift's entry block loads, whose symbol-map
-// entry is a struct with a layout, neither `volatile` nor `const` (the pointer would have to carry
-// the qualifier, and dropping it changes what an access means), and every member those sites name
-// is a plain integer of that layout: no bitfield, no array, no pointer member, a size of 1, 2 or 4
-// bytes with a stated signedness. A global mentioned any other way (`gS` bare, a struct copy, an
-// assignment to the name) is left alone; `&gS` elsewhere is untouched and still names the same
-// object.
+// `var gS`), at two or more sites, whose address the lift's entry block loads before its first
+// call, whose symbol-map entry is a struct with a layout, neither `volatile` nor `const` (the
+// pointer would have to carry the qualifier, and dropping it changes what an access means), and
+// every member those sites name is a plain integer of that layout: no bitfield, no array, no
+// pointer member, a size of 1, 2 or 4 bytes with a stated signedness. A global mentioned any other
+// way (`gS` bare, a struct copy, an assignment to the name) is left alone; `&gS` elsewhere is
+// untouched and still names the same object.
 //
 // THE LOCAL'S TYPE IS SPELLED AS THE PROJECT DECLARES THE GLOBAL. Where a declaration context
 // declares `gS`, the local is typed by that declaration as written (`ContextGlobals.objectTypes`,
@@ -39,14 +39,16 @@
 // ONLY A GLOBAL THE ENTRY BLOCK LOADS BEFORE ITS FIRST CALL. A bound on the fan, read off the
 // common case, not a compiler fact. Where `p` gets a register, agbcc compiles `p = &gS;` at the top
 // to a `.word gS` load in the entry block, ahead of its first branch or call, and holds it there;
-// every /structbase match loads the global so (pokeemerald:DoForcedMovement,
-// synthetic:structbase). So the pass offers the pointer only for a global whose address the lift's
-// entry block loads before that block's first call (`entryAddressOrder`); a global loaded later is
-// one the dot spelling already places. Under register pressure the premise fails: when `p` is left
-// without a hard register, reload rematerializes `&gS` at each use, the entry block loads nothing,
-// and the pointer spelling can still be byte-identical. That case is left to `/raw-globals`, whose
-// map-less `u8 *` local spells the same placement without the gate (on an agbcc probe with four
-// live call results across the uses, it matches where this pass is not offered).
+// every /structbase match loads the global so (pokeemerald:DoForcedMovement, synthetic:structbase).
+// So the pass offers the pointer only for a global whose address the lift's entry block loads
+// before that block's first call (`entryAddressOrder`); on agbcc a global loaded later is one the
+// dot spelling already places. IDO reloads `&gS` after each call as its normal output, so there the
+// pointer spelling can match with no such load; that case is left to `/raw-globals` too, which
+// matches there. Under register pressure the premise fails: when `p` is left without a hard
+// register, reload rematerializes `&gS` at each use, the entry block loads nothing, and the pointer
+// spelling can still be byte-identical. That case is left to `/raw-globals`, whose map-less `u8 *`
+// local spells the same placement without the gate (on an agbcc probe with four live call results
+// across the uses, it matches where this pass is not offered).
 //
 // TWO SITES, NOT ONE. A bound on the fan, not a compiler fact. On a one-site probe (`p = &gS;
 // r = probe(a); p->state = r;`) the map-less `/basefold` `u8 *` local spells the load at entry
