@@ -240,8 +240,8 @@ gpm2:
 
 test('a deep nested product renders each operand once, not twice per level', { timeout: 20000 }, () => {
   // `p[0] * p[1] * ... * p[21]`: every level is a mul of a mul, which constantOperandProduct tests
-  // for a constant factor. Rendering the operand again for that test doubled the work per level
-  // (2^21 renders here), so this lift took over 10 s; reading lowerDef's own renders takes ms.
+  // for a constant factor. Rendering the operand again for that test would double the work per
+  // level (2^21 renders here); reading lowerDef's own renders takes milliseconds.
   const n = 22;
   const lines = [`fn chain {`, `^bb0(%0: unk32):`];
   for (let i = 0; i < n; i++) {

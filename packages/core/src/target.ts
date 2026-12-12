@@ -1259,23 +1259,18 @@ export interface LoadBehaviors {
   defOrderLoadPairs?: boolean;
   // Does a product of a NAMED load (`v = p[0]; ... v * q[3]`) and a fresh load compile to its
   // loads in source operand order, so that `defOrderLoadPairs`' def-order reading holds for it too?
-  // agbcc's does for a SIGNED NARROW local (`short v = p[0];`, `s8 v = p[0];`): Thumb sign-extends
-  // such a local where it is read as an int, and combine folds the load into that extension, so
-  // the load moves down to the local's first use and is emitted there in operand order
-  // (`v0 * a1[3]` loads `ldrsh r6,[r0,#0]` first, `a1[3] * v0` loads `a1[3]` first) while the Thumb
-  // `mul rd, rm` is the same either way (sa3 sa2__sub_808399C). How often the local is read does
-  // not matter: the extension is computed once, at the first use. An `int` local (its
-  // `ldrsh`/`ldrsb` IS the extension) and an unsigned narrow one (`ldrh`/`ldrb` zero-extend as they
-  // load) stay at their statement, ahead of the product (MEASURED: every pairing of a u8/s8/u16/
-  // s16/int memory read and local, read once and twice). There the gate still fires, harmlessly:
-  // the named load is already first in def order, and both source orders compile to one object
-  // (the lift declares such a local `s32`, so a row needs the narrow declaration as well as this
-  // order to reproduce the move). Only ONE named side: two named
-  // values live past a call compile `mov r0, rX; mul r0, rY` with X the LEFT operand, so the
-  // machine order is the signal there and def order would be wrong. MEASURED against the same
-  // pair at canonical flags: IDO 7.1, gcc 2.7.2 (both builds) and mwcc keep the named load at its
-  // statement (IDO) or read the `mult`/`mullw` operand order from the source, which the lift's
-  // machine order already reads. Absent ⇒ a named operand keeps the machine order.
+  // agbcc's does for a SIGNED NARROW local (`short v = p[0];`, `s8 v = p[0];`), however often it is
+  // read: Thumb sign-extends such a local where it is read as an int, and combine folds the load
+  // into that extension, so the load moves down to the first use and is emitted there in operand
+  // order (`v0 * a1[3]` loads `ldrsh r6,[r0,#0]` first, `a1[3] * v0` loads `a1[3]` first) while the
+  // Thumb `mul rd, rm` is the same either way (sa3 sa2__sub_808399C). An `int` or unsigned narrow
+  // local stays at its statement, where both source orders compile to one object (MEASURED: every
+  // pairing of a u8/s8/u16/s16/int memory read and local, read once and twice). Only ONE named
+  // side: two named values live past a call compile `mov r0, rX; mul r0, rY` with X the LEFT
+  // operand, so def order would be wrong there. MEASURED against the same pair at canonical
+  // flags: IDO 7.1 keeps the named load at its statement, and gcc 2.7.2 (both builds) and mwcc
+  // read the `mult`/`mullw` operand order from the source, which the lift's machine order already
+  // reads. Absent ⇒ a named operand keeps the machine order.
   namedLoadOperandInDefOrder?: boolean;
   // Does this compiler EMIT a memory read in the block the source SPELLED it in? One direction
   // only: the def-block placement rule (StructureOptions.readsStayWhereWritten) re-spells a read
@@ -1642,28 +1637,29 @@ export interface SpellingBehaviors {
   // Does the compiler's constant folder RE-ASSOCIATE a commutative op with a constant operand (a
   // product with a constant factor, and the same for `&`, `|` and `^`), and how does the object say
   // which spelling it came from? gcc 2.x's fold-const.c (`associate:`, through `split_tree`,
-  // reached from MULT_EXPR, BIT_AND_EXPR, BIT_IOR_EXPR and BIT_XOR_EXPR alike) builds a source `(A * C) * B` as `A * (B * C)` and a source `A * (B * C)` as
-  // `(A * C) * B`, so a machine product `mul(X * C, Y)` printed as the tree it is, `X * C * Y`,
-  // recompiles to `X * (Y * C)`: another object. Its inverses are `Y * C * X` (folded to
-  // `Y * (X * C)`) and `X * (Y * C)` (folded to `(X * C) * Y`), the same machine tree with the two
-  // operands of the outer product in either order, and the object tells them apart:
+  // reached from MULT_EXPR, BIT_AND_EXPR, BIT_IOR_EXPR and BIT_XOR_EXPR alike) builds a source
+  // `(A * C) * B` as `A * (B * C)` and a source `A * (B * C)` as `(A * C) * B`, so a machine
+  // product `mul(X * C, Y)` printed as the tree it is, `X * C * Y`, recompiles to `X * (Y * C)`:
+  // another object. Its inverses are `Y * C * X` (folded to `Y * (X * C)`) and `X * (Y * C)`
+  // (folded to `(X * C) * Y`), the same machine tree with the two operands of the outer product in
+  // either order, and the object tells them apart:
   //   • `'evaluation-order'` (agbcc): expand evaluates the folded product's first operand first.
   //     A narrow load in `Y` is emitted (with its extension) ahead of `X * C` under `Y * C * X`
-  //     and after it under `X * (Y * C)` (pokeemerald CalculatePPWithBonus loads `pp` first);
-  //     a word load is deferred until the product and builds one object from both spellings.
-  //     The Thumb `mul` operand order is the allocator's.
+  //     and after it under `X * (Y * C)` (pokeemerald CalculatePPWithBonus loads `pp` first).
+  //     A word load is deferred to the product, so its address load is the one placed: a global's
+  //     `ldr rN, =gW` lands ahead of `X * C` or after it, and a word read off a register base
+  //     (`p[1]`) evaluates nothing ahead and builds one object from both spellings. The Thumb
+  //     `mul` operand order is the allocator's.
   //   • `'operand-order'` (gcc 2.7.2, both builds): the `mult` operand order is the folded tree's,
   //     `mult Y, X*C` from `Y * C * X` and `mult X*C, Y` from `X * (Y * C)` (gcc 2.7.2 at -O1 builds
   //     both from one object where `Y` is a deferred word load; KMC at -O2 keeps them apart).
-  // MEASURED at canonical flags on `p[1] * 20 * ((a & b) >> 3)` and its three re-associations:
-  // IDO 7.1 and mwcc build each spelling as written (no re-association), so they leave this
-  // absent, and an absent value prints the machine tree as it is. The same split holds for `&`, `|`
-  // and `^` (`((a + b) & 0x1f0) & (p[1] >> 3)`: the machine tree recompiles to another object on
-  // agbcc and both gcc 2.7.2 builds and to the same one on IDO and mwcc), and the same signal reads
-  // the spelling: a round trip (compile, default lift, recompile) of 780 generated probes, 600
-  // bitwise and 180 products, on agbcc and both gcc 2.7.2 builds moved 791 pairs DIFF to MATCH and
-  // none MATCH to DIFF. Except a NARROW X: c-typeck shortens `X | C` to X's type, so the folder
-  // sees a conversion and leaves the tree as written.
+  // MEASURED at canonical flags on `p[1] * 20 * ((a & b) >> 3)` and its three re-associations,
+  // and on `((a + b) & 0x1f0) & (p[1] >> 3)` for the bitwise ops: IDO 7.1 and mwcc build each
+  // spelling as written (no re-association), so they leave this absent, and an absent value
+  // prints the machine tree as it is. A round trip (compile, default lift, recompile) of 780
+  // generated probes on agbcc and both gcc 2.7.2 builds moved 791 pairs DIFF to MATCH and none
+  // MATCH to DIFF. Except a NARROW X: c-typeck shortens `X | C` to X's type, so the folder sees a
+  // conversion and leaves the tree as written.
   reassociatesConstantOperand?: 'evaluation-order' | 'operand-order';
   // Whether a plain `char` is signed, read where a context declares a global `char` and the lift
   // asks whether a narrow read of it agrees with that declaration (structure.ts

@@ -4325,26 +4325,25 @@ function structureRanked(
       // (`reassociatesConstantOperand`, target.ts: gcc 2.x's fold-const builds `(A * C) * B` as
       // `A * (B * C)` and `A * (B * C)` as `(A * C) * B`), and the same for `&`, `|` and `^` with a
       // constant operand (REASSOCIATED_OPS; `*` stands for any of them below, the inner op is the
-      // outer's own opcode). The machine tree `mul(X * C, Y)` printed
-      // as it is recompiles to `X * (Y * C)`, another object, so it is printed as one of the two
-      // spellings the folder maps onto it: `Y * C * X` or `X * (Y * C)`. Which one the object reads
-      // per compiler: the operand position of `X * C` in the `mult` (`'operand-order'`), or which
-      // side the compiler evaluated first (`'evaluation-order'`): every inline op of `Y` ahead of
-      // every inline op of `X * C` is `Y * C * X`, every one after is `X * (Y * C)`, and
-      // interleaved proves neither, so the machine tree stays. A word read is evaluated where its
-      // ADDRESS is (`ldr r2, =gW` ahead of `X * C` under `gW * 12 * X`): expand defers the read
-      // itself to the multiply, as no extension forces it into a register. Where `Y` evaluates
-      // nothing here — a parameter, a value named in another block, a word read off a register
-      // base (`p[1]`) — the operand position decides as on `'operand-order'`: both spellings build
-      // one object unless the value outlives the product, and then agbcc copies the LEFT operand
-      // into the destination (`mov r0, rY; mul r0, rX`), which is the operand order the lift reads.
+      // outer's own opcode). The machine tree `mul(X * C, Y)` printed as it is recompiles to
+      // `X * (Y * C)`, another object, so it is printed as one of the two spellings the folder maps
+      // onto it: `Y * C * X` or `X * (Y * C)`. Which one the object reads per compiler: the operand
+      // position of `X * C` in the `mult` (`'operand-order'`), or which side the compiler evaluated
+      // first (`'evaluation-order'`): every inline op of `Y` ahead of every inline op of `X * C` is
+      // `Y * C * X`, every one after is `X * (Y * C)`, and interleaved proves neither, so the
+      // machine tree stays. A word read is evaluated where its ADDRESS is (`ldr r2, =gW` ahead of
+      // `X * C` under `gW * 12 * X`): expand defers the read itself to the multiply, as no extension
+      // forces it into a register. Where `Y` evaluates nothing here — a parameter, a value named in
+      // another block, a word read off a register base (`p[1]`) — the operand position decides as
+      // on `'operand-order'`: both spellings build one object unless the value outlives the product,
+      // and then agbcc copies the LEFT operand into the destination (`mov r0, rY; mul r0, rX`).
       // Commutative and effect-free only: a 32-bit integer product with no call or marker in it.
       // A bitwise `X | C` whose X is NARROW (a narrow load or extension) is left as it is: c-typeck
       // `shorten`s it to the narrow type, so the folder sees a conversion and re-associates nothing
       // (`(q[2] | 0x30) | p[1]` with u8 `q` compiles as written; a multiply is never shortened).
       // It reads the operands lowerDef already rendered (`ops`) and renders nothing itself: e() is
-      // not memoized, so a second render per operand doubles the work at every level of a nested
-      // product (`p[0] * p[1] * ... * p[23]` took 92 s that way).
+      // not memoized, so a second render per operand would double the work at every level of a
+      // nested product.
       const constantOperandProduct = (m: Op, ops: readonly [Expr, Expr]): Expr | null => {
         if (reassociatesConstantOperand === undefined || m.operands.length !== 2) {
           return null;
@@ -4489,27 +4488,23 @@ function structureRanked(
       // be same-block memory reads (a const already has its side; arithmetic defs get combined
       // out of source order — an ldmia-fed add reads def-reordered; cross-block positions do not
       // order evaluation), neither stamped `listOrder` (an ldmia-expanded load's own position is
-      // LIST order), both operand VALUES un-named (see below), and no effect moves (call, marker).
-      // Which sides may move is the arithmetic's own decision (structure/pointer-spelling.ts
-      // `pointerSide`, load-bearing for the stride rules), so the pair is handed to it.
+      // LIST order), both operand VALUES un-named but for one case (see below), and no effect moves
+      // (call, marker). Which sides may move is the arithmetic's own decision
+      // (structure/pointer-spelling.ts `pointerSide`, load-bearing for the stride rules), so the
+      // pair is handed to it.
+      // The named case: a product of exactly one named load and an inline load, on a compiler that
+      // emits the named load at its first use in operand order (`namedLoadOperandInDefOrder`;
+      // agbcc folds a signed narrow local's load into its extension at the first use). Only if
+      // nothing in the product's block pins the load between its def and the product: no effect,
+      // no other statement (`v = p[1]; p[1] = x; ... v * q[0]` keeps the load at its statement and
+      // the allocator's order). A load the compiler kept at its statement (an `int` or unsigned
+      // narrow local) passes too, harmlessly: it is already first in def order, and both source
+      // orders build one object there. Two named sides keep the machine order: agbcc copies the
+      // LEFT operand (`mov r0, rX; mul r0, rY`).
       // KNOWN GAP: agbcc expands op0's subtree first and the allocator picks a Thumb `mul`/`and`'s
       // register order, so an arithmetic or narrow-load operand is in machine order only half the
       // time (`(a - b) * p[1]` with u8 `p` lifts as `p[1] * (a - b)`, another object). The signal
       // is the subtree evaluation order `constantOperandProduct` reads; this gate does not read it.
-      // ...EXCEPT a product of exactly one named load and an inline load, on a compiler that
-      // emits the named load at its first use in operand order (`namedLoadOperandInDefOrder`,
-      // agbcc: a signed narrow local's load is folded into its extension at its first use, however
-      // often it is read; an `int` or unsigned narrow local stays at its statement). The named
-      // load could have been moved there only if nothing between it and the product pins it: no effect and no
-      // other statement in between, in the product's own block. A load the compiler could not
-      // move (a store or a call after it, `v = p[1]; p[1] = x; ... v * q[0]`) sits where the
-      // statement put it, and its product's order is the allocator's; that keeps the machine
-      // order. A named load the compiler kept at its statement (an `int` or unsigned narrow local)
-      // also passes the gate, harmlessly: it is already first in def order, and both source orders
-      // build one object there (measured on agbcc). The gate reads the load's machine position,
-      // not the local's type, so it is right for both.
-      // Two named sides keep the machine order: agbcc copies the LEFT operand
-      // (`mov r0, rX; mul r0, rY`), so the machine order is the signal there.
       const namedLoadMovedToUse = (prod: Op, named: Op | null | undefined, both: boolean): boolean => {
         if (!namedLoadOperandInDefOrder || both || prod.opcode !== 'mul' || named === null || named === undefined) {
           return false;
