@@ -623,3 +623,66 @@ test('an RMW off a parameter the stated entry types as a pointer to the other si
   // `void *` states no integer pointee: the constant's reading stands
   expect(lift('void')).toContain('void e(s8 *a0) {');
 });
+
+// agbcc -O2 of the same RMW off a `u8 *` parameter reached through a `sub`, a loop's pointer and a
+// pointer a branch picks: every address the parameter may become is read off its stated pointee.
+test('an RMW whose address is derived from a parameter stated as a pointer to the other sign is not stamped', () => {
+  const thumb = (name: string, body: string[]) =>
+    ['\t.code\t16', '.text', `\t.globl\t${name}`, '\t.thumb_func', `${name}:`, ...body.map((l) => `\t${l}`), ''].join(
+      '\n',
+    );
+  const neg = thumb('n', [
+    'sub\tr0, r0, #1',
+    'ldrb\tr2, [r0]',
+    'mov\tr1, #16',
+    'neg\tr1, r1',
+    'and\tr1, r1, r2',
+    'strb\tr1, [r0]',
+    'bx\tlr',
+  ]);
+  const loop = thumb('l', [
+    'push\t{r4, r5, lr}',
+    'add\tr2, r0, #0',
+    'sub\tr3, r1, #1',
+    'mov\tr0, #1',
+    'neg\tr0, r0',
+    'cmp\tr3, r0',
+    'beq\t.L5',
+    'mov\tr5, #16',
+    'neg\tr5, r5',
+    'add\tr4, r0, #0',
+    '.L6:',
+    'ldrb\tr1, [r2]',
+    'add\tr0, r5, #0',
+    'and\tr0, r0, r1',
+    'strb\tr0, [r2]',
+    'add\tr2, r2, #1',
+    'sub\tr3, r3, #1',
+    'cmp\tr3, r4',
+    'bne\t.L6',
+    '.L5:',
+    'pop\t{r4, r5, pc}',
+  ]);
+  const sel = thumb('s', [
+    'push\t{lr}',
+    'add\tr3, r1, #0',
+    'cmp\tr2, #0',
+    'beq\t.L9',
+    'add\tr3, r0, #0',
+    '.L9:',
+    'ldrb\tr1, [r3, #1]',
+    'mov\tr0, #16',
+    'neg\tr0, r0',
+    'and\tr0, r0, r1',
+    'strb\tr0, [r3, #1]',
+    'pop\t{pc}',
+  ]);
+  const lift = (name: string, asm: string, params: string[]) =>
+    decompile(name, asm, ARMV4T_AGBCC, { prototypes: { [name]: { params, returnsVoid: true } } }).source;
+  expect(lift('n', neg, ['u8 *'])).toContain('void n(u8 *a0) {');
+  expect(lift('n', neg, ['u8 *const'])).toContain('void n(u8 *a0) {');
+  expect(lift('n', neg, ['s8 *'])).toContain('void n(s8 *a0) {');
+  expect(lift('l', loop, ['u8 *', 's32'])).toContain('void l(u8 *a0, s32 a1) {');
+  expect(lift('s', sel, ['u8 *', 'u8 *', 's32'])).toContain('void s(u8 *a0, u8 *a1, s32 a2) {');
+  expect(lift('s', sel, ['s8 *', 's8 *', 's32'])).toContain('void s(s8 *a0, s8 *a1, s32 a2) {');
+});

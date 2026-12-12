@@ -163,8 +163,8 @@ function seedStoredConstantSigns(fn: Fn, target: TargetDescription): number {
 //     too, and the constant does not overrule it;
 //   - the constant's narrow sign bit is clear, or it is neither extension of its low bits
 //     (`storedConstantSign`);
-//   - the cell is addressed off a parameter (plus constant offsets) that the function's own STATED
-//     entry types as a pointer to an integer of the other signedness: `void e(u8 *p) {
+//   - the cell's address may be derived (through `add`, `sub` and block params) from a parameter
+//     that the function's own STATED entry types as a pointer to an integer of the other signedness: `void e(u8 *p) {
 //     ((s8 *)p)[1] &= -16; }` is `mov #16; neg` on agbcc, but the lift spells the parameter's type
 //     from its cells, so the stamp would print `s8 *a0` against the declaration's `u8 *` — a
 //     conflicting-types noncompile where the unstamped `u8 *a0` compiles. The declaration is the
@@ -254,8 +254,7 @@ export function seedRmwCellSigns(fn: Fn, target: TargetDescription, self?: FnPro
       if (signed === null || (load.attrs.signed === true && !signed)) {
         return;
       }
-      const stated = pointeeSign(store.operands[0]);
-      if (stated !== undefined && stated !== signed) {
+      if (pointeeSign(store.operands[0]).has(!signed)) {
         return;
       }
       const rmw = { store, load, konst: konst.v, signed };
@@ -309,23 +308,56 @@ export function seedRmwCellSigns(fn: Fn, target: TargetDescription, self?: FnPro
 
 const RMW_OPS: ReadonlySet<string> = new Set(['and', 'or', 'xor']);
 
-/** The signedness the own STATED entry declares for the integer pointee of the parameter an address
- *  is a constant offset from (`u8 *` ⇒ false, `s8 *` ⇒ true), else `undefined`: no stated typed
- *  list, an address off no entry parameter, or a pointee that is no integer (`void *`, a struct). */
+/** The signednesses the own STATED entry declares for the integer pointees of the parameters an
+ *  address is derived from (`u8 *` ⇒ false, `s8 *` ⇒ true): followed back through `add`, `sub` and
+ *  block params (a loop's pointer, a pointer picked by a branch), so a parameter an address may be
+ *  is never missed. A parameter with no stated list, or whose pointee is no integer (`void *`, a
+ *  struct), adds nothing. */
 function statedPointeeSigns(fn: Fn, self: FnProto | undefined, defs: ReturnType<typeof defOpMap>) {
   const declared = Array.isArray(self?.params) ? self.params : [];
   const entry = fn.blocks[0]?.params ?? [];
-  return (address: Value): boolean | undefined => {
-    let v = address;
-    for (let d = defs.get(v); d?.opcode === 'add'; d = defs.get(v)) {
-      const k = d.operands.findIndex((o) => constWord({ defs }, o) !== null);
-      if (k < 0) {
-        break;
-      }
-      v = d.operands[1 - k];
+  const incoming = new Map<Value, Value[]>();
+  for (const b of fn.blocks) {
+    for (const op of b.ops) {
+      op.successors.forEach((s) =>
+        s.args.forEach((v, i) => {
+          const p = s.block.params[i];
+          (incoming.get(p) ?? incoming.set(p, []).get(p)!).push(v);
+        }),
+      );
     }
-    const t = declared[entry.indexOf(v)]?.trim();
-    return t?.endsWith('*') && !t.includes('(') ? declaredSigned(t.slice(0, -1)) : undefined;
+  }
+  const signOf = (t: string | undefined): boolean | undefined => {
+    const u = t?.replace(/(?:\s*\b(?:const|volatile)\b)+\s*$/, '').trim();
+    return u?.endsWith('*') && !u.includes('(') ? declaredSigned(u.slice(0, -1)) : undefined;
+  };
+  return (address: Value): Set<boolean> => {
+    const signs = new Set<boolean>();
+    const seen = new Set<Value>();
+    const work = [address];
+    for (let v = work.pop(); v !== undefined; v = work.pop()) {
+      if (seen.has(v)) {
+        continue;
+      }
+      seen.add(v);
+      const at = entry.indexOf(v);
+      if (at >= 0) {
+        const sign = signOf(declared[at]);
+        if (sign !== undefined) {
+          signs.add(sign);
+        }
+        continue;
+      }
+      const d = defs.get(v);
+      if (d?.opcode === 'add') {
+        work.push(...d.operands);
+      } else if (d?.opcode === 'sub') {
+        work.push(d.operands[0]);
+      } else if (d === undefined) {
+        work.push(...(incoming.get(v) ?? []));
+      }
+    }
+    return signs;
   };
 }
 
