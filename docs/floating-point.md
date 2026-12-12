@@ -304,7 +304,9 @@ console.log('+ 32-bit load/store:',inB.length,'| m2c matches:',inB.filter(r=>r.m
 
 Against `origin/main` at `e8db01a0` (before this layer) that prints **13 / 13** and **15 / 6**. The 13
 are all synthetic — `fadd`, `fsub`, `fmul` and `fdiv` on ido7.1, gcc2.7.2kmc and mwcc_242_81, and
-`fma1` on mwcc_242_81 — and each lifts to the program that compiled it.
+`fma1` on mwcc_242_81 — and each lifts to the program that compiled it. Against `22f372db` it prints
+**0 / 0** and **24 / 6**: every arithmetic-only row lifts, and 24 rows (6 m2c matches) still name a
+32-bit FP load or store.
 
 **§5's ordering held for MIPS remaining work and not for this.** Every MIPS row that declines on the
 FPU in the corpus is a leaf, and PowerPC calls are modelled, so 58 of the 69 are reachable with no call
@@ -316,16 +318,31 @@ modelled. MIPS refuses the same way, on any FPU register in a function that make
 15 rows, 6 of which m2c matches, real rows among them. §3 is the warning that comes with it — the type
 IS the FP part of that gap, and a carrier decode onto the word load is the wrong one. The layer owns a
 typed memory access (a float element, a float struct member), and it owns an `lfs` of a small-data
-constant, which is how a float LITERAL arrives on PowerPC. **It must first replace two rules this
-layer rests on**: where no float reaches the integer file, the float RETURN is decided by scanning for
-a decoded write to `$f0`/`f1` (`frontend/fpu.ts` `writesFloatReturn`), and `ir/verify.ts` holds that
-a float reaches only a float op, a conversion, a compare, `ret` or a call argument its callee declares
-`double`. Both are sound only while no float can reach memory, so a store that lands before them
-lifts `int st3(float a, float b, float *p, float *q){ *p = a * b; *q = a + b; return 2; }` as a
-float return that drops the `2` — `fpu-lift.test.ts` pins that function. The return has to be read
-from the value that reaches each `ret`, which is what a function with a conversion or a compare
-already gets (`settleReturnHome`): the home whose value at every return was computed only to be
-returned, the own declaration where neither or both are, and a refusal without one. After it: `frsp` and the conversions between the precisions, which are what a
+constant, which is how a float LITERAL arrives on PowerPC. **Its precondition is built: the two rules
+the arithmetic rested on are replaced.** Both were sound only while no float could reach memory.
+
+- **The return is read from the value at each `ret`** (`frontend/fpu.ts` `carriesFloatHome`,
+  `settleReturnHome`), for every function its own declaration does not decide. No scan for a write
+  to `$f0`/`f1` decides it any more. Where no float LEAVES THE FILE (`floatLeavesFile`: nothing but
+  float arithmetic and `ret` reads one), the float home is the result wherever some return finds a
+  float the function wrote there. Every float such a function computes is dead otherwise, and the
+  compiler emits no dead arithmetic. Where one leaves, through a compare, a conversion or a store,
+  the result is the home whose value at every return was computed only to be returned. Where
+  neither or both are, the own declaration decides, and without one the lift refuses. The scan
+  lifted `int st3(float a, float b, float *p, float *q){ *p = a * b; *q = a + b; return 2; }` as a
+  float return that drops the `2` once a store is decoded. `fpu-lift.test.ts` pins `st3` with its
+  store decoded in a test-only build: it returns the 2.
+- **`ir/verify.ts` rule 4 admits a float in memory**: the result of a `load` or the value of a
+  `store`, never its address, at its own byte width. Once recovery has typed the address, the
+  pointee must be that float, or a struct member of it at the offset. Recovery types a 4-byte
+  access's base `s32 *` (`raise/recover.ts` `scalarTypeForAccess`), and a float through that
+  pointee prints as an integer: a float compare compiled as an integer one, or a store that
+  converts. So a decoded float access declines at verify until a pass types its pointee a float.
+  That typing is part of this layer, not a spelling to add afterwards.
+
+Both FPU frontends build the access through one helper, `fpMemoryOp`. It refuses an access of the
+other precision (a double's word half), and a store of an FPU register that holds an integer word.
+Both are §3's carrier decode. After it: `frsp` and the conversions between the precisions, which are what a
 function computing in both precisions needs.
 
 **A double on agbcc is the same type without the file.** agbcc has no FPU and emits every `double`
