@@ -8,10 +8,10 @@
 // the decode and neither of these, `float fadd(float a, float b){ return a + b; }` lifts on every
 // FPU target as `void fadd(s32 a0, s32 a1) { return; }` — two phantom integer parameters and a dead
 // add. `docs/floating-point.md` §2 measures that.
-import type { Block, Fn, Op, Value } from '../ir/core';
+import { type Block, type Fn, type Op, type Value, mkOp, mkValue } from '../ir/core';
 import { FLOAT_OPS, FLOAT_TO_INT, INT_TO_FLOAT, NEGATED_FCMP } from '../ir/opcodes';
 import { pruneDeadParams } from '../ir/simplify';
-import { type IrType, T } from '../ir/types';
+import { type IrType, T, typeEquals, typeToString } from '../ir/types';
 import { declaresAggregateReturn, declaresVoidReturn, floatingSpelling, isFloatingSpelling } from '../proto';
 import type { TargetDescription } from '../target';
 import { computedOnlyToReturn } from './dead-reads';
@@ -67,6 +67,60 @@ export function refuseBothPrecisions(name: string, mnemonic: string): never {
     `cannot lift '${name}': '${mnemonic}' is in a function that computes in ` +
       'both single and double precision, and the rounding between them is not modelled',
   );
+}
+
+/** One float LOAD or STORE, as an FPU frontend has decoded it: the access's own byte width (4 for
+ *  `lwc1`/`lfs`/`swc1`/`stfs`, 8 for `ldc1`/`lfd`/`sdc1`/`stfd`), the address the frontend resolved
+ *  (its base value and displacement, through whatever folding of `%lo`, `@sda21` or a frame slot is
+ *  its own), and for a store the value the FPU register holds. */
+export interface FpAccess {
+  readonly kind: 'load' | 'store';
+  readonly mnemonic: string;
+  readonly bytes: 4 | 8;
+  readonly base: Value;
+  readonly off: number;
+  readonly value?: Value;
+}
+
+/** THE FLOAT LOAD AND STORE OF EVERY FPU FRONTEND (frontend/mips.ts, frontend/ppc.ts), so the two
+ *  build one op under one set of refusals. The frontend decodes the mnemonic and resolves the
+ *  address; this builds the `load` or `store` of a float at the access's width, which `ir/verify.ts`
+ *  rule 4 admits, and refuses where the float is not the one the function computes on:
+ *
+ *   - the access's precision is not the function's (`fpType`, `fpPrecision`): a `lwc1` in a
+ *     function computing in double is how a double moves as two words, and a word half of a double
+ *     read as a float is a wrong program. A function in both precisions refuses as it does anywhere
+ *     (`refuseBothPrecisions`).
+ *   - a store's value is no float: an FPU register holding an integer word (`mtc1`, `trunc.w`)
+ *     stored by `swc1` is a word store, and typing it a float would print a conversion the source
+ *     never wrote — `docs/floating-point.md` §3's carrier decode, the other direction.
+ *
+ *  A load's result is typed the function's float. The address stays as the frontend left it:
+ *  recovery types a 4-byte access's base `s32 *`, and rule 4 then refuses the access until a pass
+ *  types the pointee a float. */
+export function fpMemoryOp(name: string, fpType: IrType | null, access: FpAccess): Op {
+  const { kind, mnemonic, bytes, base, off, value } = access;
+  if (fpType === null) {
+    return refuseBothPrecisions(name, mnemonic);
+  }
+  const type = bytes === 8 ? T.f64() : T.f32();
+  if (!typeEquals(type, fpType)) {
+    throw new FrontendUnsupportedError(
+      `cannot lift '${name}': '${mnemonic}' moves a ${bytes}-byte float in a function that computes in ` +
+        `${typeToString(fpType)} — not modelled`,
+    );
+  }
+  if (kind === 'load') {
+    return mkOp('load', { operands: [base], results: [mkValue(type)], attrs: { off, width: bytes, signed: true } });
+  }
+  if (value === undefined || !typeEquals(value.type, type)) {
+    throw new FrontendUnsupportedError(
+      `cannot lift '${name}': '${mnemonic}' stores an FPU register that holds ` +
+        `${value === undefined ? 'nothing' : typeToString(value.type)}, not a ${typeToString(type)} — ` +
+        "the word's bits as a float are not modelled",
+    );
+  }
+  return mkOp('store', { operands: [base, value], attrs: { off, width: bytes } });
 }
 
 /** THE ARGUMENT SLOTS OF BOTH REGISTER FILES, as the one `ArgSlots` the MIPS and PowerPC frontends

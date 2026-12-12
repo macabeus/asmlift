@@ -8,9 +8,11 @@
 // positive case below would be that, or a decline, without the homes. Toolchain-free.
 import { describe, expect, test } from 'vitest';
 
-import { carriesFloatHome, floatLeavesFile, returnHomeRule, settleReturnHome } from '../src/frontend/fpu';
+import { carriesFloatHome, floatLeavesFile, fpMemoryOp, returnHomeRule, settleReturnHome } from '../src/frontend/fpu';
+import { type Fn, type Op, type Value, mkOp, mkValue } from '../src/ir/core';
 import { parse } from '../src/ir/parse';
 import { T } from '../src/ir/types';
+import { verify } from '../src/ir/verify';
 import { decompile } from '../src/pipeline';
 import { MIPS_GCC, MIPS_IDO, PPC_MWCC, type TargetDescription } from '../src/target';
 
@@ -642,5 +644,64 @@ describe('the float return is read at each return', () => {
 
   test('and the float store refuses, so it does not lift', () => {
     expect(() => lift('st3', ST3, MIPS_GCC)).toThrow(/unmodelled floating-point instruction 'swc1'/);
+  });
+});
+
+// THE ONE FLOAT LOAD AND STORE every FPU frontend builds (frontend/fpu.ts `fpMemoryOp`): the op
+// rule 4 of the verifier admits, and the refusals where the float is not the function's.
+describe('a float load or store, built once for every FPU frontend', () => {
+  const base = mkValue(T.unk());
+  const fnOf = (ops: Op[], params: Value[]): Fn => ({
+    name: 'f',
+    blocks: [{ params, ops }],
+    writeOrder: undefined,
+    slotHomes: undefined,
+    paramEvidence: undefined,
+    localObjects: undefined,
+    asmLayout: undefined,
+  });
+
+  test('a load is typed the float of its width, and verifies', () => {
+    const ld = fpMemoryOp('f', T.f32(), { kind: 'load', mnemonic: 'lwc1', bytes: 4, base, off: 8 });
+    expect(ld.opcode).toBe('load');
+    expect(ld.results[0].type).toEqual(T.f32());
+    expect(ld.attrs).toMatchObject({ off: 8, width: 4 });
+    expect(() => verify(fnOf([ld, mkOp('ret', { operands: ld.results })], [base]))).not.toThrow();
+    const ldd = fpMemoryOp('f', T.f64(), { kind: 'load', mnemonic: 'lfd', bytes: 8, base, off: 0 });
+    expect(ldd.results[0].type).toEqual(T.f64());
+  });
+
+  test('a store of a float verifies', () => {
+    const x = mkValue(T.f32());
+    const st = fpMemoryOp('f', T.f32(), { kind: 'store', mnemonic: 'stfs', bytes: 4, base, off: 0, value: x });
+    expect(st.operands).toEqual([base, x]);
+    expect(() => verify(fnOf([st, mkOp('ret')], [base, x]))).not.toThrow();
+  });
+
+  test("an access of the other precision refuses: a double's word half is no float", () => {
+    expect(() => fpMemoryOp('f', T.f64(), { kind: 'load', mnemonic: 'lwc1', bytes: 4, base, off: 0 })).toThrow(
+      /'lwc1' moves a 4-byte float in a function that computes in f64/,
+    );
+    expect(() =>
+      fpMemoryOp('f', T.f32(), { kind: 'store', mnemonic: 'sdc1', bytes: 8, base, off: 0, value: mkValue(T.f64()) }),
+    ).toThrow(/'sdc1' moves a 8-byte float in a function that computes in f32/);
+    expect(() => fpMemoryOp('f', null, { kind: 'load', mnemonic: 'lfs', bytes: 4, base, off: 0 })).toThrow(
+      /computes in both single and double precision/,
+    );
+  });
+
+  test('a store of an integer word an FPU register holds refuses (the carrier decode)', () => {
+    expect(() =>
+      fpMemoryOp('f', T.f32(), {
+        kind: 'store',
+        mnemonic: 'swc1',
+        bytes: 4,
+        base,
+        off: 0,
+        value: mkValue(T.unk()),
+      }),
+    ).toThrow(
+      /'swc1' stores an FPU register that holds unk32, not a f32 — the word's bits as a float are not modelled/,
+    );
   });
 });
