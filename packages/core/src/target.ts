@@ -788,7 +788,7 @@ export interface FrameLayoutBehaviors {
   // KNOWN GAP on gcc2.7.2 and gcc2.7.2kmc: either declared form would match there, and asmlift
   // offers neither — it keeps `u8 sp16[24]` read through `((struct Elem1 *)((u32)sp16 + 2))[i]`,
   // which compiles unlike both (the `andi` order, `addu v0, v0, v1` for `addu v1, v1, v0`). The
-  // synthetic row `framerows` records it on every toolchain.
+  // synthetic row `framerows` records it there (ido7.1 declines its frame arithmetic first).
   columnBeforeRowFrameBase?: boolean;
   // Arguments past the argument registers are staged into an area this function RESERVES at the
   // BOTTOM of its own frame — `[sp,#0]` upward, one word each — rather than pushed at the call

@@ -4097,7 +4097,7 @@ function elementOf(accesses: readonly ElementAccess[], start: number, count: num
  *  object's own accesses then disagree about its shape. An access the audit qualified refuses too,
  *  its qualifier needing the cast.
  *
- *  KNOWN GAP, each keeping the cast the base lift spells, byte for byte: only a LONE object is
+ *  KNOWN GAP, each keeping the cast it had without the stamp, byte for byte: only a LONE object is
  *  read here (`keepAsOneObject`'s branch for one `laddr`; verify.ts allows `cols` on no part), so
  *  `u16 a[6][2]` beside a second array in one kept frame keeps `((struct Elem0 *)((u32)sp0 + 2))`;
  *  a row index agbcc sign-extends folds its scale into the extension's `asr` (`lsl #24; asr #22`
