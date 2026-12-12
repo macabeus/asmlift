@@ -553,7 +553,7 @@ function naturalLoops(fn: Fn, dom: Map<Block, Set<Block>>, predsOf: Map<Block, B
  *      this refusal, not an absent idiom.
  *  The `namePureOp` scope adds nothing to this list — the whole predicate is here, so the variation's
  *  enumeration gate can run it rather than approximate it. */
-function mergeFeedHomes(fn: Fn, dom: Map<Block, Set<Block>>, defOf: Map<Value, Op>, inLoop: Set<Block>): Set<Op> {
+function mergeFeedHomes(fn: Fn, defOf: Map<Value, Op>, inLoop: Set<Block>): Set<Op> {
   // Every block's incoming COPY SITES — the places its edge assignments render, each once. Neither
   // the predecessor list nor the raw edge list: `predecessors` (ir/core.ts) lists a block once per
   // successor EDGE, so walking it against that block's own successors visits a join two of one
@@ -678,7 +678,7 @@ function mergeFeedHomes(fn: Fn, dom: Map<Block, Set<Block>>, defOf: Map<Value, O
         }
       }
       // The slot's feeders: rendered from 2+ of its edges, CARRIED unchanged by at least one of
-      // them, by a def this join's every arm reaches.
+      // them, by a def outside a loop.
       //
       // Both counts carry a different half of the evidence. The 2+ renders are the duplication;
       // what the carried edge adds is that the value IS the merge variable on some path — the
@@ -687,12 +687,20 @@ function mergeFeedHomes(fn: Fn, dom: Map<Block, Set<Block>>, defOf: Map<Value, O
       // SUBEXPRESSION of two arms, which agbcc computes per arm — `armkeep` is the row that prices
       // that class, and `subexpr` the fixture that holds the line (armkeep's own arms share only a
       // block PARAMETER, which has no def op to home, so the row never reaches this clause).
-      // Only a DOMINATING def is one definition the source could have written above the branch.
+      //
+      // The def need NOT dominate the join. Every edge that renders it is dominated by it (SSA),
+      // so the home is in scope at each render; what dominance added was a claim about which
+      // source wrote it, and the source writes the other shape too: a default set inside one arm
+      // and then overridden by a read-modify-write of itself (`case 0: v = 0x80 << 3; if (b == 2)
+      // v |= 0x80 << 4; break;`), where the join's other arms assign their own value and never
+      // run the def. agbcc keeps both constants and the `orr` there and mwcc keeps `li; ori`, so
+      // the per-edge `v = K1 | K2` / `v = K1` is a different object (sa3:sub_804D360,
+      // synthetic `rmwnest` and `rmwcase`).
       const feeders: Op[] = [];
       for (const [v, n] of tally) {
         const d = n >= 2 && carried.has(v) ? defOf.get(v) : undefined;
         const b = d ? blockOf.get(d) : undefined;
-        if (d && b && b !== m && dom.get(m)!.has(b) && !inLoop.has(b) && eligible(d)) {
+        if (d && b && b !== m && !inLoop.has(b) && eligible(d)) {
           feeders.push(d);
         }
       }
@@ -726,7 +734,7 @@ export function hasMergeFeedHome(fn: Fn): boolean {
   const dom = dominators(fn);
   const predsOf = predecessors(fn);
   const inLoop = new Set(naturalLoops(fn, dom, predsOf).flatMap((L) => [...L.body]));
-  return mergeFeedHomes(fn, dom, defOpMap(fn), inLoop).size > 0;
+  return mergeFeedHomes(fn, defOpMap(fn), inLoop).size > 0;
 }
 
 export interface StructureAnalysis {
@@ -1937,7 +1945,7 @@ function homeScopes(a: {
   if (opts.homeMergeFeeds) {
     const mdom = dom ?? dominators(fn);
     const mloops = mdom === dom ? loops.loopBodies : naturalLoops(fn, mdom, predsOf);
-    mergeFeedOps = mergeFeedHomes(fn, mdom, defOf, new Set(mloops.flatMap((L) => [...L.body])));
+    mergeFeedOps = mergeFeedHomes(fn, defOf, new Set(mloops.flatMap((L) => [...L.body])));
   }
   const loopSharedConsumers = (v: Value, defBlk: Block): boolean => {
     const consumers = [...new Set((useSitesOf.get(v) ?? []).map((s) => s.op))];

@@ -4,8 +4,8 @@
 // default has no name to reference on an edge and re-derives the whole expression per arm. Off by
 // default.
 //
-// What these tests pin is the SCOPE, since a merge slot is the whole evidence: only a def that
-// DOMINATES the join, only the MAXIMAL of two feeders when one sits inside the other's cone, the
+// What these tests pin is the SCOPE, since a merge slot is the whole evidence: a def outside a
+// loop whether or not it dominates the join (a default set inside one arm), only the MAXIMAL of two feeders when one sits inside the other's cone, the
 // COPY-SITE count is the count of places the slot's assignments render (an edge count and a render
 // count come apart in three CFG shapes), and every refusal the scope states holds — a value
 // computed separately in each arm, a value no edge carries, a standalone address, a memory read, a
@@ -324,38 +324,80 @@ test('a shared subexpression no edge carries is refused', () => {
   expect(hasMergeFeedHome(parse(SUBEXPR))).toBe(false);
 });
 
-// ── refusal: a def the join's arms do not all reach ──────────────────────────────────────────
-// The def block dominates TWO of the join's three predecessors, not the join. The value is shared
-// and carried, and homing it is well-formed C — but a definition the third arm never runs is not
-// one definition above the branch, which is the spelling the variation claims to recover.
+// ── a def the join's arms do not all reach ──────────────────────────────────────────────────
+// The def block dominates TWO of the join's three predecessors, not the join: a default set
+// inside the outer arm and then overridden by a read-modify-write of itself, while the third arm
+// assigns its own value. `if (a0) { v = 0x80 << 3; if (a1 < 0) v |= 0x80 << 4; } else v = 0;` —
+// agbcc keeps both constants and the `orr`, so the per-edge copies (`v = K1 | K2` / `v = K1`) are
+// a different object. Every edge that renders the default is dominated by it, so the home is in
+// scope at each render.
 const NODOM = `fn nodom {
 ^bb0(%0: s32, %1: s32, %9: s32*):
   %z: s32 = const {value=0}
   %t0: u32 = icmp_eq %0, %z
   cond_br %t0, ^bb4(), ^bb1()
 ^bb1():
-  %c1: s32 = const {value=1}
-  %A: s32 = and %1, %c1
+  %c1: s32 = const {value=128}
+  %A: s32 = shl %c1 {imm=3}
   %t1: u32 = icmp_slt %1, %z
   cond_br %t1, ^bb3(), ^bb2()
 ^bb2():
   br ^bb5(%A)
 ^bb3():
-  %c8: s32 = const {value=8}
-  %B: s32 = or %A, %c8
+  %c8: s32 = const {value=128}
+  %c9: s32 = shl %c8 {imm=4}
+  %B: s32 = or %A, %c9
   br ^bb5(%B)
 ^bb4():
-  %c9: s32 = const {value=9}
-  br ^bb5(%c9)
+  %c0: s32 = const {value=0}
+  br ^bb5(%c0)
 ^bb5(%p: s32):
   store %9, %p {off=0, width=4}
   ret
 }
 `;
 
-test('a def that does not dominate the join is refused', () => {
-  expect(emit(NODOM, true)).toBe(emit(NODOM, false));
-  expect(hasMergeFeedHome(parse(NODOM))).toBe(false);
+test('a default set inside an arm homes, and its override reads it', () => {
+  expect(hasMergeFeedHome(parse(NODOM))).toBe(true);
+  const off = emit(NODOM, false);
+  expect(off).toContain('v0 = 128 << 3 | 128 << 4;');
+  const on = emit(NODOM, true);
+  expect(count(on, '128 << 3')).toBe(1);
+  expect(on).toMatch(/v0 = 128 << 3;\s*\n\s+if \(a1 < 0\) v0 = v0 \| 128 << 4;/);
+  expect(on).toMatch(/} else {\s*\n\s+v0 = 0;/);
+});
+
+// The same default in a switch case, sa3:sub_804D360's shape: the case sets K1 and ors K2 in
+// under a test, the other case and the default edge carry their own values.
+const CASERMW = `fn casermw {
+^bb0(%0: s32, %1: s32, %9: s32*):
+  %z0: s32 = const {value=0}
+  switch_br %0, ^bb1(), ^bb2(), ^bb5(%z0) {cases=[0;1]}
+^bb1():
+  %c1: s32 = const {value=128}
+  %A: s32 = shl %c1 {imm=3}
+  %c2: s32 = const {value=2}
+  %t1: u32 = icmp_eq %1, %c2
+  cond_br %t1, ^bb3(), ^bb5(%A)
+^bb3():
+  %c8: s32 = const {value=128}
+  %c9: s32 = shl %c8 {imm=4}
+  %B: s32 = or %A, %c9
+  br ^bb5(%B)
+^bb2():
+  %c7: s32 = const {value=7}
+  br ^bb5(%c7)
+^bb5(%p: s32):
+  store %9, %p {off=0, width=4}
+  ret
+}
+`;
+
+test('a default set inside a switch case homes, and its override reads it', () => {
+  expect(hasMergeFeedHome(parse(CASERMW))).toBe(true);
+  const on = emit(CASERMW, true);
+  expect(count(on, '128 << 3')).toBe(1);
+  expect(on).toMatch(/v0 = 128 << 3;\s*\n\s+if \(a1 == 2\) v0 = v0 \| 128 << 4;/);
 });
 
 // ── the COPY-SITE count: how many places the slot's edge assignments render ───────────────────
