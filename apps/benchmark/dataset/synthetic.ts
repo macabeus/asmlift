@@ -21711,10 +21711,7 @@ export const SYNTHETIC: SynthSpec[] = [
       '}',
     features: ['array', 'variable-index', 'narrow'],
     toolchains: [...FIVE],
-    ctx:
-      'void fill(void *p);\n' +
-      'void take(s32 x, s32 y);\n' +
-      'void framerows(u8 a, u8 b);',
+    ctx: 'void fill(void *p);\n' + 'void take(s32 x, s32 y);\n' + 'void framerows(u8 a, u8 b);',
     proto: {
       take: { params: ['s32', 's32'], returnsVoid: true },
       fill: { params: ['void *'], returnsVoid: true },
@@ -21734,10 +21731,7 @@ export const SYNTHETIC: SynthSpec[] = [
       '}',
     features: ['array', 'variable-index', 'narrow'],
     toolchains: ['agbcc'],
-    ctx:
-      'void fill(void *p);\n' +
-      'void take(s32 x, s32 y);\n' +
-      'void framerows_u8(u8 a, u8 b);',
+    ctx: 'void fill(void *p);\n' + 'void take(s32 x, s32 y);\n' + 'void framerows_u8(u8 a, u8 b);',
     proto: {
       take: { params: ['s32', 's32'], returnsVoid: true },
       fill: { params: ['void *'], returnsVoid: true },
@@ -21758,14 +21752,54 @@ export const SYNTHETIC: SynthSpec[] = [
       '}',
     features: ['array', 'variable-index', 'narrow', 'signed'],
     toolchains: ['agbcc'],
-    ctx:
-      'void fill(void *p);\n' +
-      'void take(s32 x, s32 y);\n' +
-      'void framerows_s16x3(u8 a, u8 b);',
+    ctx: 'void fill(void *p);\n' + 'void take(s32 x, s32 y);\n' + 'void framerows_s16x3(u8 a, u8 b);',
     proto: {
       take: { params: ['s32', 's32'], returnsVoid: true },
       fill: { params: ['void *'], returnsVoid: true },
       framerows_s16x3: { params: ['u8', 'u8'], returnsVoid: true },
+    },
+  },
+  // `framerows_s32` — `framerows` over words: the column is added before the row here too, and a
+  // struct row of words compiles the same, so the rows are a pick that matches either source
+  {
+    sym: 'framerows_s32',
+    src:
+      'void fill(void *p);\n' +
+      'void take(s32 x, s32 y);\n' +
+      'void framerows_s32(u8 a, u8 b) {\n' +
+      '  s32 t[6][2];\n' +
+      '  fill(t);\n' +
+      '  take(t[a * 3 + b][0], t[a * 3 + b][1]);\n' +
+      '}',
+    features: ['array', 'variable-index'],
+    toolchains: ['agbcc'],
+    ctx: 'void fill(void *p);\n' + 'void take(s32 x, s32 y);\n' + 'void framerows_s32(u8 a, u8 b);',
+    proto: {
+      take: { params: ['s32', 's32'], returnsVoid: true },
+      fill: { params: ['void *'], returnsVoid: true },
+      framerows_s32: { params: ['u8', 'u8'], returnsVoid: true },
+    },
+  },
+  // `framerows_s16st` — a `strh` into a signed array of rows, which the loads declared `s16`: the
+  // store extends nothing, so it is spelled `t[a][1] = b` by the same rows
+  {
+    sym: 'framerows_s16st',
+    src:
+      'void fill(void *p);\n' +
+      'void take(s32 x, s32 y);\n' +
+      'void framerows_s16st(u8 a, u8 b) {\n' +
+      '  s16 t[6][2];\n' +
+      '  fill(t);\n' +
+      '  t[a][1] = b;\n' +
+      '  take(t[b][1], t[a][0]);\n' +
+      '}',
+    features: ['array', 'variable-index', 'narrow', 'signed'],
+    toolchains: ['agbcc'],
+    ctx: 'void fill(void *p);\n' + 'void take(s32 x, s32 y);\n' + 'void framerows_s16st(u8 a, u8 b);',
+    proto: {
+      take: { params: ['s32', 's32'], returnsVoid: true },
+      fill: { params: ['void *'], returnsVoid: true },
+      framerows_s16st: { params: ['u8', 'u8'], returnsVoid: true },
     },
   },
   {
