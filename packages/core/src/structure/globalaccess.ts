@@ -113,6 +113,39 @@ export function nestedGlobalOf(e: Expr, width: number, off: number): { name: str
   return idx === null ? null : { name: addrIn(at[0])!.name, idx: addOffset(idx, bias / width) };
 }
 
+/** {@link nestedGlobalOf} before the division into elements: the one address in a `+` sum of any
+ *  depth and the BYTE residual beside it — the sum's runtime terms in order, then its constants and
+ *  `off` as one trailing term — for {@link subscriptsFromExtents}, which reads a row off the terms.
+ *  `(u32)sp0 + 2 + (i << 2)` is `sp0` and `(i << 2) + 2`. */
+export function nestedByteBase(e: Expr, off: number): { name: string; residual: Expr } | null {
+  const terms: Expr[] = [];
+  const flatten = (x: Expr): void => {
+    if (x.k === 'bin' && x.op === '+') {
+      flatten(x.l);
+      flatten(x.r);
+    } else {
+      terms.push(x);
+    }
+  };
+  flatten(e);
+  const at = terms.filter((x) => addrIn(x) !== null);
+  if (at.length !== 1) {
+    return null;
+  }
+  const rest = terms.filter((x) => x !== at[0]);
+  const bias = rest.reduce((n, x) => (x.k === 'const' ? n + x.value : n), off);
+  const runtime = rest
+    .filter((x) => x.k !== 'const')
+    .reduce<Expr | null>((l, r) => (l === null ? r : { k: 'bin', op: '+', l, r }), null);
+  const residual: Expr =
+    runtime === null
+      ? { k: 'const', value: bias }
+      : bias === 0
+        ? runtime
+        : { k: 'bin', op: '+', l: runtime, r: { k: 'const', value: bias } };
+  return { name: addrIn(at[0])!.name, residual };
+}
+
 // THE one gate on the BARE-NAME array-global spelling (`gSym[i]` rather than `((T *)&gSym)[i]`),
 // shared by the constant-offset and variable-index access paths so the two cannot disagree.
 // Returns the `index` node's `lead` fragment when the bare form is spellable, or null to fall

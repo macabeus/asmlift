@@ -24,6 +24,7 @@ import { type Gate, firstRejection } from '../l3/gates';
 import {
   type DeclaredField,
   type SymbolInfo,
+  arrayInnerExtents,
   declaredArrayShape,
   isArrayField,
   isBitfieldField,
@@ -33,6 +34,7 @@ import {
 import {
   addOffset,
   addrIn,
+  bareArrayElement,
   bareArrayLead,
   bareElementType,
   declaredSubscripts,
@@ -40,6 +42,7 @@ import {
   globalByteBase,
   globalOf,
   memberQualsAllow,
+  nestedByteBase,
   nestedGlobalOf,
   ptrMemberDecl,
   structMemberRead,
@@ -820,6 +823,30 @@ export function memAccess(
     if (elem) {
       return { ...elem, ...addressEvidence };
     }
+  }
+  // …and an element of a frame array declared by its rows (structure.ts `framePartDecls`), split
+  // the same way out of the whole byte residual, its column included: `sp0[i][1]` for
+  // `(u32)sp0 + 2 + (i << 2)`. Not an arm of `/flat-rank`: the rows are the declaration's, which
+  // the cast form would read through another type.
+  const nb = frameArray !== undefined ? nestedByteBase(baseExpr, off) : null;
+  const rowed = nb !== null ? frameArray!(nb.name) : undefined;
+  const rowInner =
+    rowed !== undefined && (rowed.dims?.length ?? 0) > 1 && bareArrayElement(rowed, width, signed)
+      ? arrayInnerExtents(rowed)
+      : null;
+  const rows =
+    rowInner !== null && rowInner.length > 0 ? subscriptsFromExtents(rowInner, nb!.residual, width, false) : null;
+  if (rows !== null) {
+    return {
+      k: 'index',
+      base: { k: 'var', name: nb!.name },
+      idx: rows.idx,
+      width,
+      signed,
+      lead: rows.lead,
+      subscript: true,
+      ...addressEvidence,
+    };
   }
   // …and the MULTIDIMENSIONAL bare-name spelling, which needs the byte terms globalOf's division
   // into elements has already merged: `g[r][i]`, where a term at the declared ROW stride is `r`.

@@ -6,7 +6,7 @@
 import { describe, expect, test } from 'vitest';
 
 import type { Op } from '../src/ir/core';
-import { liftStamped } from '../src/pipeline';
+import { decompile, liftStamped } from '../src/pipeline';
 import type { Prototypes } from '../src/proto';
 import { ARMV4T_AGBCC, type TargetDescription } from '../src/target';
 
@@ -79,5 +79,19 @@ describe('a frame array declared by its rows', () => {
       compilerBehaviors: { ...ARMV4T_AGBCC.compilerBehaviors, columnBeforeRowFrameBase: undefined },
     };
     expect(objectOf(U16, off).attrs.cols).toBeUndefined();
+  });
+  test('the rows are declared and each element subscripted by them', () => {
+    const u16 = decompile('f', U16, ARMV4T_AGBCC, { prototypes }).source;
+    expect(u16).toContain('    u16 sp0[6][2];\n');
+    expect(u16).toContain('use(sp0[a0 * 3 + a1][0], sp0[a0 * 3 + a1][1]);');
+    expect(u16).not.toContain('Elem');
+    expect(decompile('f', S16, ARMV4T_AGBCC, { prototypes }).source).toContain(
+      'use(sp0[a0 * 3 + a1][0], sp0[a0 * 3 + a1][1]);',
+    );
+    const u8 = decompile('f', U8, ARMV4T_AGBCC, { prototypes }).source;
+    expect(u8).toContain('    u8 sp0[4][4];\n');
+    expect(u8).toContain('use(sp0[a0 & 3][1], sp0[a1 & 3][3]);');
+    // the struct row keeps the storage and its casts
+    expect(decompile('f', STRUCT_ROW, ARMV4T_AGBCC, { prototypes }).source).toContain('    u8 sp0[24];\n');
   });
 });

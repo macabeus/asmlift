@@ -3854,17 +3854,23 @@ function structureRanked(
   // array at sp+0 compiles the same either way. Unqualified only, like the member. The part is
   // declared with the element its accesses agree on (frame-objects.ts `stampPartElements`), so a
   // `u16` or `s8` part answers the gate as one: `u8` storage would turn every other access away.
+  // A lone array the audit declared by its rows (frame-objects.ts `stampRows`) is declared the same
+  // way at rank 2, and its elements are spelled through the subscript split a rank-2 global's are
+  // (memory-access.ts `memAccess`): `sp0[i][1]`, whose base agbcc forms as the target's does.
   const framePartDecls = new Map<string, SymbolInfo>();
   for (const [d, name] of laddrName) {
-    const t = d.attrs.part === true && d.attrs.views === undefined ? laddrType(d) : null;
-    if (t?.kind === 'array' && t.elem.kind === 'int') {
+    const t =
+      (d.attrs.part === true || d.attrs.cols !== undefined) && d.attrs.views === undefined ? laddrType(d) : null;
+    const row = t?.kind === 'array' && t.elem.kind === 'array' ? t.elem : undefined;
+    const elem = row !== undefined ? row.elem : t?.kind === 'array' ? t.elem : undefined;
+    if (t?.kind === 'array' && elem?.kind === 'int') {
       framePartDecls.set(name, {
         name,
         kind: 'data',
         shape: 'array',
-        elemSize: t.elem.width / 8,
-        elemSigned: t.elem.signed,
-        dims: [t.count],
+        elemSize: elem.width / 8,
+        elemSigned: elem.signed,
+        dims: row !== undefined ? [t.count, row.count] : [t.count],
       });
     }
   }

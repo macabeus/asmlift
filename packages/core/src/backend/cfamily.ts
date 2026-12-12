@@ -206,7 +206,17 @@ function legalizedIndexBase(ix: Extract<Expr, { k: 'index' }>, vt: PrintEnv): Ex
     return ix.base;
   }
   const declared = ix.baseElem !== undefined ? T.ptr(ix.baseElem) : undefined;
-  return derefStrideOk(exprCType(ix.base, vt.type) ?? declared, ix.width, ix.signed)
+  // …and a base declared with its rows (`u16 sp0[6][2]`, a frame array structure.ts
+  // `framePartDecls` declares) strides its element once the leading subscripts take them off
+  let walked = exprCType(ix.base, vt.type);
+  for (const _ of ix.lead ?? []) {
+    const row = walked?.kind === 'array' ? walked.elem : walked?.kind === 'ptr' ? walked.to : undefined;
+    if (row?.kind !== 'array') {
+      break;
+    }
+    walked = row;
+  }
+  return derefStrideOk(walked ?? declared, ix.width, ix.signed)
     ? ix.base
     : {
         k: 'cast',
