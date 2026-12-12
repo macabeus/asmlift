@@ -25,11 +25,22 @@
 // global mentioned any other way (`gS` bare, a struct copy, an assignment to the name) is left
 // alone; `&gS` elsewhere is untouched and still names the same object.
 //
+// THE LOCAL'S TYPE IS SPELLED AS THE PROJECT DECLARES THE GLOBAL. Where a declaration context
+// declares `gS`, the local is typed by that declaration as written (`ContextGlobals.objectTypes`,
+// carried as the struct's `declared` spelling, which the printer prints in place of its tag): the
+// map names an untagged `typedef struct {…} StageData;` by its typedef ALIAS, and `struct
+// StageData *` under that context is a different, incomplete type, so every access through it is
+// a compile error on gcc and C++ alike (sa3's `extern StageData gStageData;`). A context that
+// declares `gS` as no struct (its spelling does not resolve through the typedefs to a struct or
+// union, `structNamed`), or with a volatile byte, declines. With no context declaration, the map's tag
+// is the one the declarations block defines the global by, so it stays.
+//
 // SEMANTICS BY CONSTRUCTION. `p` holds `&gS` from the first statement on and is never written
 // again, so `p->m` names the cell `gS.m` named at every site, in the same order and with the same
 // type: the local's struct is the declaration's own tag, so `p->m` has the declared member's type.
 import { T } from '../ir/types';
 import type { IrType, StructField } from '../ir/types';
+import { type ContextGlobals, structNamed } from '../proto-context';
 import type { SymbolInfo, SymbolStructField } from '../symbols';
 import type { Expr, SFn, Stmt } from './ast';
 import { exprChildren, mapExprChildren, mapFusedGuardTests, mapStmtExprs, stmtChildren, stmtExprs } from './ast';
@@ -45,7 +56,29 @@ function memberType(f: SymbolStructField): IrType | null {
   return f.signed !== undefined && (f.size === 1 || f.size === 2 || f.size === 4) ? T.int(f.size * 8, f.signed) : null;
 }
 
-export function hoistStructGlobals(sfn: SFn, info: (name: string) => SymbolInfo | undefined): SFn | null {
+/** The spelling the context declares `g` by (`objectTypes`, qualifiers dropped), where the local
+ *  may be typed by it; `null` where the context declares `g` some way a pointer local cannot carry
+ *  (no struct, or a volatile byte); `undefined` where no context declares `g`, so the map's tag
+ *  stands. A `const` object is the map's `const`, which the caller declines on. */
+function contextSpelling(
+  g: string,
+  context: Pick<ContextGlobals, 'declared' | 'objectTypes' | 'structTypes' | 'volatiles'> | undefined,
+): string | null | undefined {
+  if (context === undefined || !context.declared.has(g)) {
+    return undefined;
+  }
+  const spelling = context.objectTypes.get(g);
+  if (spelling === undefined || context.volatiles.has(g)) {
+    return null;
+  }
+  return structNamed(spelling, context) !== undefined ? spelling : null;
+}
+
+export function hoistStructGlobals(
+  sfn: SFn,
+  info: (name: string) => SymbolInfo | undefined,
+  context?: Pick<ContextGlobals, 'declared' | 'objectTypes' | 'structTypes' | 'volatiles'>,
+): SFn | null {
   const own = new Set([...sfn.params, ...sfn.locals].map((v) => v.name));
   const members = new Map<string, Set<string>>();
   const sites = new Map<string, number>();
@@ -85,6 +118,10 @@ export function hoistStructGlobals(sfn: SFn, info: (name: string) => SymbolInfo 
     if (si?.shape !== 'struct' || si.layout === undefined || si.volatile || si.const) {
       continue;
     }
+    const declared = contextSpelling(g, context);
+    if (declared === null) {
+      continue;
+    }
     const fields: StructField[] = [];
     for (const m of members.get(g)!) {
       const f = si.layout.find((x) => x.name === m);
@@ -103,7 +140,13 @@ export function hoistStructGlobals(sfn: SFn, info: (name: string) => SymbolInfo 
     hoisted.set(g, p);
     locals.push({
       name: p,
-      type: T.ptr({ kind: 'struct', name: tag, fields: fields.sort((a, b) => a.off - b.off), size: si.size }),
+      type: T.ptr({
+        kind: 'struct',
+        name: tag,
+        fields: fields.sort((a, b) => a.off - b.off),
+        size: si.size,
+        ...(declared !== undefined ? { declared } : {}),
+      }),
     });
     inits.push({ k: 'assign', name: p, value: { k: 'addr', name: g } });
   }
