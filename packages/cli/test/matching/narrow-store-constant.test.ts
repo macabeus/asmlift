@@ -327,9 +327,9 @@ describe("a narrow read-modify-write's constant says the cell's signedness where
 });
 
 // The payoff, byte-exact: each RMW body recompiles to its own object through the stamped cell. The
-// two `|= 0x80` bodies keep a difference that is not their sign, the unstamped-before u8 one as much
-// as the s8 one: agbcc loads the cell into `r2` for the struct spelling and into `r1` for the lift's
-// pointer one, with the same constant on both sides.
+// two `|= 0x80` bodies (rm5, rm6) are skipped for a difference that is not their sign, the u8 one as
+// much as the s8 one: agbcc loads the cell into `r2` for the struct spelling and into `r1` for the
+// lift's pointer one, with the same constant on both sides.
 const RMW_ROUND_TRIP_SKIP = new Set(['rm5', 'rm6']);
 test(
   'a narrow read-modify-write recompiles byte-exact on agbcc through the cell its constant witnessed',

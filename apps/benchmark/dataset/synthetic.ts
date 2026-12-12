@@ -1083,7 +1083,7 @@ export const SYNTHETIC: SynthSpec[] = [
     proto: { rmwbits: { returnsVoid: true } },
   },
   // The reading is per cell: two RMWs of one s8 member, each `mov #k; neg`, agree and type it
-  // together, where a per-store reading saw each as the other's overlapping access and kept u8.
+  // together; neither is the other's overlapping access.
   {
     sym: 'rmws8twice',
     src: 'void g(void);\nstruct S{s32 a;u8 c;s8 b;};\nvoid rmws8twice(struct S*s){ s->a=0; s->b&=-16; g(); s->b&=-32; }',
