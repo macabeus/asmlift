@@ -18,7 +18,7 @@
  *  aliasing does not reorder there), so the cast and union refusals below are only more cautious on
  *  MIPS and PPC. */
 import { constLinkOf } from '../ir/alias';
-import { type StridedRange, linearFactor } from '../ir/bits';
+import { type StridedRange, linearFactor, linearTerms } from '../ir/bits';
 import { type Block, type Op, type Value, byValueOperands, calleeName, mkOp, mkValue, successorsOf } from '../ir/core';
 import { OPCODES, type OpSig } from '../ir/opcodes';
 import { type IrType, T, structSpelling, typeEquals, typeToString, unionViewSigns } from '../ir/types';
@@ -4090,12 +4090,19 @@ function elementOf(accesses: readonly ElementAccess[], start: number, count: num
  *
  *  Stamped only where every access agrees on one narrow element (`elementOf`: a word is no witness)
  *  and every use of the object is an access at a fixed offset, a call it is handed to whole, or a
- *  load or store at `(a + c) + x`, with `x` the machine's own scale of one row stride `S` (`shl`,
- *  `mul`) shared by all of them, `c` a whole element inside one row, `S` a whole number of at least
+ *  load or store at `(a + c) + x`, with `x` the machine's own scale of ONE row index by a row
+ *  stride `S` (`shl`, `mul`) shared by all of them, `c` a whole element inside one row, `S` a whole number of at least
  *  two elements tiling the object — and at least one such `c` is not 0 and was added before the
  *  index (`rebased` holds the sums where it was added after). One column added after refuses: the
  *  object's own accesses then disagree about its shape. An access the audit qualified refuses too,
- *  its qualifier needing the cast. */
+ *  its qualifier needing the cast.
+ *
+ *  KNOWN GAP, each keeping the cast the base lift spells, byte for byte: only a LONE object is
+ *  read here (`keepAsOneObject`'s branch for one `laddr`; verify.ts allows `cols` on no part), so
+ *  `u16 a[6][2]` beside a second array in one kept frame keeps `((struct Elem0 *)((u32)sp0 + 2))`;
+ *  a row index agbcc sign-extends folds its scale into the extension's `asr` (`lsl #24; asr #22`
+ *  for an `s8` row of four bytes), whose `linearFactor` is 1, no row stride; and reads of one
+ *  object at both extensions (`ldrh` and `ldrsh`) agree on no element (`elementOf`). */
 function stampRows(
   irBlocks: readonly Block[],
   object: Op,
@@ -4134,6 +4141,18 @@ function stampRows(
   // the row stride a value is the machine's scale of: the number every value of it is a multiple
   // of (`linearFactor`: agbcc's `i * 6` is `((i << 1) + i) << 1`)
   const strideOf = (v: Value): number => linearFactor({ defs: defOf, constOf }, v);
+  // …of ONE row index: a shift or a constant product at its top (`(a * 3 + b) << 2` is the row
+  // `a * 3 + b`), or else a form of one runtime value (agbcc's `(i << 1) + i`). Two runtime terms
+  // at the top (`i * 6 + j * 12`, a rank-3 `a[j][i][k]`) are a rank the declaration would not
+  // have, and memory-access.ts's split would spell no access by its rows.
+  const oneRow = (v: Value): boolean => {
+    const d = defOf.get(v);
+    if ((d?.opcode === 'shl' || d?.opcode === 'mul') && (d.operands.length === 1 || constOf(d.operands[1]) !== undefined)) {
+      return true;
+    }
+    const terms = linearTerms({ defs: defOf, constOf }, v);
+    return terms !== undefined && [...terms.keys()].filter((t) => t !== 1).length === 1;
+  };
   // …through the `+ 0` a register-offset load adds where it has no offset (agbcc's `ldrsh`)
   const zeroOf = (u: Op): Value | undefined =>
     u.opcode === 'add' && u.operands.length === 2 && constOf(u.operands[1]) === 0 ? u.results[0] : undefined;
@@ -4162,7 +4181,7 @@ function stampRows(
       return;
     }
     const k = sum.operands.findIndex((v) => colOf(v) !== undefined);
-    const stride = k < 0 ? 0 : strideOf(sum.operands[1 - k]);
+    const stride = k < 0 || !oneRow(sum.operands[1 - k]) ? 0 : strideOf(sum.operands[1 - k]);
     if (stride === 0) {
       return;
     }

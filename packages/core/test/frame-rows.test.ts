@@ -13,10 +13,11 @@ import { ARMV4T_AGBCC, type TargetDescription } from '../src/target';
 const prototypes: Prototypes = {
   fill: { params: ['void *'], returnsVoid: true },
   use: { params: ['s32', 's32'], returnsVoid: true },
+  use3: { params: ['s32', 's32', 's32'], returnsVoid: true },
   f: { params: ['u8', 'u8'], returnsVoid: true },
 };
 
-const fn = (frame: number, body: string): string =>
+const fn = (frame: string, body: string): string =>
   `f:\n\tpush\t{r4, r5, lr}\n\tadd\tsp, sp, #-${frame}\n\tadd\tr4, r0, #0\n\tadd\tr5, r1, #0\n` +
   '\tlsl\tr4, r4, #0x18\n\tlsr\tr4, r4, #0x18\n\tlsl\tr5, r5, #0x18\n\tlsr\tr5, r5, #0x18\n\tmov\tr0, sp\n\tbl\tfill\n' +
   `${body}\tbl\tuse\n\tadd\tsp, sp, #${frame}\n\tpop\t{r4, r5}\n\tpop\t{r0}\n\tbx\tr0\n`;
@@ -53,6 +54,13 @@ const U8_MIXED = fn(
   `${U8_BODY_HEAD}\tadd\tr0, r0, r4\n\tldrb\tr0, [r0]\n\tand\tr5, r5, r1\n\tlsl\tr5, r5, #0x2\n\tmov\tr1, sp\n` +
     '\tadd\tr1, r1, r5\n\tldrb\tr1, [r1, #0x3]\n',
 );
+// u16 sp0[6][2][3]; use3(sp0[b][a][2], sp0[b][a][0], sp0[b][a][1]): two runtime terms make the row
+const RANK3 = fn(
+  '0x48',
+  '\tlsl\tr3, r4, #0x1\n\tadd\tr3, r3, r4\n\tlsl\tr3, r3, #0x1\n\tlsl\tr0, r5, #0x1\n\tadd\tr0, r0, r5\n' +
+    '\tlsl\tr0, r0, #0x2\n\tadd\tr3, r3, r0\n\tadd\tr0, sp, #0x4\n\tadd\tr0, r0, r3\n\tldrh\tr0, [r0]\n\tmov\tr2, sp\n' +
+    '\tadd\tr1, r2, r3\n\tldrh\tr1, [r1]\n\tadd\tr2, r2, #0x2\n\tadd\tr2, r2, r3\n\tldrh\tr2, [r2]\n',
+).replace('\tbl\tuse\n', '\tbl\tuse3\n');
 
 const objectOf = (asm: string, target: TargetDescription = ARMV4T_AGBCC): Op => {
   const lifted = liftStamped('f', asm, target, prototypes, undefined, undefined, undefined);
@@ -72,6 +80,10 @@ describe('a frame array declared by its rows', () => {
   test('a column added after the row, anywhere, stamps nothing', () => {
     expect(objectOf(STRUCT_ROW).attrs.cols).toBeUndefined();
     expect(objectOf(U8_MIXED).attrs.cols).toBeUndefined();
+  });
+  test('a row of two runtime terms, a rank-3 array, stamps nothing', () => {
+    expect(objectOf(RANK3).attrs.cols).toBeUndefined();
+    expect(decompile('f', RANK3, ARMV4T_AGBCC, { prototypes }).source).toContain('    u8 sp0[72];\n');
   });
   test('a compiler whose base is no witness stamps nothing', () => {
     const off = {
