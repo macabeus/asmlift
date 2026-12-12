@@ -73,4 +73,29 @@ describe('/callsplit: a narrowed call argument as its own statement', () => {
     const out = splitCallArgs(fn([stmt([v('v0'), narrow(call('width', []))])], [{ name: 'v0', type: T.s(32) }]));
     expect(out?.locals.map((l) => l.name)).toEqual(['v0', 'v1']);
   });
+
+  test('the outer call under a return, or as an argument of another call, splits before its statement', () => {
+    const outer = call('take', [narrow(v('a0')), c(2), narrow(call('width', [v('a1')]))]);
+    const split = call('take', [narrow(v('a0')), c(2), narrow(v('v0'))]);
+    const first: Stmt = { k: 'assign', name: 'v0', value: call('width', [v('a1')]) };
+    expect(splitCallArgs(fn([{ k: 'return', value: outer }]))?.body).toEqual([first, { k: 'return', value: split }]);
+    const sink = (e: Expr): Stmt => ({ k: 'exprstmt', value: call('sink', [e]) });
+    expect(splitCallArgs(fn([sink(outer)]))?.body).toEqual([first, sink(split)]);
+    // through a cast and an operator whose other operand is call-blind
+    const sum = (e: Expr): Stmt => ({ k: 'return', value: { k: 'bin', op: '+', l: v('a1'), r: narrow(e) } });
+    expect(splitCallArgs(fn([sum(outer)]))?.body).toEqual([first, sum(split)]);
+  });
+
+  test('a sibling on the path the inner call could observe, or a short-circuit, declines', () => {
+    const outer = call('take', [v('a0'), narrow(call('width', []))]);
+    // the enclosing call reads a global beside it, or makes a call of its own
+    expect(splitCallArgs(fn([{ k: 'exprstmt', value: call('sink', [v('gCount'), outer]) }]))).toBeNull();
+    expect(splitCallArgs(fn([{ k: 'exprstmt', value: call('sink', [call('h', []), outer]) }]))).toBeNull();
+    // the right operand of `&&` may not run at all
+    expect(splitCallArgs(fn([{ k: 'return', value: { k: 'bin', op: '&&', l: v('a1'), r: outer } }]))).toBeNull();
+    // a compound assignment's value reads its target: a global beside the call declines
+    const plus = (name: string): Expr => ({ k: 'bin', op: '+', l: v(name), r: outer });
+    expect(splitCallArgs(fn([{ k: 'assign', name: 'gCount', value: plus('gCount'), compound: true }]))).toBeNull();
+    expect(splitCallArgs(fn([{ k: 'assign', name: 'a1', value: plus('a1'), compound: true }]))).not.toBeNull();
+  });
 });
