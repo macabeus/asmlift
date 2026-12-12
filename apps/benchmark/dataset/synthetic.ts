@@ -21694,6 +21694,80 @@ export const SYNTHETIC: SynthSpec[] = [
       memcpy: { params: ['void *', 'const void *', 'unsigned long'], returns: 'void *' },
     },
   },
+  // `framerows` — a frame array of rows a callee fills, read at a runtime row and a
+  // constant column (sa3:sub_80322D8's `u16 sp0[6][2]` shape). agbcc adds the column to the
+  // array's address before the row (`mov r0, sp / add r0, #0x2 / add r0, r1`), where the struct
+  // row and the cast read `[r0, #0x2]` off `sp + row`; the audit declares the rows
+  // (frame-objects.ts `stampRows`) and the lift spells `sp0[i][1]`.
+  {
+    sym: 'framerows',
+    src:
+      'void fill(void *p);\n' +
+      'void take(s32 x, s32 y);\n' +
+      'void framerows(u8 a, u8 b) {\n' +
+      '  u16 t[6][2];\n' +
+      '  fill(t);\n' +
+      '  take(t[a * 3 + b][0], t[a * 3 + b][1]);\n' +
+      '}',
+    features: ['array', 'variable-index', 'narrow'],
+    toolchains: ['agbcc'],
+    ctx:
+      'void fill(void *p);\n' +
+      'void take(s32 x, s32 y);\n' +
+      'void framerows(u8 a, u8 b);',
+    proto: {
+      take: { params: ['s32', 's32'], returnsVoid: true },
+      fill: { params: ['void *'], returnsVoid: true },
+      framerows: { params: ['u8', 'u8'], returnsVoid: true },
+    },
+  },
+  // `framerows_u8` — `framerows` over bytes, four to a row, read at columns 1 and 3 of two rows
+  {
+    sym: 'framerows_u8',
+    src:
+      'void fill(void *p);\n' +
+      'void take(s32 x, s32 y);\n' +
+      'void framerows_u8(u8 a, u8 b) {\n' +
+      '  u8 t[4][4];\n' +
+      '  fill(t);\n' +
+      '  take(t[a & 3][1], t[b & 3][3]);\n' +
+      '}',
+    features: ['array', 'variable-index', 'narrow'],
+    toolchains: ['agbcc'],
+    ctx:
+      'void fill(void *p);\n' +
+      'void take(s32 x, s32 y);\n' +
+      'void framerows_u8(u8 a, u8 b);',
+    proto: {
+      take: { params: ['s32', 's32'], returnsVoid: true },
+      fill: { params: ['void *'], returnsVoid: true },
+      framerows_u8: { params: ['u8', 'u8'], returnsVoid: true },
+    },
+  },
+  // `framerows_s16x3` — signed halves, three to a row (a stride of 6, `((i << 1) + i) << 1`), read
+  // through `ldrsh` at columns 0 and 2
+  {
+    sym: 'framerows_s16x3',
+    src:
+      'void fill(void *p);\n' +
+      'void take(s32 x, s32 y);\n' +
+      'void framerows_s16x3(u8 a, u8 b) {\n' +
+      '  s16 t[4][3];\n' +
+      '  fill(t);\n' +
+      '  take(t[a + b][0], t[a + b][2]);\n' +
+      '}',
+    features: ['array', 'variable-index', 'narrow', 'signed'],
+    toolchains: ['agbcc'],
+    ctx:
+      'void fill(void *p);\n' +
+      'void take(s32 x, s32 y);\n' +
+      'void framerows_s16x3(u8 a, u8 b);',
+    proto: {
+      take: { params: ['s32', 's32'], returnsVoid: true },
+      fill: { params: ['void *'], returnsVoid: true },
+      framerows_s16x3: { params: ['u8', 'u8'], returnsVoid: true },
+    },
+  },
   {
     sym: 'bcpyx_rem',
     src:
