@@ -789,6 +789,12 @@ export interface FrameLayoutBehaviors {
   // offers neither — it keeps `u8 sp16[24]` read through `((struct Elem1 *)((u32)sp16 + 2))[i]`,
   // which compiles unlike both (the `andi` order, `addu v0, v0, v1` for `addu v1, v1, v0`). The
   // synthetic row `framerows` records it there (ido7.1 declines its frame arithmetic first).
+  // The fact is the ARRAY OBJECT's, not the frame's: a global of narrow elements is folded the same
+  // way (`extern u16 g[6][2]`'s `g[a][1]` is `ldr r2, =g / add r2, #0x2 / add r0, r2 /
+  // ldrh r0, [r0]`). Only the frame audit reads the field, hence its name. KNOWN GAP: such a
+  // global keeps `((struct Elem0 *)((u32)&g + 2))[a].field_0`, which compiles unlike `g[a][1]` —
+  // with no context and with a context declaring `u16 g[6][2]` alike (the plain agbcc lift,
+  // measured).
   columnBeforeRowFrameBase?: boolean;
   // Arguments past the argument registers are staged into an area this function RESERVES at the
   // BOTTOM of its own frame — `[sp,#0]` upward, one word each — rather than pushed at the call

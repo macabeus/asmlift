@@ -207,7 +207,13 @@ function legalizedIndexBase(ix: Extract<Expr, { k: 'index' }>, vt: PrintEnv): Ex
   }
   const declared = ix.baseElem !== undefined ? T.ptr(ix.baseElem) : undefined;
   // …and a base declared with its rows (`u16 sp0[6][2]`, a frame array structure.ts
-  // `framePartDecls` declares) strides its element once the leading subscripts take them off
+  // `framePartDecls` declares) strides its element once the leading subscripts take them off.
+  // This is the THIRD of `lead`'s routes to a striding base (the `index` case below names all
+  // three), the one structure/memory-access.ts `pointeeElement`'s doc records as not taken THERE:
+  // the frame rows take it because the print env holds their declared type whole. It does not
+  // subsume the other two. A global the env registers by its element pointer (`noteGlobal`) has
+  // no array level to peel, so the walk leaves it unchanged; a member base has no type in the env
+  // and still needs `baseElem`.
   let walked = exprCType(ix.base, vt.type);
   for (const _ of ix.lead ?? []) {
     const row = walked?.kind === 'array' ? walked.elem : walked?.kind === 'ptr' ? walked.to : undefined;
@@ -411,11 +417,13 @@ function printExpr(e: Expr, parentPrec: number, vt: PrintEnv, leaf?: LeafHook): 
       // postfix form whatever `idx` is: `g[0][0]` is the element, `*g[0]` would be its ROW.
       //
       // `lead` implies the base already strides the access width, and its producers reach that by
-      // TWO different mechanisms. The two GLOBAL ones register a matching element type for the
+      // THREE different mechanisms. The two GLOBAL ones register a matching element type for the
       // global (structure/globalaccess.ts `bareArrayLead` and `declaredSubscripts`, both through
       // structure.ts's `noteGlobal`, so the type walk finds it); the MEMBER one
       // (structure/memory-access.ts `pointeeElement`, `gPtr->grid[0][i]`) has no global to register and states
-      // the element type on the node instead (`baseElem`). Nothing else enforced either, and the
+      // the element type on the node instead (`baseElem`); the FRAME one (memory-access.ts's rows
+      // split, `sp0[i][k]`) leaves the declared `T sp0[R][C]` in the print env, whose array levels
+      // `legalizedIndexBase` peels per leading subscript. Nothing else enforced any, and the
       // failure would be quiet-ish: legalization would wrap the base, spelling `((u16 *)g)[0][i]`,
       // which subscripts a `u16` twice. Check it rather than assume.
       //

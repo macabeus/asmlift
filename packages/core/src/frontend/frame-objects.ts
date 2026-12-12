@@ -4102,7 +4102,18 @@ function elementOf(accesses: readonly ElementAccess[], start: number, count: num
  *  `u16 a[6][2]` beside a second array in one kept frame keeps `((struct Elem0 *)((u32)sp0 + 2))`;
  *  a row index agbcc sign-extends folds its scale into the extension's `asr` (`lsl #24; asr #22`
  *  for an `s8` row of four bytes), whose `linearFactor` is 1, no row stride; and reads of one
- *  object at both extensions (`ldrh` and `ldrsh`) agree on no element (`elementOf`). */
+ *  object at both extensions (`ldrh` and `ldrsh`) agree on no element (`elementOf`).
+ *
+ *  KNOWN GAP, both from before this stamp: (1) `elem` is stamped on a lone object only beside
+ *  `cols` (verify.ts allows `elem` on a non-part only there), so a lone narrow array with no
+ *  column added before its row keeps `u8` storage read through casts — `u16 t[12]` read `t[a]`
+ *  lifts `u8 sp0[24]` and `p0 = (u16 *)sp0`, and `u16 t[6][2]` read only at column 0 keeps
+ *  `((struct Elem0 *)sp0)[a]`, both compiling unlike the source on agbcc. The access widths alone
+ *  witness that element, as they do a part's (`stampPartElements`); stamping it on every lone
+ *  object is its own change, to be measured on the whole bench. (2) A column added AFTER the row
+ *  (`rebased`) is the other side of the same expr.c fact, a positive witness for a STRUCT row,
+ *  but it is read here only to refuse: `struct { u16 x, y; } t[6]` read `t[a].y` keeps
+ *  `((struct Elem1 *)((u32)sp0 + 2))[a]`, and no candidate declares the struct row. */
 function stampRows(
   irBlocks: readonly Block[],
   object: Op,
@@ -4147,7 +4158,10 @@ function stampRows(
   // have, and memory-access.ts's split would spell no access by its rows.
   const oneRow = (v: Value): boolean => {
     const d = defOf.get(v);
-    if ((d?.opcode === 'shl' || d?.opcode === 'mul') && (d.operands.length === 1 || constOf(d.operands[1]) !== undefined)) {
+    if (
+      (d?.opcode === 'shl' || d?.opcode === 'mul') &&
+      (d.operands.length === 1 || constOf(d.operands[1]) !== undefined)
+    ) {
       return true;
     }
     const terms = linearTerms({ defs: defOf, constOf }, v);

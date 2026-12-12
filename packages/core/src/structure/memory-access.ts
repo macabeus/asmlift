@@ -483,12 +483,14 @@ function spellablePointee(
  *  `structFieldInnerExtents`, `declaredArrayShape`, `subscriptsFromExtents`), so building that Ctx
  *  would run all of it on inputs the earlier gates reject.
  *
- *  A THIRD ROUTE TO THE SAME LEGALIZATION, deliberately not taken: peel `lead.length` array levels
- *  off the WALKED base type before the stride check, needing neither `baseElem` nor the global
- *  path's env lie (`noteGlobal(name, T.ptr(elem))`) — both of which exist only because
- *  `derefStrideOk` asks a SINGLE-subscript question of a node carrying `lead.length + 1`
- *  subscripts. It needs `gPtr` typed in the print env, a bigger change than this gap should
- *  carry. */
+ *  A THIRD ROUTE TO THE SAME LEGALIZATION, not taken HERE: peel `lead.length` array levels off the
+ *  WALKED base type before the stride check, needing neither `baseElem` nor the global path's env
+ *  lie (`noteGlobal(name, T.ptr(elem))`) — both of which exist only because `derefStrideOk` asks a
+ *  SINGLE-subscript question of a node carrying `lead.length + 1` subscripts. backend/cfamily.ts
+ *  `legalizedIndexBase` does peel them, for the frame array declared by its rows (the rows split
+ *  in `memAccess`), whose type the print env holds whole. This member path cannot use it until
+ *  `gPtr` is typed in the print env, a bigger change than this gap should carry, so it keeps
+ *  `baseElem`; the global paths keep their env lie, which the walk leaves unchanged. */
 function pointeeElement(
   pg: PtrGlobalBase,
   off: number,
