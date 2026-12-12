@@ -61,6 +61,7 @@ import {
   arrayInnerExtents,
   declaredFields,
   pointeeFields,
+  structTag,
   symbolFieldType,
 } from './symbols';
 import { C_TYPEDEFS } from './target';
@@ -307,7 +308,7 @@ export function renderDeclarations(refs: SymbolRef[]): string {
         // With a layout: the padded struct decl + a typed extern (the `gSym.field` spelling
         // compiles against it). Without one, every core spelling is &gSym-based (a struct
         // global never spells bare), so an unsized u8[] extern is codegen-identical.
-        const tag = info.structName ?? `Asmlift_${name}`;
+        const tag = structTag(name, info);
         const decl = structDecl(tag, info.layout, info.size);
         if (decl !== null) {
           if (!declaredTags.has(tag)) {

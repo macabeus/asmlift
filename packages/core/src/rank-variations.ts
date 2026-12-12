@@ -51,7 +51,12 @@ import {
   hasLoopSharedPureValue,
   hasMergeFeedHome,
 } from './structure/analysis';
-import { edgeCopyOrdersDiffer, hasParamRootedMerge, hasSecondCounterLoop } from './structure/structure';
+import {
+  edgeCopyOrdersDiffer,
+  hasClobberedCopyRead,
+  hasParamRootedMerge,
+  hasSecondCounterLoop,
+} from './structure/structure';
 import type { TrackedOption } from './structure/tracked-settings';
 import type { VariationName } from './variation-tokens';
 
@@ -93,6 +98,7 @@ export interface StructureVariation {
     | 'signedCmp'
     | 'freshMerge'
     | 'copyDefPos'
+    | 'copyName'
     | 'siteSense'
     | 'tailCopies'
     | 'forContinue'
@@ -342,6 +348,27 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
     options: () => ({}),
     tracked: 'preferDefPosCopyOrder',
     perLiftGate: edgeCopyOrdersDiffer,
+    strip: true,
+  },
+  // `/copy-name` — an edge's copies kept in their order by NAMING the reads a later copy would
+  // otherwise clobber (structure/edge-copies.ts `sequentialize`, structure.ts
+  // `nameClobberedCopyReads`). Where the first copy `d = x` is read by another, the default emits
+  // that reader first; this computes the reader's integer cast that reads `d` into a temp, writes
+  // `d`, and lets the reader follow. Compiled on sa3:Base10DigitsToHexNibbles' context, agbcc
+  // writes the loop variable before the OR only under the named spelling. One program either way,
+  // so the differ referees. READ-TRACKED, so a function where no edge would name anything never
+  // structures twice. Gated on the SHARED lift too, not only per lift: the setting chain doubles
+  // at every variation its sharedGate admits, and on kleod:sub_0803F68C an ungated doubling alone
+  // runs the enumeration out of heap; the gate admits only an edge where some copy reads another
+  // copy's destination. `strip` like `/copy-defpos`: a reordering cannot rescue a spelling whose
+  // default sibling failed the boundary contracts.
+  {
+    flag: 'copyName',
+    name: 'copy-name',
+    options: () => ({}),
+    tracked: 'nameClobberedCopyReads',
+    sharedGate: (sharedLift) => hasClobberedCopyRead(sharedLift),
+    perLiftGate: hasClobberedCopyRead,
     strip: true,
   },
   // `/site-sense` — spell a folded short-circuit `if` from the FOLD'S own orientation evidence

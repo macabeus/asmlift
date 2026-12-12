@@ -1026,6 +1026,30 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
     },
     implementedIn: STRUCTURE,
   },
+  'copy-name': {
+    title: 'Copies kept in order by naming a read',
+    summary: "a copy another copy reads is written first, with the reader's cast computed into a temp before it",
+    detail:
+      'On a path into a merge or a loop back edge, a copy `d = x` that another copy still reads cannot go ' +
+      "first as it is. The default puts the reader first; this keeps the order by computing the reader's " +
+      'integer cast that reads `d` into a temp, then writing `d`, then the reader. It is read only where a ' +
+      'reader of the first copy has every read of it under such a cast.',
+    compilerBehavior:
+      "agbcc keeps statement order: on `sa3:Base10DigitsToHexNibbles` it writes the loop variable's register " +
+      "before the OR that reads the old value's digit, which only the named spelling reproduces.",
+    offeredWhen: {
+      when: "Some edge's copy is built from another copy's destination; a structuring reads it only where that read sits under integer casts.",
+      decidedBy: { symbol: 'hasClobberedCopyRead', file: STRUCTURE },
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: 's32 Div(s32, s32); u16 example(u16 a0) { u16 v0; s32 v1; u8 t; u8 i; u16 r = 0; v0 = a0; for (i = 0; i <= 3; i++) { v1 = Div(v0, 10); @ } return r; }',
+      before: 'r = r | (u8)(v0 - v1 * 10) << (i << 2); v0 = v1;',
+      after: 't = (u8)(v0 - v1 * 10); v0 = v1; r = r | t << (i << 2);',
+      note: 'the copies at the end of the loop body',
+    },
+    implementedIn: STRUCTURE,
+  },
   'site-sense': {
     title: 'Branch sense read per condition',
     summary: "each folded `&&`/`||` condition takes its sense from the fold's own evidence",
@@ -2009,7 +2033,85 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       after: 'f(); g(); p = (u8 *)&gTbl; p[1] = 0;',
     },
     implementedIn: l3('sinkinit'),
-    seeAlso: ['livebase', 'nearbase', 'basefold'],
+    seeAlso: ['livebase', 'nearbase', 'basefold', 'sinkinit-scoped'],
+  },
+  'sinkinit-scoped': {
+    title: 'Base pointer assigned inside the block that uses it',
+    summary: 'a leading base-pointer assignment whose every use is in one nested block moves into it, at its first use',
+    detail:
+      'Where `sinkinit` stops at the top-level statement that first uses a base, this goes one level ' +
+      'further: a base used only inside one `if` arm (or `switch` case) is assigned inside that block, ' +
+      'immediately before its first use there. It declines when no base moves into a block, and when ' +
+      'one would land inside a loop body.',
+    compilerBehavior:
+      'agbcc keeps statement order, so the pool word is loaded where the base is assigned. On ' +
+      '`sa3:sa2__sub_80078D4` only the assignment inside the arm, after its first statement, gives the ' +
+      "target's bytes; above the `if` and at the top of the arm both differ.",
+    offeredWhen: {
+      when: 'The body starts with base-pointer assignments whose every use sits inside one nested block.',
+      decidedBy: { symbol: 'sinkInitsIntoScope', file: l3('sinkinit') },
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: CALLS + 'extern u8 gTbl[]; void example(s32 a) { u8 *p; @ }',
+      before: 'p = (u8 *)&gTbl; f(); if (a) { g(); p[1] = 0; }',
+      after: 'f(); if (a) { g(); p = (u8 *)&gTbl; p[1] = 0; }',
+    },
+    implementedIn: l3('sinkinit'),
+    seeAlso: ['sinkinit', 'orderbase-scoped'],
+  },
+  callsplit: {
+    title: 'Narrowed call argument as its own statement',
+    summary: "a call argument that narrows another call's result is computed into a local first",
+    detail:
+      'Where one argument of a call is a narrowing cast of another call, `f((u8)a, (u8)g(x))`, the inner ' +
+      'call is written as its own statement into an `s32` local, `v = g(x); f((u8)a, (u8)v);`, placed just ' +
+      'before the statement that holds the outer call, whether that call is the statement itself, its ' +
+      '`return` value or an argument of another call. It is offered only where everything evaluated beside ' +
+      'the outer call reads nothing the inner call could change: constants, addresses, and parameters or ' +
+      'locals whose address is never taken.',
+    compilerBehavior:
+      "agbcc narrows the nested call's result right after the call, before the other arguments; the split " +
+      'spelling narrows the other arguments first. On `pokeemerald:DrawListIndexNumber` only the split ' +
+      "spelling gives the target's bytes.",
+    offeredWhen: {
+      when: 'A call in a statement has exactly one argument that narrows a call, and all else evaluated beside it is call-blind.',
+      decidedBy: { symbol: 'splitCallArgs', file: l3('callsplit') },
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: 'void take(u8 a, u8 b); s32 width(s32 c); void example(s32 a, s32 c) { s32 v; @ }',
+      before: 'take((u8)a, (u8)width(c));',
+      after: 'v = width(c); take((u8)a, (u8)v);',
+    },
+    implementedIn: l3('callsplit'),
+    seeAlso: ['sinkinit'],
+  },
+  structbase: {
+    title: 'Struct global through a pointer taken at entry',
+    summary: "a declared struct global's members are reached through a pointer local assigned at the top",
+    detail:
+      'Where the lift reads and writes `gS.m`, this assigns `p = &gS;` as the first statement and spells ' +
+      'every member access `p->m`. It needs the symbol map: a global reached only through its members at ' +
+      'two or more sites, with a layout, not `volatile` or `const`, and whose members there are plain ' +
+      "integers. Only a global the function's entry block loads before its first call is taken, and two " +
+      'or more are taken in the order that block loads them.',
+    compilerBehavior:
+      "agbcc loads the global's address where the source took it: the pointer assigned at entry is loaded " +
+      'before the first call and held across it. On `pokeemerald:DoForcedMovement` only that spelling ' +
+      "gives the target's bytes.",
+    offeredWhen: {
+      when: 'A struct global the entry block loads before its first call, reached only through its members at two or more sites.',
+      decidedBy: { symbol: 'hoistStructGlobals', file: l3('structbase') },
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: CALLS + 'struct S { u8 a; u8 b; }; extern struct S gS; void example(void) { struct S *p; @ }',
+      before: 'f(); gS.a = 1; g(); gS.b = 2;',
+      after: 'p = &gS; f(); p->a = 1; g(); p->b = 2;',
+    },
+    implementedIn: l3('structbase'),
+    seeAlso: ['livebase', 'sinkinit'],
   },
   regcopy: {
     title: 'Register copies written out',

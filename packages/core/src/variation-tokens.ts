@@ -98,6 +98,7 @@ const TOKENS = [
   { name: 'signed-cmp', variationKind: 'structure' },
   { name: 'fresh-merge', variationKind: 'structure' },
   { name: 'copy-defpos', variationKind: 'structure' },
+  { name: 'copy-name', variationKind: 'structure' },
   { name: 'site-sense', variationKind: 'structure' },
   { name: 'tail-copies', variationKind: 'structure' },
   { name: 'for-continue', variationKind: 'structure' },
@@ -146,6 +147,9 @@ const TOKENS = [
   { name: 'parkfirst', variationKind: 'respell' },
   { name: 'argcopy', variationKind: 'respell', subject: /[A-Za-z_]\w*@[\d.]+/ },
   { name: 'sinkinit', variationKind: 'respell' },
+  { name: 'sinkinit-scoped', variationKind: 'respell' },
+  { name: 'callsplit', variationKind: 'respell' },
+  { name: 'structbase', variationKind: 'respell' },
   { name: 'regcopy', variationKind: 'respell', subject: /ret|ret-fresh/ },
   {
     name: 'bound-local',

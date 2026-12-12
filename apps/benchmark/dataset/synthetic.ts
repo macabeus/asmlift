@@ -164,6 +164,71 @@ const BGPTRS_MAP: SymbolMap = new Map([
   ],
 ]);
 
+// The map the `/structbase` row below is fed: a struct global of two byte members, the shape of
+// pokeemerald's `gPlayerAvatar` (`flags`, `runningState`) that pokeemerald:DoForcedMovement reads
+// and writes around its calls.
+const AVATAR_MAP: SymbolMap = new Map([
+  [
+    0x03005d00,
+    [
+      {
+        name: 'gAvatar',
+        kind: 'data' as const,
+        declared: true,
+        shape: 'struct' as const,
+        structName: 'Avatar',
+        size: 4,
+        layout: [
+          { name: 'flags', offset: 0, size: 1, signed: false },
+          { name: 'state', offset: 1, size: 1, signed: false },
+          { name: 'pad', offset: 2, size: 2, signed: false },
+        ],
+      },
+    ],
+  ],
+]);
+
+// The map the `structbase2` row below is fed: two struct globals of byte members, each reached by
+// a pointer local the source takes at entry, in the order the source took them.
+const TWO_STRUCTS_MAP: SymbolMap = new Map([
+  [
+    0x03005d00,
+    [
+      {
+        name: 'gA',
+        kind: 'data' as const,
+        declared: true,
+        shape: 'struct' as const,
+        structName: 'A',
+        size: 4,
+        layout: [
+          { name: 'x', offset: 0, size: 1, signed: false },
+          { name: 'y', offset: 1, size: 1, signed: false },
+          { name: 'pad', offset: 2, size: 2, signed: false },
+        ],
+      },
+    ],
+  ],
+  [
+    0x03005d10,
+    [
+      {
+        name: 'gB',
+        kind: 'data' as const,
+        declared: true,
+        shape: 'struct' as const,
+        structName: 'B',
+        size: 4,
+        layout: [
+          { name: 'm', offset: 0, size: 1, signed: false },
+          { name: 'n', offset: 1, size: 1, signed: false },
+          { name: 'pad', offset: 2, size: 2, signed: false },
+        ],
+      },
+    ],
+  ],
+]);
+
 // The map the `/scopebase` row below is fed: a rank-2 u16 array global, the real
 // `gBgTilemapBufs` shape read off a project ELF. The RANK is the load-bearing part — with `dims`
 // the access renders as the bare `gBgTilemapBufs[0][i]`, whose base is a `var` that
@@ -7494,6 +7559,99 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'void basehome(s32 a, s32 b, s32 *out);',
     proto: { basehome: { params: ['s32', 's32', 's32 *'], returnsVoid: true } },
   },
+  // `sinkarm` MATCH — `basehome`'s base used only inside an `if` arm, after the arm's first
+  // statement (the shape of sa3:sa2__sub_80078D4's DMA base). LADDER, read off this row's own
+  // `[score]` table: the base at the head (the default) 14, at the `if` (`/sinkinit`) 15, inside
+  // the arm at its first use (`/sinkinit-scoped`, l3/sinkinit.ts) 0. agbcc keeps statement order,
+  // so each placement loads the pool word at a different point.
+  {
+    sym: 'sinkarm',
+    src:
+      '#define gDma 0x040000D4\n' +
+      'void sinkarm(s32 a, s32 b, s32 *out){\n' +
+      '  s32 *p;\n' +
+      '  out[0] = a * b;\n' +
+      '  if (a < b) {\n' +
+      '    out[1] = a + b;\n' +
+      '    p = (s32 *)gDma;\n' +
+      '    p[0] = a; p[1] = b; p[2] = 0x85000001;\n' +
+      '  }\n' +
+      '}',
+    features: ['value-home', 'pointer', 'branch'],
+    toolchains: ['agbcc'],
+    ctx: 'void sinkarm(s32 a, s32 b, s32 *out);',
+    proto: { sinkarm: { params: ['s32', 's32', 's32 *'], returnsVoid: true } },
+  },
+  // `copyname` — a loop back edge whose first copy (`a = q`) another copy reads under a narrowing
+  // cast, the digit the source named before writing the loop variable (sa3:Base10DigitsToHexNibbles'
+  // shape). agbcc keeps statement order, so the loop variable's register is written before the OR;
+  // the default emits the OR's copy first. `/copy-name` (structure/edge-copies.ts) names the digit.
+  // LADDER, off this row's own `[score]` table: the default 8, `/copy-name` 0.
+  {
+    sym: 'copyname',
+    src:
+      's32 Div(s32 a, s32 b);\n' +
+      'u16 copyname(u16 a){\n' +
+      '  u16 r = 0; u8 i;\n' +
+      '  for (i = 0; i <= 3; i++) {\n' +
+      '    s32 q = Div(a, 10);\n' +
+      '    u8 d = a - q * 10;\n' +
+      '    a = q;\n' +
+      '    r |= d << (i << 2);\n' +
+      '  }\n' +
+      '  return r;\n' +
+      '}',
+    features: ['narrow', 'value-home'],
+    toolchains: ['agbcc'],
+    ctx: 's32 Div(s32 a, s32 b); u16 copyname(u16 a);',
+    proto: { Div: { params: ['s32', 's32'], returns: 's32' }, copyname: { params: ['u16'], returns: 'u16' } },
+  },
+  // `callnarrow` — a call's argument that narrows another call's result, written by the source as
+  // its own statement first (the shape of pokeemerald:DrawListIndexNumber). agbcc narrows a nested
+  // call's result right after the call; the split spelling narrows `a` first. LADDER, off this
+  // row's own `[score]` table: the nested default 8, `/callsplit` (l3/callsplit.ts) 0.
+  {
+    sym: 'callnarrow',
+    src:
+      'void take(u8 a, s32 k, u8 b);\n' +
+      's32 width(s32 c);\n' +
+      'void callnarrow(s32 a, s32 c){\n' +
+      '  s32 w;\n' +
+      '  w = width(c + 1);\n' +
+      '  take(a, 2, w);\n' +
+      '}',
+    features: ['multi-arg', 'narrow'],
+    toolchains: ['agbcc'],
+    ctx: 'void take(u8 a, s32 k, u8 b); s32 width(s32 c); void callnarrow(s32 a, s32 c);',
+    proto: {
+      take: { params: ['u8', 's32', 'u8'], returnsVoid: true },
+      width: { params: ['s32'], returns: 's32' },
+      callnarrow: { params: ['s32', 's32'], returnsVoid: true },
+    },
+  },
+  // `callnarrowret` — `callnarrow`'s nested call under a `return`, whose outer call's value is the
+  // function's. The compiler fact is the argument list's, not the statement's: `/callsplit`
+  // (l3/callsplit.ts) hoists the inner call to a statement just before the `return`. LADDER, off
+  // this row's own `[score]` table: the nested default 8, `/callsplit` 0.
+  {
+    sym: 'callnarrowret',
+    src:
+      's32 take(u8 a, s32 k, u8 b);\n' +
+      's32 width(s32 c);\n' +
+      's32 callnarrowret(s32 a, s32 c){\n' +
+      '  s32 w;\n' +
+      '  w = width(c + 1);\n' +
+      '  return take(a, 2, w);\n' +
+      '}',
+    features: ['multi-arg', 'narrow'],
+    toolchains: ['agbcc'],
+    ctx: 's32 take(u8 a, s32 k, u8 b); s32 width(s32 c); s32 callnarrowret(s32 a, s32 c);',
+    proto: {
+      take: { params: ['u8', 's32', 'u8'], returns: 's32' },
+      width: { params: ['s32'], returns: 's32' },
+      callnarrowret: { params: ['s32', 's32'], returns: 's32' },
+    },
+  },
   {
     sym: 'foldhead',
     src:
@@ -9620,6 +9778,63 @@ export const SYNTHETIC: SynthSpec[] = [
   // something not a structure or union`, `pMap` being a `u16 *`. Recorded to keep this row out of
   // the map channel's price: `invalid operands to binary <<` is `bfwordread`'s error, and not one
   // this row has ever produced.
+  // `structbase` — a struct global reached through a pointer local taken at entry, which agbcc
+  // loads into a callee-saved register before the first call (pokeemerald:DoForcedMovement's
+  // shape). The dot spelling loads `.word gAvatar` after the call. `/structbase`
+  // (l3/structbase.ts) spells it, and only with the map: the row carries one. LADDER, off this
+  // row's own `[score]` table: the dot default 3, the map-less `/livebase` byte pointer 2,
+  // `/structbase` 0.
+  {
+    sym: 'structbase',
+    src:
+      'struct Avatar { unsigned char flags; unsigned char state; unsigned short pad; };\n' +
+      'extern struct Avatar gAvatar;\n' +
+      'int probe(int);\n' +
+      'void step(void);\n' +
+      'int structbase(int a){\n' +
+      '  struct Avatar *p = &gAvatar;\n' +
+      '  int r = probe(a);\n' +
+      '  p->flags |= 0x40;\n' +
+      '  if (r != 0) { step(); p->state = 2; return 0; }\n' +
+      '  p->state = 1;\n' +
+      '  return 1;\n' +
+      '}',
+    features: ['struct', 'global', 'value-home'],
+    toolchains: ['agbcc'],
+    ctx: 'int probe(int); void step(void); int structbase(int a);',
+    proto: { probe: { params: 1 }, step: { params: 0, returnsVoid: true } },
+    symbols: AVATAR_MAP,
+  },
+  // `structbase2` — two struct globals each reached through a pointer local taken at entry, the
+  // second-mentioned one taken FIRST. agbcc loads the pool words in the source's statement order,
+  // so the inits must follow the entry block's address loads, not the tree's first mention:
+  // `/structbase` (l3/structbase.ts) orders them by the lift's entry-block `gaddr` order. LADDER,
+  // off this row's own `[score]` table: inits in first-mention order 4, `/structbase` 0.
+  {
+    sym: 'structbase2',
+    src:
+      'struct A { unsigned char x; unsigned char y; unsigned short pad; };\n' +
+      'struct B { unsigned char m; unsigned char n; unsigned short pad; };\n' +
+      'extern struct A gA;\n' +
+      'extern struct B gB;\n' +
+      'int probe(int);\n' +
+      'void step(void);\n' +
+      'int structbase2(int a){\n' +
+      '  struct B *q = &gB;\n' +
+      '  struct A *p = &gA;\n' +
+      '  int r = probe(a);\n' +
+      '  p->x |= 0x40;\n' +
+      '  q->m = 3;\n' +
+      '  if (r != 0) { step(); p->y = 2; q->n = 1; return 0; }\n' +
+      '  p->y = 1;\n' +
+      '  return 1;\n' +
+      '}',
+    features: ['struct', 'global', 'value-home'],
+    toolchains: ['agbcc'],
+    ctx: 'int probe(int); void step(void); int structbase2(int a);',
+    proto: { probe: { params: 1 }, step: { params: 0, returnsVoid: true } },
+    symbols: TWO_STRUCTS_MAP,
+  },
   {
     sym: 'ptrelem',
     src:

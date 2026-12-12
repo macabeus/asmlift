@@ -8,7 +8,7 @@ import type { SFn, Stmt } from '../src/l3/ast';
 import { stmtLists } from '../src/l3/ast';
 import { BASECSE_GATES, ORDERBASE_GATES, admittedBases, hoistBaseLocals } from '../src/l3/basecse';
 import { type BaseInit, placeBaseLocals } from '../src/l3/hoist';
-import { sinkInitsToFirstUse } from '../src/l3/sinkinit';
+import { sinkInitsIntoScope, sinkInitsToFirstUse } from '../src/l3/sinkinit';
 import { enumerateCandidates } from '../src/rank';
 import { ARMV4T_AGBCC } from '../src/target';
 import { hasVariation, joinVariations } from '../src/variation-tokens';
@@ -616,5 +616,49 @@ describe('the descent into a LOOP body: sound here, and unreachable from every s
     const sfn = fn([init('p0', 0x3001100), plain(), { k: 'while', cond: c(1), body: [read('p0', 1)] }]);
     const out = { ...sfn, body: placeBaseLocals(sfn, [], 'scope').body };
     expect(() => assertHoistsDominate(out, new Set(['p0']))).not.toThrow();
+  });
+});
+
+describe('/sinkinit-scoped: the leading run at `scope`, offered only where it is a third program', () => {
+  const arm = (uses: Stmt[]): Stmt => ({ k: 'if', cond: c(1), then: uses, else: [] });
+  const shape = (sfn: SFn | null): unknown =>
+    sfn?.body.map((s) => (s.k === 'if' ? ['if', s.then.map((t) => t.k)] : s.k)) ?? null;
+
+  test('a base used only inside one arm goes into it, right before its first use there', () => {
+    const out = sinkInitsIntoScope(fn([init('p0', 0x40000d4), plain(), arm([plain(), read('p0', 0), read('p0', 1)])]));
+    expect(shape(out)).toEqual(['store', ['if', ['store', 'assign', 'store', 'store']]]);
+  });
+
+  test('where no init lands in a nested list it declines: `/sinkinit` already carries that tree', () => {
+    expect(sinkInitsIntoScope(fn([init('p0', 0x40000d4), plain(), read('p0', 0)]))).toBeNull();
+    // uses in BOTH arms: no inner list holds them all
+    const both: Stmt = { k: 'if', cond: c(1), then: [read('p0', 0)], else: [read('p0', 1)] };
+    expect(sinkInitsIntoScope(fn([init('p0', 0x40000d4), plain(), both]))).toBeNull();
+  });
+
+  test('a site inside a loop body declines, at any depth', () => {
+    const loop = (body: Stmt[]): Stmt => ({ k: 'while', cond: c(1), body });
+    expect(sinkInitsIntoScope(fn([init('p0', 0x40000d4), plain(), loop([read('p0', 0)])]))).toBeNull();
+    expect(sinkInitsIntoScope(fn([init('p0', 0x40000d4), plain(), arm([loop([arm([read('p0', 0)])])])]))).toBeNull();
+    // the loop elsewhere in the function is no reason to decline
+    const out = sinkInitsIntoScope(fn([init('p0', 0x40000d4), loop([plain()]), arm([plain(), read('p0', 0)])]));
+    expect(shape(out)).toEqual(['while', ['if', ['store', 'assign', 'store']]]);
+  });
+
+  test('the tree it emits dominates every use', () => {
+    const out = sinkInitsIntoScope(fn([init('p0', 0x40000d4), plain(), arm([plain(), read('p0', 0)])]));
+    expect(() => assertHoistsDominate(out!, new Set(['p0']))).not.toThrow();
+  });
+
+  test('it reaches the differ beside `/sinkinit` and the head-placed default', () => {
+    const fan = enumerateCandidates(
+      'sinkarm',
+      readFileSync(join(import.meta.dirname, 'corpus', 'agbcc-sinkarm.s'), 'utf8'),
+      ARMV4T_AGBCC,
+      { prototypes: { sinkarm: { params: ['s32', 's32', 's32 *'], returnsVoid: true } } },
+    );
+    const scoped = fan.find((x) => hasVariation(x.variations, 'sinkinit-scoped'));
+    expect(scoped?.source).toMatch(/if \(.*\) \{\n\s+a2\[1\] = a0 \+ a1;\n\s+p0 = \(s32 \*\)67109076;/);
+    expect(fan.some((x) => hasVariation(x.variations, 'sinkinit'))).toBe(true);
   });
 });

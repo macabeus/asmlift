@@ -42,6 +42,7 @@ import { materializeArgBases } from './l3/argbase';
 import { argCopyCandidates } from './l3/argcopy';
 import { type LanguageBackend, type SFn, emitDraft } from './l3/ast';
 import { type BaseKey, admittedBases, hoistBaseLocals } from './l3/basecse';
+import { splitCallArgs } from './l3/callsplit';
 import { armDisjointCandidates, coalesceCandidates } from './l3/coalesce';
 import type { Gate } from './l3/gates';
 import type { HoistPlacement } from './l3/hoist';
@@ -62,7 +63,8 @@ import { pointerFields } from './l3/ptrfield';
 import { type RegcopyTail, copyParamIntoProduct, registerishSpellings, stageLoopBounds } from './l3/regspell';
 import { reindexWalks } from './l3/reindex';
 import { hoistScopedBases } from './l3/scopebase';
-import { sinkInitsToFirstUse } from './l3/sinkinit';
+import { sinkInitsIntoScope, sinkInitsToFirstUse } from './l3/sinkinit';
+import { entryAddressOrder, hoistStructGlobals } from './l3/structbase';
 import type { SymbolRef } from './l3/symbol-refs';
 import { signedOverUnsignedCompare } from './l3/typing';
 import { type UnreduceResult, unreduceAccumulators } from './l3/unreduce';
@@ -880,6 +882,10 @@ export function enumerateCandidates(
   // lift-time fact. The candidate half reads its OWN lift (each symbol-map setting lifts
   // differently), just as the structure variations do.
   const sharedLiftShapes = inferGlobalArrays(sharedLift, target);
+  // The order the entry block loads global addresses in, off the same LIFTED form and for the same
+  // reason: `/structbase` takes a pointer only to a global this block loads before its first call, in that order
+  // (l3/structbase.ts), and the folds below may move the loads it reads.
+  const entryLoads = entryAddressOrder(sharedLift);
   applyIdiomPatterns(sharedLift, target, opts.patterns);
   runPreRecovery(sharedLift, target, () => verify(sharedLift), prototypes[name], {
     shortCircuit: {
@@ -2172,6 +2178,24 @@ export function enumerateCandidates(
     // Which placement the source used is not derivable from the asm, so both are emitted and the
     // differ referees.
     respell(['sinkinit'], () => sinkInitsToFirstUse(sfn));
+    // `/sinkinit-scoped` — the same run at `scope`: an init whose every use sits inside one nested
+    // list goes into it, at its first use there (l3/sinkinit.ts `sinkInitsIntoScope`). Declines
+    // where that is `first-use`'s tree or lands in a loop body, so it adds a candidate only where
+    // the arm placement is a third program.
+    respell(['sinkinit-scoped'], () => sinkInitsIntoScope(sfn));
+    // `/callsplit` — a call's one narrowed call argument written as its own statement first,
+    // `v = g(x); f((u8)a, (u8)v);` (l3/callsplit.ts), wherever the outer call sits in a statement's
+    // value. Offered only where nothing evaluated beside it can observe the inner call, so the two
+    // spellings are one program; the differ referees.
+    respell(['callsplit'], () => splitCallArgs(sfn, prototypes));
+    // `/structbase` — a declared struct global's members reached through a pointer local taken at
+    // entry, `struct S *p = &gS; p->m` (l3/structbase.ts), for each global the entry block loads
+    // before its first call, in that block's load order.
+    // Needs the map's layout, so map-less trees never carry it; the local is typed as the context
+    // declares the global where one does. The dot spelling rides beside it and the differ referees.
+    respell(['structbase'], () =>
+      mapSymbols ? hoistStructGlobals(sfn, (n) => mapSymbols.get(n), opts.contextGlobals, entryLoads) : null,
+    );
     // `/int-cell` — every pointer cell spelled as the integer a project may have declared it,
     // `g = g + K` and no conversions (l3/intcell.ts). The default's `g = (void *)((u8 *)g + K)` is
     // right under a pointer declaration of g and rejected by CodeWarrior under an integer one, where
