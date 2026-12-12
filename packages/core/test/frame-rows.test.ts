@@ -62,6 +62,13 @@ const RANK3 = fn(
     '\tadd\tr1, r2, r3\n\tldrh\tr1, [r1]\n\tadd\tr2, r2, #0x2\n\tadd\tr2, r2, r3\n\tldrh\tr2, [r2]\n',
 ).replace('\tbl\tuse\n', '\tbl\tuse3\n');
 
+// s32 sp0[6][2]; use(sp0[a * 3 + b][0], sp0[a * 3 + b][1]): a word column before the row, which a
+// struct row of words compiles to as well
+const S32 = fn(
+  '0x30',
+  '\tlsl\tr2, r4, #0x1\n\tadd\tr2, r2, r4\n\tadd\tr2, r2, r5\n\tlsl\tr2, r2, #0x3\n\tmov\tr1, sp\n\tadd\tr0, r1, r2\n' +
+    '\tldr\tr0, [r0]\n\tadd\tr1, sp, #0x4\n\tadd\tr1, r1, r2\n\tldr\tr1, [r1]\n',
+);
 // s16 sp0[6][2]; fill(sp0); sp0[a][1] = b; use(sp0[b][1], sp0[a][0]): a `strh` into a signed array
 const S16_STORE =
   'f:\n\tpush\t{r4, r5, lr}\n\tadd\tsp, sp, #-0x18\n\tadd\tr5, r0, #0\n\tadd\tr4, r1, #0\n\tlsl\tr5, r5, #0x18\n' +
@@ -78,9 +85,10 @@ const objectOf = (asm: string, target: TargetDescription = ARMV4T_AGBCC): Op => 
 };
 
 describe('a frame array declared by its rows', () => {
-  test('a narrow column added before the row stamps the rows and the element', () => {
+  test('a column added before the row stamps the rows and the element', () => {
     expect(objectOf(U16).attrs).toMatchObject({ count: 24, cols: 2, elem: 2 });
     expect(objectOf(S16).attrs).toMatchObject({ count: 24, cols: 2, elem: -2 });
+    expect(objectOf(S32).attrs).toMatchObject({ count: 48, cols: 2, elem: 4 });
     const bytes = objectOf(U8).attrs;
     expect(bytes).toMatchObject({ count: 16, cols: 4 });
     expect(bytes.elem).toBeUndefined();
@@ -111,6 +119,10 @@ describe('a frame array declared by its rows', () => {
     const u8 = decompile('f', U8, ARMV4T_AGBCC, { prototypes }).source;
     expect(u8).toContain('    u8 sp0[4][4];\n');
     expect(u8).toContain('use(sp0[a0 & 3][1], sp0[a1 & 3][3]);');
+    // a word element is declared by its rows as well: the struct row of words compiles alike
+    const s32 = decompile('f', S32, ARMV4T_AGBCC, { prototypes }).source;
+    expect(s32).toContain('    s32 sp0[6][2];\n');
+    expect(s32).toContain('use(sp0[a0 * 3 + a1][0], sp0[a0 * 3 + a1][1]);');
     // a store into a signed array takes its declared element: a `strh` extends nothing
     const store = decompile('f', S16_STORE, ARMV4T_AGBCC, { prototypes }).source;
     expect(store).toContain('    s16 sp0[6][2];\n');

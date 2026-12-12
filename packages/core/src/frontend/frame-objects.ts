@@ -4088,14 +4088,20 @@ function elementOf(accesses: readonly ElementAccess[], start: number, count: num
  *  where the struct row and the cast asmlift otherwise spells are `(sp + i*4) + 2`, a different
  *  compile on agbcc: the bytes read are the same, and the base is the one fact that tells them apart.
  *
- *  Stamped only where every access agrees on one narrow element (`elementOf`: a word is no witness)
- *  and every use of the object is an access at a fixed offset, a call it is handed to whole, or a
+ *  Stamped only where every access agrees on one element (`elementOf`) and every use of the object is an access at a fixed offset, a call it is handed to whole, or a
  *  load or store at `(a + c) + x`, with `x` the machine's own scale of ONE row index by a row
  *  stride `S` (`shl`, `mul`) shared by all of them, `c` a whole element inside one row, `S` a whole number of at least
  *  two elements tiling the object — and at least one such `c` is not 0 and was added before the
  *  index (`rebased` holds the sums where it was added after). One column added after refuses: the
  *  object's own accesses then disagree about its shape. An access the audit qualified refuses too,
  *  its qualifier needing the cast.
+ *
+ *  A WORD element is stamped too, as a pick: the base tells a rank-2 array from the cast, not from
+ *  a struct row of words, which is word-aligned as the array is and so compiles the same
+ *  (`s32 t[6][2]`'s `t[i][1]` and `struct { s32 x, y; } t[6]`'s `t[i].y` both `add r1, sp, #0x4 /
+ *  add r1, r1, r2 / ldr r1, [r1]`), so `s32 a[R][C]` matches whichever of the two the source had,
+ *  where the cast compiles unlike both. Only below the word does the base also refuse the struct
+ *  row (target.ts `columnBeforeRowFrameBase`), which is why no struct row is ever declared here.
  *
  *  KNOWN GAP, each keeping the cast it had without the stamp, byte for byte: only a LONE object is
  *  read here (`keepAsOneObject`'s branch for one `laddr`; verify.ts allows `cols` on no part), so
@@ -4223,7 +4229,7 @@ function stampRows(
   const elem = elementOf(census, 0, count);
   const w = elem === null ? 0 : Math.abs(elem);
   const strides = new Set(rows.map((r) => r.stride));
-  if (w !== 1 && w !== 2) {
+  if (w === 0) {
     return;
   }
   const [stride] = strides;

@@ -782,7 +782,9 @@ export interface FrameLayoutBehaviors {
   // (STRUCTURE_SIZE_BOUNDARY 32, thumb.h:367): `struct { u16 x, y; } a[6]`'s `a[i].y` and the
   // cast asmlift otherwise spells both read `ldrh r0, [r0, #0x2]` off `sp + row`. Read by the
   // frame audit (frame-objects.ts `stampRows`), which declares such an object `T a[R][C]`. A word
-  // element is no witness: a struct row of words is word-aligned too, and compiles the same.
+  // element tells the array from the cast but not from a struct row of words, which is word-aligned
+  // too and compiles the same (both `add r1, sp, #0x4 / add r1, r1, r2 / ldr r1, [r1]`), so there
+  // the declaration is a pick that matches either source — the cast matches neither.
   // MEASURED at canonical flags: on ido7.1, gcc2.7.2, gcc2.7.2kmc and mwcc_242_81 the rank-2 array
   // and the struct row compile alike, so the base does not say which the source had. Absent there.
   // KNOWN GAP on gcc2.7.2 and gcc2.7.2kmc: either declared form would match there, and asmlift
