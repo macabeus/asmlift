@@ -4052,7 +4052,7 @@ export const SYNTHETIC: SynthSpec[] = [
   {
     sym: 'bitnarrow',
     src: 'int bitnarrow(int *p, u8 *q){ return (q[2] | 0x30) | p[1]; }',
-    features: ['arithmetic', 'narrow'],
+    features: ['narrow'],
     toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc'],
     ctx: 'int bitnarrow(int *p, u8 *q);',
   },
