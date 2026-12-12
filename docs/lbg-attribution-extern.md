@@ -45,7 +45,7 @@ assembly and object into a new `mktemp -d` directory **per compiler invocation**
 paths are reused, so naming captures after worker directories loses candidates. Prelude probes
 were excluded by checking the compiled unit's function name. Candidate cache was disabled.
 The final captured counts exactly equal each CLI fan count. Every captured function object was
-rescored through `packages/cli/src/objdiff.ts:137` (`scoreObjects`); minima equal the canonical
+rescored through `packages/cli/src/score.ts` (`scoreObjects`); minima equal the canonical
 CLI results stamped `asmlift source a56952a`.
 
 | Row      | Captured candidates | Best score | CLI winner's variations                         |
@@ -115,14 +115,14 @@ The dominant register-only component of `erback` is evidence for the general all
 Its established compiler ownership is `gcc/global.c:605`/`:926` and reload at
 `gcc/reload1.c:769`; no asmlift inverse allocator exists. L3 candidate formation would need
 post-optimization RTL allocation information, as described in the compiler study. The emitted
-loop reload already exists; `packages/core/src/rank.ts:106` (`/reread-globals`) is not a demonstrated
+loop reload already exists; `packages/core/src/rank-variations.ts:122` (`/reread-globals`) is not a demonstrated
 missing capability here. The mixed control `erbctl` must not be represented as twelve register
 rows or as a pure allocation probe.
 
 The root's individual harness smoke reports m2c declining all four read-back rows with the first
 emitted gap `extern ? gReadBgs`. This is an extern-type placeholder blocker, not a
 register-allocation failure. The harness recognizes this emitted incompleteness marker at
-`apps/benchmark/src/eval/outcome.ts:40`; it classifies the output before compilation. That
+`apps/benchmark/src/eval/outcome.ts:50`; it classifies the output before compilation. That
 observable classification does not identify a private m2c optimizer refusal site. This blocker
 prevents a numerical cross-tool comparison for the family, and no claim about m2c register
 recovery follows.

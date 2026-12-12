@@ -105,7 +105,8 @@ asm ─▶ lift ─▶ idiom fold ─▶ recover types ─▶ structure ─▶ L
     different options (e.g. `/flip-branch`, `/defsite`, `/inplace`, `/no-bitfield`, `/reread-globals`,
     `/merge-names`, `/fresh-merge`) — plus `/raw-globals`, the signedness pin, `/setup-args` and
     `/connective`, which re-run the lift itself.
-    The roster is illustrative; `rank.ts` is the source of truth.
+    The roster is illustrative; `variation-tokens.ts`'s `VARIATION_TOKENS` registers every
+    variation, and `rank.ts` with `rank-variations.ts` is where each is offered.
 
     **A missing degree of freedom the roster makes visible.** `/livebase*`, `/basefold`,
     `/unfolded` and `/offmember` are four ALTERNATIVE answers to one question asked of one base —
@@ -501,8 +502,9 @@ asm ─▶ lift ─▶ idiom fold ─▶ recover types ─▶ structure ─▶ L
   "is this address a local?", and what separates them is PLACEMENT: never (`raise/gvn.ts`), a
   position in the top-level statement list — the function top, the minted inits above a run already
   there, or each init at its first use (`l3/basecse.ts`, `l3/nearbase.ts`, `l3/sinkinit.ts`) — the
-  innermost enclosing scope (`l3/scopebase.ts`, and `l3/basecse.ts` too at `l3/hoist.ts`'s third
-  placement, which sinks the run it places INTO the block holding every use), immediately before the
+  innermost enclosing scope (`l3/scopebase.ts`, and `l3/basecse.ts` and `l3/sinkinit.ts`'s
+  `/sinkinit-scoped` too at `l3/hoist.ts`'s third placement, which sinks the run it places INTO the
+  block holding every use), immediately before the
   call (`l3/argbase.ts`). The two scope-aware ones are separated by what they can SEE rather than by
   where they put it: `scopebase` plans its own locals over `addr`/`const`/`var` leaf bases, while the
   `scope` placement moves a run already minted, over the cast base no leaf pass can spell. A
@@ -681,7 +683,8 @@ already does on `cast`.
 
 The C-family backends can also print through a **readability polish**
 ([`l3/polish/`](../packages/core/src/l3/polish)): `*p` as `p[0]` beside constant subscripts, a bit
-mask in hex, `x = x + 1` as `x++`, a void function's trailing `return;` dropped. It runs last, inside
+mask in hex, `x = x + 1` as `x++`, `if (f(x) != 0)` as `if (f(x))`, a void function's trailing
+`return;` dropped. It runs last, inside
 the C-family printer, on the tree already legalized for printing, and only where the caller asks for
 it: `polished(backend, facts)` wraps a backend whose `emit` polishes
 (`LanguageBackend.polishedEmit`), with the level facts taken from the caller's resolved target. The
@@ -1704,11 +1707,12 @@ each marked deliberate or a gap, so a new placement's reach is read off one list
 
 **Where they run matters as much as what they say.** The five post-structuring contracts fire
 _before_ the committed L3 rewrites, so a readability pass cannot hide a structuring defect by
-deleting the statement that carries it; deref-typing and effect-preservation then fire _again_
-after, so those passes cannot introduce one either. Each effect-preservation run, there and per
-respell variation, is preceded by the store pin of `l3/pollpin.ts`, which spells qualified the writes
+deleting the statement that carries it; deref-typing, the `postincr` rule and effect-preservation
+then fire _again_ after, so those passes cannot introduce one either. Each effect-preservation run, there and per
+pre-respell variation (`PRE_RESPELL_VARIATIONS`, the only respells it runs on), is preceded by the store pin of `l3/pollpin.ts`, which spells qualified the writes
 the count would refuse as moved out of a device loop and leaves the count itself as the verifier. And each respell variation's tree gets its own
-`assertResolved` + `assertDerefsTyped` inside `respell`'s guard ([`rank.ts`](../packages/core/src/rank.ts)),
+`assertResolved` + `assertDerefsTyped`, with the other tree checks of `assertDerivedContracts`, inside
+`respell`'s guard ([`rank.ts`](../packages/core/src/rank.ts)),
 where a failure costs that one candidate and is reported through `onEnumerationError` — never silently
 dropped, which would be indistinguishable from a respell variation that correctly declined.
 
@@ -1802,9 +1806,9 @@ defect — and a fourth entry says what tabling has to INCLUDE either way:
   needs no gate of its own", which is residue that no longer exists. Counting either as an untabled
   refusal invites a conversion that buys nothing.
 - **Tabled AND REPORTED — the half that actually removes the loop.** A table on its own changes WHAT
-  you patch (one call site instead of four `if`s), not WHETHER you patch. Of the 27 `firstRejection(`
-  call sites outside `l3/gates.ts`, **21 compare the result to `null` on the spot and throw the id
-  away**; six keep it, in the two shipped forms — a `refusals` map in the return value
+  you patch (one call site instead of four `if`s), not WHETHER you patch. Of the 71 `firstRejection(`
+  call sites outside `l3/gates.ts`, **most compare the result to `null` on the spot and throw the id
+  away**; the two shipped forms keep it — a `refusals` map in the return value
   ([`l3/coalesce.ts`](../packages/core/src/l3/coalesce.ts),
   [`l3/scopebase.ts`](../packages/core/src/l3/scopebase.ts), `structure/namecoalesce.ts`), and a
   census EXPORT off the shipped table that the shipped path never calls (`arrayShapeRefusals` in
@@ -1836,9 +1840,10 @@ defect — and a fourth entry says what tabling has to INCLUDE either way:
 
   **What makes a pass censusable is a fact about its CALLER.** Many passes in `packages/core/src`
   take their table as a parameter (`git grep -lE "gates\??: readonly Gate<" packages/core/src`);
-  FIFTEEN have a caller held in a mutable record — `/unmerge` and the case-end goto in
+  SIXTEEN have a caller held in a mutable record — `/unmerge` and the case-end goto in
   `rank-variations.ts`'s `PRE_RESPELL_VARIATIONS`; the branch short-circuit fold, `truncload`,
-  `member-arrays`, `displaced`, `narrowlocal` and `paramwidth` in `raise/pre-recovery.ts`'s
+  `member-arrays`, `displaced`, `structs` (the member walks it seats), `narrowlocal` and
+  `paramwidth` in `raise/pre-recovery.ts`'s
   `PRE_RECOVERY_PASSES`; the five loop folds `latchfold`, `trampoline`, `unthread`, `reroll` and
   `unpre` in `raise/pre-structure.ts`'s `PRE_STRUCTURE_FOLDS`; and `nameOffsetAddresses` and the frame-object audit in their own
   `OFFSET_NAME_PASS` and `FRAME_OBJECT_AUDIT`, records with no list around them because each seat
@@ -1893,7 +1898,7 @@ census records, the rule run with the rest of the table EMPTY. A rule that rejec
 is a question about what the upstream passes leave in the program, which the section below answers
 with a reach test through the real pipeline, never with a count.
 
-Refusal count predicts none of it, on any way of counting: `structure/switch-recover.ts` has 44
+Refusal count predicts none of it, on any way of counting: `structure/switch-recover.ts` has 48
 refusal-shaped exits (`grep -cE 'return (null|false)\b'`) and cost 6.5 instrument-minutes across
 seven rounds, while `raise/const.ts` has **none** by that grep, four early exits in all, and exactly
 ONE refusal by the rule above — the other three are the enumerator, and the file's own comment marks

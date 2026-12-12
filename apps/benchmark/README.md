@@ -228,8 +228,8 @@ deleting `__attribute__((packed))` silently repadded the project's own structs.
 
 - **Synthetic tier** (`--tier synthetic`) — `dataset/synthetic.ts`: authored C functions spanning common features
   (arithmetic, bitwise, compare/logic, width casts, memory, structs, arrays, loops, calls, nested
-  control), each run on its assigned toolchains: 323 distinct functions, authored as 330 specs — a few carry a
-  different source per toolchain — → 822 cases.
+  control), each run on its assigned toolchains: 1,084 distinct functions, authored as 1,171 specs — a few carry a
+  different source per toolchain — → 3,376 cases.
 - **Real tier** (`--tier real`) — `dataset/real/*.json`: real matched functions extracted **verbatim** from nine decomp projects (ac-decomp, af, kleod, marioparty3, marioparty4, pikmin, pokeemerald, sa3, snowboardkids2), compiled standalone
   with asmlift's canonical toolchain flags using each project's headers as context: 421 cases
   (one toolchain each). Real game-code shapes, for anti-overfitting.
@@ -246,8 +246,8 @@ scripts for every function and fails the pipeline on any undocumented divergence
 measured row (asmlift divergences in the classes the scripts themselves document as approximate
 — real-tier scoring context, prototype hints — print as warns, never silently) — what users
 copy is what the gate ran. The default `run` is the parallel
-orchestrator (parallel child processes — 'shards' — taking rows off one shared queue per tier, + Docker container pool + content-keyed caches, see Caching below; a full cold
-run in ~2 min, a warm re-run in ~40 s):
+orchestrator (parallel child processes — 'shards' — taking rows off one shared queue per tier, + Docker container pool + content-keyed caches, see Caching below; what a run
+costs is measured in `docs/bench-cost.md`):
 
 ```bash
 pnpm bench run                        # both tiers -> results/{synthetic,real}.json (intermediates)
@@ -530,9 +530,10 @@ the `docker` group — the `asmlift-ppc` image must be built with `--platform li
 natively. KMC GCC, GCC 2.7.2 and CodeWarrior also COMPILE natively there, without a container per
 compile (`ASMLIFT_NATIVE`, same README); `bench setup` fetches the static wibo that needs, and Docker
 stays required for the snowboardkids2 build and the PowerPC objdump. A shard of `bench run` peaks at 1.3–1.7 GB on the largest candidate fans and the queue
-runs those rows first. So without `--jobs` the run starts one shard per 2.5 GB of physical
-memory, capped at the CPU count and at 8 (`src/run/default-jobs.ts`). That is 3 on an 8 GB host,
-which needs zram or swap to absorb the peaks; pass `--jobs 2` if it has neither. On macOS (verified empirically):
+runs those rows first. So without `--jobs` the run starts the fewest of 8, the CPU count, one shard
+per 2.5 GB of physical memory, and the shards that fit in the RAM available now after a reserve
+(`src/run/default-jobs.ts`, `src/run/admission.ts`). That is 1 on a host with 7.5 GiB of RAM;
+`--jobs 2` is still there to be asked for. On macOS (verified empirically):
 
 - Xcode CLT (`/usr/bin/cc` — host tools build with `/usr/bin` ahead of homebrew, several
   projects' host tools miscompile under homebrew gcc), plus homebrew `gmake`, `wget`, `libpng`
@@ -675,7 +676,7 @@ the round that first ran it.
 | `eval/`            | `evaluate.ts` (both decompilers on one case), `asmlift.ts`, `m2c.ts`, `m2c-normalizer.ts` (objdump-to-GNU-as normalizer), `outcome.ts` (the symmetric classifier), `quality.ts`                                                                                       |
 | `run/`             | `runner.ts` (the ONE case loop), `orchestrate.ts` (spawns the shards, stitches their part files), `queue.ts` (the row queue and its journal, `--resume`), `fidelity.ts` (the script-fidelity gate), `fan.ts` (one row's whole candidate fan), `smoke.ts`, `verify.ts` |
 | `report/`          | `merge.ts` (pure: tiers -> the split artifact), `gap-size.ts`, `repro-scripts.ts`, the three gates (`stale-check`/`regression`/`diff`) over `committed.ts`, `publish.ts`                                                                                              |
-| `toolchains.ts`    | 4 toolchain adapters over `@asmlift/toolchains` (`buildTarget` + `score`)                                                                                                                                                                                             |
+| `toolchains.ts`    | one toolchain adapter per `--target` ID over `@asmlift/toolchains` (`buildTarget` + `available`)                                                                                                                                                                      |
 | `decomp-config.ts` | candidate compilation through the real `decomp.yaml` user path                                                                                                                                                                                                        |
 | `cache.ts`         | content-keyed result cache (tmp-then-rename; m2c dirty-checkout fail-closed; versioned key)                                                                                                                                                                           |
 | `asm-scrub.ts`     | the objdump header scrub (`/abs/path/x.o:` -> `target.o:`), one spelling for the runner, the evaluator and `bench fan`                                                                                                                                                |
@@ -694,7 +695,7 @@ vocabulary every row's `features` is drawn from. The harness's own toolchain-fre
   `pnpm bench flags --project <p> --write`, iterate with `pnpm bench verify <manifest>` until they
   compile, prove them with `pnpm bench vendor --project <p>`; then `pnpm bench run` + `pnpm bench:merge`.
 - **Add a toolchain**: an adapter in `toolchains.ts` + a `compile/<name>.ts` module for the real
-  tier (or a typed `null` while unwired — see `compile/mwcc.ts`).
+  tier, registered in `compile/real.ts`'s `REAL_COMPILERS`.
 - **Tag a function**: list only judgement tags (`memory`, `struct`, …) — the source- and
   codegen-evidenced ones are derived per row. See
   [`@asmlift/bench-schema`](../../packages/bench-schema/README.md).
