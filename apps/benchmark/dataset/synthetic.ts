@@ -1093,7 +1093,9 @@ export const SYNTHETIC: SynthSpec[] = [
     proto: { g: { params: 0, returnsVoid: true }, rmws8twice: { returnsVoid: true } },
   },
   // The RMW's value left in r0 at a void function's return: the declaration says r0 is no return,
-  // so the store is its one reader (agbcc `and r0, r1; strb r0, [r2]; bx lr`).
+  // so the store is its one reader (agbcc `and r0, r1; strb r0, [r2]; bx lr`). The `proto` states
+  // that void, as a real row's manifest does: the ctx line alone is the context's own entry, which
+  // is soft, and the lift returns r0 under it (raise/storesign.ts `seedRmwCellSigns`).
   {
     sym: 'rmws8ret',
     src: 'extern s8 gB;\nvoid rmws8ret(void){ gB &= -16; }',

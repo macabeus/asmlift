@@ -185,7 +185,10 @@ export function seedRmwCellSigns(fn: Fn, target: TargetDescription, returnsVoid:
   // return register at every `ret`, and pipeline.ts drops it only after this pass, so `gB &= -16`
   // whose `and` agbcc leaves in r0 would read as two readers. Nor is an edge's argument into a
   // param only such a `ret` reads. Only the declaration says so: a function the lift must type
-  // returns that register, and the re-read would change the value it returns.
+  // returns that register, and the re-read would change the value it returns. And only a STATED
+  // one: a context's own `void` alone is soft, the lift's `ret` still hands r0 back under it
+  // (pipeline.ts `raiseRecovered` drops a `ret` operand only for a stated entry; l3/names.ts reads
+  // the context's void for names alone), so there the stamp would change what the lift returns.
   const retOnly = returnsVoid ? retOnlyParams(fn) : new Set<Value>();
   // base → every constant-offset load and store through it
   const accessesOf = new Map<Value, Op[]>();
