@@ -55,7 +55,7 @@
 //
 // SEMANTICS BY CONSTRUCTION. `p` holds `&gS` from the first statement on and is never written
 // again, so `p->m` names the cell `gS.m` named at every site, in the same order and with the same
-// type: the local's struct is the declaration's own tag, so `p->m` has the declared member's type.
+// type: the local points at the global's own declared type, so `p->m` has the declared member's type.
 import type { Fn } from '../ir/core';
 import { T } from '../ir/types';
 import type { IrType, StructField } from '../ir/types';
