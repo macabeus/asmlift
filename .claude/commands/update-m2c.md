@@ -33,8 +33,8 @@ Key facts about the setup (verified 2026-08-05):
 - The checkout lives at the sibling dir `../m2c` (override: `ASMLIFT_M2C_DIR`). m2c is invoked as
   plain `python3 m2c.py …` — no Docker, no venv.
 - The harness caches m2c results keyed by the m2c commit (`apps/benchmark/src/cache.ts`), so after
-  a bump all rows recompute m2c automatically while reference builds stay cached. A warm full run
-  is ~1 minute, not hours — do not shard-babysit it.
+  a bump all rows recompute m2c automatically while reference builds stay cached. What a full run
+  costs is [`docs/bench-cost.md`](../../docs/bench-cost.md) §1.
 - asmlift's own column is never cached and must come out **byte-identical** — if any asmlift
   outcome moves, something is wrong with the run, not with m2c; stop and investigate.
 
@@ -68,7 +68,7 @@ Key facts about the setup (verified 2026-08-05):
 ## Phase 2 — Attribute every moved row
 
 Diff old vs new artifact per row id, comparing THREE things for the m2c column: `outcome`,
-`diffScore`, and the full `source` **text**. The text diff is the honesty check — it tells you
+`score`, and the full `source` **text**. The text diff is the honesty check — it tells you
 which rows the upstream commits touched at all, and proves the rest of the range inert on the
 dataset. Report the outcome-tally table (match/nonmatch/noncompile/declined/failed, old → new).
 
