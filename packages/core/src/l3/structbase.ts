@@ -35,13 +35,22 @@
 // union, `structNamed`), or with a volatile byte, declines. With no context declaration, the map's tag
 // is the one the declarations block defines the global by, so it stays.
 //
+// TWO OR MORE GLOBALS ARE TAKEN IN THE ORDER THE ENTRY BLOCK LOADS THEM. The pass exists because a
+// pointer taken at entry is loaded in SOURCE STATEMENT ORDER, ahead of its first use, so its first
+// use in the tree says nothing about where its init stood: `q = &gB; p = &gA;` loads `.word gB`
+// first however the body goes on to read them, and the inits in the other order compile to the
+// same loads swapped. The asm states that order — the `gaddr` loads of the lift's entry block
+// (`entryAddressOrder`) — and the inits follow it; a global the entry block does not load keeps
+// its first-mention place after those it does.
+//
 // SEMANTICS BY CONSTRUCTION. `p` holds `&gS` from the first statement on and is never written
 // again, so `p->m` names the cell `gS.m` named at every site, in the same order and with the same
 // type: the local's struct is the declaration's own tag, so `p->m` has the declared member's type.
+import type { Fn } from '../ir/core';
 import { T } from '../ir/types';
 import type { IrType, StructField } from '../ir/types';
 import { type ContextGlobals, structNamed } from '../proto-context';
-import type { SymbolInfo, SymbolStructField } from '../symbols';
+import { type SymbolInfo, type SymbolStructField, structTag } from '../symbols';
 import type { Expr, SFn, Stmt } from './ast';
 import { exprChildren, mapExprChildren, mapFusedGuardTests, mapStmtExprs, stmtChildren, stmtExprs } from './ast';
 import { nameAllocator } from './hoist';
@@ -74,10 +83,24 @@ function contextSpelling(
   return structNamed(spelling, context) !== undefined ? spelling : null;
 }
 
+/** The globals whose address `fn`'s entry block loads, each once, in load order: the order the
+ *  source took them in, where it took them at entry. Read off the LIFTED form, before any pass
+ *  moves an op. */
+export function entryAddressOrder(fn: Fn): string[] {
+  const order = new Set<string>();
+  for (const op of fn.blocks[0]?.ops ?? []) {
+    if (op.opcode === 'gaddr' && typeof op.attrs.sym === 'string') {
+      order.add(op.attrs.sym);
+    }
+  }
+  return [...order];
+}
+
 export function hoistStructGlobals(
   sfn: SFn,
   info: (name: string) => SymbolInfo | undefined,
   context?: Pick<ContextGlobals, 'declared' | 'objectTypes' | 'structTypes' | 'volatiles'>,
+  entryOrder: readonly string[] = [],
 ): SFn | null {
   const own = new Set([...sfn.params, ...sfn.locals].map((v) => v.name));
   const members = new Map<string, Set<string>>();
@@ -113,7 +136,13 @@ export function hoistStructGlobals(
   const hoisted = new Map<string, string>();
   const locals: SFn['locals'] = [];
   const inits: Stmt[] = [];
-  for (const [g, n] of sites) {
+  // Entry-block load order first; a global the entry block does not load keeps its first-mention
+  // place after them (the sort is stable).
+  const rank = (g: string): number => {
+    const i = entryOrder.indexOf(g);
+    return i < 0 ? entryOrder.length : i;
+  };
+  for (const [g, n] of [...sites].sort(([a], [b]) => rank(a) - rank(b))) {
     const si = own.has(g) || other.has(g) || n < 2 ? undefined : info(g);
     if (si?.shape !== 'struct' || si.layout === undefined || si.volatile || si.const) {
       continue;
@@ -135,7 +164,7 @@ export function hoistStructGlobals(
     if (fields.length === 0) {
       continue;
     }
-    const tag = si.structName ?? `Asmlift_${g}`;
+    const tag = structTag(g, si);
     const p = fresh();
     hoisted.set(g, p);
     locals.push({

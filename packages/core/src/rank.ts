@@ -64,7 +64,7 @@ import { type RegcopyTail, copyParamIntoProduct, registerishSpellings, stageLoop
 import { reindexWalks } from './l3/reindex';
 import { hoistScopedBases } from './l3/scopebase';
 import { sinkInitsIntoScope, sinkInitsToFirstUse } from './l3/sinkinit';
-import { hoistStructGlobals } from './l3/structbase';
+import { entryAddressOrder, hoistStructGlobals } from './l3/structbase';
 import type { SymbolRef } from './l3/symbol-refs';
 import { signedOverUnsignedCompare } from './l3/typing';
 import { type UnreduceResult, unreduceAccumulators } from './l3/unreduce';
@@ -882,6 +882,10 @@ export function enumerateCandidates(
   // lift-time fact. The candidate half reads its OWN lift (each symbol-map setting lifts
   // differently), just as the structure variations do.
   const sharedLiftShapes = inferGlobalArrays(sharedLift, target);
+  // The order the entry block loads global addresses in, off the same LIFTED form and for the same
+  // reason: `/structbase` takes its pointers in that order (l3/structbase.ts), and the folds below
+  // may move the loads it reads.
+  const entryLoads = entryAddressOrder(sharedLift);
   applyIdiomPatterns(sharedLift, target, opts.patterns);
   runPreRecovery(sharedLift, target, () => verify(sharedLift), prototypes[name], {
     shortCircuit: {
@@ -2185,11 +2189,11 @@ export function enumerateCandidates(
     // spellings are one program; the differ referees.
     respell(['callsplit'], () => splitCallArgs(sfn, prototypes));
     // `/structbase` — a declared struct global's members reached through a pointer local taken at
-    // entry, `struct S *p = &gS; p->m` (l3/structbase.ts). Needs the map's layout, so map-less
-    // trees never carry it; the local is typed as the context declares the global where one does.
-    // The dot spelling rides beside it and the differ referees.
+    // entry, `struct S *p = &gS; p->m` (l3/structbase.ts), taken in the entry block's load order.
+    // Needs the map's layout, so map-less trees never carry it; the local is typed as the context
+    // declares the global where one does. The dot spelling rides beside it and the differ referees.
     respell(['structbase'], () =>
-      mapSymbols ? hoistStructGlobals(sfn, (n) => mapSymbols.get(n), opts.contextGlobals) : null,
+      mapSymbols ? hoistStructGlobals(sfn, (n) => mapSymbols.get(n), opts.contextGlobals, entryLoads) : null,
     );
     // `/int-cell` — every pointer cell spelled as the integer a project may have declared it,
     // `g = g + K` and no conversions (l3/intcell.ts). The default's `g = (void *)((u8 *)g + K)` is
