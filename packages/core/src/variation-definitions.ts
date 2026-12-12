@@ -2094,14 +2094,14 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       'Where the lift reads and writes `gS.m`, this assigns `p = &gS;` as the first statement and spells ' +
       'every member access `p->m`. It needs the symbol map: a global reached only through its members at ' +
       'two or more sites, with a layout, not `volatile` or `const`, and whose members there are plain ' +
-      "integers. Only a global the function's entry block loads is taken, and two or more are taken in " +
-      'the order that block loads them.',
+      "integers. Only a global the function's entry block loads before its first call is taken, and two " +
+      'or more are taken in the order that block loads them.',
     compilerBehavior:
       "agbcc loads the global's address where the source took it: the pointer assigned at entry is loaded " +
       'before the first call and held across it. On `pokeemerald:DoForcedMovement` only that spelling ' +
       "gives the target's bytes.",
     offeredWhen: {
-      when: 'A struct global with a layout that the entry block loads is reached only through its members, at two or more sites.',
+      when: 'A struct global the entry block loads before its first call, reached only through its members at two or more sites.',
       decidedBy: { symbol: 'hoistStructGlobals', file: l3('structbase') },
     },
     example: {
