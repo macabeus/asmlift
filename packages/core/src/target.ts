@@ -1257,6 +1257,18 @@ export interface LoadBehaviors {
   // ⇒ true — verified byte-exact on agbcc and IDO; a compiler whose scheduler is shown
   // re-ordering independent loads opts OUT here.
   defOrderLoadPairs?: boolean;
+  // Does a product of a NAMED load (`v = p[0]; ... v * q[3]`) and a fresh load compile to its
+  // loads in source operand order, so that `defOrderLoadPairs`' def-order reading holds for it too?
+  // agbcc's does: local-alloc's update_equiv_regs moves a load whose register is set once from
+  // unchanged memory down to its first use, and there the two loads are emitted in operand order
+  // (`v0 * a1[3]` loads `ldrsh r6,[r0,#0]` first, `a1[3] * v0` loads `a1[3]` first) while the Thumb
+  // `mul rd, rm` is the same either way (sa3 sa2__sub_808399C). Only ONE named side: two named
+  // values live past a call compile `mov r0, rX; mul r0, rY` with X the LEFT operand, so the
+  // machine order is the signal there and def order would be wrong. MEASURED against the same
+  // pair at canonical flags: IDO 7.1, gcc 2.7.2 (both builds) and mwcc keep the named load at its
+  // statement (IDO) or read the `mult`/`mullw` operand order from the source, which the lift's
+  // machine order already reads. Absent ⇒ a named operand keeps the machine order.
+  namedLoadOperandInDefOrder?: boolean;
   // Does this compiler EMIT a memory read in the block the source SPELLED it in? One direction
   // only: the def-block placement rule (StructureOptions.readsStayWhereWritten) re-spells a read
   // at the block the asm performed it in, which reproduces the asm iff nothing sinks a spelled
@@ -1853,6 +1865,7 @@ export const ARMV4T_AGBCC: TargetDescription = {
     pointerIntConversionIsFree: true,
     keepsPointerSumAddend: true,
     readsStayWhereWritten: true,
+    namedLoadOperandInDefOrder: true,
     switchBoundCase: 'taken',
     switchArmsFollowLayout: true,
     switchRequiresFrontLoadedTests: true,

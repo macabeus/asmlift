@@ -3985,6 +3985,30 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['ido7.1', 'gcc2.7.2kmc', 'mwcc_242_81'],
     ctx: 's32 bg_area(s32 i);',
   },
+  // ONE NAMED LOAD IN A PRODUCT (target.ts `namedLoadOperandInDefOrder`): agbcc moves the once-set
+  // load of `x` down to its first use and emits it there in operand order, so `x * b[3]` loads `x`
+  // first and `b[3] * x` loads `b[3]` first, while the Thumb `mul` reads the same either way (sa3
+  // sa2__sub_808399C). The later products, behind the store, compile the same in either order.
+  {
+    sym: 'mulnamed',
+    src:
+      'void mulnamed(u16 *a, s16 *b){ s16 x = a[0]; s16 y = a[1];\n' +
+      '  a[0] = ((s16)a[3] * b[0] + x * b[3] + y * b[2]) >> 10;\n' +
+      '  a[1] = ((s16)a[3] * b[1] - x * b[2] + y * b[3]) >> 10; }',
+    features: ['value-home', 'arithmetic', 'narrow'],
+    toolchains: ['agbcc'],
+    ctx: 'void mulnamed(u16 *a, s16 *b);',
+  },
+  // Its control: TWO named values live past a call. agbcc copies the LEFT operand
+  // (`mov r0, rX; mul r0, rY`), so the machine order is the source order and def order is not.
+  {
+    sym: 'mulnamed2',
+    src: 'void h(void);\nint mulnamed2(int *p){ int x = p[0]; int y = p[1]; h(); return y * x + x; }',
+    features: ['value-home', 'arithmetic'],
+    toolchains: ['agbcc'],
+    ctx: 'void h(void);\nint mulnamed2(int *p);',
+    proto: { h: { returnsVoid: true } },
+  },
   {
     sym: 'bg_mix',
     src:

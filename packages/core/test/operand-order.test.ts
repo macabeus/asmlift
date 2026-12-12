@@ -6,11 +6,16 @@
 import { expect, test } from 'vitest';
 
 import { cBackend } from '../src/backend/c';
+import { parse } from '../src/ir/parse';
 import { T } from '../src/ir/types';
+import { verify } from '../src/ir/verify';
 import type { Expr, SFn, Stmt } from '../src/l3/ast';
 import { mulFirstSums } from '../src/l3/mulfirst';
 import { decompile } from '../src/pipeline';
-import { ARMV4T_AGBCC } from '../src/target';
+import { recoverTypes } from '../src/raise/recover';
+import { structure } from '../src/structure/structure';
+import type { StructureOptions } from '../src/structure/structure-options';
+import { ARMV4T_AGBCC, MIPS_GCC, MIPS_IDO, PPC_MWCC, structureOptionsFor } from '../src/target';
 import { emit, v } from './helpers';
 
 test('a commutative mul whose machine operands are def-DESCENDING re-spells in def order', () => {
@@ -101,6 +106,73 @@ test('a var naming a MATERIALIZED load does not swap: its evaluation is not at t
 }`);
   expect(src).toContain('v0 = a0[1];');
   expect(src).toContain('return *a0 + v0;');
+});
+
+// ONE NAMED LOAD. agbcc's local-alloc moves a load whose register is set once from unchanged
+// memory down to its first use, and emits it there in operand order (sa3 sa2__sub_808399C:
+// `v0 * a1[3]` loads v0 first, `a1[3] * v0` loads a1[3] first), so on a compiler that declares
+// `namedLoadOperandInDefOrder` the def order is the source order for that product too.
+const NAMED_AT_USE = `fn namedfirst {
+^bb0(%0: unk32, %1: unk32):
+  %2: s32 = load %1 {off=0, signed=false, width=4}
+  %3: s32 = load %0 {off=4, signed=false, width=4}
+  %4: s32 = mul %3, %2
+  store %0, %4 {off=8, width=4}
+  %5: s32 = load %0 {off=0, signed=false, width=4}
+  %6: s32 = mul %5, %2
+  ret %6
+}`;
+const emitWith = (ir: string, opts: StructureOptions): string => {
+  const fn = parse(ir);
+  verify(fn);
+  recoverTypes(fn);
+  return cBackend.emit(structure(fn, opts));
+};
+
+test('agbcc: a product of one named load and an inline load re-spells in def order', () => {
+  const agbcc = emitWith(NAMED_AT_USE, structureOptionsFor(ARMV4T_AGBCC, false));
+  expect(agbcc).toContain('v0 = *a1;');
+  expect(agbcc).toContain('a0[2] = v0 * a0[1];');
+  // the store pins the second product's named operand where it was loaded: machine order
+  expect(agbcc).toContain('return *a0 * v0;');
+});
+
+test('ido, gcc and mwcc read the mul`s own operand order: a named load keeps the machine order', () => {
+  for (const target of [MIPS_IDO, MIPS_GCC, PPC_MWCC]) {
+    expect(target.compilerBehaviors.namedLoadOperandInDefOrder).toBeUndefined();
+    const src = emitWith(NAMED_AT_USE, structureOptionsFor(target, false));
+    expect(src).toContain('a0[2] = a0[1] * v0;');
+    expect(src).toContain('return *a0 * v0;');
+  }
+});
+
+test('agbcc: two named loads keep the machine order (the left operand is the one copied)', () => {
+  const both = `fn twonamed {
+^bb0(%0: unk32):
+  %1: s32 = load %0 {off=0, signed=false, width=4}
+  %2: s32 = load %0 {off=4, signed=false, width=4}
+  %3: s32 = call {target="h"}
+  %4: s32 = mul %2, %1
+  %5: s32 = add %4, %1
+  ret %5
+}`;
+  const src = emitWith(both, structureOptionsFor(ARMV4T_AGBCC, false));
+  expect(src).toContain('v1 * v0');
+});
+
+test('agbcc: a named load an effect pins ahead of its product keeps the machine order', () => {
+  // the store between the named load and the product: the load could not move to its use
+  const pinned = `fn pinned {
+^bb0(%0: unk32, %1: unk32, %2: s32):
+  %3: s32 = load %1 {off=0, signed=false, width=4}
+  store %1, %2 {off=0, width=4}
+  %4: s32 = load %0 {off=4, signed=false, width=4}
+  %5: s32 = mul %4, %3
+  %6: s32 = add %5, %3
+  ret %6
+}`;
+  const src = emitWith(pinned, structureOptionsFor(ARMV4T_AGBCC, false));
+  expect(src).toContain('a0[1] * v0');
 });
 
 test('ldmia-expanded loads do not swap: their stream order is LIST order, not evaluation order', () => {

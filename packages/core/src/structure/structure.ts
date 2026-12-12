@@ -1006,6 +1006,7 @@ function structureRanked(
     designatedInitializers = false,
     strictPointerConversions = false,
     defOrderLoadPairs = true,
+    namedLoadOperandInDefOrder = false,
     anchorConstCopies = false,
     anchorLoopEntryConsts = false,
     littleEndian = true,
@@ -4370,7 +4371,29 @@ function structureRanked(
       // LIST order), both operand VALUES un-named (see below), and no effect moves (call, marker).
       // Which sides may move is the arithmetic's own decision (structure/pointer-spelling.ts
       // `pointerSide`, load-bearing for the stride rules), so the pair is handed to it.
+      // ...EXCEPT a product of exactly one named load and an inline load, on a compiler that
+      // emits the named load at its first use in operand order (`namedLoadOperandInDefOrder`,
+      // agbcc: local-alloc moves the once-set load down to that use). The named load was moved
+      // there only if nothing between it and the product pins it: no effect and no other
+      // statement in between, in the product's own block. A load the compiler could not move
+      // (a store or a call after it, `v = p[1]; p[1] = x; ... v * q[0]`) or one whose register is
+      // already live sits where the statement put it, and its product's order is the
+      // allocator's; that keeps the machine order. Two named sides keep it too: agbcc copies the
+      // LEFT operand (`mov r0, rX; mul r0, rY`), so the machine order is the signal there.
+      const namedLoadMovedToUse = (prod: Op, named: Op | null | undefined, both: boolean): boolean => {
+        if (!namedLoadOperandInDefOrder || both || prod.opcode !== 'mul' || named === null || named === undefined) {
+          return false;
+        }
+        const blk = opBlock.get(prod);
+        if (blk === undefined || opBlock.get(named) !== blk) {
+          return false;
+        }
+        const from = opIndex.get(named)!;
+        const to = opIndex.get(prod)!;
+        return from < to && blk.ops.slice(from + 1, to).every((x) => !effectful(x) && !materialize.has(x));
+      };
       const [da, db] = [defs.get(d.operands[0]), defs.get(d.operands[1])];
+      const [na, nb] = [varName.has(d.operands[0]), varName.has(d.operands[1])];
       const loadPairReversed =
         COMMUTATIVE_BIN.has(ARITH_TO_BIN[d.opcode]) &&
         d.operands.length === 2 &&
@@ -4386,9 +4409,8 @@ function structureRanked(
         // its def statement, so re-ordering the reference re-orders nothing and only churns the
         // spelling away from the machine order the allocator saw. An inlined def — a deref, a
         // field, a bare scalar global (whose `var` node lowerDef itself mints) — evaluates at
-        // THIS site, wherever recovery spells it.
-        !varName.has(d.operands[0]) &&
-        !varName.has(d.operands[1]) &&
+        // THIS site, wherever recovery spells it. The one exception is `namedLoadMovedToUse`.
+        ((!na && !nb) || namedLoadMovedToUse(d, na ? da : nb ? db : null, na && nb)) &&
         activeSub?.has(d.operands[0]) !== true &&
         activeSub?.has(d.operands[1]) !== true &&
         !exprHasEffect(l) &&

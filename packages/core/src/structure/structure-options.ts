@@ -190,6 +190,10 @@ export interface StructureOptions extends ArithCompilerFacts {
   // independent loads flips it there, not in a code branch. A per-FUNCTION machine-order fallback
   // candidate is deliberately deferred until a row demands it.
   defOrderLoadPairs?: boolean;
+  // A product of ONE named load and an inline load re-spells in def order too (the compiler
+  // behavior of the same name says which compiler emits the named load at its first use, in
+  // operand order).
+  namedLoadOperandInDefOrder?: boolean;
   // Anchor a constant merge copy at its const op's ORIGINAL position instead of at the CFG edge:
   // `movs r9, #0` at entry ahead of a single-armed overwrite emits as a pre-initialization above
   // the `if`, not as its else-arm. A differ-refereed candidate variation (rank.ts `/defsite`), never a

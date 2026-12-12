@@ -51,6 +51,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     // LoadBehaviors
     narrowParamWitness: 'prologue-extension',
     readsStayWhereWritten: true,
+    namedLoadOperandInDefOrder: true,
     reloadsLocalReread: true,
     narrowStoreConstantTakesLvalueType: true,
     rmwConstantTakesCellSign: true,
