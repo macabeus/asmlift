@@ -89,7 +89,6 @@ import {
   refuseFpWordCrossings,
   returnHomeRule,
   settleReturnHome,
-  writesFloatReturn,
 } from './fpu';
 import {
   type FrameObjectRelift,
@@ -210,7 +209,6 @@ const FP_ARITH: Readonly<Record<string, { op: Opcode | 'copy'; width: 32 | 64 | 
   fneg: { op: 'fneg', width: null },
   fmr: { op: 'copy', width: null },
 };
-const FP_ARITH_MNEMONICS: ReadonlySet<string> = new Set(Object.keys(FP_ARITH));
 /** The FPU instructions that move a float's information into the integer file, none of which states
  *  a precision: the compares (an FPR holds a double either way, and `a > b` over two floats is the
  *  same `fcmpo` as over two doubles) and `fctiwz`, the truncation to an integer word. */
@@ -1574,11 +1572,7 @@ function liftOnce(
   // where the body is a compiler's.
   const homeRule: ReturnHomeRule = !fpu
     ? { home: 'integer', declared: false }
-    : returnHomeRule(
-        ownDeclared ? ownDeclarationOf(name, prototypes, contextOwnProto) : undefined,
-        reached.some((ins) => FP_CROSSINGS.has(ins.mnemonic)),
-        () => writesFloatReturn(reached, FP_ARITH_MNEMONICS, (t) => (isFpKey(t) ? t : null), fpu),
-      );
+    : returnHomeRule(ownDeclared ? ownDeclarationOf(name, prototypes, contextOwnProto) : undefined);
   const floatReturn = homeRule.home === 'float';
   const fpType = declaredPrecision(
     fpPrecision(reached, (m) => FP_ARITH[m]?.width ?? (FP_CROSSINGS.has(m) ? null : undefined)),
@@ -1906,8 +1900,8 @@ function liftOnce(
       ? `${name}+0x${blocks[bi].startAddr.toString(16)}`
       : `the return block '${name}' synthesizes`;
 
-  // A FLOAT RETURN is decided for the whole function (frontend/fpu.ts `returnHomeRule`), and then
-  // r3 is scratch like any other integer register. An undecided one returns r3 here, and
+  // A FLOAT RETURN its own declaration states (frontend/fpu.ts `returnHomeRule`) makes r3 scratch
+  // like any other integer register. An undecided one returns r3 here, and
   // `settleReturnHome` may hand each return f1 instead. A table base left in r3 is no return value, as a
   // pending half is none (`placeholders`); reading one would refuse, and a merge of one with a value
   // still does.
@@ -3789,7 +3783,7 @@ function liftOnce(
   // What f1 holds at each return, and, where the home is undecided and f1 holds a float this function
   // computed on every path into every return, that float — read now, before the SSA is finished.
   const homes = fpu ? returns.map(({ bi }) => floatHomeAt(ssa, fpu.returnReg, bi)) : [];
-  const carriesFloat = carriesFloatHome(homeRule, homes);
+  const carriesFloat = fpu !== undefined && carriesFloatHome(homeRule, homes, irBlocks);
   if (carriesFloat) {
     returns.forEach(({ op, bi }) => op.operands.push(readReg(fpu!.returnReg, bi)));
   }

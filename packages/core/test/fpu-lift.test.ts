@@ -8,8 +8,8 @@
 // positive case below would be that, or a decline, without the homes. Toolchain-free.
 import { describe, expect, test } from 'vitest';
 
-import { writesFloatReturn } from '../src/frontend/fpu';
-import { mipsEvenFpKey } from '../src/frontend/splat';
+import { carriesFloatHome, floatLeavesFile, returnHomeRule, settleReturnHome } from '../src/frontend/fpu';
+import { parse } from '../src/ir/parse';
 import { T } from '../src/ir/types';
 import { decompile } from '../src/pipeline';
 import { MIPS_GCC, MIPS_IDO, PPC_MWCC, type TargetDescription } from '../src/target';
@@ -587,25 +587,57 @@ describe('an entry block that heads a loop', () => {
   });
 });
 
-// THE RETURN RULE IS SOUND ONLY WHILE A FLOAT CANNOT LEAVE THE FILE (frontend/fpu.ts
-// `writesFloatReturn`). Compiled with GCC_KMC_TOOLCHAIN's flags from
+// THE RETURN IS READ FROM THE VALUE AT EACH `ret` (frontend/fpu.ts `carriesFloatHome`,
+// `settleReturnHome`), never from a scan for a write to the float home. Compiled with
+// GCC_KMC_TOOLCHAIN's flags from
 //   int st3(float a, float b, float *p, float *q){ *p = a * b; *q = a + b; return 2; }
-// it writes `$f0` and returns `v0`. The `swc1` refusal is what stands between it and a float return
-// that drops the `2`: a layer that decodes the store turns the second test red, and must decide
-// the return from the value reaching each `ret` before it can land.
-describe('the refusal the float return rule stands on', () => {
+// it writes `$f0` and returns `v0`: a scan reads `$f0` as the result and returns `a * b`, dropping
+// the `2`. The `swc1` still refuses here; the rule below is what a layer decoding it lands on.
+describe('the float return is read at each return', () => {
   const ST3 = objdump(
     'st3',
     '   0:\tmul.s\t$f0,$f12,$f14\n   4:\tadd.s\t$f12,$f12,$f14\n   8:\tli\tv0,2\n' +
       '   c:\tswc1\t$f0,0(a2)\n  10:\tjr\tra\n  14:\tswc1\t$f12,0(a3)\n',
   );
+  const undecided = returnHomeRule(undefined);
+  /** st3's body as the frontend leaves it for `settleReturnHome`: the `ret` reads `v0`'s `2`, then
+   *  the float home `$f0` last. With `store`, the product reaches memory; without it, only the return. */
+  const st3Ir = (stored: boolean) =>
+    parse(
+      'fn st3 {\n^bb0(%0: f32, %1: f32, %2: unk32, %3: unk32):\n  %4: f32 = fmul %0, %1\n' +
+        (stored ? '  store %2, %4 {off=0, width=4}\n' : '') +
+        '  %5: s32 = const {value=2}\n  ret %5, %4\n}\n',
+    );
+  const settle = (fn: ReturnType<typeof parse>) => {
+    const ret = fn.blocks[0].ops[fn.blocks[0].ops.length - 1];
+    const product = fn.blocks[0].ops[0].results[0];
+    const homes = [{ every: true, defs: [product], wrote: true }];
+    const carries = carriesFloatHome(undecided, homes, fn.blocks);
+    if (!carries) {
+      ret.operands.pop();
+    }
+    settleReturnHome('st3', fn, undecided, [{ op: ret }], homes, carries, MIPS_GCC.fpu!, 'v0');
+    return ret.operands;
+  };
 
-  test('the mnemonic scan reads an int-returning function as a float return', () => {
-    const instrs = [
-      { mnemonic: 'mul.s', ops: ['$f0', '$f12', '$f14'] },
-      { mnemonic: 'add.s', ops: ['$f12', '$f12', '$f14'] },
-    ];
-    expect(writesFloatReturn(instrs, new Set(['mul.s', 'add.s']), mipsEvenFpKey, MIPS_GCC.fpu)).toBe(true);
+  test('no own declaration leaves the home undecided, whatever the body writes', () => {
+    expect(undecided).toEqual({ home: 'undecided', declared: false });
+  });
+
+  test('a float stored to memory is no result: st3 returns the int 2', () => {
+    const fn = st3Ir(true);
+    expect(floatLeavesFile(fn.blocks)).toBe(true);
+    const ops = settle(fn);
+    expect(ops).toHaveLength(1);
+    expect(ops[0].type.kind).toBe('int');
+  });
+
+  test('a float that reaches only the return is the result', () => {
+    const fn = st3Ir(false);
+    expect(floatLeavesFile(fn.blocks)).toBe(false);
+    const ops = settle(fn);
+    expect(ops).toHaveLength(1);
+    expect(ops[0].type.kind).toBe('float');
   });
 
   test('and the float store refuses, so it does not lift', () => {
