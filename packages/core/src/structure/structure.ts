@@ -4397,7 +4397,9 @@ function structureRanked(
             return null;
           }
         }
-        const yc: Expr = { k: 'bin', op: '*', l: y, r: c };
+        // `Y * C` is a product the asm never built, so it goes through the same table as the outer
+        // one: a Y that renders as a pointer (a pointer global's word) is spelled as its integer.
+        const yc = spellArith(m, y, c, false);
         return yFirst ? spellArith(m, yc, x, false) : spellArith(m, x, yc, false);
       };
       const l = e(d.operands[0]);

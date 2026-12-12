@@ -11,6 +11,7 @@ import { T } from '../src/ir/types';
 import { verify } from '../src/ir/verify';
 import type { Expr, SFn, Stmt } from '../src/l3/ast';
 import { mulFirstSums } from '../src/l3/mulfirst';
+import { globalsFromContext } from '../src/proto-context';
 import { decompile } from '../src/pipeline';
 import { recoverTypes } from '../src/raise/recover';
 import { structure } from '../src/structure/structure';
@@ -204,6 +205,37 @@ test('gcc 2.7.2: a constant-factor product re-spells by the mult operand order',
     expect(emitWith(productWith(first, true), gcc)).toContain('return a0[1] * 20 * (a1 & a2);');
     expect(emitWith(productWith(first, false), gcc)).toContain('return (a1 & a2) * (a0[1] * 20);');
   }
+});
+
+test('agbcc: a pointer global`s word as Y keeps its integer spelling inside the re-associated `Y * C`', () => {
+  // `return (int)gPtr * 20 * ((a & b) >> 3);` under `extern unsigned char *gPtr;`: a bare
+  // `gPtr * 20` is "invalid operands to binary *"
+  const asm = `\t.text
+\t.align\t2, 0
+\t.globl\tgpm2
+\t.type\t gpm2,function
+\t.thumb_func
+gpm2:
+\tldr\tr2, .L3
+\tand\tr0, r0, r1
+\tasr\tr0, r0, #0x3
+\tlsl\tr1, r0, #0x2
+\tadd\tr1, r1, r0
+\tlsl\tr1, r1, #0x2
+\tldr\tr0, [r2]
+\tmul\tr0, r0, r1
+\tbx\tlr
+.L4:
+\t.align\t2, 0
+.L3:
+\t.word\tgPtr
+.Lfe1:
+\t.size\t gpm2,.Lfe1-gpm2
+`;
+  const contextGlobals = globalsFromContext('extern unsigned char *gPtr;\n', 'c');
+  expect(decompile('gpm2', asm, ARMV4T_AGBCC, { contextGlobals }).source).toContain(
+    'return (u32)gPtr * 20 * ((a0 & a1) >> 3);',
+  );
 });
 
 test('ido and mwcc do not re-associate: the machine tree prints as it is', () => {
