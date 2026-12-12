@@ -4088,20 +4088,19 @@ function elementOf(accesses: readonly ElementAccess[], start: number, count: num
  *  where the struct row and the cast asmlift otherwise spells are `(sp + i*4) + 2`, a different
  *  compile on agbcc: the bytes read are the same, and the base is the one fact that tells them apart.
  *
- *  Stamped only where every access agrees on one element (`elementOf`) and every use of the object is an access at a fixed offset, a call it is handed to whole, or a
- *  load or store at `(a + c) + x`, with `x` the machine's own scale of ONE row index by a row
- *  stride `S` (`shl`, `mul`) shared by all of them, `c` a whole element inside one row, `S` a whole number of at least
- *  two elements tiling the object — and at least one such `c` is not 0 and was added before the
- *  index (`rebased` holds the sums where it was added after). One column added after refuses: the
- *  object's own accesses then disagree about its shape. An access the audit qualified refuses too,
- *  its qualifier needing the cast.
+ *  Stamped only where every access agrees on one element (`elementOf`) and every use of the object
+ *  is an access at a fixed offset, a call it is handed to whole, or a load or store at
+ *  `(a + c) + x`, with `x` the machine's own scale of ONE row index by a row stride `S` (`shl`,
+ *  `mul`) shared by all of them, `c` a whole element inside one row, `S` a whole number of at
+ *  least two elements tiling the object — and at least one such `c` is not 0 and was added before
+ *  the index (`rebased` holds the sums where it was added after). One column added after refuses:
+ *  the object's own accesses then disagree about its shape. An access the audit qualified refuses
+ *  too, its qualifier needing the cast.
  *
- *  A WORD element is stamped too, as a pick: the base tells a rank-2 array from the cast, not from
- *  a struct row of words, which is word-aligned as the array is and so compiles the same
- *  (`s32 t[6][2]`'s `t[i][1]` and `struct { s32 x, y; } t[6]`'s `t[i].y` both `add r1, sp, #0x4 /
- *  add r1, r1, r2 / ldr r1, [r1]`), so `s32 a[R][C]` matches whichever of the two the source had,
- *  where the cast compiles unlike both. Only below the word does the base also refuse the struct
- *  row (target.ts `columnBeforeRowFrameBase`), which is why no struct row is ever declared here.
+ *  A WORD element is stamped too, as a pick: a struct row of words compiles as the array does
+ *  (target.ts `columnBeforeRowFrameBase`), so `s32 a[R][C]` matches whichever of the two the
+ *  source had, where the cast compiles unlike both. Only below the word does the base also refuse
+ *  the struct row, which is why no struct row is ever declared here.
  *
  *  KNOWN GAP, each keeping the cast it had without the stamp, byte for byte: only a LONE object is
  *  read here (`keepAsOneObject`'s branch for one `laddr`; verify.ts allows `cols` on no part), so
@@ -4110,7 +4109,7 @@ function elementOf(accesses: readonly ElementAccess[], start: number, count: num
  *  for an `s8` row of four bytes), whose `linearFactor` is 1, no row stride; and reads of one
  *  object at both extensions (`ldrh` and `ldrsh`) agree on no element (`elementOf`).
  *
- *  KNOWN GAP, both from before this stamp: (1) `elem` is stamped on a lone object only beside
+ *  KNOWN GAP, both outside this stamp: (1) `elem` is stamped on a lone object only beside
  *  `cols` (verify.ts allows `elem` on a non-part only there), so a lone narrow array with no
  *  column added before its row keeps `u8` storage read through casts — `u16 t[12]` read `t[a]`
  *  lifts `u8 sp0[24]` and `p0 = (u16 *)sp0`, and `u16 t[6][2]` read only at column 0 keeps

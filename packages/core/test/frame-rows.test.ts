@@ -1,8 +1,9 @@
 // A lone frame array whose constant column agbcc adds to its address BEFORE the row offset is
 // declared by its rows (frame-objects.ts `stampRows`, target.ts `columnBeforeRowFrameBase`) and
-// each element spelled `a[i][k]` (structure.ts `framePartDecls`). Every asm below is agbcc's own
-// at the rows' flags for the C quoted above it, with `fill(void *)` and `use(s32, s32)` declared;
-// each stamped lift recompiles to the same instructions.
+// each element spelled `a[i][k]` (structure.ts `framePartDecls`). Every asm below but `U8_MIXED`
+// (edited by hand) is agbcc's own at the rows' flags for the C quoted above it, with
+// `fill(void *)` and `use(s32, s32)` declared; each stamped lift recompiles to the same
+// instructions.
 import { describe, expect, test } from 'vitest';
 
 import type { Op } from '../src/ir/core';

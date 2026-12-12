@@ -115,8 +115,7 @@ export function nestedByteBase(e: Expr, off: number): { name: string; residual: 
 }
 
 /** The one flattening both read: the sum's one address, its runtime terms in order (null for
- *  none), and its constants summed with `off`. One copy, so the two cannot come to disagree about
- *  which term is the object. */
+ *  none), and its constants summed with `off`. */
 function nestedSum(e: Expr, off: number): { name: string; runtime: Expr | null; bias: number } | null {
   const terms: Expr[] = [];
   const flatten = (x: Expr): void => {

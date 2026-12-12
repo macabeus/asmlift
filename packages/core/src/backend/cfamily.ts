@@ -209,11 +209,7 @@ function legalizedIndexBase(ix: Extract<Expr, { k: 'index' }>, vt: PrintEnv): Ex
   // …and a base declared with its rows (`u16 sp0[6][2]`, a frame array structure.ts
   // `framePartDecls` declares) strides its element once the leading subscripts take them off.
   // This is the THIRD of `lead`'s routes to a striding base (the `index` case below names all
-  // three), the one structure/memory-access.ts `pointeeElement`'s doc records as not taken THERE:
-  // the frame rows take it because the print env holds their declared type whole. It does not
-  // subsume the other two. A global the env registers by its element pointer (`noteGlobal`) has
-  // no array level to peel, so the walk leaves it unchanged; a member base has no type in the env
-  // and still needs `baseElem`.
+  // three; structure/memory-access.ts `pointeeElement` says why the other two cannot take it).
   let walked = exprCType(ix.base, vt.type);
   for (const _ of ix.lead ?? []) {
     const row = walked?.kind === 'array' ? walked.elem : walked?.kind === 'ptr' ? walked.to : undefined;
