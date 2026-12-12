@@ -228,8 +228,8 @@ deleting `__attribute__((packed))` silently repadded the project's own structs.
 
 - **Synthetic tier** (`--tier synthetic`) — `dataset/synthetic.ts`: authored C functions spanning common features
   (arithmetic, bitwise, compare/logic, width casts, memory, structs, arrays, loops, calls, nested
-  control), each run on its assigned toolchains: 1,084 distinct functions, authored as 1,171 specs — a few carry a
-  different source per toolchain — → 3,376 cases.
+  control), each run on its assigned toolchains: 1,092 distinct functions, authored as 1,179 specs — a few carry a
+  different source per toolchain — → 3,396 cases.
 - **Real tier** (`--tier real`) — `dataset/real/*.json`: real matched functions extracted **verbatim** from nine decomp projects (ac-decomp, af, kleod, marioparty3, marioparty4, pikmin, pokeemerald, sa3, snowboardkids2), compiled standalone
   with asmlift's canonical toolchain flags using each project's headers as context: 421 cases
   (one toolchain each). Real game-code shapes, for anti-overfitting.
