@@ -966,9 +966,10 @@ describe('THE ANCHOR — the committed artifact leaves nothing unclassified', ()
   // `mips.ts`'s sp-as-data refusal names both an address-taken local and local stack frames.
   //
   // THE STACK PAIR IS ONE THROW, and `stack-frames` says why it loses: an sp-as-data refusal is
-  // keyed on the throw, and its `why` is what names a capability. All five markers are
+  // keyed on the throw, and its `why` is what names a capability. All nine markers are
   // `mips.ts`'s spelling, the disjunction the class comment names — `byvalregs` on ido7.1 and
-  // gcc2.7.2kmc, `sret4two`, `af:suMtxMakeSRT` and `af:add_calc_short_angle3` on ido7.1. No Thumb row reaches a stack pair:
+  // gcc2.7.2kmc, `frspill_uix` on ido7.1, gcc2.7.2 and gcc2.7.2kmc, and `sret4two`, `framerows`,
+  // `af:suMtxMakeSRT` and `af:add_calc_short_angle3` on ido7.1. No Thumb row reaches a stack pair:
   // agbcc's `uninitfirst` and `spilldead` lift, as a frame word read before any store and as
   // locals above the lowest loaded word.
   //
@@ -987,7 +988,7 @@ describe('THE ANCHOR — the committed artifact leaves nothing unclassified', ()
   const OVERLAPS: [chain: string, markers: number][] = [
     ['outgoing-stack-args > stack-frames', 14],
     ['indirect-call > branch-form', 10],
-    ['address-taken-local > stack-frames', 8],
+    ['address-taken-local > stack-frames', 9],
   ];
 
   test('every marker that more than one class matches is attributed by a listed ordering', () => {
