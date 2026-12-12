@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'vitest';
 
 import { cType } from '../src/backend/cfamily';
+import { renderDeclarations } from '../src/declare';
+import type { Fn } from '../src/ir/core';
 import { T } from '../src/ir/types';
 import type { Expr, SFn, Stmt } from '../src/l3/ast';
-import { hoistStructGlobals } from '../src/l3/structbase';
+import { entryAddressOrder, hoistStructGlobals } from '../src/l3/structbase';
 import { globalsFromContext } from '../src/proto-context';
-import type { SymbolInfo } from '../src/symbols';
+import { type SymbolInfo, structTag } from '../src/symbols';
 import { c } from './helpers';
 
 const avatar: SymbolInfo = {
@@ -99,5 +101,46 @@ describe('/structbase: a struct global reached through a pointer taken at entry'
     // declared volatile, or as no struct, it declines
     expect(local(`typedef struct ${body} Avatar; extern volatile Avatar gAvatar;`)).toBeNull();
     expect(local('extern int gAvatar;')).toBeNull();
+  });
+
+  test('two globals are taken in the load order of the entry block, not by first mention', () => {
+    const second: SymbolInfo = { ...avatar, name: 'gB', structName: 'B' };
+    const both = (n: string): SymbolInfo | undefined => (n === 'gAvatar' ? avatar : n === 'gB' ? second : undefined);
+    const body = [
+      ...twoSites(),
+      { k: 'store', lval: m('flags', 'gB'), value: c(3) },
+      { k: 'store', lval: m('state', 'gB'), value: c(4) },
+    ] as Stmt[];
+    const inits = (order?: string[]): string[] | undefined =>
+      hoistStructGlobals(fn(body), both, undefined, order)
+        ?.body.slice(0, 2)
+        .map((s) => (s.k === 'assign' && s.value.k === 'addr' ? s.value.name : '?'));
+    // no load order known: first mention
+    expect(inits()).toEqual(['gAvatar', 'gB']);
+    // the entry block loads `gB` first
+    expect(inits(['gB', 'gAvatar'])).toEqual(['gB', 'gAvatar']);
+    // a global the entry block does not load comes after those it does
+    expect(inits(['gB'])).toEqual(['gB', 'gAvatar']);
+    expect(inits(['gOther', 'gAvatar'])).toEqual(['gAvatar', 'gB']);
+  });
+
+  test('the entry order is the address loads of the entry block, once each', () => {
+    const op = (opcode: string, sym?: string) => ({ opcode, attrs: sym ? { sym } : {}, operands: [] });
+    const lifted = {
+      blocks: [
+        { ops: [op('gaddr', 'gB'), op('const'), op('gaddr', 'gA'), op('gaddr', 'gB')] },
+        { ops: [op('gaddr', 'gC')] },
+      ],
+    } as unknown as Fn;
+    expect(entryAddressOrder(lifted)).toEqual(['gB', 'gA']);
+  });
+
+  test('the local and the declarations block name a tagless struct by the same placeholder', () => {
+    const out = hoistStructGlobals(fn(twoSites()), info({ structName: undefined }));
+    const t = out?.locals[0].type;
+    expect(t?.kind === 'ptr' && t.to.kind === 'struct' && t.to.name).toBe(structTag('gAvatar', {}));
+    expect(renderDeclarations([{ name: 'gAvatar', info: { ...avatar, structName: undefined } }])).toContain(
+      `extern struct ${structTag('gAvatar', {})} gAvatar;`,
+    );
   });
 });

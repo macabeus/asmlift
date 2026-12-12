@@ -209,6 +209,13 @@ export interface SymbolInfo {
   globalRegister?: string;
 }
 
+/** The struct tag a struct global is declared by: the map's `structName`, else the placeholder the
+ *  declarations block (declare.ts) defines it under. The ONE copy of that rule, so a local typed by
+ *  it (l3/structbase.ts) names the struct the declarations block defines. */
+export function structTag(name: string, info: Pick<SymbolInfo, 'structName'>): string {
+  return info.structName ?? `Asmlift_${name}`;
+}
+
 /** THE one reading of {@link SymbolInfo.dims} for spelling C, shared by the access side
  *  (structure.ts's bare-name gate) and the declaration side (declare.ts) so the two cannot
  *  disagree about an array's shape.

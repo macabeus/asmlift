@@ -188,6 +188,47 @@ const AVATAR_MAP: SymbolMap = new Map([
   ],
 ]);
 
+// The map the `structbase2` row below is fed: two struct globals of byte members, each reached by
+// a pointer local the source takes at entry, in the order the source took them.
+const TWO_STRUCTS_MAP: SymbolMap = new Map([
+  [
+    0x03005d00,
+    [
+      {
+        name: 'gA',
+        kind: 'data' as const,
+        declared: true,
+        shape: 'struct' as const,
+        structName: 'A',
+        size: 4,
+        layout: [
+          { name: 'x', offset: 0, size: 1, signed: false },
+          { name: 'y', offset: 1, size: 1, signed: false },
+          { name: 'pad', offset: 2, size: 2, signed: false },
+        ],
+      },
+    ],
+  ],
+  [
+    0x03005d10,
+    [
+      {
+        name: 'gB',
+        kind: 'data' as const,
+        declared: true,
+        shape: 'struct' as const,
+        structName: 'B',
+        size: 4,
+        layout: [
+          { name: 'm', offset: 0, size: 1, signed: false },
+          { name: 'n', offset: 1, size: 1, signed: false },
+          { name: 'pad', offset: 2, size: 2, signed: false },
+        ],
+      },
+    ],
+  ],
+]);
+
 // The map the `/scopebase` row below is fed: a rank-2 u16 array global, the real
 // `gBgTilemapBufs` shape read off a project ELF. The RANK is the load-bearing part — with `dims`
 // the access renders as the bare `gBgTilemapBufs[0][i]`, whose base is a `var` that
@@ -7474,6 +7515,29 @@ export const SYNTHETIC: SynthSpec[] = [
       callnarrow: { params: ['s32', 's32'], returnsVoid: true },
     },
   },
+  // `callnarrowret` — `callnarrow`'s nested call under a `return`, whose outer call's value is the
+  // function's. The compiler fact is the argument list's, not the statement's: `/callsplit`
+  // (l3/callsplit.ts) hoists the inner call to a statement just before the `return`. LADDER, off
+  // this row's own `[score]` table: the nested default 8, `/callsplit` 0.
+  {
+    sym: 'callnarrowret',
+    src:
+      's32 take(u8 a, s32 k, u8 b);\n' +
+      's32 width(s32 c);\n' +
+      's32 callnarrowret(s32 a, s32 c){\n' +
+      '  s32 w;\n' +
+      '  w = width(c + 1);\n' +
+      '  return take(a, 2, w);\n' +
+      '}',
+    features: ['multi-arg', 'narrow'],
+    toolchains: ['agbcc'],
+    ctx: 's32 take(u8 a, s32 k, u8 b); s32 width(s32 c); s32 callnarrowret(s32 a, s32 c);',
+    proto: {
+      take: { params: ['u8', 's32', 'u8'], returns: 's32' },
+      width: { params: ['s32'], returns: 's32' },
+      callnarrowret: { params: ['s32', 's32'], returns: 's32' },
+    },
+  },
   {
     sym: 'foldhead',
     src:
@@ -7515,29 +7579,6 @@ export const SYNTHETIC: SynthSpec[] = [
   // declaring them inside their blocks assemble to the SAME BYTES (`diff` of the two `.s`: empty),
   // so lexical scope is not the discriminator on this compiler and a block-scoped declaration is
   // not what closing this needs. One pseudo assigned three times is one long live range; three
-  // `callnarrowret` — `callnarrow`'s nested call under a `return`, whose outer call's value is the
-  // function's. The compiler fact is the argument list's, not the statement's: `/callsplit`
-  // (l3/callsplit.ts) hoists the inner call to a statement just before the `return`. LADDER, off
-  // this row's own `[score]` table: the nested default 8, `/callsplit` 0.
-  {
-    sym: 'callnarrowret',
-    src:
-      's32 take(u8 a, s32 k, u8 b);\n' +
-      's32 width(s32 c);\n' +
-      's32 callnarrowret(s32 a, s32 c){\n' +
-      '  s32 w;\n' +
-      '  w = width(c + 1);\n' +
-      '  return take(a, 2, w);\n' +
-      '}',
-    features: ['multi-arg', 'narrow'],
-    toolchains: ['agbcc'],
-    ctx: 's32 take(u8 a, s32 k, u8 b); s32 width(s32 c); s32 callnarrowret(s32 a, s32 c);',
-    proto: {
-      take: { params: ['u8', 's32', 'u8'], returns: 's32' },
-      width: { params: ['s32'], returns: 's32' },
-      callnarrowret: { params: ['s32', 's32'], returns: 's32' },
-    },
-  },
   // pseudos are three, and only the second lets the invariant be hoisted into the preheader and
   // held across the loop (`ldr r2, .L12` above `.L4` and `str r0, [r2]` in both arms of the
   // matching build, against a fresh `ldr r3, .L12+0x4` inside each arm at 34). `dmascope2` says
@@ -9649,6 +9690,36 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'int probe(int); void step(void); int structbase(int a);',
     proto: { probe: { params: 1 }, step: { params: 0, returnsVoid: true } },
     symbols: AVATAR_MAP,
+  },
+  // `structbase2` — two struct globals each reached through a pointer local taken at entry, the
+  // second-mentioned one taken FIRST. agbcc loads the pool words in the source's statement order,
+  // so the inits must follow the entry block's address loads, not the tree's first mention:
+  // `/structbase` (l3/structbase.ts) orders them by the lift's entry-block `gaddr` order. LADDER,
+  // off this row's own `[score]` table: inits in first-mention order 4, `/structbase` 0.
+  {
+    sym: 'structbase2',
+    src:
+      'struct A { unsigned char x; unsigned char y; unsigned short pad; };\n' +
+      'struct B { unsigned char m; unsigned char n; unsigned short pad; };\n' +
+      'extern struct A gA;\n' +
+      'extern struct B gB;\n' +
+      'int probe(int);\n' +
+      'void step(void);\n' +
+      'int structbase2(int a){\n' +
+      '  struct B *q = &gB;\n' +
+      '  struct A *p = &gA;\n' +
+      '  int r = probe(a);\n' +
+      '  p->x |= 0x40;\n' +
+      '  q->m = 3;\n' +
+      '  if (r != 0) { step(); p->y = 2; q->n = 1; return 0; }\n' +
+      '  p->y = 1;\n' +
+      '  return 1;\n' +
+      '}',
+    features: ['struct', 'global', 'value-home'],
+    toolchains: ['agbcc'],
+    ctx: 'int probe(int); void step(void); int structbase2(int a);',
+    proto: { probe: { params: 1 }, step: { params: 0, returnsVoid: true } },
+    symbols: TWO_STRUCTS_MAP,
   },
   {
     sym: 'ptrelem',

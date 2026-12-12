@@ -2094,7 +2094,8 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       'Where the lift reads and writes `gS.m`, this assigns `p = &gS;` as the first statement and spells ' +
       'every member access `p->m`. It needs the symbol map: a global reached only through its members at ' +
       'two or more sites, with a layout, not `volatile` or `const`, and whose members there are plain ' +
-      'integers.',
+      "integers. Two or more such pointers are taken in the order the function's entry block loads the " +
+      'globals.',
     compilerBehavior:
       "agbcc loads the global's address where the source took it: the pointer assigned at entry is loaded " +
       'before the first call and held across it. On `pokeemerald:DoForcedMovement` only that spelling ' +
