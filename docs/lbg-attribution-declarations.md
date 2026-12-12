@@ -65,7 +65,7 @@ The instrumented compiler maps the symbol +FAKE baseline exactly as the author n
 
 ## Ownership and limits
 
-Compiler mechanisms cited by the supplied task: `gcc/stmt.c:3323` assigns pseudos by declaration position; `gcc/reload1.c:769` walks pseudos ascending for spill slots; `gcc/function.c:703` grows this frame upward. asmlift already owns this at `packages/core/src/target.ts:343`, `packages/core/src/l3/slotorder.ts`, and `packages/core/src/backend/cfamily.ts:549`. This study confirms the reference-side law; it does not reprice the supplied 376→386 ablation. Existing `spillorder` and `spillorder_rev` rows are the appropriate controls, not a new register-order family.
+Compiler mechanisms cited by the supplied task: `gcc/stmt.c:3323` assigns pseudos by declaration position; `gcc/reload1.c:769` walks pseudos ascending for spill slots; `gcc/function.c:703` grows this frame upward. asmlift already owns this at `packages/core/src/target.ts:1905`, `packages/core/src/l3/slotorder.ts`, and `packages/core/src/backend/cfamily.ts:1010`. This study confirms the reference-side law; it does not reprice the supplied 376→386 ablation. Existing `spillorder` and `spillorder_rev` rows are the appropriate controls, not a new register-order family.
 
 Register priorities depend on optimized RTL (`gcc/global.c:605`); declaration reordering alone is not an inverse. No asmlift site exists for simulating those optimized RTL priorities and interference. The current level tower has L1–L3 only. A future compiler-informed search would sit outside those IR levels, around L3 candidate generation and compile/score feedback; adding an IR level is not justified by this experiment. The supplied task’s earlier 34+4 reordering null is prior evidence, not rerun evidence.
 
