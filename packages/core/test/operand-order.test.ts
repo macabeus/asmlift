@@ -175,6 +175,45 @@ test('agbcc: a named load an effect pins ahead of its product keeps the machine 
   expect(src).toContain('a0[1] * v0');
 });
 
+// A PRODUCT WITH A CONSTANT FACTOR. gcc 2.x's fold-const re-associates `(A * C) * B` into
+// `A * (B * C)` and `A * (B * C)` into `(A * C) * B`, so the machine tree `mul(X * C, Y)` printed
+// as it is recompiles to another object; it is printed as the spelling the folder maps onto it
+// (pokeemerald CalculatePPWithBonus: `pp * 20 * M`). Which of the two the object reads per compiler
+// (`reassociatesConstantFactor`): agbcc, the side evaluated first; gcc 2.7.2, the mult operand order.
+const productWith = (first: 'y' | 'x', yLeft: boolean): string => {
+  const y = '  %3: s32 = load %0 {off=1, signed=false, width=1}\n';
+  const x = '  %4: s32 = and %1, %2\n  %5: s32 = const {value=20}\n  %6: s32 = mul %4, %5\n';
+  return `fn cfactor {
+^bb0(%0: unk32, %1: s32, %2: s32):
+${first === 'y' ? y + x : x + y}  %7: s32 = mul ${yLeft ? '%3, %6' : '%6, %3'}
+  ret %7
+}`;
+};
+
+test('agbcc: a constant-factor product re-spells by the side evaluated first, whatever the mul order', () => {
+  const agbcc = structureOptionsFor(ARMV4T_AGBCC, false);
+  for (const yLeft of [true, false]) {
+    expect(emitWith(productWith('y', yLeft), agbcc)).toContain('return a0[1] * 20 * (a1 & a2);');
+    expect(emitWith(productWith('x', yLeft), agbcc)).toContain('return (a1 & a2) * (a0[1] * 20);');
+  }
+});
+
+test('gcc 2.7.2: a constant-factor product re-spells by the mult operand order', () => {
+  const gcc = structureOptionsFor(MIPS_GCC, false);
+  for (const first of ['y', 'x'] as const) {
+    expect(emitWith(productWith(first, true), gcc)).toContain('return a0[1] * 20 * (a1 & a2);');
+    expect(emitWith(productWith(first, false), gcc)).toContain('return (a1 & a2) * (a0[1] * 20);');
+  }
+});
+
+test('ido and mwcc do not re-associate: the machine tree prints as it is', () => {
+  for (const target of [MIPS_IDO, PPC_MWCC]) {
+    expect(target.compilerBehaviors.reassociatesConstantFactor).toBeUndefined();
+    const src = emitWith(productWith('y', false), structureOptionsFor(target, false));
+    expect(src).toContain('return (a1 & a2) * 20 * a0[1];');
+  }
+});
+
 test('ldmia-expanded loads do not swap: their stream order is LIST order, not evaluation order', () => {
   const asm = ['\tldmia\tr0!, {r1, r2}', '\tmov\tr3, r2', '\tmul\tr3, r3, r1', '\tmov\tr0, r3', '\tbx\tlr'].join('\n');
   const src = decompile('lm2', `lm2:\n${asm}\n`, ARMV4T_AGBCC).source;

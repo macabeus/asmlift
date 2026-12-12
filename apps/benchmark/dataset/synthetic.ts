@@ -4009,6 +4009,25 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'void h(void);\nint mulnamed2(int *p);',
     proto: { h: { returnsVoid: true } },
   },
+  // A PRODUCT WITH A CONSTANT FACTOR (target.ts `reassociatesConstantFactor`): gcc 2.x's fold-const
+  // builds `(Y * C) * X` as `Y * (X * C)`, so the machine tree `mul(X * 20, Y)` printed as it is
+  // recompiles to another object (pokeemerald CalculatePPWithBonus). `mulassoc` evaluates the narrow
+  // load first (`Y * C * X`), `mulassoc2` the shifted mask first (`X * (Y * C)`). IDO and mwcc build
+  // each spelling as written and keep the machine tree.
+  {
+    sym: 'mulassoc',
+    src: 'int mulassoc(u8 *p, int a, int b){ return p[1] + p[1] * 20 * ((a & b) >> 3) / 100; }',
+    features: ['arithmetic', 'narrow'],
+    toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc'],
+    ctx: 'int mulassoc(u8 *p, int a, int b);',
+  },
+  {
+    sym: 'mulassoc2',
+    src: 'int mulassoc2(u8 *p, int a, int b){ return p[1] + ((a & b) >> 3) * (p[1] * 20) / 100; }',
+    features: ['arithmetic', 'narrow'],
+    toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc'],
+    ctx: 'int mulassoc2(u8 *p, int a, int b);',
+  },
   {
     sym: 'bg_mix',
     src:

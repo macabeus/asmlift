@@ -68,6 +68,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     foldsPointerAdvance: true,
     pointerIntConversionIsFree: true,
     keepsPointerSumAddend: true,
+    reassociatesConstantFactor: 'evaluation-order',
     plainCharSigned: false,
     roundTripsDoubleLiterals: true,
     // AggregateLayoutBehaviors
@@ -146,6 +147,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     // SpellingBehaviors
     designatedInitializers: true,
     keepsPointerSumAddend: true,
+    reassociatesConstantFactor: 'operand-order',
     plainCharSigned: true,
     contractsFloatProducts: false,
     // AggregateLayoutBehaviors

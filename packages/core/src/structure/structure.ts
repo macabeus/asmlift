@@ -1007,6 +1007,7 @@ function structureRanked(
     strictPointerConversions = false,
     defOrderLoadPairs = true,
     namedLoadOperandInDefOrder = false,
+    reassociatesConstantFactor,
     anchorConstCopies = false,
     anchorLoopEntryConsts = false,
     littleEndian = true,
@@ -4314,6 +4315,91 @@ function structureRanked(
       };
     }
     if (ARITH_TO_BIN[d.opcode]) {
+      // A PRODUCT WITH A CONSTANT FACTOR, under a compiler whose folder re-associates it
+      // (`reassociatesConstantFactor`, target.ts: gcc 2.x's fold-const builds `(A * C) * B` as
+      // `A * (B * C)` and `A * (B * C)` as `(A * C) * B`). The machine tree `mul(X * C, Y)` printed
+      // as it is recompiles to `X * (Y * C)`, another object, so it is printed as one of the two
+      // spellings the folder maps onto it: `Y * C * X` or `X * (Y * C)`. Which one the object reads
+      // per compiler: the operand position of `X * C` in the `mult` (`'operand-order'`), or which
+      // side the compiler evaluated first (`'evaluation-order'`): every inline op of `Y` ahead of
+      // every inline op of `X * C` is `Y * C * X`, every one after is `X * (Y * C)`, and
+      // interleaved proves neither, so the machine tree stays. A word read is evaluated where its
+      // ADDRESS is (`ldr r2, =gW` ahead of `X * C` under `gW * 12 * X`): expand defers the read
+      // itself to the multiply, as no extension forces it into a register. Where `Y` evaluates
+      // nothing here — a parameter, a value named in another block, a word read off a register
+      // base (`p[1]`) — the operand position decides as on `'operand-order'`: both spellings build
+      // one object unless the value outlives the product, and then agbcc copies the LEFT operand
+      // into the destination (`mov r0, rY; mul r0, rX`), which is the operand order the lift reads.
+      // Commutative and effect-free only: a 32-bit integer product with no call or marker in it.
+      const constantFactorProduct = (m: Op): Expr | null => {
+        if (reassociatesConstantFactor === undefined || m.operands.length !== 2) {
+          return null;
+        }
+        const intWord = (t: IrType | undefined): boolean => t?.kind === 'int' && t.width <= 32;
+        const factorOf = (v: Value): { x: Expr; c: Expr } | null => {
+          if (varName.has(v) || activeSub?.has(v) === true || defs.get(v)?.opcode !== 'mul' || !intWord(v.type)) {
+            return null;
+          }
+          const p = e(v);
+          if (p.k !== 'bin' || p.op !== '*' || (p.l.k === 'const') === (p.r.k === 'const')) {
+            return null;
+          }
+          return p.r.k === 'const' ? { x: p.l, c: p.r } : { x: p.r, c: p.l };
+        };
+        const [f0, f1] = [factorOf(m.operands[0]), factorOf(m.operands[1])];
+        if ((f0 === null) === (f1 === null) || !intWord(m.results[0]?.type)) {
+          return null;
+        }
+        const pv = f0 !== null ? m.operands[0] : m.operands[1];
+        const yv = f0 !== null ? m.operands[1] : m.operands[0];
+        const { x, c } = (f0 ?? f1)!;
+        const y = e(yv);
+        if (y.k === 'const' || !intWord(yv.type) || exprHasEffect(x) || exprHasEffect(y)) {
+          return null;
+        }
+        // `mult Y, X*C` is `Y * (X * C)`, folded from `Y * C * X`
+        let yFirst = pv === m.operands[1];
+        if (reassociatesConstantFactor === 'evaluation-order') {
+          const blk = opBlock.get(m);
+          // the positions of the inline ops a value's expression evaluates in `blk`
+          const positions = (v: Value, out: number[], seen: Set<Op>): number[] => {
+            const o = defs.get(v);
+            if (o === undefined || seen.has(o) || o.opcode === 'const' || opBlock.get(o) !== blk) {
+              return out;
+            }
+            if (v !== pv && v !== yv && (varName.has(v) || activeSub?.has(v) === true)) {
+              return out;
+            }
+            seen.add(o);
+            out.push(opIndex.get(o)!);
+            for (const q of o.operands) {
+              positions(q, out, seen);
+            }
+            return out;
+          };
+          const yd = defs.get(yv);
+          const wordRead =
+            (yd?.opcode === 'load' && yd.attrs.width === 4) || (yd?.opcode === 'aload' && yd.attrs.elemSize === 4);
+          // a deferred word read is evaluated where its ADDRESS is: the read itself waits for the multiply
+          const ys =
+            wordRead && opBlock.get(yd) === blk
+              ? yd.operands.reduce((out, q) => positions(q, out, new Set([yd])), [] as number[])
+              : positions(yv, [], new Set());
+          const ps = positions(pv, [], new Set());
+          if (ps.length === 0) {
+            return null;
+          }
+          if (ys.length > 0 && Math.max(...ys) < Math.min(...ps)) {
+            yFirst = true;
+          } else if (ys.length > 0 && Math.max(...ps) < Math.min(...ys)) {
+            yFirst = false;
+          } else if (ys.length > 0) {
+            return null;
+          }
+        }
+        const yc: Expr = { k: 'bin', op: '*', l: y, r: c };
+        return yFirst ? spellArith(m, yc, x, false) : spellArith(m, x, yc, false);
+      };
       const l = e(d.operands[0]);
       const r = d.operands.length === 2 ? e(d.operands[1]) : ({ k: 'const', value: d.attrs.imm as number } as Expr);
       // A `+`/`|` over two IR `const`s that both RENDER as literals is the literal it is. After
@@ -4358,6 +4444,10 @@ function structureRanked(
         if (value !== null) {
           return { k: 'const', value };
         }
+      }
+      const reassociated = d.opcode === 'mul' ? constantFactorProduct(d) : null;
+      if (reassociated !== null) {
+        return reassociated;
       }
       // Commutative LOAD-PAIR operands re-spell in EVALUATION order. A commutative instruction's
       // operand order is an allocator artifact (`mul r0, r0, r2` reads dst-first, so the lift's
