@@ -238,6 +238,28 @@ gpm2:
   );
 });
 
+test('a deep nested product renders each operand once, not twice per level', { timeout: 20000 }, () => {
+  // `p[0] * p[1] * ... * p[21]`: every level is a mul of a mul, which constantFactorProduct tests
+  // for a constant factor. Rendering the operand again for that test doubled the work per level
+  // (2^21 renders here), so this lift took over 10 s; reading lowerDef's own renders takes ms.
+  const n = 22;
+  const lines = [`fn chain {`, `^bb0(%0: unk32):`];
+  for (let i = 0; i < n; i++) {
+    lines.push(`  %${i + 1}: s32 = load %0 {off=${4 * i}, signed=false, width=4}`);
+  }
+  let acc = 1;
+  for (let i = 1; i < n; i++) {
+    lines.push(`  %${n + i}: s32 = mul %${acc}, %${i + 1}`);
+    acc = n + i;
+  }
+  lines.push(`  ret %${acc}`, `}`);
+  const t0 = performance.now();
+  const src = emitWith(lines.join('\n'), structureOptionsFor(ARMV4T_AGBCC, false));
+  expect(performance.now() - t0).toBeLessThan(5000);
+  expect(src).toContain(`return *a0 * a0[1] * a0[2]`);
+  expect(src).toContain(`a0[${n - 1}];`);
+});
+
 test('ido and mwcc do not re-associate: the machine tree prints as it is', () => {
   for (const target of [MIPS_IDO, PPC_MWCC]) {
     expect(target.compilerBehaviors.reassociatesConstantFactor).toBeUndefined();

@@ -4331,29 +4331,31 @@ function structureRanked(
       // one object unless the value outlives the product, and then agbcc copies the LEFT operand
       // into the destination (`mov r0, rY; mul r0, rX`), which is the operand order the lift reads.
       // Commutative and effect-free only: a 32-bit integer product with no call or marker in it.
-      const constantFactorProduct = (m: Op): Expr | null => {
+      // It reads the operands lowerDef already rendered (`ops`) and renders nothing itself: e() is
+      // not memoized, so a second render per operand doubles the work at every level of a nested
+      // product (`p[0] * p[1] * ... * p[23]` took 92 s that way).
+      const constantFactorProduct = (m: Op, ops: readonly [Expr, Expr]): Expr | null => {
         if (reassociatesConstantFactor === undefined || m.operands.length !== 2) {
           return null;
         }
         const intWord = (t: IrType | undefined): boolean => t?.kind === 'int' && t.width <= 32;
-        const factorOf = (v: Value): { x: Expr; c: Expr } | null => {
+        const factorOf = (v: Value, p: Expr): { x: Expr; c: Expr } | null => {
           if (varName.has(v) || activeSub?.has(v) === true || defs.get(v)?.opcode !== 'mul' || !intWord(v.type)) {
             return null;
           }
-          const p = e(v);
           if (p.k !== 'bin' || p.op !== '*' || (p.l.k === 'const') === (p.r.k === 'const')) {
             return null;
           }
           return p.r.k === 'const' ? { x: p.l, c: p.r } : { x: p.r, c: p.l };
         };
-        const [f0, f1] = [factorOf(m.operands[0]), factorOf(m.operands[1])];
+        const [f0, f1] = [factorOf(m.operands[0], ops[0]), factorOf(m.operands[1], ops[1])];
         if ((f0 === null) === (f1 === null) || !intWord(m.results[0]?.type)) {
           return null;
         }
         const pv = f0 !== null ? m.operands[0] : m.operands[1];
         const yv = f0 !== null ? m.operands[1] : m.operands[0];
         const { x, c } = (f0 ?? f1)!;
-        const y = e(yv);
+        const y = f0 !== null ? ops[1] : ops[0];
         if (y.k === 'const' || !intWord(yv.type) || exprHasEffect(x) || exprHasEffect(y)) {
           return null;
         }
@@ -4447,7 +4449,7 @@ function structureRanked(
           return { k: 'const', value };
         }
       }
-      const reassociated = d.opcode === 'mul' ? constantFactorProduct(d) : null;
+      const reassociated = d.opcode === 'mul' ? constantFactorProduct(d, [l, r]) : null;
       if (reassociated !== null) {
         return reassociated;
       }
