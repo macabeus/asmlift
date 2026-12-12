@@ -54,7 +54,6 @@ import {
   refuseFpWordCrossings,
   returnHomeRule,
   settleReturnHome,
-  writesFloatReturn,
 } from './fpu';
 import {
   type FrameObjectRelift,
@@ -182,18 +181,6 @@ const FP_COMPARE: Readonly<Record<string, { op: Opcode; width: 32 | 64 }>> = {
   'c.lt.d': { op: 'fcmp_olt', width: 64 },
   'c.le.d': { op: 'fcmp_ole', width: 64 },
 };
-const FP_ARITH_MNEMONICS: ReadonlySet<string> = new Set(Object.keys(FP_ARITH));
-/** The decoded instructions that leave a FLOAT in an FPU register, which is what puts one in the
- *  float return home: `trunc.w` leaves an integer word there, and `mtc1` the integer it moved. */
-const FP_FLOAT_WRITERS: ReadonlySet<string> = new Set([
-  ...FP_ARITH_MNEMONICS,
-  ...Object.keys(FP_CONVERT).filter((m) => FP_CONVERT[m].op === 'sitofp'),
-]);
-/** The decoded instructions that carry a float's information into the INTEGER file: a `mfc1` of a
- *  truncated word, and a condition-code branch. Where one is present a value in `v0` may be the
- *  function's result, and a write to `$f0` a temporary, so neither decides the return home
- *  (frontend/fpu.ts `returnHomeRule`). */
-const crossesToIntegers = (m: string) => m === 'mfc1' || (LIKELY_BASE[m] ?? m) in FP_COND_BRANCH;
 /** A key the SSA builder holds for the FPU's file: `mipsEvenFpKey`'s canonical spelling. */
 const isFpKey = (k: string) => /^\$f\d+$/.test(k);
 
@@ -1704,18 +1691,11 @@ function liftOnce(
   const ownReturnFitsAWord = declaresVoidReturn(own) || (ownWidth !== undefined && ownWidth <= 32);
   const ARG_REGS = target.argRegs;
   const fpu = target.fpu;
-  const bodyInstrs = blocks.flatMap((b) => (b.delay ? [...b.body, b.delay] : b.body));
-  // Which home the function returns in (frontend/fpu.ts `returnHomeRule`). The branches count: a
-  // condition-code branch is how a compare's answer reaches the integer file.
+  // Which home the function returns in, where its own declaration says (frontend/fpu.ts
+  // `returnHomeRule`); otherwise the value at each return decides (`settleReturnHome`).
   const homeRule: ReturnHomeRule = !fpu
     ? { home: 'integer', declared: false }
-    : returnHomeRule(
-        ownDeclarationOf(name, prototypes, options.contextOwnProto),
-        [...bodyInstrs, ...blocks.flatMap((b) => (b.branch ? [b.branch] : []))].some((ins) =>
-          crossesToIntegers(ins.mnemonic),
-        ),
-        () => writesFloatReturn(bodyInstrs, FP_FLOAT_WRITERS, mipsEvenFpKey, fpu),
-      );
+    : returnHomeRule(ownDeclarationOf(name, prototypes, options.contextOwnProto));
   const floatReturn = homeRule.home === 'float';
 
   // The pending `%hi` halves of this function's global addresses, keyed by the SSA VALUE each `lui`
@@ -3413,9 +3393,9 @@ function liftOnce(
         ops.push(mkOp('br', { attrs: to === next ? { fallthrough: true } : {}, successors: [succ(to)] }));
         return;
       }
-      // A FLOAT RETURN is decided for the whole function (frontend/fpu.ts `returnHomeRule`), and
-      // then `v0` is scratch like any other integer register. An undecided one returns `v0` here,
-      // and `settleReturnHome` may hand the return the float home instead.
+      // A FLOAT RETURN its own declaration states (frontend/fpu.ts `returnHomeRule`) makes `v0`
+      // scratch like any other integer register. An undecided one returns `v0` here, and
+      // `settleReturnHome` may hand the return the float home instead.
       //
       // NOR ANYTHING AT ALL WHERE THE FUNCTION'S OWN DECLARATION IS VOID. Then `v0` is scratch on every
       // path: a loop can leave a value in it on one path while a void callee destroyed it on another
@@ -3494,7 +3474,7 @@ function liftOnce(
   // What the float home holds at each return, and, where the home is undecided and holds a float on
   // every path into every return, that float — read now, before the SSA is finished.
   const homes = fpu ? returns.map(({ bi }) => floatHomeAt(ssa, fpu.returnReg, bi)) : [];
-  const carriesFloat = carriesFloatHome(homeRule, homes);
+  const carriesFloat = fpu !== undefined && carriesFloatHome(homeRule, homes, irBlocks);
   if (carriesFloat) {
     returns.forEach(({ op, bi }) => op.operands.push(readVar(fpu!.returnReg, bi)));
   }
