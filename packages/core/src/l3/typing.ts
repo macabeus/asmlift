@@ -17,6 +17,7 @@
 // Callers choose their conservative direction: the emission guard treats `undefined` as "not
 // provably a pointer" (adds a cast — valid C either way); the deref contract treats `undefined`
 // as "not provably wrong" (no error).
+import { isSingleBits } from '../ir/float-bits';
 import { IrType, T, isCastView, memberOf, scalarTypeForAccess } from '../ir/types';
 import { type BinOp, type Expr, type SFn, exprChildren, walkExprs } from './ast';
 
@@ -449,7 +450,7 @@ export function exprCType(e: Expr, varType: (name: string) => IrType | undefined
     case 'const':
       return T.s(32);
     case 'fconst':
-      return T.f64();
+      return isSingleBits(e.bits) ? T.f32() : T.f64();
     case 'cast':
       return e.to;
     // `-`/`~` yield the promoted integer; `!` yields int. None yields a pointer. A float negation

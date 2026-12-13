@@ -8,11 +8,12 @@
 //      whose callee is declared to return a `float`, or the result of a `load` or the value of a
 //      `store` of a stated precision at its own byte width, through an address not yet recovered or a
 //      pointer to that float — and crosses an edge only
-//      into a block parameter of its own type; an `fconst` is a double, sixteen hex digits into an f64
+//      into a block parameter of its own type; an `fconst` is a double, sixteen hex digits into an f64,
+//      or a single, eight hex digits into an f32
 //   5. side data: a fn that carries a write-order record carries one for EVERY block, with every
 //      ordinal inside that block's own write count (ir/core.ts `WriteOrder`)
 import { Block, Fn, Op, Value, dominators, floatOperands } from './core';
-import { isDoubleBits } from './float-bits';
+import { isDoubleBits, isSingleBits } from './float-bits';
 import { FLOAT_COMPUTING, FLOAT_OPS, FLOAT_RESIZE, FLOAT_TO_INT, INT_TO_FLOAT, WIDE_BITS, opSig } from './opcodes';
 import { type IrType, T, intWidth, typeEquals, typeToString } from './types';
 
@@ -372,10 +373,15 @@ export function verify(fn: Fn): void {
           } else if (floats.length > 0 && op.opcode !== 'ret' && !floatsDeclared(op)) {
             throw new VerifyError(`a float value reaches '${op.opcode}', which does not compute on floats`);
           }
-          // A literal's width is its pattern's, so the pattern and the result must name one width.
-          if (op.opcode === 'fconst' && (!isDoubleBits(op.attrs.bits) || !typeEquals(op.results[0].type, T.f64()))) {
+          // A literal's width is its pattern's, so the pattern and the result must name one width:
+          // a single's eight digits read as a double name another number, and the reverse too.
+          if (
+            op.opcode === 'fconst' &&
+            !(isDoubleBits(op.attrs.bits) && typeEquals(op.results[0].type, T.f64())) &&
+            !(isSingleBits(op.attrs.bits) && typeEquals(op.results[0].type, T.f32()))
+          ) {
             throw new VerifyError(
-              `'fconst' is a double literal: bits ${JSON.stringify(op.attrs.bits)} into ${typeToString(op.results[0].type)}`,
+              `'fconst' is a double or a single literal: bits ${JSON.stringify(op.attrs.bits)} into ${typeToString(op.results[0].type)}`,
             );
           }
           for (const k of sig.requiredAttrs ?? []) {
