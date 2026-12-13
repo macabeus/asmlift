@@ -20,9 +20,11 @@
 //    under the name `localStaticName` takes apart, refusing only where the definition cannot be read;
 //  • the compiler's anonymous constant (`anon-pool`): no source names it, but a local aggregate's
 //    initializer image is what the source wrote. Thumb reads it as `LocalObject.anonymous`, which
-//    l3/constinit.ts spells back as that initializer or refuses. ppc still refuses `@N` by name:
-//    every one a lift reaches is a float or a string handed out by address, and mwcc copies an
-//    image inline into a frame local its frontend refuses first.
+//    l3/constinit.ts spells back as that initializer or refuses. ppc writes the BYTES of one `@N`
+//    use and never its name: an `lfs` of a whole single in read-only data is the literal it holds
+//    (frontend/ppc.ts `poolLiteral`). Every other use, a string or an image handed out by address
+//    among them, refuses by name, and mwcc copies an image inline into a frame local its frontend
+//    refuses first.
 // Thumb asks about those kinds and the predefined names alone rather than taking
 // `unspellableReason`'s answer for every kind, because a pool word is not a relocation.
 //

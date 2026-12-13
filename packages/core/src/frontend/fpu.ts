@@ -370,8 +370,8 @@ const FLOAT_IN_FILE: ReadonlySet<string> = new Set([...FLOAT_OPS, ...Object.keys
 
 /** Whether a float this function holds can LEAVE THE FPU FILE, or enter it as no float op's result:
  *  some op other than float arithmetic, a conversion between the precisions or a `ret` reads one —
- *  a compare or a conversion into the integer file, and (once decoded) a store to memory, the frame
- *  included (`fpMemoryOp`), or a call argument — or some op outside
+ *  a compare or a conversion into the integer file, a store to memory, the frame included
+ *  (`fpMemoryOp`; PowerPC decodes one, MIPS not yet), or a call argument — or some op outside
  *  `DELETABLE_FLOAT_WORK` writes one: a `load`, a `call` to a callee declared to return a float, and
  *  whatever op comes to write a float next, which falls on this side unless it is added there. A
  *  join is no reader: an edge passes a float to a float parameter (`refuseFpWordCrossings`).

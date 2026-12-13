@@ -1,7 +1,7 @@
 {
   "generatedBy": "pnpm regen:declines-census (scripts/regen-decline-census.ts) — do not hand-edit",
-  "distinctMessages": 364,
-  "residueTotal": 159,
+  "distinctMessages": 372,
+  "residueTotal": 165,
   "residueByFile": [
     {
       "file": "frontend/thumb.ts",
@@ -120,10 +120,16 @@
     },
     {
       "file": "frontend/ppc.ts",
-      "count": 16,
+      "count": 22,
       "messages": [
         "X X",
+        "X as a single in a function that computes in X — not modelled",
+        "X at byte X, not the entry itself — a literal is read whole",
         "X carries a relocation ('X') on a stack-pointer adjust — an address built in r1 is not a shape this frontend models",
+        "X reads the jump table 'X' through a displacement, which only its dispatch is modelled to read",
+        "X, and this compiler is not measured to read a single literal's spelling back as the same singleX, whose bits 0xX are a NaN or an infinity, which no C literal spells",
+        "X, which X",
+        "X, whose bytes are in the object's data, which this lift was not given",
         "cannot lift 'X': 'X X' at 0xX is a X with update not modelled — X",
         "cannot lift 'X': X does not find one frame address ('addi X,r1,N') in X on every path",
         "cannot lift 'X': X is read after the restore at 0xX put the caller's X back — no C value names it",

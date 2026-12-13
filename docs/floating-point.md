@@ -314,8 +314,9 @@ work. What bounds the PowerPC half is a refusal of this layer's own: a function 
 float and makes a call refuses, because which FPRs a callee reads, returns in and destroys is not
 modelled. MIPS refuses the same way, on any FPU register in a function that makes a call.
 
-**The next layer is 32-bit FP load and store** (`lwc1`/`swc1`, `lfs`/`stfs`): the second count above,
-15 rows, 6 of which m2c matches, real rows among them. §3 is the warning that comes with it — the type
+**The layer after it is 32-bit FP load and store** (`lwc1`/`swc1`, `lfs`/`stfs`), built on PowerPC
+(below) and not yet on MIPS: the second count above, 15 rows, 6 of which m2c matches, real rows among
+them. §3 is the warning that comes with it — the type
 IS the FP part of that gap, and a carrier decode onto the word load is the wrong one. The layer owns a
 typed memory access (a float element, a float struct member), and it owns an `lfs` of a small-data
 constant, which is how a float LITERAL arrives on PowerPC. **Its precondition is built: the two rules
@@ -417,8 +418,9 @@ same way, so that is a structuring capability, not a float one.
 
 **PowerPC decodes the displacement loads and stores, and a float in memory is spelled as itself.**
 `lfs`, `lfd`, `stfs` and `stfd` go through `fpMemoryOp` at the integer access's address
-(`frontend/ppc.ts` `fpMemory`): a small-data global, an `@l`-completed register, an addressed local's
-`laddr`. The update and indexed forms (`lfsu`, `lfsx`, `stfdu` …) still refuse. `lfs`, `lfd` and
+(`frontend/ppc.ts` `fpMemory`): a small-data global, an `@l`-completed register, a global whose `@l`
+half is the displacement itself (`lis r3,g@ha; lfs f1,g@l(r3)`, `loHalfAccess`, which completes the
+`lis` for an integer access too), an addressed local's `laddr`. The update and indexed forms (`lfsu`, `lfsx`, `stfdu` …) still refuse. `lfs`, `lfd` and
 `stfs` state their precision to `fpPrecision`; `stfd` states none, because mwcc stores `fctiwz`'s
 integer word with it (`lfs f0,16(r3); fctiwz f0,f0; stfd f0,24(r1); lwz r3,28(r1)`, pikmin
 `getStartHour`), so an `stfd` is a float store only where its FPR holds a float, and a function whose
@@ -462,7 +464,7 @@ is, and `lis; addi; lfs f1,52(r3); blr` is otherwise also a discarded volatile r
 `mKK_windowlight_alpha_get`). An integer or `void` return from a `()` declaration still decides
 nothing. `test/float-pointee.test.ts` and the PowerPC block of `test/fpu-lift.test.ts` pin all of it;
 the synthetic rows are `fgle`, `fcopy`, `fmember` and `fdcopy` on mwcc_242_81. Still declined on
-PowerPC: a float literal (`lfs` of an anonymous `@N` pool constant), a float in a frame slot, the
+PowerPC: a float in a frame slot, the
 prologue save of a callee-saved FPR (mwcc's `stfd f31,K(r1)` beside `psq_st f31,K+8(r1)`, restored by
 `psq_l` + `lfd`; it refuses under its own reason, since what it lacks is the FPR save model, not slot
 SSA for floats), a float through a member a map types or a member of a struct-array element
@@ -471,6 +473,29 @@ as float arithmetic there does: a float loaded into `f1` is the callee's argumen
 `f1` after it is the callee's return, and neither is modelled. MIPS decodes no float load or store
 yet. A context's declared float member of a global is read through `float *` (`((float *)&gs)[1]`),
 not by its name.
+
+**A single literal on PowerPC is a constant pool entry.** mwcc loads every float constant out of an
+anonymous pool entry `@N` that no C source names: `lfs fN,@N@sda21(0)` from `.sdata2` with small data
+on, `lis rX,@N@ha; lfs fN,@N@l(rX)` from `.rodata` with it off, and at `-O0,p -pool off` the address an
+`addi` completes. An `lfs` of a whole 4-byte entry lifts as the `fconst` of the entry's bytes
+(`frontend/ppc.ts` `poolLiteral`), read out of the object by `frontend/asmdata.ts`
+`readConstantSymbol` (ISA-neutral; a MIPS `.rodata` literal can read it by section offset): the
+entry is in read-only data, whole, with no relocation in it, the function computes in single
+precision, the compiler reads the literal's spelling back as the same single (measured on all three
+mwcc builds: the same 1000 patterns, 1000/1000) and the single is finite. A NaN or an infinity, a
+byte into an entry, an entry in writable data or with no object data, a double function and a
+literal beside a call refuse, each naming why. The pool NAME stays unspellable
+(`frontend/reloc-symbol.ts`): the `lis` of an entry and the address an `addi` or `li @sda21` completes
+are placeholders only that `lfs` consumes, so a store into an entry, an integer or `lfd` load of one,
+its address passed, returned or joined, and one nothing reads still refuse with the naming policy's
+sentence. An `lfd` of an entry is not read: the doubles mwcc pools in this corpus are its
+int-to-float conversion's magic constant (`0x4330000080000000`), and that conversion is not modelled.
+Rows: `flitret`, `flitk`, `flitz`, `flitst` on the three mwcc builds, `flitlis` (small data off) on
+mwcc_242_81, and `flitstr`, a pooled string's address, which declines. Real: ac-decomp
+`check_percent_abs` and marioparty4 `BoardCharWheelSpeedSet` match. Still declined behind a pool
+literal: a float member of a struct-array element (marioparty4 `fn_1_5D3C`, `fn_1_67A4`), a C++
+member's own declaration for the return home (pikmin `RotAxisX`, `multiply__8Matrix4f`,
+`getSuckPos`), the magic-constant conversion, and `lfsx`.
 
 **A double on agbcc is the same type without the file.** agbcc has no FPU and emits every `double`
 operation as a libgcc call over the register pairs a long long uses (`optabs.c:4022`, `thumb.h:632`,
