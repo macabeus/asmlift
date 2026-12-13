@@ -3485,8 +3485,8 @@ function liftOnce(
     (ins, r) => writtenReg(ins) === r,
     restoredBy,
   );
-  // What the float home holds at each return, and, where the home is undecided and holds a float on
-  // every path into every return, that float — read now, before the SSA is finished.
+  // What the float home holds at each return, and, where `readFloatHome` says the home is read at
+  // each return, that float — read now, before the SSA is finished.
   const homes = fpu ? returns.map(({ bi }) => floatHomeAt(ssa, fpu.returnReg, bi)) : [];
   const reading = fpu ? readFloatHome(homeRule, homes, irBlocks) : undefined;
   carryFloatHome(reading, returns, (bi) => readVar(fpu!.returnReg, bi));

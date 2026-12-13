@@ -319,14 +319,14 @@ modelled. MIPS refuses the same way, on any FPU register in a function that make
 IS the FP part of that gap, and a carrier decode onto the word load is the wrong one. The layer owns a
 typed memory access (a float element, a float struct member), and it owns an `lfs` of a small-data
 constant, which is how a float LITERAL arrives on PowerPC. **Its precondition is built: the two rules
-the arithmetic rested on are replaced.** Both were sound only while no float could reach memory.
+below hold once a float can reach memory.**
 
 - **The return is read from the value at each `ret`** (`frontend/fpu.ts` `readFloatHome`,
-  `settleReturnHome`), for every function its own declaration does not decide. No scan for a write
-  to `$f0`/`f1` decides it any more. Where no float LEAVES THE FILE (`floatLeavesFile`: nothing but
-  float arithmetic, a conversion between precisions and `ret` reads one, and nothing but float
-  arithmetic or a conversion into a float or between precisions writes one), the float home is the result wherever some return finds
-  a float the function wrote there. Every float such a function computes is dead otherwise, and the
+  `settleReturnHome`), for every function its own declaration does not decide, never from a scan for
+  a write to `$f0`/`f1`. Where no float LEAVES THE FILE (`floatLeavesFile`: nothing but float
+  arithmetic, a conversion between precisions and `ret` reads one, and nothing but float arithmetic
+  or a conversion into a float or between precisions writes one), the float home is the result
+  wherever some return finds a float the function wrote there. Every float such a function computes is dead otherwise, and the
   compiler emits no dead arithmetic. Any other writer is no such proof, so the list names the
   writers that are, and a new one falls on the weighed side: GCC 2.7.2 and KMC compile the discarded
   volatile read of `int vr9(volatile float *p){ *p; return 3; }` to `lwc1 $f0,0(a0)`, and the read
@@ -336,11 +336,9 @@ the arithmetic rested on are replaced.** Both were sound only while no float cou
   the jump table's target in `v0`, and IDO from a float function with a dead word in `v1`. Where one
   leaves, through a compare, a conversion or a store, or another op writes one, the result is the
   home whose value at every return was computed only to be returned, and a load or a call never is:
-  `vr9` returns the 3. Where
-  neither or both are, the own declaration decides, and without one the lift refuses. The scan
-  lifted `int st3(float a, float b, float *p, float *q){ *p = a * b; *q = a + b; return 2; }` as a
-  float return that drops the `2` once a store is decoded. `fpu-lift.test.ts` pins `st3` with its
-  store decoded in a test-only build: it returns the 2.
+  `vr9` returns the 3. Where neither or both are, the own declaration decides, and without one the
+  lift refuses. A scan would lift `int st3(float a, float b, float *p, float *q){ *p = a * b; *q = a
+  - b; return 2; }`as a float return that drops the`2`once a store is decoded.`fpu-lift.test.ts`pins`st3` with its store decoded in a test-only build: it returns the 2.
 - **`ir/verify.ts` rule 4 admits a float in memory**: the result of a `load` or the value of a
   `store`, never its address, of a stated precision at its own byte width. Its address is either
   not yet recovered or a pointer whose pointee is that float, or a struct member of it at the
@@ -354,14 +352,14 @@ the arithmetic rested on are replaced.** Both were sound only while no float cou
 
 The FPU frontends are to build the access through one helper, `fpMemoryOp`; neither decodes one
 yet. Its `fpType` is the function's `fpPrecision` with its loads and stores counted, so an access
-never meets a float of no stated precision. It refuses an access of the
-other precision (a double's word half), and a store of an FPU register that holds an integer word.
-Both are §3's carrier decode. A frame access is built by it too, as a `store` or `load` through the
-stack pointer, never folded into a frame slot's SSA as a word access to `sp` is: IDO stores floats the
-source never reads to the frame (`int dm(float a, float b){ float c = a * b; return 2; }` spills
-`$f12` and `$f14` at -O2 and the dead `c` at -O1), and a store `floatLeavesFile` cannot see would let
-the no-dead-work reading above take a float in the return home as the result. After it: `frsp` and the conversions between the precisions, which are what a
-function computing in both precisions needs.
+never meets a float of no stated precision. It refuses an access of the other precision (a double's
+word half), and a store of an FPU register that holds an integer word. Both are §3's carrier decode.
+A frame access is built by it too, as a `store` or `load` through the stack pointer, never folded
+into a frame slot's SSA as a word access to `sp` is: IDO stores floats the source never reads to the
+frame (`int dm(float a, float b){ float c = a * b; return 2; }` spills `$f12` and `$f14` at -O2 and
+the dead `c` at -O1), and a store `floatLeavesFile` cannot see would let the no-dead-work reading
+above take a float in the return home as the result. After it: `frsp` and the conversions between
+the precisions, which are what a function computing in both precisions needs.
 
 **A double on agbcc is the same type without the file.** agbcc has no FPU and emits every `double`
 operation as a libgcc call over the register pairs a long long uses (`optabs.c:4022`, `thumb.h:632`,
