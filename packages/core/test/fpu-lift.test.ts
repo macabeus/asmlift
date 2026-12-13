@@ -790,7 +790,7 @@ describe('the st3 class, with the float store decoded', () => {
         {
           paramReg,
           everyReachingDef: (_r, _bi, keep) => keep(reaching()),
-          hasReachingDef: (_r, _bi, test) => test(reaching()),
+          hasReachingDef: (_r, _bi, test) => test?.(reaching()) ?? true,
         },
         home,
         0,
