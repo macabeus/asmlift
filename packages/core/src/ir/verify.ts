@@ -68,13 +68,24 @@ function verifyFloatCrossing(op: Op): void {
  *  access's base `s32 *` (raise/recover.ts `scalarTypeForAccess`), and an address a compare seeds an
  *  integer (`p < end`) or a constant one stays an integer; until a pass types the pointee a float,
  *  such an access declines here. A float of no stated precision is no float in memory: the FPU
- *  frontends' load and store (frontend/fpu.ts `fpMemoryOp`) mint only `f32` and `f64`. The array
- *  forms (`aload`, `astore`) take no float. */
+ *  frontends' load and store (frontend/fpu.ts `fpMemoryOp`) mint only `f32` and `f64`.
+ *
+ *  The ARRAY forms (`aload`, `astore`: a runtime index the raise folded into the access) take one
+ *  only as an element of a float array: at `elemSize` its width, through an address that points at
+ *  that float, with no member offset (`fieldOff`, `memberOff`: an element of a struct array, whose
+ *  member types recovery builds from widths). Their index is an integer. */
 function verifyFloatAccess(op: Op): void {
-  const [addr, stored] = op.operands;
-  const float = op.opcode === 'load' ? op.results[0].type : stored.type;
-  if (addr.type.kind === 'float' || float.kind !== 'float') {
+  const array = op.opcode === 'aload' || op.opcode === 'astore';
+  const addr = op.operands[0];
+  const float =
+    op.opcode === 'load' || op.opcode === 'aload' ? op.results[0].type : op.operands[op.operands.length - 1].type;
+  const indexFloat = array && op.operands[1].type.kind === 'float';
+  if (addr.type.kind === 'float' || indexFloat || float.kind !== 'float') {
     throw new VerifyError(`a float is the address of a '${op.opcode}', not what it moves`);
+  }
+  if (array) {
+    verifyFloatElement(op, addr, float);
+    return;
   }
   if (float.width === null) {
     throw new VerifyError(`a '${op.opcode}' moves a ${typeToString(float)}, a float of no stated precision`);
@@ -94,6 +105,23 @@ function verifyFloatAccess(op: Op): void {
     throw new VerifyError(
       `a '${op.opcode}' moves a ${typeToString(float)} through a ${typeToString(addr.type)} that holds none at ${String(op.attrs.off)}`,
     );
+  }
+}
+
+/** `verifyFloatAccess`'s array forms: an element of a float array, at that float's width. */
+function verifyFloatElement(op: Op, addr: Value, float: Extract<IrType, { kind: 'float' }>): void {
+  if (float.width === null) {
+    throw new VerifyError(`a '${op.opcode}' moves a ${typeToString(float)}, a float of no stated precision`);
+  }
+  const bytes = float.width === 64 ? 8 : 4;
+  if (op.attrs.elemSize !== bytes || op.attrs.fieldOff !== undefined || op.attrs.memberOff !== undefined) {
+    throw new VerifyError(
+      `an '${op.opcode}' moves a ${typeToString(float)} as no element of a ${typeToString(float)} array ` +
+        `(element ${String(op.attrs.elemSize)} bytes${op.attrs.fieldOff !== undefined || op.attrs.memberOff !== undefined ? ', at a member offset' : ''})`,
+    );
+  }
+  if (addr.type.kind !== 'unknown' && !(addr.type.kind === 'ptr' && typeEquals(addr.type.to, float))) {
+    throw new VerifyError(`an '${op.opcode}' moves a ${typeToString(float)} through a ${typeToString(addr.type)}`);
   }
 }
 
@@ -367,7 +395,10 @@ export function verify(fn: Fn): void {
             }
           } else if (FLOAT_COMPUTING.has(op.opcode)) {
             verifyFloatCrossing(op);
-          } else if (floats.length > 0 && (op.opcode === 'load' || op.opcode === 'store')) {
+          } else if (
+            floats.length > 0 &&
+            (op.opcode === 'load' || op.opcode === 'store' || op.opcode === 'aload' || op.opcode === 'astore')
+          ) {
             verifyFloatAccess(op);
           } else if (floats.length > 0 && op.opcode !== 'ret' && !floatsDeclared(op)) {
             throw new VerifyError(`a float value reaches '${op.opcode}', which does not compute on floats`);

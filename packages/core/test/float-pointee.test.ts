@@ -113,6 +113,20 @@ describe('a float pointer', () => {
     noIntegerCell(src);
   });
 
+  // `void cp(float *a, float *b, int i){ b[i] = a[i]; }`: the array forms (`aload`, `astore`)
+  test('an element of a float array at a runtime index subscripts it as float *', () => {
+    const src = emitC(`fn f {
+^bb0(%0: unk32, %1: unk32, %2: unk32):
+  %3: f32 = aload %0, %2 {elemSize=4, signed=true}
+  astore %1, %2, %3 {elemSize=4}
+  ret
+}
+`);
+    expect(src).toContain('a1[a2] = a0[a2];');
+    expect(src).toContain('float *a0');
+    noIntegerCell(src);
+  });
+
   // …and a double through the same rule, at eight bytes
   test('a double read through a pointer subscripts it as double *', () => {
     const src = emitC(`fn f {
