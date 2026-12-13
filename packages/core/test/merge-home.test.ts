@@ -5,9 +5,10 @@
 // default.
 //
 // What these tests pin is the SCOPE, since a merge slot is the whole evidence: a def outside a
-// loop whether or not it dominates the join (a default set inside one arm), only the MAXIMAL of two feeders when one sits inside the other's cone, the
-// COPY-SITE count is the count of places the slot's assignments render (an edge count and a render
-// count come apart in three CFG shapes), and every refusal the scope states holds — a value
+// loop whether or not it dominates the join (a default set inside one arm, constant or not), only
+// the MAXIMAL of two feeders when one sits inside the other's cone, the COPY-SITE count is the
+// count of places the slot's assignments render (an edge count and a render count come apart in
+// three CFG shapes), and every refusal the scope states holds — a value
 // computed separately in each arm, a value no edge carries, a standalone address, a memory read, a
 // trapping divide, an `undef`, a short-circuit-guarded cone holding a read or a divide, and a join
 // inside a loop.
@@ -398,6 +399,18 @@ test('a default set inside a switch case homes, and its override reads it', () =
   const on = emit(CASERMW, true);
   expect(count(on, '128 << 3')).toBe(1);
   expect(on).toMatch(/v0 = 128 << 3;\s*\n\s+if \(a1 == 2\) v0 = v0 \| 128 << 4;/);
+});
+
+// The scope is not constants-only: a pure non-constant default homes the same way.
+const NODOMVAR = NODOM.replace(
+  '  %c1: s32 = const {value=128}\n  %A: s32 = shl %c1 {imm=3}',
+  '  %c1: s32 = const {value=1}\n  %A: s32 = and %1, %c1',
+);
+
+test('a non-constant default set inside an arm homes too', () => {
+  expect(NODOMVAR).toContain('and %1, %c1');
+  expect(hasMergeFeedHome(parse(NODOMVAR))).toBe(true);
+  expect(emit(NODOMVAR, true)).toMatch(/v0 = a1 & 1;\s*\n\s+if \(a1 < 0\) v0 = v0 \| 128 << 4;/);
 });
 
 // ── the COPY-SITE count: how many places the slot's edge assignments render ───────────────────

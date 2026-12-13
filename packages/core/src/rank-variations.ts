@@ -214,10 +214,11 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
   },
   // `/merge-home` — the merge-feed-home variation (structure/analysis.ts AnalyzeOptions
   // homeMergeFeeds): a pure value one join's incoming edges render into the SAME parameter slot
-  // from 2+ places materializes in the block that dominates them — the value the source computed
-  // once above the branch (`s32 m = (b & 1) ? 0x400 : 0;`), where the default has no name to
-  // reference on an edge and re-derives the whole expression per arm. Gated per symbol-map setting on
-  // the scope itself rather than on an approximation of it.
+  // from 2+ places materializes at its def — the value the source computed once above the branch
+  // (`s32 m = (b & 1) ? 0x400 : 0;`), or a default it set inside one arm and then overrode
+  // (`v = K1; if (c) v |= K2;`), where the default has no name to reference on an edge and
+  // re-derives the whole expression per arm. Gated per symbol-map setting on the scope itself
+  // rather than on an approximation of it.
   //
   // A VARIATION, not a default: forced on, the spelling is REPLACED across the fan rather than
   // added to it, which costs `kleod:MultiplyQ8` (measured on kl-eod-decomp's source, before 2026-09-13) and `pokeemerald:MathUtil_Mul16` their matches
@@ -225,19 +226,9 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
   // row as a duplicate). As a variation that is unreachable — `compareScored`
   // orders by score and the un-homed sibling rides beside it.
   //
-  // Its fan is essentially one row's: over the corpus rows the gate admits, 2790 → 5841
-  // candidates map-less and 2538 → 5363 with a map, of which `kleod:UpdateCameraScroll` (outcome
-  // `noncompile`, so they buy nothing) is +2944 and +2752, three rows add none at all where
-  // `/defsite` already spells the same tree, and the rest pay 107 and 73 between them.
-  //
-  // THAT CENSUS IS A STATEMENT ABOUT `hasMergeFeedHome`'s ADMITTED SET, and the admitted set is not
-  // a property of this file: it moves whenever an upstream pass changes whether a merge feed still
-  // EXISTS in the IR. It now reads **20** of the 804 rows that lift (mine, both tiers), three more
-  // than the same census over the tree before this branch: `synthetic:sinkacc:agbcc`,
-  // `kleod:CountCollectedGems:agbcc` and `kleod:CheckWorldCompletion:agbcc`, which `raise/const.ts`
-  // gained by REFUSING to fold an accumulator's `add(const 0, const 1)` and so keeping the feed
-  // alive for this gate to see. Re-measure the counts above before tuning off them — the number
-  // recorded here has gone stale once already.
+  // Its fan is the gate's ADMITTED SET, and that set is not a property of this file: it moves
+  // whenever an upstream pass changes whether a merge feed still EXISTS in the IR, so no count of
+  // it is kept here: measure it on the tree you tune.
   {
     flag: 'mergeHome',
     name: 'merge-home',

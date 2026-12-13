@@ -505,10 +505,11 @@ function naturalLoops(fn: Fn, dom: Map<Block, Set<Block>>, predsOf: Map<Block, B
  *  pure defs it materializes.
  *
  *  A merge parameter whose incoming edges render ONE value's expression twice or more is a value
- *  the source computed once ABOVE the branch and the copy machinery then sank into every arm —
- *  `s32 m = (b & 1) ? 0x400 : 0;` becomes the whole `neg/orr/asr #31/and` chain in each arm, which
- *  agbcc if-converts per arm instead of holding the value in a register across the branch. Homed at
- *  the def, it renders once and the arms read the name.
+ *  the source computed once and the copy machinery then sank into every arm that reads it — above
+ *  the branch (`s32 m = (b & 1) ? 0x400 : 0;` becomes the whole `neg/orr/asr #31/and` chain in each
+ *  arm, which agbcc if-converts per arm instead of holding the value in a register across the
+ *  branch), or as a default set inside one arm and then overridden by a read-modify-write of itself
+ *  (`v = K1; if (c) v |= K2;`). Homed at the def, it renders once and the arms read the name.
  *
  *  Neither the value's use count nor its multi-render alone is the evidence: the sibling scopes'
  *  clientele (a value re-derived at two ordinary uses) is a value the compiler DOES re-materialize
@@ -531,8 +532,8 @@ function naturalLoops(fn: Fn, dom: Map<Block, Set<Block>>, predsOf: Map<Block, B
  *      the read rules' question, and a homed divide becomes an unconditional statement at a def
  *      block raise/shortcircuit.ts may have made, on paths C's own `&&` would have re-guarded —
  *      the gap ir/discipline.ts books against `speculationUnsafe`.
- *    • an `undef` — the variation's premise is a value the source COMPUTED once above the branch, and
- *      an uninitialised register was never computed at all: homed, it spells `v0 = uninit_r5;`,
+ *    • an `undef` — the variation's premise is a value the source COMPUTED once, and an
+ *      uninitialised register was never computed at all: homed, it spells `v0 = uninit_r5;`,
  *      a copy of a value nothing wrote, which no asm can have.
  *    • a value in a `&&`/`||`'s guarded cone WHOSE CONE HOLDS a re-evaluation-unsafe op —
  *      raise/shortcircuit.ts put that cone above the branch on the contract that the structurer
@@ -545,12 +546,13 @@ function naturalLoops(fn: Fn, dom: Map<Block, Set<Block>>, predsOf: Map<Block, B
  *    • a def block or a join INSIDE A LOOP. A loop-carried merge parameter's "definition above the
  *      branch" is the loop's entry initializer, whose placement `/defsite/loop-entry` already
  *      decides; homing it here would answer the same question a second time, from a rule that
- *      cannot see the loop's kept guard. It has NO corpus reach — the gate admits the same 16 rows
- *      with it on and off, in both symbol-map configurations — so what it buys is fan on
- *      loop-shaped functions the corpus does not carry. klonoa's LoadBGTilemapData (89 blocks, 25
+ *      cannot see the loop's kept guard. What it buys is fan on loop-shaped functions: on the
+ *      kl2dct held-out functions that lift, it is the only refusal for 8 of the 29 the gate would
+ *      otherwise admit. klonoa's LoadBGTilemapData (89 blocks, 25
  *      joins with params) is refused by this clause and no other, and lifting it takes that
  *      function's map-less enumeration 75264 → 150528 candidates, 102s → 207s. A null there is
- *      this refusal, not an absent idiom.
+ *      this refusal, not an absent idiom. An edge LEAVING a loop is not refused: with the def and the
+ *      join both outside, `v = b + 1; for (..) if (..) { v |= 4; break; }` is still one def.
  *  The `namePureOp` scope adds nothing to this list — the whole predicate is here, so the variation's
  *  enumeration gate can run it rather than approximate it. */
 function mergeFeedHomes(fn: Fn, defOf: Map<Value, Op>, inLoop: Set<Block>): Set<Op> {
