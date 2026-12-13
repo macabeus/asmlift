@@ -58,7 +58,12 @@ export type IrType =
  *  narrower widths carry the access's signedness. THE one copy of a match-critical rule (it
  *  decides emitted decl types), consumed by recover.ts, structs.ts, and struct-arrays — a
  *  per-consumer copy would silently diverge struct fields from pointer pointees. */
-export function scalarTypeForAccess(width: number, signed: boolean): IrType {
+export function scalarTypeForAccess(width: number, signed: boolean, float = false): IrType {
+  if (float) {
+    // An access that MOVES A FLOAT (l3/ast.ts `index.float`) reads the float of its width: a single
+    // at 4 bytes, a double at 8. Read as the integer of its width, C converts it.
+    return width === 8 ? T.f64() : T.f32();
+  }
   return width === 4 ? T.s(32) : T.int(width * 8, signed);
 }
 

@@ -203,6 +203,13 @@ export type Expr =
       idx: Expr;
       width: number;
       signed: boolean;
+      /** The access MOVES A FLOAT of `width` bytes (`f32` at 4, `f64` at 8): a load whose result or a
+       *  store whose value is one (frontend/fpu.ts `fpMemoryOp`), stamped at the structure seam. Width
+       *  and sign alone name an integer, and every reader that rebuilds the element type from them
+       *  (`scalarTypeForAccess`) takes this too, so the C backend reads the cell through `float *`
+       *  where its base does not point at that float. Without it the access prints `*(s32 *)p`, which
+       *  C converts: an integer compare, a float truncated on the store. `signed` means nothing here. */
+      float?: true;
       lead?: Expr[];
       /** The ELEMENT type the base's own DECLARATION gives it, for the one base whose stride the
        *  C type walk cannot reconstruct: a map-declared array MEMBER (`gPtr->arr`), which
@@ -887,6 +894,7 @@ export function exprEquals(a: Expr, b: Expr): boolean {
       return (
         a.width === bb.width &&
         a.signed === bb.signed &&
+        a.float === bb.float &&
         lead.length === bLead.length &&
         lead.every((v, i) => exprEquals(v, bLead[i])) &&
         // `baseElem` is part of the SPELLING for the same reason `lead` is: it decides whether the

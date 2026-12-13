@@ -320,7 +320,8 @@ function uses(
     if (e.k === 'call') {
       accounted += e.args.filter(reaches).length;
     }
-    if (e.k === 'index' && reaches(e.base)) {
+    // a FLOAT read is no element this pass types (`reads` are integers), so it counts as another use
+    if (e.k === 'index' && reaches(e.base) && e.float !== true) {
       accounted++;
       indexed++;
       reads.push({ width: e.width, signed: e.signed });

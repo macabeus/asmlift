@@ -148,7 +148,8 @@ export const VOL_STORE_GATES: readonly Gate<AccessCtx>[] = [
 ];
 
 /** The pointee the deref cast carries: the access's own scalar type. */
-const pointee = (ix: Extract<Expr, { k: 'index' }>): IrType => scalarTypeForAccess(ix.width, ix.signed);
+const pointee = (ix: Extract<Expr, { k: 'index' }>): IrType =>
+  scalarTypeForAccess(ix.width, ix.signed, ix.float === true);
 
 /** What the gates read about one indexed access: its cell address, and whether that address is
  *  evidence — a window to place it in, the placement itself, and whether the base already carries
@@ -249,6 +250,7 @@ export function castOffDeclaration(e: Expr, typeOf: (x: Expr) => IrType | undefi
     typeOf(e.base) ?? (e.baseElem !== undefined ? T.ptr(e.baseElem) : undefined),
     e.width,
     e.signed,
+    e.float === true,
   );
 }
 

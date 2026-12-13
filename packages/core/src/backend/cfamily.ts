@@ -218,11 +218,11 @@ function legalizedIndexBase(ix: Extract<Expr, { k: 'index' }>, vt: PrintEnv): Ex
     }
     walked = row;
   }
-  return derefStrideOk(walked ?? declared, ix.width, ix.signed)
+  return derefStrideOk(walked ?? declared, ix.width, ix.signed, ix.float === true)
     ? ix.base
     : {
         k: 'cast',
-        to: T.ptr(scalarTypeForAccess(ix.width, ix.signed)),
+        to: T.ptr(scalarTypeForAccess(ix.width, ix.signed, ix.float === true)),
         ...(assertsVolatile(ix.base, vt) ? { volatile: true as const } : {}),
         e: ix.base,
       };

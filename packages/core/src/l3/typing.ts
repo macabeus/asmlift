@@ -17,7 +17,7 @@
 // Callers choose their conservative direction: the emission guard treats `undefined` as "not
 // provably a pointer" (adds a cast — valid C either way); the deref contract treats `undefined`
 // as "not provably wrong" (no error).
-import { IrType, T, isCastView, memberOf, scalarTypeForAccess } from '../ir/types';
+import { IrType, T, isCastView, memberOf, scalarTypeForAccess, typeEquals } from '../ir/types';
 import { type BinOp, type Expr, type SFn, exprChildren, walkExprs } from './ast';
 
 /** The declared type of a printed variable — the env `exprCType` judges rendered C against.
@@ -106,7 +106,15 @@ export function assertsVolatile(e: Expr, env: PrintEnv): boolean {
  *  it, and exprCType types the access result from it. `false` for a non-pointer, an unknowable
  *  base (undefined), or a pointer of the WRONG stride — a wrong-stride deref would make C read
  *  the wrong width and scale the index by the wrong element size. */
-export function derefStrideOk(rt: IrType | undefined, width: number, signed: boolean): boolean {
+export function derefStrideOk(rt: IrType | undefined, width: number, signed: boolean, float = false): boolean {
+  // AN ACCESS THAT MOVES A FLOAT (l3/ast.ts `index.float`) strides a base whose element IS that float,
+  // and no other: through an integer of its width C converts what it reads or stores. The converse
+  // holds below without a word: an integer access never strides a float element (`ptrElemBytes`).
+  if (float) {
+    const want = scalarTypeForAccess(width, signed, true);
+    const el = rt?.kind === 'ptr' ? rt.to : rt?.kind === 'array' ? rt.elem : undefined;
+    return el !== undefined && typeEquals(el, want);
+  }
   // SIGNEDNESS COUNTS WHEREVER THE ACCESS EXTENDS. A sub-word load fills the top bits from either
   // the sign bit or zero, and in the emitted C the pointee type is the ONLY thing that says which —
   // so a base of the wrong signedness has to take the reinterpret cast exactly as a base of the
@@ -514,6 +522,10 @@ export function exprCType(e: Expr, varType: (name: string) => IrType | undefined
       // over a SCALAR pointee, the bare-array spelling's note of the same name in `SFn.globals`,
       // since the candidate compiles against the declaration; a struct pointee still wins (l3/ast.ts
       // `baseElem` on precedence).
+      if (e.float === true) {
+        // a float access reads the float its base points at, or through the cast to one
+        return scalarTypeForAccess(e.width, e.signed, true);
+      }
       if (
         e.baseElem?.kind === 'struct' &&
         e.baseElem.size === e.width &&
