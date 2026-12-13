@@ -877,6 +877,22 @@ describe('the st3 class, with the float store decoded', () => {
     expect(ret.operands[0].type).toEqual(T.f32());
     expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'load' moves a f32 through a .* that holds none at 0/);
   });
+
+  // A FLOAT RETURNED THROUGH THE FRAME DECLINES, by the frame contract (`fpMemoryOp`). IDO 7.1 at
+  // -O1 compiles `float cx2(float a, float b){ float c = a * b; return c; }` to `mul.s $f4,$f12,$f14;
+  // addiu sp,sp,-8; swc1 $f4,4(sp); lwc1 $f0,4(sp); jr ra; addiu sp,sp,8` (the `sp` adjusts are left
+  // out here). `$f0` holds a load, which is no dead work the compiler deletes, and `v0` nothing.
+  const CX2_O1 = ['mul.s\t$f4,$f12,$f14', 'swc1\t$f4,4(sp)', 'lwc1\t$f0,4(sp)', 'jr\tra'];
+  test('a float local reloaded from the frame into the float home declines: cx2 at IDO -O1', () => {
+    expect(() => testDecode('cx2', CX2_O1)).toThrow(/neither holds a value computed only to be returned/);
+  });
+
+  // …and forwarding the reload to the stored value does not lift it: the store op reads the product
+  // as the return does, so the product is no value computed only to be returned either.
+  test('forwarding the reload alone still declines cx2: the frame store reads the product too', () => {
+    const forwarded = ['mul.s\t$f0,$f12,$f14', 'swc1\t$f0,4(sp)', 'jr\tra'];
+    expect(() => testDecode('cx2', forwarded)).toThrow(/neither holds a value computed only to be returned/);
+  });
 });
 
 // A FLOAT A CALL RETURNED IS NO DEAD WORK EITHER. Only the ops `floatLeavesFile` lists as deletable

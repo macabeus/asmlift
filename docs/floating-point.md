@@ -358,7 +358,12 @@ A frame access is built by it too, as a `store` or `load` through the stack poin
 into a frame slot's SSA as a word access to `sp` is: IDO stores floats the source never reads to the
 frame (`int dm(float a, float b){ float c = a * b; return 2; }` spills `$f12` and `$f14` at -O2 and
 the dead `c` at -O1), and a store `floatLeavesFile` cannot see would let the no-dead-work reading
-above take a float in the return home as the result. After it: `frsp` and the conversions between
+above take a float in the return home as the result. The cost is a float returned through the
+frame, which declines: IDO -O1 compiles `float cx2(float a, float b){ float c = a * b; return c; }`
+to `mul.s $f4,$f12,$f14; swc1 $f4,4(sp); lwc1 $f0,4(sp)`, and a loaded float is never a value
+computed only to be returned. Forwarding the reload does not help, since the store still reads the
+product. Folding the access into slot SSA while telling `readFloatHome` that a float reached the
+frame would lift it. The decode lane measures that on the -O1 and -O0 units. After it: `frsp` and the conversions between
 the precisions, which are what a function computing in both precisions needs.
 
 **A double on agbcc is the same type without the file.** agbcc has no FPU and emits every `double`
