@@ -1,7 +1,7 @@
 {
   "generatedBy": "pnpm regen:declines-census (scripts/regen-decline-census.ts) — do not hand-edit",
-  "distinctMessages": 361,
-  "residueTotal": 160,
+  "distinctMessages": 363,
+  "residueTotal": 159,
   "residueByFile": [
     {
       "file": "frontend/thumb.ts",
@@ -120,12 +120,11 @@
     },
     {
       "file": "frontend/ppc.ts",
-      "count": 17,
+      "count": 16,
       "messages": [
         "X X",
         "X carries a relocation ('X') on a stack-pointer adjust — an address built in r1 is not a shape this frontend models",
         "cannot lift 'X': 'X X' at 0xX is a X with update not modelled — X",
-        "cannot lift 'X': 'X' at 0xX moves a float through the frame slot 'X', and a float in a frame slot is not modelled",
         "cannot lift 'X': X does not find one frame address ('addi X,r1,N') in X on every path",
         "cannot lift 'X': X is read after the restore at 0xX put the caller's X back — no C value names it",
         "cannot lift 'X': X names no register save routine of the runtime",
