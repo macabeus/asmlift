@@ -8,10 +8,21 @@
 // positive case below would be that, or a decline, without the homes. Toolchain-free.
 import { describe, expect, test } from 'vitest';
 
-import { writesFloatReturn } from '../src/frontend/fpu';
-import { mipsEvenFpKey } from '../src/frontend/splat';
+import { parseAsmData } from '../src/frontend/asmdata';
+import {
+  carryFloatHome,
+  floatHomeAt,
+  floatLeavesFile,
+  fpMemoryOp,
+  readFloatHome,
+  returnHomeRule,
+  settleReturnHome,
+} from '../src/frontend/fpu';
+import { type Fn, type Op, type Value, mkOp, mkValue } from '../src/ir/core';
+import { parse } from '../src/ir/parse';
 import { T } from '../src/ir/types';
-import { decompile } from '../src/pipeline';
+import { verify } from '../src/ir/verify';
+import { decompile, raiseRecovered } from '../src/pipeline';
 import { MIPS_GCC, MIPS_IDO, PPC_MWCC, type TargetDescription } from '../src/target';
 
 const lift = (sym: string, asm: string, target: TargetDescription = MIPS_IDO) => decompile(sym, asm, target).source;
@@ -587,28 +598,476 @@ describe('an entry block that heads a loop', () => {
   });
 });
 
-// THE RETURN RULE IS SOUND ONLY WHILE A FLOAT CANNOT LEAVE THE FILE (frontend/fpu.ts
-// `writesFloatReturn`). Compiled with GCC_KMC_TOOLCHAIN's flags from
+// THE RETURN IS READ FROM THE VALUE AT EACH `ret` (frontend/fpu.ts `readFloatHome`,
+// `settleReturnHome`), never from a scan for a write to the float home. Compiled with
+// GCC_KMC_TOOLCHAIN's flags from
 //   int st3(float a, float b, float *p, float *q){ *p = a * b; *q = a + b; return 2; }
-// it writes `$f0` and returns `v0`. The `swc1` refusal is what stands between it and a float return
-// that drops the `2`: a layer that decodes the store turns the second test red, and must decide
-// the return from the value reaching each `ret` before it can land.
-describe('the refusal the float return rule stands on', () => {
+// it writes `$f0` and returns `v0`: a scan would read `$f0` as the result and return `a * b`,
+// dropping the `2`. The `swc1` still refuses here; the rule below is what a layer decoding it lands on.
+describe('the float return is read at each return', () => {
   const ST3 = objdump(
     'st3',
     '   0:\tmul.s\t$f0,$f12,$f14\n   4:\tadd.s\t$f12,$f12,$f14\n   8:\tli\tv0,2\n' +
       '   c:\tswc1\t$f0,0(a2)\n  10:\tjr\tra\n  14:\tswc1\t$f12,0(a3)\n',
   );
+  const undecided = returnHomeRule(undefined);
+  /** st3's body as the frontend leaves it for `settleReturnHome`: the `ret` reads `v0`'s `2`, then
+   *  the float home `$f0` last. With `store`, the product reaches memory; without it, only the return. */
+  const st3Ir = (stored: boolean) =>
+    parse(
+      'fn st3 {\n^bb0(%0: f32, %1: f32, %2: unk32, %3: unk32):\n  %4: f32 = fmul %0, %1\n' +
+        (stored ? '  store %2, %4 {off=0, width=4}\n' : '') +
+        '  %5: s32 = const {value=2}\n  ret %5, %4\n}\n',
+    );
+  const settle = (fn: ReturnType<typeof parse>) => {
+    const ret = fn.blocks[0].ops[fn.blocks[0].ops.length - 1];
+    const product = fn.blocks[0].ops[0].results[0];
+    const homes = [{ every: true, defs: [product], wrote: true }];
+    const reading = readFloatHome(undecided, homes, fn.blocks);
+    if (!reading.carries) {
+      ret.operands.pop();
+    }
+    settleReturnHome('st3', fn, undecided, [{ op: ret }], homes, reading, MIPS_GCC.fpu!, 'v0');
+    return ret.operands;
+  };
 
-  test('the mnemonic scan reads an int-returning function as a float return', () => {
-    const instrs = [
-      { mnemonic: 'mul.s', ops: ['$f0', '$f12', '$f14'] },
-      { mnemonic: 'add.s', ops: ['$f12', '$f12', '$f14'] },
-    ];
-    expect(writesFloatReturn(instrs, new Set(['mul.s', 'add.s']), mipsEvenFpKey, MIPS_GCC.fpu)).toBe(true);
+  test('no own declaration leaves the home undecided, whatever the body writes', () => {
+    expect(undecided).toEqual({ home: 'undecided', declared: false });
+  });
+
+  test('a float stored to memory is no result: st3 returns the int 2', () => {
+    const fn = st3Ir(true);
+    expect(floatLeavesFile(fn.blocks)).toBe(true);
+    const ops = settle(fn);
+    expect(ops).toHaveLength(1);
+    expect(ops[0].type.kind).toBe('int');
+  });
+
+  test('a float that reaches only the return is the result', () => {
+    const fn = st3Ir(false);
+    expect(floatLeavesFile(fn.blocks)).toBe(false);
+    const ops = settle(fn);
+    expect(ops).toHaveLength(1);
+    expect(ops[0].type.kind).toBe('float');
   });
 
   test('and the float store refuses, so it does not lift', () => {
     expect(() => lift('st3', ST3, MIPS_GCC)).toThrow(/unmodelled floating-point instruction 'swc1'/);
   });
+});
+
+// THE ONE FLOAT LOAD AND STORE every FPU frontend builds (frontend/fpu.ts `fpMemoryOp`): the op
+// rule 4 of the verifier admits, and the refusals where the float is not the function's.
+describe('a float load or store, built once for every FPU frontend', () => {
+  const base = mkValue(T.unk());
+  const fnOf = (ops: Op[], params: Value[]): Fn => ({
+    name: 'f',
+    blocks: [{ params, ops }],
+    writeOrder: undefined,
+    slotHomes: undefined,
+    paramEvidence: undefined,
+    localObjects: undefined,
+    asmLayout: undefined,
+  });
+
+  test('a load is typed the float of its width, and verifies', () => {
+    const ld = fpMemoryOp('f', T.f32(), { kind: 'load', mnemonic: 'lwc1', bytes: 4, base, off: 8 });
+    expect(ld.opcode).toBe('load');
+    expect(ld.results[0].type).toEqual(T.f32());
+    expect(ld.attrs).toMatchObject({ off: 8, width: 4 });
+    expect(() => verify(fnOf([ld, mkOp('ret', { operands: ld.results })], [base]))).not.toThrow();
+    const ldd = fpMemoryOp('f', T.f64(), { kind: 'load', mnemonic: 'lfd', bytes: 8, base, off: 0 });
+    expect(ldd.results[0].type).toEqual(T.f64());
+  });
+
+  test('a store of a float verifies', () => {
+    const x = mkValue(T.f32());
+    const st = fpMemoryOp('f', T.f32(), { kind: 'store', mnemonic: 'stfs', bytes: 4, base, off: 0, value: x });
+    expect(st.operands).toEqual([base, x]);
+    expect(() => verify(fnOf([st, mkOp('ret')], [base, x]))).not.toThrow();
+  });
+
+  test("an access of the other precision refuses: a double's word half is no float", () => {
+    expect(() => fpMemoryOp('f', T.f64(), { kind: 'load', mnemonic: 'lwc1', bytes: 4, base, off: 0 })).toThrow(
+      /'lwc1' moves a 4-byte float in a function that computes in f64/,
+    );
+    expect(() =>
+      fpMemoryOp('f', T.f32(), { kind: 'store', mnemonic: 'sdc1', bytes: 8, base, off: 0, value: mkValue(T.f64()) }),
+    ).toThrow(/'sdc1' moves a 8-byte float in a function that computes in f32/);
+    expect(() => fpMemoryOp('f', null, { kind: 'load', mnemonic: 'lfs', bytes: 4, base, off: 0 })).toThrow(
+      /computes in both single and double precision/,
+    );
+  });
+
+  // A function `fpPrecision` left of no stated precision has not counted its loads and stores: the
+  // helper's contract is that the decode lane does, so an access never meets an `f?`.
+  test('a function of no stated precision refuses: the access must be counted in its precision', () => {
+    expect(() => fpMemoryOp('f', T.fUnstated(), { kind: 'load', mnemonic: 'lfs', bytes: 4, base, off: 0 })).toThrow(
+      /'lfs' moves a 4-byte float in a function that computes in f\?/,
+    );
+  });
+
+  test('a store of an integer word an FPU register holds refuses (the carrier decode)', () => {
+    expect(() =>
+      fpMemoryOp('f', T.f32(), {
+        kind: 'store',
+        mnemonic: 'swc1',
+        bytes: 4,
+        base,
+        off: 0,
+        value: mkValue(T.unk()),
+      }),
+    ).toThrow(
+      /'swc1' stores an FPU register that holds unk32, not a f32 — the word's bits as a float are not modelled/,
+    );
+  });
+});
+
+// THE st3 CLASS, WITH A STORE LANDING FIRST. A test-only decode of a MIPS leaf — the arithmetic,
+// `li`, and `swc1`/`lwc1` through `fpMemoryOp` — handed to the return rule and the raise exactly as
+// the frontend hands a lifted function on: the `ret` reads `v0`, the float home `$f0` is appended
+// where `readFloatHome` says (`carryFloatHome`), and `settleReturnHome` decides. A scan for a write
+// to `$f0` would make st3 `float st3(...){ ...; return a0 * a1; }`, dropping the 2.
+describe('the st3 class, with the float store decoded', () => {
+  const testDecode = (sym: string, lines: string[], home = '$f0') => {
+    const regs = new Map<string, Value>();
+    const params: Value[] = [];
+    const paramReg = new Map<Value, string>();
+    const read = (r: string) => {
+      let v = regs.get(r);
+      if (v === undefined) {
+        v = mkValue(r.startsWith('$f') ? T.f32() : T.unk());
+        params.push(v);
+        paramReg.set(v, r);
+        regs.set(r, v);
+      }
+      return v;
+    };
+    const ops: Op[] = [];
+    const ARITH: Record<string, 'fmul' | 'fadd'> = { 'mul.s': 'fmul', 'add.s': 'fadd' };
+    for (const line of lines) {
+      const [mn, rest = ''] = line.split('\t');
+      const o = rest.split(',');
+      const mem = /^(-?\d+)\((\w+)\)$/.exec(o[1] ?? '');
+      if (ARITH[mn]) {
+        const r = mkValue(T.f32());
+        ops.push(mkOp(ARITH[mn], { operands: [read(o[1]), read(o[2])], results: [r] }));
+        regs.set(o[0], r);
+      } else if (mn === 'li') {
+        const r = mkValue(T.unk());
+        ops.push(mkOp('const', { results: [r], attrs: { value: Number(o[1]) } }));
+        regs.set(o[0], r);
+      } else if ((mn === 'swc1' || mn === 'lwc1') && mem) {
+        const access = { mnemonic: mn, bytes: 4 as const, base: read(mem[2]), off: Number(mem[1]) };
+        const op = fpMemoryOp(
+          sym,
+          T.f32(),
+          mn === 'swc1' ? { ...access, kind: 'store', value: read(o[0]) } : { ...access, kind: 'load' },
+        );
+        ops.push(op);
+        if (mn === 'lwc1') {
+          regs.set(o[0], op.results[0]);
+        }
+      } else {
+        expect(mn).toBe('jr'); // the delay slot is listed after it, and decoded in order
+      }
+    }
+    const ret = mkOp('ret', { operands: regs.has('v0') ? [regs.get('v0')!] : [] });
+    ops.push(ret);
+    const fn: Fn = {
+      name: sym,
+      blocks: [{ params, ops }],
+      writeOrder: undefined,
+      slotHomes: undefined,
+      paramEvidence: undefined,
+      localObjects: undefined,
+      asmLayout: undefined,
+    };
+    // One block: the home's one reaching definition is its last write, or the caller's register.
+    const reaching = () => regs.get(home) ?? read(home);
+    const homes = [
+      floatHomeAt(
+        {
+          paramReg,
+          everyReachingDef: (_r, _bi, keep) => keep(reaching()),
+          hasReachingDef: (_r, _bi, test) => test?.(reaching()) ?? true,
+        },
+        home,
+        0,
+      ),
+    ];
+    const rule = returnHomeRule(undefined);
+    const reading = readFloatHome(rule, homes, fn.blocks);
+    carryFloatHome(reading, [{ op: ret, bi: 0 }], reaching);
+    settleReturnHome(sym, fn, rule, [{ op: ret }], homes, reading, MIPS_GCC.fpu!, 'v0');
+    verify(fn);
+    return { fn, ret };
+  };
+  // GCC_KMC_TOOLCHAIN's listing of st3 (above), in execution order.
+  const ST3 = [
+    'mul.s\t$f0,$f12,$f14',
+    'add.s\t$f12,$f12,$f14',
+    'li\tv0,2',
+    'swc1\t$f0,0(a2)',
+    'jr\tra',
+    'swc1\t$f12,0(a3)',
+  ];
+
+  test('st3 returns the int 2, not the product it stored', () => {
+    const { fn, ret } = testDecode('st3', ST3);
+    const two = fn.blocks[0].ops.find((o) => o.opcode === 'const');
+    expect(two?.attrs.value).toBe(2);
+    expect(ret.operands).toEqual(two?.results);
+  });
+
+  // …and then it declines rather than printing the stores through an `s32 *`: recovery types each
+  // word access's base `s32 *`, and verify rule 4 refuses a float through it.
+  test('and its float stores decline at verify once recovery types their base', () => {
+    const { fn } = testDecode('st3', ST3);
+    expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'store' moves a f32 through a .* that holds none at 0/);
+  });
+
+  // A FLOAT ONLY A LOAD WROTE IS NO DEAD WORK. `int vr9(volatile float *p){ *p; return 3; }` is, on
+  // GCC 2.7.2 and KMC, `lwc1 $f0,0(a0); jr ra; li v0,3`: the discarded volatile read lands in the
+  // float home, and the compiler keeps it though nothing reads it. A load counts as a float crossing
+  // the file (`floatLeavesFile`), so the two homes are weighed: the 3 was computed only to be
+  // returned, and a load never is. Read as dead-work-free, it would return the load and drop the 3.
+  test('a discarded volatile float read into the float home is no float return: vr9 returns the 3', () => {
+    const { fn, ret } = testDecode('vr9', ['lwc1\t$f0,0(a0)', 'jr\tra', 'li\tv0,3']);
+    const three = fn.blocks[0].ops.find((o) => o.opcode === 'const');
+    expect(three?.attrs.value).toBe(3);
+    expect(ret.operands).toEqual(three?.results);
+  });
+
+  // …and with nothing in `v0`, `float ldr(float *p){ return *p; }` and `void vr(volatile float *p){
+  // *p; }` are the same `lwc1 $f0,0(a0); jr ra` on GCC 2.7.2 and KMC: neither home proves itself, and
+  // without a declaration of its own the lift refuses rather than pick one.
+  test('a loaded float alone in the home, with no integer result, refuses: a void volatile read is the same bytes', () => {
+    expect(() => testDecode('ldr', ['jr\tra', 'lwc1\t$f0,0(a0)'])).toThrow(
+      /no float op's result \(a load, a call\), and then whether it returns \$f0, v0 or nothing is not decided by the bytes/,
+    );
+  });
+
+  // THE CALLER'S FLOAT IS NO WRITE. Where the float home is also an argument register (PowerPC's
+  // `f1`; `$f12` stands in for it here), `int k(float a){ return 3; }` leaves the caller's `a` in it,
+  // which `floatHomeAt` does not count as written: the function returns the 3, not `a`.
+  test("the caller's float still in an argument-register home is not read as the return", () => {
+    const { fn, ret } = testDecode('k', ['jr\tra', 'li\tv0,3'], '$f12');
+    const three = fn.blocks[0].ops.find((o) => o.opcode === 'const');
+    expect(ret.operands).toEqual(three?.results);
+  });
+
+  // A float load through an address a pointer compare types an integer: `while (p < end) s += *p++;`
+  // seeds `p` u32 by its `icmp_ult`, and the C backend would print the access from its width alone,
+  // `*(s32 *)p`, an integer read converted to a float. Rule 4 refuses it once recovery has run.
+  test('a float load through an address a compare types an integer declines at verify', () => {
+    const fn = parse(
+      'fn f {\n^bb0(%0: unk32, %1: unk32, %2: f32):\n' +
+        '  %3: f32 = load %0 {off=0, width=4, signed=true}\n  %4: unk32 = icmp_ult %0, %1\n' +
+        '  %5: f32 = fadd %3, %2\n  ret %5\n}\n',
+    );
+    expect(() => verify(fn)).not.toThrow();
+    expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'load' moves a f32 through a u32 that holds none at 0/);
+  });
+
+  // `float ld(float b, float *p){ return *p + b; }`: the loaded float is computed on and returned.
+  test('a loaded float computed on is the float return, and declines at verify rather than printing s32', () => {
+    const { fn, ret } = testDecode('ld', ['lwc1\t$f4,0(a1)', 'jr\tra', 'add.s\t$f0,$f4,$f12']);
+    expect(ret.operands).toHaveLength(1);
+    expect(ret.operands[0].type).toEqual(T.f32());
+    expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'load' moves a f32 through a .* that holds none at 0/);
+  });
+
+  // A FLOAT RETURNED THROUGH THE FRAME DECLINES: a reload in the float home is no value computed
+  // only to be returned (the store's part is pinned by the forwarded test below). IDO 7.1 at
+  // -O1 compiles `float cx2(float a, float b){ float c = a * b; return c; }` to `mul.s $f4,$f12,$f14;
+  // addiu sp,sp,-8; swc1 $f4,4(sp); lwc1 $f0,4(sp); jr ra; addiu sp,sp,8` (the `sp` adjusts are left
+  // out here). `$f0` holds a load, which is no dead work the compiler deletes, and `v0` nothing.
+  const CX2_O1 = ['mul.s\t$f4,$f12,$f14', 'swc1\t$f4,4(sp)', 'lwc1\t$f0,4(sp)', 'jr\tra'];
+  test('a float local reloaded from the frame into the float home declines: cx2 at IDO -O1', () => {
+    expect(() => testDecode('cx2', CX2_O1)).toThrow(/neither holds a value computed only to be returned/);
+  });
+
+  // …and forwarding the reload to the stored value does not lift it: the store op reads the product
+  // as the return does, so the product is no value computed only to be returned either.
+  test('forwarding the reload alone still declines cx2: the frame store reads the product too', () => {
+    const forwarded = ['mul.s\t$f0,$f12,$f14', 'swc1\t$f0,4(sp)', 'jr\tra'];
+    expect(() => testDecode('cx2', forwarded)).toThrow(/neither holds a value computed only to be returned/);
+  });
+});
+
+// A FLOAT A CALL RETURNED IS NO DEAD WORK EITHER. Only the ops `floatLeavesFile` lists as deletable
+// work prove a float in the home is the result; any other writer weighs the two homes.
+// `int c(void){ g(); return 3; }` with `float g(void)` leaves g's result in the float home, and a
+// call made for its effect stays.
+test('a float a call returned is no float return: c returns the 3', () => {
+  const call = mkOp('call', { results: [mkValue(T.f32())], attrs: { callee: 'g' } });
+  const three = mkOp('const', { results: [mkValue(T.s())], attrs: { value: 3 } });
+  const ret = mkOp('ret', { operands: [three.results[0]] });
+  const fn: Fn = {
+    name: 'c',
+    blocks: [{ params: [], ops: [call, three, ret] }],
+    writeOrder: undefined,
+    slotHomes: undefined,
+    paramEvidence: undefined,
+    localObjects: undefined,
+    asmLayout: undefined,
+  };
+  const homes = [{ every: true, defs: [call.results[0]], wrote: true }];
+  const rule = returnHomeRule(undefined);
+  const reading = readFloatHome(rule, homes, fn.blocks);
+  expect(reading.leaves).toBe(true);
+  carryFloatHome(reading, [{ op: ret, bi: 0 }], () => call.results[0]);
+  settleReturnHome('c', fn, rule, [{ op: ret }], homes, reading, MIPS_GCC.fpu!, 'v0');
+  expect(ret.operands).toEqual(three.results);
+});
+
+// AN INTEGER-HOME REFUSAL WAITS UNTIL A RETURN READS THE INTEGER HOME. Where the float home alone is
+// the result (frontend/fpu.ts `floatHomeAlone`), `v0` and `v1` are scratch at every return, and a
+// refusal about what they hold there is about nothing the function returns.
+describe('a refusal of what the integer home holds is not asked where the float home alone returns', () => {
+  // GCC 2.7.2's `float swt(float a, float b, int k){ switch (k) { case 0: return a+b; case 1: return
+  // a-b; case 2: return a*b; case 3: return a/b; case 4: return b-a; } return a; }`: every case
+  // returns with the table's target still in `v0` (jump-table.ts `refuseStaleIdiomReads`).
+  const SWT = objdump(
+    'swt',
+    [
+      '   0:\tsltiu\tv0,a2,5',
+      '   4:\tbeqz\tv0,48 <swt+0x48>',
+      '   8:\tmov.s\t$f0,$f12',
+      '   c:\tsll\tv0,a2,0x2',
+      '  10:\tlui\tat,0x0',
+      '  14:\taddu\tat,at,v0',
+      '  18:\tlw\tv0,0(at)',
+      '  1c:\tjr\tv0',
+      '  20:\tnop',
+      '  24:\tj\t48 <swt+0x48>',
+      '  28:\tadd.s\t$f0,$f0,$f14',
+      '  2c:\tj\t48 <swt+0x48>',
+      '  30:\tsub.s\t$f0,$f0,$f14',
+      '  34:\tj\t48 <swt+0x48>',
+      '  38:\tmul.s\t$f0,$f0,$f14',
+      '  3c:\tj\t48 <swt+0x48>',
+      '  40:\tdiv.s\t$f0,$f0,$f14',
+      '  44:\tsub.s\t$f0,$f14,$f0',
+      '  48:\tjr\tra',
+      '  4c:\tnop',
+      '',
+    ].join('\n'),
+  );
+  const SWT_DATA = [
+    'SYMBOL TABLE:',
+    '00000000 l    d  .text\t00000000 .text',
+    '00000000 l    d  .rodata\t00000000 .rodata',
+    '00000000 g     F .text\t00000050 swt',
+    '',
+    'RELOCATION RECORDS FOR [.text]:',
+    'OFFSET   TYPE              VALUE',
+    '00000010 R_MIPS_HI16       .rodata',
+    '00000018 R_MIPS_LO16       .rodata',
+    '',
+    'RELOCATION RECORDS FOR [.rodata]:',
+    'OFFSET   TYPE              VALUE',
+    ...[0, 4, 8, 0xc, 0x10].map((o) => `${o.toString(16).padStart(8, '0')} R_MIPS_32         .text`),
+    '',
+    'Contents of section .rodata:',
+    ' 0000 00000024 0000002c 00000034 0000003c  ...$...,...4...<',
+    ' 0010 00000044 00000000                    ...D....        ',
+    '',
+  ].join('\n');
+
+  test("a jump table's target left in v0 at each case's float return: swt lifts", () => {
+    const asmData = parseAsmData(SWT_DATA, SWT_DATA, SWT_DATA, true);
+    const out = decompile('swt', SWT, MIPS_GCC, { asmData }).source;
+    expect(out).toMatch(/^float swt\(float a0, float a1, s32 a2\)/m);
+    expect(out).toContain('switch (a2)');
+    expect(out).toContain('return a0;');
+  });
+
+  // IDO 7.1's `float lpv(float a, int n, int *p){ int s = 0; while (n--) s += *p++; p[0] = s;
+  // return a * a; }` leaves a dead copy of the count in `v1` (mips.ts's 64-bit pair refusal).
+  const LPV = objdump(
+    'lpv',
+    [
+      '   0:\tmove\tv1,a1',
+      '   4:\tmove\tv0,zero',
+      '   8:\tbeqz\ta1,28 <lpv+0x28>',
+      '   c:\taddiu\ta1,a1,-1',
+      '  10:\tlw\tt6,0(a2)',
+      '  14:\tmove\tv1,a1',
+      '  18:\taddiu\ta2,a2,4',
+      '  1c:\taddu\tv0,v0,t6',
+      '  20:\tbnez\ta1,10 <lpv+0x10>',
+      '  24:\taddiu\ta1,a1,-1',
+      '  28:\tsw\tv0,0(a2)',
+      '  2c:\tjr\tra',
+      '  30:\tmul.s\t$f0,$f12,$f12',
+      '',
+    ].join('\n'),
+  );
+  test('a word written to v1 at a float return: lpv lifts, and returns the product', () => {
+    const out = lift('lpv', LPV);
+    expect(out).toMatch(/^float lpv\(float a0, s32 a1, s32 \*a2\)/m);
+    expect(out).toContain('return a0 * a0;');
+  });
+
+  // …and the same `v1` at a return that reads `v0` still refuses: `long long` returns there.
+  test('the same v1 where the return reads v0 still refuses as a 64-bit pair', () => {
+    const word = LPV.replace('mul.s\t$f0,$f12,$f12', 'nop');
+    expect(() => lift('lpv', word)).toThrow(/may hand back the halves of a 64-bit pair in v0:v1/);
+  });
+});
+
+// A CONVERSION BETWEEN THE PRECISIONS KEEPS A FLOAT IN THE FILE. Its operand and its result are
+// both FPU registers, so reading a float there is no leaving, as `fneg` is none: a resize on its own
+// does not push a function into weighing the two homes.
+test('a conversion between the precisions is no float leaving the file', () => {
+  const ext = parse('fn x {\n^bb0(%0: f32):\n  %1: f64 = fpext %0\n  ret %1\n}\n');
+  const trunc = parse('fn x {\n^bb0(%0: f64):\n  %1: f32 = fptrunc %0\n  ret %1\n}\n');
+  const neg = parse('fn x {\n^bb0(%0: f32):\n  %1: f32 = fneg %0\n  ret %1\n}\n');
+  expect(floatLeavesFile(ext.blocks)).toBe(false);
+  expect(floatLeavesFile(trunc.blocks)).toBe(false);
+  expect(floatLeavesFile(neg.blocks)).toBe(false);
+  // a conversion into the integer file still leaves
+  const toInt = parse('fn x {\n^bb0(%0: f32):\n  %1: s32 = fptosi %0\n  ret %1\n}\n');
+  expect(floatLeavesFile(toInt.blocks)).toBe(true);
+});
+
+// A FLOAT STORED TO THE FRAME LEAVES THE FILE TOO. IDO 7.1 stores floats the source never reads:
+// `int dm(float a, float b){ float c = a * b; return 2; }` is `swc1 $f12,0(sp); swc1 $f14,4(sp);
+// jr ra; li v0,2` at -O2, and `mul.s $f4,$f12,$f14; ...; li v0,2; swc1 $f4,4(sp)` at -O1. The
+// frame store is built by `fpMemoryOp` as a `store` op through the stack pointer, not folded into a
+// slot's SSA, so `floatLeavesFile` sees it and the two homes are weighed: dm returns the 2.
+test('a float stored to the frame is a store floatLeavesFile sees: dm returns the 2', () => {
+  const a = mkValue(T.f32());
+  const b = mkValue(T.f32());
+  const sp = mkValue(T.unk(32));
+  const mul = mkOp('fmul', { operands: [a, b], results: [mkValue(T.f32())] });
+  const st = fpMemoryOp('dm', T.f32(), {
+    kind: 'store',
+    mnemonic: 'swc1',
+    bytes: 4,
+    base: sp,
+    off: 4,
+    value: mul.results[0],
+  });
+  const two = mkOp('const', { results: [mkValue(T.s())], attrs: { value: 2 } });
+  const ret = mkOp('ret', { operands: [two.results[0]] });
+  const fn: Fn = {
+    name: 'dm',
+    blocks: [{ params: [a, b, sp], ops: [mul, st, two, ret] }],
+    writeOrder: undefined,
+    slotHomes: undefined,
+    paramEvidence: undefined,
+    localObjects: undefined,
+    asmLayout: undefined,
+  };
+  expect(floatLeavesFile(fn.blocks)).toBe(true);
+  // even where the product sat in the float home at the return, it is no proof of a float result
+  const homes = [{ every: true, defs: [mul.results[0]], wrote: true }];
+  const rule = returnHomeRule(undefined);
+  const reading = readFloatHome(rule, homes, fn.blocks);
+  carryFloatHome(reading, [{ op: ret, bi: 0 }], () => mul.results[0]);
+  settleReturnHome('dm', fn, rule, [{ op: ret }], homes, reading, MIPS_IDO.fpu!, 'v0');
+  expect(ret.operands).toEqual(two.results);
 });
