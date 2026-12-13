@@ -2025,15 +2025,49 @@ describe('MIPS: the float loads and stores', () => {
     );
   });
 
-  // AN INTEGER WORD THROUGH FP MEMORY: KMC compiles `void cv(float *p, int *q){ *p = (float)*q; }`
-  // to `lwc1 $f0,0(a1); cvt.s.w $f0,$f0` and `void tw(int *p, float *q){ *p = (int)*q; }` to
-  // `trunc.w.s $f2,$f0; swc1 $f2,0(a0)`. Neither is read as a float's bits: each refuses.
-  test('an integer word loaded by lwc1 or stored by swc1 refuses rather than move bits', () => {
-    const cv = '   0:\tlwc1\t$f0,0(a1)\n   4:\tcvt.s.w\t$f0,$f0\n   8:\tjr\tra\n   c:\tswc1\t$f0,0(a0)\n';
-    expect(() => mipsAt('cv', cv, MIPS_GCC, voidProto('cv'))).toThrow(
-      /reads \$f0 as an integer word, and it holds a float/,
+  // AN INTEGER WORD THROUGH FP MEMORY (frontend/mips.ts `wordMoves`): KMC and gcc 2.7.2 compile
+  //   void cv(float *p, int *q){ *p = (float)*q; }      void tw(int *p, float *q){ *p = (int)*q; }
+  //   void dcv(double *p, int *q){ *p = (double)*q; }   void dtw(int *p, double *q){ *p = (int)*q; }
+  // to an `lwc1` the `cvt.s.w`/`cvt.d.w` reads and a `swc1` of what `trunc.w` left: the word moved
+  // is the integer access, and neither its load nor its store states a precision (`dcv` and `dtw`
+  // compute in double alone). The listings are both compilers' at -O2.
+  test.each<[string, string, string]>([
+    [
+      'cv',
+      '   0:\tlwc1\t$f0,0(a1)\n   4:\tcvt.s.w\t$f0,$f0\n   8:\tjr\tra\n   c:\tswc1\t$f0,0(a0)\n',
+      'void cv(float *a0, s32 *a1) {\n    *a0 = (float)*a1;\n}\n',
+    ],
+    [
+      'tw',
+      '   0:\tlwc1\t$f0,0(a1)\n   4:\ttrunc.w.s\t$f2,$f0\n   8:\tjr\tra\n   c:\tswc1\t$f2,0(a0)\n',
+      'void tw(s32 *a0, float *a1) {\n    *a0 = (s32)*a1;\n}\n',
+    ],
+    [
+      'dcv',
+      '   0:\tlwc1\t$f0,0(a1)\n   4:\tcvt.d.w\t$f0,$f0\n   8:\tjr\tra\n   c:\tsdc1\t$f0,0(a0)\n',
+      'void dcv(double *a0, s32 *a1) {\n    *a0 = (double)*a1;\n}\n',
+    ],
+    [
+      'dtw',
+      '   0:\tldc1\t$f0,0(a1)\n   4:\ttrunc.w.d\t$f2,$f0\n   8:\tjr\tra\n   c:\tswc1\t$f2,0(a0)\n',
+      'void dtw(s32 *a0, double *a1) {\n    *a0 = (s32)*a1;\n}\n',
+    ],
+  ])('%s: an integer word loaded by lwc1 or stored by swc1 is the integer access', (sym, body, want) => {
+    for (const [, target] of KMC_GCC) {
+      expect(mipsAt(sym, body, target, voidProto(sym))).toBe(want);
+    }
+  });
+
+  // …and only that: a float loaded by `lwc1` and moved out by `mfc1` is a float's bits, which refuse,
+  // and so does a word the next reader takes as a float.
+  test("a float's bits moved out after an lwc1, or a loaded word read as a float, still refuse", () => {
+    const bits = '   0:\tlwc1\t$f0,0(a0)\n   4:\tmfc1\tv0,$f0\n   8:\tjr\tra\n   c:\tnop\n';
+    expect(() => mipsAt('bits', bits, MIPS_GCC)).toThrow(/reads \$f0 as an integer word, and it holds a float/);
+    const both =
+      '   0:\tlwc1\t$f0,0(a1)\n   4:\tcvt.s.w\t$f2,$f0\n   8:\tadd.s\t$f2,$f2,$f0\n   c:\tjr\tra\n' +
+      '  10:\tswc1\t$f2,0(a0)\n';
+    expect(() => mipsAt('both', both, MIPS_GCC, voidProto('both'))).toThrow(
+      /reads \$f0 as a float, and it holds an integer word/,
     );
-    const tw = '   0:\tlwc1\t$f0,0(a1)\n   4:\ttrunc.w.s\t$f2,$f0\n   8:\tjr\tra\n   c:\tswc1\t$f2,0(a0)\n';
-    expect(() => mipsAt('tw', tw, MIPS_GCC, voidProto('tw'))).toThrow(/'swc1' stores an FPU register that holds/);
   });
 });

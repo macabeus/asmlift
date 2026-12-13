@@ -201,9 +201,59 @@ const FP_MEMORY: Readonly<Record<string, { kind: 'load' | 'store'; bytes: 4 | 8;
   swc1: { kind: 'store', bytes: 4, width: 32 },
   sdc1: { kind: 'store', bytes: 8, width: 64 },
 };
-/** Whether an FPU load or store states the precision of the function it is in (`FP_MEMORY`). */
-const statesPrecision = (ins: Instr): boolean =>
-  FP_MEMORY[ins.mnemonic] === undefined || !isStackPtr(parseMem(ins.ops[1] ?? '').base);
+/** Whether an FPU load or store states the precision of the function it is in (`FP_MEMORY`): one
+ *  through `sp` does not, and neither does one moving an integer word (`wordMoves`). */
+const statesPrecision = (ins: Instr, words: ReadonlySet<Instr>): boolean =>
+  FP_MEMORY[ins.mnemonic] === undefined || (!isStackPtr(parseMem(ins.ops[1] ?? '').base) && !words.has(ins));
+
+/** THE `lwc1`/`swc1` THAT MOVE AN INTEGER WORD, not a float. KMC and gcc 2.7.2 convert an `int` in
+ *  memory to a float by loading it straight into the FPU, and store a truncation from there (compiled,
+ *  `-O1`/`-O2`): `*p = (float)*q` over `int *q` is `lwc1 $f0,0(a1); cvt.s.w $f0,$f0`, and
+ *  `*p = (int)f` is `trunc.w.s $f2,$f0; swc1 $f2,0(a0)`. IDO uses `lw`+`mtc1` and `mfc1`+`sw` for the
+ *  same source. The bits are a word either way, so the word load or store is the integer access the
+ *  `lw`/`sw` would have been. Read off the listing, inside one straight run of it (no branch target
+ *  and no transfer between, save that a store in a delay slot reads past its own transfer): a load
+ *  whose next reader of its register is the source of a `cvt.s.w`/`cvt.d.w`, and a store whose
+ *  register a `trunc.w` wrote last. Nothing else is: a load any other instruction reads first is a
+ *  float, and a word read as one refuses (`readFloat`); a store's own lowering asks what the register
+ *  holds, so this only keeps the word out of the precision (`statesPrecision`). */
+function wordMoves(instrs: readonly Instr[]): Set<Instr> {
+  const targets = new Set(instrs.flatMap((ins) => (ins.target === undefined ? [] : [ins.target])));
+  const words = new Set<Instr>();
+  const names = (ins: Instr, key: string) => ins.ops.some((o) => fpPairKey(o) === key);
+  instrs.forEach((ins, i) => {
+    const m = FP_MEMORY[ins.mnemonic];
+    const key = mipsEvenFpKey(ins.ops[0] ?? '');
+    if (m === undefined || m.bytes !== 4 || key === null) {
+      return;
+    }
+    if (m.kind === 'load') {
+      for (let j = i + 1; j < instrs.length && !targets.has(instrs[j].addr); j++) {
+        const o = instrs[j];
+        if (isControlTransfer(o) || names(o, key)) {
+          if (/^cvt\.[sd]\.w$/.test(o.mnemonic) && fpPairKey(o.ops[1] ?? '') === key) {
+            words.add(ins);
+          }
+          return;
+        }
+      }
+      return;
+    }
+    for (let j = i - 1; j >= 0 && !targets.has(instrs[j + 1].addr); j--) {
+      const o = instrs[j];
+      if (isControlTransfer(o) && j === i - 1) {
+        continue; // the store is this transfer's delay slot, which runs before it lands
+      }
+      if (isControlTransfer(o) || names(o, key)) {
+        if (/^trunc\.w\.[sd]$/.test(o.mnemonic) && fpPairKey(o.ops[0] ?? '') === key) {
+          words.add(ins);
+        }
+        return;
+      }
+    }
+  });
+  return words;
+}
 /** A key the SSA builder holds for the FPU's file: `mipsEvenFpKey`'s canonical spelling. */
 const isFpKey = (k: string) => /^\$f\d+$/.test(k);
 
@@ -1729,9 +1779,10 @@ function liftOnce(
   // its first use, while `saveSlots` below fills progressively. The function's own declaration
   // bounds the argument registers (`ownArgumentWordsOn`): KMC and gcc 2.7.2 home a local in a2/a3
   // past a two-parameter one.
+  const fpWords = wordMoves(instrs);
   const fpType = movedInPrecision(
     fpPrecision(
-      instrs.filter(statesPrecision),
+      instrs.filter((ins) => statesPrecision(ins, fpWords)),
       (m) => FP_ARITH[m]?.width ?? FP_CONVERT[m]?.width ?? FP_COMPARE[m]?.width ?? FP_MEMORY[m]?.width,
     ),
     instrs,
@@ -3031,8 +3082,22 @@ function liftOnce(
       }
       const { base, off } = fpAddress(ins, m.bytes, key);
       const access = { kind: m.kind, mnemonic: ins.mnemonic, bytes: m.bytes, base, off };
+      // AN INTEGER WORD MOVED THROUGH THE FPU (`wordMoves`) is the integer access: a store of what a
+      // `trunc.w` or a non-literal `mtc1` left, and a load a `cvt.s.w`/`cvt.d.w` reads.
       if (m.kind === 'store') {
-        ops.push(fpMemoryOp(name, fpType, { ...access, value: read(key) }));
+        const held = read(key);
+        const word = m.bytes === 4 && held.type.kind !== 'float' ? held : undefined;
+        ops.push(
+          word !== undefined
+            ? mkOp('store', { operands: [base, word], attrs: { off, width: 4 } })
+            : fpMemoryOp(name, fpType, { ...access, value: held }),
+        );
+        return;
+      }
+      if (fpWords.has(ins)) {
+        const res = mkValue(T.unk(32));
+        ops.push(mkOp('load', { operands: [base], results: [res], attrs: { off, width: 4, signed: true } }));
+        write(key, res);
         return;
       }
       const op = fpMemoryOp(name, fpType, access);
