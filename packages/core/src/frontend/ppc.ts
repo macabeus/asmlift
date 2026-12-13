@@ -2603,7 +2603,10 @@ function liftOnce(
     // small-data or `@l` global, a register, or an addressed local in the frame's local area, through
     // its `laddr`. A frame SLOT outside that area is not memory here — the integer word there is a
     // slot value (`frameStore`) — and a float in one declines rather than be read through the stack
-    // pointer.
+    // pointer. An access the address refuses keeps that reason; one it admits refuses beside a call
+    // (`callInsn`), as an arithmetic op does: a float loaded into f1 is the callee's argument, a float
+    // stored from f1 after it is the callee's return, and neither is modelled — the load would be
+    // dropped and the store would read the caller's f1.
     const fpMemory = (ins: Instr, mnem: string, d: string, s: string): void => {
       const m = FP_MEMORY[mnem];
       if (fpu === undefined || !isFpKey(d)) {
@@ -2617,6 +2620,13 @@ function liftOnce(
         );
       }
       const { base, off } = memOperand(ins, s, m.bytes);
+      if (callInsn) {
+        throw new PpcUnsupportedError(
+          `cannot lift '${name}': '${ins.mnemonic}' moves a float and '${callInsn.mnemonic}' at ` +
+            `0x${callInsn.addr.toString(16)} makes a call — the floating-point registers a call reads, returns ` +
+            `in and destroys are not modelled`,
+        );
+      }
       if (m.kind === 'store') {
         ops.push(
           fpMemoryOp(name, fpType, {

@@ -1193,4 +1193,23 @@ describe('PowerPC: the float loads and stores', () => {
       '   0:\tstwu    r1,-16(r1)\n   4:\tstfs    f1,8(r1)\n   8:\tlwz     r3,8(r1)\n   c:\taddi    r1,r1,16\n  10:\tblr\n';
     expect(() => ppc('pun', pun)).toThrow(/a float in a frame slot is not modelled/);
   });
+
+  // A FLOAT LOAD OR STORE BESIDE A CALL refuses, as float arithmetic does: which FPRs a callee reads
+  // and returns in is unmodelled. pikmin's act__17TaiRotatingActionFR4Teki loads its float argument
+  // into f1 ahead of the `bl`; lifted, the load was a discarded read and the call lost the float
+  // (`g(a1, a1)`). `*p = gf(1)` stores gf's f1 after it; lifted, the store read the caller's f1 as a
+  // minted float parameter.
+  test('a float loaded as a call argument, or stored from a call result, refuses', () => {
+    const arg =
+      '   0:\tstwu    r1,-16(r1)\n   4:\tmflr    r0\n   8:\tstw     r0,20(r1)\n   c:\tlfs     f1,8(r3)\n' +
+      '  10:\tmr      r3,r4\n  14:\tbl      14 <ar+0x14>\n\t\t\t14: R_PPC_REL24\tg\n  18:\tli      r3,0\n' +
+      '  1c:\tlwz     r0,20(r1)\n  20:\tmtlr    r0\n  24:\taddi    r1,r1,16\n  28:\tblr\n';
+    expect(() => ppc('ar', arg)).toThrow(/'lfs' moves a float and 'bl' at 0x14 makes a call/);
+    const ret =
+      '   0:\tstwu    r1,-16(r1)\n   4:\tmflr    r0\n   8:\tstw     r0,20(r1)\n   c:\tstw     r31,12(r1)\n' +
+      '  10:\tmr      r31,r3\n  14:\tli      r3,1\n  18:\tbl      18 <rs+0x18>\n\t\t\t18: R_PPC_REL24\tgf\n' +
+      '  1c:\tstfs    f1,0(r31)\n  20:\tli      r3,0\n  24:\tlwz     r0,20(r1)\n  28:\tlwz     r31,12(r1)\n' +
+      '  2c:\tmtlr    r0\n  30:\taddi    r1,r1,16\n  34:\tblr\n';
+    expect(() => ppc('rs', ret)).toThrow(/'stfs' moves a float and 'bl' at 0x18 makes a call/);
+  });
 });
