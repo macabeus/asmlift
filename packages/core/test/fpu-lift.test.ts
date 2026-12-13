@@ -23,7 +23,7 @@ import { parse } from '../src/ir/parse';
 import { T } from '../src/ir/types';
 import { verify } from '../src/ir/verify';
 import { decompile, raiseRecovered } from '../src/pipeline';
-import { globalsFromContext } from '../src/proto-context';
+import { globalsFromContext, ownContextEntry, prototypesFromContext } from '../src/proto-context';
 import { MIPS_GCC, MIPS_IDO, PPC_MWCC, type TargetDescription } from '../src/target';
 
 const lift = (sym: string, asm: string, target: TargetDescription = MIPS_IDO) => decompile(sym, asm, target).source;
@@ -1160,6 +1160,26 @@ describe('PowerPC: the float loads and stores', () => {
     expect(() => ppc('mx', '   0:\tlfs     f0,0(r3)\n   4:\tfadd    f1,f0,f1\n   8:\tblr\n')).toThrow(
       /'lfs' is in a function that computes in both single and double precision/,
     );
+  });
+
+  // A FLOAT LOADED INTO THE RETURN HOME, AND NOTHING ELSE: ac-decomp's mKK_windowlight_alpha_get,
+  // `lis; addi; lfs f1,52(r3); blr`. The bytes are also a discarded volatile read, so only a
+  // declaration decides; its context's `extern f32 mKK_windowlight_alpha_get();` has no parameter
+  // list and so binds no register, but its float return decides the home as `(void)`'s does.
+  const WL =
+    '   0:\tlis     r3,0\n\t\t\t2: R_PPC_ADDR16_HA\tgL\n   4:\taddi    r3,r3,0\n\t\t\t6: R_PPC_ADDR16_LO\tgL\n' +
+    '   8:\tlfs     f1,52(r3)\n   c:\tblr\n';
+  const ownOf = (decl: string) => ownContextEntry(prototypesFromContext(decl, 'c'), 'wl');
+  test("a () declaration's float return decides the float home, as a (void) one's does", () => {
+    const want = 'float wl(void) {\n    return ((float *)&gL)[13];\n}\n';
+    expect(ownOf('extern float wl();')).toEqual({ returns: 'float' });
+    expect(ppc('wl', WL, { ownContextProto: ownOf('extern float wl();') })).toBe(want);
+    expect(ppc('wl', WL, { ownContextProto: ownOf('extern float wl(void);') })).toBe(want);
+  });
+
+  test("…and without one, or with a () declaration's integer return, the home stays the bytes', which refuse", () => {
+    expect(ownOf('extern int wl();')).toBeUndefined();
+    expect(() => ppc('wl', WL)).toThrow(/whether it returns f1, r3 or nothing is not decided by the bytes/);
   });
 
   // A FLOAT IN A FRAME SLOT declines: the integer word there is a slot value, and a float through

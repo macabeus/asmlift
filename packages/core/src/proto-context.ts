@@ -1929,13 +1929,16 @@ export function withContextPrototypes(
  *  pointer is its storage, and kept as the pointer function with an `[own-return]` note where it
  *  does not. An entry whose every parameter the bound can lay out is handed over, and so is one
  *  that returns a struct or union by value whatever its parameters say, since what the return reads
- *  is the return alone: a hidden pointer comes first in every parameter list, `...` or a struct
+ *  is the return alone — and so is a `()` entry that returns a float (`extern f32 f();`), which binds
+ *  no register and states only which home the function returns in (frontend/fpu.ts
+ *  `returnHomeRule`): a hidden pointer comes first in every parameter list, `...` or a struct
  *  passed by value included (kleod's `struct Unk_0800BEF0_2 sub_0800BEF0(struct Unk_0800BEF0)`).
  *  The bound reads such an entry through `ownArgumentWordsOn`, which lays out none of those lists
  *  and so bounds nothing. Where the entry returns no struct, every other shape ABSTAINS:
  *   - no entry, or one the context dropped (two declarations that conflict: C++ overloads);
  *   - a variadic declaration (`variadicParams`, no `params`): its arity is each caller's;
- *   - `()` (no `params` at all): it states none, and a K&R definition may take any;
+ *   - `()` (no `params` at all) returning anything but a float: it states no parameter, and a K&R
+ *     definition may take any;
  *   - a struct passed by value, or a spelling nothing here sizes: either may fill any number of
  *     words;
  *   - a symbol that names a C++ member function or a mangled free function, whose declaration the
@@ -1951,6 +1954,14 @@ export function ownContextEntry(context: Prototypes, own: string): FnProto | und
     return undefined;
   }
   if (declaresAggregateReturn(p)) {
+    return p;
+  }
+  if (
+    p.params === undefined &&
+    p.variadicParams === undefined &&
+    p.returns !== undefined &&
+    isFloatingSpelling(p.returns)
+  ) {
     return p;
   }
   if (!Array.isArray(p.params) || p.variadicParams !== undefined) {
