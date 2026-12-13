@@ -513,7 +513,7 @@
         },
         "fanNotCompiled": 2,
         "fanNotCompiledDigest": "b75bb954b4c8f588",
-        "rankSeconds": 0.66,
+        "rankSeconds": 0.7,
         "source": "void aINS_destruct(s32 *a0, s32 a1) {\n    switch (a0[116]) {\n        case 40:\n            if (mPlib_Get_item_net_catch_label() != a0) aINS_regist_set_block_table((void *)a0);\n        case 27:\n            if (a0[160] != 0) {\n                Global_light_list_delete((void *)(a1 + 7568), (void *)a0[159]);\n                a0[160] = 0;\n            }\n            break;\n    }\n    a0[115] = 0;\n    ClObjPipe_dt((void *)a1, (void *)(a0 + 125));\n}\n",
         "score": null,
         "maxScore": null,
@@ -839,7 +839,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.23,
+        "rankSeconds": 0.17,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void aNGD_check_talk_msg_no(s32 *a0) {\n    s32 v0;\n    if (mDemo_Check(8, (void *)a0) == 1) {\n        switch (mMsg_Get_msg_num(mMsg_Get_base_window_p()) + -10953) {\n            case 0:\n                v0 = 8;\n                break;\n            case 1:\n            case 2:\n            case 3:\n            case 5:\n            case 7:\n            case 8:\n            case 9:\n                v0 = 0;\n                break;\n            case 4:\n                v0 = 4;\n                break;\n            case 6:\n                v0 = 2;\n                break;\n            case 10:\n                v0 = 1;\n                break;\n            default:\n                v0 = 0;\n        }\n        a0[623] = a0[623] | v0;\n    }\n}\n",
@@ -1000,7 +1000,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.13,
+        "rankSeconds": 0.1,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 aNRG2_setup_j11_cont(void) {\n    return 33;\n}\n",
@@ -1157,7 +1157,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.14,
+        "rankSeconds": 0.11,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 aPMAN_set_move_idx(u8 *a0) {\n    static u8 move_idx[28] = {\n        0, 0, 4, 4, 0, 1, 4, 1,\n        1, 5, 5, 1, 1, 5, 4, 5,\n        2, 2, 2, 2, 2, 4, 5, 3,\n        3, 3, 3, 3,\n    };\n    return move_idx[(s8)a0[2459] * 7 + (s8)a0[2461]];\n}\n",
@@ -1337,7 +1337,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'aQMgr_decide_idx_prob_table' — lift: cannot lift 'aQMgr_decide_idx_prob_table': 'stfd' at 0xc moves a float through the frame slot '48(r1)', and a float in a frame slot is not modelled */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <aQMgr_decide_idx_prob_table>: */\n/*      0:\tstwu    r1,-64(r1) */\n/*      4:\tmflr    r0 */\n/*      8:\tstw     r0,68(r1) */\n/*      c:\tstfd    f31,48(r1) */\n/*     10:\tpsq_st  f31,56(r1),0,0 */\n/*     14:\taddi    r11,r1,48 */\n/*     18:\tbl      18 <aQMgr_decide_idx_prob_table+0x18> */\n/*   \t\t\t18: R_PPC_REL24\t_savegpr_28 */\n/*     1c:\tlis     r5,0 */\n/*   \t\t\t1e: R_PPC_ADDR16_HA\tdecide_table$369 */\n/*     20:\tmr      r28,r4 */\n/*     24:\taddi    r0,r5,0 */\n/*   \t\t\t26: R_PPC_ADDR16_LO\tdecide_table$369 */\n/*     28:\tmr      r30,r3 */\n/*     2c:\tmr      r3,r0 */\n/*     30:\tli      r29,0 */\n/*     34:\tli      r4,100 */\n/*     38:\tbl      38 <aQMgr_decide_idx_prob_table+0x38> */\n/*   \t\t\t38: R_PPC_REL24\tbzero */\n/*     3c:\tlis     r4,0 */\n/*   \t\t\t3e: R_PPC_ADDR16_HA\tdecide_table$369 */\n/*     40:\tmr      r3,r30 */\n/*     44:\taddi    r4,r4,0 */\n/*   \t\t\t46: R_PPC_ADDR16_LO\tdecide_table$369 */\n/*     48:\tli      r7,0 */\n/*     4c:\tli      r6,0 */\n/*     50:\tmtctr   r28 */\n/*     54:\tcmpwi   r28,0 */\n/*     58:\tble-    90 <aQMgr_decide_idx_prob_table+0x90> */\n/*     5c:\tlbz     r5,0(r3) */\n/*     60:\tb       7c <aQMgr_decide_idx_prob_table+0x7c> */\n/*     64:\tclrlwi  r0,r7,24 */\n/*     68:\tcmplwi  r0,100 */\n/*     6c:\tbge-    84 <aQMgr_decide_idx_prob_table+0x84> */\n/*     70:\tstbx    r6,r4,r0 */\n/*     74:\taddi    r7,r7,1 */\n/*     78:\taddi    r5,r5,-1 */\n/*     7c:\tclrlwi. r0,r5,24 */\n/*     80:\tbne+    64 <aQMgr_decide_idx_prob_table+0x64> */\n/*     84:\taddi    r6,r6,1 */\n/*     88:\taddi    r3,r3,1 */\n/*     8c:\tbdnz+   5c <aQMgr_decide_idx_prob_table+0x5c> */\n/*     90:\tlis     r4,0 */\n/*   \t\t\t92: R_PPC_ADDR16_HA\t@393 */\n/*     94:\tlis     r3,0 */\n/*   \t\t\t96: R_PPC_ADDR16_HA\tdecide_table$369 */\n/*     98:\tlfs     f31,0(r4) */\n/*   \t\t\t9a: R_PPC_ADDR16_LO\t@393 */\n/*     9c:\tli      r28,29 */\n/*     a0:\taddi    r31,r3,0 */\n/*   \t\t\ta2: R_PPC_ADDR16_LO\tdecide_table$369 */\n/*     a4:\tbl      a4 <aQMgr_decide_idx_prob_table+0xa4> */\n/*   \t\t\ta4: R_PPC_REL24\tfqrand */\n/*     a8:\tfmuls   f0,f31,f1 */\n/*     ac:\tfctiwz  f0,f0 */\n/*     b0:\tstfd    f0,8(r1) */\n/*     b4:\tlwz     r30,12(r1) */\n/*     b8:\tbl      b8 <aQMgr_decide_idx_prob_table+0xb8> */\n/*   \t\t\tb8: R_PPC_REL24\tfqrand */\n/*     bc:\tfmuls   f0,f31,f1 */\n/*     c0:\tcmpwi   r28,0 */\n/*     c4:\tlbzx    r3,r31,r30 */\n/*     c8:\taddi    r28,r28,-1 */\n/*     cc:\tfctiwz  f0,f0 */\n/*     d0:\tstfd    f0,16(r1) */\n/*     d4:\tlwz     r4,20(r1) */\n/*     d8:\tlbzx    r0,r31,r4 */\n/*     dc:\tstbx    r0,r31,r30 */\n/*     e0:\tstbx    r3,r31,r4 */\n/*     e4:\tbne+    a4 <aQMgr_decide_idx_prob_table+0xa4> */\n/*     e8:\tbl      e8 <aQMgr_decide_idx_prob_table+0xe8> */\n/*   \t\t\te8: R_PPC_REL24\tfqrand */\n/*     ec:\tlis     r3,0 */\n/*   \t\t\tee: R_PPC_ADDR16_HA\t@393 */\n/*     f0:\tlfs     f0,0(r3) */\n/*   \t\t\tf2: R_PPC_ADDR16_LO\t@393 */\n/*     f4:\tfmuls   f0,f0,f1 */\n/*     f8:\tfctiwz  f0,f0 */\n/*     fc:\tstfd    f0,16(r1) */\n/*    100:\tlwz     r0,20(r1) */\n/*    104:\tcmpwi   r0,0 */\n/*    108:\tblt-    120 <aQMgr_decide_idx_prob_table+0x120> */\n/*    10c:\tcmpwi   r0,100 */\n/*    110:\tbge-    120 <aQMgr_decide_idx_prob_table+0x120> */\n/*    114:\tlis     r3,0 */\n/*   \t\t\t116: R_PPC_ADDR16_HA\tdecide_table$369 */\n/*    118:\taddi    r3,r3,0 */\n/*   \t\t\t11a: R_PPC_ADDR16_LO\tdecide_table$369 */\n/*    11c:\tlbzx    r29,r3,r0 */\n/*    120:\tmr      r3,r29 */\n/*    124:\tpsq_l   f31,56(r1),0,0 */\n/*    128:\taddi    r11,r1,48 */\n/*    12c:\tlfd     f31,48(r1) */\n/*    130:\tbl      130 <aQMgr_decide_idx_prob_table+0x130> */\n/*   \t\t\t130: R_PPC_REL24\t_restgpr_28 */\n/*    134:\tlwz     r0,68(r1) */\n/*    138:\tmtlr    r0 */\n/*    13c:\taddi    r1,r1,64 */\n/*    140:\tblr */\nvoid aQMgr_decide_idx_prob_table(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'aQMgr_decide_idx_prob_table': 'stfd' at 0xc moves a float through the frame slot '48(r1)', and a float in a frame slot is not modelled\");\n}\n",
+        "source": "/* asmlift could not decompile 'aQMgr_decide_idx_prob_table' — lift: cannot lift 'aQMgr_decide_idx_prob_table': 'stfd' at 0xc saves the callee-saved f31 to the frame slot '48(r1)' before the body names it, and saving and restoring a callee-saved floating-point register is not modelled */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <aQMgr_decide_idx_prob_table>: */\n/*      0:\tstwu    r1,-64(r1) */\n/*      4:\tmflr    r0 */\n/*      8:\tstw     r0,68(r1) */\n/*      c:\tstfd    f31,48(r1) */\n/*     10:\tpsq_st  f31,56(r1),0,0 */\n/*     14:\taddi    r11,r1,48 */\n/*     18:\tbl      18 <aQMgr_decide_idx_prob_table+0x18> */\n/*   \t\t\t18: R_PPC_REL24\t_savegpr_28 */\n/*     1c:\tlis     r5,0 */\n/*   \t\t\t1e: R_PPC_ADDR16_HA\tdecide_table$369 */\n/*     20:\tmr      r28,r4 */\n/*     24:\taddi    r0,r5,0 */\n/*   \t\t\t26: R_PPC_ADDR16_LO\tdecide_table$369 */\n/*     28:\tmr      r30,r3 */\n/*     2c:\tmr      r3,r0 */\n/*     30:\tli      r29,0 */\n/*     34:\tli      r4,100 */\n/*     38:\tbl      38 <aQMgr_decide_idx_prob_table+0x38> */\n/*   \t\t\t38: R_PPC_REL24\tbzero */\n/*     3c:\tlis     r4,0 */\n/*   \t\t\t3e: R_PPC_ADDR16_HA\tdecide_table$369 */\n/*     40:\tmr      r3,r30 */\n/*     44:\taddi    r4,r4,0 */\n/*   \t\t\t46: R_PPC_ADDR16_LO\tdecide_table$369 */\n/*     48:\tli      r7,0 */\n/*     4c:\tli      r6,0 */\n/*     50:\tmtctr   r28 */\n/*     54:\tcmpwi   r28,0 */\n/*     58:\tble-    90 <aQMgr_decide_idx_prob_table+0x90> */\n/*     5c:\tlbz     r5,0(r3) */\n/*     60:\tb       7c <aQMgr_decide_idx_prob_table+0x7c> */\n/*     64:\tclrlwi  r0,r7,24 */\n/*     68:\tcmplwi  r0,100 */\n/*     6c:\tbge-    84 <aQMgr_decide_idx_prob_table+0x84> */\n/*     70:\tstbx    r6,r4,r0 */\n/*     74:\taddi    r7,r7,1 */\n/*     78:\taddi    r5,r5,-1 */\n/*     7c:\tclrlwi. r0,r5,24 */\n/*     80:\tbne+    64 <aQMgr_decide_idx_prob_table+0x64> */\n/*     84:\taddi    r6,r6,1 */\n/*     88:\taddi    r3,r3,1 */\n/*     8c:\tbdnz+   5c <aQMgr_decide_idx_prob_table+0x5c> */\n/*     90:\tlis     r4,0 */\n/*   \t\t\t92: R_PPC_ADDR16_HA\t@393 */\n/*     94:\tlis     r3,0 */\n/*   \t\t\t96: R_PPC_ADDR16_HA\tdecide_table$369 */\n/*     98:\tlfs     f31,0(r4) */\n/*   \t\t\t9a: R_PPC_ADDR16_LO\t@393 */\n/*     9c:\tli      r28,29 */\n/*     a0:\taddi    r31,r3,0 */\n/*   \t\t\ta2: R_PPC_ADDR16_LO\tdecide_table$369 */\n/*     a4:\tbl      a4 <aQMgr_decide_idx_prob_table+0xa4> */\n/*   \t\t\ta4: R_PPC_REL24\tfqrand */\n/*     a8:\tfmuls   f0,f31,f1 */\n/*     ac:\tfctiwz  f0,f0 */\n/*     b0:\tstfd    f0,8(r1) */\n/*     b4:\tlwz     r30,12(r1) */\n/*     b8:\tbl      b8 <aQMgr_decide_idx_prob_table+0xb8> */\n/*   \t\t\tb8: R_PPC_REL24\tfqrand */\n/*     bc:\tfmuls   f0,f31,f1 */\n/*     c0:\tcmpwi   r28,0 */\n/*     c4:\tlbzx    r3,r31,r30 */\n/*     c8:\taddi    r28,r28,-1 */\n/*     cc:\tfctiwz  f0,f0 */\n/*     d0:\tstfd    f0,16(r1) */\n/*     d4:\tlwz     r4,20(r1) */\n/*     d8:\tlbzx    r0,r31,r4 */\n/*     dc:\tstbx    r0,r31,r30 */\n/*     e0:\tstbx    r3,r31,r4 */\n/*     e4:\tbne+    a4 <aQMgr_decide_idx_prob_table+0xa4> */\n/*     e8:\tbl      e8 <aQMgr_decide_idx_prob_table+0xe8> */\n/*   \t\t\te8: R_PPC_REL24\tfqrand */\n/*     ec:\tlis     r3,0 */\n/*   \t\t\tee: R_PPC_ADDR16_HA\t@393 */\n/*     f0:\tlfs     f0,0(r3) */\n/*   \t\t\tf2: R_PPC_ADDR16_LO\t@393 */\n/*     f4:\tfmuls   f0,f0,f1 */\n/*     f8:\tfctiwz  f0,f0 */\n/*     fc:\tstfd    f0,16(r1) */\n/*    100:\tlwz     r0,20(r1) */\n/*    104:\tcmpwi   r0,0 */\n/*    108:\tblt-    120 <aQMgr_decide_idx_prob_table+0x120> */\n/*    10c:\tcmpwi   r0,100 */\n/*    110:\tbge-    120 <aQMgr_decide_idx_prob_table+0x120> */\n/*    114:\tlis     r3,0 */\n/*   \t\t\t116: R_PPC_ADDR16_HA\tdecide_table$369 */\n/*    118:\taddi    r3,r3,0 */\n/*   \t\t\t11a: R_PPC_ADDR16_LO\tdecide_table$369 */\n/*    11c:\tlbzx    r29,r3,r0 */\n/*    120:\tmr      r3,r29 */\n/*    124:\tpsq_l   f31,56(r1),0,0 */\n/*    128:\taddi    r11,r1,48 */\n/*    12c:\tlfd     f31,48(r1) */\n/*    130:\tbl      130 <aQMgr_decide_idx_prob_table+0x130> */\n/*   \t\t\t130: R_PPC_REL24\t_restgpr_28 */\n/*    134:\tlwz     r0,68(r1) */\n/*    138:\tmtlr    r0 */\n/*    13c:\taddi    r1,r1,64 */\n/*    140:\tblr */\nvoid aQMgr_decide_idx_prob_table(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'aQMgr_decide_idx_prob_table': 'stfd' at 0xc saves the callee-saved f31 to the frame slot '48(r1)' before the body names it, and saving and restoring a callee-saved floating-point register is not modelled\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -1367,7 +1367,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'aQMgr_decide_idx_prob_table': 'stfd' at 0xc moves a float through the frame slot '48(r1)', and a float in a frame slot is not modelled"
+          "lift: cannot lift 'aQMgr_decide_idx_prob_table': 'stfd' at 0xc saves the callee-saved f31 to the frame slot '48(r1)' before the body names it, and saving and restoring a callee-saved floating-point register"
         ]
       },
       "m2c": {
@@ -1495,7 +1495,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.89,
+        "rankSeconds": 0.4,
         "symbolsUsed": [
           {
             "name": "aGYO_ctrlActor"
@@ -2671,7 +2671,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.23,
+        "rankSeconds": 0.17,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "struct Struct0 { u16 field_0; s32 field_4; s32 field_8; };\nvoid evw_anime_colreg_manual(s32 *a0, u32 a1, struct Struct0 *a2) {\n    u32 v0;\n    u32 v1;\n    v0 = a0[2084];\n    v1 = a2->field_0;\n    evw_color_set((void *)a0, a1, (void *)(a2->field_4 + v0 % v1 * 5), (void *)(a2->field_8 + (v0 % v1 << 2)));\n}\n",
@@ -3004,7 +3004,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.33,
+        "rankSeconds": 0.2,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 lbRk_SeirekiDays(u32 a0, u32 a1) {\n    static u8 t_seiyo_days_tbl[26] = {\n        0, 0x1f, 0x1c, 0x1f, 0x1e, 0x1f, 0x1e, 0x1f,\n        0x1f, 0x1e, 0x1f, 0x1e, 0x1f, 0, 0x1f, 0x1d,\n        0x1f, 0x1e, 0x1f, 0x1e, 0x1f, 0x1f, 0x1e, 0x1f,\n        0x1e, 0x1f,\n    };\n    s32 v0;\n    v0 = 0;\n    if (((a0 << 30) - (a0 >> 31) << 2 | (a0 << 30) - (a0 >> 31) >> 30) + (a0 >> 31) == 0) v0 = 1;\n    return t_seiyo_days_tbl[v0 * 13 + a1];\n}\n",
@@ -3838,7 +3838,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.23,
+        "rankSeconds": 0.22,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "u32 mBGM_check_ignore_collect_insects_volume(u32 a0) {\n    return (a0 & 0xff) == 40;\n}\n",
@@ -4042,7 +4042,7 @@
             "candidates": 6
           }
         },
-        "rankSeconds": 1.45,
+        "rankSeconds": 1.04,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void mCD_set_number_str(u8 *a0, u32 a1) {\n    s32 v3;\n    s32 v2;\n    s32 j;\n    s32 v0;\n    s32 v1;\n    s32 i;\n    u8 sp8[28];\n    bzero((void *)sp8, 12);\n    v0 = a1 & 0xff;\n    v1 = 0;\n    for (i = 3; i != 0; i--) {\n        *(s32 *)((u32)sp8 + v1) = v0 % 10;\n        v0 = v0 / 10;\n        v1 += 4;\n    }\n    v2 = 0;\n    v3 = 8;\n    for (j = 2; j != 0; j--) {\n        if (*(s32 *)((u32)sp8 + v3) > 0 || v2 == 1) {\n            *a0 = *(s32 *)((u32)sp8 + v3) + 48;\n            v2 = 1;\n            a0++;\n        }\n        v3 += -4;\n    }\n    *a0 = *(s32 *)sp8 + 48;\n}\n",
@@ -4208,7 +4208,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.16,
+        "rankSeconds": 0.13,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 mCO_pat_idx_to_idx(s32 a0) {\n    return (a0 + -8) % 12;\n}\n",
@@ -4622,7 +4622,7 @@
             "candidates": 576
           }
         },
-        "rankSeconds": 62.78,
+        "rankSeconds": 35.24,
         "symbolsUsed": [
           {
             "name": "debug_mode"
@@ -4981,7 +4981,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.45,
+        "rankSeconds": 0.33,
         "symbolsUsed": [
           {
             "name": "event_today"
@@ -5152,7 +5152,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.2,
+        "rankSeconds": 0.16,
         "symbolsUsed": [
           {
             "name": "g_fdinfo"
@@ -5501,7 +5501,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.21,
+        "rankSeconds": 0.16,
         "symbolsUsed": [
           {
             "name": "mISL_ReturnCheckSum",
@@ -5681,7 +5681,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.23,
+        "rankSeconds": 0.17,
         "symbolsUsed": [
           {
             "name": "l_mEnv_electric_light"
@@ -5859,7 +5859,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.49,
+        "rankSeconds": 0.35,
         "symbolsUsed": [
           {
             "name": "mMck_cmp_sep",
@@ -6056,7 +6056,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 1.51,
+        "rankSeconds": 1.1,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 mMck_strlen(u32 a0, u32 a1) {\n    u8 *v1;\n    s32 v0;\n    s32 v2;\n    if (a1 != 0) {\n        v0 = a1;\n        v1 = (u8 *)(a0 + a1);\n        v2 = a1;\n        while (*v1 == 32) {\n            v0--;\n            v1--;\n            v2--;\n            if (v2 == 0) {\n                a1 = v0;\n                v0 = a1 + -1;\n                return v0 + 1;\n            }\n        }\n        v0--;\n    } else {\n        v0 = a1 + -1;\n    }\n    return v0 + 1;\n}\n",
@@ -6565,7 +6565,7 @@
             "candidates": 8
           }
         },
-        "rankSeconds": 0.98,
+        "rankSeconds": 0.65,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void mPr_SetPossessionItem(s32 *priv, u32 idx, u32 item, u32 cond) {\n    switch (item & 0xffff) {\n        case 9500:\n            item = mPr_DummyPresentToTruePresent(priv, idx, item);\n            cond = 1;\n            break;\n        case 9503:\n            item = 8761;\n            cond = 1;\n            break;\n        case 9504:\n            item = 8762;\n            cond = 1;\n            break;\n        case 9505:\n            item = 8763;\n            cond = 1;\n            break;\n        case 9506:\n            item = 8764;\n            cond = 1;\n            break;\n    }\n    ((u16 *)(s32 *)((u8 *)priv + (idx << 1)))[52] = item;\n    priv[34] = priv[34] & ~(3 << (idx << 1)) | cond << (idx << 1);\n    if (cond == 0) mPr_SetItemCollectBit(item);\n}\n",
@@ -6892,7 +6892,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.11,
+        "rankSeconds": 0.1,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void setScissorView(s32 *view, s32 *screen) {\n    s32 v0;\n    s32 v1;\n    v0 = screen[1];\n    view[1] = screen[0];\n    view[2] = v0;\n    v1 = screen[3];\n    view[3] = screen[2];\n    view[4] = v1;\n    view[70] = view[70] | 2;\n}\n",
@@ -7069,7 +7069,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.24,
+        "rankSeconds": 0.18,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void Skin_Matrix_MulMatrix(float *mfA, float *mfB, float *dest) {\n    float v0;\n    float v1;\n    float v2;\n    float v3;\n    float v4;\n    float v5;\n    float v6;\n    float v7;\n    float v8;\n    float v9;\n    float v10;\n    float v11;\n    float v12;\n    float v13;\n    float v14;\n    float v15;\n    float v16;\n    float v17;\n    float v18;\n    float v19;\n    float v20;\n    float v21;\n    float v22;\n    float v23;\n    float v24;\n    float v25;\n    float v26;\n    float v27;\n    float v28;\n    float v29;\n    float v30;\n    float v31;\n    float v32;\n    float v33;\n    float v34;\n    float v35;\n    float v36;\n    float v37;\n    float v38;\n    float v39;\n    float v40;\n    float v41;\n    float v42;\n    float v43;\n    float v44;\n    float v45;\n    float v46;\n    float v47;\n    float v48;\n    float v49;\n    float v50;\n    float v51;\n    float v52;\n    float v53;\n    float v54;\n    float v55;\n    float v56;\n    float v57;\n    float v58;\n    float v59;\n    float v60;\n    float v61;\n    float v62;\n    float v63;\n    float v64;\n    float v65;\n    float v66;\n    float v67;\n    float v68;\n    float v69;\n    float v70;\n    float v71;\n    float v72;\n    float v73;\n    float v74;\n    float v75;\n    float v76;\n    float v77;\n    float v78;\n    float v79;\n    v0 = mfA[0];\n    v1 = mfA[4];\n    v2 = v0 * mfB[0];\n    v3 = mfA[8];\n    v4 = v1 * mfB[1];\n    v5 = mfA[12];\n    v6 = v3 * mfB[2];\n    v7 = v5 * mfB[3];\n    dest[0] = v7 + (v6 + (v2 + v4));\n    v8 = v0 * mfB[4];\n    v9 = v1 * mfB[5];\n    v10 = v3 * mfB[6];\n    v11 = v5 * mfB[7];\n    dest[4] = v11 + (v10 + (v8 + v9));\n    v12 = v0 * mfB[8];\n    v13 = v1 * mfB[9];\n    v14 = v3 * mfB[10];\n    v15 = v5 * mfB[11];\n    dest[8] = v15 + (v14 + (v12 + v13));\n    v16 = v0 * mfB[12];\n    v17 = v1 * mfB[13];\n    v18 = v3 * mfB[14];\n    v19 = v5 * mfB[15];\n    dest[12] = v19 + (v18 + (v16 + v17));\n    v20 = mfA[1];\n    v21 = mfA[5];\n    v22 = v20 * mfB[0];\n    v23 = mfA[9];\n    v24 = v21 * mfB[1];\n    v25 = mfA[13];\n    v26 = v23 * mfB[2];\n    v27 = v25 * mfB[3];\n    dest[1] = v27 + (v26 + (v22 + v24));\n    v28 = v20 * mfB[4];\n    v29 = v21 * mfB[5];\n    v30 = v23 * mfB[6];\n    v31 = v25 * mfB[7];\n    dest[5] = v31 + (v30 + (v28 + v29));\n    v32 = v20 * mfB[8];\n    v33 = v21 * mfB[9];\n    v34 = v23 * mfB[10];\n    v35 = v25 * mfB[11];\n    dest[9] = v35 + (v34 + (v32 + v33));\n    v36 = v20 * mfB[12];\n    v37 = v21 * mfB[13];\n    v38 = v23 * mfB[14];\n    v39 = v25 * mfB[15];\n    dest[13] = v39 + (v38 + (v36 + v37));\n    v40 = mfA[2];\n    v41 = mfA[6];\n    v42 = v40 * mfB[0];\n    v43 = mfA[10];\n    v44 = v41 * mfB[1];\n    v45 = mfA[14];\n    v46 = v43 * mfB[2];\n    v47 = v45 * mfB[3];\n    dest[2] = v47 + (v46 + (v42 + v44));\n    v48 = v40 * mfB[4];\n    v49 = v41 * mfB[5];\n    v50 = v43 * mfB[6];\n    v51 = v45 * mfB[7];\n    dest[6] = v51 + (v50 + (v48 + v49));\n    v52 = v40 * mfB[8];\n    v53 = v41 * mfB[9];\n    v54 = v43 * mfB[10];\n    v55 = v45 * mfB[11];\n    dest[10] = v55 + (v54 + (v52 + v53));\n    v56 = v40 * mfB[12];\n    v57 = v41 * mfB[13];\n    v58 = v43 * mfB[14];\n    v59 = v45 * mfB[15];\n    dest[14] = v59 + (v58 + (v56 + v57));\n    v60 = mfA[3];\n    v61 = mfA[7];\n    v62 = v60 * mfB[0];\n    v63 = mfA[11];\n    v64 = v61 * mfB[1];\n    v65 = mfA[15];\n    v66 = v63 * mfB[2];\n    v67 = v65 * mfB[3];\n    dest[3] = v67 + (v66 + (v62 + v64));\n    v68 = v60 * mfB[4];\n    v69 = v61 * mfB[5];\n    v70 = v63 * mfB[6];\n    v71 = v65 * mfB[7];\n    dest[7] = v71 + (v70 + (v68 + v69));\n    v72 = v60 * mfB[8];\n    v73 = v61 * mfB[9];\n    v74 = v63 * mfB[10];\n    v75 = v65 * mfB[11];\n    dest[11] = v75 + (v74 + (v72 + v73));\n    v76 = v60 * mfB[12];\n    v77 = v61 * mfB[13];\n    v78 = v63 * mfB[14];\n    v79 = v65 * mfB[15];\n    dest[15] = v79 + (v78 + (v76 + v77));\n}\n",

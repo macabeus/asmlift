@@ -765,7 +765,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'animate__20PVWPolygonColourInfoFPfR6Colour' — lift: cannot lift 'animate__20PVWPolygonColourInfoFPfR6Colour': 'stfd' at 0xc moves a float through the frame slot '64(r1)', and a float in a frame slot is not modelled */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <animate__20PVWPolygonColourInfoFPfR6Colour>: */\n/*      0:\tmflr    r0 */\n/*      4:\tstw     r0,4(r1) */\n/*      8:\tstwu    r1,-72(r1) */\n/*      c:\tstfd    f31,64(r1) */\n/*     10:\tstfd    f30,56(r1) */\n/*     14:\tstw     r31,52(r1) */\n/*     18:\taddi    r31,r5,0 */\n/*     1c:\tstw     r30,48(r1) */\n/*     20:\tmr      r30,r3 */\n/*     24:\tlwz     r0,4(r3) */\n/*     28:\tcmplwi  r0,0 */\n/*     2c:\tbeq-    100 <animate__20PVWPolygonColourInfoFPfR6Colour+0x100> */\n/*     30:\tcmplwi  r4,0 */\n/*     34:\tbeq-    84 <animate__20PVWPolygonColourInfoFPfR6Colour+0x84> */\n/*     38:\tstw     r0,44(r1) */\n/*     3c:\tlis     r0,17200 */\n/*     40:\tlfs     f31,0(r4) */\n/*     44:\tstw     r0,40(r1) */\n/*     48:\tlfd     f1,0(0) */\n/*   \t\t\t4a: R_PPC_EMB_SDA21\t@406 */\n/*     4c:\tfabs    f2,f31 */\n/*     50:\tlfd     f0,40(r1) */\n/*     54:\tfsubs   f30,f0,f1 */\n/*     58:\tfabs    f0,f30 */\n/*     5c:\tfcmpo   cr0,f0,f2 */\n/*     60:\tble-    68 <animate__20PVWPolygonColourInfoFPfR6Colour+0x68> */\n/*     64:\tb       7c <animate__20PVWPolygonColourInfoFPfR6Colour+0x7c> */\n/*     68:\tfdivs   f1,f31,f30 */\n/*     6c:\tbl      6c <animate__20PVWPolygonColourInfoFPfR6Colour+0x6c> */\n/*   \t\t\t6c: R_PPC_REL24\t__cvt_dbl_usll */\n/*     70:\tbl      70 <animate__20PVWPolygonColourInfoFPfR6Colour+0x70> */\n/*   \t\t\t70: R_PPC_REL24\t__cvt_sll_flt */\n/*     74:\tfmuls   f0,f30,f1 */\n/*     78:\tfsubs   f31,f31,f0 */\n/*     7c:\tstfs    f31,28(r30) */\n/*     80:\tb       e0 <animate__20PVWPolygonColourInfoFPfR6Colour+0xe0> */\n/*     84:\tlfs     f1,0(0) */\n/*   \t\t\t86: R_PPC_EMB_SDA21\t@403 */\n/*     88:\tlis     r0,17200 */\n/*     8c:\tlfs     f0,8(r30) */\n/*     90:\tlwz     r3,0(0) */\n/*   \t\t\t92: R_PPC_EMB_SDA21\tgsys */\n/*     94:\tfmuls   f1,f1,f0 */\n/*     98:\tlfs     f2,28(r30) */\n/*     9c:\tlfs     f0,652(r3) */\n/*     a0:\tfmuls   f0,f1,f0 */\n/*     a4:\tfadds   f0,f2,f0 */\n/*     a8:\tstfs    f0,28(r30) */\n/*     ac:\tlwz     r3,4(r30) */\n/*     b0:\tlfd     f1,0(0) */\n/*   \t\t\tb2: R_PPC_EMB_SDA21\t@406 */\n/*     b4:\taddi    r3,r3,-1 */\n/*     b8:\tlfs     f2,28(r30) */\n/*     bc:\tstw     r3,44(r1) */\n/*     c0:\tstw     r0,40(r1) */\n/*     c4:\tlfd     f0,40(r1) */\n/*     c8:\tfsubs   f0,f0,f1 */\n/*     cc:\tfcmpo   cr0,f2,f0 */\n/*     d0:\tcror    eq,gt,eq */\n/*     d4:\tbne-    e0 <animate__20PVWPolygonColourInfoFPfR6Colour+0xe0> */\n/*     d8:\tlfs     f0,0(0) */\n/*   \t\t\tda: R_PPC_EMB_SDA21\t@404 */\n/*     dc:\tstfs    f0,28(r30) */\n/*     e0:\tlfs     f1,28(r30) */\n/*     e4:\taddi    r4,r31,0 */\n/*     e8:\taddi    r3,r30,12 */\n/*     ec:\tbl      ec <animate__20PVWPolygonColourInfoFPfR6Colour+0xec> */\n/*   \t\t\tec: R_PPC_REL24\textract__17PVWColourAnimInfoFfR6Colour */\n/*     f0:\tlfs     f1,28(r30) */\n/*     f4:\taddi    r4,r31,0 */\n/*     f8:\taddi    r3,r30,20 */\n/*     fc:\tbl      fc <animate__20PVWPolygonColourInfoFPfR6Colour+0xfc> */\n/*   \t\t\tfc: R_PPC_REL24\textract__16PVWAlphaAnimInfoFfR6Colour */\n/*    100:\tlwz     r0,76(r1) */\n/*    104:\tlfd     f31,64(r1) */\n/*    108:\tlfd     f30,56(r1) */\n/*    10c:\tlwz     r31,52(r1) */\n/*    110:\tlwz     r30,48(r1) */\n/*    114:\taddi    r1,r1,72 */\n/*    118:\tmtlr    r0 */\n/*    11c:\tblr */\nvoid animate__20PVWPolygonColourInfoFPfR6Colour(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'animate__20PVWPolygonColourInfoFPfR6Colour': 'stfd' at 0xc moves a float through the frame slot '64(r1)', and a float in a frame slot is not modelled\");\n}\n",
+        "source": "/* asmlift could not decompile 'animate__20PVWPolygonColourInfoFPfR6Colour' — lift: cannot lift 'animate__20PVWPolygonColourInfoFPfR6Colour': 'stfd' at 0xc saves the callee-saved f31 to the frame slot '64(r1)' before the body names it, and saving and restoring a callee-saved floating-point register is not modelled */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <animate__20PVWPolygonColourInfoFPfR6Colour>: */\n/*      0:\tmflr    r0 */\n/*      4:\tstw     r0,4(r1) */\n/*      8:\tstwu    r1,-72(r1) */\n/*      c:\tstfd    f31,64(r1) */\n/*     10:\tstfd    f30,56(r1) */\n/*     14:\tstw     r31,52(r1) */\n/*     18:\taddi    r31,r5,0 */\n/*     1c:\tstw     r30,48(r1) */\n/*     20:\tmr      r30,r3 */\n/*     24:\tlwz     r0,4(r3) */\n/*     28:\tcmplwi  r0,0 */\n/*     2c:\tbeq-    100 <animate__20PVWPolygonColourInfoFPfR6Colour+0x100> */\n/*     30:\tcmplwi  r4,0 */\n/*     34:\tbeq-    84 <animate__20PVWPolygonColourInfoFPfR6Colour+0x84> */\n/*     38:\tstw     r0,44(r1) */\n/*     3c:\tlis     r0,17200 */\n/*     40:\tlfs     f31,0(r4) */\n/*     44:\tstw     r0,40(r1) */\n/*     48:\tlfd     f1,0(0) */\n/*   \t\t\t4a: R_PPC_EMB_SDA21\t@406 */\n/*     4c:\tfabs    f2,f31 */\n/*     50:\tlfd     f0,40(r1) */\n/*     54:\tfsubs   f30,f0,f1 */\n/*     58:\tfabs    f0,f30 */\n/*     5c:\tfcmpo   cr0,f0,f2 */\n/*     60:\tble-    68 <animate__20PVWPolygonColourInfoFPfR6Colour+0x68> */\n/*     64:\tb       7c <animate__20PVWPolygonColourInfoFPfR6Colour+0x7c> */\n/*     68:\tfdivs   f1,f31,f30 */\n/*     6c:\tbl      6c <animate__20PVWPolygonColourInfoFPfR6Colour+0x6c> */\n/*   \t\t\t6c: R_PPC_REL24\t__cvt_dbl_usll */\n/*     70:\tbl      70 <animate__20PVWPolygonColourInfoFPfR6Colour+0x70> */\n/*   \t\t\t70: R_PPC_REL24\t__cvt_sll_flt */\n/*     74:\tfmuls   f0,f30,f1 */\n/*     78:\tfsubs   f31,f31,f0 */\n/*     7c:\tstfs    f31,28(r30) */\n/*     80:\tb       e0 <animate__20PVWPolygonColourInfoFPfR6Colour+0xe0> */\n/*     84:\tlfs     f1,0(0) */\n/*   \t\t\t86: R_PPC_EMB_SDA21\t@403 */\n/*     88:\tlis     r0,17200 */\n/*     8c:\tlfs     f0,8(r30) */\n/*     90:\tlwz     r3,0(0) */\n/*   \t\t\t92: R_PPC_EMB_SDA21\tgsys */\n/*     94:\tfmuls   f1,f1,f0 */\n/*     98:\tlfs     f2,28(r30) */\n/*     9c:\tlfs     f0,652(r3) */\n/*     a0:\tfmuls   f0,f1,f0 */\n/*     a4:\tfadds   f0,f2,f0 */\n/*     a8:\tstfs    f0,28(r30) */\n/*     ac:\tlwz     r3,4(r30) */\n/*     b0:\tlfd     f1,0(0) */\n/*   \t\t\tb2: R_PPC_EMB_SDA21\t@406 */\n/*     b4:\taddi    r3,r3,-1 */\n/*     b8:\tlfs     f2,28(r30) */\n/*     bc:\tstw     r3,44(r1) */\n/*     c0:\tstw     r0,40(r1) */\n/*     c4:\tlfd     f0,40(r1) */\n/*     c8:\tfsubs   f0,f0,f1 */\n/*     cc:\tfcmpo   cr0,f2,f0 */\n/*     d0:\tcror    eq,gt,eq */\n/*     d4:\tbne-    e0 <animate__20PVWPolygonColourInfoFPfR6Colour+0xe0> */\n/*     d8:\tlfs     f0,0(0) */\n/*   \t\t\tda: R_PPC_EMB_SDA21\t@404 */\n/*     dc:\tstfs    f0,28(r30) */\n/*     e0:\tlfs     f1,28(r30) */\n/*     e4:\taddi    r4,r31,0 */\n/*     e8:\taddi    r3,r30,12 */\n/*     ec:\tbl      ec <animate__20PVWPolygonColourInfoFPfR6Colour+0xec> */\n/*   \t\t\tec: R_PPC_REL24\textract__17PVWColourAnimInfoFfR6Colour */\n/*     f0:\tlfs     f1,28(r30) */\n/*     f4:\taddi    r4,r31,0 */\n/*     f8:\taddi    r3,r30,20 */\n/*     fc:\tbl      fc <animate__20PVWPolygonColourInfoFPfR6Colour+0xfc> */\n/*   \t\t\tfc: R_PPC_REL24\textract__16PVWAlphaAnimInfoFfR6Colour */\n/*    100:\tlwz     r0,76(r1) */\n/*    104:\tlfd     f31,64(r1) */\n/*    108:\tlfd     f30,56(r1) */\n/*    10c:\tlwz     r31,52(r1) */\n/*    110:\tlwz     r30,48(r1) */\n/*    114:\taddi    r1,r1,72 */\n/*    118:\tmtlr    r0 */\n/*    11c:\tblr */\nvoid animate__20PVWPolygonColourInfoFPfR6Colour(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'animate__20PVWPolygonColourInfoFPfR6Colour': 'stfd' at 0xc saves the callee-saved f31 to the frame slot '64(r1)' before the body names it, and saving and restoring a callee-saved floating-point register is not modelled\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -795,7 +795,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'animate__20PVWPolygonColourInfoFPfR6Colour': 'stfd' at 0xc moves a float through the frame slot '64(r1)', and a float in a frame slot is not modelled"
+          "lift: cannot lift 'animate__20PVWPolygonColourInfoFPfR6Colour': 'stfd' at 0xc saves the callee-saved f31 to the frame slot '64(r1)' before the body names it, and saving and restoring a callee-saved floating"
         ]
       },
       "m2c": {
@@ -1638,7 +1638,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.18,
+        "rankSeconds": 0.17,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 countAKeys__8AnimInfoFv(s32 *a0) {\n    s32 *v0;\n    s32 result;\n    v0 = (s32 *)a0[17];\n    result = 0;\n    while (v0 != a0 + 14) {\n        v0 = (s32 *)v0[3];\n        result++;\n    }\n    return result;\n}\n",
@@ -2180,7 +2180,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.17,
+        "rankSeconds": 0.2,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 doDoAI__4PikiFv(void) {\n    switch (getState__4PikiFv()) {\n        case 0:\n        case 14:\n        case 18:\n        case 20:\n        case 21:\n            return 1;\n        case 1:\n        case 2:\n        case 3:\n        case 4:\n        case 5:\n        case 6:\n        case 7:\n        case 8:\n        case 9:\n        case 10:\n        case 11:\n        case 12:\n        case 13:\n        case 15:\n        case 16:\n        case 17:\n        case 19:\n            return 0;\n        default:\n            return 0;\n    }\n}\n",
@@ -3186,7 +3186,7 @@
             "withheld": 424
           }
         },
-        "rankSeconds": 12.73,
+        "rankSeconds": 7.56,
         "withheldCandidates": [
           {
             "variations": [
@@ -8995,7 +8995,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.13,
+        "rankSeconds": 0.11,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 getFlag__11ResultFlagsFi(s32 *a0, u32 a1) {\n    s32 v0;\n    v0 = ((s32 *)a0[18])[a1];\n    return *(u8 *)(a0[2] + (v0 >> 2)) >> (v0 - (v0 >> 2 << 2) << 1) & 3;\n}\n",
@@ -9542,7 +9542,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.26,
+        "rankSeconds": 0.15,
         "symbolsUsed": [
           {
             "name": "gameflow"
@@ -10091,7 +10091,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii' — lift: cannot lift 'init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii': incoming stack argument 10 is read beside the floating-point argument in f1 — which words that argument takes ahead of the stack words is not modelled */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii>: */\n/*      0:\tmflr    r0 */\n/*      4:\tcmpwi   r8,4 */\n/*      8:\tstw     r0,4(r1) */\n/*      c:\tstwu    r1,-72(r1) */\n/*     10:\tstmw    r27,52(r1) */\n/*     14:\tmr      r27,r3 */\n/*     18:\tlwz     r30,80(r1) */\n/*     1c:\taddi    r28,r9,0 */\n/*     20:\tlwz     r31,84(r1) */\n/*     24:\taddi    r29,r10,0 */\n/*     28:\tstb     r5,32(r3) */\n/*     2c:\tbgt-    a4 <init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii+0xa4> */\n/*     30:\tstw     r4,20(r27) */\n/*     34:\tstw     r6,24(r27) */\n/*     38:\tstw     r7,28(r27) */\n/*     3c:\tstfs    f1,16(r27) */\n/*     40:\tstw     r8,12(r27) */\n/*     44:\tlwz     r0,12(r27) */\n/*     48:\tslwi    r3,r0,2 */\n/*     4c:\tbl      4c <init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii+0x4c> */\n/*   \t\t\t4c: R_PPC_REL24\talloc__6SystemFUl */\n/*     50:\tstw     r3,8(r27) */\n/*     54:\tlwz     r0,12(r27) */\n/*     58:\tcmpwi   r0,0 */\n/*     5c:\tble-    68 <init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii+0x68> */\n/*     60:\tlwz     r3,8(r27) */\n/*     64:\tstw     r28,0(r3) */\n/*     68:\tlwz     r0,12(r27) */\n/*     6c:\tcmpwi   r0,1 */\n/*     70:\tble-    7c <init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii+0x7c> */\n/*     74:\tlwz     r3,8(r27) */\n/*     78:\tstw     r29,4(r3) */\n/*     7c:\tlwz     r0,12(r27) */\n/*     80:\tcmpwi   r0,2 */\n/*     84:\tble-    90 <init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii+0x90> */\n/*     88:\tlwz     r3,8(r27) */\n/*     8c:\tstw     r30,8(r3) */\n/*     90:\tlwz     r0,12(r27) */\n/*     94:\tcmpwi   r0,3 */\n/*     98:\tble-    a4 <init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii+0xa4> */\n/*     9c:\tlwz     r3,8(r27) */\n/*     a0:\tstw     r31,12(r3) */\n/*     a4:\tlmw     r27,52(r1) */\n/*     a8:\tlwz     r0,76(r1) */\n/*     ac:\taddi    r1,r1,72 */\n/*     b0:\tmtlr    r0 */\n/*     b4:\tblr */\nvoid init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii': incoming stack argument 10 is read beside the floating-point argument in f1 — which words that argument takes ahead of the stack words is not modelled\");\n}\n",
+        "source": "/* asmlift could not decompile 'init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii' — lift: cannot lift 'init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii': 'stfs' moves a float and 'bl' at 0x4c makes a call — the floating-point registers a call reads, returns in and destroys are not modelled */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii>: */\n/*      0:\tmflr    r0 */\n/*      4:\tcmpwi   r8,4 */\n/*      8:\tstw     r0,4(r1) */\n/*      c:\tstwu    r1,-72(r1) */\n/*     10:\tstmw    r27,52(r1) */\n/*     14:\tmr      r27,r3 */\n/*     18:\tlwz     r30,80(r1) */\n/*     1c:\taddi    r28,r9,0 */\n/*     20:\tlwz     r31,84(r1) */\n/*     24:\taddi    r29,r10,0 */\n/*     28:\tstb     r5,32(r3) */\n/*     2c:\tbgt-    a4 <init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii+0xa4> */\n/*     30:\tstw     r4,20(r27) */\n/*     34:\tstw     r6,24(r27) */\n/*     38:\tstw     r7,28(r27) */\n/*     3c:\tstfs    f1,16(r27) */\n/*     40:\tstw     r8,12(r27) */\n/*     44:\tlwz     r0,12(r27) */\n/*     48:\tslwi    r3,r0,2 */\n/*     4c:\tbl      4c <init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii+0x4c> */\n/*   \t\t\t4c: R_PPC_REL24\talloc__6SystemFUl */\n/*     50:\tstw     r3,8(r27) */\n/*     54:\tlwz     r0,12(r27) */\n/*     58:\tcmpwi   r0,0 */\n/*     5c:\tble-    68 <init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii+0x68> */\n/*     60:\tlwz     r3,8(r27) */\n/*     64:\tstw     r28,0(r3) */\n/*     68:\tlwz     r0,12(r27) */\n/*     6c:\tcmpwi   r0,1 */\n/*     70:\tble-    7c <init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii+0x7c> */\n/*     74:\tlwz     r3,8(r27) */\n/*     78:\tstw     r29,4(r3) */\n/*     7c:\tlwz     r0,12(r27) */\n/*     80:\tcmpwi   r0,2 */\n/*     84:\tble-    90 <init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii+0x90> */\n/*     88:\tlwz     r3,8(r27) */\n/*     8c:\tstw     r30,8(r3) */\n/*     90:\tlwz     r0,12(r27) */\n/*     94:\tcmpwi   r0,3 */\n/*     98:\tble-    a4 <init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii+0xa4> */\n/*     9c:\tlwz     r3,8(r27) */\n/*     a0:\tstw     r31,12(r3) */\n/*     a4:\tlmw     r27,52(r1) */\n/*     a8:\tlwz     r0,76(r1) */\n/*     ac:\taddi    r1,r1,72 */\n/*     b0:\tmtlr    r0 */\n/*     b4:\tblr */\nvoid init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii': 'stfs' moves a float and 'bl' at 0x4c makes a call — the floating-point registers a call reads, returns in and destroys are not modelled\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -10121,7 +10121,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii': incoming stack argument 10 is read beside the floating-point argument in f1 — which words that argument takes ahead of the"
+          "lift: cannot lift 'init__18TAIAeffCloudOfDustFQ29EffectMgr12effTypeTablebiifiiiii': 'stfs' moves a float and 'bl' at 0x4c makes a call — the floating-point registers a call reads, returns in and destroys ar"
         ]
       },
       "m2c": {
@@ -10618,7 +10618,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.14,
+        "rankSeconds": 0.1,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 inside__5KRectFR8Vector3f(float *a0, float *a1) {\n    if (a1[0] >= a0[0] && a1[0] <= a0[0] + a0[3] + a0[6] && a1[2] >= a0[2] && a1[2] <= a0[2] + a0[5] + a0[8]) {\n        return 1;\n    } else {\n        return 0;\n    }\n}\n",
@@ -11866,7 +11866,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.43,
+        "rankSeconds": 0.62,
         "symbolsUsed": [
           {
             "name": "kanji_convert_table"
@@ -12536,7 +12536,7 @@
         },
         "fanNotCompiled": 492,
         "fanNotCompiledDigest": "8892d6c5757b46e1",
-        "rankSeconds": 7.67,
+        "rankSeconds": 6.63,
         "source": "u8 * setMatMatrices__11DGXGraphicsFP8Materiali(s32 *a0, s32 *a1, s32 a2) {\n    s32 v4;\n    s32 v6;\n    u8 *v9;\n    u8 *v7;\n    u32 i;\n    s32 v1;\n    s32 v3;\n    s32 v2;\n    u8 *result;\n    s32 v0;\n    s32 v5;\n    s32 v8;\n    if (a1[32] != 0) {\n        v0 = 1;\n    } else {\n        v0 = 0;\n    }\n    a0[201] = v0 & 0xff;\n    result = GXSetNumTexGens(a1[30] & 0xff);\n    v1 = 0;\n    v2 = 0;\n    v3 = 30;\n    for (i = 0; i < a1[30]; i++) {\n        v4 = a1[34];\n        if (((u8 *)(v4 + v1))[3] != 10) {\n            v5 = v3;\n        } else {\n            v5 = 60;\n        }\n        GXSetTexCoordGen2(*(u8 *)(v4 + v1), ((u8 *)(v4 + v1))[1], ((u8 *)(v4 + v1))[2], v5, 0, 125);\n        if (*(u8 *)(a1[34] + (v1 + 1)) == 1) {\n            v6 = a1[33];\n            v7 = (u8 *)(v6 + v2);\n            switch (((u8 *)(v6 + v2))[20]) {\n                case 10:\n                    v8 = 60;\n                    v9 = GXLoadTexMtxImm(v6 + v2 + 92, v8, 1);\n                    if (a0[201] != 0) {\n                        v7 = (u8 *)a1[34];\n                        if (*(v7 + (v1 + 2)) == 1) {\n                            a0[247] = v3;\n                            v3 = v3 + a1[32] * a2 * 3;\n                        } else {\n                            v9 = v7;\n                            v7 = v9;\n                            v3 += 3;\n                        }\n                    } else {\n                        v7 = v9;\n                        v3 += 3;\n                    }\n                    break;\n                case 255:\n                    break;\n                default:\n                    v8 = v3;\n                    v9 = GXLoadTexMtxImm(v6 + v2 + 92, v8, 1);\n                    if (a0[201] != 0) {\n                        v7 = (u8 *)a1[34];\n                        if (*(v7 + (v1 + 2)) == 1) {\n                            a0[247] = v3;\n                            v3 = v3 + a1[32] * a2 * 3;\n                        } else {\n                            v9 = v7;\n                            v7 = v9;\n                            v3 += 3;\n                        }\n                    } else {\n                        v7 = v9;\n                        v3 += 3;\n                    }\n            }\n            v2 += 156;\n        } else {\n            v7 = (u8 *)a1[34];\n        }\n        result = v7;\n        v1 += 4;\n    }\n    return result;\n}\n",
         "score": null,
         "maxScore": null,
@@ -12721,7 +12721,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.21,
+        "rankSeconds": 0.3,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 stringDup__9StdSystemFPc(u32 a0) {\n    s32 v0;\n    s32 result;\n    v0 = strlen((const char *)a0);\n    result = alloc__6SystemFUl(v0 + 1);\n    memcpy((void *)result, (const void *)a0, v0 + 1);\n    return result;\n}\n",
@@ -12920,7 +12920,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.07,
+        "rankSeconds": 0.08,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "u8 * updateID__4ID32Fv(u8 *a0) {\n    a0[0] = a0[4];\n    a0[1] = a0[5];\n    a0[2] = a0[6];\n    a0[3] = a0[7];\n    return a0;\n}\n",
