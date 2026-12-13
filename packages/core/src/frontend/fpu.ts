@@ -110,6 +110,16 @@ export interface FpAccess {
  *  folded an `sp` float store into slot SSA, as MIPS folds an `sp` word store, would hide it, and a
  *  float written to the return home beside it would be read as the result.
  *
+ *  WHAT THAT COSTS, ON PURPOSE: a float returned THROUGH the frame declines. IDO -O1 compiles
+ *  `float cx2(float a, float b){ float c = a * b; return c; }` to `mul.s $f4,$f12,$f14; swc1
+ *  $f4,4(sp); lwc1 $f0,4(sp)`, and `$f0` then holds a load, which `settleReturnHome` never takes as
+ *  computed only to be returned, with nothing in `v0`. Forwarding the reload to the stored value
+ *  does not lift it: the store op still reads the product, so the product is not return-only either
+ *  (`fpu-lift.test.ts` pins both). What would lift it and keep `dm` sound is the other reading: fold
+ *  the frame access into slot SSA AND tell `readFloatHome` that a float reached the frame, so that
+ *  `leaves` holds without a store op. That is a frontend decision, measured where a compiler keeps
+ *  float locals in the frame (IDO -O1, and -O0 code such as the bench's mwcc `-O0,p` units).
+ *
  *  A load's result is typed the function's float. The address stays as the frontend left it:
  *  recovery types a 4-byte access's base `s32 *`, or an integer where a compare reads it, and rule
  *  4 then refuses the access until a pass types the pointee a float. */
