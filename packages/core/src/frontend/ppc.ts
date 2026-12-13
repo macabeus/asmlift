@@ -102,7 +102,7 @@ import {
 } from './frame-objects';
 import { type Frontend, type LiftOptions, type OwnDeclaration, ownDeclarationOf } from './frontend';
 import { gasIntLiteral } from './gas-int';
-import { makeHighHalves } from './high-half';
+import { type HighHalfInfo, makeHighHalves } from './high-half';
 import {
   type HoistedDispatch,
   type IdiomLeft,
@@ -2455,13 +2455,17 @@ function liftOnce(
       }
       return { base: emitGaddr(spellableSym(ins)), off: ins.reloc.addend };
     };
-    // The base value + byte offset of a displacement memory operand: a small-data global, or an
-    // ordinary register base. Read BEFORE a store's source register, because read order decides
+    // The base value + byte offset of a displacement memory operand: a small-data global, a global
+    // whose `@l` half is the displacement, or an ordinary register base. Read BEFORE a store's source register, because read order decides
     // block-parameter layout.
     const memOperand = (ins: Instr, mem: string, width: number): { base: Value; off: number } => {
       const sda = sdaAccess(ins, mem);
       if (sda) {
         return sda;
+      }
+      const lo = loHalfAccess(ins, mem);
+      if (lo) {
+        return lo;
       }
       const local = inLocalArea(ins, mem, width);
       if (local !== undefined) {
@@ -2489,20 +2493,51 @@ function liftOnce(
     // pair split across a diamond even when BOTH paths carry the same half. Over a 29,850-function
     // sweep this refusal has 0 inhabitants (`assertNoneEscaped` has 113), so the residual is
     // written down rather than built.
-    const foldLoHalf = (ins: Instr, rHi: string, imm: string): Value => {
+    const foldLoHalf = (ins: Instr, rHi: string, imm: string): Value =>
+      emitGaddr(pairLoHalf(ins, rHi, `immediate is '${imm}'`, parseImm(imm)).sym);
+    /** THE PAIR PROOF both `@l` consumers share: `ins` carries the low half, `rHi` must hold the very
+     *  placeholder a `lis` of the same symbol and addend defined, and the field the low half lands in
+     *  (`placeholder`, printed as `field`) must be the 0 the relocation fills at link. */
+    const pairLoHalf = (ins: Instr, rHi: string, field: string, placeholder: number): HighHalfInfo => {
       relocTaken = true;
       const lo = ins.reloc!;
-      if (parseImm(imm) !== 0) {
+      if (placeholder !== 0) {
         throw new PpcUnsupportedError(
-          `${relocSite(ins)} carries the '@l' half of '${lo.sym}' but its immediate is '${imm}', ` +
+          `${relocSite(ins)} carries the '@l' half of '${lo.sym}' but its ${field}, ` +
             `not the expected 0 placeholder`,
         );
       }
       // The per-ISA rest of the match: PowerPC is RELA, so the two records must agree on the addend
       // as well as the symbol — two `@ha`/`@l` pairs into the same array at different offsets are
       // different addresses.
-      const hi = highHalves.pair(relocSite(ins), rHi, readVar(rHi, bi), lo.sym, (h) => h.addend === lo.addend);
-      return emitGaddr(hi.sym);
+      return highHalves.pair(relocSite(ins), rHi, readVar(rHi, bi), lo.sym, (h) => h.addend === lo.addend);
+    };
+    // `lwz rD,SYM@l(rHi)` — the LOW half in the DISPLACEMENT of a load or store, completing a `lis
+    // rHi,SYM@ha`: the access is to `SYM` plus the relocation's addend, the same address `addi
+    // rB,rHi,SYM@l` then `lwz rD,0(rB)` forms. mwcc reads a scalar global this way wherever small
+    // data is off (`-sdata 0`), and its float constants too. The pair is proven as `foldLoHalf`
+    // proves it, and the printed displacement is the placeholder. A base of r0 is the literal 0 in
+    // this field and r1 is the frame, so neither holds a half; a jump table's half (`tableBases`) is
+    // read only through its dispatch, and its word through a displacement refuses.
+    const loHalfAccess = (ins: Instr, mem: string): { base: Value; off: number } | null => {
+      if (ins.reloc?.type !== 'R_PPC_ADDR16_LO') {
+        return null;
+      }
+      const { off, base } = parseMem(mem);
+      if (!isReg(base) || base === 'r0' || base === 'r1') {
+        throw new PpcUnsupportedError(
+          `${relocSite(ins)} carries the '@l' half of '${ins.reloc.sym}' but its base is '${mem}', ` +
+            `which holds no high half`,
+        );
+      }
+      if (tableBases.wants({ sym: ins.reloc.sym, addend: ins.reloc.addend })) {
+        throw new PpcUnsupportedError(
+          `${relocSite(ins)} reads the jump table '${ins.reloc.sym}' through a displacement, which only ` +
+            `its dispatch is modelled to read`,
+        );
+      }
+      const hi = pairLoHalf(ins, base, `displacement is '${mem}'`, off);
+      return { base: emitGaddr(hi.sym), off: hi.addend | 0 };
     };
     /** `addi rD,rHi,SYM@l` completing the base of a jump table a dispatch reads from outside its
      *  block: the pair is proven as `foldLoHalf` proves it, and rD holds the table base. */
@@ -3136,13 +3171,11 @@ function liftOnce(
             break;
           }
           // `addi rD,rHi,SYM@l` completes the address a `lis` began: rD = &SYM (+ the relocation's
-          // addend). It is the only `@l` consumer modelled here, and an update form's `@l`
-          // displacement reaches it as the `addi` that advances its base (`withUpdate`). The others —
-          // `ori`, `addic`, and the `@l`-in-a-displacement form of a PLAIN load or store (1,935
-          // integer load/store sites across the three checkouts, plus the float loads) — are left
-          // unbuilt per docs/level-tower.md's "earn the level": no row in this benchmark reaches
-          // them. Each refuses at its own guard, and a high half none of them consumed is caught
-          // by `readReg` or by the dangling-`@ha` check.
+          // addend). An update form's `@l` displacement reaches it as the `addi` that advances its
+          // base (`withUpdate`); a plain load or store's is completed in place (`loHalfAccess`). The
+          // others — `ori`, `addic` — are left unbuilt per docs/level-tower.md's "earn the level":
+          // no row in this benchmark reaches them. Each refuses at its own guard, and a high half
+          // none of them consumed is caught by `readReg` or by the dangling-`@ha` check.
           if (mnem === 'addi' && ins.reloc?.type === 'R_PPC_ADDR16_LO') {
             const base = parseImm(t) === 0 ? foldTableBase(ins, s) : null;
             if (base !== null) {
