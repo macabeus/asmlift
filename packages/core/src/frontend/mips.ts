@@ -2245,6 +2245,9 @@ function liftOnce(
   /** The single literal an `mtc1` of a constant word wrote, to the word itself, which a WORD read of
    *  the register (`mfc1`, `cvt.s.w`) finds instead (`emitFpMove`). */
   const literalWords = new Map<Value, Value>();
+  // The symbol each address a `%lo` completed is the address of, for the float literal gate
+  // (`refuseFloatLiteralRead`).
+  const addressOf = new Map<Value, string>();
   /** The `mtc1`s that wrote a single literal (`emitFpMove`), whose write of the float home is float
    *  work a compiler deletes when nothing reads it (`homeTouchesOf`). */
   const literalMoves = new Set<Instr>();
@@ -2278,6 +2281,7 @@ function liftOnce(
     const emitGaddr = (sym: string): Value => {
       const g = mkValue(T.unk(32));
       ops.push(mkOp('gaddr', { results: [g], attrs: { sym } }));
+      addressOf.set(g, sym);
       return g;
     };
     const read = (r: string): Value => {
@@ -3041,7 +3045,7 @@ function liftOnce(
             ? `'${sym}', which no symbol table places in a section`
             : `'${sym}' in '${section}'`;
       throw new FrontendUnsupportedError(
-        `${site(ins)} loads a float from ${where}, which may be a compiler's float literal — a literal read ` +
+        `${site(ins)} loads a float from ${where}: it may be a compiler's float literal, and a literal read ` +
           'from memory is not modelled',
       );
     };
@@ -3051,7 +3055,8 @@ function liftOnce(
       !instrs.some((o) => o.addr < ins.addr && o.ops.some((t) => fpPairKey(t) === key));
     const fpAddress = (ins: Instr, bytes: number, key: string): { base: Value; off: number } => {
       const mem = ins.ops[1] ?? '';
-      if (FP_MEMORY[ins.mnemonic].kind === 'load' && ins.reloc?.type === 'R_MIPS_LO16') {
+      const load = FP_MEMORY[ins.mnemonic].kind === 'load';
+      if (load && ins.reloc?.type === 'R_MIPS_LO16') {
         refuseFloatLiteralRead(ins, ins.reloc.sym);
       }
       const g = globalBase(ins, mem);
@@ -3071,7 +3076,18 @@ function liftOnce(
         );
       }
       const at = frameAccess(ins, base, off, bytes);
-      return at !== undefined ? { base: at, off: 0 } : { base: read(base), off };
+      if (at !== undefined) {
+        return { base: at, off: 0 };
+      }
+      // …and a load through a symbol's address an `addiu %lo` completed first (`lui v0,%hi(g);
+      // addiu v0,v0,%lo(g); lwc1 $f4,0(v0)`, IDO's spelling where it reuses the address) asks the
+      // same of that symbol.
+      const held = read(base);
+      const sym = addressOf.get(held);
+      if (load && sym !== undefined) {
+        refuseFloatLiteralRead(ins, sym);
+      }
+      return { base: held, off };
     };
     const emitFpMemory = (ins: Instr) => {
       const m = FP_MEMORY[ins.mnemonic];
@@ -3123,6 +3139,7 @@ function liftOnce(
       }
       const v = mkValue(T.unk(32));
       ops.push(mkOp('add', { operands: [g, index], results: [v] }));
+      addressOf.set(v, ins.reloc!.sym);
       return { base: v, off };
     };
     /** The byte offset into its symbol of the address the `%lo` at `ins` completes, the pair proven,

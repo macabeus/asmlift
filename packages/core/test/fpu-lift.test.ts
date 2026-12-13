@@ -1955,7 +1955,7 @@ describe('MIPS: the float loads and stores', () => {
       true,
     );
     expect(() => mipsAt('k', k, MIPS_IDO, { asmData })).toThrow(
-      /'lwc1' at 0x4 loads a float from the section '\.rodata', which may be a compiler's float literal/,
+      /'lwc1' at 0x4 loads a float from the section '\.rodata': it may be a compiler's float literal/,
     );
     const lit = splat('kl', [
       'lui         $at, %hi(D_80001000)',
@@ -1966,6 +1966,28 @@ describe('MIPS: the float loads and stores', () => {
     expect(() => decompile('kl', lit, MIPS_IDO)).toThrow(
       /loads a float from 'D_80001000', which no symbol table places in a section/,
     );
+  });
+
+  // …and so does one through the symbol's address an `addiu %lo` completed first, IDO's spelling
+  // where it keeps the address (`lui v0,%hi(g); addiu v0,v0,%lo(g); lwc1 $f4,0(v0)`), while an
+  // extern read that way lifts.
+  test('a float load through an addiu-completed address asks the same of its symbol', () => {
+    const body = (sym: string) =>
+      splat(sym, [
+        `lui         $v0, %hi(${sym === 'ka' ? 'D_80001000' : 'gx'})`,
+        `addiu       $v0, $v0, %lo(${sym === 'ka' ? 'D_80001000' : 'gx'})`,
+        'lwc1        $ft0, 4($v0)',
+        'jr          $ra',
+        'mul.s       $fv0, $fa0, $ft0',
+      ]);
+    expect(() => decompile('ka', body('ka'), MIPS_IDO)).toThrow(
+      /'lwc1' at 0x80000008 loads a float from 'D_80001000', which no symbol table places in a section/,
+    );
+    const asmData = parseAsmData('', '', 'SYMBOL TABLE:\n00000000       O *UND*\t00000004 gx\n', true);
+    expect(
+      decompile('kx', body('kx'), MIPS_IDO, { asmData, ownContextProto: { returns: 'float', params: ['float'] } })
+        .source,
+    ).toContain('((float *)&gx)[1]');
   });
 
   // …while a STORE to the same kind of name lifts: a word the function writes is no literal.
