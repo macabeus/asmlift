@@ -245,11 +245,14 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
   // dominating-only spelling `/merge-home` offered before it reached arm defaults is lost
   // (`pokeemerald:GetMoveTarget`, 232 with it, 234 without). Only beside `/merge-home`, and gated
   // on the restricted set being neither empty nor the whole scope, so it adds a candidate only
-  // where it builds a third tree.
+  // where it builds a third tree. The same predicate gates the shared lift too: a perLiftGate filters
+  // only after the chain is built, and an entry with no sharedGate grows every function's chain,
+  // which runs the largest real rows' enumeration out of heap.
   {
     flag: 'mergeAbove',
     name: 'merge-above',
     options: (on) => ({ homeMergeFeedsAboveOnly: on }),
+    sharedGate: (sharedLift) => hasMergeFeedHomeAbove(sharedLift),
     perLiftGate: hasMergeFeedHomeAbove,
     beside: 'mergeHome',
     strip: true,
