@@ -878,7 +878,8 @@ describe('the st3 class, with the float store decoded', () => {
     expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'load' moves a f32 through a .* that holds none at 0/);
   });
 
-  // A FLOAT RETURNED THROUGH THE FRAME DECLINES, by the frame contract (`fpMemoryOp`). IDO 7.1 at
+  // A FLOAT RETURNED THROUGH THE FRAME DECLINES: a reload in the float home is no value computed
+  // only to be returned (the store's part is pinned by the forwarded test below). IDO 7.1 at
   // -O1 compiles `float cx2(float a, float b){ float c = a * b; return c; }` to `mul.s $f4,$f12,$f14;
   // addiu sp,sp,-8; swc1 $f4,4(sp); lwc1 $f0,4(sp); jr ra; addiu sp,sp,8` (the `sp` adjusts are left
   // out here). `$f0` holds a load, which is no dead work the compiler deletes, and `v0` nothing.

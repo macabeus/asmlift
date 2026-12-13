@@ -337,8 +337,10 @@ below hold once a float can reach memory.**
   leaves, through a compare, a conversion or a store, or another op writes one, the result is the
   home whose value at every return was computed only to be returned, and a load or a call never is:
   `vr9` returns the 3. Where neither or both are, the own declaration decides, and without one the
-  lift refuses. A scan would lift `int st3(float a, float b, float *p, float *q){ *p = a * b; *q = a
-  - b; return 2; }`as a float return that drops the`2`once a store is decoded.`fpu-lift.test.ts`pins`st3` with its store decoded in a test-only build: it returns the 2.
+  lift refuses. A scan would lift
+  `int st3(float a, float b, float *p, float *q){ *p = a * b; *q = a + b; return 2; }` as a float
+  return that drops the `2` once a store is decoded (GCC 2.7.2 and KMC multiply into `$f0`).
+  `fpu-lift.test.ts` pins `st3` with its store decoded in a test-only build: it returns the 2.
 - **`ir/verify.ts` rule 4 admits a float in memory**: the result of a `load` or the value of a
   `store`, never its address, of a stated precision at its own byte width. Its address is either
   not yet recovered or a pointer whose pointee is that float, or a struct member of it at the
@@ -354,17 +356,19 @@ The FPU frontends are to build the access through one helper, `fpMemoryOp`; neit
 yet. Its `fpType` is the function's `fpPrecision` with its loads and stores counted, so an access
 never meets a float of no stated precision. It refuses an access of the other precision (a double's
 word half), and a store of an FPU register that holds an integer word. Both are §3's carrier decode.
-A frame access is built by it too, as a `store` or `load` through the stack pointer, never folded
-into a frame slot's SSA as a word access to `sp` is: IDO stores floats the source never reads to the
-frame (`int dm(float a, float b){ float c = a * b; return 2; }` spills `$f12` and `$f14` at -O2 and
-the dead `c` at -O1), and a store `floatLeavesFile` cannot see would let the no-dead-work reading
-above take a float in the return home as the result. The cost is a float returned through the
-frame, which declines: IDO -O1 compiles `float cx2(float a, float b){ float c = a * b; return c; }`
-to `mul.s $f4,$f12,$f14; swc1 $f4,4(sp); lwc1 $f0,4(sp)`, and a loaded float is never a value
-computed only to be returned. Forwarding the reload does not help, since the store still reads the
-product. Folding the access into slot SSA while telling `readFloatHome` that a float reached the
-frame would lift it. The decode lane measures that on the -O1 and -O0 units. After it: `frsp` and the conversions between
-the precisions, which are what a function computing in both precisions needs.
+A frame access is built by it too, as a `store` or `load` through the frame base (`sp`, or `s8` in
+GCC -O0 code), never folded into a frame slot's SSA as a word access to `sp` is: IDO stores floats
+the source never reads to the frame (`int dm(float a, float b){ float c = a * b; return 2; }` spills
+`$f12` and `$f14` at -O2 and the dead `c` at -O1), and a store `floatLeavesFile` cannot see would
+let the no-dead-work reading above take a float in the return home as the result. The cost is a
+float returned through the frame, which declines: IDO -O1 compiles `float cx2(float a, float b){
+float c = a * b; return c; }` to `mul.s $f4,$f12,$f14; swc1 $f4,4(sp); lwc1 $f0,4(sp)`, and a loaded
+float is never a value computed only to be returned. Forwarding the reload does not help, since the
+store still reads the product. Folding the access into slot SSA while telling `readFloatHome` that a
+float reached the frame would lift it. The decode lane measures that where a compiler keeps a float
+local in the frame (IDO -O1; the bench's -O1 units are GCC 2.7.2, which keeps `cx2` in registers,
+and its -O0 units are mwcc). After it: `frsp` and the conversions between the precisions, which are
+what a function computing in both precisions needs.
 
 **A double on agbcc is the same type without the file.** agbcc has no FPU and emits every `double`
 operation as a libgcc call over the register pairs a long long uses (`optabs.c:4022`, `thumb.h:632`,

@@ -108,7 +108,9 @@ export interface FpAccess {
  *  `int dm(float a, float b){ float c = a * b; return 2; }` is `swc1 $f12,0(sp); swc1 $f14,4(sp);
  *  jr ra; li v0,2` at -O2 and stores the dead `c` with `swc1 $f4,4(sp)` at -O1. A frontend that
  *  folded an `sp` float store into slot SSA, as MIPS folds an `sp` word store, would hide it, and a
- *  float written to the return home beside it would be read as the result.
+ *  float written to the return home beside it would be read as the result. GCC 2.7.2 -O0 does
+ *  write one there: its `dm` is `mul.s $f0,$f0,$f2; swc1 $f0,0(s8); li v0,2`, a frame store
+ *  through `s8`, so the frame base is `sp` or `s8`.
  *
  *  WHAT THAT COSTS, ON PURPOSE: a float returned THROUGH the frame declines. IDO -O1 compiles
  *  `float cx2(float a, float b){ float c = a * b; return c; }` to `mul.s $f4,$f12,$f14; swc1
@@ -254,10 +256,10 @@ export function fpuArgSlots(
  *  float only while a float can reach nothing but another float op or the return: then a write that
  *  did not feed the return would be dead in the source, and an optimizing compiler emits no dead
  *  arithmetic. Every way a float leaves the FPU file breaks that — a compare or a conversion into
- *  the integer file, and a store to memory: `int st3(float a, float b, float *p, int *q){ *p = a *
- *  b; *q = 1; return 2; }` multiplies into `$f0` on IDO and GCC 2.7.2 and stores it, and returns the
- *  `li` in `v0`. A whole-function scan would read that `$f0` as the result and return `a * b`,
- *  dropping the 2 (`fpu-lift.test.ts` pins it). The value at each `ret` is what decides, for every
+ *  the integer file, and a store to memory: `int st3(float a, float b, float *p, float *q){ *p =
+ *  a * b; *q = a + b; return 2; }` multiplies into `$f0` on GCC 2.7.2 and KMC and stores it, and
+ *  returns the `li` in `v0`. A whole-function scan would read that `$f0` as the result and return
+ *  `a * b`, dropping the 2 (`fpu-lift.test.ts` pins it). The value at each `ret` is what decides, for every
  *  function. */
 export interface ReturnHomeRule {
   readonly home: 'float' | 'integer' | 'undecided';
