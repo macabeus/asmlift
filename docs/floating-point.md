@@ -336,8 +336,10 @@ below hold once a float can reach memory.**
   the jump table's target in `v0`, and IDO from a float function with a dead word in `v1`. Where one
   leaves, through a compare, a conversion or a store, or another op writes one, the result is the
   home whose value at every return was computed only to be returned, and a load or a call never is:
-  `vr9` returns the 3. Where neither or both are, the own declaration decides, and without one the
-  lift refuses. A scan would lift
+  `vr9` returns the 3. Where neither or both are, a write into the float home that only a return
+  reads still proves the float result on a compiler that leaves no float write unread
+  (`homeWritesOnlyReturned` under `compilerBehaviors.deletesUnreadFloatWrites`, below); failing
+  that the own declaration decides, and without one the lift refuses. A scan would lift
   `int st3(float a, float b, float *p, float *q){ *p = a * b; *q = a + b; return 2; }` as a float
   return that drops the `2` once a store is decoded (GCC 2.7.2 and KMC multiply into `$f0`).
   `fpu-lift.test.ts` pins `st3` with its store decoded in a test-only build: it returns the 2.
