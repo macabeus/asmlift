@@ -820,11 +820,35 @@ describe('the st3 class, with the float store decoded', () => {
     expect(ret.operands).toEqual(two?.results);
   });
 
-  // …and then it declines rather than printing the stores through an `s32 *`: recovery types each
-  // word access's base `s32 *`, and verify rule 4 refuses a float through it.
-  test('and its float stores decline at verify once recovery types their base', () => {
+  // …and recovery types each base the float it stores (raise/recover.ts `floatPointees`), never the
+  // `s32 *` a word access's width alone gives, which would print `*a2 = a0 * a1` as a conversion.
+  test("and recovery types each float store's base a float pointer", () => {
     const { fn } = testDecode('st3', ST3);
-    expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'store' moves a f32 through a .* that holds none at 0/);
+    raiseRecovered(fn, MIPS_GCC);
+    const stores = fn.blocks.flatMap((b) => b.ops).filter((o) => o.opcode === 'store');
+    expect(stores).toHaveLength(2);
+    for (const st of stores) {
+      expect(st.operands[0].type).toEqual(T.ptr(T.f32()));
+    }
+  });
+
+  // A BASE THAT MOVES AN INTEGER TOO has no one pointee: it keeps the width's integer, and rule 4
+  // refuses the float through it. `*(s32 *)p` would convert the float, and `*(float *)p` the int.
+  test('a base that also moves an integer keeps its integer pointee and the float access declines', () => {
+    const fn = parse(
+      'fn f {\n^bb0(%0: unk32, %1: f32):\n' +
+        '  store %0, %1 {off=0, width=4}\n  %2: unk32 = load %0 {off=4, width=4, signed=true}\n  ret %2\n}\n',
+    );
+    expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'store' moves a f32 through a s32\* that holds none at 0/);
+  });
+
+  // …and so does a base that moves both precisions: no one float is its pointee.
+  test('a base that moves a single and a double keeps no float pointee', () => {
+    const fn = parse(
+      'fn f {\n^bb0(%0: unk32, %1: f32, %2: f64):\n' +
+        '  store %0, %1 {off=0, width=4}\n  store %0, %2 {off=8, width=8}\n  ret\n}\n',
+    );
+    expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'store' moves a f(32|64) through a .* that holds none/);
   });
 
   // A FLOAT ONLY A LOAD WROTE IS NO DEAD WORK. `int vr9(volatile float *p){ *p; return 3; }` is, on
@@ -871,11 +895,13 @@ describe('the st3 class, with the float store decoded', () => {
   });
 
   // `float ld(float b, float *p){ return *p + b; }`: the loaded float is computed on and returned.
-  test('a loaded float computed on is the float return, and declines at verify rather than printing s32', () => {
+  test('a loaded float computed on is the float return, read through a float pointer', () => {
     const { fn, ret } = testDecode('ld', ['lwc1\t$f4,0(a1)', 'jr\tra', 'add.s\t$f0,$f4,$f12']);
     expect(ret.operands).toHaveLength(1);
     expect(ret.operands[0].type).toEqual(T.f32());
-    expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'load' moves a f32 through a .* that holds none at 0/);
+    raiseRecovered(fn, MIPS_GCC);
+    const load = fn.blocks.flatMap((b) => b.ops).find((o) => o.opcode === 'load');
+    expect(load?.operands[0].type).toEqual(T.ptr(T.f32()));
   });
 
   // A FLOAT RETURNED THROUGH THE FRAME DECLINES: a reload in the float home is no value computed
