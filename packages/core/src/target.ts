@@ -54,8 +54,9 @@
 //     lowers a `bl` to one as a call through its register), `farJumpRelay` (frontend/thumb.ts,
 //     which declines a marked `bl` to a label outside the function's code; the far jump itself,
 //     marked or not, is lowered by a proof on the text), `roundTripsDoubleLiterals`
-//     (raise/floathelpers.ts), `roundTripsFloatLiterals` (frontend/mips.ts, as it lowers an
-//     `mtc1`), `leavesNoUnreadFloatReturnWrite` (frontend/mips.ts, as it settles the return home),
+//     (raise/floathelpers.ts), `roundTripsFloatLiterals` (frontend/fpu.ts `singleLiteral`, as
+//     frontend/mips.ts lowers an `mtc1`), `leavesNoUnreadFloatReturnWrite` (frontend/fpu.ts
+//     `readFloatHome`, as frontend/mips.ts settles the return home),
 //     `volatileReadsExtendInRegister` (frontend/device-pins.ts, and
 //     raise/declared-volatile.ts through liftStamped and the offset-name pass), and
 //     `keepsUnusedReads` and `discardsUnusedReadsInto` (frontend/dead-reads.ts, the second
@@ -1247,6 +1248,29 @@ export interface CallBehaviors {
   // ABSENT ⇒ a kept store says nothing of a qualifier; only a device register's, inside the
   // `deviceRegisters` window, is pinned.
   deletesRedundantStores?: boolean;
+  // DOES THIS COMPILER, AT THESE FLAGS, LEAVE NO WRITE INTO THE FLOAT RETURN REGISTER THAT NOTHING
+  // READS? Then a write into it that only the return reads IS the float result (frontend/fpu.ts
+  // `homeWritesOnlyReturned`): in a function returning no float it would be dead. The claim is about
+  // the return register alone; a dead float write into another register may stay.
+  // COMPILED (`objdump -d`), each body below with no use of its floats, as `void` and as `int …
+  // return 3;`: `float d = a; if (a < b) { d = b / a; if (d > b) d = b; }`, `a * b;`, `float d =
+  // a + b; float e = d * d;`, `float d = 1.0f; d = d + (float)a;`:
+  //   - ido7.1 `-O2`: every float write deleted; a dead `c.lt.s` stays, which writes no register.
+  //     `-O1`, and `-g` (which the profile reads as `-O1`): a plain local's value is stored to the
+  //     frame (`swc1`), which reads its register, and a dead expression statement is deleted. A
+  //     `register float` local is never stored, so its dead write stays unread, but not in `$f0`:
+  //     `int q1(float a, float b){ register float y = a * b; return 3; }` is `mul.s $f16,$f12,$f14;
+  //     jr ra; li v0,3`. IDO gives a register float `$f12` or `$f14` where free, then `$f16`, `$f18`,
+  //     then the frame (twelve register locals, and four beside two float parameters: none in `$f0`).
+  //   - gcc2.7.2kmc `-O2` and gcc2.7.2 `-O1`: the whole body deleted (`jr ra`). A local bound to the
+  //     register by name (`register float y __asm__("$f0") = 2.5f;`) keeps its set only in an
+  //     otherwise empty body, and the float function lifted from that body has the same bytes.
+  // A FLAG fact on a description: `targetFor` clears it at `-O0` (`leavesNoUnreadFloatReturnWriteAt`),
+  // where every compiler keeps the work.
+  //
+  // ABSENT ⇒ a write into the float home proves nothing by itself, and `settleReturnHome` weighs the
+  // values as before.
+  leavesNoUnreadFloatReturnWrite?: boolean;
 }
 
 /** What the compiler does with NARROW VALUES and MEMORY READS: how a narrow parameter or store constant shows in the
@@ -1729,29 +1753,6 @@ export interface SpellingBehaviors {
   //
   // ABSENT ⇒ unmeasured, and the constant word stays a word, which a float read refuses.
   roundTripsFloatLiterals?: boolean;
-  // DOES THIS COMPILER, AT THESE FLAGS, LEAVE NO WRITE INTO THE FLOAT RETURN REGISTER THAT NOTHING
-  // READS? Then a write into it that only the return reads IS the float result (frontend/fpu.ts
-  // `homeWritesOnlyReturned`): in a function returning no float it would be dead. The claim is about
-  // the return register alone; a dead float write into another register may stay.
-  // COMPILED (`objdump -d`), each body below with no use of its floats, as `void` and as `int …
-  // return 3;`: `float d = a; if (a < b) { d = b / a; if (d > b) d = b; }`, `a * b;`, `float d =
-  // a + b; float e = d * d;`, `float d = 1.0f; d = d + (float)a;`:
-  //   - ido7.1 `-O2`: every float write deleted; a dead `c.lt.s` stays, which writes no register.
-  //     `-O1`, and `-g` (which the profile reads as `-O1`): a plain local's value is stored to the
-  //     frame (`swc1`), which reads its register, and a dead expression statement is deleted. A
-  //     `register float` local is never stored, so its dead write stays unread, but not in `$f0`:
-  //     `int q1(float a, float b){ register float y = a * b; return 3; }` is `mul.s $f16,$f12,$f14;
-  //     jr ra; li v0,3`. IDO gives a register float `$f12` or `$f14` where free, then `$f16`, `$f18`,
-  //     then the frame (twelve register locals, and four beside two float parameters: none in `$f0`).
-  //   - gcc2.7.2kmc `-O2` and gcc2.7.2 `-O1`: the whole body deleted (`jr ra`). A local bound to the
-  //     register by name (`register float y __asm__("$f0") = 2.5f;`) keeps its set only in an
-  //     otherwise empty body, and the float function lifted from that body has the same bytes.
-  // A FLAG fact on a description: `targetFor` clears it at `-O0` (`leavesNoUnreadFloatReturnWriteAt`),
-  // where every compiler keeps the work.
-  //
-  // ABSENT ⇒ a write into the float home proves nothing by itself, and `settleReturnHome` weighs the
-  // values as before.
-  leavesNoUnreadFloatReturnWrite?: boolean;
 }
 
 /** How the compiler SIZES and places declared data: struct and union rounding, member alignment, enums, bitfields, and
