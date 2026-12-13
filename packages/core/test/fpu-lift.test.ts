@@ -598,12 +598,12 @@ describe('an entry block that heads a loop', () => {
   });
 });
 
-// THE RETURN IS READ FROM THE VALUE AT EACH `ret` (frontend/fpu.ts `carriesFloatHome`,
+// THE RETURN IS READ FROM THE VALUE AT EACH `ret` (frontend/fpu.ts `readFloatHome`,
 // `settleReturnHome`), never from a scan for a write to the float home. Compiled with
 // GCC_KMC_TOOLCHAIN's flags from
 //   int st3(float a, float b, float *p, float *q){ *p = a * b; *q = a + b; return 2; }
-// it writes `$f0` and returns `v0`: a scan reads `$f0` as the result and returns `a * b`, dropping
-// the `2`. The `swc1` still refuses here; the rule below is what a layer decoding it lands on.
+// it writes `$f0` and returns `v0`: a scan would read `$f0` as the result and return `a * b`,
+// dropping the `2`. The `swc1` still refuses here; the rule below is what a layer decoding it lands on.
 describe('the float return is read at each return', () => {
   const ST3 = objdump(
     'st3',
@@ -726,8 +726,8 @@ describe('a float load or store, built once for every FPU frontend', () => {
 // THE st3 CLASS, WITH A STORE LANDING FIRST. A test-only decode of a MIPS leaf — the arithmetic,
 // `li`, and `swc1`/`lwc1` through `fpMemoryOp` — handed to the return rule and the raise exactly as
 // the frontend hands a lifted function on: the `ret` reads `v0`, the float home `$f0` is appended
-// where `carriesFloatHome` says, and `settleReturnHome` decides. Before the rule read each `ret`,
-// a scan for a write to `$f0` made st3 `float st3(...){ ...; return a0 * a1; }`, dropping the 2.
+// where `readFloatHome` says (`carryFloatHome`), and `settleReturnHome` decides. A scan for a write
+// to `$f0` would make st3 `float st3(...){ ...; return a0 * a1; }`, dropping the 2.
 describe('the st3 class, with the float store decoded', () => {
   const testDecode = (sym: string, lines: string[], home = '$f0') => {
     const regs = new Map<string, Value>();
@@ -831,7 +831,7 @@ describe('the st3 class, with the float store decoded', () => {
   // GCC 2.7.2 and KMC, `lwc1 $f0,0(a0); jr ra; li v0,3`: the discarded volatile read lands in the
   // float home, and the compiler keeps it though nothing reads it. A load counts as a float crossing
   // the file (`floatLeavesFile`), so the two homes are weighed: the 3 was computed only to be
-  // returned, and a load never is. Read as dead-work-free, it returned the load and dropped the 3.
+  // returned, and a load never is. Read as dead-work-free, it would return the load and drop the 3.
   test('a discarded volatile float read into the float home is no float return: vr9 returns the 3', () => {
     const { fn, ret } = testDecode('vr9', ['lwc1\t$f0,0(a0)', 'jr\tra', 'li\tv0,3']);
     const three = fn.blocks[0].ops.find((o) => o.opcode === 'const');

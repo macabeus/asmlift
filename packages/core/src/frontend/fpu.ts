@@ -72,8 +72,7 @@ export function refuseBothPrecisions(name: string, mnemonic: string): never {
 /** One float LOAD or STORE, as an FPU frontend has decoded it: the access's own byte width (4 for
  *  `lwc1`/`lfs`/`swc1`/`stfs`, 8 for `ldc1`/`lfd`/`sdc1`/`stfd`), the address the frontend resolved
  *  (its base value and displacement, through whatever folding of `%lo` or `@sda21` is its own), and
- *  for a store the value the FPU register holds. A frame access is one too, built as this op through
- *  the stack pointer (`fpMemoryOp`), never folded into a frame slot's SSA. */
+ *  for a store the value the FPU register holds. A frame access is one too (`fpMemoryOp`). */
 export interface FpAccess {
   readonly kind: 'load' | 'store';
   readonly mnemonic: string;
@@ -247,8 +246,9 @@ export function fpuArgSlots(
  *  arithmetic. Every way a float leaves the FPU file breaks that — a compare or a conversion into
  *  the integer file, and a store to memory: `int st3(float a, float b, float *p, int *q){ *p = a *
  *  b; *q = 1; return 2; }` multiplies into `$f0` on IDO and GCC 2.7.2 and stores it, and returns the
- *  `li` in `v0`. A whole-function scan read that `$f0` as the result and returned `a * b`, dropping
- *  the 2 (`fpu-lift.test.ts` pins it). The value at each `ret` is what decides, for every function. */
+ *  `li` in `v0`. A whole-function scan would read that `$f0` as the result and return `a * b`,
+ *  dropping the 2 (`fpu-lift.test.ts` pins it). The value at each `ret` is what decides, for every
+ *  function. */
 export interface ReturnHomeRule {
   readonly home: 'float' | 'integer' | 'undecided';
   /** whether the own declaration decided it */
@@ -406,12 +406,12 @@ export function carryFloatHome(
  *  An UNDECIDED function where NO FLOAT LEAVES THE FILE returns the float home wherever it was read
  *  at each return (`readFloatHome`: some return finds a float this function wrote there), and the
  *  integer one otherwise. One where a float does returns the home whose value at every return was
- *  computed only to be returned (frontend/dead-reads.ts `computedOnlyToReturn`): an optimizing compiler emits no write
- *  whose value nothing reads, so a value that survives with only a return to read it is the
- *  result. `int vi2(float a, float b){ float c = a + b; if (c < a) return 3; … }` adds into `$f0`,
- *  which the compares read, and returns the `li` in `v0`; `st3` (`returnHomeRule`) stores its product
- *  and returns the `li` the same way. Where the float home holds no float at
- *  some return, the function returns none — unless the home is an argument register (`f1`), whose
+ *  computed only to be returned (frontend/dead-reads.ts `computedOnlyToReturn`): an optimizing
+ *  compiler emits no write whose value nothing reads, so a value that survives with only a return to
+ *  read it is the result. `int vi2(float a, float b){ float c = a + b; if (c < a) return 3; … }`
+ *  adds into `$f0`, which the compares read, and returns the `li` in `v0`; `st3` (`returnHomeRule`)
+ *  stores its product and returns the `li` the same way. Where the float home holds no float at some
+ *  return, the function returns none — unless the home is an argument register (`f1`), whose
  *  float may be the caller's, and then the integer home must prove itself. Where neither home
  *  proves, or both do, the lift refuses: `void vb(float a, float b, int *p){ float c = a * b; if (c
  *  < a) *p = 1; }` and `float vb(…){ …; return c; }` are one object, and so are `float mx(float a,
