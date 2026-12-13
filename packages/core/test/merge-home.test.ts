@@ -8,10 +8,9 @@
 // loop whether or not it dominates the join (a default set inside one arm, constant or not), only
 // the MAXIMAL of two feeders when one sits inside the other's cone, the COPY-SITE count is the
 // count of places the slot's assignments render (an edge count and a render count come apart in
-// three CFG shapes), and every refusal the scope states holds — a value
-// computed separately in each arm, a value no edge carries, a standalone address, a memory read, a
-// trapping divide, an `undef`, a short-circuit-guarded cone holding a read or a divide, and a join
-// inside a loop.
+// three CFG shapes), and every refusal the scope states holds — a value computed separately in
+// each arm, a value no edge carries, a standalone address, a memory read, a trapping divide, an
+// `undef`, a short-circuit-guarded cone holding a read or a divide, and a join inside a loop.
 import { expect, test } from 'vitest';
 
 import { cBackend } from '../src/backend/c';
@@ -330,8 +329,7 @@ test('a shared subexpression no edge carries is refused', () => {
 // inside the outer arm and then overridden by a read-modify-write of itself, while the third arm
 // assigns its own value. `if (a0) { v = 0x80 << 3; if (a1 < 0) v |= 0x80 << 4; } else v = 0;` —
 // agbcc keeps both constants and the `orr`, so the per-edge copies (`v = K1 | K2` / `v = K1`) are
-// a different object. Every edge that renders the default is dominated by it, so the home is in
-// scope at each render.
+// a different object.
 const NODOM = `fn nodom {
 ^bb0(%0: s32, %1: s32, %9: s32*):
   %z: s32 = const {value=0}

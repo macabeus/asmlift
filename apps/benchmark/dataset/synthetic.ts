@@ -7581,7 +7581,7 @@ export const SYNTHETIC: SynthSpec[] = [
   // shape). agbcc keeps both constants and the `orr`, mwcc keeps `li; bne; ori`, so the source
   // names K1 once and the override reads it; asmlift's default copies the whole `0x80 << 3`
   // expression into each edge of the merge instead (`v = K1 | K2` / `v = K1`), a different
-  // object. `/merge-home` already spelled the one-`if` form; these rows hold the scope that admits
+  // object. `/merge-home` spells the one-`if` form whatever the scope; these rows hold the scope that admits
   // a default the join's other arms never run (structure/analysis.ts `mergeFeedHomes`). IDO and
   // gcc 2.7.2 fold the RMW at compile time (`li v0,1024` in the delay slot, then `li v0,3072`) and
   // kmc if-converts it, so on those three the rows are controls. `rmwnest` on mwcc_242_81 stays

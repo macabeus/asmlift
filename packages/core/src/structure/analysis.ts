@@ -546,13 +546,12 @@ function naturalLoops(fn: Fn, dom: Map<Block, Set<Block>>, predsOf: Map<Block, B
  *    • a def block or a join INSIDE A LOOP. A loop-carried merge parameter's "definition above the
  *      branch" is the loop's entry initializer, whose placement `/defsite/loop-entry` already
  *      decides; homing it here would answer the same question a second time, from a rule that
- *      cannot see the loop's kept guard. What it buys is fan on loop-shaped functions: on the
- *      kl2dct held-out functions that lift, it is the only refusal for 8 of the 29 the gate would
- *      otherwise admit. klonoa's LoadBGTilemapData (89 blocks, 25
- *      joins with params) is refused by this clause and no other, and lifting it takes that
- *      function's map-less enumeration 75264 → 150528 candidates, 102s → 207s. A null there is
- *      this refusal, not an absent idiom. An edge LEAVING a loop is not refused: with the def and the
- *      join both outside, `v = b + 1; for (..) if (..) { v |= 4; break; }` is still one def.
+ *      cannot see the loop's kept guard. What it buys is fan on loop-shaped functions: klonoa's
+ *      LoadBGTilemapData (89 blocks, 25 joins with params) is refused by this clause and no other,
+ *      and lifting it takes that function's map-less enumeration 75264 → 150528 candidates,
+ *      102s → 207s. A null there is this refusal, not an absent idiom. An edge LEAVING a loop is
+ *      not refused: with the def and the join both outside, `v = b + 1; for (..) if (..) { v |= 4;
+ *      break; }` is still one def.
  *  The `namePureOp` scope adds nothing to this list — the whole predicate is here, so the variation's
  *  enumeration gate can run it rather than approximate it. */
 function mergeFeedHomes(fn: Fn, defOf: Map<Value, Op>, inLoop: Set<Block>): Set<Op> {
@@ -691,11 +690,10 @@ function mergeFeedHomes(fn: Fn, defOf: Map<Value, Op>, inLoop: Set<Block>): Set<
       // block PARAMETER, which has no def op to home, so the row never reaches this clause).
       //
       // The def need NOT dominate the join. Every edge that renders it is dominated by it (SSA),
-      // so the home is in scope at each render; what dominance added was a claim about which
-      // source wrote it, and the source writes the other shape too: a default set inside one arm
-      // and then overridden by a read-modify-write of itself (`case 0: v = 0x80 << 3; if (b == 2)
-      // v |= 0x80 << 4; break;`), where the join's other arms assign their own value and never
-      // run the def. agbcc keeps both constants and the `orr` there and mwcc keeps `li; ori`, so
+      // so the home is in scope at each render, and a non-dominating def is a shape the source
+      // writes: a default set inside one arm and then overridden by a read-modify-write of itself
+      // (`case 0: v = 0x80 << 3; if (b == 2) v |= 0x80 << 4; break;`), where the join's other
+      // arms assign their own value and never run the def. agbcc keeps both constants and the `orr` there and mwcc keeps `li; ori`, so
       // the per-edge `v = K1 | K2` / `v = K1` is a different object (sa3:sub_804D360,
       // synthetic `rmwnest` and `rmwcase`).
       const feeders: Op[] = [];
