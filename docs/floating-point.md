@@ -383,8 +383,12 @@ float has no spelling. That covers the union pun of §3 (`t.f = x; return t.u;`)
 the float's bits as an integer.
 
 Typing the address alone does not make the C right. Recovery now types a base every access of which
-moves one stated float `T.ptr(<float>)` (`raise/recover.ts` `floatPointees`; a base that also moves an
-integer, or both precisions, keeps the integer pointee and rule 4 refuses its float access). But the
+moves one stated float `T.ptr(<float>)` (`raise/recover.ts` `floatPointees`). A base that moves an
+integer at one offset and a float at another is two members, not an `s32` array: struct recovery
+(`raise/structs.ts`) types each member the value it moves, so `{ s32 field_0; float field_4; }` and
+rule 4 admits the float through its member. One cell moved both as a float and as an integer is two
+views that recovery declares only by width, and an array a runtime index reaches keeps the integer
+pointee; rule 4 refuses the float access through either. But the
 L3 access node carried only width and sign, and the C backend re-derived an integer pointee from them,
 so a decode with that typing alone printed `*(s32 *)&g <= *(s32 *)&h` for two declared float globals
 (marioparty4 `fn_1_3990`, compiled and scored 5/13). The `index` node now states `float`
@@ -409,8 +413,13 @@ is, and `lis; addi; lfs f1,52(r3); blr` is otherwise also a discarded volatile r
 `mKK_windowlight_alpha_get`). An integer or `void` return from a `()` declaration still decides
 nothing. `test/float-pointee.test.ts` and the PowerPC block of `test/fpu-lift.test.ts` pin all of it;
 the synthetic rows are `fgle`, `fcopy`, `fmember` and `fdcopy` on mwcc_242_81. Still declined on
-PowerPC: a float literal (`lfs` of an anonymous `@N` pool constant), a float in a frame slot, and a
-float through a member a map types; and MIPS decodes no float load or store yet.
+PowerPC: a float literal (`lfs` of an anonymous `@N` pool constant), a float in a frame slot, a
+float through a member a map types or a member of a struct-array element (`raise/struct-arrays.ts`
+builds those from widths), and a float load or store in a function that makes a call, which refuses
+as float arithmetic there does: a float loaded into `f1` is the callee's argument and one stored from
+`f1` after it is the callee's return, and neither is modelled. MIPS decodes no float load or store
+yet. A context's declared float member of a global is read through `float *` (`((float *)&gs)[1]`),
+not by its name.
 
 **A double on agbcc is the same type without the file.** agbcc has no FPU and emits every `double`
 operation as a libgcc call over the register pairs a long long uses (`optabs.c:4022`, `thumb.h:632`,

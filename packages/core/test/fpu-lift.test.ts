@@ -833,23 +833,44 @@ describe('the st3 class, with the float store decoded', () => {
     }
   });
 
-  // A BASE THAT MOVES AN INTEGER TOO has no one pointee: it keeps the width's integer, and rule 4
-  // refuses the float through it. `*(s32 *)p` would convert the float, and `*(float *)p` the int.
-  test('a base that also moves an integer keeps its integer pointee and the float access declines', () => {
+  // A BASE THAT MOVES AN INTEGER TOO has no one pointee: it is two members, and struct recovery
+  // (raise/structs.ts) types the float one that float, so `p->field_0` stores it with no conversion.
+  // `*(s32 *)p` would convert the float, and `*(float *)p` the int.
+  test('a base that also moves an integer is a struct whose float member is that float', () => {
     const fn = parse(
       'fn f {\n^bb0(%0: unk32, %1: f32):\n' +
         '  store %0, %1 {off=0, width=4}\n  %2: unk32 = load %0 {off=4, width=4, signed=true}\n  ret %2\n}\n',
     );
-    expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'store' moves a f32 through a s32\* that holds none at 0/);
+    raiseRecovered(fn, MIPS_GCC);
+    const base = fn.blocks[0].ops.find((o) => o.opcode === 'store')!.operands[0].type;
+    expect(base.kind === 'ptr' && base.to.kind === 'struct' ? base.to.fields.map((f) => f.type) : base).toEqual([
+      T.f32(),
+      T.s(32),
+    ]);
   });
 
-  // …and so does a base that moves both precisions: no one float is its pointee.
-  test('a base that moves a single and a double keeps no float pointee', () => {
+  // …and so is a base that moves both precisions: no one float is its pointee, and each member is its own.
+  test('a base that moves a single and a double is a struct of the two', () => {
     const fn = parse(
       'fn f {\n^bb0(%0: unk32, %1: f32, %2: f64):\n' +
         '  store %0, %1 {off=0, width=4}\n  store %0, %2 {off=8, width=8}\n  ret\n}\n',
     );
-    expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'store' moves a f(32|64) through a .* that holds none/);
+    raiseRecovered(fn, MIPS_GCC);
+    const base = fn.blocks[0].ops.find((o) => o.opcode === 'store')!.operands[0].type;
+    expect(base.kind === 'ptr' && base.to.kind === 'struct' ? base.to.fields.map((f) => f.type) : base).toEqual([
+      T.f32(),
+      T.f64(),
+    ]);
+  });
+
+  // ONE CELL moved as a float and as an integer is two views of it, which recovery declares only by
+  // width: the float access declines rather than read the integer view.
+  test('a cell moved both as a float and as an integer declines', () => {
+    const fn = parse(
+      'fn f {\n^bb0(%0: unk32, %1: f32):\n' +
+        '  store %0, %1 {off=0, width=4}\n  %2: unk32 = load %0 {off=0, width=4, signed=true}\n  ret %2\n}\n',
+    );
+    expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'store' moves a f32 through a .* that holds none at 0/);
   });
 
   // A FLOAT ONLY A LOAD WROTE IS NO DEAD WORK. `int vr9(volatile float *p){ *p; return 3; }` is, on
@@ -1192,6 +1213,27 @@ describe('PowerPC: the float loads and stores', () => {
     const pun =
       '   0:\tstwu    r1,-16(r1)\n   4:\tstfs    f1,8(r1)\n   8:\tlwz     r3,8(r1)\n   c:\taddi    r1,r1,16\n  10:\tblr\n';
     expect(() => ppc('pun', pun)).toThrow(/a float in a frame slot is not modelled/);
+  });
+
+  // AN INTEGER MEMBER BESIDE A FLOAT ONE: `typedef struct { int a; float b; } S;` read as
+  // `if (gs.a) return gs.b * gs.b; return gs.b;` and written as `p->a = a; p->b = b;`. Recovery
+  // types the float member as that float (raise/structs.ts), so neither declines at the verifier,
+  // and a float member read is the float itself, not its bits (`floatMemberBits`).
+  test('a global moved as an integer and a float reads the float through float *', () => {
+    const body =
+      '   0:\tlis     r3,0\n\t\t\t2: R_PPC_ADDR16_HA\tgs\n   4:\taddi    r3,r3,0\n\t\t\t6: R_PPC_ADDR16_LO\tgs\n' +
+      '   8:\tlwz     r0,0(r3)\n   c:\tcmpwi   r0,0\n  10:\tbeq-    20 <gm+0x20>\n  14:\tlfs     f0,4(r3)\n' +
+      '  18:\tfmuls   f1,f0,f0\n  1c:\tblr\n  20:\tlfs     f1,4(r3)\n  24:\tblr\n';
+    const src = ppc('gm', body, { ownContextProto: { returns: 'float', params: [] } });
+    expect(src).toContain('return ((float *)&gs)[1] * ((float *)&gs)[1];');
+    expect(src).toContain('*(s32 *)&gs != 0');
+  });
+
+  test('a pointer moved as an integer and a float is a struct with a float member', () => {
+    expect(ppc('ms', '   0:\tstw     r4,0(r3)\n   4:\tstfs    f1,4(r3)\n   8:\tblr\n', voidProto('ms'))).toBe(
+      'struct Struct0 { s32 field_0; float field_4; };\nvoid ms(struct Struct0 *a0, s32 a1, float a2) {\n' +
+        '    a0->field_0 = a1;\n    a0->field_4 = a2;\n}\n',
+    );
   });
 
   // A FLOAT LOAD OR STORE BESIDE A CALL refuses, as float arithmetic does: which FPRs a callee reads

@@ -48,10 +48,19 @@
 // member on a base whose layout only this function's accesses describe, and no struct at all on
 // one whose address is declared elsewhere (`recognizeStructs`).
 import { constAddressOf, constDisplacementOf, globalCellOf } from '../ir/alias';
-import { Fn, Op, Value, defOpMap } from '../ir/core';
+import { Fn, Op, Value, defOpMap, movedValue } from '../ir/core';
 import { placedAt } from '../ir/discipline';
 import { nextStructIndex } from '../ir/struct-names';
-import { IrType, StructField, T, UNION_VIEW_NAMES, intWidth, scalarTypeForAccess, unionViewSigns } from '../ir/types';
+import {
+  IrType,
+  StructField,
+  T,
+  UNION_VIEW_NAMES,
+  intWidth,
+  scalarTypeForAccess,
+  typeEquals,
+  unionViewSigns,
+} from '../ir/types';
 import type { StructType } from '../l3/ast';
 import { type Gate, firstRejection } from '../l3/gates';
 import { RaiseUnsupportedError, StructOverlapError } from './errors';
@@ -81,7 +90,21 @@ export interface Access {
   width: number;
   signed: boolean;
   isLoad: boolean;
+  /** The float the access moves (a float `load`'s result, a float `store`'s value: frontend/fpu.ts
+   *  `fpMemoryOp`), or undefined for an integer one. A field one moves is that float, not the integer
+   *  of its width, and ir/verify.ts admits the float access through it as a member. */
+  float?: IrType;
 }
+
+/** The float an access moves, if it moves one of a stated precision. */
+const floatMovedBy = (op: Op): IrType | undefined => {
+  const t = movedValue(op)?.type;
+  return t?.kind === 'float' && t.width !== null ? t : undefined;
+};
+
+/** Whether two accesses move the same thing: both an integer, or one float. */
+const sameMoved = (a: Access, b: Access): boolean =>
+  a.float === undefined ? b.float === undefined : b.float !== undefined && typeEquals(a.float, b.float);
 
 /** A store whose signedness raise/storesign.ts read off the constant it stores. */
 const isStamped = (a: Access): boolean => !a.isLoad && a.op.attrs.signed !== undefined;
@@ -123,6 +146,7 @@ export function constOffsetAccesses(fn: Fn): ConstOffsetAccesses {
             width: op.attrs.width as number,
             signed: op.attrs.signed as boolean,
             isLoad: true,
+            float: floatMovedBy(op),
           });
           break;
         case 'store':
@@ -134,6 +158,7 @@ export function constOffsetAccesses(fn: Fn): ConstOffsetAccesses {
             width: op.attrs.width as number,
             signed: storeSigned(op, op.attrs.width as number),
             isLoad: false,
+            float: floatMovedBy(op),
           });
           break;
         case 'aload':
@@ -159,10 +184,12 @@ export function constOffsetAccesses(fn: Fn): ConstOffsetAccesses {
 const sizeAlign = (width: number): number => width;
 const roundUp = (n: number, a: number) => Math.ceil(n / a) * a;
 
-/** Does this access set describe a homogeneous array (uniform width, all offsets multiples of it)? */
+/** Does this access set describe a homogeneous array (uniform width, all offsets multiples of it,
+ *  every access moving the same thing: an integer word beside a float is two members, not two
+ *  elements)? */
 function isArray(accesses: Access[]): boolean {
   const w = accesses[0].width;
-  return accesses.every((a) => a.width === w && a.off % w === 0);
+  return accesses.every((a) => a.width === w && a.off % w === 0 && sameMoved(a, accesses[0]));
 }
 
 /** Build the struct type for a base whose accesses are NOT array-shaped. Unaccessed leading/
@@ -215,6 +242,14 @@ function buildStruct(name: string, accesses: Access[], extensionViews = true): I
         `cannot recover struct '${name}': overlapping fields at offset ${a.off} (widths ${prev.width} and ${a.width}) — unions not modelled`,
       );
     }
+    // A cell moved both as a float and as an integer is two views of it, the same overlap class: one
+    // field types only one of them (the union a caller builds views it by width, so the float access
+    // declines at ir/verify.ts rather than read an integer view).
+    if (!sameMoved(prev, a)) {
+      throw new StructOverlapError(
+        `cannot recover struct '${name}': the ${a.width}-byte cell at offset ${a.off} is moved both as a float and as an integer — unions not modelled`,
+      );
+    }
     // Two LOADS of one narrow cell with different extensions (`ldrh` and `ldrsh`) are two views of
     // it, and one field types only one of them: the other read would be spelled through the wrong
     // extension, a silent wrong (`u16` read as `s16` sign-extends). It is the same overlap class as
@@ -235,7 +270,7 @@ function buildStruct(name: string, accesses: Access[], extensionViews = true): I
   }
   const dataFields: StructField[] = [...byOff.values()]
     .sort((x, y) => x.off - y.off)
-    .map((a) => ({ off: a.off, type: scalarTypeForAccess(a.width, a.signed), name: `field_${a.off}` }));
+    .map((a) => ({ off: a.off, type: a.float ?? scalarTypeForAccess(a.width, a.signed), name: `field_${a.off}` }));
   // Each accessed field must be NATURALLY ALIGNED to its own width — a field the compiler would
   // have placed at a different offset under natural C alignment is a packed layout this recovery
   // cannot reproduce, so it is rejected LOUD (never a silently-wrong struct). The GAP before a
@@ -423,6 +458,8 @@ function fieldSize(t: IrType): number {
   switch (t.kind) {
     case 'int':
       return t.width / 8;
+    case 'float':
+      return t.width === 64 ? 8 : 4;
     case 'array':
       return t.count * fieldSize(t.elem);
     case 'union':

@@ -24,7 +24,7 @@ import { recoverTypes } from '../src/raise/recover';
 import { recognizeStructs } from '../src/raise/structs';
 import { structure } from '../src/structure/structure';
 import type { SymbolInfo } from '../src/symbols';
-import { ARMV4T_AGBCC, MIPS_IDO, type TargetDescription, structureOptionsFor } from '../src/target';
+import { ARMV4T_AGBCC, MIPS_IDO, PPC_MWCC, type TargetDescription, structureOptionsFor } from '../src/target';
 
 // Run the raise tower (post-lift IR → recognizeStructs → recover → structure → C), mirroring the
 // pipeline's post-lift stages (pre-recovery structs pass onward), and return the emitted C — for
@@ -712,4 +712,68 @@ test('an overlap at an interior global address lifts, like one at the bare symbo
   // assertion passes on it, so the byte offset is asserted rather than the cast alone.
   expect(c).toContain('((u16 *)&gBuf)[4]');
   expect(c).toContain('((u8 *)&gBuf)[8]');
+});
+
+// A FLOAT MEMBER IS THE FLOAT IT MOVES (frontend/fpu.ts `fpMemoryOp` mints the load's result or the
+// store's value `f32`/`f64`). An integer word at 0 and a float at 4 would read as an `s32` array by
+// width alone, and ir/verify.ts refuses a float through an `s32 *`; they are two members, and the
+// float one is typed that float, so `a0->field_4` reads it with no conversion.
+describe('struct recovery — a member that moves a float', () => {
+  test('an integer word beside a float is a struct with a float member, not an s32 array', () => {
+    const c = emit(
+      `fn mf {
+^bb0(%0: unk32, %1: f32):
+  %2: unk32 = load %0 {off=0, width=4, signed=true}
+  %3: f32 = load %0 {off=4, width=4, signed=true}
+  %4: f32 = fmul %3, %1
+  store %0, %4 {off=8, width=4}
+  ret %2
+}
+`,
+      false,
+      undefined,
+      PPC_MWCC,
+    );
+    expect(c).toContain('struct Struct0 { s32 field_0; float field_4; float field_8; };');
+    expect(c).toContain('a0->field_8 = a0->field_4 * a1;');
+    expect(c).not.toMatch(/\([su]32 \*\)/);
+  });
+
+  test('a double member is eight-aligned, so C pads in front of it as the access says', () => {
+    const c = emit(
+      `fn md {
+^bb0(%0: unk32, %1: unk32, %2: f64):
+  store %0, %1 {off=0, width=4}
+  store %0, %2 {off=8, width=8}
+  ret
+}
+`,
+      true,
+      undefined,
+      PPC_MWCC,
+    );
+    expect(c).toContain('struct Struct0 { s32 field_0; double field_8; };');
+    expect(c).toContain('a0->field_8 = a2;');
+  });
+
+  // One cell read as an integer word and as a float is two views of it: the union `buildUnionStruct`
+  // declares views it by width, so the float access declines rather than read an integer view.
+  test('a cell moved both as a float and as an integer declines', () => {
+    expect(() =>
+      emit(
+        `fn pun {
+^bb0(%0: unk32):
+  %1: unk32 = load %0 {off=0, width=4, signed=true}
+  %2: f32 = load %0 {off=0, width=4, signed=true}
+  %3: f32 = load %0 {off=4, width=4, signed=true}
+  %4: f32 = fadd %2, %3
+  ret %1
+}
+`,
+        false,
+        undefined,
+        PPC_MWCC,
+      ),
+    ).toThrow(/moves a f32 through a Struct0\* that holds none at 0/);
+  });
 });

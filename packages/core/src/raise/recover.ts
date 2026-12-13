@@ -113,9 +113,12 @@ function typeDerefBases(fn: Fn): void {
 /** The FLOAT a base points at, for each base every access of which moves that one float: the
  *  result of a float `load`/`aload`, the value of a float `store`/`astore` (frontend/fpu.ts
  *  `fpMemoryOp` mints them `f32`/`f64`). Such a base is typed `float *`, so the access reads the
- *  float it moves rather than an integer of its width (`*(s32 *)p` converts it). A base that also
- *  moves an integer, or floats of both precisions, has no one pointee: it keeps the width's
- *  integer, and ir/verify.ts `verifyFloatAccess` refuses its float access through it. */
+ *  float it moves rather than an integer of its width (`*(s32 *)p` converts it). A base that moves
+ *  an integer at one offset and a float at another is two members, which raise/structs.ts types
+ *  before this runs (an integer beside a float is no array there). One still untyped here that also
+ *  moves an integer, or floats of both precisions — a cell moved both ways, an array a runtime
+ *  index reaches — has no one pointee: it keeps the width's integer, and ir/verify.ts
+ *  `verifyFloatAccess` refuses its float access through it. */
 function floatPointees(fn: Fn): Map<Value, IrType> {
   const seen = new Map<Value, IrType | null>();
   for (const b of fn.blocks) {

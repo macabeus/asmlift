@@ -3914,7 +3914,8 @@ function structureRanked(
   // word as `{ float f; }`. A float inside a nested struct or union has no field here, so such a
   // struct gets no local (aggregate.ts `nestsFloat`).
   const floatMemberBits = (op: Op): { name: string; width: number } | null => {
-    if (op.opcode !== 'load') {
+    // A load that moves the float itself (`floatMoved`) reads the member, not its bits.
+    if (op.opcode !== 'load' || floatMoved(op) !== undefined) {
       return null;
     }
     const width = op.attrs.width as number;
