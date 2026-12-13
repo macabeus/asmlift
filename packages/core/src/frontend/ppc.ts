@@ -80,7 +80,9 @@ import { inheritFlags } from './flags-edge';
 import { assertInputFormat } from './format';
 import {
   type ReturnHomeRule,
+  carryFloatHome,
   declaredPrecision,
+  floatHomeAlone,
   floatHomeAt,
   fpPrecision,
   fpuArgSlots,
@@ -3784,9 +3786,7 @@ function liftOnce(
   // computed on every path into every return, that float — read now, before the SSA is finished.
   const homes = fpu ? returns.map(({ bi }) => floatHomeAt(ssa, fpu.returnReg, bi)) : [];
   const reading = fpu ? readFloatHome(homeRule, homes, irBlocks) : undefined;
-  if (reading?.carries) {
-    returns.forEach(({ op, bi }) => op.operands.push(readReg(fpu!.returnReg, bi)));
-  }
+  carryFloatHome(reading, returns, (bi) => readReg(fpu!.returnReg, bi));
   // A high half no `@l` ever completed — every `@l` consumer this frontend does not model (`ori`, a
   // float load's displacement) lands here, which is what keeps "not modelled" from becoming "not
   // emitted".
@@ -3871,15 +3871,18 @@ function liftOnce(
   }
   const argSlots = ppcArgSlots(name, fpuArgSlots(name, fpu, ARG_REGS, isFpKey, fpType), ARG_REGS, prototypes[name]);
   mintArgSlotHoles(ssa, preds[0].length > 0, argSlots);
-  const droppedPairHalf = computedPairHalf(
-    irBlocks,
-    pairReturns,
-    target.compilerBehaviors.keepsUnusedReads === true
-      ? (v) => paramReg.get(v) === RET && irBlocks[0].params.includes(v)
-      : undefined,
-    truthDifferences,
-    (v) => compared.has(v) || readWithoutOp.has(v) || ssa.frameWrites.has(v),
-  );
+  // Where f1 alone is the result (frontend/fpu.ts `floatHomeAlone`), r3 and r4 are both scratch.
+  const droppedPairHalf =
+    !floatHomeAlone(reading) &&
+    computedPairHalf(
+      irBlocks,
+      pairReturns,
+      target.compilerBehaviors.keepsUnusedReads === true
+        ? (v) => paramReg.get(v) === RET && irBlocks[0].params.includes(v)
+        : undefined,
+      truthDifferences,
+      (v) => compared.has(v) || readWithoutOp.has(v) || ssa.frameWrites.has(v),
+    );
   ssa.finish();
   // A copy of the condition register is no integer: only a one-bit extract in its own block reads
   // it, and a read across an edge resolves to it only now.

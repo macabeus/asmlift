@@ -46,6 +46,7 @@ import { finishLift } from './finish';
 import { assertInputFormat } from './format';
 import {
   type ReturnHomeRule,
+  carryFloatHome,
   floatHomeAt,
   fpPrecision,
   fpuArgSlots,
@@ -2085,6 +2086,16 @@ function liftOnce(
 
   /** Every return, as it is emitted: `settleReturnHome` may hand it the float home instead. */
   const returns: { op: Op; bi: number }[] = [];
+  /** The first return that may hand back v0:v1, its refusal held while the return home is
+   *  undecided (`returnsWord` below). */
+  let pairReturnAt: number | undefined;
+  const refusePairReturn = (addr: number): never => {
+    throw new FrontendUnsupportedError(
+      `cannot lift '${name}': the return at 0x${addr.toString(16)} may hand back the halves of a 64-bit pair ` +
+        'in v0:v1 (v1 is written for the caller, and nothing declares a return no wider than a word), and this ' +
+        'lowering returns one word',
+    );
+  };
   /** The words an `mtc1` moved into an FPU register (`emitFpMove`). */
   const movedIn = new Set<Value>();
   const fillBlock = (b: MipsBlock, bi: number) => {
@@ -3413,12 +3424,15 @@ function liftOnce(
       // long long e) { return e; }` read as `return a4;`). Where v1 was last written for the caller
       // (`v1MayHoldLowWord`) this refuses, unless the function's own declaration says the return
       // fits a word. Modelling the pair is the capability this stands in for.
+      //
+      // An UNDECIDED home may yet be the float one alone (frontend/fpu.ts `carryFloatHome`), and then
+      // v0 and v1 are both scratch: IDO's `float lpv(float a, int n, int *p)` leaves a dead `move
+      // v1,a1` at its return. So that refusal waits until the return is known to read v0.
       if (returnsWord && !ownReturnFitsAWord && v1MayHoldLowWord(blocks, preds, bi)) {
-        throw new FrontendUnsupportedError(
-          `cannot lift '${name}': the return at 0x${br.addr.toString(16)} may hand back the halves of a 64-bit pair ` +
-            'in v0:v1 (v1 is written for the caller, and nothing declares a return no wider than a word), and this ' +
-            'lowering returns one word',
-        );
+        pairReturnAt ??= br.addr;
+        if (homeRule.home !== 'undecided') {
+          refusePairReturn(br.addr);
+        }
       }
       const retOps = floatReturn ? [read(fpu!.returnReg)] : returnsWord ? [readVar(RET, bi)] : [];
       const ret = mkOp('ret', { operands: retOps });
@@ -3475,8 +3489,9 @@ function liftOnce(
   // every path into every return, that float — read now, before the SSA is finished.
   const homes = fpu ? returns.map(({ bi }) => floatHomeAt(ssa, fpu.returnReg, bi)) : [];
   const reading = fpu ? readFloatHome(homeRule, homes, irBlocks) : undefined;
-  if (reading?.carries) {
-    returns.forEach(({ op, bi }) => op.operands.push(readVar(fpu!.returnReg, bi)));
+  carryFloatHome(reading, returns, (bi) => readVar(fpu!.returnReg, bi));
+  if (pairReturnAt !== undefined && returns.some(({ op }) => op.operands.some((v) => v.type.kind !== 'float'))) {
+    refusePairReturn(pairReturnAt);
   }
   highHalves.assertAllConsumed(name);
   tableBases.prove(name, ssa);

@@ -324,13 +324,19 @@ the arithmetic rested on are replaced.** Both were sound only while no float cou
 - **The return is read from the value at each `ret`** (`frontend/fpu.ts` `readFloatHome`,
   `settleReturnHome`), for every function its own declaration does not decide. No scan for a write
   to `$f0`/`f1` decides it any more. Where no float LEAVES THE FILE (`floatLeavesFile`: nothing but
-  float arithmetic and `ret` reads one, and no load writes one), the float home is the result
-  wherever some return finds a float the function wrote there. Every float such a function computes
-  is dead otherwise, and the compiler emits no dead arithmetic. A load is no such proof: GCC 2.7.2
-  and KMC compile the discarded volatile read of `int vr9(volatile float *p){ *p; return 3; }` to
-  `lwc1 $f0,0(a0)`, and the read stays though nothing reads it. Where one leaves, through a
-  compare, a conversion or a store, or a load writes one, the result is the home whose value at
-  every return was computed only to be returned, and a load never is: `vr9` returns the 3. Where
+  float arithmetic and `ret` reads one, and nothing but float arithmetic or a conversion into a
+  float or between precisions writes one), the float home is the result wherever some return finds
+  a float the function wrote there. Every float such a function computes is dead otherwise, and the
+  compiler emits no dead arithmetic. Any other writer is no such proof, so the list names the
+  writers that are, and a new one falls on the weighed side: GCC 2.7.2 and KMC compile the discarded
+  volatile read of `int vr9(volatile float *p){ *p; return 3; }` to `lwc1 $f0,0(a0)`, and the read
+  stays though nothing reads it, as a float callee's result stays after a call made for its effect.
+  Where the float home alone is the result, the integer home's read is dropped before any refusal
+  about what it holds (`carryFloatHome`): GCC 2.7.2 returns from each case of a float `switch` with
+  the jump table's target in `v0`, and IDO from a float function with a dead word in `v1`. Where one
+  leaves, through a compare, a conversion or a store, or another op writes one, the result is the
+  home whose value at every return was computed only to be returned, and a load or a call never is:
+  `vr9` returns the 3. Where
   neither or both are, the own declaration decides, and without one the lift refuses. The scan
   lifted `int st3(float a, float b, float *p, float *q){ *p = a * b; *q = a + b; return 2; }` as a
   float return that drops the `2` once a store is decoded. `fpu-lift.test.ts` pins `st3` with its
