@@ -258,11 +258,24 @@ export function cppBackend(spec: CppFnSpec, floatSlots: FloatSlots | undefined):
 }
 
 // Does an access that moves a float (`float`) or an integer word name this class member without a
-// conversion? Only a non-pointer `float`/`double` member holds a float; every other word member
-// (an integer or a pointer) holds what an integer word access moves.
+// conversion? Only the spelled base says what a member holds: a `float`/`double` holds a float, a
+// pointer or an integer builtin an integer. Any other base (`f32`, `Real`: perhaps a typedef of
+// either) holds neither, so both accesses take the honest cast.
+const INT_BASES = new Set([
+  'char',
+  'short',
+  'int',
+  'long',
+  'unsigned char',
+  'unsigned short',
+  'unsigned int',
+  'unsigned long',
+]);
 function movesMember(t: CppType, float: boolean): boolean {
-  const holdsFloat = t.ptr === 0 && (t.base === 'float' || t.base === 'double');
-  return holdsFloat === float;
+  if (t.ptr > 0 || INT_BASES.has(t.base)) {
+    return !float;
+  }
+  return float && (t.base === 'float' || t.base === 'double');
 }
 
 // The byte offset and moved scalar of member `name` of the struct raise/structs.ts recovered for

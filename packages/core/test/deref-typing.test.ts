@@ -427,6 +427,49 @@ describe('F1 adversarial-round pins — hook width, dot-form typing, Pascal widt
     expect(lift('getB__1SFv', 'getB', '   0:\tlwz     r3,4(r3)\n   4:\tblr\n', I, [])).toContain('return b;');
   });
 
+  test('C++ receiver: a member whose base is not a builtin scalar is named by neither access', () => {
+    // `f32`/`Real` may be a typedef of float: an `lwz` naming it would print `return c;` and C++
+    // would convert the bits, as for a literal `float`. Only a builtin base says what a member
+    // holds; any other base takes the honest cast for both an integer and a float access.
+    const I = { base: 'int', ptr: 0 };
+    const lift = (base: string, sym: string, method: string, asm: string, ret: typeof I, returns: string) =>
+      decompile(sym, `00000000 <${sym}>:\n${asm}`, PPC_MWCC, {
+        backend: cppBackend(
+          {
+            method,
+            cls: 'S',
+            retType: ret,
+            params: [],
+            classes: {
+              S: {
+                fields: [
+                  { name: 'a', type: I },
+                  { name: 'b', type: I },
+                  { name: 'c', type: { base, ptr: 0 } },
+                ],
+              },
+            },
+          },
+          PPC_MWCC.fpu?.slots,
+        ),
+        prototypes: { [sym]: { returns, params: ['struct S *'] } },
+      }).source;
+    for (const base of ['f32', 'Real']) {
+      const int = lift(base, 'getI__1SFv', 'getI', '   0:\tlwz     r3,8(r3)\n   4:\tblr\n', I, 'int');
+      expect(int).toContain('return ((s32 *)this)[2];');
+      expect(int).not.toMatch(/return c;/);
+      const flt = lift(
+        base,
+        'getF__1SFv',
+        'getF',
+        '   0:\tlfs     f1,8(r3)\n   4:\tblr\n',
+        { base: 'float', ptr: 0 },
+        'float',
+      );
+      expect(flt).toContain('return ((float *)this)[2];');
+    }
+  });
+
   test('C++ receiver: a receiver recovered as a struct names the class member at each byte offset', () => {
     // An int and a float read through `this` recover it as `struct Struct0 { s32 field_0; float
     // field_8; }`, whose accesses are arrow `field` nodes. They fell through to the shared printer
