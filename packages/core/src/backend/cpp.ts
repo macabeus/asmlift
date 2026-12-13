@@ -165,7 +165,7 @@ export function cppBackend(spec: CppFnSpec, floatSlots: FloatSlots | undefined):
       }
     });
 
-    const field = (cls: string, k: number): string => {
+    const fieldAt = (cls: string, k: number): { name: string; type: CppType } => {
       const fields = spec.classes?.[cls]?.fields ?? [];
       // The lifted index `k` counts WORD offsets. It coincides with the sequential field
       // position ONLY when every field is word-sized (4 bytes), so a `short`/`char`/mixed-width
@@ -180,12 +180,12 @@ export function cppBackend(spec: CppFnSpec, floatSlots: FloatSlots | undefined):
       if (!f) {
         throw new Error(`cpp backend: no field at word offset ${k} of class ${cls}`);
       }
-      return f.name;
+      return f;
     };
     // Leaf hook: rewrite an indexed access on a receiver into named member access, and a bare
     // receiver/param var into its C++ name. Everything else falls through to shared C spelling.
     //
-    // The member rewrite fires ONLY for a WORD access (`width === 4`): the word-index `field()`
+    // The member rewrite fires ONLY for a WORD access (`width === 4`): the word-index `fieldAt()`
     // mapping assumes idx counts words, and the all-word-layout guard above checks the CLASS,
     // not the ACCESS — a sub-word access on a word field (`lhz` from offset 4) would map its
     // byte-scaled idx to the wrong member and read the wrong width, silently. The sub-word
@@ -194,17 +194,32 @@ export function cppBackend(spec: CppFnSpec, floatSlots: FloatSlots | undefined):
     // — the shared printer would judge the SFn var's recovered type while the reader sees the
     // class pointer, and print an unscaled `this[2]` that C++ strides by sizeof(class).
     // Correct bytes over idiomatic spelling, never the reverse.
+    //
+    // A FLOAT ACCESS (`index.float`, an lfs/lfd/stfs/stfd) is spelled HERE for the same reason, at
+    // every width: an 8-byte one would otherwise fall through and print `this[1]`, which C++ strides
+    // by sizeof(class) and cannot convert to a double. It names the member only when that member IS
+    // the float it moves (a word field of type `float`); any other cell takes the honest cast
+    // `((double *)this)[1]`, since naming an `int` member would convert the value the machine moved.
     const leaf: LeafHook = (e: Expr) => {
       // `lead` (a multidimensional array global) is not a receiver access and must not be
       // rewritten to one — the hook returns text, so a dropped subscript would be silent.
       if (e.k === 'index' && e.base.k === 'var' && e.idx.k === 'const' && !e.lead?.length) {
         const r = recv.get(e.base.name);
         if (r) {
+          const self = r.via === 'this' ? 'this' : r.via;
+          if (e.float) {
+            const f = e.width === 4 ? fieldAt(r.cls, e.idx.value) : undefined;
+            if (f && f.type.base === 'float' && f.type.ptr === 0) {
+              return r.via === 'this' ? f.name : `${r.via}->${f.name}`;
+            }
+            return `((${e.width === 8 ? 'double' : 'float'} *)${self})[${e.idx.value}]`;
+          }
           if (e.width === 4) {
-            return r.via === 'this' ? field(r.cls, e.idx.value) : `${r.via}->${field(r.cls, e.idx.value)}`;
+            const f = fieldAt(r.cls, e.idx.value);
+            return r.via === 'this' ? f.name : `${r.via}->${f.name}`;
           }
           if (e.width === 1 || e.width === 2) {
-            return `((${e.signed ? 's' : 'u'}${e.width * 8} *)${r.via === 'this' ? 'this' : r.via})[${e.idx.value}]`;
+            return `((${e.signed ? 's' : 'u'}${e.width * 8} *)${self})[${e.idx.value}]`;
           }
           // any other width is a struct-array STRIDE (a dot-form base) — not this rewrite's
           // shape; fall through to the shared spelling so `.field` stays intact.

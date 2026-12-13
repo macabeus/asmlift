@@ -353,6 +353,41 @@ describe('F1 adversarial-round pins — hook width, dot-form typing, Pascal widt
     expect(backend.emit(word)).toContain('return b;');
   });
 
+  test('C++ receiver: a float access names only a float member, and a double access never prints this[k]', () => {
+    // An lfd through the receiver fell through to the shared spelling and printed `this[1]`, which
+    // C++ strides by sizeof(class) and cannot convert to a double (noncompile). An lfs from an `int`
+    // member printed the member's name, converting the integer the machine did not move.
+    const I = { base: 'int', ptr: 0 };
+    const backend = (fields: { name: string; type: { base: string; ptr: number } }[]) =>
+      cppBackend(
+        { method: 'get', cls: 'S', retType: { base: 'double', ptr: 0 }, params: [], classes: { S: { fields } } },
+        undefined,
+      );
+    const access = (width: 4 | 8, idx: number): SFn => ({
+      name: 'get',
+      params: [{ name: 'a0', type: T.ptr(width === 8 ? T.f64() : T.f32()) }],
+      locals: [],
+      retType: width === 8 ? T.f64() : T.f32(),
+      body: [{ k: 'return', value: { k: 'index', base: v('a0'), idx: c(idx), width, signed: true, float: true } }],
+    });
+    const dbl = backend([
+      { name: 'a', type: I },
+      { name: 'b', type: I },
+      { name: 'd', type: { base: 'double', ptr: 0 } },
+    ]).emit(access(8, 1));
+    expect(dbl).toContain('return ((double *)this)[1];');
+    expect(dbl).not.toMatch(/return this\[1\]/);
+    const flt = { name: 'c', type: { base: 'float', ptr: 0 } };
+    expect(backend([{ name: 'a', type: I }, { name: 'b', type: I }, flt]).emit(access(4, 2))).toContain('return c;');
+    const int = backend([
+      { name: 'a', type: I },
+      { name: 'b', type: I },
+      { name: 'c', type: I },
+    ]).emit(access(4, 2));
+    expect(int).toContain('return ((float *)this)[2];');
+    expect(int).not.toMatch(/return c;/);
+  });
+
   test('a dot-form struct-array element types as the STRUCT — the contract accepts the valid tree', () => {
     // The breaker's HIGH: exprCType's total index case typed a struct-stride element as
     // scalarTypeForAccess(structSize) (s64/s96 garbage), making the field rule reject valid
