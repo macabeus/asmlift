@@ -265,6 +265,19 @@ describe('rule 4: a float in memory', () => {
     expect(() => verify(parse(load('f64*', 'f32', 4)))).toThrow(VerifyError);
   });
 
+  // The C backend spells an access its address does not type from the width alone: through an
+  // integer address a float prints `*(s32 *)p`. A compare seeds the address an integer (`p < end`).
+  test('rejects: through an integer address, recovered or constant', () => {
+    expect(() => verify(parse(load('s32', 'f32', 4)))).toThrow(/moves a f32 through a s32 that holds none at 0/);
+    expect(() => verify(parse(load('u32', 'f32', 4)))).toThrow(/through a u32/);
+    expect(() => verify(parse(store('s32', 'f32', 4)))).toThrow(/through a s32 that holds none at 4/);
+  });
+
+  test('rejects: a float of no stated precision, which no load or store mints', () => {
+    expect(() => verify(parse(load('unk32', 'f?', 4)))).toThrow(/a float of no stated precision/);
+    expect(() => verify(parse(store('unk32', 'f?', 4)))).toThrow(/a float of no stated precision/);
+  });
+
   test('rejects: at a width other than the float', () => {
     expect(() => verify(parse(load('unk32', 'f32', 8)))).toThrow(/of 8 bytes moves a f32, which is 4/);
     expect(() => verify(parse(store('unk32', 'f64', 4)))).toThrow(/of 4 bytes moves a f64, which is 8/);
