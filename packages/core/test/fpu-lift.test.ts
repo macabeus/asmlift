@@ -1254,9 +1254,9 @@ describe('PowerPC: the float loads and stores', () => {
 
   // A FLOAT LOAD OR STORE BESIDE A CALL refuses, as float arithmetic does: which FPRs a callee reads
   // and returns in is unmodelled. pikmin's act__17TaiRotatingActionFR4Teki loads its float argument
-  // into f1 ahead of the `bl`; lifted, the load was a discarded read and the call lost the float
-  // (`g(a1, a1)`). `*p = gf(1)` stores gf's f1 after it; lifted, the store read the caller's f1 as a
-  // minted float parameter.
+  // into f1 ahead of the `bl`; lifted, the load would be a discarded read and the call would lose
+  // the float (`g(a1, a1)`). `*p = gf(1)` stores gf's f1 after it; lifted, the store would read the
+  // caller's f1 as a minted float parameter.
   test('a float loaded as a call argument, or stored from a call result, refuses', () => {
     const arg =
       '   0:\tstwu    r1,-16(r1)\n   4:\tmflr    r0\n   8:\tstw     r0,20(r1)\n   c:\tlfs     f1,8(r3)\n' +

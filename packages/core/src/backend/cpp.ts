@@ -183,19 +183,12 @@ export function cppBackend(spec: CppFnSpec, floatSlots: FloatSlots | undefined):
       return f;
     };
     // One receiver access, at byte `off`, moving `width` bytes of a float or an integer: the class
-    // member it names, or the honest reinterpret cast `((T *)this)[off / width]`. Every access on a
-    // receiver is spelled HERE, never by the shared printer: the hook RENAMES the receiver, so the
-    // shared printer would judge the SFn var's recovered type while the reader sees the class
-    // pointer, and print an unscaled `this[2]` (which C++ strides by sizeof(class)) or a recovered
-    // struct's member name (`this->field_8`) the class does not have.
-    //
-    // It names a member ONLY for a WORD access (the word-index `fieldAt()` mapping assumes the
-    // offset counts words, and its all-word guard checks the CLASS, not the ACCESS: a sub-word
-    // access on a word field would map to the wrong member and read the wrong width), and only
-    // when that member's type is what the access MOVES: a `float` member for a float access, a
-    // non-float member for an integer one. Naming any other member would make C++ convert the
-    // bits the machine moved (`return c;` for an `lwz` of `float c`). Correct bytes over
-    // idiomatic spelling, never the reverse.
+    // member it names, or the honest reinterpret cast `((T *)this)[off / width]`. Every receiver
+    // access is spelled HERE: the hook renames the receiver, so the shared printer would judge the
+    // recovered type and print an unscaled `this[2]` or a recovered member (`this->field_8`) the
+    // class does not have. It names a member only for a WORD access (`fieldAt()` counts words, and
+    // its all-word guard checks the class, not the access), and only one holding what the access
+    // MOVES: naming any other makes C++ convert the bits (`return c;` for an `lwz` of `float c`).
     const receiverAccess = (
       r: { cls: string; via: string },
       off: number,
@@ -214,12 +207,10 @@ export function cppBackend(spec: CppFnSpec, floatSlots: FloatSlots | undefined):
       const t = float ? (width === 8 ? 'double' : 'float') : `${signed ? 's' : 'u'}${width * 8}`;
       return `((${t} *)${self})[${off / width}]`;
     };
-    // Leaf hook: rewrite an access on a receiver into named member access (or its honest cast,
-    // `receiverAccess`), and a bare receiver/param var into its C++ name. Everything else falls
-    // through to shared C spelling. The access is an `index` node (a word-indexed receiver) or an
-    // arrow `field` node (a receiver raise/structs.ts recovered as a struct, e.g. one an int and a
-    // float are both read through): the field's byte offset and moved type come from that
-    // recovered struct, never from its name.
+    // Leaf hook: rewrite an access on a receiver (`receiverAccess`), and a bare receiver/param var
+    // into its C++ name; everything else falls through to shared C spelling. The access is an
+    // `index` node (a word-indexed receiver) or an arrow `field` node (a receiver raise/structs.ts
+    // recovered as a struct), whose byte offset and moved type come from that struct, not its name.
     const leaf: LeafHook = (e: Expr) => {
       // `lead` (a multidimensional array global) is not a receiver access and must not be
       // rewritten to one — the hook returns text, so a dropped subscript would be silent.

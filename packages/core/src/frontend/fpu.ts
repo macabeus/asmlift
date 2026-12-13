@@ -257,7 +257,7 @@ export function fpuArgSlots(
  *  binds no argument register (`ownArgumentWordsOn` abstains on no parameter list), which is about
  *  its parameters; its return type is written as `f(void)`'s is, and nothing the body reads can
  *  contradict a parameter list it does not state. Only the float home: a `()` declaration's
- *  integer or `void` return keeps the bytes deciding, as before.
+ *  integer or `void` return keeps the bytes deciding.
  *
  *  NO SCAN OF THE BODY DECIDES IT. A write to the float return register says the function returns a
  *  float only while a float can reach nothing but another float op or the return: then a write that

@@ -974,7 +974,7 @@ export const SYNTHETIC: SynthSpec[] = [
   // through a declared float global's bare name, a float pointer's subscript, a member of a struct
   // the pointer's accesses recover, and a double copied through two pointers (an `stfd` of a float,
   // not the `fctiwz` word's). Each prints through `float *`/`double *` or by name, never `s32 *`,
-  // which C would convert. mwcc_242_81 for now: the MIPS decode of `lwc1`/`swc1` is its own lane.
+  // which C would convert. mwcc_242_81 only: MIPS rows wait on a `lwc1`/`swc1` decode.
   {
     sym: 'fgle',
     src: 'extern float gFa;\nextern float gFb;\nint fgle(void){ return gFa <= gFb; }',
