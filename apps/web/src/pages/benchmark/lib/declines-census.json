@@ -1,7 +1,7 @@
 {
   "generatedBy": "pnpm regen:declines-census (scripts/regen-decline-census.ts) — do not hand-edit",
-  "distinctMessages": 359,
-  "residueTotal": 158,
+  "distinctMessages": 361,
+  "residueTotal": 160,
   "residueByFile": [
     {
       "file": "frontend/thumb.ts",
@@ -91,10 +91,11 @@
     },
     {
       "file": "structure/structure.ts",
-      "count": 22,
+      "count": 23,
       "messages": [
         "'X' is declared a C++ reference, and no spelling names the cell the assembly accesses",
         "X unresolvable value(s) in 'X' — X",
+        "a X X moves a X, and its spelling here is no X: C would convert it",
         "a struct local's bytes stored into an element of 'X' by a row subscript have no cast cell to spell",
         "cannot structure 'X': X",
         "cannot structure 'X': a '&&'/'||' would guard a read of the volatile object 'X', and which side of the branch the asm read it on is not recoverable",
@@ -119,11 +120,12 @@
     },
     {
       "file": "frontend/ppc.ts",
-      "count": 16,
+      "count": 17,
       "messages": [
         "X X",
         "X carries a relocation ('X') on a stack-pointer adjust — an address built in r1 is not a shape this frontend models",
         "cannot lift 'X': 'X X' at 0xX is a X with update not modelled — X",
+        "cannot lift 'X': 'X' at 0xX moves a float through the frame slot 'X', and a float in a frame slot is not modelled",
         "cannot lift 'X': X does not find one frame address ('addi X,r1,N') in X on every path",
         "cannot lift 'X': X is read after the restore at 0xX put the caller's X back — no C value names it",
         "cannot lift 'X': X names no register save routine of the runtime",
