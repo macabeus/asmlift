@@ -71,8 +71,9 @@ export function refuseBothPrecisions(name: string, mnemonic: string): never {
 
 /** One float LOAD or STORE, as an FPU frontend has decoded it: the access's own byte width (4 for
  *  `lwc1`/`lfs`/`swc1`/`stfs`, 8 for `ldc1`/`lfd`/`sdc1`/`stfd`), the address the frontend resolved
- *  (its base value and displacement, through whatever folding of `%lo`, `@sda21` or a frame slot is
- *  its own), and for a store the value the FPU register holds. */
+ *  (its base value and displacement, through whatever folding of `%lo` or `@sda21` is its own), and
+ *  for a store the value the FPU register holds. A frame access is one too, built as this op through
+ *  the stack pointer (`fpMemoryOp`), never folded into a frame slot's SSA. */
 export interface FpAccess {
   readonly kind: 'load' | 'store';
   readonly mnemonic: string;
@@ -101,6 +102,14 @@ export interface FpAccess {
  *  own precision, as an arithmetic op does, so the decode lane adds the load and store mnemonics to
  *  the width table `fpPrecision` reads. A function whose `fpType` is still of no stated precision
  *  (`f?`) has not, and refuses here: a float in memory has a stated precision (rule 4).
+ *
+ *  A FRAME ACCESS IS THIS OP TOO, NOT A FRAME SLOT'S SSA. The return rule's no-dead-work reading
+ *  (`readFloatHome`) holds only while every float that reaches memory shows up as a `store` op
+ *  `floatLeavesFile` sees, and IDO stores a float to the frame where the source has no use of it:
+ *  `int dm(float a, float b){ float c = a * b; return 2; }` is `swc1 $f12,0(sp); swc1 $f14,4(sp);
+ *  jr ra; li v0,2` at -O2 and stores the dead `c` with `swc1 $f4,4(sp)` at -O1. A frontend that
+ *  folded an `sp` float store into slot SSA, as MIPS folds an `sp` word store, would hide it, and a
+ *  float written to the return home beside it would be read as the result.
  *
  *  A load's result is typed the function's float. The address stays as the frontend left it:
  *  recovery types a 4-byte access's base `s32 *`, or an integer where a compare reads it, and rule
@@ -285,9 +294,14 @@ const DELETABLE_FLOAT_WORK: ReadonlySet<string> = new Set([
   ...Object.keys(FLOAT_RESIZE),
 ]);
 
+/** The ops whose float operand stays in the FPU file: the arithmetic, and the conversions between
+ *  the precisions, whose result is again a float in an FPU register. */
+const FLOAT_IN_FILE: ReadonlySet<string> = new Set([...FLOAT_OPS, ...Object.keys(FLOAT_RESIZE)]);
+
 /** Whether a float this function holds can LEAVE THE FPU FILE, or enter it as no float op's result:
- *  some op other than float arithmetic or a `ret` reads one — a compare or a conversion into the
- *  integer file, and (once decoded) a store to memory or a call argument — or some op outside
+ *  some op other than float arithmetic, a conversion between the precisions or a `ret` reads one —
+ *  a compare or a conversion into the integer file, and (once decoded) a store to memory, the frame
+ *  included (`fpMemoryOp`), or a call argument — or some op outside
  *  `DELETABLE_FLOAT_WORK` writes one: a `load`, a `call` to a callee declared to return a float, and
  *  whatever op comes to write a float next, which falls on this side unless it is added there. A
  *  join is no reader: an edge passes a float to a float parameter (`refuseFpWordCrossings`).
@@ -303,7 +317,7 @@ export function floatLeavesFile(blocks: readonly Block[]): boolean {
   return blocks.some((b) =>
     b.ops.some(
       (op) =>
-        (op.opcode !== 'ret' && !FLOAT_OPS.has(op.opcode) && op.operands.some(isFloat)) ||
+        (op.opcode !== 'ret' && !FLOAT_IN_FILE.has(op.opcode) && op.operands.some(isFloat)) ||
         (!DELETABLE_FLOAT_WORK.has(op.opcode) && op.results.some(isFloat)),
     ),
   );

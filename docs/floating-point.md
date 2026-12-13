@@ -324,8 +324,8 @@ the arithmetic rested on are replaced.** Both were sound only while no float cou
 - **The return is read from the value at each `ret`** (`frontend/fpu.ts` `readFloatHome`,
   `settleReturnHome`), for every function its own declaration does not decide. No scan for a write
   to `$f0`/`f1` decides it any more. Where no float LEAVES THE FILE (`floatLeavesFile`: nothing but
-  float arithmetic and `ret` reads one, and nothing but float arithmetic or a conversion into a
-  float or between precisions writes one), the float home is the result wherever some return finds
+  float arithmetic, a conversion between precisions and `ret` reads one, and nothing but float
+  arithmetic or a conversion into a float or between precisions writes one), the float home is the result wherever some return finds
   a float the function wrote there. Every float such a function computes is dead otherwise, and the
   compiler emits no dead arithmetic. Any other writer is no such proof, so the list names the
   writers that are, and a new one falls on the weighed side: GCC 2.7.2 and KMC compile the discarded
@@ -356,7 +356,11 @@ The FPU frontends are to build the access through one helper, `fpMemoryOp`; neit
 yet. Its `fpType` is the function's `fpPrecision` with its loads and stores counted, so an access
 never meets a float of no stated precision. It refuses an access of the
 other precision (a double's word half), and a store of an FPU register that holds an integer word.
-Both are §3's carrier decode. After it: `frsp` and the conversions between the precisions, which are what a
+Both are §3's carrier decode. A frame access is built by it too, as a `store` or `load` through the
+stack pointer, never folded into a frame slot's SSA as a word access to `sp` is: IDO stores floats the
+source never reads to the frame (`int dm(float a, float b){ float c = a * b; return 2; }` spills
+`$f12` and `$f14` at -O2 and the dead `c` at -O1), and a store `floatLeavesFile` cannot see would let
+the no-dead-work reading above take a float in the return home as the result. After it: `frsp` and the conversions between the precisions, which are what a
 function computing in both precisions needs.
 
 **A double on agbcc is the same type without the file.** agbcc has no FPU and emits every `double`
