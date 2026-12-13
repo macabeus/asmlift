@@ -1215,6 +1215,22 @@ describe('PowerPC: the float loads and stores', () => {
     expect(() => ppc('pun', pun)).toThrow(/a float in a frame slot is not modelled/);
   });
 
+  // A CALLEE-SAVED FPR SAVE is not a float local: mwcc -O0 `void cp(float *p, float *q) { float x =
+  // *p; *q = x; }` saves f31 (stfd + psq_st) before the body loads into it. It refuses under its own
+  // reason, so a census of floats in frame slots does not count the FPR save model among them; a
+  // save of a register the body has already named is a spill and keeps the frame-slot reason.
+  test('a prologue save of a callee-saved FPR refuses as that save, not as a float in a frame slot', () => {
+    const save =
+      '   0:\tstwu    r1,-32(r1)\n   4:\tstfd    f31,16(r1)\n   8:\tpsq_st  f31,24(r1),0,0\n' +
+      '   c:\tlfs     f31,0(r3)\n  10:\tstfs    f31,0(r4)\n  14:\tpsq_l   f31,24(r1),0,0\n' +
+      '  18:\tlfd     f31,16(r1)\n  1c:\taddi    r1,r1,32\n  20:\tblr\n';
+    expect(() => ppc('cp', save)).toThrow(/'stfd' at 0x4 saves the callee-saved f31 to the frame slot '16\(r1\)'/);
+    const spill =
+      '   0:\tstwu    r1,-16(r1)\n   4:\tfmr     f31,f1\n   8:\tstfs    f31,8(r1)\n   c:\tlfs     f1,8(r1)\n' +
+      '  10:\taddi    r1,r1,16\n  14:\tblr\n';
+    expect(() => ppc('fs', spill)).toThrow(/moves a float through the frame slot '8\(r1\)'/);
+  });
+
   // AN INTEGER MEMBER BESIDE A FLOAT ONE: `typedef struct { int a; float b; } S;` read as
   // `if (gs.a) return gs.b * gs.b; return gs.b;` and written as `p->a = a; p->b = b;`. Recovery
   // types the float member as that float (raise/structs.ts), so neither declines at the verifier,

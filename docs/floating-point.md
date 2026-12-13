@@ -417,9 +417,11 @@ is, and `lis; addi; lfs f1,52(r3); blr` is otherwise also a discarded volatile r
 `mKK_windowlight_alpha_get`). An integer or `void` return from a `()` declaration still decides
 nothing. `test/float-pointee.test.ts` and the PowerPC block of `test/fpu-lift.test.ts` pin all of it;
 the synthetic rows are `fgle`, `fcopy`, `fmember` and `fdcopy` on mwcc_242_81. Still declined on
-PowerPC: a float literal (`lfs` of an anonymous `@N` pool constant), a float in a frame slot, a
-float through a member a map types or a member of a struct-array element (`raise/struct-arrays.ts`
-builds those from widths), and a float load or store in a function that makes a call, which refuses
+PowerPC: a float literal (`lfs` of an anonymous `@N` pool constant), a float in a frame slot, the
+prologue save of a callee-saved FPR (mwcc's `stfd f31,K(r1)` beside `psq_st f31,K+8(r1)`, restored by
+`psq_l` + `lfd`; it refuses under its own reason, since what it lacks is the FPR save model, not slot
+SSA for floats), a float through a member a map types or a member of a struct-array element
+(`raise/struct-arrays.ts` builds those from widths), and a float load or store in a function that makes a call, which refuses
 as float arithmetic there does: a float loaded into `f1` is the callee's argument and one stored from
 `f1` after it is the callee's return, and neither is modelled. MIPS decodes no float load or store
 yet. A context's declared float member of a global is read through `float *` (`((float *)&gs)[1]`),
