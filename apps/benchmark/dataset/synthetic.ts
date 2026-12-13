@@ -3033,6 +3033,40 @@ export const SYNTHETIC: SynthSpec[] = [
     cflags: MWCC_O4P,
     ctx: sym === 'f2i' ? 'int f2i(float);' : 'int fcmp(float,float);',
   })),
+  // A SINGLE LITERAL ON THE MIPS FPU, built in the integer file and moved over (core frontend/fpu.ts
+  // `singleLiteral`): IDO 7.1 builds `1.0f` and `0.0f` with `lui`/`mtc1` and `mtc1 zero`, and every
+  // other single from `.rodata` with `lwc1`, which declines (`flitk`); KMC and gcc 2.7.2 build every
+  // single with `lui` (+ `ori`) and `mtc1`. `fretcmp` has no declaration, and its floats reach
+  // compares: IDO copies the result into `$f0` for the return alone, which proves the float return
+  // (core frontend/fpu.ts `homeWritesOnlyReturned`), where KMC and gcc 2.7.2 compute in `$f0` and
+  // compare it there, which proves nothing and declines. `flitsel` moves words and nothing else, so
+  // no FPU instruction states its precision, and the word moved in makes it single (core
+  // frontend/mips.ts `movedInPrecision`).
+  ...(
+    [
+      ['flit1', 'float flit1(float a){ return a+1.0f; }', 'float flit1(float);', ['arithmetic']],
+      [
+        'flitsel',
+        'float flitsel(int x){ if (x > 10) return 1.0f; if (x < -10) return -1.0f; return 0.0f; }',
+        'float flitsel(int);',
+        ['branch'],
+      ],
+      ['flitz', 'int flitz(float a){ return a<0.0f; }', 'int flitz(float);', ['compare']],
+      ['flitk', 'float flitk(float a){ return a*0.1f; }', 'float flitk(float);', ['arithmetic']],
+      [
+        'fretcmp',
+        'float fretcmp(float a,float b){ float d=a; if (a<b){ d=b/a; if (d>b) d=b; } return d; }',
+        undefined,
+        ['compare', 'branch'],
+      ],
+    ] as const
+  ).map(([sym, src, ctx, features]): SynthSpec => ({
+    sym,
+    src,
+    features: ['float', ...features],
+    toolchains: ['ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'],
+    ...(ctx ? { ctx } : {}),
+  })),
   // agbcc's single-precision runtime (core runtime-helpers.ts AGBCC_RUNTIME_HELPERS): `__negsf2`
   // folds to a negation, `__fixsfsi` to the cast (`fconv`); and a helper whose result reaches only a
   // GUESSED call is that call's argument, agbcc from -O1 deleting a helper call nothing reads (core

@@ -103,6 +103,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     forwardsStructReturnDestination: true,
     byValueAggregateArgWords: true,
     discardedReadMayFillArgRegister: false,
+    leavesNoUnreadFloatReturnWrite: true,
     // LoadBehaviors
     narrowParamWitness: 'home-store-and-in-place',
     reloadsLocalReread: false,
@@ -113,6 +114,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     farMemberBasePerAccess: { past: 32767 },
     plainCharSigned: false,
     contractsFloatProducts: false,
+    roundTripsFloatLiterals: true,
     // AggregateLayoutBehaviors
     aggregateBoundary: 1,
     largestAlignment: 8,
@@ -141,6 +143,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     forwardsStructReturnDestination: false,
     byValueAggregateArgWords: true,
     discardedReadMayFillArgRegister: true,
+    leavesNoUnreadFloatReturnWrite: true,
     // LoadBehaviors
     narrowParamWitness: 'none',
     reloadsLocalReread: false,
@@ -151,6 +154,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     reassociatesConstantOperand: 'operand-order',
     plainCharSigned: true,
     contractsFloatProducts: false,
+    roundTripsFloatLiterals: true,
     // AggregateLayoutBehaviors
     aggregateBoundary: 1,
     largestAlignment: 8,

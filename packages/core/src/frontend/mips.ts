@@ -21,9 +21,10 @@
 // compares (`sltu`/`sltiu`) lower to `icmp_ult`; recover types their operands u32 so the backend
 // re-emits `sltu` (the operator is the same `<` — the signedness lives in the operand types).
 import { ownArgumentWordsOn, ownLeadingWordParamsOn } from '../aggregate';
+import { constWord } from '../ir/bits';
 import { type Block, Fn, Op, Successor, Value, mkOp, mkValue } from '../ir/core';
 import { NEGATED_FCMP, NEGATED_ICMP, type Opcode } from '../ir/opcodes';
-import { T } from '../ir/types';
+import { type IrType, T, typeEquals } from '../ir/types';
 import { type Prototypes, declaresVoidReturn, ownReturnWidth, wordsOf } from '../proto';
 import type { ContextGlobals } from '../proto-context';
 import type { SymbolMap } from '../symbols';
@@ -45,8 +46,10 @@ import { type FrontendRefusal, FrontendUnsupportedError } from './errors';
 import { finishLift } from './finish';
 import { assertInputFormat } from './format';
 import {
+  type HomeTouch,
   type ReturnHomeRule,
   carryFloatHome,
+  deletableFloatWork,
   floatHomeAt,
   fpPrecision,
   fpuArgSlots,
@@ -55,6 +58,7 @@ import {
   refuseFpWordCrossings,
   returnHomeRule,
   settleReturnHome,
+  singleLiteral,
 } from './fpu';
 import {
   type FrameObjectRelift,
@@ -184,6 +188,66 @@ const FP_COMPARE: Readonly<Record<string, { op: Opcode; width: 32 | 64 }>> = {
 };
 /** A key the SSA builder holds for the FPU's file: `mipsEvenFpKey`'s canonical spelling. */
 const isFpKey = (k: string) => /^\$f\d+$/.test(k);
+
+/** The even key of the PAIR an FPU register token belongs to, in either dialect: `$f1` and Splat's
+ *  `$fv0f` are `$f0`'s odd half. Null for a token that names no FPU register. */
+function fpPairKey(tok: string): string | null {
+  const n = /^\$f(\d+)$/i.exec(tok)?.[1];
+  if (n !== undefined) {
+    return Number(n) < 32 ? `$f${Number(n) & ~1}` : null;
+  }
+  return MIPS_FP_REG.test(tok) ? mipsEvenFpKey(tok.replace(/f$/i, '')) : null;
+}
+
+/** Every touch of the float return register `home` (either half) by `list`, in order, for
+ *  frontend/fpu.ts `homeWritesOnlyReturned`. A write is DELETABLE where the op it decodes to is float
+ *  work (frontend/fpu.ts `deletableFloatWork`, the list `floatLeavesFile` reads too): the arithmetic
+ *  or a copy, a conversion into a float, or an `mtc1` that wrote a single literal (`literals`); a call
+ *  writes it and is not. A compare, an `mfc1` and a store read the home; any other instruction naming it
+ *  reads it and writes something no compiler deletes for being unread, which only answers no more. */
+function homeTouchesOf(home: string, list: readonly Instr[], literals: ReadonlySet<Instr>): HomeTouch[] {
+  const touches: HomeTouch[] = [];
+  for (const ins of list) {
+    if (isCallInstr(ins)) {
+      // the callee's result, or what it destroys: no float work deleted for being unread. Every call
+      // in a function naming an FPU register refuses today (`lowerJal`, `jalr`, a tail `j`), so this
+      // keeps the proof closed for when one lifts.
+      touches.push({ kind: 'write', deletable: false });
+      continue;
+    }
+    const at = ins.ops.flatMap((o, i) => (fpPairKey(o) === home ? [i] : []));
+    if (at.length === 0) {
+      continue;
+    }
+    const m = ins.mnemonic;
+    const reads = FP_COMPARE[m] !== undefined || m === 'mfc1' || /^s[wd]c1$/.test(m);
+    const dst = FP_ARITH[m] !== undefined || FP_CONVERT[m] !== undefined ? 0 : m === 'mtc1' ? 1 : -1;
+    if (reads || at.some((i) => i !== dst)) {
+      touches.push({ kind: 'read' });
+    }
+    if (!reads && (dst === -1 || at.includes(dst))) {
+      const op = literals.has(ins) ? 'fconst' : (FP_ARITH[m] ?? FP_CONVERT[m])?.op;
+      const deletable = dst !== -1 && op !== undefined && deletableFloatWork(op);
+      touches.push({ kind: 'write', deletable });
+    }
+  }
+  return touches;
+}
+
+/** The precision of a function its FPU instructions state (`fpPrecision`), and SINGLE where they
+ *  state none and some `mtc1` moves a word in. Every MIPS FPU instruction but the moves names its
+ *  precision, so a function that only moves words, `float sg(int x){ return x > 0 ? 1.0f : 0.0f; }`
+ *  (`lui at,0x3f80; mtc1 at,$f0` and `mtc1 zero,$f0`), states none, and its literals would stay words
+ *  (frontend/fpu.ts `singleLiteral`). A word moved in makes it a single: a double is two words, and
+ *  the high one goes into the ODD register of the pair, whose `mtc1` this frontend refuses (IDO 7.1,
+ *  KMC and gcc 2.7.2 compile `double d0(void){ return 0.0; }` to `mtc1 zero,$f1` and `mtc1
+ *  zero,$f0`). A word that is no constant still refuses where a float read finds it (§3's carrier
+ *  decode, `docs/floating-point.md`). */
+function movedInPrecision(stated: IrType | null, instrs: readonly Instr[]): IrType | null {
+  return stated !== null && typeEquals(stated, T.fUnstated()) && instrs.some((ins) => ins.mnemonic === 'mtc1')
+    ? T.f32()
+    : stated;
+}
 
 const isZero = (r: string) => r === 'zero' || r === '$0';
 // The stack pointer (`$29`). A `sw/lw` through it is not a store/load through a data pointer — it
@@ -1642,7 +1706,10 @@ function liftOnce(
   // its first use, while `saveSlots` below fills progressively. The function's own declaration
   // bounds the argument registers (`ownArgumentWordsOn`): KMC and gcc 2.7.2 home a local in a2/a3
   // past a two-parameter one.
-  const fpType = fpPrecision(instrs, (m) => FP_ARITH[m]?.width ?? FP_CONVERT[m]?.width ?? FP_COMPARE[m]?.width);
+  const fpType = movedInPrecision(
+    fpPrecision(instrs, (m) => FP_ARITH[m]?.width ?? FP_CONVERT[m]?.width ?? FP_COMPARE[m]?.width),
+    instrs,
+  );
   const savedRegs = prologueSavedRegs(
     [...blocks[0].body, ...(blocks[0].delay ? [blocks[0].delay] : [])],
     target,
@@ -2098,6 +2165,20 @@ function liftOnce(
   };
   /** The words an `mtc1` moved into an FPU register (`emitFpMove`). */
   const movedIn = new Set<Value>();
+  /** The single literal an `mtc1` of a constant word wrote, to the word itself, which a WORD read of
+   *  the register (`mfc1`, `cvt.s.w`) finds instead (`emitFpMove`). */
+  const literalWords = new Map<Value, Value>();
+  /** The `mtc1`s that wrote a single literal (`emitFpMove`), whose write of the float home is float
+   *  work a compiler deletes when nothing reads it (`homeTouchesOf`). */
+  const literalMoves = new Set<Instr>();
+  /** The constant a word holds, where the ops that built it say (ir/bits.ts `constWord`: a `li`, a
+   *  `lui` and the `ori` or `addiu` that completes it, `$zero`), over the ops filled so far.
+   *  Undefined for any other word. */
+  const constantWord = (v: Value): number | undefined =>
+    constWord(
+      { defs: new Map(irBlocks.flatMap((b) => b.ops.flatMap((o) => o.results.map((r) => [r, o] as const)))) },
+      v,
+    ) ?? undefined;
   const fillBlock = (b: MipsBlock, bi: number) => {
     const ops = irBlocks[bi].ops;
     // A case target of an elided dispatch is entered with what the idiom left in its registers.
@@ -2770,7 +2851,8 @@ function liftOnce(
       return v;
     };
     const readWord = (ins: Instr, key: string): Value => {
-      const v = read(key);
+      const held = read(key);
+      const v = literalWords.get(held) ?? held;
       if (v.type.kind === 'float') {
         throw new FrontendUnsupportedError(
           `${site(ins)} reads ${key} as an integer word, and it holds a float — moving a float's bits is not modelled`,
@@ -2792,7 +2874,9 @@ function liftOnce(
       return keys as string[];
     };
     // `mfc1 rt, fs` / `mtc1 rt, fs`: an integer word between the files, unchanged. Which words came
-    // IN is kept for `settleReturnHome`: the IR holds both homes as one value.
+    // IN is kept for `settleReturnHome`: the IR holds both homes as one value. A CONSTANT word moved
+    // in is the single literal it spells (frontend/fpu.ts `singleLiteral`), and a word read of the
+    // register still finds the word (`literalWords`).
     const emitFpMove = (ins: Instr) => {
       const keys = fpOperands(ins, [1]);
       if (keys === null) {
@@ -2802,6 +2886,14 @@ function liftOnce(
         write(ins.ops[0], readWord(ins, keys[0]));
       } else {
         const v = read(ins.ops[0]);
+        const literal = singleLiteral(fpType, constantWord(v), target.compilerBehaviors);
+        if (literal !== null) {
+          ops.push(literal);
+          literalWords.set(literal.results[0], v);
+          literalMoves.add(ins);
+          write(keys[0], literal.results[0]);
+          return;
+        }
         movedIn.add(v);
         write(keys[0], v);
       }
@@ -3488,7 +3580,24 @@ function liftOnce(
   // What the float home holds at each return, and, where `readFloatHome` says the home is read at
   // each return, that float — read now, before the SSA is finished.
   const homes = fpu ? returns.map(({ bi }) => floatHomeAt(ssa, fpu.returnReg, bi)) : [];
-  const reading = fpu ? readFloatHome(homeRule, homes, irBlocks) : undefined;
+  // Every touch of the float home, for `readFloatHome` to prove the float result from the writes
+  // only a return reads (frontend/fpu.ts `homeWritesOnlyReturned`), where the compiler leaves no
+  // such write unread (it asks `compilerBehaviors` itself).
+  const homeWrites =
+    fpu !== undefined
+      ? {
+          touches: blocks.map((b) =>
+            homeTouchesOf(
+              fpu.returnReg,
+              [...b.body, ...(b.branch ? [b.branch] : []), ...(b.delay ? [b.delay] : [])],
+              literalMoves,
+            ),
+          ),
+          preds,
+          returns: returns.map(({ bi }) => bi),
+        }
+      : undefined;
+  const reading = fpu ? readFloatHome(homeRule, homes, irBlocks, homeWrites, target.compilerBehaviors) : undefined;
   carryFloatHome(reading, returns, (bi) => readVar(fpu!.returnReg, bi));
   if (pairReturnAt !== undefined && returns.some(({ op }) => op.operands.some((v) => v.type.kind !== 'float'))) {
     refusePairReturn(pairReturnAt);

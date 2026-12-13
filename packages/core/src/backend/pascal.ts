@@ -90,7 +90,7 @@ function makePrinter(vt: VarTypes) {
       case 'const':
         return String(e.value);
       case 'fconst':
-        throw new Error('pascal backend: a double literal has no IDO Pascal spelling yet');
+        throw new Error('pascal backend: a double or float literal has no IDO Pascal spelling yet');
       case 'call':
         if (typeof e.fn !== 'string') {
           throw new Error('pascal backend: a call through a pointer has no IDO Pascal spelling yet');
