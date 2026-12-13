@@ -24,7 +24,7 @@ import { exprCType } from '../src/l3/typing';
 import { decompile } from '../src/pipeline';
 import { recoverTypes } from '../src/raise/recover';
 import { structure } from '../src/structure/structure';
-import { ARMV4T_AGBCC, MIPS_IDO } from '../src/target';
+import { ARMV4T_AGBCC, MIPS_IDO, PPC_MWCC } from '../src/target';
 import { c, v } from './helpers';
 
 /** IR text → C, the structure-guard.test.ts idiom (verify + recoverTypes + structure + emit). */
@@ -386,6 +386,86 @@ describe('F1 adversarial-round pins — hook width, dot-form typing, Pascal widt
     ]).emit(access(4, 2));
     expect(int).toContain('return ((float *)this)[2];');
     expect(int).not.toMatch(/return c;/);
+  });
+
+  test('C++ receiver: an integer word access never names a float member', () => {
+    // The integer twin of the float rule above: an `lwz`/`stw` of `float c` printed `return c;` and
+    // `c = v;`, so C++ converted the bits the machine moved. It takes the honest cast instead.
+    const I = { base: 'int', ptr: 0 };
+    const fields = [
+      { name: 'a', type: I },
+      { name: 'b', type: I },
+      { name: 'c', type: { base: 'float', ptr: 0 } },
+    ];
+    const lift = (
+      sym: string,
+      method: string,
+      asm: string,
+      ret: typeof I,
+      params: { name: string; type: typeof I }[],
+    ) =>
+      decompile(sym, `00000000 <${sym}>:\n${asm}`, PPC_MWCC, {
+        backend: cppBackend(
+          { method, cls: 'S', retType: ret, params, classes: { S: { fields } } },
+          PPC_MWCC.fpu?.slots,
+        ),
+        prototypes: {
+          [sym]:
+            ret.base === 'void'
+              ? { returnsVoid: true, params: ['struct S *', 'int'] }
+              : { returns: 'int', params: ['struct S *'] },
+        },
+      }).source;
+    const get = lift('getI__1SFv', 'getI', '   0:\tlwz     r3,8(r3)\n   4:\tblr\n', I, []);
+    expect(get).toContain('return ((s32 *)this)[2];');
+    expect(get).not.toMatch(/return c;/);
+    const set = lift('setI__1SFi', 'setI', '   0:\tstw     r4,8(r3)\n   4:\tblr\n', { base: 'void', ptr: 0 }, [
+      { name: 'v', type: I },
+    ]);
+    expect(set).toContain('((s32 *)this)[2] = v;');
+    expect(set).not.toMatch(/\bc = v;/);
+    expect(lift('getB__1SFv', 'getB', '   0:\tlwz     r3,4(r3)\n   4:\tblr\n', I, [])).toContain('return b;');
+  });
+
+  test('C++ receiver: a receiver recovered as a struct names the class member at each byte offset', () => {
+    // An int and a float read through `this` recover it as `struct Struct0 { s32 field_0; float
+    // field_8; }`, whose accesses are arrow `field` nodes. They fell through to the shared printer
+    // and printed the recovered names against the spec's class: `this->field_8`, a noncompile under
+    // `S { int a; int b; float c; }`, and under a word-index spec (`field_0`..`field_9`) the int
+    // `field_8` at byte 32, converted, while the machine read the float at byte 8 (`field_2`).
+    const I = { base: 'int', ptr: 0 };
+    const F = { base: 'float', ptr: 0 };
+    const sym = 'm__1SFPfPi';
+    const asm = `00000000 <${sym}>:\n   0:\tlwz     r0,0(r3)\n   4:\tstw     r0,0(r5)\n   8:\tlfs     f0,8(r3)\n   c:\tstfs    f0,0(r4)\n  10:\tblr\n`;
+    const lift = (fields: { name: string; type: typeof I }[]) =>
+      decompile(sym, asm, PPC_MWCC, {
+        backend: cppBackend(
+          {
+            method: 'm',
+            cls: 'S',
+            retType: { base: 'void', ptr: 0 },
+            params: [
+              { name: 'o', type: { base: 'float', ptr: 1 } },
+              { name: 'p', type: { base: 'int', ptr: 1 } },
+            ],
+            classes: { S: { fields } },
+          },
+          PPC_MWCC.fpu?.slots,
+        ),
+        prototypes: { [sym]: { returnsVoid: true, params: ['struct S *', 'float *', 'int *'] } },
+      }).source;
+    const named = lift([
+      { name: 'a', type: I },
+      { name: 'b', type: I },
+      { name: 'c', type: F },
+    ]);
+    expect(named).toContain('*p = a;');
+    expect(named).toContain('*o = c;');
+    expect(named).not.toMatch(/field_/);
+    const words = Array.from({ length: 10 }, (_, i) => ({ name: `field_${i}`, type: i === 2 ? F : I }));
+    const byWord = lift(words);
+    expect(byWord).toContain('*o = field_2;');
+    expect(byWord).not.toMatch(/= (this->)?field_8;/);
   });
 
   test('a dot-form struct-array element types as the STRUCT — the contract accepts the valid tree', () => {
