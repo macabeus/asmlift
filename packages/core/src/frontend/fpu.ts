@@ -9,6 +9,7 @@
 // FPU target as `void fadd(s32 a0, s32 a1) { return; }` — two phantom integer parameters and a dead
 // add. `docs/floating-point.md` §2 measures that.
 import { type Block, type Fn, type Op, type Value, mkOp, mkValue } from '../ir/core';
+import { singleBits, spellsAsFloatLiteral } from '../ir/float-bits';
 import { FLOAT_OPS, FLOAT_RESIZE, FLOAT_TO_INT, INT_TO_FLOAT, NEGATED_FCMP } from '../ir/opcodes';
 import { pruneDeadParams } from '../ir/simplify';
 import { type IrType, T, typeEquals, typeToString } from '../ir/types';
@@ -148,6 +149,44 @@ export function fpMemoryOp(name: string, fpType: IrType | null, access: FpAccess
     );
   }
   return mkOp('store', { operands: [base, value], attrs: { off, width: bytes } });
+}
+
+/** A CONSTANT WORD MOVED INTO AN FPU REGISTER, as the single literal it is, or null where it stays a
+ *  word. A compiler builds a float constant in the integer file and moves it over: IDO 7.1 spells
+ *  `1.0f` as `lui at,0x3f80; mtc1 at,$fN` (a single whose low half is zero) and `0.0f` as `mtc1
+ *  zero,$fN`, GCC 2.7.2 and KMC every single as `lui` (+`ori`) and `mtc1` (COMPILED at each
+ *  toolchain's flags). The word's bits ARE the single, so the literal is the same program with no
+ *  conversion in it, which the `fconst` of an `f32` carries as those bits (`ir/float-bits.ts`).
+ *
+ *  It is a literal only where all of these hold, and a word everywhere else, which a float read
+ *  refuses as before (`docs/floating-point.md` §3, the carrier decode):
+ *   - the word is a CONSTANT (`word`, which the frontend reads off the ops that built it). A word
+ *     computed at run time (`mtc1 a1,$f12`, an argument arriving in a GPR, or a word loaded from
+ *     memory) is a reinterpretation of whatever it holds, not a literal;
+ *   - the function computes in single precision (`fpType` is `f32`). In a double function a word is
+ *     half of a double (`mtc1 zero,$f1; mtc1 zero,$f0` is `0.0`), and a function of no stated
+ *     precision states none for the literal either;
+ *   - the compiler reads the literal's spelling back as the same single
+ *     (`compilerBehaviors.roundTripsFloatLiterals`, measured by compiling);
+ *   - the single is finite: NaN and the infinities have no C literal.
+ *
+ *  A frontend that reads the register back as a word (`mfc1`, `cvt.s.w`) is to read the word, not
+ *  the literal: the literal is what a FLOAT read finds there. */
+export function singleLiteral(
+  fpType: IrType | null,
+  word: number | undefined,
+  behaviors: TargetDescription['compilerBehaviors'],
+): Op | null {
+  if (
+    word === undefined ||
+    fpType === null ||
+    !typeEquals(fpType, T.f32()) ||
+    behaviors.roundTripsFloatLiterals !== true
+  ) {
+    return null;
+  }
+  const bits = singleBits(word);
+  return spellsAsFloatLiteral(bits) ? mkOp('fconst', { results: [mkValue(T.f32())], attrs: { bits } }) : null;
 }
 
 /** THE ARGUMENT SLOTS OF BOTH REGISTER FILES, as the one `ArgSlots` the MIPS and PowerPC frontends

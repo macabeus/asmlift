@@ -113,6 +113,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     farMemberBasePerAccess: { past: 32767 },
     plainCharSigned: false,
     contractsFloatProducts: false,
+    roundTripsFloatLiterals: true,
     // AggregateLayoutBehaviors
     aggregateBoundary: 1,
     largestAlignment: 8,
@@ -151,6 +152,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     reassociatesConstantOperand: 'operand-order',
     plainCharSigned: true,
     contractsFloatProducts: false,
+    roundTripsFloatLiterals: true,
     // AggregateLayoutBehaviors
     aggregateBoundary: 1,
     largestAlignment: 8,

@@ -156,22 +156,37 @@ describe('which home a function returns in, once a float reaches the integer fil
     ).toBe('float fround(float a0) {\n    return (float)(s32)a0;\n}\n');
   });
 
-  // `mtc1 zero,$f0` is how the MIPS compilers return 0.0f: the word's bits as a float.
+  // `mtc1 zero,$f0` is how the MIPS compilers return 0.0f: the word's bits as a float. In a function
+  // that states no precision the word stays a word (frontend/fpu.ts `singleLiteral`), and so does a
+  // word computed at run time, here the integer argument in a2.
   test('an integer word in the float home at a return refuses', () => {
     expect(() => kmc('fz', '   0:\tmtc1\tzero,$f0\n   4:\tjr\tra\n   8:\tnop\n')).toThrow(
       "$f0, the float return register, holds an integer word at a return that an 'mtc1' moved in",
     );
-    // float fz2(float a, float b){ if (a < b) return 0.0f; return a; } at IDO, where one path returns
-    // the word and the other the float argument.
+    const fw =
+      '   0:\tc.lt.s\t$f12,$f14\n   4:\tnop\n   8:\tbc1fl\t20 <fw+0x20>\n   c:\tmov.s\t$f0,$f12\n' +
+      '  10:\tmtc1\ta2,$f0\n  14:\tjr\tra\n  18:\tnop\n  1c:\tmov.s\t$f0,$f12\n  20:\tjr\tra\n  24:\tnop\n';
+    expect(() => lift('fw', fw)).toThrow('holds an integer word at a return');
+    expect(() =>
+      decompile('fw', objdump('fw', fw), MIPS_IDO, {
+        prototypes: { fw: { params: ['float', 'float', 'int'], returns: 'float' } },
+      }),
+    ).toThrow('a return reads an integer word from $f0, the float return register');
+  });
+
+  // float fz2(float a, float b){ if (a < b) return 0.0f; return a; } at IDO: the constant word in a
+  // single-precision function is the literal 0.0f. One return reads it and the other the argument,
+  // and a float reaches a compare, so the bytes decide no home; the declaration does.
+  test('a constant word in the float home of a single-precision function is the literal', () => {
     const fz2 =
       '   0:\tc.lt.s\t$f12,$f14\n   4:\tnop\n   8:\tbc1fl\t20 <fz2+0x20>\n   c:\tmov.s\t$f0,$f12\n' +
       '  10:\tmtc1\tzero,$f0\n  14:\tjr\tra\n  18:\tnop\n  1c:\tmov.s\t$f0,$f12\n  20:\tjr\tra\n  24:\tnop\n';
-    expect(() => lift('fz2', fz2)).toThrow('holds an integer word at a return');
-    expect(() =>
+    expect(() => lift('fz2', fz2)).toThrow('neither holds a value computed only to be returned');
+    expect(
       decompile('fz2', objdump('fz2', fz2), MIPS_IDO, {
         prototypes: { fz2: { params: ['float', 'float'], returns: 'float' } },
-      }),
-    ).toThrow('a return reads an integer word from $f0, the float return register');
+      }).source,
+    ).toContain('return 0.0f;');
   });
 
   // typedef union { int i; float f; } U; float u3(float a, float b){ U u; u.i = a < b ? 0x3f800000 :

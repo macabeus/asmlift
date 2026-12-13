@@ -24,6 +24,7 @@ import { T } from '../src/ir/types';
 import { verify } from '../src/ir/verify';
 import { decompile, raiseRecovered } from '../src/pipeline';
 import { MIPS_GCC, MIPS_IDO, PPC_MWCC, type TargetDescription } from '../src/target';
+import { run } from './float-interp';
 
 const lift = (sym: string, asm: string, target: TargetDescription = MIPS_IDO) => decompile(sym, asm, target).source;
 /** One objdump function under its symbol header, the shape the benchmark's targets carry. */
@@ -1070,4 +1071,84 @@ test('a float stored to the frame is a store floatLeavesFile sees: dm returns th
   carryFloatHome(reading, [{ op: ret, bi: 0 }], () => mul.results[0]);
   settleReturnHome('dm', fn, rule, [{ op: ret }], homes, reading, MIPS_IDO.fpu!, 'v0');
   expect(ret.operands).toEqual(two.results);
+});
+
+// A SINGLE LITERAL BUILT IN THE INTEGER FILE (frontend/fpu.ts `singleLiteral`): a constant word moved
+// into an FPU register of a single-precision function is the literal its bits spell. Compiled from
+//   float add1(float a){ return a + 1.0f; }
+//   float mulk(float a){ return a * 0.1f; }
+//   float zsel(float a, int c){ return c ? a : 0.0f; }
+// at IDO 7.1 `-mips2 -O2 -32 -non_shared -G 0`, KMC `-O2 -mips3 -mabi=32 -mgp32 -mfp32 -G 0` and
+// gcc 2.7.2 `-O1 -mips3 -mgp32 -mfp32 -G0`, `objdump -d --no-show-raw-insn`. IDO puts 0.1f in
+// `.rodata` (`lwc1`), which is not this shape; KMC and gcc 2.7.2 build it with `lui` + `ori`.
+describe('MIPS: a constant word moved into a single-precision function is the literal it spells', () => {
+  const IDO_LIT =
+    '00000000 <add1>:\n   0:\tlui\tat,0x3f80\n   4:\tmtc1\tat,$f4\n   8:\tjr\tra\n   c:\tadd.s\t$f0,$f12,$f4\n\n' +
+    '00000020 <zsel>:\n  20:\tbeqzl\ta1,38 <zsel+0x18>\n  24:\tmtc1\tzero,$f2\n  28:\tmov.s\t$f2,$f12\n' +
+    '  2c:\tjr\tra\n  30:\tmov.s\t$f0,$f12\n  34:\tmtc1\tzero,$f2\n  38:\tnop\n  3c:\tjr\tra\n  40:\tmov.s\t$f0,$f2\n';
+  const KMC_LIT =
+    '00000000 <add1>:\n   0:\tlui\tat,0x3f80\n   4:\tmtc1\tat,$f0\n   8:\tnop\n   c:\tjr\tra\n  10:\tadd.s\t$f0,$f12,$f0\n  14:\tnop\n\n' +
+    '00000018 <mulk>:\n  18:\tlui\tat,0x3dcc\n  1c:\tori\tat,at,0xcccd\n  20:\tmtc1\tat,$f0\n  24:\tnop\n' +
+    '  28:\tjr\tra\n  2c:\tmul.s\t$f0,$f12,$f0\n\n' +
+    '00000030 <zsel>:\n  30:\tmtc1\tzero,$f0\n  34:\tnop\n  38:\tbnezl\ta1,40 <zsel+0x10>\n  3c:\tmov.s\t$f0,$f12\n' +
+    '  40:\tjr\tra\n  44:\tnop\n';
+  const f = Math.fround;
+  const REFERENCE: Record<string, (a: number, c: number) => number> = {
+    add1: (a) => f(a + 1),
+    mulk: (a) => f(a * f(0.1)),
+    zsel: (a, c) => (c !== 0 ? a : 0),
+  };
+
+  test.each([
+    ['IDO', IDO_LIT, 'add1', MIPS_IDO, 'return a0 + 1.0f;'],
+    ['IDO', IDO_LIT, 'zsel', MIPS_IDO, 'return 0.0f;'],
+    ['KMC', KMC_LIT, 'add1', MIPS_GCC, 'return a0 + 1.0f;'],
+    ['KMC', KMC_LIT, 'mulk', MIPS_GCC, 'return a0 * 0.1f;'],
+    ['KMC', KMC_LIT, 'zsel', MIPS_GCC, 'a0 = 0.0f;'],
+  ] as const)('%s %s', (_tc, listing, sym, target, spelled) => {
+    const { source, sfn } = decompile(sym, listing, target);
+    expect(source).toContain(spelled);
+    expect(source).toMatch(new RegExp(`^float ${sym}\\(float a0`));
+    // RUN against the source, NaN, the infinities and the two zeros included: a literal of the
+    // wrong bits, or a word read as a float, answers differently here
+    const POOL = [0, -0, 1, -1, 0.1, -2.75, 3e38, -3e38, 1e-45, 16777217, Infinity, -Infinity, NaN];
+    for (const a of POOL.map(f)) {
+      for (const c of [0, 1, -7]) {
+        const want = REFERENCE[sym](a, c);
+        const got = run(sfn, sym === 'zsel' ? [a, c] : [a]);
+        expect(Object.is(want, got) || (Number.isNaN(want) && Number.isNaN(got)), `${sym}(${a}, ${c})`).toBe(true);
+      }
+    }
+  });
+
+  test('a word read of the register finds the word, not the literal', () => {
+    // handwritten: the constant moved in, then converted AS AN INTEGER by `cvt.s.w`
+    const cvt = objdump(
+      'cw',
+      '   0:\tlui\tat,0x40a0\n   4:\tmtc1\tat,$f4\n   8:\tnop\n   c:\tcvt.s.w\t$f6,$f4\n  10:\tjr\tra\n  14:\tadd.s\t$f0,$f12,$f6\n',
+    );
+    expect(lift('cw', cvt)).toContain('(float)1084227584');
+  });
+
+  test.each([
+    // a NaN has no C literal: the word stays a word, and the float read refuses it
+    ['a NaN', '   0:\tlui\tat,0x7fc0\n   4:\tmtc1\tat,$f4\n   8:\tjr\tra\n   c:\tadd.s\t$f0,$f12,$f4\n', MIPS_IDO],
+    [
+      'an infinity',
+      '   0:\tlui\tat,0x7f80\n   4:\tmtc1\tat,$f4\n   8:\tjr\tra\n   c:\tadd.s\t$f0,$f12,$f4\n',
+      MIPS_IDO,
+    ],
+    // a word computed at run time is no literal: the carrier decode (docs/floating-point.md §3)
+    ['a word from an argument', '   0:\tmtc1\ta1,$f4\n   4:\tjr\tra\n   8:\tadd.s\t$f0,$f12,$f4\n', MIPS_IDO],
+    // in a double function the word is half of a double
+    ['a double function', '   0:\tmtc1\tzero,$f4\n   4:\tjr\tra\n   8:\tadd.d\t$f0,$f12,$f4\n', MIPS_IDO],
+    // a target that has not measured the spelling's round-trip
+    [
+      'an unmeasured target',
+      '   0:\tlui\tat,0x3f80\n   4:\tmtc1\tat,$f4\n   8:\tjr\tra\n   c:\tadd.s\t$f0,$f12,$f4\n',
+      { ...MIPS_IDO, compilerBehaviors: { ...MIPS_IDO.compilerBehaviors, roundTripsFloatLiterals: undefined } },
+    ],
+  ] as const)('%s stays a word, which a float read refuses', (_what, body, target) => {
+    expect(() => lift('w', objdump('w', body), target)).toThrow(/reads \$f4 as a float, and it holds an integer word/);
+  });
 });

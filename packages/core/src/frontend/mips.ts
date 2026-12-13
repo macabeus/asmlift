@@ -55,6 +55,7 @@ import {
   refuseFpWordCrossings,
   returnHomeRule,
   settleReturnHome,
+  singleLiteral,
 } from './fpu';
 import {
   type FrameObjectRelift,
@@ -2098,6 +2099,36 @@ function liftOnce(
   };
   /** The words an `mtc1` moved into an FPU register (`emitFpMove`). */
   const movedIn = new Set<Value>();
+  /** The single literal an `mtc1` of a constant word wrote, to the word itself, which a WORD read of
+   *  the register (`mfc1`, `cvt.s.w`) finds instead (`emitFpMove`). */
+  const literalWords = new Map<Value, Value>();
+  /** The constant a word holds, where the ops that built it say: a `li`, a `lui` and the `ori` or
+   *  `addiu` that completes it, or `$zero`. Undefined for any other word. */
+  const constantWord = (v: Value): number | undefined => {
+    const def = (x: Value): Op | undefined => {
+      for (const b of irBlocks) {
+        const op = b.ops.find((o) => o.results.includes(x));
+        if (op !== undefined) {
+          return op;
+        }
+      }
+      return undefined;
+    };
+    const valueOf = (x: Value, depth: number): number | undefined => {
+      const op = def(x);
+      if (op?.opcode === 'const' && typeof op.attrs.value === 'number') {
+        return op.attrs.value | 0;
+      }
+      if (depth > 0 && (op?.opcode === 'or' || op?.opcode === 'add') && op.operands.length === 2) {
+        const [a, b] = op.operands.map((o) => valueOf(o, depth - 1));
+        if (a !== undefined && b !== undefined) {
+          return op.opcode === 'or' ? a | b : (a + b) | 0;
+        }
+      }
+      return undefined;
+    };
+    return valueOf(v, 1);
+  };
   const fillBlock = (b: MipsBlock, bi: number) => {
     const ops = irBlocks[bi].ops;
     // A case target of an elided dispatch is entered with what the idiom left in its registers.
@@ -2770,7 +2801,8 @@ function liftOnce(
       return v;
     };
     const readWord = (ins: Instr, key: string): Value => {
-      const v = read(key);
+      const held = read(key);
+      const v = literalWords.get(held) ?? held;
       if (v.type.kind === 'float') {
         throw new FrontendUnsupportedError(
           `${site(ins)} reads ${key} as an integer word, and it holds a float — moving a float's bits is not modelled`,
@@ -2792,7 +2824,9 @@ function liftOnce(
       return keys as string[];
     };
     // `mfc1 rt, fs` / `mtc1 rt, fs`: an integer word between the files, unchanged. Which words came
-    // IN is kept for `settleReturnHome`: the IR holds both homes as one value.
+    // IN is kept for `settleReturnHome`: the IR holds both homes as one value. A CONSTANT word moved
+    // in is the single literal it spells (frontend/fpu.ts `singleLiteral`), and a word read of the
+    // register still finds the word (`literalWords`).
     const emitFpMove = (ins: Instr) => {
       const keys = fpOperands(ins, [1]);
       if (keys === null) {
@@ -2802,6 +2836,13 @@ function liftOnce(
         write(ins.ops[0], readWord(ins, keys[0]));
       } else {
         const v = read(ins.ops[0]);
+        const literal = singleLiteral(fpType, constantWord(v), target.compilerBehaviors);
+        if (literal !== null) {
+          ops.push(literal);
+          literalWords.set(literal.results[0], v);
+          write(keys[0], literal.results[0]);
+          return;
+        }
         movedIn.add(v);
         write(keys[0], v);
       }
