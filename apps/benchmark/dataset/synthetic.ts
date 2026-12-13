@@ -3132,7 +3132,7 @@ export const SYNTHETIC: SynthSpec[] = [
   ),
   {
     sym: 'flitlis',
-    src: 'float flitlis(float a){ return a*0.1f; }',
+    src: 'float flitlis(float a){ return a+0.25f; }',
     features: ['float', 'arithmetic'],
     toolchains: ['mwcc_242_81'],
     cflags: [...MWCC_O4P, '-sdata', '0', '-sdata2', '0'],
