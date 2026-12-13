@@ -172,7 +172,7 @@ describe('targetFor', () => {
   });
 
   // …and one more: the MIPS compilers leave no float write into a register unread from `-O1`
-  // (target.ts `deletesUnreadFloatWritesAt`), and mwcc does not declare it at any level.
+  // (target.ts `leavesNoUnreadFloatReturnWriteAt`), and mwcc does not declare it at any level.
   test.each([
     ['ido7.1', ['-mips2', '-O2', '-g3'], true],
     ['ido7.1', ['-mips2', '-O1'], true],
@@ -182,7 +182,7 @@ describe('targetFor', () => {
     ['gcc2.7.2', ['-mips3', '-O0'], false],
     ['mwcc_242_81', ['-proc', 'gekko', '-O4,p'], false],
   ] as const)('%s at %j leaves no float write unread: %s', (id, flags, deletes) => {
-    expect(targetFor(id, flags).target.compilerBehaviors.deletesUnreadFloatWrites === true).toBe(deletes);
+    expect(targetFor(id, flags).target.compilerBehaviors.leavesNoUnreadFloatReturnWrite === true).toBe(deletes);
   });
 
   // …save one the flags change: under `-fshort-enums` an enum is the smallest integer its values fit,

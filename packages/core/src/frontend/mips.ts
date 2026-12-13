@@ -202,11 +202,19 @@ function fpPairKey(tok: string): string | null {
 /** Every touch of the float return register `home` (either half) by `list`, in order, for
  *  frontend/fpu.ts `homeWritesOnlyReturned`. A write is DELETABLE where the op it decodes to is float
  *  work (frontend/fpu.ts `deletableFloatWork`, the list `floatLeavesFile` reads too): the arithmetic
- *  or a copy, a conversion into a float, or an `mtc1` that wrote a single literal (`literals`). A compare, an `mfc1` and a store read the home; any other instruction naming it
+ *  or a copy, a conversion into a float, or an `mtc1` that wrote a single literal (`literals`); a call
+ *  writes it and is not. A compare, an `mfc1` and a store read the home; any other instruction naming it
  *  reads it and writes something no compiler deletes for being unread, which only answers no more. */
 function homeTouchesOf(home: string, list: readonly Instr[], literals: ReadonlySet<Instr>): HomeTouch[] {
   const touches: HomeTouch[] = [];
   for (const ins of list) {
+    if (isCallInstr(ins)) {
+      // the callee's result, or what it destroys: no float work deleted for being unread. Every call
+      // in a function naming an FPU register refuses today (`lowerJal`, `jalr`, a tail `j`), so this
+      // keeps the proof closed for when one lifts.
+      touches.push({ kind: 'write', deletable: false });
+      continue;
+    }
     const at = ins.ops.flatMap((o, i) => (fpPairKey(o) === home ? [i] : []));
     if (at.length === 0) {
       continue;
@@ -3573,11 +3581,10 @@ function liftOnce(
   // each return, that float — read now, before the SSA is finished.
   const homes = fpu ? returns.map(({ bi }) => floatHomeAt(ssa, fpu.returnReg, bi)) : [];
   // Every touch of the float home, for `readFloatHome` to prove the float result from the writes
-  // only a return reads (frontend/fpu.ts `homeWritesOnlyReturned`), on a compiler that deletes such a
-  // write when dead. A call's write of the home is placed nowhere here, so a function that calls
-  // hands none.
+  // only a return reads (frontend/fpu.ts `homeWritesOnlyReturned`), where the compiler leaves no
+  // such write unread (it asks `compilerBehaviors` itself).
   const homeWrites =
-    fpu !== undefined && target.compilerBehaviors.deletesUnreadFloatWrites === true && !instrs.some(isCallInstr)
+    fpu !== undefined
       ? {
           touches: blocks.map((b) =>
             homeTouchesOf(
@@ -3590,7 +3597,7 @@ function liftOnce(
           returns: returns.map(({ bi }) => bi),
         }
       : undefined;
-  const reading = fpu ? readFloatHome(homeRule, homes, irBlocks, homeWrites) : undefined;
+  const reading = fpu ? readFloatHome(homeRule, homes, irBlocks, homeWrites, target.compilerBehaviors) : undefined;
   carryFloatHome(reading, returns, (bi) => readVar(fpu!.returnReg, bi));
   if (pairReturnAt !== undefined && returns.some(({ op }) => op.operands.some((v) => v.type.kind !== 'float'))) {
     refusePairReturn(pairReturnAt);

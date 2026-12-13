@@ -14,7 +14,7 @@ import { FLOAT_OPS, FLOAT_RESIZE, FLOAT_TO_INT, INT_TO_FLOAT, NEGATED_FCMP } fro
 import { pruneDeadParams } from '../ir/simplify';
 import { type IrType, T, typeEquals, typeToString } from '../ir/types';
 import { declaresAggregateReturn, declaresVoidReturn, floatingSpelling, isFloatingSpelling } from '../proto';
-import type { TargetDescription } from '../target';
+import type { CompilerBehaviors, TargetDescription } from '../target';
 import { computedOnlyToReturn } from './dead-reads';
 import { FrontendUnsupportedError } from './errors';
 import type { OwnDeclaration } from './frontend';
@@ -393,8 +393,8 @@ export function floatLeavesFile(blocks: readonly Block[]): boolean {
  *  WHERE NO FLOAT LEAVES THE FILE, the home is read wherever some return finds in it a float this
  *  function WROTE there (`HomeAtReturn.wrote`). Every float such a function computes reaches nothing
  *  but another float op or a return, and is work the compiler deletes when dead, so if it returned
- *  no float every float it computed would be dead, and an optimizing compiler emits no dead
- *  arithmetic. The home is then the result at EVERY return: a path that leaves it alone returns the
+ *  no float every float it computed would be dead, and an optimizing compiler leaves no dead write
+ *  in the float return register. The home is then the result at EVERY return: a path that leaves it alone returns the
  *  float argument that arrived there, or refuses by `fpuArgSlots`' rule 1 where none does (`$f0`),
  *  and a word in it refuses (`settleReturnHome`).
  *
@@ -407,20 +407,21 @@ export interface FloatHomeReading {
    *  return reads (`homeWritesOnlyReturned` over the frontend's `HomeWrites`) */
   readonly onlyReturned: boolean;
 }
-/** A function's touches of the float home, block by block, for `homeWritesOnlyReturned`: what a
- *  frontend hands `readFloatHome` only where that proof holds at all, on a compiler that deletes a
- *  float write nothing reads (`compilerBehaviors.deletesUnreadFloatWrites`) and in a function whose
- *  every write of the home it places (a call's it does not). */
+/** A function's touches of the float home, block by block, for `homeWritesOnlyReturned`, a call's
+ *  write included. `readFloatHome` asks the compiler whether the proof holds at all. */
 export interface HomeWrites {
   readonly touches: readonly (readonly HomeTouch[])[];
   readonly preds: readonly (readonly number[])[];
   readonly returns: readonly number[];
 }
+/** `writes` are proven against only where `behaviors` say the compiler leaves no write into the float
+ *  return register unread (`leavesNoUnreadFloatReturnWrite`); without them no write proves anything. */
 export function readFloatHome(
   rule: ReturnHomeRule,
   homes: readonly HomeAtReturn[],
   blocks: readonly Block[],
   writes?: HomeWrites,
+  behaviors: Pick<CompilerBehaviors, 'leavesNoUnreadFloatReturnWrite'> = {},
 ): FloatHomeReading {
   const leaves = floatLeavesFile(blocks);
   if (rule.home !== 'undecided') {
@@ -429,7 +430,10 @@ export function readFloatHome(
   return {
     leaves,
     carries: leaves ? homes.every((h) => h.every && h.defs.every(isFloat)) : homes.some((h) => h.wrote),
-    onlyReturned: writes !== undefined && homeWritesOnlyReturned(writes.touches, writes.preds, writes.returns),
+    onlyReturned:
+      writes !== undefined &&
+      behaviors.leavesNoUnreadFloatReturnWrite === true &&
+      homeWritesOnlyReturned(writes.touches, writes.preds, writes.returns),
   };
 }
 
@@ -440,8 +444,9 @@ export function readFloatHome(
 export type HomeTouch = { readonly kind: 'write'; readonly deletable: boolean } | { readonly kind: 'read' };
 
 /** A WRITE INTO THE FLOAT HOME THAT ONLY A RETURN READS is the float result, on a compiler that
- *  deletes a float write nothing reads (`compilerBehaviors.deletesUnreadFloatWrites`): were the
- *  function to return no float, that write would be dead, and the compiler would not have emitted it.
+ *  leaves no write into the float return register unread (`compilerBehaviors.leavesNoUnreadFloatReturnWrite`,
+ *  which `readFloatHome` checks before asking this): were the function to return no float, that write
+ *  would be dead, and the compiler would not have emitted it.
  *  This is the proof `computedOnlyToReturn` cannot give where a float leaves the file and the value
  *  is also compared: the SSA names one value for `mov.s $f0,$f2` and `$f2`, so the copy's own reader,
  *  the return, is lost in the value's others. IDO 7.1 compiles `float q(float a, float b){ float d
@@ -458,8 +463,8 @@ export type HomeTouch = { readonly kind: 'write'; readonly deletable: boolean } 
  *  KMC and GCC 2.7.2 compute in the home: `float mxf(float a, float b, int *p){ if (a < b) *p = 1;
  *  return a; }` is `mov.s $f0,$f12; c.lt.s $f0,$f14`, the copy read by the compare, so it proves
  *  nothing, and `int vr9(volatile float *p){ *p; return 3; }` leaves a load there, which is no
- *  deletable write. A frontend that cannot place a call's write of the home is to answer no for a
- *  function that calls. */
+ *  deletable write. A call writes the home with no deletable work (its result, or what it destroys), so
+ *  a frontend records it as a write that is not `deletable`, and a return it reaches answers no. */
 export function homeWritesOnlyReturned(
   touches: readonly (readonly HomeTouch[])[],
   preds: readonly (readonly number[])[],

@@ -55,7 +55,7 @@
 //     which declines a marked `bl` to a label outside the function's code; the far jump itself,
 //     marked or not, is lowered by a proof on the text), `roundTripsDoubleLiterals`
 //     (raise/floathelpers.ts), `roundTripsFloatLiterals` (frontend/mips.ts, as it lowers an
-//     `mtc1`), `deletesUnreadFloatWrites` (frontend/mips.ts, as it settles the return home),
+//     `mtc1`), `leavesNoUnreadFloatReturnWrite` (frontend/mips.ts, as it settles the return home),
 //     `volatileReadsExtendInRegister` (frontend/device-pins.ts, and
 //     raise/declared-volatile.ts through liftStamped and the offset-name pass), and
 //     `keepsUnusedReads` and `discardsUnusedReadsInto` (frontend/dead-reads.ts, the second
@@ -1729,24 +1729,29 @@ export interface SpellingBehaviors {
   //
   // ABSENT ⇒ unmeasured, and the constant word stays a word, which a float read refuses.
   roundTripsFloatLiterals?: boolean;
-  // DOES THIS COMPILER, AT THESE FLAGS, LEAVE NO FLOAT WRITE INTO A REGISTER THAT NOTHING READS? Then
-  // a write into the float return register that only the return reads IS the float result
-  // (frontend/fpu.ts `homeWritesOnlyReturned`): in a function returning no float it would be dead.
+  // DOES THIS COMPILER, AT THESE FLAGS, LEAVE NO WRITE INTO THE FLOAT RETURN REGISTER THAT NOTHING
+  // READS? Then a write into it that only the return reads IS the float result (frontend/fpu.ts
+  // `homeWritesOnlyReturned`): in a function returning no float it would be dead. The claim is about
+  // the return register alone; a dead float write into another register may stay.
   // COMPILED (`objdump -d`), each body below with no use of its floats, as `void` and as `int …
   // return 3;`: `float d = a; if (a < b) { d = b / a; if (d > b) d = b; }`, `a * b;`, `float d =
   // a + b; float e = d * d;`, `float d = 1.0f; d = d + (float)a;`:
   //   - ido7.1 `-O2`: every float write deleted; a dead `c.lt.s` stays, which writes no register.
-  //     `-O1`: the dead float work stays, but every value is stored to the frame (`swc1`), which
-  //     reads its register, so none is left unread either.
-  //   - gcc2.7.2kmc `-O2` and gcc2.7.2 `-O1`: the whole body deleted (`jr ra`).
-  // (IDO's `-g`, which the profile reads as `-O1`, compiles as `-O0` does, and stores each value to
-  // the frame as `-O1` does.)
-  // A FLAG fact on a description: `targetFor` clears it at `-O0` (`deletesUnreadFloatWritesAt`),
+  //     `-O1`, and `-g` (which the profile reads as `-O1`): a plain local's value is stored to the
+  //     frame (`swc1`), which reads its register, and a dead expression statement is deleted. A
+  //     `register float` local is never stored, so its dead write stays unread, but not in `$f0`:
+  //     `int q1(float a, float b){ register float y = a * b; return 3; }` is `mul.s $f16,$f12,$f14;
+  //     jr ra; li v0,3`. IDO gives a register float `$f12` or `$f14` where free, then `$f16`, `$f18`,
+  //     then the frame (twelve register locals, and four beside two float parameters: none in `$f0`).
+  //   - gcc2.7.2kmc `-O2` and gcc2.7.2 `-O1`: the whole body deleted (`jr ra`). A local bound to the
+  //     register by name (`register float y __asm__("$f0") = 2.5f;`) keeps its set only in an
+  //     otherwise empty body, and the float function lifted from that body has the same bytes.
+  // A FLAG fact on a description: `targetFor` clears it at `-O0` (`leavesNoUnreadFloatReturnWriteAt`),
   // where every compiler keeps the work.
   //
   // ABSENT ⇒ a write into the float home proves nothing by itself, and `settleReturnHome` weighs the
   // values as before.
-  deletesUnreadFloatWrites?: boolean;
+  leavesNoUnreadFloatReturnWrite?: boolean;
 }
 
 /** How the compiler SIZES and places declared data: struct and union rounding, member alignment, enums, bitfields, and
@@ -2158,8 +2163,8 @@ export const MIPS_IDO: TargetDescription = {
     contractsFloatProducts: false,
     // COMPILED: the 1000 single patterns at the field
     roundTripsFloatLiterals: true,
-    // at `-O1` and `-O2` (the field); cleared at `-O0` (`deletesUnreadFloatWritesAt`)
-    deletesUnreadFloatWrites: true,
+    // at `-O1` and `-O2` (the field); cleared at `-O0` (`leavesNoUnreadFloatReturnWriteAt`)
+    leavesNoUnreadFloatReturnWrite: true,
     coalesceLoopInit: true,
     preserveDivergentBranchSense: true,
     orderArgCopiesByWriteOrder: true,
@@ -2305,8 +2310,8 @@ export const MIPS_GCC: TargetDescription = {
     contractsFloatProducts: false,
     // COMPILED on both toolchains this description serves: the 1000 single patterns at the field
     roundTripsFloatLiterals: true,
-    // KMC at `-O2` and gcc 2.7.2 at `-O1` (the field); cleared at `-O0` (`deletesUnreadFloatWritesAt`)
-    deletesUnreadFloatWrites: true,
+    // KMC at `-O2` and gcc 2.7.2 at `-O1` (the field); cleared at `-O0` (`leavesNoUnreadFloatReturnWriteAt`)
+    leavesNoUnreadFloatReturnWrite: true,
     coalesceLoopInit: true,
     preserveDivergentBranchSense: true,
     orderArgCopiesByWriteOrder: true,
@@ -2749,10 +2754,10 @@ export function deletesDeadLibcallsAt(level: string | undefined): boolean {
   return level !== undefined && (level === 's' || Number(/^\d+/.exec(level)?.[0] ?? 0) >= 1);
 }
 
-/** Does a MIPS compiler at optimisation level `level` (the profile's `O` slot) leave no float write
- *  into a register unread (`compilerBehaviors.deletesUnreadFloatWrites`)? At `-O1` and above, where
+/** Does a MIPS compiler at optimisation level `level` (the profile's `O` slot) leave no write into
+ *  the float return register unread (`compilerBehaviors.leavesNoUnreadFloatReturnWrite`)? At `-O1` and above, where
  *  IDO 7.1, KMC and gcc 2.7.2 were compiled; not at `-O0`, nor where no `O` slot says a level. */
-export function deletesUnreadFloatWritesAt(level: string | undefined): boolean {
+export function leavesNoUnreadFloatReturnWriteAt(level: string | undefined): boolean {
   return level !== undefined && Number(/^\d+/.exec(level)?.[0] ?? 0) >= 1;
 }
 
@@ -2810,8 +2815,11 @@ export function targetFor(toolchain: ToolchainId, cflags: readonly string[]): Re
     const { deletesRedundantStores: _set, ...behaviors } = target.compilerBehaviors;
     target = { ...target, compilerBehaviors: behaviors };
   }
-  if (target.compilerBehaviors.deletesUnreadFloatWrites === true && !deletesUnreadFloatWritesAt(profile.slots.O)) {
-    const { deletesUnreadFloatWrites: _set, ...behaviors } = target.compilerBehaviors;
+  if (
+    target.compilerBehaviors.leavesNoUnreadFloatReturnWrite === true &&
+    !leavesNoUnreadFloatReturnWriteAt(profile.slots.O)
+  ) {
+    const { leavesNoUnreadFloatReturnWrite: _set, ...behaviors } = target.compilerBehaviors;
     target = { ...target, compilerBehaviors: behaviors };
   }
   if (profile.slots['-fshort-enums'] === 'on') {

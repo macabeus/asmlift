@@ -327,7 +327,8 @@ below hold once a float can reach memory.**
   arithmetic, a conversion between precisions and `ret` reads one, and nothing but float arithmetic
   or a conversion into a float or between precisions writes one), the float home is the result
   wherever some return finds a float the function wrote there. Every float such a function computes is dead otherwise, and the
-  compiler emits no dead arithmetic. Any other writer is no such proof, so the list names the
+  compiler leaves no dead write in the float return register (IDO -O1 keeps a dead `register float`
+  unread, but in `$f12`–`$f18`, never `$f0`). Any other writer is no such proof, so the list names the
   writers that are, and a new one falls on the weighed side: GCC 2.7.2 and KMC compile the discarded
   volatile read of `int vr9(volatile float *p){ *p; return 3; }` to `lwc1 $f0,0(a0)`, and the read
   stays though nothing reads it, as a float callee's result stays after a call made for its effect.
@@ -337,8 +338,8 @@ below hold once a float can reach memory.**
   leaves, through a compare, a conversion or a store, or another op writes one, the result is the
   home whose value at every return was computed only to be returned, and a load or a call never is:
   `vr9` returns the 3. Where neither or both are, a write into the float home that only a return
-  reads still proves the float result on a compiler that leaves no float write unread
-  (`homeWritesOnlyReturned` under `compilerBehaviors.deletesUnreadFloatWrites`, below); failing
+  reads still proves the float result on a compiler that leaves no write into that register unread
+  (`homeWritesOnlyReturned` under `compilerBehaviors.leavesNoUnreadFloatReturnWrite`, below); failing
   that the own declaration decides, and without one the lift refuses. A scan would lift
   `int st3(float a, float b, float *p, float *q){ *p = a * b; *q = a + b; return 2; }` as a float
   return that drops the `2` once a store is decoded (GCC 2.7.2 and KMC multiply into `$f0`).
@@ -396,11 +397,13 @@ no value at a return is computed only to be returned, and the row has no declara
 bytes still say it returns a float: every return reads a `mov.s $f0,$f2` that nothing else reads.
 A write into the float home that only a return reads is the result (`homeWritesOnlyReturned`),
 asked of the WRITES because the SSA names one value for the copy and its source, on a compiler that
-leaves no float write unread (`compilerBehaviors.deletesUnreadFloatWrites`: IDO -O2 deletes the dead
-work, IDO -O1 keeps it but stores each value to the frame, which reads it, and gcc 2.7.2 at -O1 and
-KMC at -O2 delete the whole body; cleared at -O0, absent on mwcc). Each write reaching a return must be
-float work (arithmetic, a copy, a conversion into a float, a literal), read by no instruction on any
-path out of it, and the function must make no call. KMC and gcc 2.7.2 compute in `$f0`: their
+leaves no write into that register unread (`compilerBehaviors.leavesNoUnreadFloatReturnWrite`, which
+`readFloatHome` reads itself: IDO -O2 deletes the dead work; IDO -O1 and -g store a plain local's
+value to the frame, which reads it, and keep a dead `register float` unread but never in `$f0`
+(`register float y = a * b;` is `mul.s $f16,$f12,$f14`); gcc 2.7.2 at -O1 and KMC at -O2 delete
+the whole body; cleared at -O0, absent on mwcc). Each write reaching a return must be float work
+(arithmetic, a copy, a conversion into a float, a literal), read by no instruction on any path out
+of it; a call writes the home with no such work, so a return it reaches answers no. KMC and gcc 2.7.2 compute in `$f0`: their
 `float mxf(float a, float b, int *p){ if (a < b) *p = 1; return a; }` is `mov.s $f0,$f12; c.lt.s
 $f0,$f14`, the write read by the compare, so it proves nothing and the twin returning `p` stays one
 object with it. IDO's is `jr ra; mov.s $f0,$f12` and lifts. Row: `fretcmp` (IDO lifts, KMC and

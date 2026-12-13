@@ -114,7 +114,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     plainCharSigned: false,
     contractsFloatProducts: false,
     roundTripsFloatLiterals: true,
-    deletesUnreadFloatWrites: true,
+    leavesNoUnreadFloatReturnWrite: true,
     // AggregateLayoutBehaviors
     aggregateBoundary: 1,
     largestAlignment: 8,
@@ -154,7 +154,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     plainCharSigned: true,
     contractsFloatProducts: false,
     roundTripsFloatLiterals: true,
-    deletesUnreadFloatWrites: true,
+    leavesNoUnreadFloatReturnWrite: true,
     // AggregateLayoutBehaviors
     aggregateBoundary: 1,
     largestAlignment: 8,

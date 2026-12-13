@@ -1194,8 +1194,8 @@ describe('MIPS: a constant word moved into a single-precision function is the li
 });
 
 // A WRITE INTO THE FLOAT HOME THAT ONLY A RETURN READS is the float result (frontend/fpu.ts
-// `homeWritesOnlyReturned`), on a compiler that leaves no float write unread
-// (`compilerBehaviors.deletesUnreadFloatWrites`). The floats here also reach compares, so the value
+// `homeWritesOnlyReturned`), on a compiler that leaves no write into the float return register unread
+// (`compilerBehaviors.leavesNoUnreadFloatReturnWrite`). The floats here also reach compares, so the value
 // at each return is no proof alone. Compiled at the literal fixtures' flags from
 //   float q(float a, float b){ float d = a; if (a < b) { d = b / a; if (d > b) d = b; } return d; }
 //   float r(float a, float b){ if (a < b) return b; return a; }
@@ -1313,14 +1313,14 @@ describe('a write into the float home that only a return reads proves the float 
   test('a compiler that has not measured it, or -O0, decides nothing from the write', () => {
     const unmeasured = {
       ...MIPS_IDO,
-      compilerBehaviors: { ...MIPS_IDO.compilerBehaviors, deletesUnreadFloatWrites: undefined },
+      compilerBehaviors: { ...MIPS_IDO.compilerBehaviors, leavesNoUnreadFloatReturnWrite: undefined },
     };
     expect(() => decompile('q', IDO_HOME, unmeasured)).toThrow('neither holds a value computed only to be returned');
     const { target } = targetFor('ido7.1', ['-O0']);
-    expect(target.compilerBehaviors.deletesUnreadFloatWrites).toBeUndefined();
-    expect(targetFor('ido7.1', ['-O2']).target.compilerBehaviors.deletesUnreadFloatWrites).toBe(true);
-    expect(targetFor('gcc2.7.2', ['-O0']).target.compilerBehaviors.deletesUnreadFloatWrites).toBeUndefined();
-    expect(targetFor('mwcc_242_81', ['-O4,p']).target.compilerBehaviors.deletesUnreadFloatWrites).toBeUndefined();
+    expect(target.compilerBehaviors.leavesNoUnreadFloatReturnWrite).toBeUndefined();
+    expect(targetFor('ido7.1', ['-O2']).target.compilerBehaviors.leavesNoUnreadFloatReturnWrite).toBe(true);
+    expect(targetFor('gcc2.7.2', ['-O0']).target.compilerBehaviors.leavesNoUnreadFloatReturnWrite).toBeUndefined();
+    expect(targetFor('mwcc_242_81', ['-O4,p']).target.compilerBehaviors.leavesNoUnreadFloatReturnWrite).toBeUndefined();
   });
 
   // IDO -O2 deletes the dead float work of `void vq(float a, float b){ float d = a; if (a < b) { d = b /
@@ -1357,5 +1357,15 @@ describe('a write into the float home that only a return reads proves the float 
     ],
   ] as const)('homeWritesOnlyReturned %#', (touches, preds, returns, answer) => {
     expect(homeWritesOnlyReturned(touches as readonly (readonly HomeTouch[])[], preds, returns)).toBe(answer);
+  });
+
+  // The compiler fact is read by `readFloatHome` itself, so a frontend that hands it writes on a
+  // compiler that keeps dead float writes (mwcc, any -O0 profile) proves nothing by them.
+  test('readFloatHome proves nothing from the writes without the compiler fact', () => {
+    const undecided = { home: 'undecided', declared: false } as const;
+    const writes = { touches: [[{ kind: 'write', deletable: true }] as const], preds: [[]], returns: [0] };
+    expect(readFloatHome(undecided, [], [], writes).onlyReturned).toBe(false);
+    expect(readFloatHome(undecided, [], [], writes, {}).onlyReturned).toBe(false);
+    expect(readFloatHome(undecided, [], [], writes, { leavesNoUnreadFloatReturnWrite: true }).onlyReturned).toBe(true);
   });
 });
