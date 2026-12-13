@@ -1000,3 +1000,57 @@ describe('a refusal of what the integer home holds is not asked where the float 
     expect(() => lift('lpv', word)).toThrow(/may hand back the halves of a 64-bit pair in v0:v1/);
   });
 });
+
+// A CONVERSION BETWEEN THE PRECISIONS KEEPS A FLOAT IN THE FILE. Its operand and its result are
+// both FPU registers, so reading a float there is no leaving, as `fneg` is none: a resize on its own
+// does not push a function into weighing the two homes.
+test('a conversion between the precisions is no float leaving the file', () => {
+  const ext = parse('fn x {\n^bb0(%0: f32):\n  %1: f64 = fpext %0\n  ret %1\n}\n');
+  const trunc = parse('fn x {\n^bb0(%0: f64):\n  %1: f32 = fptrunc %0\n  ret %1\n}\n');
+  const neg = parse('fn x {\n^bb0(%0: f32):\n  %1: f32 = fneg %0\n  ret %1\n}\n');
+  expect(floatLeavesFile(ext.blocks)).toBe(false);
+  expect(floatLeavesFile(trunc.blocks)).toBe(false);
+  expect(floatLeavesFile(neg.blocks)).toBe(false);
+  // a conversion into the integer file still leaves
+  const toInt = parse('fn x {\n^bb0(%0: f32):\n  %1: s32 = fptosi %0\n  ret %1\n}\n');
+  expect(floatLeavesFile(toInt.blocks)).toBe(true);
+});
+
+// A FLOAT STORED TO THE FRAME LEAVES THE FILE TOO. IDO 7.1 stores floats the source never reads:
+// `int dm(float a, float b){ float c = a * b; return 2; }` is `swc1 $f12,0(sp); swc1 $f14,4(sp);
+// jr ra; li v0,2` at -O2, and `mul.s $f4,$f12,$f14; ...; li v0,2; swc1 $f4,4(sp)` at -O1. The
+// frame store is built by `fpMemoryOp` as a `store` op through the stack pointer, not folded into a
+// slot's SSA, so `floatLeavesFile` sees it and the two homes are weighed: dm returns the 2.
+test('a float stored to the frame is a store floatLeavesFile sees: dm returns the 2', () => {
+  const a = mkValue(T.f32());
+  const b = mkValue(T.f32());
+  const sp = mkValue(T.unk(32));
+  const mul = mkOp('fmul', { operands: [a, b], results: [mkValue(T.f32())] });
+  const st = fpMemoryOp('dm', T.f32(), {
+    kind: 'store',
+    mnemonic: 'swc1',
+    bytes: 4,
+    base: sp,
+    off: 4,
+    value: mul.results[0],
+  });
+  const two = mkOp('const', { results: [mkValue(T.s())], attrs: { value: 2 } });
+  const ret = mkOp('ret', { operands: [two.results[0]] });
+  const fn: Fn = {
+    name: 'dm',
+    blocks: [{ params: [a, b, sp], ops: [mul, st, two, ret] }],
+    writeOrder: undefined,
+    slotHomes: undefined,
+    paramEvidence: undefined,
+    localObjects: undefined,
+    asmLayout: undefined,
+  };
+  expect(floatLeavesFile(fn.blocks)).toBe(true);
+  // even where the product sat in the float home at the return, it is no proof of a float result
+  const homes = [{ every: true, defs: [mul.results[0]], wrote: true }];
+  const rule = returnHomeRule(undefined);
+  const reading = readFloatHome(rule, homes, fn.blocks);
+  carryFloatHome(reading, [{ op: ret, bi: 0 }], () => mul.results[0]);
+  settleReturnHome('dm', fn, rule, [{ op: ret }], homes, reading, MIPS_IDO.fpu!, 'v0');
+  expect(ret.operands).toEqual(two.results);
+});
