@@ -4,13 +4,13 @@
 // default has no name to reference on an edge and re-derives the whole expression per arm. Off by
 // default.
 //
-// What these tests pin is the SCOPE, since a merge slot is the whole evidence: only a def that
-// DOMINATES the join, only the MAXIMAL of two feeders when one sits inside the other's cone, the
-// COPY-SITE count is the count of places the slot's assignments render (an edge count and a render
-// count come apart in three CFG shapes), and every refusal the scope states holds — a value
-// computed separately in each arm, a value no edge carries, a standalone address, a memory read, a
-// trapping divide, an `undef`, a short-circuit-guarded cone holding a read or a divide, and a join
-// inside a loop.
+// What these tests pin is the SCOPE, since a merge slot is the whole evidence: a def outside a
+// loop whether or not it dominates the join (a default set inside one arm, constant or not), only
+// the MAXIMAL of two feeders when one sits inside the other's cone, the COPY-SITE count is the
+// count of places the slot's assignments render (an edge count and a render count come apart in
+// three CFG shapes), and every refusal the scope states holds — a value computed separately in
+// each arm, a value no edge carries, a standalone address, a memory read, a trapping divide, an
+// `undef`, a short-circuit-guarded cone holding a read or a divide, and a join inside a loop.
 import { expect, test } from 'vitest';
 
 import { cBackend } from '../src/backend/c';
@@ -18,16 +18,16 @@ import { parse } from '../src/ir/parse';
 import { verify } from '../src/ir/verify';
 import { runPreRecovery } from '../src/raise/pre-recovery';
 import { recoverTypes } from '../src/raise/recover';
-import { hasMergeFeedHome } from '../src/structure/analysis';
+import { hasMergeFeedHome, hasMergeFeedHomeAbove } from '../src/structure/analysis';
 import { structure } from '../src/structure/structure';
 import { ARMV4T_AGBCC } from '../src/target';
 import { count } from './helpers';
 
-const emit = (ir: string, on: boolean, returnsVoid = true): string => {
+const emit = (ir: string, on: boolean, returnsVoid = true, aboveOnly = false): string => {
   const fn = parse(ir);
   verify(fn);
   recoverTypes(fn);
-  return cBackend.emit(structure(fn, { homeMergeFeeds: on, returnsVoid }));
+  return cBackend.emit(structure(fn, { homeMergeFeeds: on, homeMergeFeedsAboveOnly: aboveOnly, returnsVoid }));
 };
 
 // ── the isolate: armexpr's shape ─────────────────────────────────────────────────────────────
@@ -324,38 +324,159 @@ test('a shared subexpression no edge carries is refused', () => {
   expect(hasMergeFeedHome(parse(SUBEXPR))).toBe(false);
 });
 
-// ── refusal: a def the join's arms do not all reach ──────────────────────────────────────────
-// The def block dominates TWO of the join's three predecessors, not the join. The value is shared
-// and carried, and homing it is well-formed C — but a definition the third arm never runs is not
-// one definition above the branch, which is the spelling the variation claims to recover.
+// ── a def the join's arms do not all reach ──────────────────────────────────────────────────
+// The def block dominates TWO of the join's three predecessors, not the join: a default set
+// inside the outer arm and then overridden by a read-modify-write of itself, while the third arm
+// assigns its own value. `if (a0) { v = 0x80 << 3; if (a1 < 0) v |= 0x80 << 4; } else v = 0;` —
+// agbcc keeps both constants and the `orr`, so the per-edge copies (`v = K1 | K2` / `v = K1`) are
+// a different object.
 const NODOM = `fn nodom {
 ^bb0(%0: s32, %1: s32, %9: s32*):
   %z: s32 = const {value=0}
   %t0: u32 = icmp_eq %0, %z
   cond_br %t0, ^bb4(), ^bb1()
 ^bb1():
-  %c1: s32 = const {value=1}
-  %A: s32 = and %1, %c1
+  %c1: s32 = const {value=128}
+  %A: s32 = shl %c1 {imm=3}
   %t1: u32 = icmp_slt %1, %z
   cond_br %t1, ^bb3(), ^bb2()
 ^bb2():
   br ^bb5(%A)
 ^bb3():
-  %c8: s32 = const {value=8}
-  %B: s32 = or %A, %c8
+  %c8: s32 = const {value=128}
+  %c9: s32 = shl %c8 {imm=4}
+  %B: s32 = or %A, %c9
   br ^bb5(%B)
 ^bb4():
-  %c9: s32 = const {value=9}
-  br ^bb5(%c9)
+  %c0: s32 = const {value=0}
+  br ^bb5(%c0)
 ^bb5(%p: s32):
   store %9, %p {off=0, width=4}
   ret
 }
 `;
 
-test('a def that does not dominate the join is refused', () => {
-  expect(emit(NODOM, true)).toBe(emit(NODOM, false));
-  expect(hasMergeFeedHome(parse(NODOM))).toBe(false);
+test('a default set inside an arm homes, and its override reads it', () => {
+  expect(hasMergeFeedHome(parse(NODOM))).toBe(true);
+  const off = emit(NODOM, false);
+  expect(off).toContain('v0 = 128 << 3 | 128 << 4;');
+  const on = emit(NODOM, true);
+  expect(count(on, '128 << 3')).toBe(1);
+  expect(on).toMatch(/v0 = 128 << 3;\s*\n\s+if \(a1 < 0\) v0 = v0 \| 128 << 4;/);
+  expect(on).toMatch(/} else {\s*\n\s+v0 = 0;/);
+});
+
+// The same default in a switch case, sa3:sub_804D360's shape: the case sets K1 and ors K2 in
+// under a test, the other case and the default edge carry their own values.
+const CASERMW = `fn casermw {
+^bb0(%0: s32, %1: s32, %9: s32*):
+  %z0: s32 = const {value=0}
+  switch_br %0, ^bb1(), ^bb2(), ^bb5(%z0) {cases=[0;1]}
+^bb1():
+  %c1: s32 = const {value=128}
+  %A: s32 = shl %c1 {imm=3}
+  %c2: s32 = const {value=2}
+  %t1: u32 = icmp_eq %1, %c2
+  cond_br %t1, ^bb3(), ^bb5(%A)
+^bb3():
+  %c8: s32 = const {value=128}
+  %c9: s32 = shl %c8 {imm=4}
+  %B: s32 = or %A, %c9
+  br ^bb5(%B)
+^bb2():
+  %c7: s32 = const {value=7}
+  br ^bb5(%c7)
+^bb5(%p: s32):
+  store %9, %p {off=0, width=4}
+  ret
+}
+`;
+
+test('a default set inside a switch case homes, and its override reads it', () => {
+  expect(hasMergeFeedHome(parse(CASERMW))).toBe(true);
+  const on = emit(CASERMW, true);
+  expect(count(on, '128 << 3')).toBe(1);
+  expect(on).toMatch(/v0 = 128 << 3;\s*\n\s+if \(a1 == 2\) v0 = v0 \| 128 << 4;/);
+});
+
+// The scope is not constants-only: a pure non-constant default homes the same way.
+const NODOMVAR = NODOM.replace(
+  '  %c1: s32 = const {value=128}\n  %A: s32 = shl %c1 {imm=3}',
+  '  %c1: s32 = const {value=1}\n  %A: s32 = and %1, %c1',
+);
+
+test('a non-constant default set inside an arm homes too', () => {
+  expect(NODOMVAR).toContain('and %1, %c1');
+  expect(hasMergeFeedHome(parse(NODOMVAR))).toBe(true);
+  expect(emit(NODOMVAR, true)).toMatch(/v0 = a1 & 1;\s*\n\s+if \(a1 < 0\) v0 = v0 \| 128 << 4;/);
+});
+
+// ── `/merge-above`: both kinds in one function ────────────────────────────────────────────────
+// A value computed in the entry and merged by one join (armexpr's kind), then a default set inside
+// an arm and overridden by a read-modify-write (nodom's kind). `/merge-home` homes both; the
+// restriction homes the first alone and leaves the arm default per edge, the spelling
+// `/merge-home` offered before it reached arm defaults (pokeemerald:GetMoveTarget).
+const MIXED = `fn mixed {
+^bb0(%0: s32, %1: s32, %9: s32*):
+  %z: s32 = const {value=0}
+  %one: s32 = const {value=1}
+  %D: s32 = and %1, %one
+  %t9: u32 = icmp_eq %0, %z
+  cond_br %t9, ^bb7(), ^bb6()
+^bb6():
+  %c4: s32 = const {value=4}
+  %E: s32 = or %D, %c4
+  br ^bb8(%E)
+^bb7():
+  store %9, %one {off=8, width=4}
+  br ^bb8(%D)
+^bb8(%q: s32):
+  store %9, %q {off=4, width=4}
+  %t0: u32 = icmp_eq %1, %z
+  cond_br %t0, ^bb4(), ^bb1()
+^bb1():
+  %c1: s32 = const {value=128}
+  %A: s32 = shl %c1 {imm=3}
+  %t1: u32 = icmp_slt %0, %z
+  cond_br %t1, ^bb3(), ^bb2()
+^bb2():
+  br ^bb5(%A)
+^bb3():
+  %c8: s32 = const {value=128}
+  %c9: s32 = shl %c8 {imm=4}
+  %B: s32 = or %A, %c9
+  br ^bb5(%B)
+^bb4():
+  %c0: s32 = const {value=0}
+  br ^bb5(%c0)
+^bb5(%p: s32):
+  store %9, %p {off=0, width=4}
+  ret
+}
+`;
+
+test('/merge-above homes the value above the branch and leaves the arm default per edge', () => {
+  expect(hasMergeFeedHome(parse(MIXED))).toBe(true);
+  expect(hasMergeFeedHomeAbove(parse(MIXED))).toBe(true);
+  const all = emit(MIXED, true);
+  expect(count(all, '128 << 3')).toBe(1);
+  const above = emit(MIXED, true, true, true);
+  expect(above).toMatch(/v\d = a1 & 1;/);
+  expect(count(above, 'a1 & 1')).toBe(1);
+  expect(count(above, '128 << 3')).toBe(2);
+  expect(above).toContain('128 << 3 | 128 << 4;');
+  // a third tree: neither the default's nor `/merge-home`'s
+  expect(above).not.toBe(all);
+  expect(above).not.toBe(emit(MIXED, false));
+});
+
+test('/merge-above is not offered where it would build an existing tree', () => {
+  // only an arm default: the restriction homes nothing, the default's tree
+  expect(hasMergeFeedHomeAbove(parse(NODOM))).toBe(false);
+  expect(emit(NODOM, true, true, true)).toBe(emit(NODOM, false));
+  // only a value above the branch: the restriction homes the whole scope, `/merge-home`'s tree
+  expect(hasMergeFeedHomeAbove(parse(ARMEXPR))).toBe(false);
+  expect(emit(ARMEXPR, true, true, true)).toBe(emit(ARMEXPR, true));
 });
 
 // ── the COPY-SITE count: how many places the slot's edge assignments render ───────────────────

@@ -920,7 +920,32 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       after: 's32 m = a0 << 2; if (c) { v = m; A(); } else { v = m; B(); }',
     },
     implementedIn: ANALYSIS,
-    seeAlso: ['expr-home', 'fresh-merge'],
+    seeAlso: ['expr-home', 'fresh-merge', 'merge-above'],
+  },
+  'merge-above': {
+    title: 'Only the value above the branch computed once',
+    summary:
+      'of the values merge-home computes once, only those computed above the branch are; a default set in one arm stays per path',
+    detail:
+      'The merge-home spelling also names a default that one arm sets and then changes (`w = 0x400; if (c) w |= 0x800;`). ' +
+      'This keeps the local for a value computed above the branch and writes the arm default out on each path again, ' +
+      'so a function holding both kinds has the spelling that names one and not the other. It is only offered beside merge-home.',
+    offeredWhen: {
+      when: "A symbol-map setting's own lift hands a merge both a value computed above the branch and a default set inside an arm.",
+      decidedBy: { symbol: 'hasMergeFeedHomeAbove', file: ANALYSIS },
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: CALLS + 's32 example(s32 c, s32 b, s32 a0) { s32 v; s32 w; @ return v + w; }',
+      before:
+        's32 m = a0 << 2; if (c) { v = m; A(); } else { v = m; B(); } ' +
+        'if (b > 1) { w = 0x80 << 3; if (c == 2) w |= 0x80 << 4; } else w = 0;',
+      after:
+        's32 m = a0 << 2; if (c) { v = m; A(); } else { v = m; B(); } ' +
+        'if (b > 1) { if (c == 2) w = 0x80 << 3 | 0x80 << 4; else w = 0x80 << 3; } else w = 0;',
+    },
+    implementedIn: ANALYSIS,
+    seeAlso: ['merge-home'],
   },
   'escape-home': {
     title: 'Narrowed value named where it was narrowed',

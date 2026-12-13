@@ -80,6 +80,7 @@ const OFF: AnalysisSettings = {
   homeLoopExprs: false,
   homeDerivedReads: false,
   homeMergeFeeds: false,
+  homeMergeFeedsAboveOnly: false,
   homeEscapingExtensions: false,
   readsStayWhereWritten: false,
   contractsFloatProducts: false,
