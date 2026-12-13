@@ -1569,3 +1569,180 @@ describe('PowerPC: the float loads and stores', () => {
     expect(() => ppc('rs', ret)).toThrow(/'stfs' moves a float and 'bl' at 0x18 makes a call/);
   });
 });
+
+describe('PowerPC: a float literal read out of the constant pool', () => {
+  // COMPILED by mwcc_242_81 at its canonical flags (small data on, so each literal is an `.sdata2`
+  // entry read by `lfs fN,@N@sda21`), from
+  //   float one(void) { return 1.0f; }            float tenth(float x) { return x * 0.1f; }
+  //   int pos(float x) { return x > 0.0f; }       float negz(void) { return -0.0f; }
+  //   float tiny(float x) { return x * 1e-45f; }  float big(float x) { return x < 3.4028235e+38f ? x : 3.4028235e+38f; }
+  //   float sel(int c) { return c ? 0.5f : -3.0f; }
+  // and read back with `objdump -d -r` and `objdump -s -r -t`.
+  const SDA =
+    '00000000 <one>:\n   0:\tlfs     f1,0(0)\n\t\t\t0: R_PPC_EMB_SDA21\t@5\n   4:\tblr\n\n' +
+    '00000008 <tenth>:\n   8:\tlfs     f0,0(0)\n\t\t\t8: R_PPC_EMB_SDA21\t@10\n   c:\tfmuls   f1,f0,f1\n  10:\tblr\n\n' +
+    '00000014 <pos>:\n  14:\tlfs     f0,0(0)\n\t\t\t14: R_PPC_EMB_SDA21\t@15\n  18:\tfcmpo   cr0,f1,f0\n' +
+    '  1c:\tmfcr    r0\n  20:\trlwinm  r3,r0,2,31,31\n  24:\tblr\n\n' +
+    '00000034 <negz>:\n  34:\tlfs     f1,0(0)\n\t\t\t34: R_PPC_EMB_SDA21\t@25\n  38:\tblr\n\n' +
+    '0000003c <tiny>:\n  3c:\tlfs     f0,0(0)\n\t\t\t3c: R_PPC_EMB_SDA21\t@30\n  40:\tfmuls   f1,f0,f1\n  44:\tblr\n\n' +
+    '00000048 <big>:\n  48:\tlfs     f0,0(0)\n\t\t\t48: R_PPC_EMB_SDA21\t@38\n  4c:\tfcmpo   cr0,f1,f0\n' +
+    '  50:\tbltlr-\n  54:\tfmr     f1,f0\n  58:\tblr\n\n' +
+    '0000005c <sel>:\n  5c:\tcmpwi   r3,0\n  60:\tbeq-    6c <sel+0x10>\n  64:\tlfs     f1,0(0)\n' +
+    '\t\t\t64: R_PPC_EMB_SDA21\t@46\n  68:\tblr\n  6c:\tlfs     f1,0(0)\n\t\t\t6c: R_PPC_EMB_SDA21\t@47\n  70:\tblr\n';
+  const SDA_DATA =
+    'SYMBOL TABLE:\n' +
+    ['@5', '@10', '@15', '@20', '@25', '@30', '@38', '@46', '@47']
+      .map((s, i) => `${(i * 4).toString(16).padStart(8, '0')} l     O .sdata2\t00000004 ${s}\n`)
+      .join('') +
+    '\nContents of section .sdata2:\n' +
+    ' 0000 3f800000 3dcccccd 00000000 40200000  ?...=.......@ ..\n' +
+    ' 0010 80000000 00000001 7f7fffff 3f000000  ............?...\n' +
+    ' 0020 c0400000                             .@..            \n';
+  const sdaData = parseAsmData(SDA_DATA, SDA_DATA, SDA_DATA, true);
+  const ppc = (sym: string, asm: string, options: Parameters<typeof decompile>[3] = {}) =>
+    decompile(sym, asm, PPC_MWCC, { asmData: sdaData, ...options });
+  const f = Math.fround;
+  const REFERENCE: Record<string, (a: number) => number> = {
+    one: () => 1,
+    tenth: (x) => f(x * f(0.1)),
+    pos: (x) => (x > 0 ? 1 : 0),
+    negz: () => -0,
+    tiny: (x) => f(x * f(1e-45)),
+    big: (x) => (x < f(3.4028235e38) ? x : f(3.4028235e38)),
+    sel: (c) => (c !== 0 ? 0.5 : -3),
+  };
+
+  test.each([
+    ['one', 'return 1.0f;'],
+    ['tenth', 'return 0.1f * a0;'],
+    ['pos', 'return a0 > 0.0f;'],
+    ['negz', 'return -0.0f;'],
+    ['tiny', 'return 1e-45f * a0;'],
+    ['big', '3.4028235e+38f'],
+    ['sel', 'return -3.0f;'],
+  ] as const)('%s reads its entry as the literal the source wrote', (sym, spelled) => {
+    // `big`'s float leaves by a compare, so only its declaration decides the return
+    const { source, sfn } = ppc(sym, SDA, { prototypes: { [sym]: { returns: sym === 'pos' ? 'int' : 'float' } } });
+    expect(source).toContain(spelled);
+    // RUN against the source, NaN, the infinities and the two zeros included: a literal of the wrong
+    // bits answers differently here
+    const POOL = [0, -0, 1, -1, 0.1, -2.75, 3e38, -3e38, 3.4028235e38, 1e-45, 16777217, Infinity, -Infinity, NaN];
+    for (const a of sym === 'sel' ? [0, 1, -7] : POOL.map(f)) {
+      const want = REFERENCE[sym](a);
+      const got = run(sfn, [a]);
+      expect(Object.is(want, got) || (Number.isNaN(want) && Number.isNaN(got)), `${sym}(${a})`).toBe(true);
+    }
+  });
+
+  // the same entries with small data off (`-sdata 0 -sdata2 0`): `.rodata`, read through the `@l`
+  // half of a `lis`, and at `-O0,p -pool off` through the address an `addi` completes
+  const LIS_DATA = SDA_DATA.replaceAll('.sdata2', '.rodata');
+  test.each([
+    [
+      'an `@l` displacement',
+      '00000000 <tenth>:\n   0:\tlis     r3,0\n\t\t\t2: R_PPC_ADDR16_HA\t@10\n   4:\tlfs     f0,0(r3)\n' +
+        '\t\t\t6: R_PPC_ADDR16_LO\t@10\n   8:\tfmuls   f1,f0,f1\n   c:\tblr\n',
+    ],
+    [
+      'an `addi`-completed address',
+      '00000000 <tenth>:\n   0:\tlis     r3,0\n\t\t\t2: R_PPC_ADDR16_HA\t@10\n   4:\taddi    r3,r3,0\n' +
+        '\t\t\t6: R_PPC_ADDR16_LO\t@10\n   8:\tlfs     f0,0(r3)\n   c:\tfmuls   f1,f0,f1\n  10:\tblr\n',
+    ],
+  ])('%s reads the entry too', (_how, asm) => {
+    const asmData = parseAsmData(LIS_DATA, LIS_DATA, LIS_DATA, true);
+    expect(decompile('tenth', asm, PPC_MWCC, { asmData }).source).toBe(
+      'float tenth(float a0) {\n    return 0.1f * a0;\n}\n',
+    );
+  });
+
+  // Every use but an `lfs` of the whole entry keeps the naming policy's refusal: no C source names
+  // `@N`, and the entry's bits are a literal only where they are the float a single load reads.
+  const POOL_REFUSAL = /names an anonymous constant pool entry \('@\d+'\)/;
+  test.each([
+    ['a store into the entry', '   0:\tstfs    f1,0(0)\n\t\t\t0: R_PPC_EMB_SDA21\t@5\n   4:\tblr\n'],
+    ['an integer load of it', '   0:\tlwz     r3,0(0)\n\t\t\t0: R_PPC_EMB_SDA21\t@5\n   4:\tblr\n'],
+    [
+      'a store through its `@l` displacement',
+      '   0:\tlis     r3,0\n\t\t\t2: R_PPC_ADDR16_HA\t@5\n   4:\tstfs    f1,0(r3)\n\t\t\t6: R_PPC_ADDR16_LO\t@5\n   8:\tblr\n',
+    ],
+    [
+      'an integer load through its completed address',
+      '   0:\tli      r4,0\n\t\t\t2: R_PPC_EMB_SDA21\t@5\n   4:\tlwz     r3,0(r4)\n   8:\tblr\n',
+    ],
+    [
+      'its address as a value',
+      '   0:\tli      r4,0\n\t\t\t2: R_PPC_EMB_SDA21\t@5\n   4:\tadd     r3,r3,r4\n   8:\tblr\n',
+    ],
+    ['its address nothing reads', '   0:\tli      r4,0\n\t\t\t2: R_PPC_EMB_SDA21\t@5\n   4:\tblr\n'],
+    [
+      'its high half read as a value',
+      '   0:\tlis     r4,0\n\t\t\t2: R_PPC_ADDR16_HA\t@5\n   4:\tmr      r3,r4\n   8:\tblr\n',
+    ],
+    ['a double load of an entry', '   0:\tlfd     f1,0(0)\n\t\t\t0: R_PPC_EMB_SDA21\t@5\n   4:\tblr\n'],
+  ])('%s refuses by name', (_what, body) => {
+    expect(() => ppc('p', objdump('p', body))).toThrow(POOL_REFUSAL);
+  });
+
+  test('its address passed to a call refuses by name', () => {
+    const call =
+      '   0:\tstwu    r1,-16(r1)\n   4:\tmflr    r0\n   8:\tstw     r0,20(r1)\n' +
+      '   c:\tli      r3,0\n\t\t\te: R_PPC_EMB_SDA21\t@5\n  10:\tbl      10 <p+0x10>\n\t\t\t10: R_PPC_REL24\tputs\n' +
+      '  14:\tlwz     r0,20(r1)\n  18:\tmtlr    r0\n  1c:\taddi    r1,r1,16\n  20:\tblr\n';
+    expect(() => ppc('p', objdump('p', call), { prototypes: { puts: { params: 1 } } })).toThrow(POOL_REFUSAL);
+  });
+
+  test.each([
+    // a NaN has no C literal
+    ['a NaN entry', 'NaN', '7fc00000', /bits 0x7fc00000 are a NaN or an infinity/],
+    ['an infinite entry', 'Inf', 'ff800000', /bits 0xff800000 are a NaN or an infinity/],
+  ])('%s refuses', (_what, _name, word, why) => {
+    const data = SDA_DATA.replace('3f800000 3dcccccd', `${word} 3dcccccd`);
+    expect(() => decompile('one', SDA, PPC_MWCC, { asmData: parseAsmData(data, data, data, true) })).toThrow(why);
+  });
+
+  test('an entry the object does not hand over whole refuses, naming why', () => {
+    // no object data at all
+    expect(() => decompile('one', SDA, PPC_MWCC)).toThrow(
+      /'@5', whose bytes are in the object's data, which this lift/,
+    );
+    // an entry in writable data (a string, an image): its bytes are an initial value
+    const data = SDA_DATA.replaceAll('.sdata2', '.data');
+    expect(() => decompile('one', SDA, PPC_MWCC, { asmData: parseAsmData(data, data, data, true) })).toThrow(
+      /'@5', which lies in '\.data', which is not read-only data/,
+    );
+    // a byte into the entry rather than the entry
+    const into = objdump('p', '   0:\tlfs     f1,0(0)\n\t\t\t0: R_PPC_EMB_SDA21\t@5+0x2\n   4:\tblr\n');
+    expect(() => ppc('p', into)).toThrow(/'@5' at byte 2, not the entry itself/);
+  });
+
+  test('a single entry in a function that computes in double refuses', () => {
+    const mixed = objdump(
+      'p',
+      '   0:\tlfs     f0,0(0)\n\t\t\t0: R_PPC_EMB_SDA21\t@5\n   4:\tfadd    f1,f0,f1\n   8:\tblr\n',
+    );
+    expect(() => ppc('p', mixed)).toThrow(/both single and double precision/);
+  });
+
+  test('…and so does one beside a call, and one on a target not measured to round-trip a literal', () => {
+    const call =
+      '   0:\tstwu    r1,-16(r1)\n   4:\tmflr    r0\n   8:\tstw     r0,20(r1)\n' +
+      '   c:\tlfs     f1,0(0)\n\t\t\tc: R_PPC_EMB_SDA21\t@5\n  10:\tbl      10 <p+0x10>\n\t\t\t10: R_PPC_REL24\tg\n' +
+      '  14:\tlwz     r0,20(r1)\n  18:\tmtlr    r0\n  1c:\taddi    r1,r1,16\n  20:\tblr\n';
+    expect(() => ppc('p', objdump('p', call))).toThrow(/'@5' into a float register, and 'bl' at 0x10 makes a call/);
+    const unmeasured = {
+      ...PPC_MWCC,
+      compilerBehaviors: { ...PPC_MWCC.compilerBehaviors, roundTripsFloatLiterals: undefined },
+    };
+    expect(() => decompile('one', SDA, unmeasured, { asmData: sdaData })).toThrow(
+      /not measured to read a single literal's spelling back/,
+    );
+  });
+
+  test('a completed address that reaches its load only through a join refuses', () => {
+    // the address formed above a branch and read below the join is a block parameter there
+    const join =
+      '   0:\tli      r4,0\n\t\t\t2: R_PPC_EMB_SDA21\t@5\n   4:\tcmpwi   r3,0\n   8:\tbeq-    10 <p+0x10>\n' +
+      '   c:\tli      r4,0\n\t\t\te: R_PPC_EMB_SDA21\t@10\n  10:\tlfs     f1,0(r4)\n  14:\tblr\n';
+    expect(() => ppc('p', objdump('p', join), { prototypes: { p: { returns: 'float' } } })).toThrow(POOL_REFUSAL);
+  });
+});
