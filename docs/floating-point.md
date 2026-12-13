@@ -327,7 +327,8 @@ below hold once a float can reach memory.**
   arithmetic, a conversion between precisions and `ret` reads one, and nothing but float arithmetic
   or a conversion into a float or between precisions writes one), the float home is the result
   wherever some return finds a float the function wrote there. Every float such a function computes is dead otherwise, and the
-  compiler emits no dead arithmetic. Any other writer is no such proof, so the list names the
+  compiler leaves no dead write in the float return register (IDO -O1 keeps a dead `register float`
+  unread, but in `$f12`–`$f18`, never `$f0`). Any other writer is no such proof, so the list names the
   writers that are, and a new one falls on the weighed side: GCC 2.7.2 and KMC compile the discarded
   volatile read of `int vr9(volatile float *p){ *p; return 3; }` to `lwc1 $f0,0(a0)`, and the read
   stays though nothing reads it, as a float callee's result stays after a call made for its effect.
@@ -336,8 +337,10 @@ below hold once a float can reach memory.**
   the jump table's target in `v0`, and IDO from a float function with a dead word in `v1`. Where one
   leaves, through a compare, a conversion or a store, or another op writes one, the result is the
   home whose value at every return was computed only to be returned, and a load or a call never is:
-  `vr9` returns the 3. Where neither or both are, the own declaration decides, and without one the
-  lift refuses. A scan would lift
+  `vr9` returns the 3. Where neither or both are, a write into the float home that only a return
+  reads still proves the float result on a compiler that leaves no write into that register unread
+  (`homeWritesOnlyReturned` under `compilerBehaviors.leavesNoUnreadFloatReturnWrite`, below); failing
+  that the own declaration decides, and without one the lift refuses. A scan would lift
   `int st3(float a, float b, float *p, float *q){ *p = a * b; *q = a + b; return 2; }` as a float
   return that drops the `2` once a store is decoded (GCC 2.7.2 and KMC multiply into `$f0`).
   `fpu-lift.test.ts` pins `st3` with its store decoded in a test-only build: it returns the 2.
@@ -369,6 +372,48 @@ float reached the frame would lift it. The decode lane measures that where a com
 local in the frame (IDO -O1; the bench's -O1 units are GCC 2.7.2, which keeps `cx2` in registers,
 and its -O0 units are mwcc). After it: `frsp` and the conversions between the precisions, which are
 what a function computing in both precisions needs.
+
+**A single literal on MIPS, and the return it proves.** IDO 7.1 builds `1.0f` as `lui at,0x3f80; mtc1
+at,$fN` (any single whose low half is zero) and `0.0f` as `mtc1 zero,$fN`, and loads every other
+single from `.rodata` with `lwc1`; KMC and gcc 2.7.2 build every single in the integer file, `lui`
+(+ `ori`) and `mtc1`. The MIPS frontend lifts an `mtc1` of a CONSTANT word (`li`, `lui` with the
+`ori` or `addiu` that completes it, `$zero`) into a function that computes in single precision as
+the `fconst` of an `f32` those bits name (`frontend/fpu.ts` `singleLiteral`), which C prints as the
+fewest digits that read back as the same single, with an `f` suffix (`ir/float-bits.ts`
+`floatLiteral`): compiled, 1000 single patterns spelled so read back bit for bit on all three
+compilers (`compilerBehaviors.roundTripsFloatLiterals`). It is §3's carrier decode only where the
+word is not a constant, and those still refuse: a word computed at run time (`mtc1 a1,$f12`, a float
+argument arriving in a GPR), a word in a double function (half of a double), NaN and the
+infinities. A function whose only FPU instructions move words states no precision by them, and is
+single where it moves one in (`frontend/mips.ts` `movedInPrecision`), so
+`float sg(int x){ return x > 0 ? 1.0f : 0.0f; }` lifts; a double literal still refuses, because
+its high word goes into the odd register of the pair (`mtc1 zero,$f1`), which the frontend does
+not model. A word read of the register (`mfc1`, `cvt.s.w`) still finds the word. Rows: `flit1`,
+`flitz`, `flitk`, `flitsel` on the three MIPS toolchains (`flitk` declines on IDO, whose `0.1f`
+is a `.rodata` literal).
+
+With the literal, the floats of `af:get_percent` reach compares (`1.0f` is compared AND returned), so
+no value at a return is computed only to be returned, and the row has no declaration of its own. The
+bytes still say it returns a float: every return reads a `mov.s $f0,$f2` that nothing else reads.
+A write into the float home that only a return reads is the result (`homeWritesOnlyReturned`),
+asked of the WRITES because the SSA names one value for the copy and its source, on a compiler that
+leaves no write into that register unread (`compilerBehaviors.leavesNoUnreadFloatReturnWrite`, which
+`readFloatHome` reads itself: IDO -O2 deletes the dead work; IDO -O1 and -g store a plain local's
+value to the frame, which reads it, and keep a dead `register float` unread but never in `$f0`
+(`register float y = a * b;` is `mul.s $f16,$f12,$f14`); gcc 2.7.2 at -O1 and KMC at -O2 delete
+the whole body; cleared at -O0, absent on mwcc). Each write reaching a return must be float work
+(arithmetic, a copy, a conversion into a float, a literal), read by no instruction on any path out
+of it; a call writes the home with no such work, so a return it reaches answers no. KMC and gcc 2.7.2 compute in `$f0`: their
+`float mxf(float a, float b, int *p){ if (a < b) *p = 1; return a; }` is `mov.s $f0,$f12; c.lt.s
+$f0,$f14`, the write read by the compare, so it proves nothing and the twin returning `p` stays one
+object with it. IDO's is `jr ra; mov.s $f0,$f12` and lifts. Row: `fretcmp` (IDO lifts, KMC and
+gcc 2.7.2 decline). Still declined: `af:limiter` and `af:never_zero`, whose `$f0` write is read by a
+compare on the way to a return; the IDO `.rodata` single (`lwc1 %lo(RO_FLT_*)`, 0 bench rows); the
+double literal's word pair (`mtc1 zero,$f1; mtc1 zero,$f0`); and every MIPS FP load and store
+(`lwc1`/`swc1`/`ldc1`/`sdc1`), which the MIPS frontend does not decode yet. `af:get_percent`
+lifts and does not match: the source's clamp `d = q; if (d > 1.0f) d = 1.0f;` prints as
+`if (!(1.0f < q)) d = q;`, and IDO's integer clamp `d = b * a; if (d > b) d = b;` misses the
+same way, so that is a structuring capability, not a float one.
 
 **PowerPC decodes the displacement loads and stores, and a float in memory is spelled as itself.**
 `lfs`, `lfd`, `stfs` and `stfd` go through `fpMemoryOp` at the integer access's address
@@ -474,6 +519,6 @@ branches, `cror` and `mfcr` extracts that read their field, and `fctiwz` through
 Every relation, its negation and both conversion directions are rows on all seven toolchains
 (`fcmplt` … `i2d`). Still declined: the unsigned conversions (IDO's `cfc1`/`ctc1` rounding-mode
 sequence, GCC's compare against 2^31, mwcc's `__cvt_fp2unsigned` call), the conversions between the
-precisions on an FPU, a float literal, mwcc's `(float)i` (an `lfd` of an SDA21 anonymous constant)
+precisions on an FPU, a float literal other than MIPS's constant word (above), mwcc's `(float)i` (an `lfd` of an SDA21 anonymous constant)
 and a float in a general register moved into the file. IDO's value form of a compare lifts as correct
 C that recompiles to another schedule than the bare `return a > b;`, which no candidate spells.

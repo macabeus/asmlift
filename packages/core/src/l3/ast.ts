@@ -10,7 +10,8 @@ export type Expr =
   // readability polish (l3/polish/hex.ts), on a value whose hex and decimal literals have the same
   // C type, so it never changes what the literal is; `exprEquals` ignores it.
   | { k: 'const'; value: number; hex?: true }
-  // A `double` literal, carried as its IEEE bit pattern (ir/float-bits.ts) — a kind apart from the
+  // A `double` or `float` literal, carried as its IEEE bit pattern (ir/float-bits.ts): sixteen hex
+  // digits for a double, eight for a single, so the pattern says the width — a kind apart from the
   // integer `const`, so no integer fold, range test or signedness reading ever takes it for one.
   | { k: 'fconst'; bits: string }
   // `unsignedCmp` is EVIDENCE, not spelling: an ordering compare (`<` `<=` `>` `>=`) lowered from an

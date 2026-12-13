@@ -10,7 +10,7 @@
 // below the signature is this file's: declarations, statements, expressions, precedence, the
 // legalizing casts, and the recovered-struct declaration spelling (which is why that lives here
 // too, shared with the scoring layer's synthesized declarations so the two cannot drift).
-import { doubleLiteral } from '../ir/float-bits';
+import { doubleLiteral, floatLiteral, isSingleBits } from '../ir/float-bits';
 import { IrType, T, scalarTypeForAccess, typeEquals, typeToString } from '../ir/types';
 import { BinOp, Expr, InitAddress, SFn, SStatic, Stmt, caseGotoViolation, dotBase } from '../l3/ast';
 import { foldConstantImages } from '../l3/constinit';
@@ -351,7 +351,7 @@ function printExpr(e: Expr, parentPrec: number, vt: PrintEnv, leaf?: LeafHook): 
       return e.hex === true ? `0x${e.value.toString(16)}` : String(e.value);
     // a negative literal is a prefix `-`, and parenthesizes where one would (`un` below)
     case 'fconst': {
-      const s = doubleLiteral(e.bits);
+      const s = isSingleBits(e.bits) ? floatLiteral(e.bits) : doubleLiteral(e.bits);
       return parentPrec < 2 && s.startsWith('-') ? `(${s})` : s;
     }
     case 'addr': {
