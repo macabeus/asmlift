@@ -23,6 +23,7 @@ import { parse } from '../src/ir/parse';
 import { T } from '../src/ir/types';
 import { verify } from '../src/ir/verify';
 import { decompile, raiseRecovered } from '../src/pipeline';
+import { globalsFromContext } from '../src/proto-context';
 import { MIPS_GCC, MIPS_IDO, PPC_MWCC, type TargetDescription } from '../src/target';
 
 const lift = (sym: string, asm: string, target: TargetDescription = MIPS_IDO) => decompile(sym, asm, target).source;
@@ -392,8 +393,8 @@ describe('PowerPC EABI: the arithmetic through f1..f8', () => {
   // …at the float instruction, so a refusal the stream reaches first keeps its own reason: two real
   // mwcc rows that mix precisions decline on an `stfd` and a constant-pool `lis` ahead of it.
   test('a refusal ahead of the first float op in a mixed function keeps its reason', () => {
-    const body = '   0:\tstfs    f1,0(r3)\n   4:\tfadd    f0,f1,f2\n   8:\tfmuls   f1,f0,f1\n   c:\tblr\n';
-    expect(() => ppc('f', body)).toThrow(/unmodelled floating-point instruction 'stfs'/);
+    const body = '   0:\tstfsx   f1,r3,r4\n   4:\tfadd    f0,f1,f2\n   8:\tfmuls   f1,f0,f1\n   c:\tblr\n';
+    expect(() => ppc('f', body)).toThrow(/unmodelled floating-point instruction 'stfsx'/);
   });
 
   test('a record form sets cr1, which is not modelled, and keeps the register-file refusal', () => {
@@ -1096,4 +1097,80 @@ test('a float stored to the frame is a store floatLeavesFile sees: dm returns th
   carryFloatHome(reading, [{ op: ret, bi: 0 }], () => mul.results[0]);
   settleReturnHome('dm', fn, rule, [{ op: ret }], homes, reading, MIPS_IDO.fpu!, 'v0');
   expect(ret.operands).toEqual(two.results);
+});
+
+// POWERPC'S DISPLACEMENT FLOAT LOADS AND STORES (`lfs`, `lfd`, `stfs`, `stfd`), decoded through
+// `fpMemoryOp` and spelled as the float they move (structure/structure.ts `floatCell`). The first
+// listing is marioparty4's fn_1_3990 as mwcc 2.4.2 build 81 compiled it (`-O0,p`), its globals
+// renamed: `int f(void){ return gA <= gB; }` over two floats.
+describe('PowerPC: the float loads and stores', () => {
+  const ppc = (sym: string, body: string, options: Parameters<typeof decompile>[3] = {}) =>
+    decompile(sym, objdump(sym, body), PPC_MWCC, options).source;
+  const voidProto = (sym: string) => ({ prototypes: { [sym]: { returnsVoid: true } } });
+  const GLE =
+    '   0:\tlis     r3,0\n\t\t\t2: R_PPC_ADDR16_HA\tgA\n   4:\taddi    r3,r3,0\n\t\t\t6: R_PPC_ADDR16_LO\tgA\n' +
+    '   8:\tlfs     f1,0(r3)\n   c:\tlis     r3,0\n\t\t\te: R_PPC_ADDR16_HA\tgB\n' +
+    '  10:\taddi    r3,r3,0\n\t\t\t12: R_PPC_ADDR16_LO\tgB\n  14:\tlfs     f0,0(r3)\n' +
+    '  18:\tfcmpo   cr0,f1,f0\n  1c:\tcror    eq,lt,eq\n  20:\tbne-    2c <f+0x2c>\n  24:\tli      r3,1\n' +
+    '  28:\tb       30 <f+0x30>\n  2c:\tli      r3,0\n  30:\tblr\n';
+
+  test('two declared float globals compare by their bare names', () => {
+    const src = ppc('f', GLE, { contextGlobals: globalsFromContext('float gA; float gB;', 'c') });
+    expect(src).toContain('if (gA <= gB)');
+    expect(src).not.toMatch(/s32 \*/);
+  });
+
+  test('two globals nothing declares compare through float *, never s32 *', () => {
+    const src = ppc('f', GLE);
+    expect(src).toContain('*(float *)&gA <= *(float *)&gB');
+    expect(src).not.toMatch(/s32 \*/);
+  });
+
+  // marioparty4 fn_1_C2BC's shape: `void f(float *p, float a, float b){ p[0] = a; p[1] = b; }`
+  test('floats stored through a pointer are stored through float *', () => {
+    expect(ppc('c2', '   0:\tstfs    f1,0(r3)\n   4:\tstfs    f2,4(r3)\n   8:\tblr\n', voidProto('c2'))).toBe(
+      'void c2(float *a0, float a1, float a2) {\n    *a0 = a1;\n    a0[1] = a2;\n}\n',
+    );
+  });
+
+  // `void dc(double *d, double *s){ d[2] = s[1]; }`: an `stfd` of a double the FPR holds
+  test('a double copied between pointers through lfd/stfd subscripts two double *', () => {
+    expect(ppc('dc', '   0:\tlfd     f0,8(r4)\n   4:\tstfd    f0,16(r3)\n   8:\tblr\n', voidProto('dc'))).toBe(
+      'void dc(double *a0, double *a1) {\n    a0[2] = a1[1];\n}\n',
+    );
+  });
+
+  // pikmin getStartHour's shape: the `stfd` stores `fctiwz`'s integer word, which states no double,
+  // so the single `lfs` alone states the precision (it is not "both precisions").
+  test("an stfd of fctiwz's word is no double: a float read and truncated lifts", () => {
+    const body =
+      '   0:\tstwu    r1,-32(r1)\n   4:\tlfs     f0,16(r3)\n   8:\tfctiwz  f0,f0\n   c:\tstfd    f0,24(r1)\n' +
+      '  10:\tlwz     r3,28(r1)\n  14:\taddi    r1,r1,32\n  18:\tblr\n';
+    expect(ppc('gs', body)).toBe('s32 gs(float *a0) {\n    return (s32)a0[4];\n}\n');
+  });
+
+  // …and an `stfd` alone states no precision, so a function made of it is `f?` and the helper refuses.
+  test('a function whose only float instruction is an stfd states no precision and refuses', () => {
+    expect(() => ppc('ds', '   0:\tstfd    f1,0(r3)\n   4:\tblr\n', voidProto('ds'))).toThrow(
+      /'stfd' moves a 8-byte float in a function that computes in f\?/,
+    );
+  });
+
+  test('a single load in a function computing in double refuses: both precisions', () => {
+    expect(() => ppc('mx', '   0:\tlfs     f0,0(r3)\n   4:\tfadd    f1,f0,f1\n   8:\tblr\n')).toThrow(
+      /'lfs' is in a function that computes in both single and double precision/,
+    );
+  });
+
+  // A FLOAT IN A FRAME SLOT declines: the integer word there is a slot value, and a float through
+  // the stack pointer has no spelling. Among them the union pun `t.f = x; return t.u;`, the
+  // carrier decode (docs/floating-point.md §3), which must never read the float's bits as an int.
+  test('a float spilled to a frame slot refuses, and so does a float punned to an int through one', () => {
+    const spill =
+      '   0:\tstwu    r1,-16(r1)\n   4:\tstfs    f1,8(r1)\n   8:\tlfs     f1,8(r1)\n   c:\taddi    r1,r1,16\n  10:\tblr\n';
+    expect(() => ppc('fr', spill)).toThrow(/moves a float through the frame slot '8\(r1\)'/);
+    const pun =
+      '   0:\tstwu    r1,-16(r1)\n   4:\tstfs    f1,8(r1)\n   8:\tlwz     r3,8(r1)\n   c:\taddi    r1,r1,16\n  10:\tblr\n';
+    expect(() => ppc('pun', pun)).toThrow(/a float in a frame slot is not modelled/);
+  });
 });

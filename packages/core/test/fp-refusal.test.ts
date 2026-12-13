@@ -58,7 +58,8 @@ describe('an instruction that touches the FPU is refused by the FILE it needs', 
     // artifact, which reads as three registers in a file the reader is being told does not exist.
     // A fused multiply-add, because the plain arithmetic lifts (`fpu-lift.test.ts`).
     ['a PowerPC fused multiply-add', 'fmadd   f1,f1,f2,f1', 'f1, f2', liftPpc],
-    ['a PowerPC FPU load', 'lfs     f1,0(r4)', 'f1', liftPpc],
+    // an INDEXED load: the displacement forms are decoded (frontend/fpu.ts `fpMemoryOp`)
+    ['a PowerPC FPU load', 'lfsx    f1,r3,r4', 'f1', liftPpc],
     ['a PowerPC float absolute value', 'fabs    f0,f2', 'f0, f2', liftPpc],
   ])('%s', (_label, insn, regs, lift) => {
     const run = lift(insn);
@@ -269,8 +270,9 @@ describe('it is consulted ahead of the store-class arm', () => {
   test.each([
     ['a MIPS FPU store', 'swc1\t$f0,144(v0)', '\\$f0', liftMips],
     ['a MIPS double FPU store', 'sdc1\t$f0,8(v0)', '\\$f0', liftMips],
-    ['a PowerPC single store', 'stfs    f1,0(r3)', 'f1', liftPpc],
-    ['a PowerPC double store', 'stfd    f31,48(r1)', 'f31', liftPpc],
+    // the INDEXED and UPDATE forms, which stay unmodelled: the displacement forms are decoded
+    ['a PowerPC single store', 'stfsx   f1,r3,r4', 'f1', liftPpc],
+    ['a PowerPC double store', 'stfdu   f31,48(r3)', 'f31', liftPpc],
   ])('%s', (_label, insn, reg, lift) => {
     const run = lift(insn);
     expect(run).toThrow(/unmodelled floating-point instruction/);

@@ -2417,7 +2417,9 @@ export function assertDerefsTyped(sfn: SFn): void {
     }
   }
   for (const e of walkExprs(sfn.body)) {
-    if (e.k === 'index' && !structElem.has(e) && !SCALAR_WIDTHS.has(e.width)) {
+    // …and an 8-byte FLOAT access is a double (l3/ast.ts `index.float`), the f64 load that note
+    // anticipates: a float, not an integer width, so `exprIntWidth` never sees it.
+    if (e.k === 'index' && !structElem.has(e) && !SCALAR_WIDTHS.has(e.width) && !(e.float === true && e.width === 8)) {
       bad.push(`index width ${e.width} is not a C scalar width`);
     }
     if (e.k === 'cast') {
