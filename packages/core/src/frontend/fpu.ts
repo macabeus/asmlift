@@ -82,10 +82,12 @@ export interface FpAccess {
   readonly value?: Value;
 }
 
-/** THE FLOAT LOAD AND STORE OF EVERY FPU FRONTEND (frontend/mips.ts, frontend/ppc.ts), so the two
- *  build one op under one set of refusals. The frontend decodes the mnemonic and resolves the
- *  address; this builds the `load` or `store` of a float at the access's width, which `ir/verify.ts`
- *  rule 4 admits, and refuses where the float is not the one the function computes on:
+/** THE FLOAT LOAD AND STORE THE FPU FRONTENDS ARE TO BUILD (frontend/mips.ts, frontend/ppc.ts), so
+ *  the two build one op under one set of refusals. NO FRONTEND CALLS IT YET: both still refuse every
+ *  float load and store as an unmodelled instruction, and this is the contract their decode is
+ *  written against. The frontend decodes the mnemonic and resolves the address; this builds the
+ *  `load` or `store` of a float at the access's width, which `ir/verify.ts` rule 4 admits, and
+ *  refuses where the float is not the one the function computes on:
  *
  *   - the access's precision is not the function's (`fpType`, `fpPrecision`): a `lwc1` in a
  *     function computing in double is how a double moves as two words, and a word half of a double
@@ -95,9 +97,14 @@ export interface FpAccess {
  *     stored by `swc1` is a word store, and typing it a float would print a conversion the source
  *     never wrote — `docs/floating-point.md` §3's carrier decode, the other direction.
  *
+ *  `fpType` IS THE CALLER'S `fpPrecision` WITH ITS LOADS AND STORES COUNTED: the access states its
+ *  own precision, as an arithmetic op does, so the decode lane adds the load and store mnemonics to
+ *  the width table `fpPrecision` reads. A function whose `fpType` is still of no stated precision
+ *  (`f?`) has not, and refuses here: a float in memory has a stated precision (rule 4).
+ *
  *  A load's result is typed the function's float. The address stays as the frontend left it:
- *  recovery types a 4-byte access's base `s32 *`, and rule 4 then refuses the access until a pass
- *  types the pointee a float. */
+ *  recovery types a 4-byte access's base `s32 *`, or an integer where a compare reads it, and rule
+ *  4 then refuses the access until a pass types the pointee a float. */
 export function fpMemoryOp(name: string, fpType: IrType | null, access: FpAccess): Op {
   const { kind, mnemonic, bytes, base, off, value } = access;
   if (fpType === null) {
@@ -270,45 +277,65 @@ export function floatHomeAt(
   return { every, defs, wrote };
 }
 
-/** Whether a float this function holds can LEAVE THE FPU FILE: some op other than float arithmetic
- *  or a `ret` reads one — a compare or a conversion into the integer file, and (once decoded) a store
- *  to memory or a call argument. A join is no reader: an edge passes a float to a float parameter
- *  (`refuseFpWordCrossings`). Asked over the filled blocks, before or after the SSA is finished: the
- *  ops are the same. */
+/** Whether a float this function holds can LEAVE THE FPU FILE, or enter it as no float op's result:
+ *  some op other than float arithmetic or a `ret` reads one — a compare or a conversion into the
+ *  integer file, and (once decoded) a store to memory or a call argument — or a `load` writes one. A
+ *  join is no reader: an edge passes a float to a float parameter (`refuseFpWordCrossings`).
+ *
+ *  A LOAD COUNTS because its float may be no work the compiler would delete: a discarded volatile
+ *  read. `int vr9(volatile float *p){ *p; return 3; }` is `lwc1 $f0,0(a0); jr ra; li v0,3` on GCC
+ *  2.7.2 and KMC, the read landing in the float home with nothing reading it, and the no-dead-work
+ *  reading below would return it and drop the 3. Asked once, over the filled blocks
+ *  (`readFloatHome`), and carried to `settleReturnHome` with its answer. */
 export function floatLeavesFile(blocks: readonly Block[]): boolean {
   return blocks.some((b) =>
-    b.ops.some((op) => op.opcode !== 'ret' && !FLOAT_OPS.has(op.opcode) && op.operands.some(isFloat)),
+    b.ops.some(
+      (op) =>
+        (op.opcode !== 'ret' && !FLOAT_OPS.has(op.opcode) && op.operands.some(isFloat)) ||
+        (op.opcode === 'load' && op.results.some(isFloat)),
+    ),
   );
 }
 
-/** Whether an undecided function's float home is READ AT EACH RETURN, so that `settleReturnHome` may
- *  weigh it: then the frontend reads it at each return before the SSA is finished, and hands it on as
- *  the `ret`'s LAST operand, where the SSA's own clean-up keeps it current (a join it resolves away is
- *  replaced there, and one nothing read would be pruned).
+/** How an undecided function's float home is read: whether a float LEAVES THE FILE
+ *  (`floatLeavesFile`), and whether the home is READ AT EACH RETURN (`carries`), so that
+ *  `settleReturnHome` may weigh it. Both are decided here, once, before the SSA is finished, and
+ *  `settleReturnHome` takes them as they are: where `carries`, the frontend reads the home at each
+ *  return and hands it on as the `ret`'s LAST operand, where the SSA's own clean-up keeps it current
+ *  (a join it resolves away is replaced there, and one nothing read would be pruned).
  *
- *  WHERE NO FLOAT LEAVES THE FILE (`floatLeavesFile`), the home is read wherever some return finds in
- *  it a float this function WROTE there (`HomeAtReturn.wrote`). Every float such a function computes reaches nothing but another float op
- *  or a return, so if it returned no float every float it computed would be dead, and an optimizing
- *  compiler emits no dead arithmetic. The home is then the result at EVERY return: a path that leaves
- *  it alone returns the float argument that arrived there, or refuses by `fpuArgSlots`' rule 1 where
- *  none does (`$f0`), and a word in it refuses (`settleReturnHome`).
+ *  WHERE NO FLOAT LEAVES THE FILE, the home is read wherever some return finds in it a float this
+ *  function WROTE there (`HomeAtReturn.wrote`). Every float such a function computes reaches nothing
+ *  but another float op or a return, and none came from memory, so if it returned no float every
+ *  float it computed would be dead, and an optimizing compiler emits no dead arithmetic. The home is
+ *  then the result at EVERY return: a path that leaves it alone returns the float argument that
+ *  arrived there, or refuses by `fpuArgSlots`' rule 1 where none does (`$f0`), and a word in it
+ *  refuses (`settleReturnHome`).
  *
  *  WHERE ONE DOES, the home is read only where it holds a float on every path into every return, and
  *  the reading is weighed against the integer home's (`settleReturnHome`). */
-export function carriesFloatHome(
+export interface FloatHomeReading {
+  readonly leaves: boolean;
+  readonly carries: boolean;
+}
+export function readFloatHome(
   rule: ReturnHomeRule,
   homes: readonly HomeAtReturn[],
   blocks: readonly Block[],
-): boolean {
+): FloatHomeReading {
+  const leaves = floatLeavesFile(blocks);
   if (rule.home !== 'undecided') {
-    return false;
+    return { leaves, carries: false };
   }
-  return floatLeavesFile(blocks) ? homes.every((h) => h.every && h.defs.every(isFloat)) : homes.some((h) => h.wrote);
+  return {
+    leaves,
+    carries: leaves ? homes.every((h) => h.every && h.defs.every(isFloat)) : homes.some((h) => h.wrote),
+  };
 }
 
 /** SETTLE THE RETURN HOME of a lifted function, and refuse where the bytes do not decide it.
  *  `sites` are its returns, each reading what the INTEGER home rule gave it (the operand a `ret`
- *  reads where the function returns a word), plus, where `carriesFloat`, the float home's value
+ *  reads where the function returns a word), plus, where `reading.carries`, the float home's value
  *  last; `homes` is what the float home holds at each (`floatHomeAt`); `movedIn` the words a move
  *  from the integer file put in an FPU register. Run after the SSA is finished.
  *
@@ -321,7 +348,7 @@ export function carriesFloatHome(
  *  `ret` reads a word refuses as well.
  *
  *  An UNDECIDED function where NO FLOAT LEAVES THE FILE returns the float home wherever it was read
- *  at each return (`carriesFloatHome`: some return finds a float this function wrote there), and the
+ *  at each return (`readFloatHome`: some return finds a float this function wrote there), and the
  *  integer one otherwise. One where a float does returns the home whose value at every return was
  *  computed only to be returned (frontend/dead-reads.ts `computedOnlyToReturn`): an optimizing compiler emits no write
  *  whose value nothing reads, so a value that survives with only a return to read it is the
@@ -340,12 +367,13 @@ export function settleReturnHome(
   rule: ReturnHomeRule,
   sites: readonly { op: Op }[],
   homes: readonly HomeAtReturn[],
-  carriesFloat: boolean,
+  reading: FloatHomeReading,
   fpu: Fpu,
   intReg: string,
   movedIn: ReadonlySet<Value> = new Set(),
 ): void {
-  const floatAt = carriesFloat ? sites.map(({ op }) => op.operands.pop()!) : undefined;
+  const { leaves, carries } = reading;
+  const floatAt = carries ? sites.map(({ op }) => op.operands.pop()!) : undefined;
   const wordReturned = (): never => {
     throw new FrontendUnsupportedError(
       `cannot lift '${name}': a return reads an integer word from ${fpu.returnReg}, the float return register`,
@@ -358,8 +386,7 @@ export function settleReturnHome(
     return;
   }
   // No float leaves the file, and some return finds one this function wrote in the home
-  // (`carriesFloatHome`): the home is the result at every return, and the integer one scratch.
-  const leaves = floatLeavesFile(fn.blocks);
+  // (`readFloatHome`): the home is the result at every return, and the integer one scratch.
   if (rule.home === 'undecided' && !leaves && floatAt !== undefined) {
     if (!floatAt.every(isFloat)) {
       wordReturned();
@@ -407,7 +434,8 @@ export function settleReturnHome(
     return;
   }
   throw new FrontendUnsupportedError(
-    `cannot lift '${name}': a float reaches the integer file (a compare or a conversion), and then whether it ` +
+    `cannot lift '${name}': a float reaches the integer file or memory (a compare, a conversion or a store), or ` +
+      `a load writes one, and then whether it ` +
       `returns ${fpu.returnReg}, ${intReg} or nothing is not decided by the bytes — ` +
       (floatProven
         ? 'each holds a value computed only to be returned'
