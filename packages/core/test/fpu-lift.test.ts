@@ -8,7 +8,9 @@
 // positive case below would be that, or a decline, without the homes. Toolchain-free.
 import { describe, expect, test } from 'vitest';
 
+import { parseAsmData } from '../src/frontend/asmdata';
 import {
+  carryFloatHome,
   floatHomeAt,
   floatLeavesFile,
   fpMemoryOp,
@@ -796,9 +798,7 @@ describe('the st3 class, with the float store decoded', () => {
     ];
     const rule = returnHomeRule(undefined);
     const reading = readFloatHome(rule, homes, fn.blocks);
-    if (reading.carries) {
-      ret.operands.push(reaching());
-    }
+    carryFloatHome(reading, [{ op: ret, bi: 0 }], reaching);
     settleReturnHome(sym, fn, rule, [{ op: ret }], homes, reading, MIPS_GCC.fpu!, 'v0');
     verify(fn);
     return { fn, ret };
@@ -844,7 +844,7 @@ describe('the st3 class, with the float store decoded', () => {
   // without a declaration of its own the lift refuses rather than pick one.
   test('a loaded float alone in the home, with no integer result, refuses: a void volatile read is the same bytes', () => {
     expect(() => testDecode('ldr', ['jr\tra', 'lwc1\t$f0,0(a0)'])).toThrow(
-      /a load writes one, and then whether it returns \$f0, v0 or nothing is not decided by the bytes/,
+      /no float op's result \(a load, a call\), and then whether it returns \$f0, v0 or nothing is not decided by the bytes/,
     );
   });
 
@@ -876,5 +876,127 @@ describe('the st3 class, with the float store decoded', () => {
     expect(ret.operands).toHaveLength(1);
     expect(ret.operands[0].type).toEqual(T.f32());
     expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'load' moves a f32 through a .* that holds none at 0/);
+  });
+});
+
+// A FLOAT A CALL RETURNED IS NO DEAD WORK EITHER. Only the ops `floatLeavesFile` lists as deletable
+// work prove a float in the home is the result; any other writer weighs the two homes.
+// `int c(void){ g(); return 3; }` with `float g(void)` leaves g's result in the float home, and a
+// call made for its effect stays.
+test('a float a call returned is no float return: c returns the 3', () => {
+  const call = mkOp('call', { results: [mkValue(T.f32())], attrs: { callee: 'g' } });
+  const three = mkOp('const', { results: [mkValue(T.s())], attrs: { value: 3 } });
+  const ret = mkOp('ret', { operands: [three.results[0]] });
+  const fn: Fn = {
+    name: 'c',
+    blocks: [{ params: [], ops: [call, three, ret] }],
+    writeOrder: undefined,
+    slotHomes: undefined,
+    paramEvidence: undefined,
+    localObjects: undefined,
+    asmLayout: undefined,
+  };
+  const homes = [{ every: true, defs: [call.results[0]], wrote: true }];
+  const rule = returnHomeRule(undefined);
+  const reading = readFloatHome(rule, homes, fn.blocks);
+  expect(reading.leaves).toBe(true);
+  carryFloatHome(reading, [{ op: ret, bi: 0 }], () => call.results[0]);
+  settleReturnHome('c', fn, rule, [{ op: ret }], homes, reading, MIPS_GCC.fpu!, 'v0');
+  expect(ret.operands).toEqual(three.results);
+});
+
+// AN INTEGER-HOME REFUSAL WAITS UNTIL A RETURN READS THE INTEGER HOME. Where the float home alone is
+// the result (frontend/fpu.ts `floatHomeAlone`), `v0` and `v1` are scratch at every return, and a
+// refusal about what they hold there is about nothing the function returns.
+describe('a refusal of what the integer home holds is not asked where the float home alone returns', () => {
+  // GCC 2.7.2's `float swt(float a, float b, int k){ switch (k) { case 0: return a+b; case 1: return
+  // a-b; case 2: return a*b; case 3: return a/b; case 4: return b-a; } return a; }`: every case
+  // returns with the table's target still in `v0` (jump-table.ts `refuseStaleIdiomReads`).
+  const SWT = objdump(
+    'swt',
+    [
+      '   0:\tsltiu\tv0,a2,5',
+      '   4:\tbeqz\tv0,48 <swt+0x48>',
+      '   8:\tmov.s\t$f0,$f12',
+      '   c:\tsll\tv0,a2,0x2',
+      '  10:\tlui\tat,0x0',
+      '  14:\taddu\tat,at,v0',
+      '  18:\tlw\tv0,0(at)',
+      '  1c:\tjr\tv0',
+      '  20:\tnop',
+      '  24:\tj\t48 <swt+0x48>',
+      '  28:\tadd.s\t$f0,$f0,$f14',
+      '  2c:\tj\t48 <swt+0x48>',
+      '  30:\tsub.s\t$f0,$f0,$f14',
+      '  34:\tj\t48 <swt+0x48>',
+      '  38:\tmul.s\t$f0,$f0,$f14',
+      '  3c:\tj\t48 <swt+0x48>',
+      '  40:\tdiv.s\t$f0,$f0,$f14',
+      '  44:\tsub.s\t$f0,$f14,$f0',
+      '  48:\tjr\tra',
+      '  4c:\tnop',
+      '',
+    ].join('\n'),
+  );
+  const SWT_DATA = [
+    'SYMBOL TABLE:',
+    '00000000 l    d  .text\t00000000 .text',
+    '00000000 l    d  .rodata\t00000000 .rodata',
+    '00000000 g     F .text\t00000050 swt',
+    '',
+    'RELOCATION RECORDS FOR [.text]:',
+    'OFFSET   TYPE              VALUE',
+    '00000010 R_MIPS_HI16       .rodata',
+    '00000018 R_MIPS_LO16       .rodata',
+    '',
+    'RELOCATION RECORDS FOR [.rodata]:',
+    'OFFSET   TYPE              VALUE',
+    ...[0, 4, 8, 0xc, 0x10].map((o) => `${o.toString(16).padStart(8, '0')} R_MIPS_32         .text`),
+    '',
+    'Contents of section .rodata:',
+    ' 0000 00000024 0000002c 00000034 0000003c  ...$...,...4...<',
+    ' 0010 00000044 00000000                    ...D....        ',
+    '',
+  ].join('\n');
+
+  test("a jump table's target left in v0 at each case's float return: swt lifts", () => {
+    const asmData = parseAsmData(SWT_DATA, SWT_DATA, SWT_DATA, true);
+    const out = decompile('swt', SWT, MIPS_GCC, { asmData }).source;
+    expect(out).toMatch(/^float swt\(float a0, float a1, s32 a2\)/m);
+    expect(out).toContain('switch (a2)');
+    expect(out).toContain('return a0;');
+  });
+
+  // IDO 7.1's `float lpv(float a, int n, int *p){ int s = 0; while (n--) s += *p++; p[0] = s;
+  // return a * a; }` leaves a dead copy of the count in `v1` (mips.ts's 64-bit pair refusal).
+  const LPV = objdump(
+    'lpv',
+    [
+      '   0:\tmove\tv1,a1',
+      '   4:\tmove\tv0,zero',
+      '   8:\tbeqz\ta1,28 <lpv+0x28>',
+      '   c:\taddiu\ta1,a1,-1',
+      '  10:\tlw\tt6,0(a2)',
+      '  14:\tmove\tv1,a1',
+      '  18:\taddiu\ta2,a2,4',
+      '  1c:\taddu\tv0,v0,t6',
+      '  20:\tbnez\ta1,10 <lpv+0x10>',
+      '  24:\taddiu\ta1,a1,-1',
+      '  28:\tsw\tv0,0(a2)',
+      '  2c:\tjr\tra',
+      '  30:\tmul.s\t$f0,$f12,$f12',
+      '',
+    ].join('\n'),
+  );
+  test('a word written to v1 at a float return: lpv lifts, and returns the product', () => {
+    const out = lift('lpv', LPV);
+    expect(out).toMatch(/^float lpv\(float a0, s32 a1, s32 \*a2\)/m);
+    expect(out).toContain('return a0 * a0;');
+  });
+
+  // …and the same `v1` at a return that reads `v0` still refuses: `long long` returns there.
+  test('the same v1 where the return reads v0 still refuses as a 64-bit pair', () => {
+    const word = LPV.replace('mul.s\t$f0,$f12,$f12', 'nop');
+    expect(() => lift('lpv', word)).toThrow(/may hand back the halves of a 64-bit pair in v0:v1/);
   });
 });
