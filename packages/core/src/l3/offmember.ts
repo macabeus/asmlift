@@ -284,7 +284,9 @@ function collect(sfn: SFn): { order: string[]; sites: Map<string, Site[]> } {
   const order: string[] = [];
   const sites = new Map<string, Site[]>();
   for (const e of walkExprs(sfn.body)) {
-    if (e.k !== 'index' || e.idx.k !== 'const' || e.lead !== undefined) {
+    // A FLOAT access is not one either: the members are minted from width and sign, an integer
+    // (`scalarTypeForAccess`), so it keeps its cast cell over the struct pointer, which reads the float.
+    if (e.k !== 'index' || e.idx.k !== 'const' || e.lead !== undefined || e.float === true) {
       continue;
     }
     const k = baseKey(e.base);

@@ -34,13 +34,23 @@ interface MappedStorage {
 /** One global's one access, as the declaration-shape override compares it with a declaration:
  *  `width` bytes at offset 0, and `signed` the extension of a read whose extension some use reads
  *  (undefined for a write, or a read every use of which takes only its own bytes:
- *  `extensionImmaterial`). It moves integer bits: no frontend models a float load or store of a
- *  global's relocated address (`lwc1`/`swc1` against a `%lo`, `lfs`/`stfs` against a small-data
- *  relocation decline loudly, and agbcc's soft-float helpers refuse an operand loaded from memory:
- *  raise/floathelpers.ts). */
+ *  `extensionImmaterial`). `float` says every access moves a float of that width (a float load or
+ *  store, frontend/fpu.ts `fpMemoryOp`); otherwise it moves integer bits. */
 interface GlobalAccess {
   width: number;
   signed: boolean | undefined;
+  float?: boolean;
+}
+
+/** Whether a bare name may spell a global every access of which moves a float of `width` bytes:
+ *  only where a declaration states that float. The lift's own declaration of a name nothing declares
+ *  is an integer of the access width, through which C converts the float, so there the cast cell
+ *  `*(float *)&g` states the access instead. */
+export function floatScalarDeclared(
+  declared: readonly (DeclaredStorage | MappedStorage | undefined)[],
+  width: number,
+): boolean {
+  return declared.some((d) => d?.kind === 'float' && d.bytes === width);
 }
 
 /** Whether a global's declared storage disagrees with its one access: a bare name then reads or
@@ -56,6 +66,22 @@ export function storageDisagrees(
   access: GlobalAccess,
   facts: { enumBytes: number | undefined; plainCharSigned: boolean | undefined },
 ): boolean {
+  // A FLOAT ACCESS agrees with a declared float of its width, and with a map's scalar of its width
+  // that states no sign (the map tells no float from an enum or an integer: `MappedStorage`); any
+  // other declaration is a type through which C converts what the bare name reads or stores. That
+  // SOME declaration states the float is the caller's check (`floatScalarDeclared`).
+  if (access.float === true) {
+    switch (declared?.kind) {
+      case undefined:
+        return false;
+      case 'float':
+        return declared.bytes !== access.width;
+      case 'sized':
+        return declared.bytes !== access.width || declared.signed !== undefined;
+      default:
+        return true;
+    }
+  }
   switch (declared?.kind) {
     case undefined:
       return false;

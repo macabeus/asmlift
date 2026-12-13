@@ -396,7 +396,16 @@ function reindexExpr(e: Expr, walk: WalkLoop, iv: string): Expr | null {
     // (l3/basecse.ts, l3/offmember.ts) ask about a CONSTANT subscript, which the rewritten
     // `i`/`i + k` index never is; and `baseAdvanced` describes an address the machine reached from
     // a CONSTANT one, which a walk pointer's is not.
-    return { k: 'index', base: { k: 'var', name: walk.base }, idx, width: e.width, signed: e.signed };
+    // `float` is KEPT: it says what the cell holds, not how its address was reached, and without it
+    // the walk would read a float through `s32 *`.
+    return {
+      k: 'index',
+      base: { k: 'var', name: walk.base },
+      idx,
+      width: e.width,
+      signed: e.signed,
+      ...(e.float === true ? { float: true as const } : {}),
+    };
   }
   let failed = false;
   const out = mapExprChildren(e, (c) => {

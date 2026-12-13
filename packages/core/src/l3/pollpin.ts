@@ -169,6 +169,10 @@ function storedType(fn: Fn, name: string): { type: IrType; width: number; signed
       if (cell?.name !== name || cell.byte !== 0) {
         continue;
       }
+      // a FLOAT stored there has no integer access type, and through one C would convert it
+      if (op.operands[1].type.kind === 'float') {
+        return null;
+      }
       const width = op.attrs.width as number;
       const signed = op.attrs.signed === true && width < 4;
       if (found !== null && (found.width !== width || found.signed !== signed)) {

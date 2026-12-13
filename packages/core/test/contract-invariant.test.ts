@@ -185,7 +185,8 @@ const PROBES: Record<string, Probe> = {
       // A fused multiply-add: the plain arithmetic lifts through the float homes in both precisions.
       ['arithmetic', '0:\tfmadd\tf1,f1,f2,f3\n4:\tblr\n'],
       ['a compare into a condition register', '0:\tps_cmpo0\tcr0,f1,f2\n4:\tblr\n'],
-      ['an FPU store', '0:\tstfs\tf1,0(r3)\n4:\tblr\n'],
+      // an INDEXED store: the displacement forms are decoded (frontend/fpu.ts `fpMemoryOp`)
+      ['an FPU store', '0:\tstfsx\tf1,r3,r4\n4:\tblr\n'],
       ['the FPSCR', '0:\tmtfsfi\t7,0\n4:\tblr\n'],
     ],
     // Shapes the operand guard cannot see: an indirect/CTR branch (no data dest) and an

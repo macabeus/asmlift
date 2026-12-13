@@ -84,6 +84,7 @@ import {
   declaredPrecision,
   floatHomeAlone,
   floatHomeAt,
+  fpMemoryOp,
   fpPrecision,
   fpuArgSlots,
   readFloatHome,
@@ -196,9 +197,9 @@ const PPC_REG_NAME = /^(?:[rf](?:[0-9]|[12][0-9]|3[01])|cr[0-7]|lr|ctr|xer)$/;
  *  of only those, the floats state none (`T.fUnstated`), because the float and double spellings of a
  *  negation or a copy compile to one object. The compares and `fctiwz` (`FP_CROSSINGS`) are decoded
  *  in their own cases. Everything else in the file keeps the register-file refusal `opaqueDest`
- *  gives it: `frsp`, the loads and stores but an integer word's `stfd` to the frame, the other
+ *  gives it: `frsp`, the update and indexed loads and stores (`lfsu`, `lfsx`, `stfdu` …), the other
  *  conversions, the fused multiply-adds, paired singles — and a record form (`fadds.`), which sets
- *  `cr1`. */
+ *  `cr1`. The displacement loads and stores (`FP_MEMORY`) are decoded in their own case. */
 const FP_ARITH: Readonly<Record<string, { op: Opcode | 'copy'; width: 32 | 64 | null }>> = {
   fadds: { op: 'fadd', width: 32 },
   fsubs: { op: 'fsub', width: 32 },
@@ -215,6 +216,18 @@ const FP_ARITH: Readonly<Record<string, { op: Opcode | 'copy'; width: 32 | 64 | 
  *  a precision: the compares (an FPR holds a double either way, and `a > b` over two floats is the
  *  same `fcmpo` as over two doubles) and `fctiwz`, the truncation to an integer word. */
 const FP_CROSSINGS: ReadonlySet<string> = new Set(['fcmpo', 'fcmpu', 'fctiwz']);
+/** The displacement FPU loads and stores, decoded through frontend/fpu.ts `fpMemoryOp`: the bytes
+ *  each moves, and the precision its MNEMONIC states. `stfd` states none: mwcc stores `fctiwz`'s
+ *  integer word with it (`lfs f0,16(r3); fctiwz f0,f0; stfd f0,24(r1); lwz r3,28(r1)`), so the
+ *  same `stfd` moves a double or an integer by what its FPR holds, which `fpPrecision`'s per-mnemonic
+ *  table cannot see. A function whose only precision a `stfd` would state is `f?`, and the helper
+ *  refuses it. */
+const FP_MEMORY: Readonly<Record<string, { kind: 'load' | 'store'; bytes: 4 | 8; width: 32 | 64 | null }>> = {
+  lfs: { kind: 'load', bytes: 4, width: 32 },
+  lfd: { kind: 'load', bytes: 8, width: 64 },
+  stfs: { kind: 'store', bytes: 4, width: 32 },
+  stfd: { kind: 'store', bytes: 8, width: null },
+};
 
 /** An FPU register: the token, and the key the SSA builder holds it under. ONE predicate for the
  *  decode above and the register-file refusal below (`fpReg`), so a token one of them reads as an
@@ -1577,7 +1590,7 @@ function liftOnce(
     : returnHomeRule(ownDeclared ? ownDeclarationOf(name, prototypes, contextOwnProto) : undefined);
   const floatReturn = homeRule.home === 'float';
   const fpType = declaredPrecision(
-    fpPrecision(reached, (m) => FP_ARITH[m]?.width ?? (FP_CROSSINGS.has(m) ? null : undefined)),
+    fpPrecision(reached, (m) => FP_ARITH[m]?.width ?? FP_MEMORY[m]?.width ?? (FP_CROSSINGS.has(m) ? null : undefined)),
     ownDeclared ? ownDeclarationOf(name, prototypes, contextOwnProto) : undefined,
   );
   const liveIns = registerLiveIns(
@@ -2584,6 +2597,68 @@ function liftOnce(
     };
     // An FPU register holds a float or, after `fctiwz`, an integer word (frontend/fpu.ts
     // `refuseFpWordCrossings` checks the edges); a float read refuses the word.
+    // A FLOAT LOAD OR STORE at a displacement (`FP_MEMORY`), built by the one helper every FPU frontend
+    // shares (frontend/fpu.ts `fpMemoryOp`), which refuses a precision the function does not compute
+    // in and a store of anything but that float. The address is the integer access's (`memOperand`): a
+    // small-data or `@l` global, a register, or an addressed local in the frame's local area, through
+    // its `laddr`. A frame SLOT outside that area is not memory here — the integer word there is a
+    // slot value (`frameStore`) — and a float in one declines rather than be read through the stack
+    // pointer. An access the address refuses keeps that reason; one it admits refuses beside a call
+    // (`callInsn`), as an arithmetic op does: a float loaded into f1 is the callee's argument, a float
+    // stored from f1 after it is the callee's return, and neither is modelled — the load would be
+    // dropped and the store would read the caller's f1.
+    // A frame-slot store of a callee-saved FPR (f14..f31) that no instruction before it names is the
+    // prologue saving the caller's value (mwcc: `stfd f31,K(r1)` beside `psq_st f31,K+8(r1)`, its
+    // epilogue `psq_l` + `lfd` putting it back), not a float local: it refuses under its own reason,
+    // so a census of "a float in a frame slot" does not size slot SSA for what is the FPR save model.
+    const savesCalleeSavedFpr = (ins: Instr, kind: 'load' | 'store', reg: string): boolean =>
+      kind === 'store' &&
+      /^f(1[4-9]|2\d|3[01])$/.test(reg) &&
+      !reached.some((o) => o.addr < ins.addr && o.ops.includes(reg));
+    const fpMemory = (ins: Instr, mnem: string, d: string, s: string): void => {
+      const m = FP_MEMORY[mnem];
+      if (fpu === undefined || !isFpKey(d)) {
+        emitOpaqueDest(ins);
+        return;
+      }
+      if (parseMem(s).base === 'r1' && inLocalArea(ins, s, m.bytes) === undefined) {
+        if (savesCalleeSavedFpr(ins, m.kind, d)) {
+          throw new PpcUnsupportedError(
+            `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)} saves the callee-saved ` +
+              `${d} to the frame slot '${s}' before the body names it, and saving and restoring a callee-saved ` +
+              `floating-point register is not modelled`,
+          );
+        }
+        throw new PpcUnsupportedError(
+          `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)} moves a float through the frame ` +
+            `slot '${s}', and a float in a frame slot is not modelled`,
+        );
+      }
+      const { base, off } = memOperand(ins, s, m.bytes);
+      if (callInsn) {
+        throw new PpcUnsupportedError(
+          `cannot lift '${name}': '${ins.mnemonic}' moves a float and '${callInsn.mnemonic}' at ` +
+            `0x${callInsn.addr.toString(16)} makes a call — the floating-point registers a call reads, returns ` +
+            `in and destroys are not modelled`,
+        );
+      }
+      if (m.kind === 'store') {
+        ops.push(
+          fpMemoryOp(name, fpType, {
+            kind: 'store',
+            mnemonic: mnem,
+            bytes: m.bytes,
+            base,
+            off,
+            value: readFloat(ins, d),
+          }),
+        );
+        return;
+      }
+      const op = fpMemoryOp(name, fpType, { kind: 'load', mnemonic: mnem, bytes: m.bytes, base, off });
+      ops.push(op);
+      writeVar(d, bi, op.results[0]);
+    };
     const readFloat = (ins: Instr, key: string): Value => {
       const v = readReg(key, bi);
       if (v.type.kind !== 'float') {
@@ -3556,9 +3631,19 @@ function liftOnce(
           writeVar(d, bi, v);
           break;
         }
+        case 'lfs':
+        case 'lfd':
+        case 'stfs':
+          fpMemory(ins, mnem, d, s);
+          break;
         case 'stfd': {
           const held = isFpKey(d) && fpu !== undefined ? readReg(d, bi) : undefined;
-          if (held === undefined || held.type.kind === 'float' || parseMem(s).base !== 'r1') {
+          // a FLOAT the FPR holds is a double stored (`fpMemory`); an integer word is fctiwz's
+          if (held?.type.kind === 'float') {
+            fpMemory(ins, mnem, d, s);
+            break;
+          }
+          if (held === undefined || parseMem(s).base !== 'r1') {
             emitOpaqueDest(ins);
             break;
           }

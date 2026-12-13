@@ -13,7 +13,7 @@
 // Scope: free functions and non-virtual member functions with scalar/pointer params and named
 // field access. Virtual dispatch, references, and constructors/destructors are deliberately not
 // built ahead of an inhabitant.
-import { Expr, LanguageBackend, SFn, walkExprs } from '../l3/ast';
+import { Expr, LanguageBackend, SFn, fieldSpellsDot, walkExprs } from '../l3/ast';
 import type { PrintPolish } from '../l3/polish';
 import { type CppType, declareCpp, mangle, spellType } from '../mangle';
 import type { TargetDescription } from '../target';
@@ -165,7 +165,7 @@ export function cppBackend(spec: CppFnSpec, floatSlots: FloatSlots | undefined):
       }
     });
 
-    const field = (cls: string, k: number): string => {
+    const fieldAt = (cls: string, k: number): { name: string; type: CppType } => {
       const fields = spec.classes?.[cls]?.fields ?? [];
       // The lifted index `k` counts WORD offsets. It coincides with the sequential field
       // position ONLY when every field is word-sized (4 bytes), so a `short`/`char`/mixed-width
@@ -180,34 +180,53 @@ export function cppBackend(spec: CppFnSpec, floatSlots: FloatSlots | undefined):
       if (!f) {
         throw new Error(`cpp backend: no field at word offset ${k} of class ${cls}`);
       }
-      return f.name;
+      return f;
     };
-    // Leaf hook: rewrite an indexed access on a receiver into named member access, and a bare
-    // receiver/param var into its C++ name. Everything else falls through to shared C spelling.
-    //
-    // The member rewrite fires ONLY for a WORD access (`width === 4`): the word-index `field()`
-    // mapping assumes idx counts words, and the all-word-layout guard above checks the CLASS,
-    // not the ACCESS — a sub-word access on a word field (`lhz` from offset 4) would map its
-    // byte-scaled idx to the wrong member and read the wrong width, silently. The sub-word
-    // receiver access is spelled HERE too (the honest reinterpret cast, `((s16 *)this)[2]`):
-    // it cannot fall through to the shared legalization, because the hook RENAMES the receiver
-    // — the shared printer would judge the SFn var's recovered type while the reader sees the
-    // class pointer, and print an unscaled `this[2]` that C++ strides by sizeof(class).
-    // Correct bytes over idiomatic spelling, never the reverse.
+    // One receiver access, at byte `off`, moving `width` bytes of a float or an integer: the class
+    // member it names, or the honest reinterpret cast `((T *)this)[off / width]`. Every receiver
+    // access is spelled HERE: the hook renames the receiver, so the shared printer would judge the
+    // recovered type and print an unscaled `this[2]` or a recovered member (`this->field_8`) the
+    // class does not have. It names a member only for a WORD access (`fieldAt()` counts words, and
+    // its all-word guard checks the class, not the access), and only one holding what the access
+    // MOVES: naming any other makes C++ convert the bits (`return c;` for an `lwz` of `float c`).
+    const receiverAccess = (
+      r: { cls: string; via: string },
+      off: number,
+      width: number,
+      float: boolean,
+      signed: boolean,
+    ): string => {
+      const self = r.via === 'this' ? 'this' : r.via;
+      const f = width === 4 && off % 4 === 0 ? fieldAt(r.cls, off / 4) : undefined;
+      if (f && movesMember(f.type, float)) {
+        return r.via === 'this' ? f.name : `${r.via}->${f.name}`;
+      }
+      if (off % width !== 0 || ![1, 2, 4, 8].includes(width) || (float && width < 4)) {
+        throw new Error(`cpp backend: a ${width}-byte access at byte ${off} of class ${r.cls} has no member spelling`);
+      }
+      const t = float ? (width === 8 ? 'double' : 'float') : `${signed ? 's' : 'u'}${width * 8}`;
+      return `((${t} *)${self})[${off / width}]`;
+    };
+    // Leaf hook: rewrite an access on a receiver (`receiverAccess`), and a bare receiver/param var
+    // into its C++ name; everything else falls through to shared C spelling. The access is an
+    // `index` node (a word-indexed receiver) or an arrow `field` node (a receiver raise/structs.ts
+    // recovered as a struct), whose byte offset and moved type come from that struct, not its name.
     const leaf: LeafHook = (e: Expr) => {
       // `lead` (a multidimensional array global) is not a receiver access and must not be
       // rewritten to one — the hook returns text, so a dropped subscript would be silent.
       if (e.k === 'index' && e.base.k === 'var' && e.idx.k === 'const' && !e.lead?.length) {
         const r = recv.get(e.base.name);
+        // any width other than 1/2/4 (8 for a float) is a struct-array STRIDE (a dot-form base) —
+        // not this rewrite's shape; fall through to the shared spelling so `.field` stays intact.
+        if (r && (e.width === 1 || e.width === 2 || e.width === 4 || (e.float && e.width === 8))) {
+          return receiverAccess(r, e.idx.value * e.width, e.width, e.float === true, e.signed === true);
+        }
+      }
+      if (e.k === 'field' && !fieldSpellsDot(e) && e.base.k === 'var') {
+        const r = recv.get(e.base.name);
         if (r) {
-          if (e.width === 4) {
-            return r.via === 'this' ? field(r.cls, e.idx.value) : `${r.via}->${field(r.cls, e.idx.value)}`;
-          }
-          if (e.width === 1 || e.width === 2) {
-            return `((${e.signed ? 's' : 'u'}${e.width * 8} *)${r.via === 'this' ? 'this' : r.via})[${e.idx.value}]`;
-          }
-          // any other width is a struct-array STRIDE (a dot-form base) — not this rewrite's
-          // shape; fall through to the shared spelling so `.field` stays intact.
+          const m = recoveredMember(fn, e.base.name, e.name);
+          return receiverAccess(r, m.off, m.width, m.float, m.signed);
         }
       }
       if (e.k === 'var') {
@@ -236,6 +255,53 @@ export function cppBackend(spec: CppFnSpec, floatSlots: FloatSlots | undefined):
     polishedEmit: (fn: SFn, polish: PrintPolish): string => print(fn, polish),
     comment: cComment, // C++ shares C's block-comment spelling
   };
+}
+
+// Does an access that moves a float (`float`) or an integer word name this class member without a
+// conversion? Only the spelled base says what a member holds: a `float`/`double` holds a float, a
+// pointer or an integer builtin an integer. Any other base (`f32`, `Real`: perhaps a typedef of
+// either) holds neither, so both accesses take the honest cast.
+const INT_BASES = new Set([
+  'char',
+  'short',
+  'int',
+  'long',
+  'unsigned char',
+  'unsigned short',
+  'unsigned int',
+  'unsigned long',
+]);
+function movesMember(t: CppType, float: boolean): boolean {
+  if (t.ptr > 0 || INT_BASES.has(t.base)) {
+    return !float;
+  }
+  return float && (t.base === 'float' || t.base === 'double');
+}
+
+// The byte offset and moved scalar of member `name` of the struct raise/structs.ts recovered for
+// receiver `v` (an arrow `field` node's base). Loud when it is not a recovered scalar member: the
+// hook returns text, and a guessed offset would name the wrong class member silently.
+function recoveredMember(
+  fn: SFn,
+  v: string,
+  name: string,
+): { off: number; width: number; float: boolean; signed: boolean } {
+  const vt = fn.params.find((p) => p.name === v)?.type;
+  const sname = vt?.kind === 'ptr' && vt.to.kind === 'struct' ? vt.to.name : undefined;
+  const field = fn.structs?.find((s) => s.name === sname)?.fields.find((f) => f.name === name);
+  const t = field?.type;
+  if (field && t) {
+    if (t.kind === 'float' && t.width !== null) {
+      return { off: field.off, width: t.width / 8, float: true, signed: false };
+    }
+    if (t.kind === 'int' || t.kind === 'unknown') {
+      return { off: field.off, width: t.width / 8, float: false, signed: t.kind === 'int' && t.signed };
+    }
+    if (t.kind === 'ptr') {
+      return { off: field.off, width: 4, float: false, signed: false };
+    }
+  }
+  throw new Error(`cpp backend: receiver ${v}'s member ${name} is not a recovered scalar member`);
 }
 
 // Byte width of a C++ type (a pointer is always word-sized). Used to reject a sub-word field layout

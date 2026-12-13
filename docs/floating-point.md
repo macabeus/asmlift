@@ -355,8 +355,8 @@ below hold once a float can reach memory.**
   verify until a pass types its pointee a float. That typing is part of this layer, not a spelling
   to add afterwards.
 
-The FPU frontends are to build the access through one helper, `fpMemoryOp`; neither decodes one
-yet. Its `fpType` is the function's `fpPrecision` with its loads and stores counted, so an access
+The FPU frontends are to build the access through one helper, `fpMemoryOp`; PowerPC decodes one
+(below), MIPS not yet. Its `fpType` is the function's `fpPrecision` with its loads and stores counted, so an access
 never meets a float of no stated precision. It refuses an access of the other precision (a double's
 word half), and a store of an FPU register that holds an integer word. Both are §3's carrier decode.
 A frame access is built by it too, as a `store` or `load` through the frame base (`sp`, or `s8` in
@@ -409,11 +409,68 @@ $f0,$f14`, the write read by the compare, so it proves nothing and the twin retu
 object with it. IDO's is `jr ra; mov.s $f0,$f12` and lifts. Row: `fretcmp` (IDO lifts, KMC and
 gcc 2.7.2 decline). Still declined: `af:limiter` and `af:never_zero`, whose `$f0` write is read by a
 compare on the way to a return; the IDO `.rodata` single (`lwc1 %lo(RO_FLT_*)`, 0 bench rows); the
-double literal's word pair (`mtc1 zero,$f1; mtc1 zero,$f0`); and every FP load and store, which waits
-for the float pointee (the decode would only move decline messages until then). `af:get_percent`
+double literal's word pair (`mtc1 zero,$f1; mtc1 zero,$f0`); and every MIPS FP load and store
+(`lwc1`/`swc1`/`ldc1`/`sdc1`), which the MIPS frontend does not decode yet. `af:get_percent`
 lifts and does not match: the source's clamp `d = q; if (d > 1.0f) d = 1.0f;` prints as
 `if (!(1.0f < q)) d = q;`, and IDO's integer clamp `d = b * a; if (d > b) d = b;` misses the
 same way, so that is a structuring capability, not a float one.
+
+**PowerPC decodes the displacement loads and stores, and a float in memory is spelled as itself.**
+`lfs`, `lfd`, `stfs` and `stfd` go through `fpMemoryOp` at the integer access's address
+(`frontend/ppc.ts` `fpMemory`): a small-data global, an `@l`-completed register, an addressed local's
+`laddr`. The update and indexed forms (`lfsu`, `lfsx`, `stfdu` …) still refuse. `lfs`, `lfd` and
+`stfs` state their precision to `fpPrecision`; `stfd` states none, because mwcc stores `fctiwz`'s
+integer word with it (`lfs f0,16(r3); fctiwz f0,f0; stfd f0,24(r1); lwz r3,28(r1)`, pikmin
+`getStartHour`), so an `stfd` is a float store only where its FPR holds a float, and a function whose
+only stated precision would be an `stfd`'s is `f?` and refuses. A float in a frame SLOT outside the
+local area declines (`stfs f1,8(r1)`): the word there is slot SSA, and through the stack pointer a
+float has no spelling. That covers the union pun of §3 (`t.f = x; return t.u;`), which must never read
+the float's bits as an integer.
+
+Typing the address alone does not make the C right. Recovery now types a base every access of which
+moves one stated float `T.ptr(<float>)` (`raise/recover.ts` `floatPointees`). A base that moves an
+integer at one offset and a float at another is two members, not an `s32` array: struct recovery
+(`raise/structs.ts`) types each member the value it moves, so `{ s32 field_0; float field_4; }` and
+rule 4 admits the float through its member. An array a runtime index reaches is typed the same way:
+when every element it moves is one float (`aload`/`astore`), its base is that float's pointer and
+rule 4 admits the element. One cell moved both as a float and as an integer is two views that
+recovery declares only by width; rule 4 refuses the float access through it. But the
+L3 access node carried only width and sign, and the C backend re-derived an integer pointee from them,
+so a decode with that typing alone printed `*(s32 *)&g <= *(s32 *)&h` for two declared float globals
+(marioparty4 `fn_1_3990`, compiled and scored 5/13). The `index` node now states `float`
+(`l3/ast.ts`), stamped at the structure seam from the op's float result or value, and every reader
+that rebuilds the element type from width and sign (`scalarTypeForAccess`, `derefStrideOk`,
+`exprCType`, `legalizedIndexBase`, the contracts, Pascal, `l3/volstore.ts`) takes it, so such a cell is
+read through `float *` or `double *` where its base does not already point at that float. A float
+pointee's element size is its width (`l3/typing.ts` `ptrElemBytes`), so a `float *` advanced by
+twelve bytes prints `p + 3` rather than a byte sum through `u8 *`; `derefStrideOk` lets an integer
+access stride only an integer or pointer element, so an integer word through `float *` still takes
+the cast. A bare global is spelled only where a declaration states the float of the access width
+(`structure/declared-storage.ts` `floatScalarDeclared`); the lift's own declaration of a name nothing
+declares is an integer, so there the cell is `*(float *)&g`. Every other spelling — a local, a
+member, a global — must be typed that very float, or the structurer declines
+(`structure/structure.ts` `floatCell`): a map's struct member is typed from its width, an integer, and
+declines rather than print `gS.b` for a float. The L3 passes that rebuild a node from width and sign
+keep the flag (`l3/reindex.ts`) or leave a float access alone (`advance`, `offmember`, `constinit`,
+`pollpin`). Rule 4 admits the array forms as an element of a float array: an `aload`/`astore` at its
+float's width, through that float's pointer, with no member offset (`test/verify.test.ts`).
+
+A function's own `()` declaration that returns a float now decides the float return home
+(`frontend/fpu.ts` `returnHomeRule`, `proto-context.ts` `ownContextEntry`): `extern f32 f();` binds no
+argument register, so it cannot prove a parameter list, but its return type is written as `(void)`'s
+is, and `lis; addi; lfs f1,52(r3); blr` is otherwise also a discarded volatile read (ac-decomp
+`mKK_windowlight_alpha_get`). An integer or `void` return from a `()` declaration still decides
+nothing. `test/float-pointee.test.ts` and the PowerPC block of `test/fpu-lift.test.ts` pin all of it;
+the synthetic rows are `fgle`, `fcopy`, `fmember` and `fdcopy` on mwcc_242_81. Still declined on
+PowerPC: a float literal (`lfs` of an anonymous `@N` pool constant), a float in a frame slot, the
+prologue save of a callee-saved FPR (mwcc's `stfd f31,K(r1)` beside `psq_st f31,K+8(r1)`, restored by
+`psq_l` + `lfd`; it refuses under its own reason, since what it lacks is the FPR save model, not slot
+SSA for floats), a float through a member a map types or a member of a struct-array element
+(`raise/struct-arrays.ts` builds those from widths), and a float load or store in a function that makes a call, which refuses
+as float arithmetic there does: a float loaded into `f1` is the callee's argument and one stored from
+`f1` after it is the callee's return, and neither is modelled. MIPS decodes no float load or store
+yet. A context's declared float member of a global is read through `float *` (`((float *)&gs)[1]`),
+not by its name.
 
 **A double on agbcc is the same type without the file.** agbcc has no FPU and emits every `double`
 operation as a libgcc call over the register pairs a long long uses (`optabs.c:4022`, `thumb.h:632`,

@@ -2104,7 +2104,12 @@ export function frameUnionPointerRefusal(sfn: SFn): string | null {
         );
       case 'index': {
         const bt = exprCType(e.base, vt);
-        const bare = derefStrideOk(bt ?? (e.baseElem === undefined ? undefined : T.ptr(e.baseElem)), e.width, e.signed);
+        const bare = derefStrideOk(
+          bt ?? (e.baseElem === undefined ? undefined : T.ptr(e.baseElem)),
+          e.width,
+          e.signed,
+          e.float === true,
+        );
         return bare && (bt === undefined || byDeclaration(e.base));
       }
       default:
@@ -2185,7 +2190,7 @@ export function assertFrameUnionsViewed(sfn: SFn): void {
         unions.get((e.base as { base: { name: string } }).base.name),
         (e.base as { name: string }).name,
       );
-      if (view !== undefined && !derefStrideOk(view.type, e.width, e.signed)) {
+      if (view !== undefined && !derefStrideOk(view.type, e.width, e.signed, e.float === true)) {
         bad(`subscripts the view '${view.name}' of a frame union at another type, which prints through a cast on it`);
       }
       visit(e.base);
@@ -2412,7 +2417,9 @@ export function assertDerefsTyped(sfn: SFn): void {
     }
   }
   for (const e of walkExprs(sfn.body)) {
-    if (e.k === 'index' && !structElem.has(e) && !SCALAR_WIDTHS.has(e.width)) {
+    // …and an 8-byte FLOAT access is a double (l3/ast.ts `index.float`), the f64 load that note
+    // anticipates: a float, not an integer width, so `exprIntWidth` never sees it.
+    if (e.k === 'index' && !structElem.has(e) && !SCALAR_WIDTHS.has(e.width) && !(e.float === true && e.width === 8)) {
       bad.push(`index width ${e.width} is not a C scalar width`);
     }
     if (e.k === 'cast') {

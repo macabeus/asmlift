@@ -25,6 +25,7 @@ import { parse } from '../src/ir/parse';
 import { T } from '../src/ir/types';
 import { verify } from '../src/ir/verify';
 import { decompile, raiseRecovered } from '../src/pipeline';
+import { globalsFromContext, ownContextEntry, prototypesFromContext } from '../src/proto-context';
 import { MIPS_GCC, MIPS_IDO, PPC_MWCC, type TargetDescription, targetFor } from '../src/target';
 import { run } from './float-interp';
 
@@ -395,8 +396,8 @@ describe('PowerPC EABI: the arithmetic through f1..f8', () => {
   // …at the float instruction, so a refusal the stream reaches first keeps its own reason: two real
   // mwcc rows that mix precisions decline on an `stfd` and a constant-pool `lis` ahead of it.
   test('a refusal ahead of the first float op in a mixed function keeps its reason', () => {
-    const body = '   0:\tstfs    f1,0(r3)\n   4:\tfadd    f0,f1,f2\n   8:\tfmuls   f1,f0,f1\n   c:\tblr\n';
-    expect(() => ppc('f', body)).toThrow(/unmodelled floating-point instruction 'stfs'/);
+    const body = '   0:\tstfsx   f1,r3,r4\n   4:\tfadd    f0,f1,f2\n   8:\tfmuls   f1,f0,f1\n   c:\tblr\n';
+    expect(() => ppc('f', body)).toThrow(/unmodelled floating-point instruction 'stfsx'/);
   });
 
   test('a record form sets cr1, which is not modelled, and keeps the register-file refusal', () => {
@@ -823,10 +824,55 @@ describe('the st3 class, with the float store decoded', () => {
     expect(ret.operands).toEqual(two?.results);
   });
 
-  // …and then it declines rather than printing the stores through an `s32 *`: recovery types each
-  // word access's base `s32 *`, and verify rule 4 refuses a float through it.
-  test('and its float stores decline at verify once recovery types their base', () => {
+  // …and recovery types each base the float it stores (raise/recover.ts `floatPointees`), never the
+  // `s32 *` a word access's width alone gives, which would print `*a2 = a0 * a1` as a conversion.
+  test("and recovery types each float store's base a float pointer", () => {
     const { fn } = testDecode('st3', ST3);
+    raiseRecovered(fn, MIPS_GCC);
+    const stores = fn.blocks.flatMap((b) => b.ops).filter((o) => o.opcode === 'store');
+    expect(stores).toHaveLength(2);
+    for (const st of stores) {
+      expect(st.operands[0].type).toEqual(T.ptr(T.f32()));
+    }
+  });
+
+  // A BASE THAT MOVES AN INTEGER TOO has no one pointee: it is two members, and struct recovery
+  // (raise/structs.ts) types the float one that float, so `p->field_0` stores it with no conversion.
+  // `*(s32 *)p` would convert the float, and `*(float *)p` the int.
+  test('a base that also moves an integer is a struct whose float member is that float', () => {
+    const fn = parse(
+      'fn f {\n^bb0(%0: unk32, %1: f32):\n' +
+        '  store %0, %1 {off=0, width=4}\n  %2: unk32 = load %0 {off=4, width=4, signed=true}\n  ret %2\n}\n',
+    );
+    raiseRecovered(fn, MIPS_GCC);
+    const base = fn.blocks[0].ops.find((o) => o.opcode === 'store')!.operands[0].type;
+    expect(base.kind === 'ptr' && base.to.kind === 'struct' ? base.to.fields.map((f) => f.type) : base).toEqual([
+      T.f32(),
+      T.s(32),
+    ]);
+  });
+
+  // …and so is a base that moves both precisions: no one float is its pointee, and each member is its own.
+  test('a base that moves a single and a double is a struct of the two', () => {
+    const fn = parse(
+      'fn f {\n^bb0(%0: unk32, %1: f32, %2: f64):\n' +
+        '  store %0, %1 {off=0, width=4}\n  store %0, %2 {off=8, width=8}\n  ret\n}\n',
+    );
+    raiseRecovered(fn, MIPS_GCC);
+    const base = fn.blocks[0].ops.find((o) => o.opcode === 'store')!.operands[0].type;
+    expect(base.kind === 'ptr' && base.to.kind === 'struct' ? base.to.fields.map((f) => f.type) : base).toEqual([
+      T.f32(),
+      T.f64(),
+    ]);
+  });
+
+  // ONE CELL moved as a float and as an integer is two views of it, which recovery declares only by
+  // width: the float access declines rather than read the integer view.
+  test('a cell moved both as a float and as an integer declines', () => {
+    const fn = parse(
+      'fn f {\n^bb0(%0: unk32, %1: f32):\n' +
+        '  store %0, %1 {off=0, width=4}\n  %2: unk32 = load %0 {off=0, width=4, signed=true}\n  ret %2\n}\n',
+    );
     expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'store' moves a f32 through a .* that holds none at 0/);
   });
 
@@ -874,11 +920,13 @@ describe('the st3 class, with the float store decoded', () => {
   });
 
   // `float ld(float b, float *p){ return *p + b; }`: the loaded float is computed on and returned.
-  test('a loaded float computed on is the float return, and declines at verify rather than printing s32', () => {
+  test('a loaded float computed on is the float return, read through a float pointer', () => {
     const { fn, ret } = testDecode('ld', ['lwc1\t$f4,0(a1)', 'jr\tra', 'add.s\t$f0,$f4,$f12']);
     expect(ret.operands).toHaveLength(1);
     expect(ret.operands[0].type).toEqual(T.f32());
-    expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'load' moves a f32 through a .* that holds none at 0/);
+    raiseRecovered(fn, MIPS_GCC);
+    const load = fn.blocks.flatMap((b) => b.ops).find((o) => o.opcode === 'load');
+    expect(load?.operands[0].type).toEqual(T.ptr(T.f32()));
   });
 
   // A FLOAT RETURNED THROUGH THE FRAME DECLINES: a reload in the float home is no value computed
@@ -1367,5 +1415,157 @@ describe('a write into the float home that only a return reads proves the float 
     expect(readFloatHome(undecided, [], [], writes).onlyReturned).toBe(false);
     expect(readFloatHome(undecided, [], [], writes, {}).onlyReturned).toBe(false);
     expect(readFloatHome(undecided, [], [], writes, { leavesNoUnreadFloatReturnWrite: true }).onlyReturned).toBe(true);
+  });
+});
+
+// POWERPC'S DISPLACEMENT FLOAT LOADS AND STORES (`lfs`, `lfd`, `stfs`, `stfd`), decoded through
+// `fpMemoryOp` and spelled as the float they move (structure/structure.ts `floatCell`). The first
+// listing is marioparty4's fn_1_3990 as mwcc 2.4.2 build 81 compiled it (`-O0,p`), its globals
+// renamed: `int f(void){ return gA <= gB; }` over two floats.
+describe('PowerPC: the float loads and stores', () => {
+  const ppc = (sym: string, body: string, options: Parameters<typeof decompile>[3] = {}) =>
+    decompile(sym, objdump(sym, body), PPC_MWCC, options).source;
+  const voidProto = (sym: string) => ({ prototypes: { [sym]: { returnsVoid: true } } });
+  const GLE =
+    '   0:\tlis     r3,0\n\t\t\t2: R_PPC_ADDR16_HA\tgA\n   4:\taddi    r3,r3,0\n\t\t\t6: R_PPC_ADDR16_LO\tgA\n' +
+    '   8:\tlfs     f1,0(r3)\n   c:\tlis     r3,0\n\t\t\te: R_PPC_ADDR16_HA\tgB\n' +
+    '  10:\taddi    r3,r3,0\n\t\t\t12: R_PPC_ADDR16_LO\tgB\n  14:\tlfs     f0,0(r3)\n' +
+    '  18:\tfcmpo   cr0,f1,f0\n  1c:\tcror    eq,lt,eq\n  20:\tbne-    2c <f+0x2c>\n  24:\tli      r3,1\n' +
+    '  28:\tb       30 <f+0x30>\n  2c:\tli      r3,0\n  30:\tblr\n';
+
+  test('two declared float globals compare by their bare names', () => {
+    const src = ppc('f', GLE, { contextGlobals: globalsFromContext('float gA; float gB;', 'c') });
+    expect(src).toContain('if (gA <= gB)');
+    expect(src).not.toMatch(/s32 \*/);
+  });
+
+  test('two globals nothing declares compare through float *, never s32 *', () => {
+    const src = ppc('f', GLE);
+    expect(src).toContain('*(float *)&gA <= *(float *)&gB');
+    expect(src).not.toMatch(/s32 \*/);
+  });
+
+  // marioparty4 fn_1_C2BC's shape: `void f(float *p, float a, float b){ p[0] = a; p[1] = b; }`
+  test('floats stored through a pointer are stored through float *', () => {
+    expect(ppc('c2', '   0:\tstfs    f1,0(r3)\n   4:\tstfs    f2,4(r3)\n   8:\tblr\n', voidProto('c2'))).toBe(
+      'void c2(float *a0, float a1, float a2) {\n    *a0 = a1;\n    a0[1] = a2;\n}\n',
+    );
+  });
+
+  // `void dc(double *d, double *s){ d[2] = s[1]; }`: an `stfd` of a double the FPR holds
+  test('a double copied between pointers through lfd/stfd subscripts two double *', () => {
+    expect(ppc('dc', '   0:\tlfd     f0,8(r4)\n   4:\tstfd    f0,16(r3)\n   8:\tblr\n', voidProto('dc'))).toBe(
+      'void dc(double *a0, double *a1) {\n    a0[2] = a1[1];\n}\n',
+    );
+  });
+
+  // pikmin getStartHour's shape: the `stfd` stores `fctiwz`'s integer word, which states no double,
+  // so the single `lfs` alone states the precision (it is not "both precisions").
+  test("an stfd of fctiwz's word is no double: a float read and truncated lifts", () => {
+    const body =
+      '   0:\tstwu    r1,-32(r1)\n   4:\tlfs     f0,16(r3)\n   8:\tfctiwz  f0,f0\n   c:\tstfd    f0,24(r1)\n' +
+      '  10:\tlwz     r3,28(r1)\n  14:\taddi    r1,r1,32\n  18:\tblr\n';
+    expect(ppc('gs', body)).toBe('s32 gs(float *a0) {\n    return (s32)a0[4];\n}\n');
+  });
+
+  // …and an `stfd` alone states no precision, so a function made of it is `f?` and the helper refuses.
+  test('a function whose only float instruction is an stfd states no precision and refuses', () => {
+    expect(() => ppc('ds', '   0:\tstfd    f1,0(r3)\n   4:\tblr\n', voidProto('ds'))).toThrow(
+      /'stfd' moves a 8-byte float in a function that computes in f\?/,
+    );
+  });
+
+  test('a single load in a function computing in double refuses: both precisions', () => {
+    expect(() => ppc('mx', '   0:\tlfs     f0,0(r3)\n   4:\tfadd    f1,f0,f1\n   8:\tblr\n')).toThrow(
+      /'lfs' is in a function that computes in both single and double precision/,
+    );
+  });
+
+  // A FLOAT LOADED INTO THE RETURN HOME, AND NOTHING ELSE: ac-decomp's mKK_windowlight_alpha_get,
+  // `lis; addi; lfs f1,52(r3); blr`. The bytes are also a discarded volatile read, so only a
+  // declaration decides; its context's `extern f32 mKK_windowlight_alpha_get();` has no parameter
+  // list and so binds no register, but its float return decides the home as `(void)`'s does.
+  const WL =
+    '   0:\tlis     r3,0\n\t\t\t2: R_PPC_ADDR16_HA\tgL\n   4:\taddi    r3,r3,0\n\t\t\t6: R_PPC_ADDR16_LO\tgL\n' +
+    '   8:\tlfs     f1,52(r3)\n   c:\tblr\n';
+  const ownOf = (decl: string) => ownContextEntry(prototypesFromContext(decl, 'c'), 'wl');
+  test("a () declaration's float return decides the float home, as a (void) one's does", () => {
+    const want = 'float wl(void) {\n    return ((float *)&gL)[13];\n}\n';
+    expect(ownOf('extern float wl();')).toEqual({ returns: 'float' });
+    expect(ppc('wl', WL, { ownContextProto: ownOf('extern float wl();') })).toBe(want);
+    expect(ppc('wl', WL, { ownContextProto: ownOf('extern float wl(void);') })).toBe(want);
+  });
+
+  test("…and without one, or with a () declaration's integer return, the home stays the bytes', which refuse", () => {
+    expect(ownOf('extern int wl();')).toBeUndefined();
+    expect(() => ppc('wl', WL)).toThrow(/whether it returns f1, r3 or nothing is not decided by the bytes/);
+  });
+
+  // A FLOAT IN A FRAME SLOT declines: the integer word there is a slot value, and a float through
+  // the stack pointer has no spelling. Among them the union pun `t.f = x; return t.u;`, the
+  // carrier decode (docs/floating-point.md §3), which must never read the float's bits as an int.
+  test('a float spilled to a frame slot refuses, and so does a float punned to an int through one', () => {
+    const spill =
+      '   0:\tstwu    r1,-16(r1)\n   4:\tstfs    f1,8(r1)\n   8:\tlfs     f1,8(r1)\n   c:\taddi    r1,r1,16\n  10:\tblr\n';
+    expect(() => ppc('fr', spill)).toThrow(/moves a float through the frame slot '8\(r1\)'/);
+    const pun =
+      '   0:\tstwu    r1,-16(r1)\n   4:\tstfs    f1,8(r1)\n   8:\tlwz     r3,8(r1)\n   c:\taddi    r1,r1,16\n  10:\tblr\n';
+    expect(() => ppc('pun', pun)).toThrow(/a float in a frame slot is not modelled/);
+  });
+
+  // A CALLEE-SAVED FPR SAVE is not a float local: mwcc -O0 `void cp(float *p, float *q) { float x =
+  // *p; *q = x; }` saves f31 (stfd + psq_st) before the body loads into it. It refuses under its own
+  // reason, so a census of floats in frame slots does not count the FPR save model among them; a
+  // save of a register the body has already named is a spill and keeps the frame-slot reason.
+  test('a prologue save of a callee-saved FPR refuses as that save, not as a float in a frame slot', () => {
+    const save =
+      '   0:\tstwu    r1,-32(r1)\n   4:\tstfd    f31,16(r1)\n   8:\tpsq_st  f31,24(r1),0,0\n' +
+      '   c:\tlfs     f31,0(r3)\n  10:\tstfs    f31,0(r4)\n  14:\tpsq_l   f31,24(r1),0,0\n' +
+      '  18:\tlfd     f31,16(r1)\n  1c:\taddi    r1,r1,32\n  20:\tblr\n';
+    expect(() => ppc('cp', save)).toThrow(/'stfd' at 0x4 saves the callee-saved f31 to the frame slot '16\(r1\)'/);
+    const spill =
+      '   0:\tstwu    r1,-16(r1)\n   4:\tfmr     f31,f1\n   8:\tstfs    f31,8(r1)\n   c:\tlfs     f1,8(r1)\n' +
+      '  10:\taddi    r1,r1,16\n  14:\tblr\n';
+    expect(() => ppc('fs', spill)).toThrow(/moves a float through the frame slot '8\(r1\)'/);
+  });
+
+  // AN INTEGER MEMBER BESIDE A FLOAT ONE: `typedef struct { int a; float b; } S;` read as
+  // `if (gs.a) return gs.b * gs.b; return gs.b;` and written as `p->a = a; p->b = b;`. Recovery
+  // types the float member as that float (raise/structs.ts), so neither declines at the verifier,
+  // and a float member read is the float itself, not its bits (`floatMemberBits`).
+  test('a global moved as an integer and a float reads the float through float *', () => {
+    const body =
+      '   0:\tlis     r3,0\n\t\t\t2: R_PPC_ADDR16_HA\tgs\n   4:\taddi    r3,r3,0\n\t\t\t6: R_PPC_ADDR16_LO\tgs\n' +
+      '   8:\tlwz     r0,0(r3)\n   c:\tcmpwi   r0,0\n  10:\tbeq-    20 <gm+0x20>\n  14:\tlfs     f0,4(r3)\n' +
+      '  18:\tfmuls   f1,f0,f0\n  1c:\tblr\n  20:\tlfs     f1,4(r3)\n  24:\tblr\n';
+    const src = ppc('gm', body, { ownContextProto: { returns: 'float', params: [] } });
+    expect(src).toContain('return ((float *)&gs)[1] * ((float *)&gs)[1];');
+    expect(src).toContain('*(s32 *)&gs != 0');
+  });
+
+  test('a pointer moved as an integer and a float is a struct with a float member', () => {
+    expect(ppc('ms', '   0:\tstw     r4,0(r3)\n   4:\tstfs    f1,4(r3)\n   8:\tblr\n', voidProto('ms'))).toBe(
+      'struct Struct0 { s32 field_0; float field_4; };\nvoid ms(struct Struct0 *a0, s32 a1, float a2) {\n' +
+        '    a0->field_0 = a1;\n    a0->field_4 = a2;\n}\n',
+    );
+  });
+
+  // A FLOAT LOAD OR STORE BESIDE A CALL refuses, as float arithmetic does: which FPRs a callee reads
+  // and returns in is unmodelled. pikmin's act__17TaiRotatingActionFR4Teki loads its float argument
+  // into f1 ahead of the `bl`; lifted, the load would be a discarded read and the call would lose
+  // the float (`g(a1, a1)`). `*p = gf(1)` stores gf's f1 after it; lifted, the store would read the
+  // caller's f1 as a minted float parameter.
+  test('a float loaded as a call argument, or stored from a call result, refuses', () => {
+    const arg =
+      '   0:\tstwu    r1,-16(r1)\n   4:\tmflr    r0\n   8:\tstw     r0,20(r1)\n   c:\tlfs     f1,8(r3)\n' +
+      '  10:\tmr      r3,r4\n  14:\tbl      14 <ar+0x14>\n\t\t\t14: R_PPC_REL24\tg\n  18:\tli      r3,0\n' +
+      '  1c:\tlwz     r0,20(r1)\n  20:\tmtlr    r0\n  24:\taddi    r1,r1,16\n  28:\tblr\n';
+    expect(() => ppc('ar', arg)).toThrow(/'lfs' moves a float and 'bl' at 0x14 makes a call/);
+    const ret =
+      '   0:\tstwu    r1,-16(r1)\n   4:\tmflr    r0\n   8:\tstw     r0,20(r1)\n   c:\tstw     r31,12(r1)\n' +
+      '  10:\tmr      r31,r3\n  14:\tli      r3,1\n  18:\tbl      18 <rs+0x18>\n\t\t\t18: R_PPC_REL24\tgf\n' +
+      '  1c:\tstfs    f1,0(r31)\n  20:\tli      r3,0\n  24:\tlwz     r0,20(r1)\n  28:\tlwz     r31,12(r1)\n' +
+      '  2c:\tmtlr    r0\n  30:\taddi    r1,r1,16\n  34:\tblr\n';
+    expect(() => ppc('rs', ret)).toThrow(/'stfs' moves a float and 'bl' at 0x18 makes a call/);
   });
 });

@@ -216,7 +216,9 @@ function collectSites(body: readonly Stmt[]): { sites: Site[]; nestedAddrs: Set<
     if (e.k === 'index') {
       const addr = cellAddress(e);
       if (addr !== null) {
-        if (nested) {
+        // A FLOAT access is no link (`advancedBases` rebuilds a link from its width and sign, an
+        // integer): it stands where a nested one does, an address the chain may not claim.
+        if (nested || e.float === true) {
           nestedAddrs.add(addr);
         } else {
           sites.push({ stmt, addr, width: e.width, signed: e.signed, advanced: e.baseAdvanced });

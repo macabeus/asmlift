@@ -304,11 +304,32 @@ describe('rule 4: a float in memory', () => {
     expect(() => verify(fnWith(0))).toThrow(/holds none at 0/);
   });
 
-  test('rejects: the array forms still take no float', () => {
+  // An ELEMENT OF A FLOAT ARRAY: `s += a[i]` over `float *a`, which the raise folds to an `aload`
+  // (marioparty4:fn_1_43AC's `a float value reaches 'astore'` before this).
+  const aload = (addr: string, ty: string, elemSize: number, extra = '') =>
+    `fn f {\n^bb0(%0: ${addr}, %1: unk32):\n  %2: ${ty} = aload %0, %1 {elemSize=${elemSize}, signed=true${extra}}\n  ret %2\n}\n`;
+  const astore = (addr: string, ty: string, elemSize: number) =>
+    `fn f {\n^bb0(%0: ${addr}, %1: unk32, %2: ${ty}):\n  astore %0, %1, %2 {elemSize=${elemSize}}\n  ret\n}\n`;
+
+  test('accepts: the array forms, as an element of a float array at its width', () => {
+    expect(() => verify(parse(aload('unk32', 'f32', 4)))).not.toThrow();
+    expect(() => verify(parse(aload('f64*', 'f64', 8)))).not.toThrow();
+    expect(() => verify(parse(astore('f32*', 'f32', 4)))).not.toThrow();
+  });
+
+  test('rejects: the array forms through an integer element, at another width, or at a member offset', () => {
+    expect(() => verify(parse(aload('s32*', 'f32', 4)))).toThrow(/an 'aload' moves a f32 through a s32\*/);
+    expect(() => verify(parse(astore('s32*', 'f32', 4)))).toThrow(/an 'astore' moves a f32 through a s32\*/);
+    expect(() => verify(parse(aload('unk32', 'f32', 8)))).toThrow(/as no element of a f32 array/);
+    expect(() => verify(parse(aload('unk32', 'f32', 4, ', fieldOff=4')))).toThrow(/at a member offset/);
+    expect(() => verify(parse(aload('unk32', 'f?', 4)))).toThrow(/a float of no stated precision/);
+  });
+
+  test('rejects: a float as the index of an array form', () => {
     expect(() =>
       verify(
-        parse('fn f {\n^bb0(%0: unk32, %1: unk32):\n  %2: f32 = aload %0, %1 {elemSize=4, signed=true}\n  ret %2\n}\n'),
+        parse('fn f {\n^bb0(%0: unk32, %1: f32):\n  %2: s32 = aload %0, %1 {elemSize=4, signed=true}\n  ret %2\n}\n'),
       ),
-    ).toThrow(/a float value reaches 'aload'/);
+    ).toThrow(/a float is the address of a 'aload'/);
   });
 });

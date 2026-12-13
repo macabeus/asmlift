@@ -1,7 +1,7 @@
 {
   "generatedBy": "pnpm regen:declines-census (scripts/regen-decline-census.ts) — do not hand-edit",
-  "distinctMessages": 359,
-  "residueTotal": 158,
+  "distinctMessages": 364,
+  "residueTotal": 159,
   "residueByFile": [
     {
       "file": "frontend/thumb.ts",
@@ -91,10 +91,11 @@
     },
     {
       "file": "structure/structure.ts",
-      "count": 22,
+      "count": 23,
       "messages": [
         "'X' is declared a C++ reference, and no spelling names the cell the assembly accesses",
         "X unresolvable value(s) in 'X' — X",
+        "a X X moves a X, and its spelling here is no X: C would convert it",
         "a struct local's bytes stored into an element of 'X' by a row subscript have no cast cell to spell",
         "cannot structure 'X': X",
         "cannot structure 'X': a '&&'/'||' would guard a read of the volatile object 'X', and which side of the branch the asm read it on is not recoverable",

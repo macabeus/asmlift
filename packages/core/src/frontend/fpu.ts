@@ -292,6 +292,13 @@ export function fpuArgSlots(
  *  DECLARATION decides first, where it may prove (`OwnDeclaration.proves`): a floating return type
  *  is the float home, any other return the integer one. Without it every function is undecided.
  *
+ *  …and an UNPROTOTYPED declaration's floating return decides the float home even where it may not
+ *  prove (`extern f32 f();`, ac-decomp's `mKK_windowlight_alpha_get`). It does not prove because it
+ *  binds no argument register (`ownArgumentWordsOn` abstains on no parameter list), which is about
+ *  its parameters; its return type is written as `f(void)`'s is, and nothing the body reads can
+ *  contradict a parameter list it does not state. Only the float home: a `()` declaration's
+ *  integer or `void` return keeps the bytes deciding.
+ *
  *  NO SCAN OF THE BODY DECIDES IT. A write to the float return register says the function returns a
  *  float only while a float can reach nothing but another float op or the return: then a write that
  *  did not feed the return would be dead in the source, and an optimizing compiler emits no dead
@@ -307,6 +314,10 @@ export interface ReturnHomeRule {
   readonly declared: boolean;
 }
 export function returnHomeRule(own: OwnDeclaration | undefined): ReturnHomeRule {
+  const unprototyped = own?.proto.params === undefined && own?.proto.returns !== undefined;
+  if (unprototyped && isFloatingSpelling(own.proto.returns!)) {
+    return { home: 'float', declared: true };
+  }
   const p = own?.proves ? own.proto : undefined;
   if (p !== undefined && (declaresVoidReturn(p) || declaresAggregateReturn(p) || p.returns !== undefined)) {
     return { home: p.returns !== undefined && isFloatingSpelling(p.returns) ? 'float' : 'integer', declared: true };

@@ -2,7 +2,7 @@
 // (signed comparisons/divisions ⇒ signed operands), types memory-access bases as pointers,
 // propagates pointer-ness across the SSA, then defaults the rest to s32. Emits recovered
 // types onto the SSA values in place.
-import { Fn, RETURNS_OBJECT, Value, defOpMap } from '../ir/core';
+import { Fn, RETURNS_OBJECT, Value, defOpMap, movedValue } from '../ir/core';
 import { IrType, T, scalarTypeForAccess, typeEquals } from '../ir/types';
 import { storeSigned } from './storesign';
 
@@ -78,6 +78,7 @@ function seedSignednessFromOpcodes(fn: Fn): void {
  *  (load/store, width) and the variable-index forms (aload/astore, elemSize) type their base
  *  operand[0]; only the scale attribute differs. */
 function typeDerefBases(fn: Fn): void {
+  const moved = floatPointees(fn);
   for (const b of fn.blocks) {
     for (const op of b.ops) {
       let width: number, signed: boolean;
@@ -103,10 +104,44 @@ function typeDerefBases(fn: Fn): void {
       }
       const base = op.operands[0];
       if (base.type.kind === 'unknown') {
-        base.type = T.ptr(scalarTypeForAccess(width, signed));
+        base.type = T.ptr(moved.get(base) ?? scalarTypeForAccess(width, signed));
       }
     }
   }
+}
+
+/** The FLOAT a base points at, for each base every access of which moves that one float: the
+ *  result of a float `load`/`aload`, the value of a float `store`/`astore` (frontend/fpu.ts
+ *  `fpMemoryOp` mints them `f32`/`f64`). Such a base is typed `float *`, so the access reads the
+ *  float it moves rather than an integer of its width (`*(s32 *)p` converts it). A base that moves
+ *  an integer at one offset and a float at another is two members, which raise/structs.ts types
+ *  before this runs (an integer beside a float is no array there). One still untyped here that also
+ *  moves an integer, or floats of both precisions — a cell moved both ways — has no one pointee: it
+ *  keeps the width's integer, and ir/verify.ts `verifyFloatAccess` refuses its float access through
+ *  it. The array forms count as any other access: a base a runtime index reaches whose every
+ *  element moves one float (`aload`/`astore`) is that float's pointer, and verify admits the element
+ *  (`verifyFloatElement`). */
+function floatPointees(fn: Fn): Map<Value, IrType> {
+  const seen = new Map<Value, IrType | null>();
+  for (const b of fn.blocks) {
+    for (const op of b.ops) {
+      const value = movedValue(op);
+      if (value === undefined) {
+        continue;
+      }
+      const base = op.operands[0];
+      const prior = seen.get(base);
+      const t = value.type.kind === 'float' && value.type.width !== null ? value.type : null;
+      seen.set(base, prior === undefined ? t : prior !== null && t !== null && typeEquals(prior, t) ? t : null);
+    }
+  }
+  const out = new Map<Value, IrType>();
+  for (const [base, t] of seen) {
+    if (t !== null) {
+      out.set(base, t);
+    }
+  }
+  return out;
 }
 
 // PHASE 3 is `propagatePointers` (below, with its own note). Phase 2 types only the DIRECT base of

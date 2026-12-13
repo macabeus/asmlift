@@ -118,7 +118,12 @@ function makePrinter(vt: VarTypes) {
           throw new Error(`pascal backend: a multidimensional array access has no IDO Pascal spelling yet`);
         }
         const bt = exprCType(e.base, vt);
-        if ((bt !== undefined && !derefStrideOk(bt, e.width, e.signed)) || (bt === undefined && e.width !== 4)) {
+        // …and a FLOAT access (`e.float`) through an unknowable base declines at any width: the word
+        // shape it would print reads an `Integer`, which Pascal converts.
+        if (
+          (bt !== undefined && !derefStrideOk(bt, e.width, e.signed, e.float === true)) ||
+          (bt === undefined && (e.width !== 4 || e.float === true))
+        ) {
           throw new Error(
             `pascal backend: a ${e.width}-byte access through a base of type '${bt ? typeToString(bt) : '<unknowable>'}' has no faithful spelling (no reinterpret cast)`,
           );

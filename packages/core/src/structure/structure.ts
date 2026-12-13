@@ -94,6 +94,7 @@ import {
   floatOperands,
   mergeClasses,
   mkValue,
+  movedValue,
   reachForward,
   successorsOf,
 } from '../ir/core';
@@ -119,6 +120,7 @@ import {
   spellsAccessType,
   structSpelling,
   typeEquals,
+  typeToString,
   unionView,
 } from '../ir/types';
 import {
@@ -180,6 +182,7 @@ import {
   contextShapeContradicts,
   declaredWordScalar,
   extensionImmaterial,
+  floatScalarDeclared,
   mappedStorage,
   storageDisagrees,
   storesConstElement,
@@ -1535,6 +1538,8 @@ function structureRanked(
     const widths = new Map<string, Set<number>>();
     const loadSigns = new Map<string, Set<boolean>>();
     const loadsPointer = new Map<string, boolean>();
+    /** whether each access of a symbol moves a float (a float `load` result or `store` value) */
+    const floatMoves = new Map<string, Set<boolean>>();
     /** the sign of a symbol's loads whose extension some use reads (`extensionImmaterial`) */
     const signedLoads = new Map<string, boolean>();
     const bumpAgg = (sym: string) => offsets.set(sym, new Set([-1])); // -1 marks "variable index"
@@ -1574,6 +1579,8 @@ function structureRanked(
           if (s) {
             (offsets.get(s) ?? offsets.set(s, new Set()).get(s)!).add(op.attrs.off as number);
             (widths.get(s) ?? widths.set(s, new Set()).get(s)!).add(op.attrs.width as number);
+            const moved = movedValue(op)!;
+            (floatMoves.get(s) ?? floatMoves.set(s, new Set()).get(s)!).add(moved.type.kind === 'float');
             if (op.opcode === 'load') {
               if (!extensionImmaterial(fn, op, op.attrs.width as number, useSitesOf, bitsIndex)) {
                 signedLoads.set(s, op.attrs.signed as boolean);
@@ -1605,7 +1612,14 @@ function structureRanked(
       }
     }
     for (const [sym, offs] of offsets) {
-      if (offs.size === 1 && offs.has(0) && widths.get(sym)?.size === 1 && (loadSigns.get(sym)?.size ?? 1) === 1) {
+      // …and one KIND: a global read both as a float and as an integer is no one scalar
+      if (
+        offs.size === 1 &&
+        offs.has(0) &&
+        widths.get(sym)?.size === 1 &&
+        (loadSigns.get(sym)?.size ?? 1) === 1 &&
+        floatMoves.get(sym)?.size === 1
+      ) {
         scalarGlobals.add(sym);
       }
     }
@@ -1648,12 +1662,15 @@ function structureRanked(
         shape === 'array' ||
         shape === 'struct' ||
         contextGlobals?.aggregates.has(n) === true ||
+        (floatMoves.get(n)!.has(true) &&
+          !floatScalarDeclared([contextGlobals?.storage.get(n)], [...widths.get(n)!][0])) ||
         [contextGlobals?.storage.get(n), mappedStorage(symbols?.get(n))].some((declared) =>
           storageDisagrees(
             declared,
             {
               width: [...widths.get(n)!][0],
               signed: signedLoads.get(n),
+              float: floatMoves.get(n)!.has(true),
             },
             { enumBytes, plainCharSigned },
           ),
@@ -3668,6 +3685,11 @@ function structureRanked(
     }
     return false;
   };
+  // The float a `load` reads or a `store` writes, if it moves one (`floatCell` below).
+  const floatMoved = (op: Op): IrType | undefined => {
+    const v = movedValue(op);
+    return v?.type.kind === 'float' ? v.type : undefined;
+  };
   const pinnedAccess = (op: Op, access: Expr): Expr => {
     const by = qualifiedBy(op);
     if (by === null || (by === 'declaration' && !castOffDeclaration(access, printedCType) && !throughLocal(access))) {
@@ -3687,17 +3709,19 @@ function structureRanked(
     ) {
       const width = op.attrs.width as number;
       const signed = op.attrs.signed === true;
+      const float = floatMoved(op) !== undefined;
       return {
         k: 'index',
         base: {
           k: 'cast',
-          to: T.ptr(scalarTypeForAccess(width, signed)),
+          to: T.ptr(scalarTypeForAccess(width, signed, float)),
           volatile: true,
           e: { k: 'addr', name: access.name },
         },
         idx: { k: 'const', value: 0 },
         width,
         signed,
+        ...(float ? { float: true as const } : {}),
       };
     }
     const q = qualifiedMemoryAccess(access, printedCType);
@@ -3890,7 +3914,8 @@ function structureRanked(
   // word as `{ float f; }`. A float inside a nested struct or union has no field here, so such a
   // struct gets no local (aggregate.ts `nestsFloat`).
   const floatMemberBits = (op: Op): { name: string; width: number } | null => {
-    if (op.opcode !== 'load') {
+    // A load that moves the float itself (`floatMoved`) reads the member, not its bits.
+    if (op.opcode !== 'load' || floatMoved(op) !== undefined) {
       return null;
     }
     const width = op.attrs.width as number;
@@ -4019,6 +4044,7 @@ function structureRanked(
   // that reads the bare element any other way (contracts.ts `assertDerefsTyped`).
   const pointerElement = (access: Expr): boolean =>
     access.k === 'index' &&
+    access.float !== true &&
     access.base.k === 'var' &&
     !varType.has(access.base.name) &&
     symCtx?.info(access.base.name)?.elemPointer === true;
@@ -4047,9 +4073,53 @@ function structureRanked(
       ? access.e
       : access;
 
+  // A FLOAT IN MEMORY IS READ AND WRITTEN AS THAT FLOAT, OR NOT AT ALL. A `load` whose result or a
+  // `store` whose value is a float (frontend/fpu.ts `fpMemoryOp`) is spelled by the same access
+  // rules an integer is, which pick a spelling from width and sign: a cast cell, a bare global, a
+  // declared or recovered member. A cast cell is stamped `float` (l3/ast.ts `index.float`), and the
+  // C backend reads it through `float *`. Every other spelling must be typed that very float, here:
+  // a local or a parameter by its declared type, a bare global by a declaration that states the
+  // float (`floatScalarDeclared`), a member by its type. Any spelling of another type — an
+  // integer, which C converts; a member or a global whose type is not known here — declines, since
+  // `*(s32 *)&g <= *(s32 *)&h` compares two floats as integers and `*(s32 *)p = f` truncates.
+  const spelledFloat = (e0: Expr, ft: IrType): boolean => {
+    switch (e0.k) {
+      case 'index':
+        return e0.float === true && typeEquals(scalarTypeForAccess(e0.width, e0.signed, true), ft);
+      case 'var': {
+        const own = varType.get(e0.name);
+        if (own !== undefined) {
+          return typeEquals(own, ft);
+        }
+        const bytes = ft.kind === 'float' && ft.width === 64 ? 8 : 4;
+        return floatScalarDeclared([contextGlobals?.storage.get(e0.name)], bytes);
+      }
+      case 'field': {
+        const t = ctype(e0);
+        return t !== undefined && typeEquals(t, ft);
+      }
+      default:
+        return false;
+    }
+  };
+  const floatCell = (op: Op, access: Expr): Expr => {
+    const ft = floatMoved(op);
+    if (ft === undefined) {
+      return access;
+    }
+    const cell: Expr = access.k === 'index' && access.whole !== true ? { ...access, float: true } : access;
+    if (!spelledFloat(cell, ft)) {
+      throw new StructureError(
+        `a ${placedAt(op)} ${op.opcode} moves a ${typeToString(ft)}, and its spelling here is no ${typeToString(ft)}: C would convert it`,
+      );
+    }
+    return cell;
+  };
+
   // A memory READ (`load`, else `aload`), spelled at the extension `signed` (the op's own, or the one a
   // sign-extension of it states: see `declaredExtendedRead`).
-  const lowerRead = (d: Op, e: (v: Value) => Expr, signed: boolean): Expr => {
+  const lowerRead = (d: Op, e: (v: Value) => Expr, signed: boolean): Expr => floatCell(d, lowerIntRead(d, e, signed));
+  const lowerIntRead = (d: Op, e: (v: Value) => Expr, signed: boolean): Expr => {
     if (d.opcode === 'load') {
       const viewed = frameUnionAccess(d.operands[0], d.attrs.off as number, d.attrs.width as number, signed, false, e);
       if (viewed !== null) {
@@ -5498,13 +5568,14 @@ function structureRanked(
         const stamp = op.attrs.signed as boolean | undefined;
         const viewed = frameUnionAccess(op.operands[0], off, width, storeView(op, width), true, expr);
         if (viewed !== null) {
-          const lval = unqualifiedView(op, viewed);
+          const lval = floatCell(op, unqualifiedView(op, viewed));
           floatBitsStoreTarget(op.operands[1], lval);
           out.push({ k: 'store', lval, value: intoPtrCell(lval, expr(op.operands[1])) });
           continue;
         }
-        const member = frameStructMember(op, off, width, null);
-        if (member !== null) {
+        const member0 = frameStructMember(op, off, width, null);
+        if (member0 !== null) {
+          const member = floatCell(op, member0);
           floatBitsStoreTarget(op.operands[1], member);
           out.push({ k: 'store', lval: member, value: intoPtrCell(member, expr(op.operands[1])) });
           continue;
@@ -5527,7 +5598,7 @@ function structureRanked(
             frameArrayFor(op),
           ),
         );
-        const lval0 = floatBitsStoreTarget(op.operands[1], lvalBare);
+        const lval0 = floatCell(op, floatBitsStoreTarget(op.operands[1], lvalBare));
         if (lval0.k === 'var') {
           globalNames.add(lval0.name);
           out.push({ k: 'assign', name: lval0.name, value: intoPtrCell(lval0, expr(op.operands[1])) });
@@ -5535,15 +5606,18 @@ function structureRanked(
         }
         // a member whose declared sign is not the stamp's is spelled as the flat cell (stampedStoreLval)
         const bt = op.operands[0].type;
-        const lval = pinnedAccess(
+        const lval = floatCell(
           op,
-          stampedStoreLval(
-            lval0,
-            stamp,
-            width,
-            bt.kind === 'ptr' && bt.to.kind === 'struct' ? baseExpr : null,
-            off,
-            ctype,
+          pinnedAccess(
+            op,
+            stampedStoreLval(
+              lval0,
+              stamp,
+              width,
+              bt.kind === 'ptr' && bt.to.kind === 'struct' ? baseExpr : null,
+              off,
+              ctype,
+            ),
           ),
         );
         out.push({ k: 'store', lval, value: intoPointerElement(lval, intoPtrCell(lval, expr(op.operands[1]))) });
@@ -5575,7 +5649,7 @@ function structureRanked(
             ? lval0
             : stampedStoreLval(lval0, stamp, undefined, { k: 'bin', op: '+', l: el.base, r: el.idx }, fieldOff, ctype);
         floatBitsStoreTarget(op.operands[2], lval);
-        const pinned = pinnedAccess(op, lval);
+        const pinned = floatCell(op, pinnedAccess(op, lval));
         out.push({
           k: 'store',
           lval: pinned,
