@@ -43,12 +43,17 @@ export function declaredTypes(fn: SFn): VarTypes {
   return (n) => m.get(n);
 }
 
-// Byte size of a pointer's element, for C pointer-arithmetic scaling. A scalar (`int`) or pointer
-// pointee has an unambiguous size; a struct/array/void pointee returns 0 = "do not scale" (the
-// stride is the aggregate size or unknown — left raw rather than guessed). Lives here (not in
-// ir/types.ts) because element scaling is a C-semantics fact, not an IR fact.
+// Byte size of a pointer's element, for C pointer-arithmetic scaling. A scalar (`int`, a `float`
+// of stated width) or pointer pointee has an unambiguous size; a struct/array/void pointee, or a
+// float of unstated width, returns 0 = "do not scale" (the stride is the aggregate size or unknown —
+// left raw rather than guessed). Lives here (not in ir/types.ts) because element scaling is a
+// C-semantics fact, not an IR fact. It is a SIZE and nothing more: whether an access may stride the
+// element is `derefStrideOk`'s question, which asks the element's kind as well.
 export function ptrElemBytes(to: IrType): number {
-  return to.kind === 'int' ? to.width / 8 : to.kind === 'ptr' ? 4 : 0;
+  if (to.kind === 'int' || to.kind === 'float') {
+    return (to.width ?? 0) / 8;
+  }
+  return to.kind === 'ptr' ? 4 : 0;
 }
 
 /** The env a C-family printer judges rendered C against: the declared types, plus which printed
@@ -109,7 +114,8 @@ export function assertsVolatile(e: Expr, env: PrintEnv): boolean {
 export function derefStrideOk(rt: IrType | undefined, width: number, signed: boolean, float = false): boolean {
   // AN ACCESS THAT MOVES A FLOAT (l3/ast.ts `index.float`) strides a base whose element IS that float,
   // and no other: through an integer of its width C converts what it reads or stores. The converse
-  // holds below without a word: an integer access never strides a float element (`ptrElemBytes`).
+  // is stated below, in both branches: an integer access strides only an integer or pointer element,
+  // never a float one of its width.
   if (float) {
     const want = scalarTypeForAccess(width, signed, true);
     const el = rt?.kind === 'ptr' ? rt.to : rt?.kind === 'array' ? rt.elem : undefined;
@@ -123,7 +129,7 @@ export function derefStrideOk(rt: IrType | undefined, width: number, signed: boo
   // A word access extends nothing, and a POINTER pointee is a word.
   const extendsOk = (to: IrType) => width === 4 || (to.kind === 'int' && to.signed === signed);
   if (rt?.kind === 'ptr') {
-    return rt.to.kind !== 'struct' && ptrElemBytes(rt.to) === width && extendsOk(rt.to);
+    return (rt.to.kind === 'int' || rt.to.kind === 'ptr') && ptrElemBytes(rt.to) === width && extendsOk(rt.to);
   }
   if (rt?.kind === 'array') {
     return rt.elem.kind === 'int' && rt.elem.width === width * 8 && extendsOk(rt.elem);

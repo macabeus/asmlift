@@ -452,7 +452,13 @@ function arraySubscript(read: Expr, closed: Expr, vt: VarTypes): Expr | null {
     return null;
   }
   const t = exprCType(closed.l, vt);
-  if (t?.kind !== 'array' || ptrElemBytes(t.elem) !== read.width) {
+  // the element must be the thing the read moves, not only its size: a float read of an integer
+  // array, or an integer read of a float one, keeps the spelling the printer legalizes
+  if (
+    t?.kind !== 'array' ||
+    ptrElemBytes(t.elem) !== read.width ||
+    (t.elem.kind === 'float') !== (read.float === true)
+  ) {
     return null;
   }
   return { ...read, base: clone(closed.l), idx: clone(closed.r) };

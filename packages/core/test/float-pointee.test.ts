@@ -9,7 +9,9 @@ import { describe, expect, test } from 'vitest';
 
 import { cBackend } from '../src/backend/c';
 import { parse } from '../src/ir/parse';
+import { T } from '../src/ir/types';
 import { verify } from '../src/ir/verify';
+import { derefStrideOk, ptrElemBytes } from '../src/l3/typing';
 import { globalsFromContext } from '../src/proto-context';
 import { recoverTypes } from '../src/raise/recover';
 import { structure } from '../src/structure/structure';
@@ -138,6 +140,35 @@ describe('a float pointer', () => {
 `);
     expect(src).toContain('double *a0');
     expect(src).toContain('a0[2] + a1');
+  });
+
+  // `float *nx(float *p){ *p = -*p; return p + 3; }` (real mwcc_242_81): the pointer the function
+  // returns advances by three floats, which C spells as the element count, not as bytes through u8 *
+  test('a float pointer advanced by whole elements adds the element count', () => {
+    const src = emitC(`fn f {
+^bb0(%0: unk32):
+  %1: f32 = load %0 {off=0, width=4, signed=true}
+  %2: f32 = fneg %1
+  store %0, %2 {off=0, width=4}
+  %3: unk32 = const {value=12}
+  %4: unk32 = add %0, %3
+  ret %4
+}
+`);
+    expect(src).toContain('return a0 + 3;');
+    expect(src).not.toContain('u8 *');
+  });
+
+  test('the element size of a float is its width, and it strides only a float access', () => {
+    expect(ptrElemBytes(T.f32())).toBe(4);
+    expect(ptrElemBytes(T.f64())).toBe(8);
+    expect(ptrElemBytes(T.fUnstated())).toBe(0);
+    // an integer word through `float *` would convert the float C reads: it takes the cast
+    expect(derefStrideOk(T.ptr(T.f32()), 4, true)).toBe(false);
+    expect(derefStrideOk(T.array(T.f32(), 4), 4, true)).toBe(false);
+    expect(derefStrideOk(T.ptr(T.f32()), 4, true, true)).toBe(true);
+    expect(derefStrideOk(T.ptr(T.s(32)), 4, true, true)).toBe(false);
+    expect(derefStrideOk(T.ptr(T.s(32)), 4, true)).toBe(true);
   });
 });
 
