@@ -94,6 +94,7 @@ const TOKENS = [
   { name: 'expr-home', variationKind: 'structure' },
   { name: 'derived-home', variationKind: 'structure' },
   { name: 'merge-home', variationKind: 'structure' },
+  { name: 'merge-above', variationKind: 'structure' },
   { name: 'escape-home', variationKind: 'structure' },
   { name: 'signed-cmp', variationKind: 'structure' },
   { name: 'fresh-merge', variationKind: 'structure' },

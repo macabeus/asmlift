@@ -321,6 +321,10 @@ export interface StructureOptions extends ArithCompilerFacts {
   // sinks into every arm. Off by default; rank.ts enumerates the ON spelling as the `/merge-home`
   // variation — see analysis.ts AnalyzeOptions.
   homeMergeFeeds?: boolean;
+  // Under `homeMergeFeeds`, home only a feeder whose def dominates its join, leaving a default set
+  // inside an arm per edge. Off by default; rank.ts enumerates it beside `/merge-home` as the
+  // `/merge-above` variation — see analysis.ts AnalyzeOptions.
+  homeMergeFeedsAboveOnly?: boolean;
   // Materialize a `zext`/`sext` with 2+ consumers, none of them in its own block — the register the
   // asm narrowed into once and every later block read. Off by default; rank.ts enumerates the ON
   // spelling as the `/escape-home` variation — see analysis.ts AnalyzeOptions.

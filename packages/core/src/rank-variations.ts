@@ -50,6 +50,7 @@ import {
   hasHomeableSharedAddress,
   hasLoopSharedPureValue,
   hasMergeFeedHome,
+  hasMergeFeedHomeAbove,
 } from './structure/analysis';
 import {
   edgeCopyOrdersDiffer,
@@ -94,6 +95,7 @@ export interface StructureVariation {
     | 'exprHome'
     | 'derivedHome'
     | 'mergeHome'
+    | 'mergeAbove'
     | 'escapeHome'
     | 'signedCmp'
     | 'freshMerge'
@@ -234,6 +236,22 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
     name: 'merge-home',
     options: (on) => ({ homeMergeFeeds: on }),
     perLiftGate: hasMergeFeedHome,
+    strip: true,
+  },
+  // `/merge-above` — `/merge-home` restricted to the feeders whose def dominates their join
+  // (AnalyzeOptions.homeMergeFeedsAboveOnly): the value computed above the branch is homed and a
+  // default set inside an arm stays per edge. `/merge-home` is one flag, so without this sibling a
+  // function holding both kinds has no candidate that homes one and not the other, and the
+  // dominating-only spelling `/merge-home` offered before it reached arm defaults is lost
+  // (`pokeemerald:GetMoveTarget`, 232 with it, 234 without). Only beside `/merge-home`, and gated
+  // on the restricted set being neither empty nor the whole scope, so it adds a candidate only
+  // where it builds a third tree.
+  {
+    flag: 'mergeAbove',
+    name: 'merge-above',
+    options: (on) => ({ homeMergeFeedsAboveOnly: on }),
+    perLiftGate: hasMergeFeedHomeAbove,
+    beside: 'mergeHome',
     strip: true,
   },
   // `/escape-home` — the escaping-extension-home variation (structure/analysis.ts AnalyzeOptions

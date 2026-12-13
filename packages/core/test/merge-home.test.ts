@@ -18,16 +18,16 @@ import { parse } from '../src/ir/parse';
 import { verify } from '../src/ir/verify';
 import { runPreRecovery } from '../src/raise/pre-recovery';
 import { recoverTypes } from '../src/raise/recover';
-import { hasMergeFeedHome } from '../src/structure/analysis';
+import { hasMergeFeedHome, hasMergeFeedHomeAbove } from '../src/structure/analysis';
 import { structure } from '../src/structure/structure';
 import { ARMV4T_AGBCC } from '../src/target';
 import { count } from './helpers';
 
-const emit = (ir: string, on: boolean, returnsVoid = true): string => {
+const emit = (ir: string, on: boolean, returnsVoid = true, aboveOnly = false): string => {
   const fn = parse(ir);
   verify(fn);
   recoverTypes(fn);
-  return cBackend.emit(structure(fn, { homeMergeFeeds: on, returnsVoid }));
+  return cBackend.emit(structure(fn, { homeMergeFeeds: on, homeMergeFeedsAboveOnly: aboveOnly, returnsVoid }));
 };
 
 // ── the isolate: armexpr's shape ─────────────────────────────────────────────────────────────
@@ -409,6 +409,74 @@ test('a non-constant default set inside an arm homes too', () => {
   expect(NODOMVAR).toContain('and %1, %c1');
   expect(hasMergeFeedHome(parse(NODOMVAR))).toBe(true);
   expect(emit(NODOMVAR, true)).toMatch(/v0 = a1 & 1;\s*\n\s+if \(a1 < 0\) v0 = v0 \| 128 << 4;/);
+});
+
+// ── `/merge-above`: both kinds in one function ────────────────────────────────────────────────
+// A value computed in the entry and merged by one join (armexpr's kind), then a default set inside
+// an arm and overridden by a read-modify-write (nodom's kind). `/merge-home` homes both; the
+// restriction homes the first alone and leaves the arm default per edge, the spelling
+// `/merge-home` offered before it reached arm defaults (pokeemerald:GetMoveTarget).
+const MIXED = `fn mixed {
+^bb0(%0: s32, %1: s32, %9: s32*):
+  %z: s32 = const {value=0}
+  %one: s32 = const {value=1}
+  %D: s32 = and %1, %one
+  %t9: u32 = icmp_eq %0, %z
+  cond_br %t9, ^bb7(), ^bb6()
+^bb6():
+  %c4: s32 = const {value=4}
+  %E: s32 = or %D, %c4
+  br ^bb8(%E)
+^bb7():
+  store %9, %one {off=8, width=4}
+  br ^bb8(%D)
+^bb8(%q: s32):
+  store %9, %q {off=4, width=4}
+  %t0: u32 = icmp_eq %1, %z
+  cond_br %t0, ^bb4(), ^bb1()
+^bb1():
+  %c1: s32 = const {value=128}
+  %A: s32 = shl %c1 {imm=3}
+  %t1: u32 = icmp_slt %0, %z
+  cond_br %t1, ^bb3(), ^bb2()
+^bb2():
+  br ^bb5(%A)
+^bb3():
+  %c8: s32 = const {value=128}
+  %c9: s32 = shl %c8 {imm=4}
+  %B: s32 = or %A, %c9
+  br ^bb5(%B)
+^bb4():
+  %c0: s32 = const {value=0}
+  br ^bb5(%c0)
+^bb5(%p: s32):
+  store %9, %p {off=0, width=4}
+  ret
+}
+`;
+
+test('/merge-above homes the value above the branch and leaves the arm default per edge', () => {
+  expect(hasMergeFeedHome(parse(MIXED))).toBe(true);
+  expect(hasMergeFeedHomeAbove(parse(MIXED))).toBe(true);
+  const all = emit(MIXED, true);
+  expect(count(all, '128 << 3')).toBe(1);
+  const above = emit(MIXED, true, true, true);
+  expect(above).toMatch(/v\d = a1 & 1;/);
+  expect(count(above, 'a1 & 1')).toBe(1);
+  expect(count(above, '128 << 3')).toBe(2);
+  expect(above).toContain('128 << 3 | 128 << 4;');
+  // a third tree: neither the default's nor `/merge-home`'s
+  expect(above).not.toBe(all);
+  expect(above).not.toBe(emit(MIXED, false));
+});
+
+test('/merge-above is not offered where it would build an existing tree', () => {
+  // only an arm default: the restriction homes nothing, the default's tree
+  expect(hasMergeFeedHomeAbove(parse(NODOM))).toBe(false);
+  expect(emit(NODOM, true, true, true)).toBe(emit(NODOM, false));
+  // only a value above the branch: the restriction homes the whole scope, `/merge-home`'s tree
+  expect(hasMergeFeedHomeAbove(parse(ARMEXPR))).toBe(false);
+  expect(emit(ARMEXPR, true, true, true)).toBe(emit(ARMEXPR, true));
 });
 
 // ── the COPY-SITE count: how many places the slot's edge assignments render ───────────────────

@@ -554,7 +554,13 @@ function naturalLoops(fn: Fn, dom: Map<Block, Set<Block>>, predsOf: Map<Block, B
  *      break; }` is still one def.
  *  The `namePureOp` scope adds nothing to this list — the whole predicate is here, so the variation's
  *  enumeration gate can run it rather than approximate it. */
-function mergeFeedHomes(fn: Fn, defOf: Map<Value, Op>, inLoop: Set<Block>): Set<Op> {
+function mergeFeedHomes(
+  fn: Fn,
+  dom: Map<Block, Set<Block>>,
+  defOf: Map<Value, Op>,
+  inLoop: Set<Block>,
+  aboveOnly: boolean,
+): Set<Op> {
   // Every block's incoming COPY SITES — the places its edge assignments render, each once. Neither
   // the predecessor list nor the raw edge list: `predecessors` (ir/core.ts) lists a block once per
   // successor EDGE, so walking it against that block's own successors visits a join two of one
@@ -693,14 +699,18 @@ function mergeFeedHomes(fn: Fn, defOf: Map<Value, Op>, inLoop: Set<Block>): Set<
       // so the home is in scope at each render, and a non-dominating def is a shape the source
       // writes: a default set inside one arm and then overridden by a read-modify-write of itself
       // (`case 0: v = 0x80 << 3; if (b == 2) v |= 0x80 << 4; break;`), where the join's other
-      // arms assign their own value and never run the def. agbcc keeps both constants and the `orr` there and mwcc keeps `li; ori`, so
-      // the per-edge `v = K1 | K2` / `v = K1` is a different object (sa3:sub_804D360,
-      // synthetic `rmwnest` and `rmwcase`).
+      // arms assign their own value and never run the def. agbcc keeps both constants and the
+      // `orr` there and mwcc keeps `li; ori`, so the per-edge `v = K1 | K2` / `v = K1` is a
+      // different object (sa3:sub_804D360, synthetic `rmwnest` and `rmwcase`).
+      //
+      // `aboveOnly` (the `/merge-above` restriction) keeps the dominating defs alone. The flag is
+      // one candidate, so a function holding both kinds would otherwise lose the spelling that homes
+      // the value above the branch and leaves the arm default per edge (`pokeemerald:GetMoveTarget`).
       const feeders: Op[] = [];
       for (const [v, n] of tally) {
         const d = n >= 2 && carried.has(v) ? defOf.get(v) : undefined;
         const b = d ? blockOf.get(d) : undefined;
-        if (d && b && b !== m && !inLoop.has(b) && eligible(d)) {
+        if (d && b && b !== m && !inLoop.has(b) && (!aboveOnly || dom.get(m)!.has(b)) && eligible(d)) {
           feeders.push(d);
         }
       }
@@ -734,7 +744,24 @@ export function hasMergeFeedHome(fn: Fn): boolean {
   const dom = dominators(fn);
   const predsOf = predecessors(fn);
   const inLoop = new Set(naturalLoops(fn, dom, predsOf).flatMap((L) => [...L.body]));
-  return mergeFeedHomes(fn, defOpMap(fn), inLoop).size > 0;
+  return mergeFeedHomes(fn, dom, defOpMap(fn), inLoop, false).size > 0;
+}
+
+/** rank.ts's enumeration gate for the `/merge-above` restriction of `/merge-home`: does keeping the
+ *  dominating feeders alone home a set that is neither empty (the default's tree) nor the whole
+ *  scope (`/merge-home`'s own tree)? Only a function holding both a value computed above a branch
+ *  and a default set inside an arm passes. */
+export function hasMergeFeedHomeAbove(fn: Fn): boolean {
+  const dom = dominators(fn);
+  const predsOf = predecessors(fn);
+  const inLoop = new Set(naturalLoops(fn, dom, predsOf).flatMap((L) => [...L.body]));
+  const defOf = defOpMap(fn);
+  const above = mergeFeedHomes(fn, dom, defOf, inLoop, true);
+  if (above.size === 0) {
+    return false;
+  }
+  const all = mergeFeedHomes(fn, dom, defOf, inLoop, false);
+  return all.size !== above.size || [...all].some((op) => !above.has(op));
 }
 
 export interface StructureAnalysis {
@@ -869,6 +896,10 @@ export interface AnalyzeOptions {
    *  (`m = (-(b & 1) | b & 1) >> 31 & 0x400;` in both) and agbcc if-converts each copy. The scope
    *  and every refusal it states are `mergeFeedHomes` above, which the enumeration gate also runs. */
   homeMergeFeeds?: boolean;
+  /** Under `homeMergeFeeds`, home only the feeders whose def dominates their join — the value the
+   *  source computed above the branch — and leave a default set inside an arm per edge (rank.ts
+   *  `/merge-above`, enumerated only beside `/merge-home`). */
+  homeMergeFeedsAboveOnly?: boolean;
   /** The escaping-extension-home variation (rank.ts `/escape-home`). A `zext`/`sext` with 2+ distinct
    *  consumers, none of them in its own block, renders by default re-evaluated at every consumer —
    *  `(u16)v` spelled once per use — where the asm narrowed once into a register and every later
@@ -1945,7 +1976,13 @@ function homeScopes(a: {
   if (opts.homeMergeFeeds) {
     const mdom = dom ?? dominators(fn);
     const mloops = mdom === dom ? loops.loopBodies : naturalLoops(fn, mdom, predsOf);
-    mergeFeedOps = mergeFeedHomes(fn, defOf, new Set(mloops.flatMap((L) => [...L.body])));
+    mergeFeedOps = mergeFeedHomes(
+      fn,
+      mdom,
+      defOf,
+      new Set(mloops.flatMap((L) => [...L.body])),
+      opts.homeMergeFeedsAboveOnly === true,
+    );
   }
   const loopSharedConsumers = (v: Value, defBlk: Block): boolean => {
     const consumers = [...new Set((useSitesOf.get(v) ?? []).map((s) => s.op))];
