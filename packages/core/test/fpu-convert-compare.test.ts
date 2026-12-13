@@ -175,13 +175,13 @@ describe('which home a function returns in, once a float reaches the integer fil
   });
 
   // float fz2(float a, float b){ if (a < b) return 0.0f; return a; } at IDO: the constant word in a
-  // single-precision function is the literal 0.0f. One return reads it and the other the argument,
-  // and a float reaches a compare, so the bytes decide no home; the declaration does.
+  // single-precision function is the literal 0.0f, and each return's write of $f0 is read by it
+  // alone (frontend/fpu.ts `homeWritesOnlyReturned`).
   test('a constant word in the float home of a single-precision function is the literal', () => {
     const fz2 =
       '   0:\tc.lt.s\t$f12,$f14\n   4:\tnop\n   8:\tbc1fl\t20 <fz2+0x20>\n   c:\tmov.s\t$f0,$f12\n' +
       '  10:\tmtc1\tzero,$f0\n  14:\tjr\tra\n  18:\tnop\n  1c:\tmov.s\t$f0,$f12\n  20:\tjr\tra\n  24:\tnop\n';
-    expect(() => lift('fz2', fz2)).toThrow('neither holds a value computed only to be returned');
+    expect(lift('fz2', fz2)).toMatch(/^float fz2\(float a0, float a1\)[^]*return 0\.0f;[^]*return a0;/);
     expect(
       decompile('fz2', objdump('fz2', fz2), MIPS_IDO, {
         prototypes: { fz2: { params: ['float', 'float'], returns: 'float' } },

@@ -10,10 +10,12 @@ import { describe, expect, test } from 'vitest';
 
 import { parseAsmData } from '../src/frontend/asmdata';
 import {
+  type HomeTouch,
   carryFloatHome,
   floatHomeAt,
   floatLeavesFile,
   fpMemoryOp,
+  homeWritesOnlyReturned,
   readFloatHome,
   returnHomeRule,
   settleReturnHome,
@@ -23,7 +25,7 @@ import { parse } from '../src/ir/parse';
 import { T } from '../src/ir/types';
 import { verify } from '../src/ir/verify';
 import { decompile, raiseRecovered } from '../src/pipeline';
-import { MIPS_GCC, MIPS_IDO, PPC_MWCC, type TargetDescription } from '../src/target';
+import { MIPS_GCC, MIPS_IDO, PPC_MWCC, type TargetDescription, targetFor } from '../src/target';
 import { run } from './float-interp';
 
 const lift = (sym: string, asm: string, target: TargetDescription = MIPS_IDO) => decompile(sym, asm, target).source;
@@ -1150,5 +1152,172 @@ describe('MIPS: a constant word moved into a single-precision function is the li
     ],
   ] as const)('%s stays a word, which a float read refuses', (_what, body, target) => {
     expect(() => lift('w', objdump('w', body), target)).toThrow(/reads \$f4 as a float, and it holds an integer word/);
+  });
+});
+
+// A WRITE INTO THE FLOAT HOME THAT ONLY A RETURN READS is the float result (frontend/fpu.ts
+// `homeWritesOnlyReturned`), on a compiler that leaves no float write unread
+// (`compilerBehaviors.deletesUnreadFloatWrites`). The floats here also reach compares, so the value
+// at each return is no proof alone. Compiled at the literal fixtures' flags from
+//   float q(float a, float b){ float d = a; if (a < b) { d = b / a; if (d > b) d = b; } return d; }
+//   float r(float a, float b){ if (a < b) return b; return a; }
+//   float lim(float a, float b){ if (a < 0.0f) return 0.0f; if (a > b) return b; return a; }
+//   float gp(int a, int b, int c){ float d = 1.0f; if (c < b) return 0.0f; if (c < a) { float t = a - b;
+//     if (t == 0.0f) return d; d = (c - b) / t; if (d > 1.0f) d = 1.0f; } return d; }
+//   float mxf(float a, float b, int *p){ if (a < b) *p = 1; return a; }
+describe('a write into the float home that only a return reads proves the float result', () => {
+  const IDO_HOME =
+    '00000044 <q>:\n  44:\tc.lt.s\t$f12,$f14\n  48:\tmov.s\t$f2,$f12\n  4c:\tbc1f\t6c <q+0x28>\n  50:\tnop\n' +
+    '  54:\tdiv.s\t$f2,$f14,$f12\n  58:\tc.lt.s\t$f14,$f2\n  5c:\tnop\n  60:\tbc1f\t6c <q+0x28>\n  64:\tnop\n' +
+    '  68:\tmov.s\t$f2,$f14\n  6c:\tjr\tra\n  70:\tmov.s\t$f0,$f2\n\n' +
+    '00000074 <r>:\n  74:\tc.lt.s\t$f12,$f14\n  78:\tnop\n  7c:\tbc1fl\t90 <r+0x1c>\n  80:\tmov.s\t$f0,$f12\n' +
+    '  84:\tjr\tra\n  88:\tmov.s\t$f0,$f14\n  8c:\tmov.s\t$f0,$f12\n  90:\tjr\tra\n  94:\tnop\n\n' +
+    '00000098 <lim>:\n  98:\tmtc1\tzero,$f2\n  9c:\tnop\n  a0:\tc.lt.s\t$f12,$f2\n  a4:\tnop\n' +
+    '  a8:\tbc1fl\tbc <lim+0x24>\n  ac:\tc.lt.s\t$f14,$f12\n  b0:\tjr\tra\n  b4:\tmov.s\t$f0,$f2\n' +
+    '  b8:\tc.lt.s\t$f14,$f12\n  bc:\tnop\n  c0:\tbc1fl\td4 <lim+0x3c>\n  c4:\tmov.s\t$f0,$f12\n  c8:\tjr\tra\n' +
+    '  cc:\tmov.s\t$f0,$f14\n  d0:\tmov.s\t$f0,$f12\n  d4:\tjr\tra\n  d8:\tnop\n\n' +
+    '000000dc <gp>:\n  dc:\tlui\tat,0x3f80\n  e0:\tmtc1\tat,$f14\n  e4:\tslt\tat,a2,a1\n  e8:\tbeqz\tat,fc <gp+0x20>\n' +
+    '  ec:\tmov.s\t$f2,$f14\n  f0:\tmtc1\tzero,$f0\n  f4:\tjr\tra\n  f8:\tnop\n  fc:\tslt\tat,a2,a0\n' +
+    ' 100:\tbeqz\tat,154 <gp+0x78>\n 104:\tsubu\tt6,a0,a1\n 108:\tmtc1\tt6,$f4\n 10c:\tmtc1\tzero,$f6\n' +
+    ' 110:\tsubu\tt7,a2,a1\n 114:\tcvt.s.w\t$f0,$f4\n 118:\tc.eq.s\t$f6,$f0\n 11c:\tnop\n' +
+    ' 120:\tbc1fl\t134 <gp+0x58>\n 124:\tmtc1\tt7,$f8\n 128:\tjr\tra\n 12c:\tmov.s\t$f0,$f14\n' +
+    ' 130:\tmtc1\tt7,$f8\n 134:\tnop\n 138:\tcvt.s.w\t$f10,$f8\n 13c:\tdiv.s\t$f2,$f10,$f0\n' +
+    ' 140:\tc.lt.s\t$f14,$f2\n 144:\tnop\n 148:\tbc1fl\t158 <gp+0x7c>\n 14c:\tmov.s\t$f0,$f2\n' +
+    ' 150:\tmov.s\t$f2,$f14\n 154:\tmov.s\t$f0,$f2\n 158:\tjr\tra\n 15c:\tnop\n\n' +
+    '00000160 <mxf>:\n 160:\tc.lt.s\t$f12,$f14\n 164:\tli\tt6,1\n 168:\tbc1f\t174 <mxf+0x14>\n 16c:\tnop\n' +
+    ' 170:\tsw\tt6,0(a2)\n 174:\tjr\tra\n 178:\tmov.s\t$f0,$f12\n 17c:\tnop\n';
+  const KMC_HOME =
+    '000000dc <gp>:\n  dc:\tlui\tat,0x3f80\n  e0:\tmtc1\tat,$f2\n  e4:\tslt\tv0,a2,a1\n  e8:\tbeqz\tv0,fc <gp+0x20>\n' +
+    '  ec:\tslt\tv0,a2,a0\n  f0:\tmtc1\tzero,$f0\n  f4:\tj\t160 <gp+0x84>\n  f8:\tnop\n  fc:\tbeqz\tv0,15c <gp+0x80>\n' +
+    ' 100:\tsubu\tv0,a0,a1\n 104:\tmtc1\tzero,$f0\n 108:\tmtc1\tv0,$f4\n 10c:\tnop\n 110:\tcvt.s.w\t$f4,$f4\n' +
+    ' 114:\tc.eq.s\t$f4,$f0\n\t...\n 120:\tbc1t\t160 <gp+0x84>\n 124:\tmov.s\t$f0,$f2\n 128:\tsubu\tv0,a2,a1\n' +
+    ' 12c:\tmtc1\tv0,$f0\n 130:\tnop\n 134:\tcvt.s.w\t$f0,$f0\n 138:\tdiv.s\t$f2,$f0,$f4\n 13c:\tlui\tat,0x3f80\n' +
+    ' 140:\tmtc1\tat,$f0\n 144:\tnop\n 148:\tc.lt.s\t$f0,$f2\n\t...\n 154:\tbc1tl\t15c <gp+0x80>\n' +
+    ' 158:\tmov.s\t$f2,$f0\n 15c:\tmov.s\t$f0,$f2\n 160:\tjr\tra\n 164:\tnop\n\n' +
+    '00000168 <mxf>:\n 168:\tmov.s\t$f0,$f12\n 16c:\tc.lt.s\t$f0,$f14\n\t...\n 178:\tbc1f\t184 <mxf+0x1c>\n' +
+    ' 17c:\tli\tv0,1\n 180:\tsw\tv0,0(a2)\n 184:\tjr\tra\n 188:\tnop\n 18c:\tnop\n\n' +
+    '0000007c <r>:\n  7c:\tmov.s\t$f0,$f14\n  80:\tc.lt.s\t$f12,$f0\n\t...\n  8c:\tbc1fl\t94 <r+0x18>\n' +
+    '  90:\tmov.s\t$f0,$f12\n  94:\tjr\tra\n  98:\tnop\n';
+  const f = Math.fround;
+  const REFERENCE: Record<string, (x: number[]) => number> = {
+    q: ([a, b]) => {
+      let d = a;
+      if (a < b) {
+        d = f(b / a);
+        if (d > b) {
+          d = b;
+        }
+      }
+      return d;
+    },
+    r: ([a, b]) => (a < b ? b : a),
+    lim: ([a, b]) => (a < 0 ? 0 : a > b ? b : a),
+    gp: ([a, b, c]) => {
+      let d = 1;
+      if (c < b) {
+        return 0;
+      }
+      if (c < a) {
+        const t = f((a - b) | 0);
+        if (t === 0) {
+          return d;
+        }
+        d = f(f((c - b) | 0) / t);
+        if (d > 1) {
+          d = 1;
+        }
+      }
+      return d;
+    },
+  };
+  const FLOATS = [0, -0, 1, -1, 0.5, -2.75, 3e38, 1e-45, Infinity, -Infinity, NaN].map(f);
+  const INTS = [0, 1, -1, 7, -3, 16777217, 2147483647, -2147483648];
+
+  test.each([
+    ['IDO', 'q', IDO_HOME, MIPS_IDO],
+    ['IDO', 'r', IDO_HOME, MIPS_IDO],
+    ['IDO', 'lim', IDO_HOME, MIPS_IDO],
+    ['IDO', 'gp', IDO_HOME, MIPS_IDO],
+    ['KMC', 'gp', KMC_HOME, MIPS_GCC],
+  ] as const)('%s %s lifts with no declaration, and computes what its source computes', (_tc, sym, listing, target) => {
+    const { source, sfn } = decompile(sym, listing, target);
+    expect(source).toMatch(new RegExp(`^float ${sym}\\(`));
+    const pool = sym === 'gp' ? INTS : FLOATS;
+    for (const x of pool) {
+      for (const y of pool) {
+        for (const z of sym === 'gp' ? pool : [0]) {
+          const args = sym === 'gp' ? [x, y, z] : [x, y];
+          const want = REFERENCE[sym](args);
+          const got = run(sfn, args);
+          expect(Object.is(want, got) || (Number.isNaN(want) && Number.isNaN(got)), `${sym}(${args})`).toBe(true);
+        }
+      }
+    }
+  });
+
+  // IDO's mxf copies `a` into $f0 for the return alone; its twin returning `p` is `move v0,a2`, and
+  // the void one writes neither.
+  test('IDO mxf returns the float: the copy into $f0 is read by the return alone', () => {
+    expect(decompile('mxf', IDO_HOME, MIPS_IDO).source).toMatch(
+      /^float mxf\(float a0, float a1, s32 \*a2\)[^]*return a0;/,
+    );
+  });
+
+  // KMC computes in the home: its mxf copies `a` into $f0 and compares it there, and its r leaves `b`
+  // in $f0 for the compare and the return alike. That write proves nothing, as the twins are one
+  // object there.
+  test.each(['mxf', 'r'])('KMC %s: a home write a compare also reads proves nothing', (sym) => {
+    expect(() => decompile(sym, KMC_HOME, MIPS_GCC)).toThrow(
+      'neither holds a value computed only to be returned, and no declaration of its own says',
+    );
+  });
+
+  test('a compiler that has not measured it, or -O0, decides nothing from the write', () => {
+    const unmeasured = {
+      ...MIPS_IDO,
+      compilerBehaviors: { ...MIPS_IDO.compilerBehaviors, deletesUnreadFloatWrites: undefined },
+    };
+    expect(() => decompile('q', IDO_HOME, unmeasured)).toThrow('neither holds a value computed only to be returned');
+    const { target } = targetFor('ido7.1', ['-O0']);
+    expect(target.compilerBehaviors.deletesUnreadFloatWrites).toBeUndefined();
+    expect(targetFor('ido7.1', ['-O2']).target.compilerBehaviors.deletesUnreadFloatWrites).toBe(true);
+    expect(targetFor('gcc2.7.2', ['-O0']).target.compilerBehaviors.deletesUnreadFloatWrites).toBeUndefined();
+    expect(targetFor('mwcc_242_81', ['-O4,p']).target.compilerBehaviors.deletesUnreadFloatWrites).toBeUndefined();
+  });
+
+  // IDO -O2 deletes the dead float work of `void vq(float a, float b){ float d = a; if (a < b) { d = b /
+  // a; if (d > b) d = b; } }` and keeps its first compare: no write into $f0, so nothing is proven.
+  test('a void function whose only float work is a kept compare stays void', () => {
+    const vq = objdump('vq', '   0:\tc.lt.s\t$f12,$f14\n   4:\tnop\n   8:\tjr\tra\n   c:\tnop\n');
+    expect(lift('vq', vq)).toMatch(/^void vq\(float a0, float a1\)/);
+  });
+
+  test.each([
+    // a write the return alone reads, on every return
+    [[[{ kind: 'write', deletable: true }]], [[]], [0], true],
+    // a write a compare also reads, on its way to the return
+    [[[{ kind: 'write', deletable: true }, { kind: 'read' }]], [[]], [0], false],
+    // a write no compiler deletes for being unread (a load, a word moved in)
+    [[[{ kind: 'write', deletable: false }]], [[]], [0], false],
+    // a path that writes nothing brings the entry's value
+    [[[], [{ kind: 'write', deletable: true }], []], [[], [0], [0, 1]], [2], false],
+    // a write read on a path that never returns, then overwritten on the one that does
+    [
+      [[{ kind: 'write', deletable: true }], [{ kind: 'read' }, { kind: 'write', deletable: true }], []],
+      [[], [0], [1]],
+      [2],
+      true,
+    ],
+    // ...and the same write reaching the return on a second path, after it was read on the first
+    [[[{ kind: 'write', deletable: true }], [{ kind: 'read' }], []], [[], [0], [0, 1]], [2], false],
+    // a loop: the write is read at the head on the next trip round
+    [
+      [[{ kind: 'write', deletable: true }], [{ kind: 'read' }, { kind: 'write', deletable: true }], []],
+      [[], [0, 1], [1]],
+      [2],
+      false,
+    ],
+  ] as const)('homeWritesOnlyReturned %#', (touches, preds, returns, answer) => {
+    expect(homeWritesOnlyReturned(touches as readonly (readonly HomeTouch[])[], preds, returns)).toBe(answer);
   });
 });

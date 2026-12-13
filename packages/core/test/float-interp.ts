@@ -91,6 +91,19 @@ export function run(sfn: SFn, args: number[]): number {
             return { v: asTy(l.v, 'u') >>> (b & 31), t: 'u' };
           case '>>':
             return { v: l.t === 'u' ? asTy(l.v, 'u') >>> (b & 31) : (l.v | 0) >> (b & 31), t: l.t };
+          // the float relations: false on a NaN, as C's are
+          case 'f<':
+            return { v: l.v < r.v ? 1 : 0, t: 's' };
+          case 'f<=':
+            return { v: l.v <= r.v ? 1 : 0, t: 's' };
+          case 'f>':
+            return { v: l.v > r.v ? 1 : 0, t: 's' };
+          case 'f>=':
+            return { v: l.v >= r.v ? 1 : 0, t: 's' };
+          case 'f==':
+            return { v: l.v === r.v ? 1 : 0, t: 's' };
+          case 'f!=':
+            return { v: l.v !== r.v ? 1 : 0, t: 's' };
           case '<':
             return { v: a < b ? 1 : 0, t: 's' };
           case '>':

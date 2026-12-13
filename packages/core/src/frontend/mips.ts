@@ -45,11 +45,13 @@ import { type FrontendRefusal, FrontendUnsupportedError } from './errors';
 import { finishLift } from './finish';
 import { assertInputFormat } from './format';
 import {
+  type HomeTouch,
   type ReturnHomeRule,
   carryFloatHome,
   floatHomeAt,
   fpPrecision,
   fpuArgSlots,
+  homeWritesOnlyReturned,
   readFloatHome,
   refuseBothPrecisions,
   refuseFpWordCrossings,
@@ -185,6 +187,46 @@ const FP_COMPARE: Readonly<Record<string, { op: Opcode; width: 32 | 64 }>> = {
 };
 /** A key the SSA builder holds for the FPU's file: `mipsEvenFpKey`'s canonical spelling. */
 const isFpKey = (k: string) => /^\$f\d+$/.test(k);
+
+/** The even key of the PAIR an FPU register token belongs to, in either dialect: `$f1` and Splat's
+ *  `$fv0f` are `$f0`'s odd half. Null for a token that names no FPU register. */
+function fpPairKey(tok: string): string | null {
+  const n = /^\$f(\d+)$/i.exec(tok)?.[1];
+  if (n !== undefined) {
+    return Number(n) < 32 ? `$f${Number(n) & ~1}` : null;
+  }
+  return MIPS_FP_REG.test(tok) ? mipsEvenFpKey(tok.replace(/f$/i, '')) : null;
+}
+
+/** Every touch of the float return register `home` (either half) by `list`, in order, for
+ *  frontend/fpu.ts `homeWritesOnlyReturned`. A write is DELETABLE where it is float work: the
+ *  arithmetic or a copy, a conversion into a float, or an `mtc1` that wrote a single literal
+ *  (`literals`). A compare, an `mfc1` and a store read the home; any other instruction naming it
+ *  reads it and writes something no compiler deletes for being unread, which only answers no more. */
+function homeTouchesOf(home: string, list: readonly Instr[], literals: ReadonlySet<Instr>): HomeTouch[] {
+  const touches: HomeTouch[] = [];
+  for (const ins of list) {
+    const at = ins.ops.flatMap((o, i) => (fpPairKey(o) === home ? [i] : []));
+    if (at.length === 0) {
+      continue;
+    }
+    const m = ins.mnemonic;
+    const reads = FP_COMPARE[m] !== undefined || m === 'mfc1' || /^s[wd]c1$/.test(m);
+    const dst = FP_ARITH[m] !== undefined || FP_CONVERT[m] !== undefined ? 0 : m === 'mtc1' ? 1 : -1;
+    if (reads || at.some((i) => i !== dst)) {
+      touches.push({ kind: 'read' });
+    }
+    if (!reads && (dst === -1 || at.includes(dst))) {
+      const deletable =
+        dst !== -1 &&
+        (FP_ARITH[m] !== undefined ||
+          (FP_CONVERT[m] !== undefined && FP_CONVERT[m].op !== 'fptosi') ||
+          literals.has(ins));
+      touches.push({ kind: 'write', deletable });
+    }
+  }
+  return touches;
+}
 
 const isZero = (r: string) => r === 'zero' || r === '$0';
 // The stack pointer (`$29`). A `sw/lw` through it is not a store/load through a data pointer — it
@@ -2102,6 +2144,9 @@ function liftOnce(
   /** The single literal an `mtc1` of a constant word wrote, to the word itself, which a WORD read of
    *  the register (`mfc1`, `cvt.s.w`) finds instead (`emitFpMove`). */
   const literalWords = new Map<Value, Value>();
+  /** The `mtc1`s that wrote a single literal (`emitFpMove`), whose write of the float home is float
+   *  work a compiler deletes when nothing reads it (`homeTouchesOf`). */
+  const literalMoves = new Set<Instr>();
   /** The constant a word holds, where the ops that built it say: a `li`, a `lui` and the `ori` or
    *  `addiu` that completes it, or `$zero`. Undefined for any other word. */
   const constantWord = (v: Value): number | undefined => {
@@ -2840,6 +2885,7 @@ function liftOnce(
         if (literal !== null) {
           ops.push(literal);
           literalWords.set(literal.results[0], v);
+          literalMoves.add(ins);
           write(keys[0], literal.results[0]);
           return;
         }
@@ -3529,7 +3575,27 @@ function liftOnce(
   // What the float home holds at each return, and, where `readFloatHome` says the home is read at
   // each return, that float — read now, before the SSA is finished.
   const homes = fpu ? returns.map(({ bi }) => floatHomeAt(ssa, fpu.returnReg, bi)) : [];
-  const reading = fpu ? readFloatHome(homeRule, homes, irBlocks) : undefined;
+  // Whether every write into the float home that reaches a return is float work only the return
+  // reads, which proves the float result on a compiler that deletes such a write when dead
+  // (frontend/fpu.ts `homeWritesOnlyReturned`). A call's write of the home is placed nowhere here,
+  // so a function that calls answers no.
+  const onlyReturned =
+    fpu !== undefined &&
+    homeRule.home === 'undecided' &&
+    target.compilerBehaviors.deletesUnreadFloatWrites === true &&
+    !instrs.some(isCallInstr) &&
+    homeWritesOnlyReturned(
+      blocks.map((b) =>
+        homeTouchesOf(
+          fpu.returnReg,
+          [...b.body, ...(b.branch ? [b.branch] : []), ...(b.delay ? [b.delay] : [])],
+          literalMoves,
+        ),
+      ),
+      preds,
+      returns.map(({ bi }) => bi),
+    );
+  const reading = fpu ? readFloatHome(homeRule, homes, irBlocks, onlyReturned) : undefined;
   carryFloatHome(reading, returns, (bi) => readVar(fpu!.returnReg, bi));
   if (pairReturnAt !== undefined && returns.some(({ op }) => op.operands.some((v) => v.type.kind !== 'float'))) {
     refusePairReturn(pairReturnAt);

@@ -395,20 +395,109 @@ export function floatLeavesFile(blocks: readonly Block[]): boolean {
 export interface FloatHomeReading {
   readonly leaves: boolean;
   readonly carries: boolean;
+  /** whether every write into the float home that reaches a return is float work nothing but the
+   *  return reads (`homeWritesOnlyReturned`), on a compiler that deletes such a write when dead */
+  readonly onlyReturned: boolean;
 }
 export function readFloatHome(
   rule: ReturnHomeRule,
   homes: readonly HomeAtReturn[],
   blocks: readonly Block[],
+  onlyReturned = false,
 ): FloatHomeReading {
   const leaves = floatLeavesFile(blocks);
   if (rule.home !== 'undecided') {
-    return { leaves, carries: false };
+    return { leaves, carries: false, onlyReturned: false };
   }
   return {
     leaves,
     carries: leaves ? homes.every((h) => h.every && h.defs.every(isFloat)) : homes.some((h) => h.wrote),
+    onlyReturned,
   };
+}
+
+/** One instruction's touch of the float return register, in a block's order, as a frontend decodes
+ *  it: a WRITE, `deletable` where it is float work an optimizing compiler deletes when nothing reads
+ *  it (float arithmetic, a copy, a conversion into a float, a single literal), and not where it is
+ *  anything else (a word moved in, a load, a call's result); or a READ by an instruction. */
+export type HomeTouch = { readonly kind: 'write'; readonly deletable: boolean } | { readonly kind: 'read' };
+
+/** A WRITE INTO THE FLOAT HOME THAT ONLY A RETURN READS is the float result, on a compiler that
+ *  deletes a float write nothing reads (`compilerBehaviors.deletesUnreadFloatWrites`): were the
+ *  function to return no float, that write would be dead, and the compiler would not have emitted it.
+ *  This is the proof `computedOnlyToReturn` cannot give where a float leaves the file and the value
+ *  is also compared: the SSA names one value for `mov.s $f0,$f2` and `$f2`, so the copy's own reader,
+ *  the return, is lost in the value's others. IDO 7.1 compiles `float q(float a, float b){ float d
+ *  = a; if (a < b) { d = b / a; if (d > b) d = b; } return d; }` to `… c.lt.s $f14,$f2 … jr ra;
+ *  mov.s $f0,$f2`: the quotient is compared, and the copy into `$f0` is read by the return alone.
+ *
+ *  Asked of the WRITES, not of the values: `touches[b]` is block `b`'s touches of the home, `preds`
+ *  each block's predecessors (block 0 is the entry), `returns` the blocks that end in a return. Every
+ *  write that reaches the end of a return block must be `deletable` and read by no instruction on
+ *  any path out of it, and a return the entry's value reaches (no write on some path) answers no.
+ *  A write read on some path that does not reach the return answers no too: only a write the
+ *  compiler made for the return alone is one it would have deleted.
+ *
+ *  KMC and GCC 2.7.2 compute in the home: `float mxf(float a, float b, int *p){ if (a < b) *p = 1;
+ *  return a; }` is `mov.s $f0,$f12; c.lt.s $f0,$f14`, the copy read by the compare, so it proves
+ *  nothing, and `int vr9(volatile float *p){ *p; return 3; }` leaves a load there, which is no
+ *  deletable write. A frontend that cannot place a call's write of the home is to answer no for a
+ *  function that calls. */
+export function homeWritesOnlyReturned(
+  touches: readonly (readonly HomeTouch[])[],
+  preds: readonly (readonly number[])[],
+  returns: readonly number[],
+): boolean {
+  // a write is its block and index; the entry's value is -1
+  const ENTRY = -1;
+  const writes: { deletable: boolean; read: boolean }[] = [];
+  const ids = touches.map((list) =>
+    list.map((t) => {
+      if (t.kind !== 'write') {
+        return undefined;
+      }
+      writes.push({ deletable: t.deletable, read: false });
+      return writes.length - 1;
+    }),
+  );
+  const out: Set<number>[] = touches.map(() => new Set());
+  const inOf = (b: number): Set<number> => {
+    const into = new Set<number>(b === 0 ? [ENTRY] : []);
+    for (const p of preds[b] ?? []) {
+      out[p].forEach((w) => into.add(w));
+    }
+    return into;
+  };
+  let changed = true;
+  while (changed) {
+    changed = false;
+    touches.forEach((list, b) => {
+      let live = inOf(b);
+      list.forEach((t, i) => {
+        if (t.kind === 'read') {
+          live.forEach((w) => {
+            if (w !== ENTRY && !writes[w].read) {
+              writes[w].read = true;
+              changed = true;
+            }
+          });
+        } else {
+          live = new Set([ids[b][i]!]);
+        }
+      });
+      if ([...live].some((w) => !out[b].has(w))) {
+        live.forEach((w) => out[b].add(w));
+        changed = true;
+      }
+    });
+  }
+  return (
+    returns.length > 0 &&
+    returns.every((b) => {
+      const at = [...out[b]];
+      return at.length > 0 && at.every((w) => w !== ENTRY && writes[w].deletable && !writes[w].read);
+    })
+  );
 }
 
 /** Whether the float home alone is the result at every return, decided by `readFloatHome` before
@@ -466,8 +555,11 @@ export function carryFloatHome(
  *  float may be the caller's, and then the integer home must prove itself. Where neither home
  *  proves, or both do, the lift refuses: `void vb(float a, float b, int *p){ float c = a * b; if (c
  *  < a) *p = 1; }` and `float vb(…){ …; return c; }` are one object, and so are `float mx(float a,
- *  float b, int *p){ if (a < b) *p = 1; return a; }` and the same function returning `p`. The own
- *  declaration decides those (`returnHomeRule`). */
+ *  float b, int *p){ if (a < b) *p = 1; return a; }` and the same function returning `p` (on KMC and
+ *  GCC 2.7.2). The own declaration decides those (`returnHomeRule`). The float home is ALSO proven
+ *  where every write into it that reaches a return is float work only the return reads, on a
+ *  compiler that leaves no such write unread (`reading.onlyReturned`, `homeWritesOnlyReturned`):
+ *  IDO's `mx` ends `jr ra; mov.s $f0,$f12`, which its `p` twin does not write. */
 export function settleReturnHome(
   name: string,
   fn: Fn,
@@ -529,7 +621,7 @@ export function settleReturnHome(
     }
     return;
   }
-  const floatProven = floatAt !== undefined && floatAt.every(computed);
+  const floatProven = floatAt !== undefined && (reading.onlyReturned || floatAt.every(computed));
   if (floatProven !== intProven) {
     if (floatProven) {
       sites.forEach(({ op }, i) => {
