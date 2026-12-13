@@ -970,6 +970,40 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['mwcc_242_81'],
     ctx: 'float loadf(float*);',
   },
+  // A FLOAT IN MEMORY, READ AND WRITTEN AS THE FLOAT IT IS (structure/structure.ts `floatCell`):
+  // through a declared float global's bare name, a float pointer's subscript, a member of a struct
+  // the pointer's accesses recover, and a double copied through two pointers (an `stfd` of a float,
+  // not the `fctiwz` word's). Each prints through `float *`/`double *` or by name, never `s32 *`,
+  // which C would convert. mwcc_242_81 for now: the MIPS decode of `lwc1`/`swc1` is its own lane.
+  {
+    sym: 'fgle',
+    src: 'extern float gFa;\nextern float gFb;\nint fgle(void){ return gFa <= gFb; }',
+    features: ['global', 'load', 'float', 'compare'],
+    toolchains: ['mwcc_242_81'],
+    ctx: 'extern float gFa;\nextern float gFb;\nint fgle(void);',
+  },
+  {
+    sym: 'fcopy',
+    src: 'void fcopy(float *d,float *s){ d[1]=s[2]; }',
+    features: ['memory', 'load', 'store', 'float'],
+    toolchains: ['mwcc_242_81'],
+    ctx: 'void fcopy(float*,float*);',
+    proto: { fcopy: { returnsVoid: true } },
+  },
+  {
+    sym: 'fmember',
+    src: 'struct FV{int n;float x;};\nfloat fmember(struct FV *v,float a){ return v->x+a; }',
+    features: ['field', 'load', 'float'],
+    toolchains: ['mwcc_242_81'],
+  },
+  {
+    sym: 'fdcopy',
+    src: 'void fdcopy(double *d,double *s){ d[2]=s[1]; }',
+    features: ['memory', 'load', 'store', 'float'],
+    toolchains: ['mwcc_242_81'],
+    ctx: 'void fdcopy(double*,double*);',
+    proto: { fdcopy: { returnsVoid: true } },
+  },
   {
     sym: 'storep',
     src: 'void storep(int *p,int v){ *p=v; }',
