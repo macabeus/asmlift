@@ -8,7 +8,14 @@
 // positive case below would be that, or a decline, without the homes. Toolchain-free.
 import { describe, expect, test } from 'vitest';
 
-import { carriesFloatHome, floatLeavesFile, fpMemoryOp, returnHomeRule, settleReturnHome } from '../src/frontend/fpu';
+import {
+  floatHomeAt,
+  floatLeavesFile,
+  fpMemoryOp,
+  readFloatHome,
+  returnHomeRule,
+  settleReturnHome,
+} from '../src/frontend/fpu';
 import { type Fn, type Op, type Value, mkOp, mkValue } from '../src/ir/core';
 import { parse } from '../src/ir/parse';
 import { T } from '../src/ir/types';
@@ -614,11 +621,11 @@ describe('the float return is read at each return', () => {
     const ret = fn.blocks[0].ops[fn.blocks[0].ops.length - 1];
     const product = fn.blocks[0].ops[0].results[0];
     const homes = [{ every: true, defs: [product], wrote: true }];
-    const carries = carriesFloatHome(undecided, homes, fn.blocks);
-    if (!carries) {
+    const reading = readFloatHome(undecided, homes, fn.blocks);
+    if (!reading.carries) {
       ret.operands.pop();
     }
-    settleReturnHome('st3', fn, undecided, [{ op: ret }], homes, carries, MIPS_GCC.fpu!, 'v0');
+    settleReturnHome('st3', fn, undecided, [{ op: ret }], homes, reading, MIPS_GCC.fpu!, 'v0');
     return ret.operands;
   };
 
@@ -690,6 +697,14 @@ describe('a float load or store, built once for every FPU frontend', () => {
     );
   });
 
+  // A function `fpPrecision` left of no stated precision has not counted its loads and stores: the
+  // helper's contract is that the decode lane does, so an access never meets an `f?`.
+  test('a function of no stated precision refuses: the access must be counted in its precision', () => {
+    expect(() => fpMemoryOp('f', T.fUnstated(), { kind: 'load', mnemonic: 'lfs', bytes: 4, base, off: 0 })).toThrow(
+      /'lfs' moves a 4-byte float in a function that computes in f\?/,
+    );
+  });
+
   test('a store of an integer word an FPU register holds refuses (the carrier decode)', () => {
     expect(() =>
       fpMemoryOp('f', T.f32(), {
@@ -712,14 +727,16 @@ describe('a float load or store, built once for every FPU frontend', () => {
 // where `carriesFloatHome` says, and `settleReturnHome` decides. Before the rule read each `ret`,
 // a scan for a write to `$f0` made st3 `float st3(...){ ...; return a0 * a1; }`, dropping the 2.
 describe('the st3 class, with the float store decoded', () => {
-  const testDecode = (sym: string, lines: string[]) => {
+  const testDecode = (sym: string, lines: string[], home = '$f0') => {
     const regs = new Map<string, Value>();
     const params: Value[] = [];
+    const paramReg = new Map<Value, string>();
     const read = (r: string) => {
       let v = regs.get(r);
       if (v === undefined) {
         v = mkValue(r.startsWith('$f') ? T.f32() : T.unk());
         params.push(v);
+        paramReg.set(v, r);
         regs.set(r, v);
       }
       return v;
@@ -764,14 +781,25 @@ describe('the st3 class, with the float store decoded', () => {
       localObjects: undefined,
       asmLayout: undefined,
     };
-    const f0 = regs.get('$f0');
-    const homes = [{ every: f0 !== undefined, defs: f0 ? [f0] : [], wrote: f0?.type.kind === 'float' }];
+    // One block: the home's one reaching definition is its last write, or the caller's register.
+    const reaching = () => regs.get(home) ?? read(home);
+    const homes = [
+      floatHomeAt(
+        {
+          paramReg,
+          everyReachingDef: (_r, _bi, keep) => keep(reaching()),
+          hasReachingDef: (_r, _bi, test) => test(reaching()),
+        },
+        home,
+        0,
+      ),
+    ];
     const rule = returnHomeRule(undefined);
-    const carries = carriesFloatHome(rule, homes, fn.blocks);
-    if (carries) {
-      ret.operands.push(f0!);
+    const reading = readFloatHome(rule, homes, fn.blocks);
+    if (reading.carries) {
+      ret.operands.push(reaching());
     }
-    settleReturnHome(sym, fn, rule, [{ op: ret }], homes, carries, MIPS_GCC.fpu!, 'v0');
+    settleReturnHome(sym, fn, rule, [{ op: ret }], homes, reading, MIPS_GCC.fpu!, 'v0');
     verify(fn);
     return { fn, ret };
   };
@@ -797,6 +825,49 @@ describe('the st3 class, with the float store decoded', () => {
   test('and its float stores decline at verify once recovery types their base', () => {
     const { fn } = testDecode('st3', ST3);
     expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'store' moves a f32 through a .* that holds none at 0/);
+  });
+
+  // A FLOAT ONLY A LOAD WROTE IS NO DEAD WORK. `int vr9(volatile float *p){ *p; return 3; }` is, on
+  // GCC 2.7.2 and KMC, `lwc1 $f0,0(a0); jr ra; li v0,3`: the discarded volatile read lands in the
+  // float home, and the compiler keeps it though nothing reads it. A load counts as a float crossing
+  // the file (`floatLeavesFile`), so the two homes are weighed: the 3 was computed only to be
+  // returned, and a load never is. Read as dead-work-free, it returned the load and dropped the 3.
+  test('a discarded volatile float read into the float home is no float return: vr9 returns the 3', () => {
+    const { fn, ret } = testDecode('vr9', ['lwc1\t$f0,0(a0)', 'jr\tra', 'li\tv0,3']);
+    const three = fn.blocks[0].ops.find((o) => o.opcode === 'const');
+    expect(three?.attrs.value).toBe(3);
+    expect(ret.operands).toEqual(three?.results);
+  });
+
+  // …and with nothing in `v0`, `float ldr(float *p){ return *p; }` and `void vr(volatile float *p){
+  // *p; }` are the same `lwc1 $f0,0(a0); jr ra` on GCC 2.7.2 and KMC: neither home proves itself, and
+  // without a declaration of its own the lift refuses rather than pick one.
+  test('a loaded float alone in the home, with no integer result, refuses: a void volatile read is the same bytes', () => {
+    expect(() => testDecode('ldr', ['jr\tra', 'lwc1\t$f0,0(a0)'])).toThrow(
+      /a load writes one, and then whether it returns \$f0, v0 or nothing is not decided by the bytes/,
+    );
+  });
+
+  // THE CALLER'S FLOAT IS NO WRITE. Where the float home is also an argument register (PowerPC's
+  // `f1`; `$f12` stands in for it here), `int k(float a){ return 3; }` leaves the caller's `a` in it,
+  // which `floatHomeAt` does not count as written: the function returns the 3, not `a`.
+  test("the caller's float still in an argument-register home is not read as the return", () => {
+    const { fn, ret } = testDecode('k', ['jr\tra', 'li\tv0,3'], '$f12');
+    const three = fn.blocks[0].ops.find((o) => o.opcode === 'const');
+    expect(ret.operands).toEqual(three?.results);
+  });
+
+  // A float load through an address a pointer compare types an integer: `while (p < end) s += *p++;`
+  // seeds `p` u32 by its `icmp_ult`, and the C backend would print the access from its width alone,
+  // `*(s32 *)p`, an integer read converted to a float. Rule 4 refuses it once recovery has run.
+  test('a float load through an address a compare types an integer declines at verify', () => {
+    const fn = parse(
+      'fn f {\n^bb0(%0: unk32, %1: unk32, %2: f32):\n' +
+        '  %3: f32 = load %0 {off=0, width=4, signed=true}\n  %4: unk32 = icmp_ult %0, %1\n' +
+        '  %5: f32 = fadd %3, %2\n  ret %5\n}\n',
+    );
+    expect(() => verify(fn)).not.toThrow();
+    expect(() => raiseRecovered(fn, MIPS_GCC)).toThrow(/a 'load' moves a f32 through a u32 that holds none at 0/);
   });
 
   // `float ld(float b, float *p){ return *p + b; }`: the loaded float is computed on and returned.

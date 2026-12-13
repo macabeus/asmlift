@@ -80,11 +80,11 @@ import { inheritFlags } from './flags-edge';
 import { assertInputFormat } from './format';
 import {
   type ReturnHomeRule,
-  carriesFloatHome,
   declaredPrecision,
   floatHomeAt,
   fpPrecision,
   fpuArgSlots,
+  readFloatHome,
   refuseBothPrecisions,
   refuseFpWordCrossings,
   returnHomeRule,
@@ -3783,8 +3783,8 @@ function liftOnce(
   // What f1 holds at each return, and, where the home is undecided and f1 holds a float this function
   // computed on every path into every return, that float — read now, before the SSA is finished.
   const homes = fpu ? returns.map(({ bi }) => floatHomeAt(ssa, fpu.returnReg, bi)) : [];
-  const carriesFloat = fpu !== undefined && carriesFloatHome(homeRule, homes, irBlocks);
-  if (carriesFloat) {
+  const reading = fpu ? readFloatHome(homeRule, homes, irBlocks) : undefined;
+  if (reading?.carries) {
     returns.forEach(({ op, bi }) => op.operands.push(readReg(fpu!.returnReg, bi)));
   }
   // A high half no `@l` ever completed — every `@l` consumer this frontend does not model (`ori`, a
@@ -3895,7 +3895,7 @@ function liftOnce(
   refuseFpWordCrossings(name, ssa.fn);
   // Asked once the lift is done, so a refusal the stream meets first keeps its own reason.
   if (fpu) {
-    settleReturnHome(name, ssa.fn, homeRule, returns, homes, carriesFloat, fpu, RET);
+    settleReturnHome(name, ssa.fn, homeRule, returns, homes, reading!, fpu, RET);
   }
   resolveJoinedCarryConsts(name, ssa.fn, joinedCarryConsts);
   if (droppedPairHalf) {

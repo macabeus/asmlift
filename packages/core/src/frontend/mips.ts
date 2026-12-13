@@ -46,10 +46,10 @@ import { finishLift } from './finish';
 import { assertInputFormat } from './format';
 import {
   type ReturnHomeRule,
-  carriesFloatHome,
   floatHomeAt,
   fpPrecision,
   fpuArgSlots,
+  readFloatHome,
   refuseBothPrecisions,
   refuseFpWordCrossings,
   returnHomeRule,
@@ -3474,8 +3474,8 @@ function liftOnce(
   // What the float home holds at each return, and, where the home is undecided and holds a float on
   // every path into every return, that float — read now, before the SSA is finished.
   const homes = fpu ? returns.map(({ bi }) => floatHomeAt(ssa, fpu.returnReg, bi)) : [];
-  const carriesFloat = fpu !== undefined && carriesFloatHome(homeRule, homes, irBlocks);
-  if (carriesFloat) {
+  const reading = fpu ? readFloatHome(homeRule, homes, irBlocks) : undefined;
+  if (reading?.carries) {
     returns.forEach(({ op, bi }) => op.operands.push(readVar(fpu!.returnReg, bi)));
   }
   highHalves.assertAllConsumed(name);
@@ -3495,7 +3495,7 @@ function liftOnce(
   refuseFpWordCrossings(name, ssa.fn);
   // Asked once the lift is done, so a refusal the stream meets first keeps its own reason.
   if (fpu) {
-    settleReturnHome(name, ssa.fn, homeRule, returns, homes, carriesFloat, fpu, RET, movedIn);
+    settleReturnHome(name, ssa.fn, homeRule, returns, homes, reading!, fpu, RET, movedIn);
   }
   highHalves.assertNoneEscaped(name, irBlocks);
   tableBases.assertNoneEscaped(name, irBlocks);

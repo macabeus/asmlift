@@ -321,26 +321,34 @@ typed memory access (a float element, a float struct member), and it owns an `lf
 constant, which is how a float LITERAL arrives on PowerPC. **Its precondition is built: the two rules
 the arithmetic rested on are replaced.** Both were sound only while no float could reach memory.
 
-- **The return is read from the value at each `ret`** (`frontend/fpu.ts` `carriesFloatHome`,
+- **The return is read from the value at each `ret`** (`frontend/fpu.ts` `readFloatHome`,
   `settleReturnHome`), for every function its own declaration does not decide. No scan for a write
   to `$f0`/`f1` decides it any more. Where no float LEAVES THE FILE (`floatLeavesFile`: nothing but
-  float arithmetic and `ret` reads one), the float home is the result wherever some return finds a
-  float the function wrote there. Every float such a function computes is dead otherwise, and the
-  compiler emits no dead arithmetic. Where one leaves, through a compare, a conversion or a store,
-  the result is the home whose value at every return was computed only to be returned. Where
+  float arithmetic and `ret` reads one, and no load writes one), the float home is the result
+  wherever some return finds a float the function wrote there. Every float such a function computes
+  is dead otherwise, and the compiler emits no dead arithmetic. A load is no such proof: GCC 2.7.2
+  and KMC compile the discarded volatile read of `int vr9(volatile float *p){ *p; return 3; }` to
+  `lwc1 $f0,0(a0)`, and the read stays though nothing reads it. Where one leaves, through a
+  compare, a conversion or a store, or a load writes one, the result is the home whose value at
+  every return was computed only to be returned, and a load never is: `vr9` returns the 3. Where
   neither or both are, the own declaration decides, and without one the lift refuses. The scan
   lifted `int st3(float a, float b, float *p, float *q){ *p = a * b; *q = a + b; return 2; }` as a
   float return that drops the `2` once a store is decoded. `fpu-lift.test.ts` pins `st3` with its
   store decoded in a test-only build: it returns the 2.
 - **`ir/verify.ts` rule 4 admits a float in memory**: the result of a `load` or the value of a
-  `store`, never its address, at its own byte width. Once recovery has typed the address, the
-  pointee must be that float, or a struct member of it at the offset. Recovery types a 4-byte
-  access's base `s32 *` (`raise/recover.ts` `scalarTypeForAccess`), and a float through that
-  pointee prints as an integer: a float compare compiled as an integer one, or a store that
-  converts. So a decoded float access declines at verify until a pass types its pointee a float.
-  That typing is part of this layer, not a spelling to add afterwards.
+  `store`, never its address, of a stated precision at its own byte width. Its address is either
+  not yet recovered or a pointer whose pointee is that float, or a struct member of it at the
+  offset; any other address refuses. The C backend spells an access its address does not type from
+  the width alone, so a float through an integer address prints as `*(s32 *)p`. Recovery types a
+  4-byte access's base `s32 *` (`raise/recover.ts` `scalarTypeForAccess`), and a pointer compare
+  (`p < end`) types it an integer, and a float through either prints as an integer: a float compare
+  compiled as an integer one, or a store that converts. So a decoded float access declines at
+  verify until a pass types its pointee a float. That typing is part of this layer, not a spelling
+  to add afterwards.
 
-Both FPU frontends build the access through one helper, `fpMemoryOp`. It refuses an access of the
+The FPU frontends are to build the access through one helper, `fpMemoryOp`; neither decodes one
+yet. Its `fpType` is the function's `fpPrecision` with its loads and stores counted, so an access
+never meets a float of no stated precision. It refuses an access of the
 other precision (a double's word half), and a store of an FPU register that holds an integer word.
 Both are §3's carrier decode. After it: `frsp` and the conversions between the precisions, which are what a
 function computing in both precisions needs.
