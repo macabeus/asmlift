@@ -11,7 +11,7 @@
 //      into a block parameter of its own type; an `fconst` is a double, sixteen hex digits into an f64
 //   5. side data: a fn that carries a write-order record carries one for EVERY block, with every
 //      ordinal inside that block's own write count (ir/core.ts `WriteOrder`)
-import { Block, Fn, Op, Value, dominators, floatOperands } from './core';
+import { Block, Fn, Op, Value, dominators, floatOperands, movedValue } from './core';
 import { isDoubleBits } from './float-bits';
 import { FLOAT_COMPUTING, FLOAT_OPS, FLOAT_RESIZE, FLOAT_TO_INT, INT_TO_FLOAT, WIDE_BITS, opSig } from './opcodes';
 import { type IrType, T, intWidth, typeEquals, typeToString } from './types';
@@ -77,8 +77,7 @@ function verifyFloatCrossing(op: Op): void {
 function verifyFloatAccess(op: Op): void {
   const array = op.opcode === 'aload' || op.opcode === 'astore';
   const addr = op.operands[0];
-  const float =
-    op.opcode === 'load' || op.opcode === 'aload' ? op.results[0].type : op.operands[op.operands.length - 1].type;
+  const float = movedValue(op)!.type;
   const indexFloat = array && op.operands[1].type.kind === 'float';
   if (addr.type.kind === 'float' || indexFloat || float.kind !== 'float') {
     throw new VerifyError(`a float is the address of a '${op.opcode}', not what it moves`);

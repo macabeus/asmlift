@@ -2,7 +2,7 @@
 // (signed comparisons/divisions ⇒ signed operands), types memory-access bases as pointers,
 // propagates pointer-ness across the SSA, then defaults the rest to s32. Emits recovered
 // types onto the SSA values in place.
-import { Fn, RETURNS_OBJECT, Value, defOpMap } from '../ir/core';
+import { Fn, RETURNS_OBJECT, Value, defOpMap, movedValue } from '../ir/core';
 import { IrType, T, scalarTypeForAccess, typeEquals } from '../ir/types';
 import { storeSigned } from './storesign';
 
@@ -120,12 +120,7 @@ function floatPointees(fn: Fn): Map<Value, IrType> {
   const seen = new Map<Value, IrType | null>();
   for (const b of fn.blocks) {
     for (const op of b.ops) {
-      const value =
-        op.opcode === 'load' || op.opcode === 'aload'
-          ? op.results[0]
-          : op.opcode === 'store' || op.opcode === 'astore'
-            ? op.operands[op.operands.length - 1]
-            : undefined;
+      const value = movedValue(op);
       if (value === undefined) {
         continue;
       }

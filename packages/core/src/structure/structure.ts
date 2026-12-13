@@ -94,6 +94,7 @@ import {
   floatOperands,
   mergeClasses,
   mkValue,
+  movedValue,
   reachForward,
   successorsOf,
 } from '../ir/core';
@@ -1578,7 +1579,7 @@ function structureRanked(
           if (s) {
             (offsets.get(s) ?? offsets.set(s, new Set()).get(s)!).add(op.attrs.off as number);
             (widths.get(s) ?? widths.set(s, new Set()).get(s)!).add(op.attrs.width as number);
-            const moved = op.opcode === 'load' ? op.results[0] : op.operands[1];
+            const moved = movedValue(op)!;
             (floatMoves.get(s) ?? floatMoves.set(s, new Set()).get(s)!).add(moved.type.kind === 'float');
             if (op.opcode === 'load') {
               if (!extensionImmaterial(fn, op, op.attrs.width as number, useSitesOf, bitsIndex)) {
@@ -3686,7 +3687,7 @@ function structureRanked(
   };
   // The float a `load` reads or a `store` writes, if it moves one (`floatCell` below).
   const floatMoved = (op: Op): IrType | undefined => {
-    const v = op.opcode === 'load' || op.opcode === 'aload' ? op.results[0] : op.operands[op.operands.length - 1];
+    const v = movedValue(op);
     return v?.type.kind === 'float' ? v.type : undefined;
   };
   const pinnedAccess = (op: Op, access: Expr): Expr => {

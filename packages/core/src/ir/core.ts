@@ -466,6 +466,23 @@ export function attrsKey(op: Op, drop: string | null = null): string {
 /** One op's identity apart from its operands: opcode, result count and attributes. */
 export const opShape = (op: Op): string => `${op.opcode}/${op.results.length}/${attrsKey(op)}`;
 
+/** The value a memory access MOVES: a `load`'s or `aload`'s result, a `store`'s or `astore`'s value
+ *  (its last operand: `store addr, value`, `astore base, index, value`); undefined for any other op.
+ *  The one reading of it, so a reader that asks whether an access moves a float (raise/recover.ts,
+ *  structure/structure.ts, ir/verify.ts) cannot disagree with another on a new access form. */
+export function movedValue(op: Op): Value | undefined {
+  switch (op.opcode) {
+    case 'load':
+    case 'aload':
+      return op.results[0];
+    case 'store':
+    case 'astore':
+      return op.operands[op.operands.length - 1];
+    default:
+      return undefined;
+  }
+}
+
 // ── a call's callee: a NAME (`attrs.target`) or, for a call through a register, a VALUE ─────────
 //
 // An INDIRECT call carries `indirect: true` and no `target`, and calls the function whose address
