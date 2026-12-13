@@ -51,6 +51,7 @@ import {
   carryFloatHome,
   deletableFloatWork,
   floatHomeAt,
+  fpMemoryOp,
   fpPrecision,
   fpuArgSlots,
   readFloatHome,
@@ -144,11 +145,12 @@ const FP_COND_BRANCH: Readonly<Record<string, boolean>> = { bc1t: true, bc1f: fa
 
 /** The FPU arithmetic this frontend lifts, onto the float opcodes (`mov.s`/`mov.d` are copies and
  *  have none), with the precision each computes in: `.s` single, `.d` double, one per function
- *  (`frontend/fpu.ts` `fpPrecision`). With the conversions and compares below, and `mfc1`/`mtc1`,
- *  that is the decode; every other FPU instruction — the moves to and from memory, the conversions
- *  between the precisions — keeps the register-file refusal `opaqueDest` gives it, and so does one
- *  of these naming an odd register (a double's second half, or a single this frontend does not
- *  key) or a target with no `fpu` homes. `docs/floating-point.md` says what the next layer is. */
+ *  (`frontend/fpu.ts` `fpPrecision`). With the conversions and compares below, the loads and stores
+ *  (`FP_MEMORY`), and `mfc1`/`mtc1`, that is the decode; every other FPU instruction — the
+ *  conversions between the precisions, the indexed loads and stores — keeps the register-file
+ *  refusal `opaqueDest` gives it, and so does one of these naming an odd register (a double's second
+ *  half, or a single this frontend does not key) or a target with no `fpu` homes.
+ *  `docs/floating-point.md` says what the next layer is. */
 const FP_ARITH: Readonly<Record<string, { op: Opcode | 'copy'; width: 32 | 64 }>> = {
   'add.s': { op: 'fadd', width: 32 },
   'sub.s': { op: 'fsub', width: 32 },
@@ -186,6 +188,22 @@ const FP_COMPARE: Readonly<Record<string, { op: Opcode; width: 32 | 64 }>> = {
   'c.lt.d': { op: 'fcmp_olt', width: 64 },
   'c.le.d': { op: 'fcmp_ole', width: 64 },
 };
+/** The FPU loads and stores, decoded through frontend/fpu.ts `fpMemoryOp`: the bytes each moves, and
+ *  the precision it states. IDO 7.1, KMC and gcc 2.7.2 move a `float` lvalue with `lwc1`/`swc1` and
+ *  a `double` with `ldc1`/`sdc1`, and never an aggregate or a `long long` (compiled: a struct of
+ *  floats is copied with `lw`/`sw`). AN ACCESS THROUGH `sp` STATES NO PRECISION, and
+ *  `statesPrecision` leaves it out: it is a frame slot or the save of a callee-saved FPR (IDO and gcc
+ *  save `$f20` with `sdc1 $f20,8(sp)` in a function computing in single), and refuses on its own
+ *  reason (`fpAddress`) rather than as "both precisions". */
+const FP_MEMORY: Readonly<Record<string, { kind: 'load' | 'store'; bytes: 4 | 8; width: 32 | 64 }>> = {
+  lwc1: { kind: 'load', bytes: 4, width: 32 },
+  ldc1: { kind: 'load', bytes: 8, width: 64 },
+  swc1: { kind: 'store', bytes: 4, width: 32 },
+  sdc1: { kind: 'store', bytes: 8, width: 64 },
+};
+/** Whether an FPU load or store states the precision of the function it is in (`FP_MEMORY`). */
+const statesPrecision = (ins: Instr): boolean =>
+  FP_MEMORY[ins.mnemonic] === undefined || !isStackPtr(parseMem(ins.ops[1] ?? '').base);
 /** A key the SSA builder holds for the FPU's file: `mipsEvenFpKey`'s canonical spelling. */
 const isFpKey = (k: string) => /^\$f\d+$/.test(k);
 
@@ -221,7 +239,12 @@ function homeTouchesOf(home: string, list: readonly Instr[], literals: ReadonlyS
     }
     const m = ins.mnemonic;
     const reads = FP_COMPARE[m] !== undefined || m === 'mfc1' || /^s[wd]c1$/.test(m);
-    const dst = FP_ARITH[m] !== undefined || FP_CONVERT[m] !== undefined ? 0 : m === 'mtc1' ? 1 : -1;
+    const dst =
+      FP_ARITH[m] !== undefined || FP_CONVERT[m] !== undefined || FP_MEMORY[m]?.kind === 'load'
+        ? 0
+        : m === 'mtc1'
+          ? 1
+          : -1;
     if (reads || at.some((i) => i !== dst)) {
       touches.push({ kind: 'read' });
     }
@@ -1707,7 +1730,10 @@ function liftOnce(
   // bounds the argument registers (`ownArgumentWordsOn`): KMC and gcc 2.7.2 home a local in a2/a3
   // past a two-parameter one.
   const fpType = movedInPrecision(
-    fpPrecision(instrs, (m) => FP_ARITH[m]?.width ?? FP_CONVERT[m]?.width ?? FP_COMPARE[m]?.width),
+    fpPrecision(
+      instrs.filter(statesPrecision),
+      (m) => FP_ARITH[m]?.width ?? FP_CONVERT[m]?.width ?? FP_COMPARE[m]?.width ?? FP_MEMORY[m]?.width,
+    ),
     instrs,
   );
   const savedRegs = prologueSavedRegs(
@@ -2739,6 +2765,12 @@ function liftOnce(
         case 'c.le.d':
           emitFpCompare(ins);
           break;
+        case 'lwc1':
+        case 'ldc1':
+        case 'swc1':
+        case 'sdc1':
+          emitFpMemory(ins);
+          break;
         default:
           emitOpaqueDest(ins);
           break; // unmodelled: an honest opaque, never a silent drop
@@ -2919,6 +2951,93 @@ function liftOnce(
       const value = mkValue(T.unk(32));
       ops.push(mkOp(opcode, { operands: [lhs, rhs], results: [value] }));
       fcc = { opcode, lhs, rhs, value };
+    };
+    // A FLOAT LOAD OR STORE (`FP_MEMORY`), built by the one helper every FPU frontend shares
+    // (frontend/fpu.ts `fpMemoryOp`), which refuses a precision the function does not compute in and
+    // a store of anything but that float. The address is the integer access's: a `%lo` global
+    // (`globalBase`), an access in the local area or through a frame sum (`frameAccess`), or a
+    // register. An odd half, or a target with no float homes, keeps the register-file refusal.
+    //
+    // A FRAME SLOT IS NOT MEMORY HERE: a word there is a slot value (`emitStore`), and a float
+    // through `sp` outside the local area refuses rather than be read through the stack pointer.
+    // IDO and gcc keep float locals in such slots with no address taken (`swc1 $f4,0(sp)`), IDO
+    // stores an unused float argument into its home (`swc1 $f12,0(sp)`), and IDO -O2 passes a float
+    // after an integer through its home word (`sw a2,8(sp); lwc1 $f6,8(sp)`). The prologue's save of
+    // a callee-saved FPR (`sdc1 $f20,8(sp)`, IDO and gcc, before the body names `$f20`) refuses under
+    // its own reason, so a census of floats in frame slots does not count the FPR save model.
+    //
+    // NO CALL IS BESIDE ONE: `lowerJal` refuses every `jal` in a function naming an FPU register
+    // (`fpuInstr`), and `jalr` and a tail `j` refuse function-wide, so a float loaded into `$f12` as an
+    // argument, or stored from `$f0` as a result, never lifts as a dropped or a minted value.
+    // A `%lo` FLOAT LOAD MAY READ A COMPILER'S LITERAL, and that is no C object: IDO 7.1 loads
+    // `a * 2.7f` as `lwc1 $f4,%lo(.rodata)(at)` (the section symbol), and a Splat tree names the
+    // same word `D_800A8980_A9580` or `RO_FLT_80116EE4_jp`, a plain name only its section tells from
+    // a global. Read as memory, it prints `*(float *)&.rodata` or a read of a global the source never
+    // declared. So a load lifts only from a symbol the object places where no compiler puts a
+    // literal: undefined here (`*UND*`, an `extern`), common, or a writable data section. Anything
+    // else — `.rodata`, `.rdata`, `.lit4`/`.lit8`, or a symbol no table places, which is every Splat
+    // name without one — refuses until the literal is built as the constant it spells. A STORE is
+    // never a literal's: a word the function writes is writable.
+    const refuseFloatLiteralRead = (ins: Instr, sym: string): void => {
+      const section = asmData?.symbols.get(sym)?.section ?? (sym.startsWith('.') ? sym : undefined);
+      if (section !== undefined && /^(\*UND\*|\*COM\*|\.s?data|\.s?bss)$/.test(section)) {
+        return;
+      }
+      const where =
+        section === sym
+          ? `the section '${sym}'`
+          : section === undefined
+            ? `'${sym}', which no symbol table places in a section`
+            : `'${sym}' in '${section}'`;
+      throw new FrontendUnsupportedError(
+        `${site(ins)} loads a float from ${where}, which may be a compiler's float literal — a literal read ` +
+          'from memory is not modelled',
+      );
+    };
+    const savesCalleeSavedFpr = (ins: Instr, key: string): boolean =>
+      FP_MEMORY[ins.mnemonic].kind === 'store' &&
+      /^\$f(2[02468]|30)$/.test(key) &&
+      !instrs.some((o) => o.addr < ins.addr && o.ops.some((t) => fpPairKey(t) === key));
+    const fpAddress = (ins: Instr, bytes: number, key: string): { base: Value; off: number } => {
+      const mem = ins.ops[1] ?? '';
+      if (FP_MEMORY[ins.mnemonic].kind === 'load' && ins.reloc?.type === 'R_MIPS_LO16') {
+        refuseFloatLiteralRead(ins, ins.reloc.sym);
+      }
+      const g = globalBase(ins, mem);
+      if (g) {
+        return g;
+      }
+      const { off, base } = parseMem(mem);
+      if (isStackPtr(base) && !inLocalArea(ins, off, bytes)) {
+        if (savesCalleeSavedFpr(ins, key)) {
+          throw new FrontendUnsupportedError(
+            `${site(ins)} saves the callee-saved ${key} to the frame slot '${mem}' before the body names it, and ` +
+              'saving and restoring a callee-saved floating-point register is not modelled',
+          );
+        }
+        throw new FrontendUnsupportedError(
+          `${site(ins)} moves a float through the frame slot '${mem}', and a float in a frame slot is not modelled`,
+        );
+      }
+      const at = frameAccess(ins, base, off, bytes);
+      return at !== undefined ? { base: at, off: 0 } : { base: read(base), off };
+    };
+    const emitFpMemory = (ins: Instr) => {
+      const m = FP_MEMORY[ins.mnemonic];
+      const key = mipsEvenFpKey(ins.ops[0] ?? '');
+      if (fpu === undefined || key === null) {
+        emitOpaqueDest(ins);
+        return;
+      }
+      const { base, off } = fpAddress(ins, m.bytes, key);
+      const access = { kind: m.kind, mnemonic: ins.mnemonic, bytes: m.bytes, base, off };
+      if (m.kind === 'store') {
+        ops.push(fpMemoryOp(name, fpType, { ...access, value: read(key) }));
+        return;
+      }
+      const op = fpMemoryOp(name, fpType, access);
+      ops.push(op);
+      write(key, op.results[0]);
     };
     // `%lo` completes the address a `lui %hi` began. The pairing asks SSA — through `readVar`, not
     // `read`, which refuses a half — what `rHi` holds HERE, so a pair separated by unrelated

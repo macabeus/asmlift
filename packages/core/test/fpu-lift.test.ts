@@ -28,7 +28,7 @@ import { T } from '../src/ir/types';
 import { verify } from '../src/ir/verify';
 import { decompile, raiseRecovered } from '../src/pipeline';
 import { globalsFromContext, ownContextEntry, prototypesFromContext } from '../src/proto-context';
-import { MIPS_GCC, MIPS_IDO, PPC_MWCC, type TargetDescription, targetFor } from '../src/target';
+import { MIPS_GCC, MIPS_IDO, PPC_MWCC, TOOLCHAIN_TARGETS, type TargetDescription, targetFor } from '../src/target';
 import { run } from './float-interp';
 
 const lift = (sym: string, asm: string, target: TargetDescription = MIPS_IDO) => decompile(sym, asm, target).source;
@@ -609,7 +609,8 @@ describe('an entry block that heads a loop', () => {
 // GCC_KMC_TOOLCHAIN's flags from
 //   int st3(float a, float b, float *p, float *q){ *p = a * b; *q = a + b; return 2; }
 // it writes `$f0` and returns `v0`: a scan would read `$f0` as the result and return `a * b`,
-// dropping the `2`. The `swc1` still refuses here; the rule below is what a layer decoding it lands on.
+// dropping the `2`. The `swc1` is decoded (frontend/mips.ts `emitFpMemory`), and the rule below is
+// what it lands on.
 describe('the float return is read at each return', () => {
   const ST3 = objdump(
     'st3',
@@ -657,8 +658,10 @@ describe('the float return is read at each return', () => {
     expect(ops[0].type.kind).toBe('float');
   });
 
-  test('and the float store refuses, so it does not lift', () => {
-    expect(() => lift('st3', ST3, MIPS_GCC)).toThrow(/unmodelled floating-point instruction 'swc1'/);
+  test('and with the float store decoded, st3 lifts returning the int 2', () => {
+    expect(lift('st3', ST3, MIPS_GCC)).toBe(
+      's32 st3(float a0, float a1, float *a2, float *a3) {\n    *a2 = a0 * a1;\n    *a3 = a0 + a1;\n    return 2;\n}\n',
+    );
   });
 });
 
@@ -1802,5 +1805,235 @@ describe('constantLiteral reads a float load of a read-only constant as the lite
   test('a single in hand is the fconst of exactly its bits', () => {
     const literal = constantLiteral(T.f32(), 4, { bits: 'bf800000' }, MWCC);
     expect('op' in literal && literal.op.attrs.bits).toBe('bf800000');
+  });
+});
+
+// THE MIPS FLOAT LOADS AND STORES (frontend/mips.ts `emitFpMemory`, through `fpMemoryOp`). Each
+// listing is IDO 7.1 (`cc -O2 -mips2 -32 -non_shared -G 0`), KMC or gcc 2.7.2 (`gcc -O2 -G0 -mips3
+// -mgp32 -mfp32`) output, `objdump -dr` at address 0, of
+//   void cp(float *d, float *s){ *d = *s; }            void dcp(double *d, double *s){ *d = *s; }
+//   typedef struct { float x, y, z; } V;
+//   void add(V *r, V *a, V *b){ r->x = a->x + b->x; r->y = a->y + b->y; r->z = a->z + b->z; }
+//   extern float gv; float ldg(void){ return gv; }      void stg(float a){ gv = a; }
+describe('MIPS: the float loads and stores', () => {
+  const mipsAt = (
+    sym: string,
+    body: string,
+    target: TargetDescription,
+    options: Parameters<typeof decompile>[3] = {},
+  ) => decompile(sym, objdump(sym, body), target, options).source;
+  const voidProto = (sym: string) => ({ prototypes: { [sym]: { returnsVoid: true } } });
+  const KMC_GCC: [string, TargetDescription][] = [
+    ['gcc2.7.2kmc', MIPS_GCC],
+    ['gcc2.7.2', TOOLCHAIN_TARGETS['gcc2.7.2'].description],
+  ];
+
+  test.each<[string, TargetDescription, string]>([
+    ['ido7.1', MIPS_IDO, '   0:\tlwc1\t$f4,0(a1)\n   4:\tjr\tra\n   8:\tswc1\t$f4,0(a0)\n'],
+    ...KMC_GCC.map(([tc, t]): [string, TargetDescription, string] => [
+      tc,
+      t,
+      '   0:\tlwc1\t$f0,0(a1)\n   4:\tjr\tra\n   8:\tswc1\t$f0,0(a0)\n',
+    ]),
+  ])('a float copied between pointers is copied through two float * (%s)', (_tc, target, body) => {
+    expect(mipsAt('cp', body, target, voidProto('cp'))).toBe('void cp(float *a0, float *a1) {\n    *a0 = *a1;\n}\n');
+  });
+
+  test.each<[string, TargetDescription, string]>([
+    ['ido7.1', MIPS_IDO, '   0:\tldc1\t$f4,0(a1)\n   4:\tjr\tra\n   8:\tsdc1\t$f4,0(a0)\n'],
+    ...KMC_GCC.map(([tc, t]): [string, TargetDescription, string] => [
+      tc,
+      t,
+      '   0:\tldc1\t$f0,0(a1)\n   4:\tjr\tra\n   8:\tsdc1\t$f0,0(a0)\n',
+    ]),
+  ])('a double copied through ldc1/sdc1 is a double copy (%s)', (_tc, target, body) => {
+    expect(mipsAt('dcp', body, target, voidProto('dcp'))).toBe(
+      'void dcp(double *a0, double *a1) {\n    *a0 = *a1;\n}\n',
+    );
+  });
+
+  // A FUNCTION THAT ONLY MOVES FLOATS states its precision by the moves: without the loads and
+  // stores in the width table it would be `f?`, and `fpMemoryOp` refuses that.
+  test('the moves state the precision: a function of lwc1/swc1 alone is single, of ldc1/sdc1 double', () => {
+    const one = mipsAt(
+      'cp',
+      '   0:\tlwc1\t$f4,0(a1)\n   4:\tjr\tra\n   8:\tswc1\t$f4,0(a0)\n',
+      MIPS_IDO,
+      voidProto('cp'),
+    );
+    expect(one).toContain('float *a0');
+    const two = mipsAt(
+      'dcp',
+      '   0:\tldc1\t$f4,0(a1)\n   4:\tjr\tra\n   8:\tsdc1\t$f4,0(a0)\n',
+      MIPS_IDO,
+      voidProto('dcp'),
+    );
+    expect(two).toContain('double *a0');
+  });
+
+  const ADD_IDO =
+    '   0:\tlwc1\t$f4,0(a1)\n   4:\tlwc1\t$f6,0(a2)\n   8:\tadd.s\t$f8,$f4,$f6\n   c:\tswc1\t$f8,0(a0)\n' +
+    '  10:\tlwc1\t$f16,4(a2)\n  14:\tlwc1\t$f10,4(a1)\n  18:\tadd.s\t$f18,$f10,$f16\n  1c:\tswc1\t$f18,4(a0)\n' +
+    '  20:\tlwc1\t$f6,8(a2)\n  24:\tlwc1\t$f4,8(a1)\n  28:\tadd.s\t$f8,$f4,$f6\n  2c:\tjr\tra\n  30:\tswc1\t$f8,8(a0)\n';
+  const ADD_GCC =
+    '   0:\tlwc1\t$f0,0(a1)\n   4:\tlwc1\t$f2,0(a2)\n   8:\tadd.s\t$f0,$f0,$f2\n   c:\tswc1\t$f0,0(a0)\n' +
+    '  10:\tlwc1\t$f0,4(a1)\n  14:\tlwc1\t$f2,4(a2)\n  18:\tadd.s\t$f0,$f0,$f2\n  1c:\tswc1\t$f0,4(a0)\n' +
+    '  20:\tlwc1\t$f0,8(a1)\n  24:\tlwc1\t$f2,8(a2)\n  28:\tadd.s\t$f0,$f0,$f2\n  2c:\tjr\tra\n  30:\tswc1\t$f0,8(a0)\n';
+  const ADD_WANT =
+    'void add(float *a0, float *a1, float *a2) {\n    *a0 = *a1 + *a2;\n    a0[1] = a1[1] + a2[1];\n' +
+    '    a0[2] = a1[2] + a2[2];\n}\n';
+  test.each<[string, TargetDescription, string]>([
+    ['ido7.1', MIPS_IDO, ADD_IDO],
+    ...KMC_GCC.map(([tc, t]): [string, TargetDescription, string] => [tc, t, ADD_GCC]),
+  ])('three float members added through three pointers (%s)', (_tc, target, body) => {
+    expect(mipsAt('add', body, target, voidProto('add'))).toBe(ADD_WANT);
+  });
+
+  // KMC and gcc compute each sum in `$f0` and store it, so with no declaration the bytes do not
+  // decide whether `$f0` is also the result: the home refuses, and only the declaration lifts it.
+  test('…and without a declaration, a sum left in $f0 and stored leaves the return undecided', () => {
+    expect(() => mipsAt('add', ADD_GCC, MIPS_GCC)).toThrow(/whether it returns \$f0, v0 or nothing is not decided/);
+  });
+
+  // An object's relocations and symbols for a listing at 0: `[offset, type, symbol]`, each symbol
+  // `*UND*` (an `extern`).
+  const relocData = (sym: string, relocs: [number, string, string][]) =>
+    parseAsmData(
+      '',
+      ['RELOCATION RECORDS FOR [.text]:', 'OFFSET   TYPE              VALUE']
+        .concat(relocs.map(([o, t, r]) => `${o.toString(16).padStart(8, '0')} ${t.padEnd(18)}${r}`))
+        .join('\n'),
+      [
+        'SYMBOL TABLE:',
+        '00000000 l    d  .text\t00000040 .text',
+        `00000000 g     F .text\t00000040 ${sym}`,
+        ...[...new Set(relocs.map(([, , r]) => r))].map((r) => `00000000       O *UND*\t00000004 ${r}`),
+      ].join('\n'),
+      true,
+    );
+  // `extern float gv;`: `lui at,%hi(gv)` and `lwc1|swc1 $fN,%lo(gv)(at)`, the same on all three.
+  const gvData = (sym: string, [hi, lo]: number[]) =>
+    relocData(sym, [
+      [hi, 'R_MIPS_HI16', 'gv'],
+      [lo, 'R_MIPS_LO16', 'gv'],
+    ]);
+  const LDG = '   0:\tlui\tat,0x0\n   4:\tjr\tra\n   8:\tlwc1\t$f0,0(at)\n';
+  const STG = '   0:\tlui\tat,0x0\n   4:\tjr\tra\n   8:\tswc1\t$f12,0(at)\n';
+  test('an extern float global read into $f0 is the float its declaration returns', () => {
+    const own = { ownContextProto: { returns: 'float', params: [] as string[] } };
+    const asmData = gvData('ldg', [0, 8]);
+    expect(mipsAt('ldg', LDG, MIPS_IDO, { ...own, asmData })).toBe('float ldg(void) {\n    return *(float *)&gv;\n}\n');
+    expect(
+      mipsAt('ldg', LDG, MIPS_IDO, { ...own, asmData, contextGlobals: globalsFromContext('extern float gv;', 'c') }),
+    ).toBe('float ldg(void) {\n    return gv;\n}\n');
+  });
+
+  // A float only a load wrote is no return proof (`readFloatHome`): the bytes are also a discarded
+  // volatile read in a void function.
+  test('…and with no declaration, a float only loaded into $f0 leaves the return undecided', () => {
+    expect(() => mipsAt('ldg', LDG, MIPS_IDO, { asmData: gvData('ldg', [0, 8]) })).toThrow(
+      /whether it returns \$f0, v0 or nothing is not decided/,
+    );
+  });
+
+  test('a float argument stored to an extern float global', () => {
+    expect(mipsAt('stg', STG, MIPS_GCC, { ...voidProto('stg'), asmData: gvData('stg', [0, 8]) })).toBe(
+      'void stg(float a0) {\n    *(float *)&gv = a0;\n}\n',
+    );
+  });
+
+  // A `%lo` FLOAT LOAD FROM WHERE A COMPILER KEEPS ITS LITERALS refuses. IDO 7.1's
+  // `float k(float a){ return a * 2.7f; }` loads the literal from the `.rodata` section symbol; a
+  // Splat tree names the same word with a plain `D_` name no symbol table places.
+  test('a float loaded from .rodata, or from a symbol no table places, may be a literal and refuses', () => {
+    const k = '   0:\tlui\tat,0x0\n   4:\tlwc1\t$f4,0(at)\n   8:\tjr\tra\n   c:\tmul.s\t$f0,$f12,$f4\n';
+    const asmData = parseAsmData(
+      '',
+      'RELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n' +
+        '00000000 R_MIPS_HI16       .rodata\n00000004 R_MIPS_LO16       .rodata\n',
+      'SYMBOL TABLE:\n00000000 l    d  .rodata\t00000010 .rodata\n00000000 g     F .text\t00000010 k\n',
+      true,
+    );
+    expect(() => mipsAt('k', k, MIPS_IDO, { asmData })).toThrow(
+      /'lwc1' at 0x4 loads a float from the section '\.rodata', which may be a compiler's float literal/,
+    );
+    const lit = splat('kl', [
+      'lui         $at, %hi(D_80001000)',
+      'lwc1        $ft0, %lo(D_80001000)($at)',
+      'jr          $ra',
+      'mul.s       $fv0, $fa0, $ft0',
+    ]);
+    expect(() => decompile('kl', lit, MIPS_IDO)).toThrow(
+      /loads a float from 'D_80001000', which no symbol table places in a section/,
+    );
+  });
+
+  // …while a STORE to the same kind of name lifts: a word the function writes is no literal.
+  test('a float stored through a %lo of a Splat name lifts: a store is never a literal', () => {
+    const st = splat('sl', [
+      'lui         $at, %hi(D_80001000)',
+      'jr          $ra',
+      'swc1        $fa0, %lo(D_80001000)($at)',
+    ]);
+    expect(decompile('sl', st, MIPS_IDO, voidProto('sl')).source).toBe(
+      'void sl(float a0) {\n    *(float *)&D_80001000 = a0;\n}\n',
+    );
+  });
+
+  // A FLOAT IN A FRAME SLOT declines, as on PowerPC. IDO 7.1 -O2 stores the unused arguments of
+  // `int dm(float a, float b){ float c = a * b; return 2; }` into their home words.
+  test('a float stored to a frame slot refuses', () => {
+    const dm = '   0:\tswc1\t$f12,0(sp)\n   4:\tswc1\t$f14,4(sp)\n   8:\tjr\tra\n   c:\tli\tv0,2\n';
+    expect(() => mipsAt('dm', dm, MIPS_IDO)).toThrow(
+      /'swc1' at 0x0 moves a float through the frame slot '0\(sp\)', and a float in a frame slot is not modelled/,
+    );
+  });
+
+  // A CALLEE-SAVED FPR SAVE is not a float local, and states no precision: af's
+  // Skin_Matrix_MulMatrix (IDO 7.1, single precision, no call) opens `sdc1 $f22,16(sp); sdc1
+  // $f20,8(sp)`. Counted as a double, it would read as "both precisions".
+  test('a prologue save of a callee-saved FPR refuses as that save, not as both precisions', () => {
+    const save =
+      '   0:\taddiu\tsp,sp,-16\n   4:\tsdc1\t$f20,8(sp)\n   8:\tlwc1\t$f20,0(a0)\n   c:\tswc1\t$f20,0(a1)\n' +
+      '  10:\tldc1\t$f20,8(sp)\n  14:\tjr\tra\n  18:\taddiu\tsp,sp,16\n';
+    const run = () => mipsAt('sv', save, MIPS_IDO, voidProto('sv'));
+    expect(run).toThrow(
+      /'sdc1' at 0x4 saves the callee-saved \$f20 to the frame slot '8\(sp\)' before the body names it/,
+    );
+    expect(run).not.toThrow(/both single and double precision/);
+  });
+
+  // A FLOAT LOAD OR STORE BESIDE A CALL refuses (`lowerJal`, which every function naming an FPU
+  // register reaches): IDO 7.1's `void ca(float *p){ g(*p); }` loads the argument in the `jal`'s
+  // delay slot, and `void cr(float *p){ *p = gf(); }` stores gf's `$f0` after it. Lifted, the first
+  // would drop the argument and the second would store a minted `$f0`.
+  test('a float loaded as a call argument, or stored from a call result, refuses', () => {
+    const ca =
+      '   0:\taddiu\tsp,sp,-24\n   4:\tsw\tra,20(sp)\n   8:\tjal\t0 <ca>\n   c:\tlwc1\t$f12,0(a0)\n' +
+      '  10:\tlw\tra,20(sp)\n  14:\taddiu\tsp,sp,24\n  18:\tjr\tra\n  1c:\tnop\n';
+    const caData = { asmData: relocData('ca', [[8, 'R_MIPS_26', 'g']]) };
+    expect(() => mipsAt('ca', ca, MIPS_IDO, { ...voidProto('ca'), ...caData })).toThrow(
+      /'lwc1' at 0xc uses the FPU and 'jal' at 0x8 makes a call/,
+    );
+    const cr =
+      '   0:\taddiu\tsp,sp,-24\n   4:\tsw\ts0,16(sp)\n   8:\tsw\tra,20(sp)\n   c:\tjal\t0 <cr>\n' +
+      '  10:\tmove\ts0,a0\n  14:\tswc1\t$f0,0(s0)\n  18:\tlw\tra,20(sp)\n  1c:\tlw\ts0,16(sp)\n' +
+      '  20:\tjr\tra\n  24:\taddiu\tsp,sp,24\n';
+    const crData = { asmData: relocData('cr', [[0xc, 'R_MIPS_26', 'gf']]) };
+    expect(() => mipsAt('cr', cr, MIPS_GCC, { ...voidProto('cr'), ...crData })).toThrow(
+      /'swc1' at 0x14 uses the FPU and 'jal' at 0xc makes a call/,
+    );
+  });
+
+  // AN INTEGER WORD THROUGH FP MEMORY: KMC compiles `void cv(float *p, int *q){ *p = (float)*q; }`
+  // to `lwc1 $f0,0(a1); cvt.s.w $f0,$f0` and `void tw(int *p, float *q){ *p = (int)*q; }` to
+  // `trunc.w.s $f2,$f0; swc1 $f2,0(a0)`. Neither is read as a float's bits: each refuses.
+  test('an integer word loaded by lwc1 or stored by swc1 refuses rather than move bits', () => {
+    const cv = '   0:\tlwc1\t$f0,0(a1)\n   4:\tcvt.s.w\t$f0,$f0\n   8:\tjr\tra\n   c:\tswc1\t$f0,0(a0)\n';
+    expect(() => mipsAt('cv', cv, MIPS_GCC, voidProto('cv'))).toThrow(
+      /reads \$f0 as an integer word, and it holds a float/,
+    );
+    const tw = '   0:\tlwc1\t$f0,0(a1)\n   4:\ttrunc.w.s\t$f2,$f0\n   8:\tjr\tra\n   c:\tswc1\t$f2,0(a0)\n';
+    expect(() => mipsAt('tw', tw, MIPS_GCC, voidProto('tw'))).toThrow(/'swc1' stores an FPU register that holds/);
   });
 });

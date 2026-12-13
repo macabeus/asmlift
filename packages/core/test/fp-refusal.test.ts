@@ -1,9 +1,10 @@
 // A refusal that names the floating-point REGISTER FILE, on the two ISAs that have one.
 //
-// asmlift lifts the single-precision ARITHMETIC of that file through the ABI's float homes, and
-// nothing else in it (`fpu-lift.test.ts` pins what lifts, `docs/floating-point.md` says what is
-// next). Every other instruction that touches the file declines — the doubles, the conversions, the
-// moves to and from memory and the integer file, the compares. What these tests pin is WHICH
+// asmlift lifts part of that file through the ABI's float homes — the arithmetic, the compares,
+// some conversions, the moves to and from the integer file, and the displacement loads and stores
+// (`fpu-lift.test.ts` pins what lifts, `docs/floating-point.md` says what is next). Every other
+// instruction that touches the file declines, and so does a decoded one naming the odd half of a
+// MIPS register pair, or an indexed or update PowerPC form. What these tests pin is WHICH
 // capability that decline names, because before `fpReg` the same missing file surfaced under three
 // different messages chosen by the SHAPE of the instruction rather than by the gap:
 //
@@ -52,7 +53,8 @@ describe('an instruction that touches the FPU is refused by the FILE it needs', 
     ['a MIPS conversion between the precisions', 'cvt.d.s\t$f6,$f4', '\\$f6, \\$f4', liftMips],
     // `ops[0]` is an FP register a destination-only test would also have caught — but the operand
     // this one must not lose is the SOURCE, and the two shapes below pin that.
-    ['a MIPS FPU load', 'lwc1\t$f0,0(a1)', '\\$f0', liftMips],
+    // the ODD half of a pair: an even `lwc1` is decoded (frontend/fpu.ts `fpMemoryOp`)
+    ['a MIPS FPU load of an odd half', 'lwc1\t$f1,0(a1)', '\\$f1', liftMips],
     // …AND THE REGISTER LIST IS A SET. `fmadd f1,f1,f2,f1` reads two registers and writes one of
     // them; an undeduped filter published `(f1, f1, f2)` in five markers of the committed
     // artifact, which reads as three registers in a file the reader is being told does not exist.
@@ -83,8 +85,8 @@ describe('…on BOTH MIPS dialects, which spell the same register two ways', () 
     ['numbered arithmetic', 'sqrt.d      $f0, $f12', '\\$f0, \\$f12'],
     // THE ABI SPELLING, which objdump never prints and the `af`/`marioparty3` trees use throughout.
     ['ABI-named arithmetic', 'sqrt.d      $ft2, $ft3', '\\$ft2, \\$ft3'],
-    ['an FPU load', 'lwc1        $fv0, 0($a1)', '\\$fv0'],
-    ['an FPU store, ahead of the store-class arm', 'swc1        $fa0, 0($a1)', '\\$fa0'],
+    // an even `lwc1`/`swc1` is decoded, so the load below names an odd half (`$fv0f` is `$f1`)
+    ['an odd-half FPU load', 'lwc1        $fv0f, 0($a1)', '\\$fv0f'],
     ['a conversion between the precisions', 'cvt.d.s     $fv0, $fs0', '\\$fv0, \\$fs0'],
     // THE ODD HALF OF A DOUBLE-PRECISION PAIR, whose o32 ABI name takes a trailing `f` — so the
     // DIGIT IS NOT LAST, and a predicate anchored `\d+$` matches none of these while matching every
@@ -268,8 +270,10 @@ describe('it is consulted ahead of the store-class arm', () => {
   // is true and names the wrong capability — the store is unmodelled BECAUSE the file is. Both go
   // red if the arm moves below it.
   test.each([
-    ['a MIPS FPU store', 'swc1\t$f0,144(v0)', '\\$f0', liftMips],
-    ['a MIPS double FPU store', 'sdc1\t$f0,8(v0)', '\\$f0', liftMips],
+    // the ODD half of a pair, because an even `swc1`/`sdc1` is decoded (frontend/fpu.ts
+    // `fpMemoryOp`): an odd one is what still reaches the arms, and the FP arm must still win
+    ['a MIPS FPU store of an odd half', 'swc1\t$f1,144(v0)', '\\$f1', liftMips],
+    ['a MIPS double FPU store of an odd half', 'sdc1\t$f3,8(v0)', '\\$f3', liftMips],
     // the INDEXED and UPDATE forms, which stay unmodelled: the displacement forms are decoded
     ['a PowerPC single store', 'stfsx   f1,r3,r4', 'f1', liftPpc],
     ['a PowerPC double store', 'stfdu   f31,48(r3)', 'f31', liftPpc],
