@@ -164,8 +164,9 @@ export function fpMemoryOp(name: string, fpType: IrType | null, access: FpAccess
  *     computed at run time (`mtc1 a1,$f12`, an argument arriving in a GPR, or a word loaded from
  *     memory) is a reinterpretation of whatever it holds, not a literal;
  *   - the function computes in single precision (`fpType` is `f32`). In a double function a word is
- *     half of a double (`mtc1 zero,$f1; mtc1 zero,$f0` is `0.0`), and a function of no stated
- *     precision states none for the literal either;
+ *     half of a double (`mtc1 zero,$f1; mtc1 zero,$f0` is `0.0`). A MIPS function whose only FPU
+ *     instructions move words states no precision by them, and is single where it moves one in
+ *     (frontend/mips.ts `movedInPrecision`);
  *   - the compiler reads the literal's spelling back as the same single
  *     (`compilerBehaviors.roundTripsFloatLiterals`, measured by compiling);
  *   - the single is finite: NaN and the infinities have no C literal.

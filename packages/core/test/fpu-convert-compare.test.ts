@@ -156,11 +156,15 @@ describe('which home a function returns in, once a float reaches the integer fil
     ).toBe('float fround(float a0) {\n    return (float)(s32)a0;\n}\n');
   });
 
-  // `mtc1 zero,$f0` is how the MIPS compilers return 0.0f: the word's bits as a float. In a function
-  // that states no precision the word stays a word (frontend/fpu.ts `singleLiteral`), and so does a
-  // word computed at run time, here the integer argument in a2.
+  // `mtc1 zero,$f0` is how the MIPS compilers return 0.0f: the word's bits as a float. A function
+  // whose only FPU instruction moves a word in is single (frontend/mips.ts `movedInPrecision`), so
+  // the constant is the literal (frontend/fpu.ts `singleLiteral`); a word computed at run time, here
+  // the integer argument in a2, stays a word.
   test('an integer word in the float home at a return refuses', () => {
-    expect(() => kmc('fz', '   0:\tmtc1\tzero,$f0\n   4:\tjr\tra\n   8:\tnop\n')).toThrow(
+    expect(kmc('fz', '   0:\tmtc1\tzero,$f0\n   4:\tjr\tra\n   8:\tnop\n')).toBe(
+      'float fz(void) {\n    return 0.0f;\n}\n',
+    );
+    expect(() => kmc('fw2', '   0:\tmtc1\ta0,$f0\n   4:\tjr\tra\n   8:\tnop\n')).toThrow(
       "$f0, the float return register, holds an integer word at a return that an 'mtc1' moved in",
     );
     const fw =

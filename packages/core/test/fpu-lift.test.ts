@@ -1153,6 +1153,44 @@ describe('MIPS: a constant word moved into a single-precision function is the li
   ] as const)('%s stays a word, which a float read refuses', (_what, body, target) => {
     expect(() => lift('w', objdump('w', body), target)).toThrow(/reads \$f4 as a float, and it holds an integer word/);
   });
+
+  // A FUNCTION WHOSE ONLY FPU INSTRUCTIONS MOVE WORDS states no precision by them, and is single
+  // where it moves one in (frontend/mips.ts `movedInPrecision`). Compiled from
+  //   float s11(int x){ if (x > 10) return 1.0f; if (x < -10) return -1.0f; return 0.0f; }
+  //   double d0(void){ return 0.0; }
+  // at the flags above.
+  const IDO_S11 = objdump(
+    's11',
+    '   0:\tslti\tat,a0,11\n   4:\tbnez\tat,18 <s11+0x18>\n   8:\tlui\tat,0x3f80\n   c:\tmtc1\tat,$f0\n' +
+      '  10:\tjr\tra\n  14:\tnop\n  18:\tslti\tat,a0,-10\n  1c:\tbeqz\tat,30 <s11+0x30>\n  20:\tlui\tat,0xbf80\n' +
+      '  24:\tmtc1\tat,$f0\n  28:\tjr\tra\n  2c:\tnop\n  30:\tmtc1\tzero,$f0\n  34:\tnop\n  38:\tjr\tra\n  3c:\tnop\n',
+  );
+  const KMC_S11 = objdump(
+    's11',
+    '   0:\tslti\tv0,a0,11\n   4:\tbnez\tv0,1c <s11+0x1c>\n   8:\tslti\tv0,a0,-10\n   c:\tlui\tat,0x3f80\n' +
+      '  10:\tmtc1\tat,$f0\n  14:\tj\t30 <s11+0x30>\n  18:\tnop\n  1c:\tlui\tat,0xbf80\n  20:\tmtc1\tat,$f0\n' +
+      '  24:\tbnez\tv0,30 <s11+0x30>\n  28:\tnop\n  2c:\tmtc1\tzero,$f0\n  30:\tjr\tra\n  34:\tnop\n',
+  );
+  test.each([
+    ['IDO', IDO_S11, MIPS_IDO],
+    ['KMC', KMC_S11, MIPS_GCC],
+  ] as const)('%s: a function of literals only is single, and returns them', (_tc, listing, target) => {
+    const { source, sfn } = decompile('s11', listing, target);
+    expect(source).toMatch(/^float s11\(s32 a0\)/);
+    for (const x of [-2147483648, -100, -11, -10, 0, 10, 11, 2147483647]) {
+      expect(Object.is(run(sfn, [x]), x > 10 ? 1 : x < -10 ? -1 : 0), `s11(${x})`).toBe(true);
+    }
+  });
+
+  test.each([
+    // a double literal's high word goes into the odd register, whose `mtc1` refuses
+    ['IDO', '   0:\tmtc1\tzero,$f1\n   4:\tmtc1\tzero,$f0\n   8:\tjr\tra\n   c:\tnop\n', /mtc1.*\(\$f1\)/],
+    ['KMC', '   0:\tmtc1\tzero,$f0\n   4:\tmtc1\tzero,$f1\n   8:\tjr\tra\n   c:\tnop\n', /mtc1.*\(\$f1\)/],
+    // handwritten: a word from an argument is no literal, and the return refuses it
+    ['a word moved in', '   0:\tmtc1\ta0,$f0\n   4:\tjr\tra\n   8:\tnop\n', /holds an integer word at a return/],
+  ] as const)('%s: a function of word moves that is no single literal still refuses', (_what, body, refusal) => {
+    expect(() => lift('d0', objdump('d0', body))).toThrow(refusal);
+  });
 });
 
 // A WRITE INTO THE FLOAT HOME THAT ONLY A RETURN READS is the float result (frontend/fpu.ts

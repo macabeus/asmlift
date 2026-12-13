@@ -1202,7 +1202,9 @@ So it was built downwards, and each level is a layer that document prices.
 of any width, so every pass that tests `kind === 'int'` must SKIP it, and a new kind is what makes it
 skip. Its width says single or double, or, where null (`T.fUnstated`, IR text `f?`), that no
 instruction of the function states one: PowerPC's `fneg` and `fmr` are one instruction for both, so
-a function of only those compiles to one object whichever the source declared. The three widths are
+a function of only those compiles to one object whichever the source declared. On MIPS every FPU
+instruction but the moves states one, and a function whose `mtc1` moves a word in is single
+(`frontend/mips.ts` `movedInPrecision`): a double's high word would need an odd register. The three widths are
 three types, so a float op mixing them fails verify. The arithmetic is `fadd`/`fsub`/`fmul`/`fdiv`/`fneg`, and a
 literal is `fconst` (its IEEE bit pattern: sixteen hex digits into an `f64`, eight into an `f32`,
 which C prints with an `f` suffix so no conversion narrows a double), for the

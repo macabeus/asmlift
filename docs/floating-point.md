@@ -382,10 +382,14 @@ fewest digits that read back as the same single, with an `f` suffix (`ir/float-b
 `floatLiteral`): compiled, 1000 single patterns spelled so read back bit for bit on all three
 compilers (`compilerBehaviors.roundTripsFloatLiterals`). It is §3's carrier decode only where the
 word is not a constant, and those still refuse: a word computed at run time (`mtc1 a1,$f12`, a float
-argument arriving in a GPR), a word in a double function (half of a double), a function of no
-stated precision, NaN and the infinities. A word read of the register (`mfc1`, `cvt.s.w`) still
-finds the word. Rows: `flit1`, `flitz`, `flitk` on the three MIPS toolchains (`flitk` declines on
-IDO, whose `0.1f` is a `.rodata` literal).
+argument arriving in a GPR), a word in a double function (half of a double), NaN and the
+infinities. A function whose only FPU instructions move words states no precision by them, and is
+single where it moves one in (`frontend/mips.ts` `movedInPrecision`), so
+`float sg(int x){ return x > 0 ? 1.0f : 0.0f; }` lifts; a double literal still refuses, because
+its high word goes into the odd register of the pair (`mtc1 zero,$f1`), which the frontend does
+not model. A word read of the register (`mfc1`, `cvt.s.w`) still finds the word. Rows: `flit1`,
+`flitz`, `flitk`, `flitsel` on the three MIPS toolchains (`flitk` declines on IDO, whose `0.1f`
+is a `.rodata` literal).
 
 With the literal, the floats of `af:get_percent` reach compares (`1.0f` is compared AND returned), so
 no value at a return is computed only to be returned, and the row has no declaration of its own. The

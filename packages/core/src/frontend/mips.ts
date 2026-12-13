@@ -24,7 +24,7 @@ import { ownArgumentWordsOn, ownLeadingWordParamsOn } from '../aggregate';
 import { constWord } from '../ir/bits';
 import { type Block, Fn, Op, Successor, Value, mkOp, mkValue } from '../ir/core';
 import { NEGATED_FCMP, NEGATED_ICMP, type Opcode } from '../ir/opcodes';
-import { T } from '../ir/types';
+import { type IrType, T, typeEquals } from '../ir/types';
 import { type Prototypes, declaresVoidReturn, ownReturnWidth, wordsOf } from '../proto';
 import type { ContextGlobals } from '../proto-context';
 import type { SymbolMap } from '../symbols';
@@ -224,6 +224,21 @@ function homeTouchesOf(home: string, list: readonly Instr[], literals: ReadonlyS
     }
   }
   return touches;
+}
+
+/** The precision of a function its FPU instructions state (`fpPrecision`), and SINGLE where they
+ *  state none and some `mtc1` moves a word in. Every MIPS FPU instruction but the moves names its
+ *  precision, so a function that only moves words, `float sg(int x){ return x > 0 ? 1.0f : 0.0f; }`
+ *  (`lui at,0x3f80; mtc1 at,$f0` and `mtc1 zero,$f0`), states none, and its literals would stay words
+ *  (frontend/fpu.ts `singleLiteral`). A word moved in makes it a single: a double is two words, and
+ *  the high one goes into the ODD register of the pair, whose `mtc1` this frontend refuses (IDO 7.1,
+ *  KMC and gcc 2.7.2 compile `double d0(void){ return 0.0; }` to `mtc1 zero,$f1` and `mtc1
+ *  zero,$f0`). A word that is no constant still refuses where a float read finds it (§3's carrier
+ *  decode, `docs/floating-point.md`). */
+function movedInPrecision(stated: IrType | null, instrs: readonly Instr[]): IrType | null {
+  return stated !== null && typeEquals(stated, T.fUnstated()) && instrs.some((ins) => ins.mnemonic === 'mtc1')
+    ? T.f32()
+    : stated;
 }
 
 const isZero = (r: string) => r === 'zero' || r === '$0';
@@ -1683,7 +1698,10 @@ function liftOnce(
   // its first use, while `saveSlots` below fills progressively. The function's own declaration
   // bounds the argument registers (`ownArgumentWordsOn`): KMC and gcc 2.7.2 home a local in a2/a3
   // past a two-parameter one.
-  const fpType = fpPrecision(instrs, (m) => FP_ARITH[m]?.width ?? FP_CONVERT[m]?.width ?? FP_COMPARE[m]?.width);
+  const fpType = movedInPrecision(
+    fpPrecision(instrs, (m) => FP_ARITH[m]?.width ?? FP_CONVERT[m]?.width ?? FP_COMPARE[m]?.width),
+    instrs,
+  );
   const savedRegs = prologueSavedRegs(
     [...blocks[0].body, ...(blocks[0].delay ? [blocks[0].delay] : [])],
     target,
