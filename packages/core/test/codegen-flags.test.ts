@@ -171,7 +171,7 @@ describe('targetFor', () => {
     expect(behaviors.deletesRedundantStores === true).toBe(deletes);
   });
 
-  // …and one more: the MIPS compilers leave no float write into a register unread from `-O1`
+  // …and one more: the MIPS compilers leave no write into the float return register unread from `-O1`
   // (target.ts `leavesNoUnreadFloatReturnWriteAt`), and mwcc does not declare it at any level.
   test.each([
     ['ido7.1', ['-mips2', '-O2', '-g3'], true],

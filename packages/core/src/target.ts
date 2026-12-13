@@ -2311,7 +2311,8 @@ export const MIPS_GCC: TargetDescription = {
     contractsFloatProducts: false,
     // COMPILED on both toolchains this description serves: the 1000 single patterns at the field
     roundTripsFloatLiterals: true,
-    // KMC at `-O2` and gcc 2.7.2 at `-O1` (the field); cleared at `-O0` (`leavesNoUnreadFloatReturnWriteAt`)
+    // KMC at `-O2` and gcc 2.7.2 at `-O1` (the field); cleared at `-O0`
+    // (`leavesNoUnreadFloatReturnWriteAt`)
     leavesNoUnreadFloatReturnWrite: true,
     coalesceLoopInit: true,
     preserveDivergentBranchSense: true,
@@ -2756,8 +2757,9 @@ export function deletesDeadLibcallsAt(level: string | undefined): boolean {
 }
 
 /** Does a MIPS compiler at optimisation level `level` (the profile's `O` slot) leave no write into
- *  the float return register unread (`compilerBehaviors.leavesNoUnreadFloatReturnWrite`)? At `-O1` and above, where
- *  IDO 7.1, KMC and gcc 2.7.2 were compiled; not at `-O0`, nor where no `O` slot says a level. */
+ *  the float return register unread (`compilerBehaviors.leavesNoUnreadFloatReturnWrite`)? At `-O1`
+ *  and above, where IDO 7.1, KMC and gcc 2.7.2 were compiled; not at `-O0`, nor where no `O` slot
+ *  says a level. */
 export function leavesNoUnreadFloatReturnWriteAt(level: string | undefined): boolean {
   return level !== undefined && Number(/^\d+/.exec(level)?.[0] ?? 0) >= 1;
 }

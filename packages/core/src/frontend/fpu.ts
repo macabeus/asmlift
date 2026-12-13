@@ -394,9 +394,9 @@ export function floatLeavesFile(blocks: readonly Block[]): boolean {
  *  function WROTE there (`HomeAtReturn.wrote`). Every float such a function computes reaches nothing
  *  but another float op or a return, and is work the compiler deletes when dead, so if it returned
  *  no float every float it computed would be dead, and an optimizing compiler leaves no dead write
- *  in the float return register. The home is then the result at EVERY return: a path that leaves it alone returns the
- *  float argument that arrived there, or refuses by `fpuArgSlots`' rule 1 where none does (`$f0`),
- *  and a word in it refuses (`settleReturnHome`).
+ *  in the float return register. The home is then the result at EVERY return: a path that leaves it
+ *  alone returns the float argument that arrived there, or refuses by `fpuArgSlots`' rule 1 where
+ *  none does (`$f0`), and a word in it refuses (`settleReturnHome`).
  *
  *  WHERE ONE DOES, the home is read only where it holds a float on every path into every return, and
  *  the reading is weighed against the integer home's (`settleReturnHome`). */
@@ -444,9 +444,10 @@ export function readFloatHome(
 export type HomeTouch = { readonly kind: 'write'; readonly deletable: boolean } | { readonly kind: 'read' };
 
 /** A WRITE INTO THE FLOAT HOME THAT ONLY A RETURN READS is the float result, on a compiler that
- *  leaves no write into the float return register unread (`compilerBehaviors.leavesNoUnreadFloatReturnWrite`,
- *  which `readFloatHome` checks before asking this): were the function to return no float, that write
- *  would be dead, and the compiler would not have emitted it.
+ *  leaves no write into the float return register unread
+ *  (`compilerBehaviors.leavesNoUnreadFloatReturnWrite`, which `readFloatHome` checks before asking
+ *  this): were the function to return no float, that write would be dead, and the compiler would not
+ *  have emitted it.
  *  This is the proof `computedOnlyToReturn` cannot give where a float leaves the file and the value
  *  is also compared: the SSA names one value for `mov.s $f0,$f2` and `$f2`, so the copy's own reader,
  *  the return, is lost in the value's others. IDO 7.1 compiles `float q(float a, float b){ float d
