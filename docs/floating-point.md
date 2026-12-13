@@ -386,17 +386,21 @@ Typing the address alone does not make the C right. Recovery now types a base ev
 moves one stated float `T.ptr(<float>)` (`raise/recover.ts` `floatPointees`). A base that moves an
 integer at one offset and a float at another is two members, not an `s32` array: struct recovery
 (`raise/structs.ts`) types each member the value it moves, so `{ s32 field_0; float field_4; }` and
-rule 4 admits the float through its member. One cell moved both as a float and as an integer is two
-views that recovery declares only by width, and an array a runtime index reaches keeps the integer
-pointee; rule 4 refuses the float access through either. But the
+rule 4 admits the float through its member. An array a runtime index reaches is typed the same way:
+when every element it moves is one float (`aload`/`astore`), its base is that float's pointer and
+rule 4 admits the element. One cell moved both as a float and as an integer is two views that
+recovery declares only by width; rule 4 refuses the float access through it. But the
 L3 access node carried only width and sign, and the C backend re-derived an integer pointee from them,
 so a decode with that typing alone printed `*(s32 *)&g <= *(s32 *)&h` for two declared float globals
 (marioparty4 `fn_1_3990`, compiled and scored 5/13). The `index` node now states `float`
 (`l3/ast.ts`), stamped at the structure seam from the op's float result or value, and every reader
 that rebuilds the element type from width and sign (`scalarTypeForAccess`, `derefStrideOk`,
 `exprCType`, `legalizedIndexBase`, the contracts, Pascal, `l3/volstore.ts`) takes it, so such a cell is
-read through `float *` or `double *` where its base does not already point at that float. A bare
-global is spelled only where a declaration states the float of the access width
+read through `float *` or `double *` where its base does not already point at that float. A float
+pointee's element size is its width (`l3/typing.ts` `ptrElemBytes`), so a `float *` advanced by
+twelve bytes prints `p + 3` rather than a byte sum through `u8 *`; `derefStrideOk` lets an integer
+access stride only an integer or pointer element, so an integer word through `float *` still takes
+the cast. A bare global is spelled only where a declaration states the float of the access width
 (`structure/declared-storage.ts` `floatScalarDeclared`); the lift's own declaration of a name nothing
 declares is an integer, so there the cell is `*(float *)&g`. Every other spelling — a local, a
 member, a global — must be typed that very float, or the structurer declines
