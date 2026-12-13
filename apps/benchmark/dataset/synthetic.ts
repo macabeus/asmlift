@@ -3101,6 +3101,43 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'],
     ...(ctx ? { ctx } : {}),
   })),
+  // A SINGLE LITERAL OUT OF mwcc's CONSTANT POOL (core frontend/ppc.ts `poolLiteral`): mwcc loads every
+  // float constant from an anonymous pool entry `@N`, which an `lfs` reads as the literal its bytes
+  // spell. With small data on (every build's flags here) the entry is in `.sdata2`, read by `lfs
+  // fN,@N@sda21(0)`; `flitlis` turns small data off, so the entry is in `.rodata` and read through the
+  // `@l` half of a `lis` (`-sdata 0 -sdata2 0`, ac-decomp's flags). `flitstr` returns the address of a
+  // string mwcc pools the same way, which no C source names: it stays declined.
+  ...(
+    [
+      [['mwcc_242_81'], undefined],
+      [['mwcc_233_163n', 'mwcc_247_107'], MWCC_O4P],
+    ] as const
+  ).flatMap(([toolchains, cflags]): SynthSpec[] =>
+    (
+      [
+        ['flitret', 'float flitret(void){ return 1.0f; }', 'float flitret(void);', ['float']],
+        ['flitk', 'float flitk(float a){ return a*0.1f; }', 'float flitk(float);', ['float', 'arithmetic']],
+        ['flitz', 'int flitz(float a){ return a<0.0f; }', 'int flitz(float);', ['float', 'compare']],
+        ['flitst', 'void flitst(float *p){ *p = 2.5f; }', 'void flitst(float *);', ['float', 'pointer', 'store']],
+        ['flitstr', 'const char *flitstr(void){ return "pool"; }', 'const char *flitstr(void);', ['pointer']],
+      ] as const
+    ).map(([sym, src, ctx, features]): SynthSpec => ({
+      sym,
+      src,
+      features: [...features],
+      toolchains: [...toolchains],
+      ...(cflags ? { cflags } : {}),
+      ctx,
+    })),
+  ),
+  {
+    sym: 'flitlis',
+    src: 'float flitlis(float a){ return a*0.1f; }',
+    features: ['float', 'arithmetic'],
+    toolchains: ['mwcc_242_81'],
+    cflags: [...MWCC_O4P, '-sdata', '0', '-sdata2', '0'],
+    ctx: 'float flitlis(float);',
+  },
   // agbcc's single-precision runtime (core runtime-helpers.ts AGBCC_RUNTIME_HELPERS): `__negsf2`
   // folds to a negation, `__fixsfsi` to the cast (`fconv`); and a helper whose result reaches only a
   // GUESSED call is that call's argument, agbcc from -O1 deleting a helper call nothing reads (core
