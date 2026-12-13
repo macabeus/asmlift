@@ -3143,7 +3143,8 @@ export const SYNTHETIC: SynthSpec[] = [
   // members of a struct, an extern float global read and written through `%hi`/`%lo`, and the
   // three-member add af's `xyz_t_add` is. `fldtw` and `fldcv` are the integer words KMC and gcc
   // 2.7.2 move through FP memory (`trunc.w.s` + `swc1`, `lwc1` + `cvt.s.w`; frontend/mips.ts
-  // `wordMoves`), which IDO moves through the integer file instead.
+  // `wordMoves`), which IDO moves through the integer file instead. Each returns nothing, which the
+  // `proto` says: IDO leaves `fldglob`'s global address in `v0`.
   ...(
     [
       ['fldcp', 'void fldcp(float *d, float *s){ *d = *s; }', 'void fldcp(float *d, float *s);', ['pointer']],
@@ -3191,6 +3192,7 @@ export const SYNTHETIC: SynthSpec[] = [
     features: ['float', 'memory', 'load', 'store', ...features],
     toolchains: ['ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'],
     ctx,
+    proto: { [sym]: { returnsVoid: true } },
   })),
   // agbcc's single-precision runtime (core runtime-helpers.ts AGBCC_RUNTIME_HELPERS): `__negsf2`
   // folds to a negation, `__fixsfsi` to the cast (`fconv`); and a helper whose result reaches only a
