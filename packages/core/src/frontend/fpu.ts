@@ -338,12 +338,19 @@ export function floatHomeAt(
 }
 
 /** The ops whose float result is work an optimizing compiler deletes when nothing reads it: the
- *  arithmetic, a constant, and the conversions into a float and between the precisions. */
+ *  arithmetic, a constant, and the conversions into a float and between the precisions. The one
+ *  list both return proofs read: `floatLeavesFile` over the IR, and a frontend's touches of the home
+ *  for `homeWritesOnlyReturned` through `deletableFloatWork`. */
 const DELETABLE_FLOAT_WORK: ReadonlySet<string> = new Set([
   ...FLOAT_OPS,
   ...INT_TO_FLOAT,
   ...Object.keys(FLOAT_RESIZE),
 ]);
+
+/** Whether the op a frontend decodes a write of a float register to is work an optimizing compiler
+ *  deletes when nothing reads it (`DELETABLE_FLOAT_WORK`), or a `copy` between float registers,
+ *  which the IR folds away and is as deletable as the value it moves. */
+export const deletableFloatWork = (opcode: string): boolean => opcode === 'copy' || DELETABLE_FLOAT_WORK.has(opcode);
 
 /** The ops whose float operand stays in the FPU file: the arithmetic, and the conversions between
  *  the precisions, whose result is again a float in an FPU register. */
@@ -396,14 +403,23 @@ export interface FloatHomeReading {
   readonly leaves: boolean;
   readonly carries: boolean;
   /** whether every write into the float home that reaches a return is float work nothing but the
-   *  return reads (`homeWritesOnlyReturned`), on a compiler that deletes such a write when dead */
+   *  return reads (`homeWritesOnlyReturned` over the frontend's `HomeWrites`) */
   readonly onlyReturned: boolean;
+}
+/** A function's touches of the float home, block by block, for `homeWritesOnlyReturned`: what a
+ *  frontend hands `readFloatHome` only where that proof holds at all, on a compiler that deletes a
+ *  float write nothing reads (`compilerBehaviors.deletesUnreadFloatWrites`) and in a function whose
+ *  every write of the home it places (a call's it does not). */
+export interface HomeWrites {
+  readonly touches: readonly (readonly HomeTouch[])[];
+  readonly preds: readonly (readonly number[])[];
+  readonly returns: readonly number[];
 }
 export function readFloatHome(
   rule: ReturnHomeRule,
   homes: readonly HomeAtReturn[],
   blocks: readonly Block[],
-  onlyReturned = false,
+  writes?: HomeWrites,
 ): FloatHomeReading {
   const leaves = floatLeavesFile(blocks);
   if (rule.home !== 'undecided') {
@@ -412,7 +428,7 @@ export function readFloatHome(
   return {
     leaves,
     carries: leaves ? homes.every((h) => h.every && h.defs.every(isFloat)) : homes.some((h) => h.wrote),
-    onlyReturned,
+    onlyReturned: writes !== undefined && homeWritesOnlyReturned(writes.touches, writes.preds, writes.returns),
   };
 }
 

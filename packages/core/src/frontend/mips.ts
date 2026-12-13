@@ -21,6 +21,7 @@
 // compares (`sltu`/`sltiu`) lower to `icmp_ult`; recover types their operands u32 so the backend
 // re-emits `sltu` (the operator is the same `<` — the signedness lives in the operand types).
 import { ownArgumentWordsOn, ownLeadingWordParamsOn } from '../aggregate';
+import { constWord } from '../ir/bits';
 import { type Block, Fn, Op, Successor, Value, mkOp, mkValue } from '../ir/core';
 import { NEGATED_FCMP, NEGATED_ICMP, type Opcode } from '../ir/opcodes';
 import { T } from '../ir/types';
@@ -48,10 +49,10 @@ import {
   type HomeTouch,
   type ReturnHomeRule,
   carryFloatHome,
+  deletableFloatWork,
   floatHomeAt,
   fpPrecision,
   fpuArgSlots,
-  homeWritesOnlyReturned,
   readFloatHome,
   refuseBothPrecisions,
   refuseFpWordCrossings,
@@ -199,9 +200,9 @@ function fpPairKey(tok: string): string | null {
 }
 
 /** Every touch of the float return register `home` (either half) by `list`, in order, for
- *  frontend/fpu.ts `homeWritesOnlyReturned`. A write is DELETABLE where it is float work: the
- *  arithmetic or a copy, a conversion into a float, or an `mtc1` that wrote a single literal
- *  (`literals`). A compare, an `mfc1` and a store read the home; any other instruction naming it
+ *  frontend/fpu.ts `homeWritesOnlyReturned`. A write is DELETABLE where the op it decodes to is float
+ *  work (frontend/fpu.ts `deletableFloatWork`, the list `floatLeavesFile` reads too): the arithmetic
+ *  or a copy, a conversion into a float, or an `mtc1` that wrote a single literal (`literals`). A compare, an `mfc1` and a store read the home; any other instruction naming it
  *  reads it and writes something no compiler deletes for being unread, which only answers no more. */
 function homeTouchesOf(home: string, list: readonly Instr[], literals: ReadonlySet<Instr>): HomeTouch[] {
   const touches: HomeTouch[] = [];
@@ -217,11 +218,8 @@ function homeTouchesOf(home: string, list: readonly Instr[], literals: ReadonlyS
       touches.push({ kind: 'read' });
     }
     if (!reads && (dst === -1 || at.includes(dst))) {
-      const deletable =
-        dst !== -1 &&
-        (FP_ARITH[m] !== undefined ||
-          (FP_CONVERT[m] !== undefined && FP_CONVERT[m].op !== 'fptosi') ||
-          literals.has(ins));
+      const op = literals.has(ins) ? 'fconst' : (FP_ARITH[m] ?? FP_CONVERT[m])?.op;
+      const deletable = dst !== -1 && op !== undefined && deletableFloatWork(op);
       touches.push({ kind: 'write', deletable });
     }
   }
@@ -2147,33 +2145,14 @@ function liftOnce(
   /** The `mtc1`s that wrote a single literal (`emitFpMove`), whose write of the float home is float
    *  work a compiler deletes when nothing reads it (`homeTouchesOf`). */
   const literalMoves = new Set<Instr>();
-  /** The constant a word holds, where the ops that built it say: a `li`, a `lui` and the `ori` or
-   *  `addiu` that completes it, or `$zero`. Undefined for any other word. */
-  const constantWord = (v: Value): number | undefined => {
-    const def = (x: Value): Op | undefined => {
-      for (const b of irBlocks) {
-        const op = b.ops.find((o) => o.results.includes(x));
-        if (op !== undefined) {
-          return op;
-        }
-      }
-      return undefined;
-    };
-    const valueOf = (x: Value, depth: number): number | undefined => {
-      const op = def(x);
-      if (op?.opcode === 'const' && typeof op.attrs.value === 'number') {
-        return op.attrs.value | 0;
-      }
-      if (depth > 0 && (op?.opcode === 'or' || op?.opcode === 'add') && op.operands.length === 2) {
-        const [a, b] = op.operands.map((o) => valueOf(o, depth - 1));
-        if (a !== undefined && b !== undefined) {
-          return op.opcode === 'or' ? a | b : (a + b) | 0;
-        }
-      }
-      return undefined;
-    };
-    return valueOf(v, 1);
-  };
+  /** The constant a word holds, where the ops that built it say (ir/bits.ts `constWord`: a `li`, a
+   *  `lui` and the `ori` or `addiu` that completes it, `$zero`), over the ops filled so far.
+   *  Undefined for any other word. */
+  const constantWord = (v: Value): number | undefined =>
+    constWord(
+      { defs: new Map(irBlocks.flatMap((b) => b.ops.flatMap((o) => o.results.map((r) => [r, o] as const)))) },
+      v,
+    ) ?? undefined;
   const fillBlock = (b: MipsBlock, bi: number) => {
     const ops = irBlocks[bi].ops;
     // A case target of an elided dispatch is entered with what the idiom left in its registers.
@@ -3575,27 +3554,25 @@ function liftOnce(
   // What the float home holds at each return, and, where `readFloatHome` says the home is read at
   // each return, that float — read now, before the SSA is finished.
   const homes = fpu ? returns.map(({ bi }) => floatHomeAt(ssa, fpu.returnReg, bi)) : [];
-  // Whether every write into the float home that reaches a return is float work only the return
-  // reads, which proves the float result on a compiler that deletes such a write when dead
-  // (frontend/fpu.ts `homeWritesOnlyReturned`). A call's write of the home is placed nowhere here,
-  // so a function that calls answers no.
-  const onlyReturned =
-    fpu !== undefined &&
-    homeRule.home === 'undecided' &&
-    target.compilerBehaviors.deletesUnreadFloatWrites === true &&
-    !instrs.some(isCallInstr) &&
-    homeWritesOnlyReturned(
-      blocks.map((b) =>
-        homeTouchesOf(
-          fpu.returnReg,
-          [...b.body, ...(b.branch ? [b.branch] : []), ...(b.delay ? [b.delay] : [])],
-          literalMoves,
-        ),
-      ),
-      preds,
-      returns.map(({ bi }) => bi),
-    );
-  const reading = fpu ? readFloatHome(homeRule, homes, irBlocks, onlyReturned) : undefined;
+  // Every touch of the float home, for `readFloatHome` to prove the float result from the writes
+  // only a return reads (frontend/fpu.ts `homeWritesOnlyReturned`), on a compiler that deletes such a
+  // write when dead. A call's write of the home is placed nowhere here, so a function that calls
+  // hands none.
+  const homeWrites =
+    fpu !== undefined && target.compilerBehaviors.deletesUnreadFloatWrites === true && !instrs.some(isCallInstr)
+      ? {
+          touches: blocks.map((b) =>
+            homeTouchesOf(
+              fpu.returnReg,
+              [...b.body, ...(b.branch ? [b.branch] : []), ...(b.delay ? [b.delay] : [])],
+              literalMoves,
+            ),
+          ),
+          preds,
+          returns: returns.map(({ bi }) => bi),
+        }
+      : undefined;
+  const reading = fpu ? readFloatHome(homeRule, homes, irBlocks, homeWrites) : undefined;
   carryFloatHome(reading, returns, (bi) => readVar(fpu!.returnReg, bi));
   if (pairReturnAt !== undefined && returns.some(({ op }) => op.operands.some((v) => v.type.kind !== 'float'))) {
     refusePairReturn(pairReturnAt);
