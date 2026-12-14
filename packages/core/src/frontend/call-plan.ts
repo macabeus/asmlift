@@ -160,11 +160,11 @@ export interface CallDeclarations {
   readonly callClobbers: readonly string[];
   /** whether no callee entry declares the function under lift, so a call to itself is lowered at a
    *  guessed arity, and its printed definition is the only declaration that call has
-   *  (call-arity.ts `sizeCallsToItself`). Its OWN declaration alone declares no call: a C++
-   *  function's context entry is found by its mangled symbol for the lift only (proto-context.ts
-   *  `cppOwnPrototypes`), and ac-decomp's `CpubufProcess__F13DSPBUF_EVENTS`, whose own entry takes
-   *  one `DSPBUF_EVENTS`, guessed its calls to itself at three and seven arguments under its
-   *  one-parameter definition. */
+   *  (call-arity.ts `sizeCallsToItself`). Its OWN declaration alone declares no call: the context's
+   *  own entry is the lift's and never a callee's (proto-context.ts `withContextPrototypes` leaves it
+   *  out, and `cppOwnPrototypes` finds a C++ function's by its mangled symbol for the lift alone).
+   *  ac-decomp's `CpubufProcess__F13DSPBUF_EVENTS`, whose own entry takes one `DSPBUF_EVENTS`,
+   *  guessed its calls to itself at three and seven arguments under its one-parameter definition. */
   readonly guessesCallsToItself: boolean;
   /** whether a declaration rules out a struct returned through a hidden pointer at argument 0
    *  (`returnsWithoutHiddenPointer`, aggregate.ts), or, where none declares the callee's return, its
