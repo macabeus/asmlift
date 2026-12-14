@@ -85,6 +85,13 @@ export interface SynthSpec {
    *  tier is unchanged by this field existing. A row sets it when a comment is the only thing that
    *  states a fact the bytes leave to proof — agbcc's `@far jump` on a relay (`farjump_*_bare`). */
   disassembled?: true;
+  /** THE C++ DECLARATIONS A ROW'S OWN FUNCTION IS FOUND IN BY ITS MANGLED SYMBOL (core proto-context.ts
+   *  `cppOwnPrototypes`), as a real C++ row's is found in its vendored context: its class, its
+   *  namespace, its overloads. asmlift reads its own entry from it, carried in `proto` under the
+   *  context mark; m2c, whose context parser reads C alone, is handed the same entry rendered as C
+   *  in its `ctx` (src/cases/synthetic.ts `cppOwnForM2c`). A `c++` row only. Absent on every other
+   *  row, so the tier is unchanged by this field existing. */
+  cppContext?: string;
 }
 
 const ALL: ToolchainId[] = ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'mwcc_242_81'];
@@ -26131,6 +26138,9 @@ export const SYNTHETIC: SynthSpec[] = [
 // measures C++ codegen (this-pointer member access) under a symbol name BOTH decompilers can
 // spell — candidates stay plain C and score through the normal C path. A mangled-method row
 // (scoring `len2__3VecFv` itself, asmlift's cpp backend vs m2c's demangler) is future dataset work.
+// an overload pair in one class, and the same name with the same list in another
+const CVT_CLASS = 'class Cvt { public: int mBias; void put(float &dst, float &src); void put(int &dst, float &src); };';
+const CVT_CONTEXT = `${CVT_CLASS}\nclass Other { public: int put(float &dst, float &src); };`;
 export const SYNTHETIC_CPP: SynthSpec[] = [
   {
     sym: 'Vec__len2',
@@ -26150,4 +26160,51 @@ export const SYNTHETIC_CPP: SynthSpec[] = [
     ctx: 'struct Counter; void Counter__inc(struct Counter*);',
     proto: { Counter__inc: { returnsVoid: true } },
   },
+  // A MEMBER FUNCTION SCORED BY ITS MANGLED SYMBOL, its own declaration found in its class by that
+  // symbol (`cppContext`; core proto-context.ts `cppOwnPrototypes`). Each stores a float it loads,
+  // so whether it returns f1, r3 or nothing is the declaration's to say: undeclared, each declines.
+  // The candidate is C named by the symbol, as on the real tier.
+  ...[
+    // non-static, in a namespace: `this` in r3, the references in r4 and r5; a same-named member of
+    // a top-level class takes another list
+    {
+      sym: 'scaleInto__Q23zen3GenFRfRf',
+      src:
+        'namespace zen { class Gen { public: float mScale; void scaleInto(float &dst, float &src); }; }\n' +
+        'void zen::Gen::scaleInto(float &dst, float &src) { dst = src * mScale; }',
+      cppContext:
+        'namespace zen { class Gen { public: float mScale; void scaleInto(float &dst, float &src); }; }\n' +
+        'class Gen { public: void scaleInto(float &dst, float &src, float k); };',
+      note: 'C++ member found by its mangled symbol: non-static, namespaced',
+    },
+    // static: no `this`, the references in r3 and r4
+    {
+      sym: 'half__3MthFRfRf',
+      src:
+        'class Mth { public: static void half(float &dst, float &src); };\n' +
+        'void Mth::half(float &dst, float &src) { dst = src * src; }',
+      cppContext: 'class Mth { public: static void half(float &dst, float &src); };',
+      note: 'C++ member found by its mangled symbol: static, no this',
+    },
+    // an overload pair, and the same name with the same list in another class: each symbol finds
+    // its own declaration
+    {
+      sym: 'put__3CvtFRfRf',
+      src: `${CVT_CLASS}\nvoid Cvt::put(float &dst, float &src) { dst = src + src; }`,
+      cppContext: CVT_CONTEXT,
+      note: 'C++ overload found by its mangled symbol: the float one',
+    },
+    {
+      sym: 'put__3CvtFRiRf',
+      src: `${CVT_CLASS}\nvoid Cvt::put(int &dst, float &src) { dst = mBias + (int)src; }`,
+      cppContext: CVT_CONTEXT,
+      note: 'C++ overload found by its mangled symbol: the int one',
+    },
+  ].map((row): SynthSpec => ({
+    ...row,
+    lang: 'c++',
+    features: ['method', 'float', 'reference'],
+    toolchains: ['mwcc_242_81', 'mwcc_233_163n', 'mwcc_247_107'],
+    cflags: MWCC_O4P,
+  })),
 ];

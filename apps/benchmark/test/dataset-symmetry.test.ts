@@ -194,13 +194,16 @@ describe('no synthetic row is another one alpha-renamed', () => {
 // specifier parsed into the return type — `"C" void` — is what a gate-less second export lets past.
 describe('the C++ specs answer to the same authored-fact rules as the C ones', () => {
   it('each src yields exactly one definition of its symbol', () => {
-    const noOracle = SYNTHETIC_CPP.filter((s) => typeof oracleFor('', s.sym, s.src) === 'string').map((s) => s.sym);
+    // a member row's symbol is mangled, and its definition is found by the name it demangles to
+    const noOracle = SYNTHETIC_CPP.filter((s) => typeof oracleFor('', s.sym, s.src, s.lang) === 'string').map(
+      (s) => s.sym,
+    );
     expect(noOracle).toEqual([]);
   });
 
   it('each proto agrees with its own src', () => {
     const problems = SYNTHETIC_CPP.flatMap((s) =>
-      protoFactProblems(`synthetic:${s.sym}`, s.sym, s.proto, s.src, s.ctx ?? ''),
+      protoFactProblems(`synthetic:${s.sym}`, s.sym, s.proto, s.src, s.ctx ?? '', s.lang),
     );
     expect(problems).toEqual([]);
   });
