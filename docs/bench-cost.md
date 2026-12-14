@@ -158,7 +158,9 @@ with other lanes holding the heavy-job lock, they read 20.9 s, 12.6 s, 7.8 s and
 compile itself is cheaper on most lanes: the vendored context compiled the published sources of
 every assembled row at 0.62× (ido) to 0.89× (mwcc_242_81) the time of the bare-first order. A
 preprocessed context costs the compiler less than a candidate costs when a poorer rung refuses it and
-the next one is tried. Third, pikmin's C++ rows pay
+the next one is tried. The real tier's per-candidate rate in §1 (85 ms, `run/price.ts`
+`SCORE_SECONDS_PER_CANDIDATE`, which `bench fan`'s refusal quotes) was measured under the bare-first
+order and is not re-measured, so it most likely overstates a real fan now. Third, pikmin's C++ rows pay
 for their C fallback. A candidate the C++ front end refuses everywhere is compiled as C, and the
 row's C++ context is refused as C before the candidate's first token (0.1–6.9 s a compile, 9
 compiles and 14.8 s over pikmin's published sources). That run read pikmin's rank-seconds at

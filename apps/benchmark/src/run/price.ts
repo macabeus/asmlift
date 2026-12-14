@@ -22,10 +22,16 @@ import { readWorktreeArtifact } from '../report/committed';
  *  the two; the spread is machine load, and the tier gap is 40% either way.)
  *
  *  ONE rate for both under-prices the real tier by ~35%, and that is the tier the refusal quotes
- *  on `CountCollectedGems`. The mechanism is in `compile/real.ts`: a real candidate escalates
- *  through up to three preludes (`makeRealCompile`), where a synthetic one is a single small
- *  prelude — so the real tier pays more compiler invocations per candidate, and the gap is
- *  structural rather than noise.
+ *  on `CountCollectedGems`. The mechanism was in `compile/real.ts`: when these were measured, an
+ *  assembled row's ladder (`makeRealCompile`) opened on bare typedefs, so a real candidate that
+ *  named a project type paid up to three compiles where a synthetic one pays a single compile
+ *  against a small prelude.
+ *
+ *  NOT RE-MEASURED since that ladder opens on the vendored context (2026-12-14): most real
+ *  candidates now pay ONE compile, against a larger prelude. Over kleod's published sources that
+ *  is 0.57x the per-source compile time of the old order, and 0.57x-0.91x across the assembled C
+ *  projects (docs/bench-cost.md §3), so this rate now most likely OVERSTATES a real fan's price.
+ *  It is kept until a cold `bench fan --force` on this row is timed again under the new ladder.
  *
  *  The point of the constant is that the refusal QUOTES a price instead of asserting one: a reader
  *  steered off `--force` by a wrong number loses the answer the command exists to give. */
