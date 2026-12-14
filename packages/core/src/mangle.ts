@@ -10,7 +10,10 @@
 //   • free function      `f(int,int)`       → `f__Fii`
 //   • member function    `Vec::dot(Vec*)`   → `dot__3VecFP3Vec`   (`3Vec` = class, len-prefixed)
 //   • no-arg             `g()`              → `g__Fv`
-// The implicit `this` of a member is NOT in the arg list. Type codes are below (CODE ↔ spelling).
+// The implicit `this` of a member is NOT in the arg list. The builtins' codes are one table,
+// `CW_BUILTIN`, which `mangleCw` writes, `mangle` writes through it, and `demangle` reads backwards;
+// `demangle` reads no reference, array, qualifier or nested class (`R`, `A<n>_`, `C`, `V`, `Q`), which a
+// `CppType` cannot hold, and answers null for a symbol that spells one.
 
 /** A recovered C++ type: a base (builtin name or a class) with a pointer depth. */
 export interface CppType {
@@ -23,35 +26,31 @@ export interface CppSig {
   params: CppType[];
 }
 
-// Builtin type ↔ Metrowerks code. Unsigned builtins take a `U` prefix; a class type is length-
-// prefixed (`3Vec`), so builtins and classes are disambiguated by a leading digit.
-const BUILTIN_CODE: Record<string, string> = {
-  void: 'v',
-  char: 'c',
-  short: 's',
-  int: 'i',
-  long: 'l',
-  'long long': 'x',
-  float: 'f',
-  double: 'd',
-  bool: 'b',
-  'unsigned char': 'Uc',
-  'unsigned short': 'Us',
-  'unsigned int': 'Ui',
-  'unsigned long': 'Ul',
-};
-const CODE_BUILTIN: Record<string, string> = Object.fromEntries(Object.entries(BUILTIN_CODE).map(([k, v]) => [v, k]));
-
-function mangleType(t: CppType): string {
-  const base = BUILTIN_CODE[t.base] ?? `${t.base.length}${t.base}`; // builtin code OR `<len><name>`
-  return 'P'.repeat(t.ptr) + base;
+/** Mangle a recovered signature into its CodeWarrior symbol: {@link mangleCw}'s, each type a builtin
+ *  where {@link CW_BUILTIN} codes its name and a class otherwise, under its pointers. */
+export function mangle(sig: CppSig): string {
+  const sym = cwSymbol({
+    name: sig.name,
+    scopes: sig.cls ? [sig.cls] : [],
+    const: false,
+    volatile: false,
+    params: sig.params.map(cwOf),
+  });
+  if (sym === undefined) {
+    throw new Error(`mangle: CodeWarrior spells no symbol for ${sig.cls ? `${sig.cls}::` : ''}${sig.name}`);
+  }
+  return sym;
 }
 
-/** Mangle a recovered signature into its CodeWarrior symbol. */
-export function mangle(sig: CppSig): string {
-  const qual = sig.cls ? `${sig.cls.length}${sig.cls}` : '';
-  const args = sig.params.length ? sig.params.map(mangleType).join('') : 'v'; // () ⇒ `v`
-  return `${sig.name}__${qual}F${args}`;
+/** A recovered type as {@link mangleCw} reads one. */
+function cwOf(t: CppType): CwType {
+  let out: CwType = Object.hasOwn(CW_BUILTIN, t.base)
+    ? { kind: 'builtin', name: t.base }
+    : { kind: 'class', scopes: [t.base] };
+  for (let k = 0; k < t.ptr; k++) {
+    out = { kind: 'pointer', to: out };
+  }
+  return out;
 }
 
 /** Parse one argument type off the front of `s`, returning the type and the remaining string. */
@@ -73,15 +72,13 @@ function parseType(s: string): { t: CppType; rest: string } {
     }
     return { t: { base: name, ptr }, rest: s.slice(digits[1].length + len) };
   }
-  // a builtin: greedily match the longest code (the `U`-prefixed unsigned codes are 2 chars).
-  for (const code of ['Uc', 'Us', 'Ui', 'Ul']) {
-    if (s.startsWith(code)) {
-      return { t: { base: CODE_BUILTIN[code], ptr }, rest: s.slice(2) };
+  // a builtin, by the same table `mangleCw` codes them by: a two-letter code (`Uc`, `Sc`) before a
+  // one-letter one
+  for (const code of [s.slice(0, 2), s.slice(0, 1)]) {
+    const base = CW_CODE.get(code);
+    if (base !== undefined) {
+      return { t: { base, ptr }, rest: s.slice(code.length) };
     }
-  }
-  const one = s[0];
-  if (CODE_BUILTIN[one]) {
-    return { t: { base: CODE_BUILTIN[one], ptr }, rest: s.slice(1) };
   }
   throw new Error(`mangle: unrecognized type code at '${s}'`);
 }
@@ -270,6 +267,9 @@ const CW_BUILTIN: Readonly<Record<string, string>> = {
   wchar_t: 'w',
 };
 
+/** {@link CW_BUILTIN} read backwards: the builtin each code names. */
+const CW_CODE: ReadonlyMap<string, string> = new Map(Object.entries(CW_BUILTIN).map(([name, code]) => [code, name]));
+
 /** A class's scopes as CodeWarrior qualifies a name: `3Vec`, and `Q23zen17particleGenerator` for a
  *  nested one; undefined past the nine levels the one-digit count spells. */
 function cwQualifier(scopes: readonly string[]): string | undefined {
@@ -316,9 +316,15 @@ function cwType(t: CwType): string | undefined {
  *  a free function in a namespace is qualified by it as a member is by its class
  *  (`free2__3zenFPQ23zen1K`). */
 export function mangleCw(fn: CwFunction): string | undefined {
+  return /^[A-Za-z_]\w*$/.test(fn.name) ? cwSymbol(fn) : undefined;
+}
+
+/** {@link mangleCw}'s symbol, whatever the function's name: a recovered one ({@link mangle}) is
+ *  spelled as the target's symbol has it (`@128@4@inform`). */
+function cwSymbol(fn: CwFunction): string | undefined {
   const qual = fn.scopes.length === 0 ? '' : cwQualifier(fn.scopes);
   const params = fn.params.map(cwType);
-  if (qual === undefined || params.some((p) => p === undefined) || !/^[A-Za-z_]\w*$/.test(fn.name)) {
+  if (qual === undefined || params.some((p) => p === undefined)) {
     return undefined;
   }
   const marks = `${fn.const ? 'C' : ''}${fn.volatile ? 'V' : ''}`;

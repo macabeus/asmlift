@@ -74,6 +74,22 @@ const CASES: { sym: string; sig: CppSig; note: string }[] = [
     sig: { name: 'at', cls: 'Arr', params: [{ base: 'int', ptr: 1 }] },
     note: 'member with a pointer-to-builtin arg (Pi)',
   },
+  {
+    // one code table both directions and both manglers read (`mangleCw`'s): `b__FScSccUcsUslUlxUx`,
+    // `c__Ffdrbw`, measured on mwcc 2.3.3
+    sym: 'put__1KFScPUxrw',
+    sig: {
+      name: 'put',
+      cls: 'K',
+      params: [
+        { base: 'signed char', ptr: 0 },
+        { base: 'unsigned long long', ptr: 1 },
+        { base: 'long double', ptr: 0 },
+        { base: 'wchar_t', ptr: 0 },
+      ],
+    },
+    note: 'the builtins only the measured table codes (Sc, Ux, r, w)',
+  },
 ];
 
 describe('CodeWarrior mangling — mangle/demangle round-trip on real symbols', () => {
