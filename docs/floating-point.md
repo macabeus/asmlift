@@ -497,11 +497,20 @@ loads its `1.0` with `lfd f0,@5@sda21`) as well as its int-to-float conversion's
 (`roundTripsDoubleLiterals`), which the build would start from.
 Rows: `flitret`, `flitk`, `flitz`, `flitst` on the three mwcc builds, `flitlis` (small data off) on
 mwcc_242_81, and `flitstr`, a pooled string's address, which declines. Real: marioparty4
-`BoardCharWheelSpeedSet` matches. ac-decomp `check_percent_abs` lifts, and matches when compiled from
-its repro source, but the bench records it nonmatch 10/39: in its translation unit the function's own
-declaration is `(f32, f32, f32, f32, int)`, and the lift orders its parameters by register file, every
-integer register before every float register (`(s32 a0, float a1..a4)`), which disagrees with that
-declaration. Still declined behind a pool
+`BoardCharWheelSpeedSet` matches. ac-decomp `check_percent_abs` lifts, and its lift compiles to the
+target's instructions in the unit's context with the function's own prototype removed, but the bench
+records it nonmatch 10/39 for a context reason, not a lift one. Its row is assembled, and it is scored in the bare-typedef context.
+There mwcc reads the three literals through one pooled base (`lis`/`addi` of `...rodata.0`, then
+`lfs f1,0(r4)`, `4(r4)`, `8(r4)`). The target has one `lis r3,@N@ha; lfs f1,@N@l(r3)` per literal,
+because in the unit the two `static const double` locals of an inline `sqrtf` sit in `.rodata`
+ahead of them. The parameter order changes no instruction in either context. It is still wrong for
+the real unit: the lift orders its parameters by register file, every integer register before every
+float register (`(s32 a0, float a1..a4)`). The unit declares the function `(f32, f32, f32, f32, int)`,
+and with that prototype in place mwcc refuses the definition as a redeclaration. Two things differ,
+and each one alone is refused: the order (the `fpuArgSlots` known gap in `frontend/fpu.ts`), and the
+integer parameter's type, because the unit's `s32` is `long` and mwcc does not accept `long` for a
+declared `int`. A fix has to take both the order and each parameter's type from the declaration.
+Still declined behind a pool
 literal: a float member of a struct-array element (marioparty4 `fn_1_5D3C`, `fn_1_67A4`), a C++
 member's own declaration for the return home (pikmin `RotAxisX`, `multiply__8Matrix4f`,
 `getSuckPos`), the magic-constant conversion, and `lfsx`.
