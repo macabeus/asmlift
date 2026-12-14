@@ -3995,7 +3995,13 @@ function liftOnce(
     fillBlock(b, bi);
     ssa.markFilled(bi);
   });
-  refuseFloatLiteralReads(irBlocks, literalReads, (sym) => asmData?.symbols.get(sym)?.section);
+  // a function-scope static reached a `gaddr` only through `spellableSym`, which read its definition
+  refuseFloatLiteralReads(
+    irBlocks,
+    literalReads,
+    (sym) => asmData?.symbols.get(sym)?.section,
+    (sym) => classifyRelocSymbol(sym) === 'local-static',
+  );
   refuseSavedRegisterLeaks(
     name,
     blocks.map((b) => ({

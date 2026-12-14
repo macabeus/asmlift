@@ -466,7 +466,14 @@ table that nothing but its section symbol names refuses (KMC's `addiu v0,v0,%lo(
 v1,a1,v0`), since no C name spells `.rodata`. A store is never a literal's. Which section is
 read-only is `frontend/asmdata.ts` `dataSectionKind`'s answer, and PowerPC asks the same gate of every
 `lfs`/`lfd` but a constant pool entry, so its `lfs` of an `.sdata2` literal a dtk tree names `lbl_N`
-refuses too. A call beside one refuses as before (`lowerJal` refuses every `jal` in a function naming
+refuses too. A function-scope static (`static const float t[4]`, mwcc's `t$4` in `.rodata`) passes
+the gate: PowerPC writes its definition from the object's own bytes, so its read is the source's
+object. Two losses are decided, both measured against origin/main before the gate: a read-only
+GLOBAL the source declared (`const float gT[4]; … return gT[1];`, compiled by mwcc_242_81), since
+its table entry (`g O .rodata`) is the entry a dtk `lbl_N` literal has; and every named PowerPC
+float load of a listing given with no symbol table (the playground's text input, the CLI fed
+objdump text), which refuses as a Splat name does on MIPS. No bench row has either shape (the
+ac-decomp, pikmin and marioparty4 sweeps moved 0 records). A call beside one refuses as before (`lowerJal` refuses every `jal` in a function naming
 an FPU register). Rows: `fldcp`, `flddbl`, `fldmem`, `fldglob`, `fldxyz`, `fldtw` and `fldcv` on the
 three MIPS toolchains, all matching but `fldxyz` on IDO (the operand order below); `flitk` still
 declines on IDO. A float global the context declares prints bare (`gFld = gFld + a0;`), and the

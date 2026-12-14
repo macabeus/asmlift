@@ -1466,13 +1466,59 @@ describe('PowerPC: the float loads and stores', () => {
   });
 
   // …and a load from a read-only or an unplaced name refuses, as on MIPS: a dtk tree names an
-  // `.sdata2` literal `lbl_N`, and it is no global the source declared.
+  // `.sdata2` literal `lbl_N`, and it is no global the source declared. The unplaced refusal is a
+  // decided loss on a listing given with no symbol table (the playground's text input), which on
+  // origin/main before the gate lifted this listing.
   test.each([
     ['.sdata2', /loads a float from 'gA' in '\.sdata2': it may be a compiler's float literal/],
     [undefined, /loads a float from 'gA', which no symbol table places in a section/],
   ])('a float loaded from a symbol in %s refuses as a possible literal', (section, why) => {
     const asmData = section === undefined ? undefined : symbolsOf(GLE, section);
     expect(() => decompile('f', objdump('f', GLE), PPC_MWCC, { asmData })).toThrow(why);
+  });
+
+  // COMPILED by mwcc_242_81 at its canonical flags (`objdump -t`, `-s` and `-dr` of the object):
+  //   float sf2(void){ static const float t[4]={1.5f,2.5f,3.5f,4.25f}; return t[1]; }
+  //   const float gT[4]={1.5f,2.5f,3.5f,4.25f}; float gc1(void){ return gT[1]; }
+  // A function-scope static in `.rodata` is no literal: the lift writes its definition from the
+  // object's bytes, and that C recompiles to the same sf2. A read-only GLOBAL refuses, a decided
+  // loss: its table entry is a dtk `lbl_N` literal's (frontend/fpu.ts `refuseFloatLiteralReads`).
+  const STATIC_DATA =
+    'SYMBOL TABLE:\n00000000 l    df *ABS*\t00000000 st.c\n00000000 l    d  .text\t00000000 .text\n' +
+    '00000000 l    d  .rodata\t00000000 .rodata\n00000000 l    d  .mwcats.text\t00000000 .mwcats.text\n' +
+    '00000000 l     O .rodata\t00000010 t$4\n00000000 g     F .text\t00000010 sf2\n' +
+    '00000010 g     O .rodata\t00000010 gT\n00000010 g     F .text\t00000010 gc1\n' +
+    '\nContents of section .rodata:\n' +
+    ' 0000 3fc00000 40200000 40600000 40880000  ?...@ ..@`..@...\n' +
+    ' 0010 3fc00000 40200000 40600000 40880000  ?...@ ..@`..@...\n' +
+    'Contents of section .comment:\n' +
+    ' 0000 436f6465 57617272 696f720a 02040201  CodeWarrior.....\n' +
+    ' 0010 01020016 2c000000 00000000 00000000  ....,...........\n' +
+    ' 0020 00000000 00000000 00000000 00000000  ................\n' +
+    ' 0030 00000000 00000001 00000000 00000004  ................\n' +
+    ' 0040 00000000 00000008 00000000 00000004  ................\n' +
+    ' 0050 00000000 00000004 00000000 00000004  ................\n' +
+    ' 0060 00000000 00000004 00000000 00000004  ................\n' +
+    ' 0070 00000000                             ....            \n';
+  const staticData = parseAsmData(STATIC_DATA, STATIC_DATA, STATIC_DATA, true);
+  const lisLfs = (sym: string) =>
+    `   0:\tlis     r3,0\n\t\t\t2: R_PPC_ADDR16_HA\t${sym}\n   4:\taddi    r3,r3,0\n` +
+    `\t\t\t6: R_PPC_ADDR16_LO\t${sym}\n   8:\tlfs     f1,4(r3)\n   c:\tblr\n`;
+  test('a float read from a function-scope static in .rodata lifts with its definition', () => {
+    const { source } = decompile('sf2', objdump('sf2', lisLfs('t$4')), PPC_MWCC, {
+      asmData: staticData,
+      prototypes: { sf2: { returns: 'float' } },
+    });
+    expect(source).toContain('static const u32 t[4] = { 0x3fc00000, 0x40200000, 0x40600000, 0x40880000 };');
+    expect(source).toContain('return ((float *)t)[1];');
+  });
+  test('a float read from a read-only global refuses as a possible literal', () => {
+    expect(() =>
+      decompile('gc1', objdump('gc1', lisLfs('gT')), PPC_MWCC, {
+        asmData: staticData,
+        prototypes: { gc1: { returns: 'float' } },
+      }),
+    ).toThrow(/loads a float from 'gT' in '\.rodata': it may be a compiler's float literal/);
   });
 
   // marioparty4 fn_1_C2BC's shape: `void f(float *p, float a, float b){ p[0] = a; p[1] = b; }`

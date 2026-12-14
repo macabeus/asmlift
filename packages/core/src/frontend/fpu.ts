@@ -206,12 +206,21 @@ export function fpMemoryOp(name: string, fpType: IrType | null, access: FpAccess
  *  spells. An address no `gaddr` is under, or with two under one sum, names no symbol here. A STORE
  *  is never a literal's: a word the function writes is writable.
  *
+ *  A symbol the lift DEFINES (`definedHere`) is no literal wherever it lies: PowerPC writes a
+ *  function-scope static (`t$4`, `static const float t[4]` in `.rodata`) from the object's own
+ *  bytes (frontend/ppc.ts `spellableSym`), so its read is the source's own object.
+ *
  *  Both FPU frontends ask it of every float load that is not PowerPC's constant pool entry, which
- *  is read as the literal (`constantLiteral`): a dtk tree names an `.sdata2` literal `lbl_N`. */
+ *  is read as the literal (`constantLiteral`): a dtk tree names an `.sdata2` literal `lbl_N`, a
+ *  global-binding name no table entry tells from a source's `const float gT[4]`. So a read-only
+ *  global the source did declare (`gT[1]`, compiled), and every named float load of a listing
+ *  given with no symbol table (the playground's text input), refuse too: decided losses
+ *  (docs/floating-point.md §6). */
 export function refuseFloatLiteralReads(
   blocks: readonly Block[],
   reads: readonly { site: string; address: Value }[],
   sectionOf: (sym: string) => string | undefined,
+  definedHere: (sym: string) => boolean = () => false,
 ): void {
   if (reads.length === 0) {
     return;
@@ -258,6 +267,9 @@ export function refuseFloatLiteralReads(
         continue;
       }
       const { sym, indexed } = leaf;
+      if (definedHere(sym)) {
+        continue;
+      }
       const section = sectionOf(sym) ?? (sym.startsWith('.') ? sym : undefined);
       if (
         (section !== undefined &&
