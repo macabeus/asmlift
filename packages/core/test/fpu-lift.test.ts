@@ -2103,7 +2103,7 @@ describe('MIPS: the float loads and stores', () => {
     );
   });
 
-  // THE LITERAL GATE READS THE ADDRESS, not its spelling (frontend/mips.ts `symbolAddressed`). A
+  // THE LITERAL GATE READS THE ADDRESS, not its spelling (frontend/mips.ts `symbolsAddressed`). A
   // compiler reads a literal at a CONSTANT address and never indexes one, so `static const float
   // tbl[4]` (`l O .rodata`) read `tbl[i]` lifts however the index reaches the address: IDO adds it
   // between the halves (`lui at,%hi(tbl); addu at,at,a0; lwc1 $f4,%lo(tbl)(at)`), KMC and gcc after
@@ -2211,6 +2211,18 @@ describe('MIPS: the float loads and stores', () => {
     expect(() => mipsAt('sp4', sp4, MIPS_GCC, voidProto('sp4'))).toThrow(
       /'swc1' stores an FPU register that holds unk32, not a f32/,
     );
+  });
+
+  // AN INTEGER WORD THROUGH A FRAME SLOT is the integer access an `lw` would have been: KMC and gcc
+  // 2.7.2 compile `float sa5(int a, int b, int c, int d, int e){ return (float)e; }` to
+  // `lwc1 $f0,16(sp); jr ra; cvt.s.w $f0,$f0`, the fifth argument's stack word, not a float in a
+  // frame slot.
+  test('an lwc1 of an incoming stack word converted by cvt.s.w reads the stack argument', () => {
+    const sa5 = '   0:\tlwc1\t$f0,16(sp)\n   4:\tjr\tra\n   8:\tcvt.s.w\t$f0,$f0\n';
+    const proto = { prototypes: { sa5: { params: ['s32', 's32', 's32', 's32', 's32'], returns: 'float' } } };
+    for (const [, target] of KMC_GCC) {
+      expect(mipsAt('sa5', sa5, target, proto as never)).toContain('return (float)a4;');
+    }
   });
 
   // A WORD LOAD'S CONVERSION IN THE DELAY SLOT: KMC and gcc 2.7.2 compile

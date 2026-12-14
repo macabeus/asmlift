@@ -237,7 +237,7 @@ function wordMoves(instrs: readonly Instr[]): Set<Instr> {
         const slot = isControlTransfer(instrs[j]) && !names(instrs[j], key) ? instrs[j + 1] : undefined;
         const o = slot ?? instrs[j];
         if (isControlTransfer(o) || names(o, key)) {
-          if (/^cvt\.[sd]\.w$/.test(o.mnemonic) && fpPairKey(o.ops[1] ?? '') === key) {
+          if (FP_CONVERT[o.mnemonic]?.op === 'sitofp' && fpPairKey(o.ops[1] ?? '') === key) {
             words.add(ins);
           }
           return;
@@ -254,7 +254,7 @@ function wordMoves(instrs: readonly Instr[]): Set<Instr> {
         continue; // the store is this transfer's delay slot, which runs before it lands
       }
       if (isControlTransfer(o) || names(o, key)) {
-        if (/^trunc\.w\.[sd]$/.test(o.mnemonic) && fpPairKey(o.ops[0] ?? '') === key) {
+        if (FP_CONVERT[o.mnemonic]?.op === 'fptosi' && fpPairKey(o.ops[0] ?? '') === key) {
           words.add(ins);
         }
         return;
@@ -3121,7 +3121,7 @@ function liftOnce(
     // as `lwc1 $f4,%lo(.rodata)(at)` (the section symbol), and a Splat tree names the same word
     // `D_800A8980_A9580` or `RO_FLT_80116EE4_jp`, a plain name only its section tells from a global.
     // Read as memory, it prints `*(float *)&.rodata` or a read of a global the source never declared.
-    // What tells one is where the ADDRESS is, read off the ops that built it (`symbolAddressed`), not
+    // What tells one is where the ADDRESS is, read off the ops that built it (`symbolsAddressed`), not
     // how it is spelled — a `%lo` on the load, or an `addiu %lo` completing it first, with or without
     // a constant added after, or carried into a loop that does not step it: a compiler reads a
     // literal at a CONSTANT address, and never indexes one. So a load lifts at a constant address only into a symbol the object places where no
@@ -3174,26 +3174,25 @@ function liftOnce(
         emitOpaqueDest(ins);
         return;
       }
-      const { base, off } = fpAddress(ins, m.bytes, key);
-      const access = { kind: m.kind, mnemonic: ins.mnemonic, bytes: m.bytes, base, off };
       // AN INTEGER WORD MOVED THROUGH THE FPU (`wordMoves`, the one list of them, which the precision
-      // reads too) is the integer access: a store of what a `trunc.w` left, and a load a
-      // `cvt.s.w`/`cvt.d.w` reads. Any other store is a float's, and `fpMemoryOp` refuses a word there
-      // (`mtc1 a1,$f4; swc1 $f4,0(a0)`, a float argument o32 passes in a GPR, which is not modelled).
-      if (m.kind === 'store') {
-        const held = read(key);
-        const word = fpWords.has(ins) && held.type.kind !== 'float' ? held : undefined;
-        ops.push(
-          word !== undefined
-            ? mkOp('store', { operands: [base, word], attrs: { off, width: 4 } })
-            : fpMemoryOp(name, fpType, { ...access, value: held }),
-        );
+      // reads too) is the integer access an `lw`/`sw` would have been, lowered by the integer path
+      // itself (`emitLoad`/`emitStore`), frame slot and incoming stack argument alike: a store of
+      // what a `trunc.w` left, and a load a `cvt.s.w`/`cvt.d.w` reads (KMC `return (float)e;` over a
+      // fifth `int e` is `lwc1 $f0,16(sp); cvt.s.w`). Any other store is a float's, and `fpMemoryOp`
+      // refuses a word there (`mtc1 a1,$f4; swc1 $f4,0(a0)`, a float argument o32 passes in a GPR,
+      // which is not modelled).
+      if (fpWords.has(ins) && (m.kind === 'load' || read(key).type.kind !== 'float')) {
+        if (m.kind === 'load') {
+          emitLoad(ins, key, ins.ops[1] ?? '', 4, true);
+        } else {
+          emitStore(ins, key, ins.ops[1] ?? '', 4);
+        }
         return;
       }
-      if (fpWords.has(ins)) {
-        const res = mkValue(T.unk(32));
-        ops.push(mkOp('load', { operands: [base], results: [res], attrs: { off, width: 4, signed: true } }));
-        write(key, res);
+      const { base, off } = fpAddress(ins, m.bytes, key);
+      const access = { kind: m.kind, mnemonic: ins.mnemonic, bytes: m.bytes, base, off };
+      if (m.kind === 'store') {
+        ops.push(fpMemoryOp(name, fpType, { ...access, value: read(key) }));
         return;
       }
       const op = fpMemoryOp(name, fpType, access);
