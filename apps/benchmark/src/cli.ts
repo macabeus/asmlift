@@ -655,7 +655,7 @@ switch (command) {
               c.language,
               macros,
             )
-          : { rung: richestRung(man.tu, ladder), language: c.language };
+          : { rung: richestRung(ladder), language: c.language };
         ctxRung = picked.rung.name;
         ctxLanguage = picked.language;
         // a C++ unit's candidate that only compiled as C: the command keeps the unit's `-lang=c++`

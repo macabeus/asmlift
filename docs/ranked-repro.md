@@ -47,8 +47,8 @@ The harness never reads the project's `.s` and never runs the project's `decomp.
   committed. Same function, different text: `.L3` labels against a branch back to the symbol,
   `.gcc2_compiled.`/`.size` against `thumb_func_start`, and in the split file the inter-function pad
   spelled as an instruction.
-- **The compile path differs.** Real rows are compiled inside `compile/real.ts`'s vendored-context
-  escalation ladder — on an assembled row the vendored `ctx.i` where the row has one, then bare
+- **The compile path differs.** Real rows are compiled inside `compile/real.ts`'s scoring
+  ladder — on an assembled row the vendored `ctx.i` where the row has one, then bare
   typedefs, then the manifest's `prependC`; on a unit row the unit's own context first —
   at THE ROW'S OWN codegen flags, the ones its project's build compiles that unit with. That file
   says so in its own header: _"The target and every candidate compile at the row's codegen flags
@@ -181,7 +181,7 @@ number away from the row. What CI re-runs for every function is the script, not 
 
 Into `<dir>` it writes `target.o` (the harness's own target object, content-cached), a `decomp.yaml`
 whose compile command **is the benchmark's toolchain invocation**, and ONE frozen scoring context —
-the escalation rung the row's published source stops at, or, on an unscored row, the richest rung
+the ladder rung the row's published source compiles in, or, on an unscored row, the richest rung
 (see "What this vehicle does NOT reproduce", below). Its last stdout line names the rung it picked;
 there is no `[score]` on any of them. It does not write the input `.s`, because that is the row's
 `targetAsm` — so take it from the row (or just run `bench repro`, above). A symbol-fed row also gets
@@ -345,7 +345,7 @@ prices the run it is refusing from the row's own count AND ITS OWN TIER. Scoring
 and the two tiers do not compile the same thing: `synthetic:sizebound:agbcc`'s 800 take **48 s
 cold** (10 s warm, 60 ms each), while `kleod:CountCollectedGems:agbcc`'s 5,952 took **518 s and
 483 s** on two cold runs (85 ms each, both reproducing the published `171/387`) — a real candidate
-escalates through up to three preludes in `compile/real.ts`, a synthetic one through a single small
+climbs a ladder of up to three preludes in `compile/real.ts`, a synthetic one through a single small
 prelude; one rate for both under-prices the real tier by ~35%, on the row the refusal's own example
 is. So the limit is ~2 minutes of synthetic scoring, `CountCollectedGems` is ~8 minutes — a
 `--force` worth typing, not an hour — and `LoadBGTilemapData`'s 225,792 is a five-hour run;

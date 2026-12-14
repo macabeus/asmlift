@@ -166,9 +166,10 @@ describe.skipIf(!agbccAvailable())('an agbcc ladder whose attempts are unread', 
   );
 
   test(
-    'never skips the richest rung',
+    'never skips the richest rung, the first',
     async () => {
-      const unread = ladder(MISSING, '');
+      // a vendored context that is the corpus's dead shape: first, so it runs anyway
+      const unread = ladder('', MISSING);
       await outcome(unread.compile, SOURCE, true);
       expect(inManifestRung(unread.compiled, MISSING)).toBe(1);
     },

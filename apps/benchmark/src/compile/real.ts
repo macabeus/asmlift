@@ -93,8 +93,9 @@ export function buildRealTarget(
 // ── context-aware candidate scoring ────────────────────────────────────────────────────────
 // A decompiler's output for a REAL function may reference the project's globals/structs; with
 // only bare typedefs available, every such function would be noncompile — a harness artifact,
-// not a decompiler weakness. The scorer therefore escalates context, up to the function's
-// VENDORED preprocessed context (the same text the target compiled against).
+// not a decompiler weakness. The scorer therefore compiles a candidate in the function's VENDORED
+// preprocessed context first (the same text the target compiled against), and falls back to the
+// context-free rungs only for a candidate that context refuses (scoringLadder).
 
 /** One context a candidate may be compiled in: a complete prelude, ready to be concatenated ahead of it. */
 export interface ScoringRung {
@@ -141,10 +142,7 @@ export function redeclare(ctxI: string, sym: string, declarator: string): string
   return replaced ? lines.join('\n') : null;
 }
 
-/** The assembled ladder's context rung, by name: `richestRung` finds it by this, not by place. */
-const VENDORED_CTX = 'vendored ctx';
-
-/** The escalation ladder for ONE real function, tried in order: the first rung a candidate compiles in is the
+/** The scoring ladder for ONE real function, tried in order: the first rung a candidate compiles in is the
  *  world it is scored in. What the ladder is depends on the row's translation unit (`tu`):
  *
  *  ASSEMBLED — the vendored context first, where the row has one, then the context-free rungs for a
@@ -164,8 +162,8 @@ const VENDORED_CTX = 'vendored ctx';
  *  (bare 5/57, its context 13/59); and mwcc addresses a function's float literals by what read-only
  *  data precedes them, which an inline `sqrtf`'s static constants do in `check_percent_abs`'s unit and
  *  nothing does in the bare rung (bare 10/39, its context instruction-identical). So the bare score of
- *  a source is no statement about the real unit, either way. A row with no vendored context keeps the
- *  two context-free rungs, poorer first.
+ *  a source is no statement about the real unit, either way. A row with no vendored context (none of the
+ *  421 today) keeps the two context-free rungs alone, in the same order.
  *
  *  UNIT — the unit first, because the unit is where the game's function was compiled and a poorer world
  *  compiles the same source to other code. Measured on Mario Party 4: `BoardRandMod`'s own source
@@ -226,7 +224,7 @@ export function scoringLadder(
   // family per name (as ctxTypedefPrelude does) would revive the rung and move those rows' scores.
   const proDefsU8 = /typedef\s+unsigned\s+char\s+u8\b/.test(prependC);
   return [
-    ...(ctxI ? [{ name: VENDORED_CTX, prelude: `${ctxTypedefPrelude(ctxI)}${stripPrototype(ctxI, sym)}\n` }] : []),
+    ...(ctxI ? [{ name: 'vendored ctx', prelude: `${ctxTypedefPrelude(ctxI)}${stripPrototype(ctxI, sym)}\n` }] : []),
     bare,
     { name: '+ manifest prependC', prelude: `${proDefsU8 ? '' : typedefs}\n${prependC}\n` },
   ].map(withNull);
@@ -269,7 +267,7 @@ export function candidateLinkage(language: 'c' | 'c++', candC: string): string {
 const candidateDialects = (language: 'c' | 'c++'): readonly ('c' | 'c++')[] =>
   language === 'c++' ? ['c++', 'c'] : ['c'];
 
-/** Compile a candidate in the project's escalating context, returning the object of the FIRST
+/** Compile a candidate up the row's scoring ladder, returning the object of the FIRST
  *  prelude that compiles. The context is what lets an emission referencing project types/GLOBALS
  *  compile at all — the same context m2c is scored in, so asmlift's real-tier scoring is
  *  symmetric. Throws if none compile. */
@@ -299,7 +297,7 @@ export function ladderCompile(
    *  candidate. Null for a rung that has to run. */
   const deadRung = (ladder: readonly ScoringRung[], i: number, dialect: 'c' | 'c++'): DeadRung | null => {
     const rung = ladder[i];
-    if (i === 0 || rung === richestRung(tu, ladder) || includesOf(rung.prelude).length === 0) {
+    if (i === 0 || includesOf(rung.prelude).length === 0) {
       return null;
     }
     const key = `${dialect}\0${rung.prelude}`;
@@ -341,7 +339,7 @@ export function ladderCompile(
     const rejections: Attempt[] = [];
     let transient = false;
     const ladder = scoringLadder(tu, prependC, ctxI, sym, candC);
-    const richest = richestRung(tu, ladder);
+    const richest = richestRung(ladder);
     // The whole context ladder in the row's own dialect BEFORE the fallback dialect is tried at
     // all: a richer context is the ordinary reason a candidate compiles, and paying for the
     // fallback first would double every C++ row's compiles to answer a rarer question.
@@ -497,13 +495,13 @@ export function resolveScoringPrelude(
       }
     }
   }
-  return { rung: richestRung(tu, ladder), language };
+  return { rung: richestRung(ladder), language };
 }
 
-/** The richest rung of a ladder: the project's own context where the row has one, named rather than
- *  counted, and the manifest's prelude on an assembled row with none. */
-export const richestRung = (tu: TuModel, ladder: readonly ScoringRung[]): ScoringRung =>
-  tu === 'unit' ? ladder[0] : (ladder.find((r) => r.name === VENDORED_CTX) ?? ladder[ladder.length - 1]);
+/** The richest rung of a ladder, which is its first on both translation-unit models: the project's own
+ *  context where the row has one. A candidate is scored there when it compiles there, and a candidate
+ *  that compiles nowhere publishes its complaint there. */
+export const richestRung = (ladder: readonly ScoringRung[]): ScoringRung => ladder[0];
 
 /** A context-aware Scorer (real tier): compile the candidate in project context, then objdiff it
  *  against the target. Shares makeRealCompile so asmlift and m2c compile in the identical context. */

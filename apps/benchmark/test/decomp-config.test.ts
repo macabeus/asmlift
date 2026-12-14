@@ -208,7 +208,7 @@ describe('real-row scoring context (ctx.i + wrapped compile command)', () => {
       'bare typedefs',
       '+ manifest prependC',
     ]);
-    // no vendored context: the two context-free rungs, poorer first
+    // no vendored context (no row today): the two context-free rungs, in the same order
     expect(scoringLadder('assembled', '', '', 'f').map((r) => r.name)).toEqual([
       'bare typedefs',
       '+ manifest prependC',
