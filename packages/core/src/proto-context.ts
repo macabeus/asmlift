@@ -1944,16 +1944,21 @@ export function withContextPrototypes(
  *     words;
  *   - a symbol that names a C++ member function or a mangled free function, unless its entry says
  *     whether it takes `this` (`FnProto.memberThis`), which only an entry found by that symbol
- *     carries ({@link cppOwnPrototypes}, whose key spells the scopes and every parameter type); a
- *     context entry named as the symbol is otherwise not its declaration, so this abstains on it
- *     whatever it returns.
+ *     carries ({@link cppOwnPrototypes}, whose key spells the scopes and every parameter type), and
+ *     says what the symbol can be: never of a constructor or destructor, and `true` only of a symbol
+ *     that may name a member; a context entry named as the symbol is otherwise not its declaration,
+ *     so this abstains on it whatever it returns.
  *  A bare count is no context entry (`prototypesFromContext` reads lists), and abstains as well. */
 export function ownContextEntry(context: Prototypes, own: string): FnProto | undefined {
   const p = Object.hasOwn(context, own) ? context[own] : undefined;
   if (p === undefined || p === null || typeof p.params === 'number') {
     return undefined;
   }
-  if ((demangledName(own) !== null || implicitArgumentWords(own) !== 0) && p.memberThis === undefined) {
+  const words = implicitArgumentWords(own);
+  if (
+    (demangledName(own) !== null || words !== 0) &&
+    (p.memberThis === undefined || words === undefined || (p.memberThis && words !== 1))
+  ) {
     return undefined;
   }
   if (declaresAggregateReturn(p)) {
@@ -2473,7 +2478,8 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
         (t) => layoutOf(t, 0),
         (t) => passingOf(t, table, written),
       );
-      const entry = admissible(symbol, { ...read, memberThis: inClass && !s.storage.includes('static') });
+      const checked = admissible(symbol, read);
+      const entry = checked && { ...checked, memberThis: inClass && !s.storage.includes('static') };
       const prior = found.get(symbol);
       found.set(
         symbol,

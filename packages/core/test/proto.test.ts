@@ -334,6 +334,9 @@ describe('ownArgumentWords', () => {
     expect(ownFirstArgumentPassed('count__3FooFv', { params: [], ...S32, memberThis: false }, PPC_MWCC)).toBe(false);
     expect(ownFirstArgumentPassed('count__3FooFv', { params: [], ...S32 }, PPC_MWCC)).toBeUndefined();
     expect(ownFirstArgumentPassed('count__3FooFv', { params: [], ...S32, memberThis: true }, PPC_MWCC)).toBe(true);
+    // a plain C name takes no `this`, whatever an entry says
+    expect(ownArgumentWords('foo', { params: ['int'], returnsVoid: true, memberThis: true }, PPC_MWCC)).toBe(1);
+    expect(ownArgumentWords('g__Fi', { params: ['int'], returnsVoid: true, memberThis: true }, PPC_MWCC)).toBe(1);
     // a constructor's flag stays unbounded whatever the entry says
     expect(
       ownArgumentWords('__dt__3FooFv', { params: [], returnsVoid: true, memberThis: true }, PPC_MWCC),

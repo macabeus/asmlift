@@ -155,8 +155,11 @@ export interface FnProto {
    *  a free function, which takes none. A context states it on the entry it found by the function's
    *  mangled symbol (proto-context.ts `cppOwnPrototypes`), and it is what lets that entry be read as
    *  the function's own (`ownContextEntry`); without it a mangled symbol only MAY name a method
-   *  (`mangle.ts` `implicitArgumentWords`), and its own words are bounded as "may". On a callee's
-   *  entry it is ignored. */
+   *  (`mangle.ts` `implicitArgumentWords`), and its own words are bounded as "may". It is read only
+   *  on a symbol that may name a member, and on a callee's entry not at all. A table from outside
+   *  carries it only beside `fromContext` (`validatePrototypes`): the mark is how a benchmark row
+   *  publishes the entry its context lift found, and a hand-edited mark is trusted as the mark
+   *  itself is. */
   memberThis?: boolean;
 }
 
@@ -500,9 +503,10 @@ function ownArguments(
   }
   // a declaration that says whether it takes `this` (`FnProto.memberThis`) makes the "may" sure; a
   // constructor's or destructor's flag stays unbounded
+  // (only where the symbol may name a member: a plain C name takes no `this` whatever an entry says)
   const mangled = implicitArgumentWords(name);
-  const stated = p?.memberThis;
-  const implicit = mangled === undefined || stated === undefined ? mangled : stated ? 1 : 0;
+  const stated = mangled === 1 ? p?.memberThis : undefined;
+  const implicit = stated === undefined ? mangled : stated ? 1 : 0;
   const widths = ownParamWidths(name, p ?? undefined, target);
   if (widths === undefined) {
     return undefined;
@@ -1192,8 +1196,18 @@ export function validatePrototypes(value: unknown): string[] {
         );
       }
     }
-    if ('memberThis' in proto && typeof (proto as { memberThis?: unknown }).memberThis !== 'boolean') {
-      problems.push(`${sym}: "memberThis" must be a boolean`);
+    if ('memberThis' in proto) {
+      const member = (proto as { memberThis?: unknown }).memberThis;
+      const words = implicitArgumentWords(sym);
+      if (typeof member !== 'boolean') {
+        problems.push(`${sym}: "memberThis" must be a boolean`);
+      } else if ((proto as { fromContext?: unknown }).fromContext !== true) {
+        problems.push(`${sym}: "memberThis" is carried only on the context's own entry, under "fromContext": true`);
+      } else if (words === undefined || (member && words !== 1)) {
+        problems.push(
+          `${sym}: "memberThis" says ${member} of a symbol that cannot name ${member ? 'a' : 'that'} member`,
+        );
+      }
     }
     if ('fromContext' in proto && typeof (proto as { fromContext?: unknown }).fromContext !== 'boolean') {
       problems.push(`${sym}: "fromContext" must be a boolean`);

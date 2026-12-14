@@ -69,10 +69,25 @@ describe('refuses what would otherwise decompile at a guessed arity', () => {
     ]);
   });
 
-  test('whether a C++ function takes `this`, which is a boolean', () => {
-    expect(validatePrototypes({ f: { params: [], memberThis: true } })).toEqual([]);
-    expect(validatePrototypes({ f: { params: [], memberThis: 1 } as never })).toEqual([
-      'f: "memberThis" must be a boolean',
+  // `memberThis` is the context's finding, published beside the mark; a plain C name takes no `this`
+  test('whether a C++ function takes `this`: a boolean, on the mark, of a symbol that may name a member', () => {
+    const mark = { params: [], fromContext: true };
+    expect(validatePrototypes({ f__3FooFv: { ...mark, memberThis: true } })).toEqual([]);
+    expect(
+      validatePrototypes({ f__3FooFv: { ...mark, memberThis: false }, g__Fi: { ...mark, memberThis: false } }),
+    ).toEqual([]);
+    expect(validatePrototypes({ f__3FooFv: { ...mark, memberThis: 1 } as never })).toEqual([
+      'f__3FooFv: "memberThis" must be a boolean',
+    ]);
+    expect(validatePrototypes({ f__3FooFv: { params: [], memberThis: true } })).toEqual([
+      'f__3FooFv: "memberThis" is carried only on the context\'s own entry, under "fromContext": true',
+    ]);
+    expect(validatePrototypes({ foo: { ...mark, memberThis: true }, g__Fi: { ...mark, memberThis: true } })).toEqual([
+      'foo: "memberThis" says true of a symbol that cannot name a member',
+      'g__Fi: "memberThis" says true of a symbol that cannot name a member',
+    ]);
+    expect(validatePrototypes({ __dt__3FooFv: { ...mark, memberThis: false } })).toEqual([
+      '__dt__3FooFv: "memberThis" says false of a symbol that cannot name that member',
     ]);
   });
 

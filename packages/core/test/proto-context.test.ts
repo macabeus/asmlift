@@ -1540,6 +1540,8 @@ describe('a C++ function found by its mangled symbol', () => {
     // a plain entry named as the symbol wins, and says nothing of `this`, so the lookup abstains
     const clash = withCppOwnPrototypes({ multiply__4QuatFR4Quat: { params: ['int'] } }, ZEN, 'c++');
     expect(ownContextEntry(clash, 'multiply__4QuatFR4Quat')).toBeUndefined();
+    // a constructor's or destructor's entry is never its own, whatever it says of `this`
+    expect(ownContextEntry({ __dt__3FooFv: { params: [], memberThis: false } }, '__dt__3FooFv')).toBeUndefined();
     // a callee's table never holds it
     expect(prototypesFromContext(ZEN, 'c++')['RotAxisX__Q23zen17particleGeneratorFRA3_A4_fRfRf']).toBeUndefined();
   });
