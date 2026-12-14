@@ -2092,4 +2092,14 @@ describe('MIPS: the float loads and stores', () => {
       /reads \$f0 as a float, and it holds an integer word/,
     );
   });
+
+  // A DISCARDED VOLATILE FLOAT READ is qualified on its float pointee: gcc 2.7.2 compiles
+  // `int vr(volatile float *p){ *p; return 3; }` to `lwc1 $f0,0(a0); jr ra; li v0,3`, and the read
+  // is `*(volatile float *)a0`, not cast through a `volatile s32 *` first.
+  test('a discarded volatile float read casts to volatile float * alone', () => {
+    const vr = '   0:\tlwc1\t$f0,0(a0)\n   4:\tjr\tra\n   8:\tli\tv0,3\n';
+    expect(mipsAt('vr', vr, TOOLCHAIN_TARGETS['gcc2.7.2'].description)).toBe(
+      's32 vr(float *a0) {\n    *(volatile float *)a0;\n    return 3;\n}\n',
+    );
+  });
 });
