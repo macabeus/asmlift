@@ -2213,6 +2213,24 @@ describe('MIPS: the float loads and stores', () => {
     );
   });
 
+  // A FLOAT ARGUMENT THE DECLARATION PASSES IN A GPR (frontend/fpu.ts `refuseFloatArgumentOutsideFpu`):
+  // gcc 2.7.2 and KMC compile `void r5(Obj *o, float v){ o->x = v; o->y = o->z; }` to a plain `sw`
+  // of `v` beside the copy's `lwc1`/`swc1`, which no FPU check sees, and refuses in a function that
+  // names the FPU; the FPU-free `*p = x` stays the integer store it lifted as before.
+  test('a declared float argument in a GPR refuses beside FP memory, and lifts in an FPU-free function', () => {
+    const r5 = '   0:\tlwc1\t$f0,8(a0)\n   4:\tsw\ta1,0(a0)\n   8:\tjr\tra\n   c:\tswc1\t$f0,4(a0)\n';
+    const declared = (sym: string) => ({
+      prototypes: { [sym]: { params: ['float *', 'float'], returns: 'void' } },
+    });
+    for (const [, target] of KMC_GCC) {
+      expect(() => mipsAt('r5', r5, target, declared('r5'))).toThrow(
+        /declaration passes the floating-point argument 2 \('float'\) outside the FPU's argument registers/,
+      );
+      const st = '   0:\tjr\tra\n   4:\tsw\ta1,0(a0)\n';
+      expect(() => mipsAt('st', st, target, declared('st'))).not.toThrow();
+    }
+  });
+
   // AN INTEGER WORD THROUGH A FRAME SLOT is the integer access an `lw` would have been: KMC and gcc
   // 2.7.2 compile `float sa5(int a, int b, int c, int d, int e){ return (float)e; }` to
   // `lwc1 $f0,16(sp); jr ra; cvt.s.w $f0,$f0`, the fifth argument's stack word, not a float in a

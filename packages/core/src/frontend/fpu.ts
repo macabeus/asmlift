@@ -454,6 +454,45 @@ export function fpuArgSlots(
   };
 }
 
+/** A FLOAT ARGUMENT THE FUNCTION'S OWN DECLARATION PASSES OUTSIDE THE FPU'S FILE, refused in a
+ *  function that names that file (`usesFpu`). Under `'leading'` (MIPS o32) a float argument is in
+ *  `fpu.argRegs[k]` only while arguments 0..k are all floating, and any other one arrives in a
+ *  general register or a stack word; under `'separate'` the floats past `fpu.argRegs` arrive in the
+ *  stack. Such an argument is a float the integer file carries, which no FPU frontend models (the
+ *  `mtc1 a1,$f4` that moves one in reads as a word, and `fpMemoryOp` refuses its `swc1`), and it
+ *  has a spelling no FPU instruction sees: gcc 2.7.2 and KMC store `void r5(Obj *o, float v){ o->x
+ *  = v; o->y = o->z; }`'s `v` with `sw a1,0(a0)` beside the `lwc1`/`swc1` of the copy, which would
+ *  lift as an integer stored into the float member. A function naming no FPU register is left as
+ *  it was: its float argument is a word it only moves, and the lift of it stays the integer access. */
+export function refuseFloatArgumentOutsideFpu(
+  name: string,
+  fpu: Fpu,
+  own: OwnDeclaration | undefined,
+  usesFpu: boolean,
+): void {
+  const params = own?.proto.params;
+  if (!usesFpu || !Array.isArray(params)) {
+    return;
+  }
+  let floats = 0;
+  params.forEach((t, i) => {
+    if (!isFloatingSpelling(t)) {
+      return;
+    }
+    const inFpu =
+      fpu.slots === 'leading'
+        ? i < fpu.argRegs.length && params.slice(0, i).every(isFloatingSpelling)
+        : floats < fpu.argRegs.length;
+    floats++;
+    if (!inFpu) {
+      throw new FrontendUnsupportedError(
+        `cannot lift '${name}': its declaration passes the floating-point argument ${i + 1} ('${t}') outside ` +
+          "the FPU's argument registers, in the integer file, which is not modelled",
+      );
+    }
+  });
+}
+
 /** Which home a function returns in, as far as can be said BEFORE its blocks are filled: the float
  *  home, the integer one (which covers a `void` function), or `undecided`, which `settleReturnHome`
  *  answers once the lift is done, from the value each home holds at each `ret`. The function's OWN

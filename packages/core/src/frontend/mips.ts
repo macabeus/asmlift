@@ -56,6 +56,7 @@ import {
   fpuArgSlots,
   readFloatHome,
   refuseBothPrecisions,
+  refuseFloatArgumentOutsideFpu,
   refuseFloatFrameSlot,
   refuseFloatLiteralReads,
   refuseFpWordCrossings,
@@ -3797,6 +3798,14 @@ function liftOnce(
   mintArgSlotHoles(ssa, preds[0].length > 0, argSlots);
   ssa.finish();
   refuseFpWordCrossings(name, ssa.fn);
+  if (fpu) {
+    refuseFloatArgumentOutsideFpu(
+      name,
+      fpu,
+      ownDeclarationOf(name, prototypes, options.contextOwnProto),
+      fpuInstr !== undefined,
+    );
+  }
   // Asked once the lift is done, so a refusal the stream meets first keeps its own reason.
   if (fpu) {
     settleReturnHome(name, ssa.fn, homeRule, returns, homes, reading!, fpu, RET, movedIn);
