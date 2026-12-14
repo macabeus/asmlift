@@ -335,8 +335,11 @@ export async function cachedM2cResult(
   // already declare (eval/evaluate.ts `m2cDeclarations`) — none on the ac-decomp row, and some on
   // all 42 of pikmin's. Off the key, an edit to a prependC or to the
   // typedef spelling the context-free rungs take from the context (compile/util.ts `bareTypedefs`)
-  // replays the old score. The digest covers the closure's ARGUMENTS, not its code: a change to the
-  // ladder itself (compile/real.ts `scoringLadder`) is not on the key and owes a bump of `v`.
+  // replays the old score. The digest covers the closure's ARGUMENTS and the ORDER of the ladder's
+  // rungs (cases/real.ts `ladderOrder`), not its code: reordering the rungs re-keys every real row,
+  // which is how the assembled ladder putting the vendored ctx first reached m2c's cached scores, but
+  // a change to what a rung holds (compile/real.ts `scoringLadder`) is not on the key and owes a bump
+  // of `v`.
   const key = sha(
     JSON.stringify({
       v: 20,

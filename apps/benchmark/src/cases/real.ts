@@ -17,7 +17,7 @@ import { asIfUndecompiled } from '@asmlift/core/symbols';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
-import { buildRealTarget, makeRealCompile, makeRealScorer } from '../compile/real';
+import { buildRealTarget, makeRealCompile, makeRealScorer, scoringLadder } from '../compile/real';
 import { type BuiltTarget, TOOLCHAINS, type ToolchainId, codegenFor } from '../toolchains';
 import { rowContextGlobals, rowPrototypes } from './context-proto';
 import { type RealFunction, loadManifests } from './manifests';
@@ -78,7 +78,13 @@ export function realCases(filter: RealFilter = {}): Case[] {
           symbols: symbols && asIfUndecompiled(symbols, f.sym),
           scorer: makeRealScorer(...scoring),
           compile: makeRealCompile(...scoring),
-          scoringContext: createHash('sha256').update(JSON.stringify(scoring)).digest('hex'),
+          // The ladder's ORDER rides the digest too, derived from the ladder itself: the closures
+          // score a candidate in the first rung that compiles it, so reordering the rungs moves a
+          // score with every argument above unchanged, and an m2c entry keyed without it replays
+          // the old order's number.
+          scoringContext: createHash('sha256')
+            .update(JSON.stringify([...scoring, ladderOrder(man.tu, f.prependC ?? '', vendored.ctxI, f.sym)]))
+            .digest('hex'),
         };
       };
       let cell: ReturnType<typeof read> | undefined;
@@ -202,3 +208,6 @@ export function m2cOwnPrototype(sym: string, proto: Prototypes | undefined, ctx:
   const params = Array.isArray(p.params) ? (p.params.length === 0 ? 'void' : p.params.join(', ')) : '';
   return `void ${sym}(${params});`;
 }
+
+/** The names of a row's scoring rungs, in the order its closures try them. */
+const ladderOrder = (...args: Parameters<typeof scoringLadder>): string[] => scoringLadder(...args).map((r) => r.name);
