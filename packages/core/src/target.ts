@@ -1744,14 +1744,14 @@ export interface SpellingBehaviors {
   // Does this compiler read a SINGLE literal's shortest round-trip decimal with an `f` suffix
   // (`ir/float-bits.ts` `floatLiteral`) back as the same single? That is how an `fconst` into an
   // `f32` is printed, so the MIPS frontend builds one from an `mtc1` of a constant word, and the
-  // PowerPC one from a constant-pool entry, only where this is true. COMPILED on ido7.1 (`-mips2 -O2`), gcc2.7.2kmc (`-mips3 -O2`) and gcc2.7.2
-  // (`-mips3 -O1`): 1000 single patterns (0, -0, the least denormal, the largest denormal and
-  // normal, 0.1f, 1.0f, 2^24 + 2, and 983 random finite words) spelled by `floatLiteral` in a
-  // `float tbl[]` initializer, each read back from `.data` bit for bit, 1000/1000 on all three.
-  // IDO warns on a denormal (`Warning 763 … outside range representable for type 'float'`) and
-  // stores the right bits. The same 1000 patterns, compiled by mwcc_233_163n, mwcc_242_81 and
-  // mwcc_247_107 (`-proc gekko -O4,p -sdata 0`), read back 1000/1000 on all three: the PowerPC
-  // frontend reads a single out of mwcc's constant pool (`@N`) as an `fconst` under this too.
+  // PowerPC one from a constant pool entry, only where this is true. COMPILED on ido7.1
+  // (`-mips2 -O2`), gcc2.7.2kmc (`-mips3 -O2`) and gcc2.7.2 (`-mips3 -O1`): 1000 single patterns
+  // (0, -0, the least denormal, the largest denormal and normal, 0.1f, 1.0f, 2^24 + 2, and 983
+  // random finite words) spelled by `floatLiteral` in a `float tbl[]` initializer, each read back
+  // from `.data` bit for bit, 1000/1000 on all three. IDO warns on a denormal (`Warning 763 …
+  // outside range representable for type 'float'`) and stores the right bits. The same 1000
+  // patterns, compiled by mwcc_233_163n, mwcc_242_81 and mwcc_247_107 (`-proc gekko -O4,p
+  // -sdata 0`), read back 1000/1000 on all three.
   //
   // ABSENT ⇒ unmeasured, and the constant word stays a word, which a float read refuses.
   roundTripsFloatLiterals?: boolean;

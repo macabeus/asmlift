@@ -88,9 +88,10 @@ export interface FpAccess {
  *  the two build one op under one set of refusals. PowerPC decodes its displacement loads and stores
  *  through it (frontend/ppc.ts), save a load of a read-only constant, which is the literal its bytes
  *  spell and no load (`constantLiteral`); MIPS still refuses every float load and store as an
- *  unmodelled instruction, and this is the contract its decode is written against. The frontend decodes the mnemonic and resolves the address; this builds the
- *  `load` or `store` of a float at the access's width, which `ir/verify.ts` rule 4 admits, and
- *  refuses where the float is not the one the function computes on:
+ *  unmodelled instruction, and this is the contract its decode is written against. The frontend
+ *  decodes the mnemonic and resolves the address; this builds the `load` or `store` of a float at
+ *  the access's width, which `ir/verify.ts` rule 4 admits, and refuses where the float is not the
+ *  one the function computes on:
  *
  *   - the access's precision is not the function's (`fpType`, `fpPrecision`): a `lwc1` in a
  *     function computing in double is how a double moves as two words, and a word half of a double
@@ -208,11 +209,10 @@ export function singleLiteral(
 
 /** A FLOAT LOAD OF A READ-ONLY CONSTANT, as the literal its bytes spell (`singleLiteral`), or why it
  *  is none. The frontend locates the constant and reads it (frontend/asmdata.ts `readConstant`, or
- *  `readConstantSymbol` for a PowerPC pool entry, `read`), and refuses what is its own to refuse (a
- *  read into the middle of the constant, a call beside it); this is the part every FPU frontend
- *  shares. A `bytes`-8 load refuses: a double literal is not built, and no compiler here is
- *  measured to read a double literal's spelling back (`roundTripsDoubleLiterals`). A constant whose
- *  bytes the object does not hand over refuses with `read`'s reason. */
+ *  `readConstantSymbol` for a PowerPC pool entry, into `read`), and refuses what is its own to
+ *  refuse (a read into the middle of the constant, a call beside it); this is the part every FPU
+ *  frontend shares. A `bytes`-8 load refuses: a double literal read out of data is not built. A
+ *  constant whose bytes the object does not hand over refuses with `read`'s reason. */
 export function constantLiteral(
   fpType: IrType | null,
   bytes: 4 | 8,

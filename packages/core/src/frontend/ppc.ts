@@ -2482,8 +2482,8 @@ function liftOnce(
       return { base: emitGaddr(spellableSym(ins)), off: ins.reloc.addend };
     };
     // The base value + byte offset of a displacement memory operand: a small-data global, a global
-    // whose `@l` half is the displacement, or an ordinary register base. Read BEFORE a store's source register, because read order decides
-    // block-parameter layout.
+    // whose `@l` half is the displacement, or an ordinary register base. Read BEFORE a store's
+    // source register, because read order decides block-parameter layout.
     const memOperand = (ins: Instr, mem: string, width: number): { base: Value; off: number } => {
       const sda = sdaAccess(ins, mem);
       if (sda) {
@@ -2607,14 +2607,13 @@ function liftOnce(
      *  (frontend/fpu.ts `constantLiteral`): mwcc puts every float constant a function reads in the
      *  pool and loads it, so the entry's bytes ARE the constant the source wrote. What is PowerPC's
      *  own is refused here: a load of a byte into the entry and not the entry itself, an object whose
-     *  data this lift was not given, and a call beside the literal. The rest is `constantLiteral`'s:
-     *  the object hands the bytes over whole (frontend/asmdata.ts `readConstantSymbol`: an entry in
-     *  read-only data, with no relocation in it), the function computes in single precision, the
-     *  compiler reads the literal's spelling back as the same single, and the single is finite.
-     *  Every case refuses naming why. An `lfd` of an entry refuses too: a double literal read out of
-     *  the pool is not built. Most doubles mwcc pools are ordinary literals (`x + 1.0`), the rest its
-     *  int-to-float conversion's magic constant, and mwcc is not measured to read a double literal's
-     *  spelling back (`roundTripsDoubleLiterals`). */
+     *  data this lift was not given, a call beside the literal and a declaration in both precisions.
+     *  The rest is `constantLiteral`'s: the object hands the bytes over whole (frontend/asmdata.ts
+     *  `readConstantSymbol`: an entry in read-only data, with no relocation in it), the load is a
+     *  single (an `lfd` refuses: mwcc pools ordinary double literals, `x + 1.0`, and is not measured
+     *  for `roundTripsDoubleLiterals`), the function computes in single precision, the compiler reads
+     *  the literal's spelling back as the same single, and the single is finite. Every case refuses
+     *  naming why. */
     const poolLiteral = (ins: Instr, entry: { sym: string; off: number }, bytes: 4 | 8): Value => {
       const at = `${relocSite(ins)} reads the anonymous constant pool entry '${entry.sym}'`;
       if (entry.off !== 0) {
