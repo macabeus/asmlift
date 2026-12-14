@@ -2161,7 +2161,12 @@ nothing reads) is lifted again as the parameter a
 context-less lift makes it, with an `[own-arity]` note naming the declaration and the register; one
 nothing reads is no parameter (sa3's `void Task_802F698(void)` lifted with four), and a lift that
 refuses within the bound is lifted without it, with a note. The bench hands each row its own
-context entry the same way (`withOwnContextMark`). Nor is
+context entry the same way (`withOwnContextMark`). A C++ function's entry is found by its mangled
+symbol: `proto-context.ts` `cppOwnPrototypes` keys every function a C++ context declares, in its
+namespaces and classes, by the symbol CodeWarrior gives it (`mangle.ts` `mangleCw`), so the key
+spells every parameter type and an overload is never read for another; the entry says whether
+`this` comes first (`FnProto.memberThis`), which makes that hidden word sure where the symbol alone
+says only "may". It is read for the function's own entry only, never as a callee's. Nor is
 any declaration read for a hand-written body (PowerPC: one naming a callee-saved register it never
 saved), whose declared type is no register interface.
 

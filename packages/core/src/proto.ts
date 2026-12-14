@@ -421,7 +421,8 @@ export function variadicRefusal(p: FnProto | undefined): { refused: string; para
  *     declaration does not show is a scalar or `void` may be a struct handed back through a
  *     pointer in argument 0, and a symbol that may name a C++ member function is handed `this`
  *     there (`mangle.ts` `implicitArgumentWords`). Both are "may": a static member or a struct
- *     returned in registers leaves one register a parameter.
+ *     returned in registers leaves one register a parameter. A declaration that says whether it
+ *     takes `this` (`FnProto.memberThis`) makes the second sure, either way.
  *
  *  THE PARAMETERS ARE THE STATED ONES, or where the declaration states none, the ones a mangled
  *  symbol records (`demangle`: `uninitfirst__FiPi` is `(int, int *)`), which is the compiler's own

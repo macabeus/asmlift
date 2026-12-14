@@ -26136,8 +26136,8 @@ export const SYNTHETIC: SynthSpec[] = [
 // ── C++ (mwcc `.cp` frontend, PPC only) ───────────────────────────────────────────────────
 // The measured symbol is an `extern "C"` wrapper: the method inlines into it at -O4, so the row
 // measures C++ codegen (this-pointer member access) under a symbol name BOTH decompilers can
-// spell — candidates stay plain C and score through the normal C path. A mangled-method row
-// (scoring `len2__3VecFv` itself, asmlift's cpp backend vs m2c's demangler) is future dataset work.
+// spell — candidates stay plain C and score through the normal C path. The member rows after them
+// score the MANGLED symbol itself (`cppContext`), the candidate still plain C named by it.
 // an overload pair in one class, and the same name with the same list in another
 const CVT_CLASS = 'class Cvt { public: int mBias; void put(float &dst, float &src); void put(int &dst, float &src); };';
 const CVT_CONTEXT = `${CVT_CLASS}\nclass Other { public: int put(float &dst, float &src); };`;

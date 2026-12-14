@@ -146,7 +146,8 @@ const GCC2_CLASS = String.raw`(?:\d|Q(?:\d|_\d+_)|t\d)`;
  *  TEMPLATE class is spelled `t<n><name><args>` in the class's place (`get__t3Vec1Zii`, a
  *  constructor `__t3Vec1Zii`, `operator=` `__as__t3Vec1ZiRCt3Vec1Zi`). A free function (`f__Fii`)
  *  and a plain C name answer 0. A STATIC member mangles as a method does and takes no
- *  `this`, so 1 is "may", and a reader that needs the exact count must not take it as one.
+ *  `this`, so 1 is "may", and a reader that needs the exact count must not take it as one: the
+ *  declaration says (`FnProto.memberThis`, proto.ts `ownArguments`).
  *
  *  THE PATTERNS ERR TOWARDS A MEMBER, because the errors cost differently: a method read as free
  *  loses its `this` word, and the own-declaration bound (`proto.ts` `ownArgumentWords`) then turns
