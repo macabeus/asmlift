@@ -153,7 +153,7 @@ at `0a690b02` on `14fef51e` read the ranked pass at 3,352.4 s → 4,554.1 s (1.3
 at 305,835 → 305,835 and no row newly stopped. The synthetic rows, which have no ladder, read 1.72× in
 the same run, so the multiplier is mostly the host. The cold rows that rose most were
 `pokeemerald:SetMauvilleOldManLanguage` (6.4 → 47.3 s), `PrintMenuActionTexts` (9.0 → 47.9 s),
-`snowboardkids2:func_800B3784` (7.2 → 30.6 s) and `marioparty3:FileSeek` (4.7 → 20.5 s). Re-run warm,
+`snowboardkids2:func_800B3784_A3634` (7.2 → 30.6 s) and `marioparty3:FileSeek` (4.7 → 20.5 s). Re-run warm,
 with other lanes holding the heavy-job lock, they read 20.9 s, 12.6 s, 7.8 s and 20.8 s. Second, the
 compile itself is cheaper on most lanes: the vendored context compiled the published sources of
 every assembled row at 0.62× (ido) to 0.89× (mwcc_242_81) the time of the bare-first order. A
