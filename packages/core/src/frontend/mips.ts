@@ -1266,8 +1266,9 @@ interface RaState {
 
 /** Bytes a store mnemonic writes. Only the stores the lowering models (`emitStore`) are named; the
  *  proof treats any other instruction that writes no register and addresses memory through `sp`
- *  (`swl`/`swr`, `sc`, `sd*`, `swc1`/`sdc1`, all refused earlier by `opaqueDest`'s `storeClass` or
- *  the FPU arm today) as a store of unknown bytes, which overwrites the save word. */
+ *  (`swl`/`swr`, `sc`, `sd*`, all refused earlier by `opaqueDest`'s `storeClass`, and `swc1`/`sdc1`,
+ *  which refuse through `sp` outside the local area, `emitFpMemory`) as a store of unknown bytes,
+ *  which overwrites the save word. */
 const STORE_BYTES: Readonly<Record<string, [before: number, width: number]>> = {
   sb: [0, 1],
   sh: [0, 2],
@@ -2860,11 +2861,12 @@ function liftOnce(
       }
       // storeClass: unmodelled MIPS stores, whose FIRST token is a register (a SOURCE, not a dest)
       // that would otherwise fabricate an opaque write to it while dropping the real memory write.
-      // `swc1`/`sdc1` are in the list and are NOT reached by any spelling `fpReg` covers — an FPU
-      // store's `rt` is an FP register by ISA, so the arm above claims it first — but that is a
-      // claim about the PREDICATE, not about the ISA, and it is false for every register spelling
-      // the predicate misses: the store then arrives here and is named by the memory it writes
-      // instead of by the file it moves. So they are kept as a live backstop, and
+      // `swc1`/`sdc1` are in the list and are NOT reached by any spelling `fpReg` covers — an even
+      // one is decoded (`emitFpMemory`), and an odd half or one on a target with no float homes comes
+      // here, where an FPU store's `rt` is an FP register by ISA, so the arm above claims it first —
+      // but that is a claim about the PREDICATE, not about the ISA, and it is false for every
+      // register spelling the predicate misses: the store then arrives here and is named by the
+      // memory it writes instead of by the file it moves. So they are kept as a live backstop, and
       // `test/fp-refusal.test.ts` asserts the FP arm wins on each spelling rather than assuming it.
       // Everything else here is genuinely reachable: `swl`/`swr` are the unaligned pair, `sc`/`sd*`
       // the rest.

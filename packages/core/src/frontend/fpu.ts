@@ -84,14 +84,12 @@ export interface FpAccess {
   readonly value?: Value;
 }
 
-/** THE FLOAT LOAD AND STORE THE FPU FRONTENDS ARE TO BUILD (frontend/mips.ts, frontend/ppc.ts), so
- *  the two build one op under one set of refusals. PowerPC decodes its displacement loads and stores
- *  through it (frontend/ppc.ts), save a load of a read-only constant, which is the literal its bytes
- *  spell and no load (`constantLiteral`); MIPS still refuses every float load and store as an
- *  unmodelled instruction, and this is the contract its decode is written against. The frontend
- *  decodes the mnemonic and resolves the address; this builds the `load` or `store` of a float at
- *  the access's width, which `ir/verify.ts` rule 4 admits, and refuses where the float is not the
- *  one the function computes on:
+/** THE FLOAT LOAD AND STORE THE FPU FRONTENDS BUILD (frontend/mips.ts, frontend/ppc.ts), so
+ *  the two build one op under one set of refusals (PowerPC `fpMemory`, MIPS `emitFpMemory`), save
+ *  PowerPC's load of a read-only constant, which is the literal its bytes spell and no load
+ *  (`constantLiteral`). The frontend decodes the mnemonic and resolves the address; this builds the
+ *  `load` or `store` of a float at the access's width, which `ir/verify.ts` rule 4 admits, and
+ *  refuses where the float is not the one the function computes on:
  *
  *   - the access's precision is not the function's (`fpType`, `fpPrecision`): a `lwc1` in a
  *     function computing in double is how a double moves as two words, and a word half of a double
@@ -102,8 +100,10 @@ export interface FpAccess {
  *     never wrote — `docs/floating-point.md` §3's carrier decode, the other direction.
  *
  *  `fpType` IS THE CALLER'S `fpPrecision` WITH ITS LOADS AND STORES COUNTED: the access states its
- *  own precision, as an arithmetic op does, so the decode lane adds the load and store mnemonics to
- *  the width table `fpPrecision` reads. A function whose `fpType` is still of no stated precision
+ *  own precision, as an arithmetic op does, so each frontend adds the loads and stores that state one
+ *  to the width table `fpPrecision` reads — not PowerPC's `stfd`, which also stores `fctiwz`'s word,
+ *  and not a MIPS access through `sp` (a frame slot, or a callee-saved FPR's save) or one moving an
+ *  integer word (`wordMoves`). A function whose `fpType` is still of no stated precision
  *  (`f?`) has not, and refuses here: a float in memory has a stated precision (rule 4).
  *
  *  A FRAME ACCESS IS THIS OP TOO, NOT A FRAME SLOT'S SSA. The return rule's no-dead-work reading
@@ -409,7 +409,7 @@ const FLOAT_IN_FILE: ReadonlySet<string> = new Set([...FLOAT_OPS, ...Object.keys
 /** Whether a float this function holds can LEAVE THE FPU FILE, or enter it as no float op's result:
  *  some op other than float arithmetic, a conversion between the precisions or a `ret` reads one —
  *  a compare or a conversion into the integer file, a store to memory, the frame included
- *  (`fpMemoryOp`; PowerPC decodes one, MIPS not yet), or a call argument — or some op outside
+ *  (`fpMemoryOp`), or a call argument — or some op outside
  *  `DELETABLE_FLOAT_WORK` writes one: a `load`, a `call` to a callee declared to return a float, and
  *  whatever op comes to write a float next, which falls on this side unless it is added there. A
  *  join is no reader: an edge passes a float to a float parameter (`refuseFpWordCrossings`).

@@ -238,6 +238,21 @@ It would also be a `float` the tool cannot say out loud in a project whose heade
 which is the failure mode `docs/level-tower.md` means by adding a representation with no inhabitant,
 run backwards: an inhabitant with no representation.
 
+The typed decode is built (§6, "MIPS decodes the FPU loads and stores"), and it prints that row's
+element as `((float *)(…))[36]`: 4/21, against the 19/27 of the carrier decode. What is left is the
+`gCameraList[camIndex].screenLeft` spelling, and the integer analog of the row (`s32` members, `lw`/`sw`)
+lifts the same `((s32 *)(…))[36]`, so it is no floating-point gap.
+
+The carrier decode is right the other way round, for a word. KMC and gcc 2.7.2 convert an `int` in
+memory by loading it straight into the FPU, and store a truncation from there (compiled, `-O1`/`-O2`):
+`*p = (float)*q` over `int *q` is `lwc1 $f0,0(a1); cvt.s.w $f0,$f0`, and `*p = (int)*q` over
+`float *q` is `trunc.w.s $f2,$f0; swc1 $f2,0(a0)`. IDO compiles both through the integer file
+(`lw` + `mtc1`, `mfc1` + `sw`). The word those move is the integer access an `lw`/`sw` would have been,
+so the MIPS frontend reads it as one (`frontend/mips.ts` `wordMoves`): an `lwc1` whose next reader is a
+`cvt.s.w`/`cvt.d.w` loads a 4-byte integer, and an `swc1` of a register holding a word stores one.
+Neither states a precision. Anything else an `lwc1` loads is a float, and a float's bits moved out
+(`mfc1`) or a word read as a float still refuse.
+
 ## 4. What layer 4 costs, measured
 
 ```sh
@@ -314,9 +329,8 @@ work. What bounds the PowerPC half is a refusal of this layer's own: a function 
 float and makes a call refuses, because which FPRs a callee reads, returns in and destroys is not
 modelled. MIPS refuses the same way, on any FPU register in a function that makes a call.
 
-**The layer after it is 32-bit FP load and store** (`lwc1`/`swc1`, `lfs`/`stfs`), built on PowerPC
-(below) and not yet on MIPS: the second count above, 15 rows, 6 of which m2c matches, real rows among
-them. §3 is the warning that comes with it — the type
+**The layer after it was 32-bit FP load and store** (`lwc1`/`swc1`, `lfs`/`stfs`), now decoded on both
+ISAs (below): the second count above, 15 rows, 6 of which m2c matches, real rows among them. §3 is the warning that comes with it — the type
 IS the FP part of that gap, and a carrier decode onto the word load is the wrong one. The layer owns a
 typed memory access (a float element, a float struct member), and it owns an `lfs` of a small-data
 constant, which is how a float LITERAL arrives on PowerPC. **Its precondition is built: the two rules
@@ -356,8 +370,8 @@ below hold once a float can reach memory.**
   verify until a pass types its pointee a float. That typing is part of this layer, not a spelling
   to add afterwards.
 
-The FPU frontends are to build the access through one helper, `fpMemoryOp`; PowerPC decodes one
-(below), MIPS not yet. Its `fpType` is the function's `fpPrecision` with its loads and stores counted, so an access
+The FPU frontends build the access through one helper, `fpMemoryOp`; PowerPC and MIPS both decode
+through it (below). Its `fpType` is the function's `fpPrecision` with its loads and stores counted, so an access
 never meets a float of no stated precision. It refuses an access of the other precision (a double's
 word half), and a store of an FPU register that holds an integer word. Both are §3's carrier decode.
 A frame access is built by it too, as a `store` or `load` through the frame base (`sp`, or `s8` in
@@ -409,19 +423,43 @@ of it; a call writes the home with no such work, so a return it reaches answers 
 $f0,$f14`, the write read by the compare, so it proves nothing and the twin returning `p` stays one
 object with it. IDO's is `jr ra; mov.s $f0,$f12` and lifts. Row: `fretcmp` (IDO lifts, KMC and
 gcc 2.7.2 decline). Still declined: `af:limiter` and `af:never_zero`, whose `$f0` write is read by a
-compare on the way to a return; the IDO `.rodata` single (`lwc1 %lo(RO_FLT_*)`, 0 bench rows); the
-double literal's word pair (`mtc1 zero,$f1; mtc1 zero,$f0`); and every MIPS FP load and store
-(`lwc1`/`swc1`/`ldc1`/`sdc1`), which the MIPS frontend does not decode yet. `af:get_percent`
+compare on the way to a return; the IDO `.rodata` single (`lwc1 %lo(RO_FLT_*)`, 0 bench rows), which
+the load and store decode below refuses by its section; and the double literal's word pair
+(`mtc1 zero,$f1; mtc1 zero,$f0`). `af:get_percent`
 lifts and does not match: the source's clamp `d = q; if (d > 1.0f) d = 1.0f;` prints as
 `if (!(1.0f < q)) d = q;`, and IDO's integer clamp `d = b * a; if (d > b) d = b;` misses the
 same way, so that is a structuring capability, not a float one.
 
+**MIPS decodes the FPU loads and stores.** `lwc1`, `swc1`, `ldc1` and `sdc1` go through `fpMemoryOp`
+at the integer access's address (`frontend/mips.ts` `emitFpMemory`): a `%lo` global, an access in the
+local area or through a frame sum, or a register. IDO 7.1, KMC and gcc 2.7.2 move only a `float` or a
+`double` lvalue through them (compiled: an aggregate or a `long long` copy is `lw`/`sw`), so each states
+its precision to `fpPrecision`, save two that state none: one through `sp`, which is a frame slot or a
+callee-saved FPR's save (IDO and gcc save `$f20` with `sdc1 $f20,8(sp)` in a function computing in
+single: af `Skin_Matrix_MulMatrix`, which makes no call), and an integer word moved (§3). What
+refuses, each under its own reason: a float in a frame slot outside the local area (IDO's `swc1
+$f12,0(sp)` of an unused argument, a float local IDO or gcc keeps in a slot, a float argument IDO
+passes through its home word, the union pun); the prologue save of a callee-saved FPR before the
+body names it; an odd half; and a `%lo` float LOAD from a symbol the object does not place undefined
+(`*UND*`, an `extern`), common, or in a writable data section, which may be a compiler's literal: IDO
+loads `0.1f` from the `.rodata` section symbol, and a Splat tree names the same word `RO_FLT_…` or
+`D_…`, a plain name only a section tells from a global, so a load from `.rodata`, `.rdata`,
+`.lit4`/`.lit8` or from a symbol no table places refuses rather than print a read of a global the
+source never declared (also through an address an `addiu %lo` completed first). A store is never a
+literal's. A call beside one refuses as before (`lowerJal` refuses every `jal` in a function naming
+an FPU register). Rows: `fldcp`, `flddbl`, `fldmem`, `fldglob`, `fldxyz`, `fldtw` and `fldcv` on the
+three MIPS toolchains; `flitk` still declines on IDO. Real rows that lift: marioparty3
+`func_80052E14_53A14`, af `xyz_t_sub` and `xyz_t_sub_ss` match; `CameraScissorSet` (§3),
+`func_800570A8_57CA8`, `xyz_t_add` and `chase_angle` lift and do not. `xyz_t_add` is an operand
+order: IDO swaps the operands of `a[0] + b[0]` over two `float *` and keeps `t->x = a->x + b->x`
+over the struct, and the lift prints the first. `_MtxF_to_Mtx` still declines: it has no declaration
+of its own, and its `$f0` holds the `65536.0f` the multiplies read, so the bytes do not decide its
+return.
+
 **PowerPC decodes the displacement loads and stores, and a float in memory is spelled as itself.**
 `lfs`, `lfd`, `stfs` and `stfd` go through `fpMemoryOp` at the integer access's address
-(`frontend/ppc.ts` `fpMemory`), save a load of a constant pool entry, which is a literal and no
-load (`constantLiteral`, below): a small-data global, an `@l`-completed register, a global whose `@l`
-half is the displacement itself (`lis r3,g@ha; lfs f1,g@l(r3)`, `loHalfAccess`, which completes the
-`lis` for an integer access too), an addressed local's `laddr`. The update and indexed forms (`lfsu`, `lfsx`, `stfdu` …) still refuse. `lfs`, `lfd` and
+(`frontend/ppc.ts` `fpMemory`): a small-data global, an `@l`-completed register, an addressed local's
+`laddr`. The update and indexed forms (`lfsu`, `lfsx`, `stfdu` …) still refuse. `lfs`, `lfd` and
 `stfs` state their precision to `fpPrecision`; `stfd` states none, because mwcc stores `fctiwz`'s
 integer word with it (`lfs f0,16(r3); fctiwz f0,f0; stfd f0,24(r1); lwz r3,28(r1)`, pikmin
 `getStartHour`), so an `stfd` is a float store only where its FPR holds a float, and a function whose
@@ -465,7 +503,7 @@ is, and `lis; addi; lfs f1,52(r3); blr` is otherwise also a discarded volatile r
 `mKK_windowlight_alpha_get`). An integer or `void` return from a `()` declaration still decides
 nothing. `test/float-pointee.test.ts` and the PowerPC block of `test/fpu-lift.test.ts` pin all of it;
 the synthetic rows are `fgle`, `fcopy`, `fmember` and `fdcopy` on mwcc_242_81. Still declined on
-PowerPC: a float in a frame slot, the
+PowerPC: a float literal (`lfs` of an anonymous `@N` pool constant), a float in a frame slot, the
 prologue save of a callee-saved FPR (mwcc's `stfd f31,K(r1)` beside `psq_st f31,K+8(r1)`, restored by
 `psq_l` + `lfd`; it refuses under its own reason, since what it lacks is the FPR save model, not slot
 SSA for floats), a float through a member a map types or a member of a struct-array element
@@ -474,46 +512,6 @@ as float arithmetic there does: a float loaded into `f1` is the callee's argumen
 `f1` after it is the callee's return, and neither is modelled. MIPS decodes no float load or store
 yet. A context's declared float member of a global is read through `float *` (`((float *)&gs)[1]`),
 not by its name.
-
-**A single literal on PowerPC is a constant pool entry.** mwcc loads every float constant out of an
-anonymous pool entry `@N` that no C source names: `lfs fN,@N@sda21(0)` from `.sdata2` with small data
-on, `lis rX,@N@ha; lfs fN,@N@l(rX)` from `.rodata` with it off, and at `-O0,p -pool off` the address an
-`addi` completes. An `lfs` of a whole 4-byte entry lifts as the `fconst` of the entry's bytes
-(`frontend/ppc.ts` `poolLiteral`), read out of the object by `frontend/asmdata.ts`
-`readConstantSymbol` and spelled by `frontend/fpu.ts` `constantLiteral` (both ISA-neutral; a MIPS
-`.rodata` literal can read it by section offset and spell it the same way): the
-entry is in read-only data, whole, with no relocation in it, the function computes in single
-precision, the compiler reads the literal's spelling back as the same single (measured on all three
-mwcc builds: the same 1000 patterns, 1000/1000) and the single is finite. A NaN or an infinity, a
-byte into an entry, an entry in writable data or with no object data, a double function and a
-literal beside a call refuse, each naming why. The pool NAME stays unspellable
-(`frontend/reloc-symbol.ts`): the `lis` of an entry and the address an `addi` or `li @sda21` completes
-are placeholders only that `lfs` consumes, so a store into an entry, an integer load of one, its
-address passed, returned or joined, and one nothing reads still refuse with the naming policy's
-sentence. An `lfd` of an entry refuses as the double literal it reads, which is the open case here:
-a double literal read out of the pool is not built. mwcc pools ordinary double literals (`x + 1.0`
-loads its `1.0` with `lfd f0,@5@sda21`) as well as its int-to-float conversion's magic constant
-(`0x4330000080000000`), and it is not measured to read a double literal's spelling back
-(`roundTripsDoubleLiterals`), which the build would start from.
-Rows: `flitret`, `flitk`, `flitz`, `flitst` on the three mwcc builds, `flitlis` (small data off) on
-mwcc_242_81, and `flitstr`, a pooled string's address, which declines. Real: marioparty4
-`BoardCharWheelSpeedSet` matches. ac-decomp `check_percent_abs` lifts, and its lift compiles to the
-target's instructions in the unit's context with the function's own prototype removed, but the bench
-records it nonmatch 10/39 for a context reason, not a lift one. Its row is assembled, and it is scored in the bare-typedef context.
-There mwcc reads the three literals through one pooled base (`lis`/`addi` of `...rodata.0`, then
-`lfs f1,0(r4)`, `4(r4)`, `8(r4)`). The target has one `lis r3,@N@ha; lfs f1,@N@l(r3)` per literal,
-because in the unit the two `static const double` locals of an inline `sqrtf` sit in `.rodata`
-ahead of them. The parameter order changes no instruction in either context. It is still wrong for
-the real unit: the lift orders its parameters by register file, every integer register before every
-float register (`(s32 a0, float a1..a4)`). The unit declares the function `(f32, f32, f32, f32, int)`,
-and with that prototype in place mwcc refuses the definition as a redeclaration. Two things differ,
-and each one alone is refused: the order (the `fpuArgSlots` known gap in `frontend/fpu.ts`), and the
-integer parameter's type, because the unit's `s32` is `long` and mwcc does not accept `long` for a
-declared `int`. A fix has to take both the order and each parameter's type from the declaration.
-Still declined behind a pool
-literal: a float member of a struct-array element (marioparty4 `fn_1_5D3C`, `fn_1_67A4`), a C++
-member's own declaration for the return home (pikmin `RotAxisX`, `multiply__8Matrix4f`,
-`getSuckPos`), the magic-constant conversion, and `lfsx`.
 
 **A double on agbcc is the same type without the file.** agbcc has no FPU and emits every `double`
 operation as a libgcc call over the register pairs a long long uses (`optabs.c:4022`, `thumb.h:632`,
