@@ -51,17 +51,43 @@
       "asmlift": {
         "decompiler": "asmlift",
         "symbolMap": true,
-        "outcome": "declined",
-        "source": "/* asmlift could not decompile 'CameraScissorSet' — lift: cannot lift 'CameraScissorSet @0x28': unmodelled floating-point instruction 'lwc1' — it uses the floating-point register file ($f0), which this frontend does not model */\n/* original assembly: */\n/*   target.o:     file format elf32-tradbigmips */\n/*   Disassembly of section .text: */\n/*   00000000 <CameraScissorSet>: */\n/*      0:\tsll\ta0,a0,0x10 */\n/*      4:\tsra\ta0,a0,0x10 */\n/*      8:\tsll\tv0,a0,0x3 */\n/*      c:\taddu\tv0,v0,a0 */\n/*     10:\tsll\tv0,v0,0x2 */\n/*     14:\tsubu\tv0,v0,a0 */\n/*     18:\tsll\tv0,v0,0x4 */\n/*     1c:\tlui\tv1,0x0 */\n/*     20:\tlw\tv1,0(v1) */\n/*     24:\taddu\tv0,v0,v1 */\n/*     28:\tlwc1\t$f0,0(a1) */\n/*     2c:\tswc1\t$f0,144(v0) */\n/*     30:\tlwc1\t$f0,4(a1) */\n/*     34:\tswc1\t$f0,148(v0) */\n/*     38:\tlwc1\t$f0,8(a1) */\n/*     3c:\tswc1\t$f0,152(v0) */\n/*     40:\tlwc1\t$f0,12(a1) */\n/*     44:\tjr\tra */\n/*     48:\tswc1\t$f0,156(v0) */\n/*     4c:\tnop */\nvoid CameraScissorSet(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'CameraScissorSet @0x28': unmodelled floating-point instruction 'lwc1' — it uses the floating-point register file ($f0), which this frontend does not model\");\n}\n",
-        "score": null,
-        "maxScore": null,
+        "winnerVariations": [
+          "unsigned"
+        ],
+        "fanSize": 2,
+        "fanVariations": {
+          "signed": {
+            "candidates": 1
+          },
+          "unsigned": {
+            "candidates": 1
+          }
+        },
+        "rankSeconds": 0.2,
+        "symbolsUsed": [
+          {
+            "name": "gCameraList",
+            "shape": "pointer"
+          }
+        ],
+        "outcome": "nonmatch",
+        "source": "void CameraScissorSet(u32 camIndex, float *arg1) {\n    s32 v0;\n    v0 = (s32)gCameraList;\n    ((float *)(((s16)camIndex * 36 - (s16)camIndex << 4) + v0))[36] = arg1[0];\n    ((float *)(((s16)camIndex * 36 - (s16)camIndex << 4) + v0))[37] = arg1[1];\n    ((float *)(((s16)camIndex * 36 - (s16)camIndex << 4) + v0))[38] = arg1[2];\n    ((float *)(((s16)camIndex * 36 - (s16)camIndex << 4) + v0))[39] = arg1[3];\n}\n",
+        "score": 4,
+        "maxScore": 21,
         "compileErrors": null,
+        "breakdown": {
+          "insert": 2,
+          "delete": 2,
+          "replace": 0,
+          "opMismatch": 0,
+          "argMismatch": 0
+        },
         "quality": {
           "score": 88,
-          "lines": 28,
+          "lines": 8,
           "gotos": 0,
-          "casts": 1,
-          "unkGlue": 1,
+          "casts": 13,
+          "unkGlue": 0,
           "rawMem": 0,
           "addrDeref": 0,
           "habits": {
@@ -80,10 +106,7 @@
             "placeholderParams": 0,
             "genericCounters": 0
           }
-        },
-        "errorMarkers": [
-          "lift: cannot lift 'CameraScissorSet @0x28': unmodelled floating-point instruction 'lwc1' — it uses the floating-point register file ($f0), which this frontend does not model"
-        ]
+        }
       },
       "m2c": {
         "decompiler": "m2c",
@@ -209,7 +232,7 @@
             "candidates": 20
           }
         },
-        "rankSeconds": 0.66,
+        "rankSeconds": 0.59,
         "symbolsUsed": [
           {
             "name": "D_800C9520_CA120",
@@ -439,7 +462,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.23,
+        "rankSeconds": 0.24,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void DecodeData(u32 src, u32 dest, u32 len, u32 decodeType) {\n    u8 sp16[16];\n    s32 *p0;\n    p0 = (s32 *)sp16;\n    p0[1] = src;\n    p0[2] = dest;\n    p0[3] = len;\n    *(u16 *)sp16 = 1024;\n    switch (decodeType) {\n        case 0:\n            HuDecodeNone(sp16);\n            break;\n        case 1:\n            HuDecodeLZ(sp16);\n            break;\n        case 2:\n            HuDecodeSlide(sp16);\n            break;\n        case 3:\n        case 4:\n            HuDecodeFslide(sp16);\n            break;\n        case 5:\n            HuDecodeRLE(sp16);\n            break;\n    }\n}\n",
@@ -623,7 +646,7 @@
             "candidates": 48
           }
         },
-        "rankSeconds": 4.68,
+        "rankSeconds": 5.37,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "struct Struct0 { u8 _pad0[4]; s32 field_4; u8 _pad1[4]; u16 field_12; s16 field_14; s32 field_16; s32 field_20; };\nvoid FileSeek(struct Struct0 *a0, s32 a1, s32 a2) {\n    s32 v3;\n    s32 v4;\n    s32 v1;\n    s32 v2;\n    u32 v0;\n    s32 v5;\n    if (a2 != 1) {\n        if (a2 < 2) {\n            if (a2 == 0) {\n                v0 = a1 + a0->field_16;\n            } else {\n                return;\n            }\n        } else {\n            if (a2 == 2) {\n                v1 = a0->field_16;\n                v2 = a0->field_4;\n                v0 = v1 + v2 + a1;\n            } else {\n                return;\n            }\n        }\n    } else {\n        v1 = a0->field_14;\n        v2 = a0->field_20;\n        v0 = v1 + v2 + a1;\n    }\n    if (v0 < a0->field_16) v0 = a0->field_16;\n    v3 = a0->field_16;\n    v4 = a0->field_4;\n    if (v0 >= v3 + v4) v0 = v3 + v4 + -1;\n    if (v0 >= a0->field_20) {\n        if (v0 < a0->field_20 + 1024) {\n            a0->field_14 = v0 - (u16)a0->field_20;\n            return;\n        } else {\n            v5 = 1;\n        }\n    } else {\n        v5 = 1;\n    }\n    a0->field_12 = v5;\n    a0->field_14 = v0 & 1;\n    a0->field_20 = v0 - (v0 & 1);\n    return;\n}\n",
@@ -936,7 +959,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.1,
+        "rankSeconds": 0.11,
         "symbolsUsed": [
           {
             "name": "gThread3Stack"
@@ -1104,7 +1127,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.12,
+        "rankSeconds": 0.13,
         "symbolsUsed": [
           {
             "name": "gUCodeAddresses"
@@ -1278,7 +1301,7 @@
             "withheld": 4
           }
         },
-        "rankSeconds": 1.09,
+        "rankSeconds": 0.85,
         "withheldCandidates": [
           {
             "variations": [
@@ -1761,7 +1784,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.11,
+        "rankSeconds": 0.12,
         "symbolsUsed": [
           {
             "name": "D_800D2008_D2C08"
@@ -2066,7 +2089,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.18,
+        "rankSeconds": 0.12,
         "symbolsUsed": [
           {
             "name": "D_800A0A78_A1678"
@@ -2221,7 +2244,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.21,
+        "rankSeconds": 0.2,
         "symbolsUsed": [
           {
             "name": "HmfModelData",
@@ -2501,7 +2524,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.09,
+        "rankSeconds": 0.1,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void func_8002FD48_30948(s32 *a0) {\n    a0[40] = 0;\n}\n",
@@ -2644,7 +2667,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.31,
+        "rankSeconds": 0.2,
         "symbolsUsed": [
           {
             "name": "omovl"
@@ -2810,7 +2833,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.33,
+        "rankSeconds": 0.3,
         "symbolsUsed": [
           {
             "name": "D_800A6D44_A7944",
@@ -2974,7 +2997,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 1.05,
+        "rankSeconds": 0.99,
         "symbolsUsed": [
           {
             "name": "D_800A1590_A2190"
@@ -3142,7 +3165,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.12,
+        "rankSeconds": 0.11,
         "symbolsUsed": [
           {
             "name": "omgroup"
@@ -3291,7 +3314,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.11,
+        "rankSeconds": 0.12,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void func_80047E90_48A90(s32 *a0, u32 a1) {\n    a0[4] = a1 | a0[4];\n}\n",
@@ -3430,7 +3453,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.12,
+        "rankSeconds": 0.13,
         "symbolsUsed": [
           {
             "name": "D_800A1780_A2380"
@@ -3582,7 +3605,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.12,
+        "rankSeconds": 0.13,
         "symbolsUsed": [
           {
             "name": "D_800A1780_A2380"
@@ -3729,17 +3752,38 @@
       "asmlift": {
         "decompiler": "asmlift",
         "symbolMap": true,
-        "outcome": "declined",
-        "source": "/* asmlift could not decompile 'func_80052E14_53A14' — lift: cannot lift 'func_80052E14_53A14 @0x28': unmodelled floating-point instruction 'lwc1' — it uses the floating-point register file ($f0), which this frontend does not model */\n/* original assembly: */\n/*   target.o:     file format elf32-tradbigmips */\n/*   Disassembly of section .text: */\n/*   00000000 <func_80052E14_53A14>: */\n/*      0:\tlw\tv0,132(a0) */\n/*      4:\tsw\tv0,104(a0) */\n/*      8:\tlbu\tv0,136(a0) */\n/*      c:\tsb\tv0,108(a0) */\n/*     10:\tlhu\tv0,14(a0) */\n/*     14:\tsh\tv0,110(a0) */\n/*     18:\tlhu\tv0,138(a0) */\n/*     1c:\tsh\tv0,114(a0) */\n/*     20:\tlhu\tv0,12(a0) */\n/*     24:\tsh\tv0,112(a0) */\n/*     28:\tlwc1\t$f0,140(a0) */\n/*     2c:\tswc1\t$f0,116(a0) */\n/*     30:\tlwc1\t$f0,16(a0) */\n/*     34:\tswc1\t$f0,120(a0) */\n/*     38:\tlbu\tv0,146(a0) */\n/*     3c:\tsb\tv0,126(a0) */\n/*     40:\tlhu\tv0,144(a0) */\n/*     44:\tsh\tv0,124(a0) */\n/*     48:\tsb\tzero,128(a0) */\n/*     4c:\tjr\tra */\n/*     50:\tsb\tzero,127(a0) */\n/*   \t... */\nvoid func_80052E14_53A14(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'func_80052E14_53A14 @0x28': unmodelled floating-point instruction 'lwc1' — it uses the floating-point register file ($f0), which this frontend does not model\");\n}\n",
-        "score": null,
-        "maxScore": null,
+        "winnerVariations": [
+          "unsigned"
+        ],
+        "fanSize": 2,
+        "fanVariations": {
+          "unsigned": {
+            "candidates": 2
+          },
+          "ptr-field": {
+            "candidates": 1
+          }
+        },
+        "rankSeconds": 0.11,
+        "symbolsUsed": [],
+        "outcome": "match",
+        "source": "struct Struct0 { u8 _pad0[12]; u16 field_12; u16 field_14; float field_16; u8 _pad1[84]; s32 field_104; u8 field_108; u16 field_110; u16 field_112; u16 field_114; float field_116; float field_120; u16 field_124; u8 field_126; u8 field_127; u8 field_128; s32 field_132; u8 field_136; u16 field_138; float field_140; u16 field_144; u8 field_146; };\nvoid func_80052E14_53A14(struct Struct0 *a0) {\n    a0->field_104 = a0->field_132;\n    a0->field_108 = a0->field_136;\n    a0->field_110 = a0->field_14;\n    a0->field_114 = a0->field_138;\n    a0->field_112 = a0->field_12;\n    a0->field_116 = a0->field_140;\n    a0->field_120 = a0->field_16;\n    a0->field_126 = a0->field_146;\n    a0->field_124 = a0->field_144;\n    a0->field_128 = 0;\n    a0->field_127 = 0;\n}\n",
+        "score": 0,
+        "maxScore": 21,
         "compileErrors": null,
+        "breakdown": {
+          "insert": 0,
+          "delete": 0,
+          "replace": 0,
+          "opMismatch": 0,
+          "argMismatch": 0
+        },
         "quality": {
-          "score": 88,
-          "lines": 30,
+          "score": 100,
+          "lines": 14,
           "gotos": 0,
-          "casts": 1,
-          "unkGlue": 1,
+          "casts": 0,
+          "unkGlue": 0,
           "rawMem": 0,
           "addrDeref": 0,
           "habits": {
@@ -3755,13 +3799,10 @@
             "callNeZero": 0,
             "localGaps": 0,
             "unusedLocals": 0,
-            "placeholderParams": 0,
+            "placeholderParams": 1,
             "genericCounters": 0
           }
-        },
-        "errorMarkers": [
-          "lift: cannot lift 'func_80052E14_53A14 @0x28': unmodelled floating-point instruction 'lwc1' — it uses the floating-point register file ($f0), which this frontend does not model"
-        ]
+        }
       },
       "m2c": {
         "decompiler": "m2c",
@@ -4021,7 +4062,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.24,
+        "rankSeconds": 0.22,
         "symbolsUsed": [
           {
             "name": "D_800C9530_CA130"
@@ -4173,7 +4214,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.09,
+        "rankSeconds": 0.1,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 func_80056254_56E54(s32 *a0) {\n    return ((s32 *)*a0)[3];\n}\n",
@@ -4451,7 +4492,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.09,
+        "rankSeconds": 0.1,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 func_80056C98_57898(s32 *a0) {\n    s32 v0;\n    s32 v1;\n    s32 v2;\n    s32 v3;\n    v0 = *(u8 *)*a0;\n    v1 = ((u8 *)*a0)[1];\n    v2 = ((u8 *)*a0)[2];\n    v3 = ((u8 *)*a0)[3];\n    *a0 = *a0 + 4;\n    return (v0 << 24) + (v1 << 16) + (v2 << 8) + v3;\n}\n",
@@ -4599,25 +4640,61 @@
       "asmlift": {
         "decompiler": "asmlift",
         "symbolMap": true,
-        "outcome": "declined",
-        "source": "/* asmlift could not decompile 'func_800570A8_57CA8' — lift: cannot lift 'func_800570A8_57CA8 @0x48': unmodelled floating-point instruction 'swc1' — it uses the floating-point register file ($f0), which this frontend does not model */\n/* original assembly: */\n/*   target.o:     file format elf32-tradbigmips */\n/*   Disassembly of section .text: */\n/*   00000000 <func_800570A8_57CA8>: */\n/*      0:\tsll\ta0,a0,0x10 */\n/*      4:\tsra\ta0,a0,0xe */\n/*      8:\tlui\tv0,0x0 */\n/*      c:\taddu\tv0,v0,a0 */\n/*     10:\tlw\tv0,0(v0) */\n/*     14:\tsll\ta1,a1,0x10 */\n/*     18:\tsra\ta1,a1,0xe */\n/*     1c:\taddu\ta1,a1,v0 */\n/*     20:\tlw\ta0,16(a1) */\n/*     24:\tsll\ta2,a2,0x10 */\n/*     28:\tsra\ta2,a2,0xe */\n/*     2c:\tlui\tv0,0x0 */\n/*     30:\taddu\tv0,v0,a2 */\n/*     34:\tlw\tv0,0(v0) */\n/*     38:\tsw\tv0,152(a0) */\n/*     3c:\tlui\tat,0x3f80 */\n/*     40:\tmtc1\tat,$f0 */\n/*     44:\tnop */\n/*     48:\tswc1\t$f0,252(a0) */\n/*     4c:\tmove\tv1,zero */\n/*     50:\tli\ta1,0xffff */\n/*     54:\tsll\tv0,v1,0x1 */\n/*     58:\taddu\tv0,v0,a0 */\n/*     5c:\tsh\ta1,156(v0) */\n/*     60:\tsll\tv0,v1,0x2 */\n/*     64:\taddu\tv0,v0,a0 */\n/*     68:\tsw\tzero,188(v0) */\n/*     6c:\taddiu\tv1,v1,1 */\n/*     70:\tslti\tv0,v1,16 */\n/*     74:\tbnezl\tv0,58 <func_800570A8_57CA8+0x58> */\n/*     78:\tsll\tv0,v1,0x1 */\n/*     7c:\tjr\tra */\n/*     80:\tsw\tzero,260(a0) */\n/*   \t... */\nvoid func_800570A8_57CA8(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'func_800570A8_57CA8 @0x48': unmodelled floating-point instruction 'swc1' — it uses the floating-point register file ($f0), which this frontend does not model\");\n}\n",
-        "score": null,
-        "maxScore": null,
+        "winnerVariations": [
+          "signed",
+          "for-read"
+        ],
+        "fanSize": 6,
+        "fanVariations": {
+          "signed": {
+            "candidates": 3
+          },
+          "unsigned": {
+            "candidates": 3
+          },
+          "bound-local": {
+            "candidates": 2
+          },
+          "for-read": {
+            "candidates": 2
+          }
+        },
+        "rankSeconds": 3.48,
+        "symbolsUsed": [
+          {
+            "name": "D_800D0A50_D1650"
+          },
+          {
+            "name": "HuSprGrpData",
+            "shape": "u32[]"
+          }
+        ],
+        "outcome": "nonmatch",
+        "source": "struct Struct0 { u8 _pad0[152]; s32 field_152; u8 _pad1[96]; float field_252; u8 _pad2[4]; s32 field_260; };\nvoid func_800570A8_57CA8(s32 a0, s32 a1, s32 a2) {\n    struct Struct0 *v0;\n    s32 i;\n    v0 = (struct Struct0 *)((s32 *)((a1 << 16 >> 14) + *(s32 *)((u32)&HuSprGrpData + (a0 << 16 >> 14))))[4];\n    v0->field_152 = *(s32 *)((u32)&D_800D0A50_D1650 + (a2 << 16 >> 14));\n    v0->field_252 = 1.0f;\n    for (i = 0; i < 16; i++) {\n        ((u16 *)(struct Struct0 *)((i << 1) + (u8 *)v0))[78] = 65535;\n        ((s32 *)(struct Struct0 *)((i << 2) + (u8 *)v0))[47] = 0;\n    }\n    v0->field_260 = 0;\n}\n",
+        "score": 8,
+        "maxScore": 35,
         "compileErrors": null,
+        "breakdown": {
+          "insert": 2,
+          "delete": 2,
+          "replace": 0,
+          "opMismatch": 0,
+          "argMismatch": 4
+        },
         "quality": {
-          "score": 88,
-          "lines": 42,
+          "score": 82,
+          "lines": 13,
           "gotos": 0,
-          "casts": 1,
-          "unkGlue": 1,
-          "rawMem": 0,
+          "casts": 7,
+          "unkGlue": 0,
+          "rawMem": 2,
           "addrDeref": 0,
           "habits": {
             "joinedReturn": 0,
             "shiftTruth": 0,
             "doWhileForable": 0,
             "ptrDeref0": 0,
-            "decimalMasks": 0,
+            "decimalMasks": 3,
             "incrStmts": 0,
             "compoundStmts": 0,
             "voidTail": 0,
@@ -4625,13 +4702,10 @@
             "callNeZero": 0,
             "localGaps": 0,
             "unusedLocals": 0,
-            "placeholderParams": 0,
+            "placeholderParams": 3,
             "genericCounters": 0
           }
-        },
-        "errorMarkers": [
-          "lift: cannot lift 'func_800570A8_57CA8 @0x48': unmodelled floating-point instruction 'swc1' — it uses the floating-point register file ($f0), which this frontend does not model"
-        ]
+        }
       },
       "m2c": {
         "decompiler": "m2c",
@@ -4673,7 +4747,19 @@
           "c.i:5521: request for member `unkBC' in something not a structure or union"
         ]
       },
-      "gapSize": null,
+      "gapSize": {
+        "decompiler": "asmlift",
+        "score": 8,
+        "maxScore": 35,
+        "ratio": 0.22857142857142856,
+        "kinds": {
+          "insert": 2,
+          "delete": 2,
+          "replace": 0,
+          "opMismatch": 0,
+          "argMismatch": 4
+        }
+      },
       "scripts": {
         "m2c": "#!/usr/bin/env bash\n# Reproduce m2c on `func_800570A8_57CA8` — benchmark function marioparty3:func_800570A8_57CA8:gcc2.7.2.\nset -euo pipefail\n\n# m2c checkout (https://github.com/matt-kempster/m2c); the benchmark pins commit 708d2d2:\n#   git clone https://github.com/matt-kempster/m2c && git -C m2c checkout 708d2d2cb2698f091a92492b328f73b24209f72d\nM2C_PATH='/path/to/m2c'\n# asmlift checkout — this function's context is the project's own vendored preprocessor\n# output, stored in the repo (referenced rather than embedded — it can be hundreds of KB):\nASMLIFT_PATH='/path/to/asmlift'\n\n# The benchmark's objdump→GNU-as normalization of this function's disassembly (m2c cannot\n# read raw objdump), including the jump-table/const data sections recovered from the target\n# object — the exact text the benchmark fed m2c.\ncat > in.s <<'ASM_INPUT'\nglabel func_800570A8_57CA8\n    sll\t$a0, $a0, 0x10\n    sra\t$a0, $a0, 0xe\n    lui\t$v0, %hi(HuSprGrpData)\n    addu\t$v0, $v0, $a0\n    lw\t$v0, %lo(HuSprGrpData)($v0)\n    sll\t$a1, $a1, 0x10\n    sra\t$a1, $a1, 0xe\n    addu\t$a1, $a1, $v0\n    lw\t$a0, 16($a1)\n    sll\t$a2, $a2, 0x10\n    sra\t$a2, $a2, 0xe\n    lui\t$v0, %hi(D_800D0A50_D1650)\n    addu\t$v0, $v0, $a2\n    lw\t$v0, %lo(D_800D0A50_D1650)($v0)\n    sw\t$v0, 152($a0)\n    lui\t$at, 0x3f80\n    mtc1\t$at, $f0\n    nop\n    swc1\t$f0, 252($a0)\n    move\t$v1, $zero\n    li\t$a1, 0xffff\n    sll\t$v0, $v1, 0x1\n.L58:\n    addu\t$v0, $v0, $a0\n    sh\t$a1, 156($v0)\n    sll\t$v0, $v1, 0x2\n    addu\t$v0, $v0, $a0\n    sw\t$zero, 188($v0)\n    addiu\t$v1, $v1, 1\n    slti\t$v0, $v1, 16\n    bnezl\t$v0, .L58\n    sll\t$v0, $v1, 0x1\n    jr\t$ra\n    sw\t$zero, 260($a0)\nASM_INPUT\n\n# The project context the benchmark passed via --context: the VERBATIM vendored blob — this\n# function's translation unit run through the project's own preprocessor without the function, and\n# nothing added (where that preprocessor is CodeWarrior's, every other function body is removed too,\n# because m2c reads only declarations and cannot parse CodeWarrior's inline asm). How much that is\n# varies by project (a full header tree for some, a handful of typedefs for others); the file below\n# is the exact bytes, so read it rather than this comment.\n# One line is appended: the function's own prototype, and ONLY because the project's headers do\n# not declare it and the row's asmlift `--proto` already carries the same void-ness. It is\n# derived from that field, never from the reference source.\ngunzip -kc \"$ASMLIFT_PATH/apps/benchmark/dataset/real/tu/marioparty3/ctx-b2e749e20c8f.i.gz\" > ctx.h\ncat >> ctx.h <<'CTX_PROTO'\nvoid func_800570A8_57CA8();\nCTX_PROTO\n\nargs=(\n  --target mips-gcc-c     # ISA + compiler dialect (selects m2c's code-shape assumptions)\n  --function func_800570A8_57CA8 # the symbol to decompile from in.s\n  --context ctx.h         # the project context header written above\n  --no-cache              # bypass m2c's on-disk cache — always a fresh run\n)\npython3 \"$M2C_PATH/m2c.py\" \"${args[@]}\" in.s\n",
         "asmlift": "#!/usr/bin/env bash\n# Reproduce asmlift on `func_800570A8_57CA8` — benchmark function marioparty3:func_800570A8_57CA8:gcc2.7.2.\nset -euo pipefail\n\n# asmlift checkout — run `pnpm install` there once, with this function's toolchain available\n# (`pnpm bench setup` fetches bench-owned toolchains + pinned project checkouts;\n# apps/benchmark/README lists the env-var overrides; .github/workflows/benchmark.yml shows a\n# complete from-scratch setup):\nASMLIFT_PATH='/path/to/asmlift'\n\n# This function's decomp project — the PINNED benchmark branch (provenance base + one\n# integration commit). Not needed to run this script (inputs are embedded/vendored); to\n# rebuild the project itself:\n#   git clone --branch asmlift-benchmark https://github.com/macabeus/marioparty3.git marioparty3\n#   make -C marioparty3\n#   make -C marioparty3 asmlift-elf   # derive the symbols ELF (DWARF types-sidecar)\n# SYMBOLS: this row ran WITH the project's symbol map (names + declaration shapes derived\n# from the ELF its decomp.yaml names), vendored at apps/benchmark/dataset/real/tu/marioparty3/symbols.json.gz\n#   sha256 of the decompressed map JSON: 90f52490934989029db79e9d58a1a98fb8c818f9e77133cbe5ecef68eee7a325\n# Set PROJECT_PATH to your BUILT checkout of the project above (clone recipe in the comments);\n# step 1 then points the scoring config at the checkout's decomp.yaml (tools.asmlift.elf) —\n# the CLI loads the same map, so this run reproduces the row's named spellings. A missing\n# checkout/ELF warns and runs map-less (output may then differ from the row).\nPROJECT_PATH='/path/to/marioparty3'\n\n# ── Step 1: scoring inputs ───────────────────────────────────────────────────\n# Builds this function's target object (content-cached) and writes a decomp.yaml whose compile\n# command is the benchmark's own toolchain invocation — what --score-against compiles with. That\n# command carries the flags the target and every candidate compile with, and step 1 prints them:\n# the flags of this function's unit, copied from the project's build.\n# --project-root grafts the checkout's tools.asmlift.elf (the symbol map) into that decomp.yaml.\n# (progress goes to stderr so the script's stdout stays purely the decompiled source)\npnpm --dir \"$ASMLIFT_PATH\" bench target marioparty3:func_800570A8_57CA8:gcc2.7.2 --out \"$PWD\" --project-root \"$PROJECT_PATH\" 1>&2\n\n# ── Step 2: the input the benchmark fed asmlift, verbatim ────────────────────\n# The exact `objdump -d --no-show-raw-insn` text.\ncat > in.asm <<'ASM_INPUT'\n\ntarget.o:     file format elf32-tradbigmips\n\n\nDisassembly of section .text:\n\n00000000 <func_800570A8_57CA8>:\n   0:\tsll\ta0,a0,0x10\n   4:\tsra\ta0,a0,0xe\n   8:\tlui\tv0,0x0\n   c:\taddu\tv0,v0,a0\n  10:\tlw\tv0,0(v0)\n  14:\tsll\ta1,a1,0x10\n  18:\tsra\ta1,a1,0xe\n  1c:\taddu\ta1,a1,v0\n  20:\tlw\ta0,16(a1)\n  24:\tsll\ta2,a2,0x10\n  28:\tsra\ta2,a2,0xe\n  2c:\tlui\tv0,0x0\n  30:\taddu\tv0,v0,a2\n  34:\tlw\tv0,0(v0)\n  38:\tsw\tv0,152(a0)\n  3c:\tlui\tat,0x3f80\n  40:\tmtc1\tat,$f0\n  44:\tnop\n  48:\tswc1\t$f0,252(a0)\n  4c:\tmove\tv1,zero\n  50:\tli\ta1,0xffff\n  54:\tsll\tv0,v1,0x1\n  58:\taddu\tv0,v0,a0\n  5c:\tsh\ta1,156(v0)\n  60:\tsll\tv0,v1,0x2\n  64:\taddu\tv0,v0,a0\n  68:\tsw\tzero,188(v0)\n  6c:\taddiu\tv1,v1,1\n  70:\tslti\tv0,v1,16\n  74:\tbnezl\tv0,58 <func_800570A8_57CA8+0x58>\n  78:\tsll\tv0,v1,0x1\n  7c:\tjr\tra\n  80:\tsw\tzero,260(a0)\n\t...\nASM_INPUT\n\n# The target object's objdump -s -r -t dump — the data sections (jump tables, anonymous\n# constants) the text-only disassembly lacks; the benchmark recovered them from the object.\ncat > dump.txt <<'DUMP_INPUT'\n\ntarget.o:     file format elf32-tradbigmips\n\nSYMBOL TABLE:\n00000000 l    df *ABS*\t00000000 /tmp/bench-real-gcc272-203cdc8502b68333/u.i\n00000000 l     O .text\t00000000 gcc2_compiled.\n00000000 l    d  .text\t00000000 .text\n00000000 l    d  .data\t00000000 .data\n00000000 l    d  .bss\t00000000 .bss\n00000000 l    d  .reginfo\t00000000 .reginfo\n00000000 l    d  .note\t00000000 .note\n00000000 l    d  .comment\t00000000 .comment\n00000000 g     F .text\t00000084 func_800570A8_57CA8\n00000000         *UND*\t00000000 HuSprGrpData\n00000000         *UND*\t00000000 D_800D0A50_D1650\n\n\nRELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n00000008 R_MIPS_HI16       HuSprGrpData\n00000010 R_MIPS_LO16       HuSprGrpData\n0000002c R_MIPS_HI16       D_800D0A50_D1650\n00000034 R_MIPS_LO16       D_800D0A50_D1650\n\n\nContents of section .text:\n 0000 00042400 00042383 3c020000 00441021  ..$...#.<....D.!\n 0010 8c420000 00052c00 00052b83 00a22821  .B....,...+...(!\n 0020 8ca40010 00063400 00063383 3c020000  ......4...3.<...\n 0030 00461021 8c420000 ac820098 3c013f80  .F.!.B......<.?.\n 0040 44810000 00000000 e48000fc 00001821  D..............!\n 0050 3405ffff 00031040 00441021 a445009c  4......@.D.!.E..\n 0060 00031080 00441021 ac4000bc 24630001  .....D.!.@..$c..\n 0070 28620010 5440fff8 00031040 03e00008  (b..T@.....@....\n 0080 ac800104 00000000 00000000 00000000  ................\nContents of section .reginfo:\n 0000 8000007e 00000000 00000001 00000000  ...~............\n 0010 00000000 00000000                    ........        \nContents of section .note:\n 0000 00000008 00000000 00000001 30312e30  ............01.0\n 0010 31000000                             1...            \nContents of section .comment:\n 0000 00474343 3a202847 4e552920 322e372e  .GCC: (GNU) 2.7.\n 0010 3200                                 2.\nDUMP_INPUT\n\n# The prototypes the benchmark fed asmlift: its callees' arities, void-ness and declared types.\ncat > proto.json <<'PROTO_INPUT'\n{\n  \"func_800570A8_57CA8\": {\n    \"returnsVoid\": true\n  }\n}\nPROTO_INPUT\n\n# The project declarations the benchmark lifted this row against (asmlift's --context): the row's\n# vendored unit context, VERBATIM. What it declares decides spellings, e.g. a member of a struct\n# array the project declares is spelled through that array. It is not always the scoring rung\n# step 1 writes as ctx.i, which can be smaller.\ngunzip -kc \"$ASMLIFT_PATH/apps/benchmark/dataset/real/tu/marioparty3/ctx-b2e749e20c8f.i.gz\" > declarations.i\n\n# ── Step 3: decompile + benchmark-grade scoring ──────────────────────────────\n# (real tier: candidates are scored INSIDE a project context — step 1 materializes ONE rung of\n# the benchmark's escalation ladder next to target.o as ctx.i, and the generated decomp.yaml\n# concatenates it ahead of every candidate. That rung is the one THIS ROW'S PUBLISHED SOURCE\n# stops at — the richest rung on a row asmlift declined — while the harness escalates PER\n# CANDIDATE. So this reproduces the row; it does not reproduce a CHANGED asmlift, whose new\n# candidate may name a project type this rung does not declare. See docs/ranked-repro.md,\n# \"What this vehicle does NOT reproduce\".)\nargs=(\n  in.asm                  # input: the disassembly text above\n  --target gcc2.7.2       # frontend + target description (ISA, calling convention, compiler idioms)\n  --name func_800570A8_57CA8 # the symbol to decompile (multi-function input selects by name)\n  --asm-data dump.txt     # the data sections above (jump-table/const recovery)\n  --proto proto.json      # the prototype hints above (callee arities / void-ness)\n  --config decomp.yaml    # the compile command from step 1\n  --context declarations.i # the project declarations above\n  --score-against target.o # rank the candidates, objdiff-score each; exit 0 only on byte-exact\n)\n# the checkout's own asmlift bin — the BUILT bundle, not the repo's TypeScript sources run\n# through a loader. That build output is gitignored, so a fresh clone's first `pnpm install`\n# cannot create this link (it warns `Failed to create bin … ENOENT` and skips it): run\n# `pnpm --filter @asmlift/cli build` in the checkout, then `pnpm install` again.\n\"$ASMLIFT_PATH/node_modules/.bin/asmlift\" \"${args[@]}\"\n"
@@ -4749,7 +4835,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.29,
+        "rankSeconds": 0.3,
         "symbolsUsed": [
           {
             "name": "D_800A232C_A2F2C"
@@ -4930,7 +5016,7 @@
             "candidates": 8
           }
         },
-        "rankSeconds": 0.57,
+        "rankSeconds": 0.53,
         "symbolsUsed": [
           {
             "name": "D_800CC69C_CD29C",
@@ -5235,7 +5321,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.11,
+        "rankSeconds": 0.13,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void func_80071B40_72740(u16 *a0, u32 a1) {\n    a0[11] = a1;\n}\n",
@@ -5374,7 +5460,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.88,
+        "rankSeconds": 0.9,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void func_8008A0D0_8ACD0(s32 *a0) {\n    a0[5] = 65536;\n    a0[0] = 65536;\n    a0[15] = 0;\n    a0[14] = 0;\n    a0[13] = 0;\n    a0[12] = 0;\n    a0[11] = 0;\n    a0[10] = 0;\n    a0[9] = 0;\n    a0[8] = 0;\n    a0[6] = 0;\n    a0[4] = 0;\n    a0[3] = 0;\n    a0[1] = 0;\n    a0[7] = 1;\n    a0[2] = 1;\n}\n",
@@ -5529,7 +5615,7 @@
             "candidates": 12
           }
         },
-        "rankSeconds": 0.6,
+        "rankSeconds": 0.5,
         "symbolsUsed": [
           {
             "name": "GwCommon",
@@ -6169,7 +6255,7 @@
             "withheld": 2
           }
         },
-        "rankSeconds": 0.95,
+        "rankSeconds": 0.93,
         "withheldCandidates": [
           {
             "variations": [
@@ -6399,7 +6485,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.51,
+        "rankSeconds": 0.32,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "struct Struct0 { s32 field_0; u8 _pad0[1]; u8 field_5; u8 _pad1[6]; s32 field_12; };\ns32 HuMemUsedMemorySizeGet(struct Struct0 *a0) {\n    struct Struct0 *v0;\n    s32 result;\n    v0 = a0;\n    result = 0;\n    do {\n        if (v0->field_5 == 1) result = result + v0->field_0;\n        v0 = (struct Struct0 *)v0->field_12;\n    } while (v0 != a0);\n    return result;\n}\n",
@@ -6555,7 +6641,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.12,
+        "rankSeconds": 0.14,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void HuPrcChildUnlink(s32 *process) {\n    if (process[3] != 0) {\n        if (process[4] != 0) ((s32 *)process[4])[5] = process[5];\n        if (process[5] != 0) {\n            ((s32 *)process[5])[4] = process[4];\n        } else {\n            ((s32 *)process[3])[2] = process[4];\n        }\n        process[3] = 0;\n    }\n}\n",
@@ -6753,7 +6839,7 @@
             "candidates": 16
           }
         },
-        "rankSeconds": 2.63,
+        "rankSeconds": 0.9,
         "symbolsUsed": [
           {
             "name": "HuMemAlloc",
