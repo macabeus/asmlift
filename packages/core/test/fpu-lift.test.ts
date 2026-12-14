@@ -12,6 +12,7 @@ import { parseAsmData } from '../src/frontend/asmdata';
 import {
   type HomeTouch,
   carryFloatHome,
+  constantLiteral,
   floatHomeAt,
   floatLeavesFile,
   fpMemoryOp,
@@ -1687,7 +1688,7 @@ describe('PowerPC: a float literal read out of the constant pool', () => {
     // mwcc_242_81 pools the `1.0` of `double dadd(double x){return x+1.0;}` and loads it so (compiled)
     const dadd = '   0:\tlfd     f0,0(0)\n\t\t\t0: R_PPC_EMB_SDA21\t@5\n   4:\tfadd    f1,f0,f1\n   8:\tblr\n';
     expect(() => ppc('p', objdump('p', dadd))).toThrow(
-      /'lfd' at 0x0 reads the anonymous constant pool entry '@5' as a double, and a double literal read out of the pool is not built/,
+      /'lfd' at 0x0 reads the anonymous constant pool entry '@5', as a double, and a double literal read out of read-only data is not built/,
     );
   });
 
@@ -1784,5 +1785,22 @@ describe('singleLiteral says why a word is no literal', () => {
   test('a finite single word in a single function is the literal of its bits', () => {
     const literal = singleLiteral(T.f32(), 0x3f800000, PPC_MWCC.compilerBehaviors);
     expect('op' in literal && literal.op.attrs.bits).toBe('3f800000');
+  });
+});
+
+describe('constantLiteral reads a float load of a read-only constant as the literal its bytes spell', () => {
+  const MWCC = PPC_MWCC.compilerBehaviors;
+  test.each([
+    ['a double load', 8, { bits: '3ff0000000000000' }, /as a double, and a double literal .* is not built/],
+    ['bytes the object does not hand over', 4, { refused: 'lies in .data' }, /^which lies in \.data$/],
+    ['a NaN', 4, { bits: '7fc00000' }, /bits 0x7fc00000 are a NaN or an infinity/],
+  ] as const)('%s refuses', (_what, bytes, read, why) => {
+    const literal = constantLiteral(T.f32(), bytes, read, MWCC);
+    expect('refused' in literal && literal.refused).toMatch(why);
+  });
+
+  test('a single in hand is the fconst of exactly its bits', () => {
+    const literal = constantLiteral(T.f32(), 4, { bits: 'bf800000' }, MWCC);
+    expect('op' in literal && literal.op.attrs.bits).toBe('bf800000');
   });
 });

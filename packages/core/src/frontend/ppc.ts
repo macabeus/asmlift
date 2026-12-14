@@ -81,6 +81,7 @@ import { assertInputFormat } from './format';
 import {
   type ReturnHomeRule,
   carryFloatHome,
+  constantLiteral,
   declaredPrecision,
   floatHomeAlone,
   floatHomeAt,
@@ -92,7 +93,6 @@ import {
   refuseFpWordCrossings,
   returnHomeRule,
   settleReturnHome,
-  singleLiteral,
 } from './fpu';
 import {
   type FrameObjectRelift,
@@ -2604,35 +2604,30 @@ function liftOnce(
       return { sym: nv.sym, off: nv.addend + off };
     };
     /** AN `lfs` OF A WHOLE CONSTANT POOL ENTRY is the single literal its bytes spell, an `fconst`
-     *  (frontend/fpu.ts `singleLiteral`): mwcc puts every float constant a function reads in the pool
-     *  and loads it, so the entry's bytes ARE the constant the source wrote. It is one only where the
-     *  object hands the bytes over whole (frontend/asmdata.ts `readConstantSymbol`: a 4-byte entry in
-     *  read-only data, with no relocation in it), the load reads the entry itself and not a byte
-     *  into it, the function computes in single precision, the compiler reads the literal's spelling
-     *  back as the same single, and the single is finite. Every other case refuses, naming why. An
-     *  `lfd` of an entry refuses too: a double literal read out of the pool is not built. Most
-     *  doubles mwcc pools are ordinary literals (`x + 1.0`), the rest its int-to-float conversion's
-     *  magic constant, and mwcc is not measured to read a double literal's spelling back
-     *  (`roundTripsDoubleLiterals`). */
+     *  (frontend/fpu.ts `constantLiteral`): mwcc puts every float constant a function reads in the
+     *  pool and loads it, so the entry's bytes ARE the constant the source wrote. What is PowerPC's
+     *  own is refused here: a load of a byte into the entry and not the entry itself, an object whose
+     *  data this lift was not given, and a call beside the literal. The rest is `constantLiteral`'s:
+     *  the object hands the bytes over whole (frontend/asmdata.ts `readConstantSymbol`: an entry in
+     *  read-only data, with no relocation in it), the function computes in single precision, the
+     *  compiler reads the literal's spelling back as the same single, and the single is finite.
+     *  Every case refuses naming why. An `lfd` of an entry refuses too: a double literal read out of
+     *  the pool is not built. Most doubles mwcc pools are ordinary literals (`x + 1.0`), the rest its
+     *  int-to-float conversion's magic constant, and mwcc is not measured to read a double literal's
+     *  spelling back (`roundTripsDoubleLiterals`). */
     const poolLiteral = (ins: Instr, entry: { sym: string; off: number }, bytes: 4 | 8): Value => {
       const at = `${relocSite(ins)} reads the anonymous constant pool entry '${entry.sym}'`;
-      if (bytes !== 4) {
-        fail(`${at} as a double, and a double literal read out of the pool is not built`);
-      }
       if (entry.off !== 0) {
         fail(`${at} at byte ${entry.off}, not the entry itself — a literal is read whole`);
       }
       if (asmData === undefined) {
         fail(`${at}, whose bytes are in the object's data, which this lift was not given`);
       }
-      const read = readConstantSymbol(asmData!, entry.sym, 4);
-      if ('refused' in read) {
-        return fail(`${at}, which ${read.refused}`);
-      }
       // worded apart from the naming policy's sentence: what refuses here is the call or the
       // precision, so the decline is the float ABI's and not the pool's
       refuseCrossingUnmodelled(ins, `reads a float literal out of the constant pool ('${entry.sym}'),`);
-      const literal = singleLiteral(fpType, parseInt(read.bits, 16), target.compilerBehaviors);
+      const read = readConstantSymbol(asmData!, entry.sym, bytes);
+      const literal = constantLiteral(fpType, bytes, read, target.compilerBehaviors);
       if ('refused' in literal) {
         return fail(`${at}, ${literal.refused}`);
       }

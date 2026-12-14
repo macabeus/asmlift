@@ -15,6 +15,7 @@ import { pruneDeadParams } from '../ir/simplify';
 import { type IrType, T, typeEquals, typeToString } from '../ir/types';
 import { declaresAggregateReturn, declaresVoidReturn, floatingSpelling, isFloatingSpelling } from '../proto';
 import type { CompilerBehaviors, TargetDescription } from '../target';
+import type { ConstantBits } from './asmdata';
 import { computedOnlyToReturn } from './dead-reads';
 import { FrontendUnsupportedError } from './errors';
 import type { OwnDeclaration } from './frontend';
@@ -85,8 +86,9 @@ export interface FpAccess {
 
 /** THE FLOAT LOAD AND STORE THE FPU FRONTENDS ARE TO BUILD (frontend/mips.ts, frontend/ppc.ts), so
  *  the two build one op under one set of refusals. PowerPC decodes its displacement loads and stores
- *  through it (frontend/ppc.ts); MIPS still refuses every float load and store as an unmodelled
- *  instruction, and this is the contract its decode is written against. The frontend decodes the mnemonic and resolves the address; this builds the
+ *  through it (frontend/ppc.ts), save a load of a read-only constant, which is the literal its bytes
+ *  spell and no load (`constantLiteral`); MIPS still refuses every float load and store as an
+ *  unmodelled instruction, and this is the contract its decode is written against. The frontend decodes the mnemonic and resolves the address; this builds the
  *  `load` or `store` of a float at the access's width, which `ir/verify.ts` rule 4 admits, and
  *  refuses where the float is not the one the function computes on:
  *
@@ -202,6 +204,28 @@ export function singleLiteral(
   return spellsAsFloatLiteral(bits)
     ? { op: mkOp('fconst', { results: [mkValue(T.f32())], attrs: { bits } }) }
     : { refused: `whose bits 0x${bits} are a NaN or an infinity, which no C literal spells` };
+}
+
+/** A FLOAT LOAD OF A READ-ONLY CONSTANT, as the literal its bytes spell (`singleLiteral`), or why it
+ *  is none. The frontend locates the constant and reads it (frontend/asmdata.ts `readConstant`, or
+ *  `readConstantSymbol` for a PowerPC pool entry, `read`), and refuses what is its own to refuse (a
+ *  read into the middle of the constant, a call beside it); this is the part every FPU frontend
+ *  shares. A `bytes`-8 load refuses: a double literal is not built, and no compiler here is
+ *  measured to read a double literal's spelling back (`roundTripsDoubleLiterals`). A constant whose
+ *  bytes the object does not hand over refuses with `read`'s reason. */
+export function constantLiteral(
+  fpType: IrType | null,
+  bytes: 4 | 8,
+  read: ConstantBits,
+  behaviors: TargetDescription['compilerBehaviors'],
+): SingleLiteral {
+  if (bytes !== 4) {
+    return { refused: 'as a double, and a double literal read out of read-only data is not built' };
+  }
+  if ('refused' in read) {
+    return { refused: `which ${read.refused}` };
+  }
+  return singleLiteral(fpType, Number.parseInt(read.bits, 16), behaviors);
 }
 
 /** THE ARGUMENT SLOTS OF BOTH REGISTER FILES, as the one `ArgSlots` the MIPS and PowerPC frontends

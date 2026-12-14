@@ -418,7 +418,8 @@ same way, so that is a structuring capability, not a float one.
 
 **PowerPC decodes the displacement loads and stores, and a float in memory is spelled as itself.**
 `lfs`, `lfd`, `stfs` and `stfd` go through `fpMemoryOp` at the integer access's address
-(`frontend/ppc.ts` `fpMemory`): a small-data global, an `@l`-completed register, a global whose `@l`
+(`frontend/ppc.ts` `fpMemory`), save a load of a constant pool entry, which is a literal and no
+load (`constantLiteral`, below): a small-data global, an `@l`-completed register, a global whose `@l`
 half is the displacement itself (`lis r3,g@ha; lfs f1,g@l(r3)`, `loHalfAccess`, which completes the
 `lis` for an integer access too), an addressed local's `laddr`. The update and indexed forms (`lfsu`, `lfsx`, `stfdu` …) still refuse. `lfs`, `lfd` and
 `stfs` state their precision to `fpPrecision`; `stfd` states none, because mwcc stores `fctiwz`'s
@@ -479,7 +480,8 @@ anonymous pool entry `@N` that no C source names: `lfs fN,@N@sda21(0)` from `.sd
 on, `lis rX,@N@ha; lfs fN,@N@l(rX)` from `.rodata` with it off, and at `-O0,p -pool off` the address an
 `addi` completes. An `lfs` of a whole 4-byte entry lifts as the `fconst` of the entry's bytes
 (`frontend/ppc.ts` `poolLiteral`), read out of the object by `frontend/asmdata.ts`
-`readConstantSymbol` (ISA-neutral; a MIPS `.rodata` literal can read it by section offset): the
+`readConstantSymbol` and spelled by `frontend/fpu.ts` `constantLiteral` (both ISA-neutral; a MIPS
+`.rodata` literal can read it by section offset and spell it the same way): the
 entry is in read-only data, whole, with no relocation in it, the function computes in single
 precision, the compiler reads the literal's spelling back as the same single (measured on all three
 mwcc builds: the same 1000 patterns, 1000/1000) and the single is finite. A NaN or an infinity, a
