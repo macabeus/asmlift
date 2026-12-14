@@ -5,6 +5,7 @@ import type { CandidateCompiler } from '@asmlift/cli/compile-command';
 import { declarationsKeptWithHeaders, renderDeclarations, selfDeclaredContext } from '@asmlift/core/declare';
 import {
   prototypesFromContext,
+  withCppOwnPrototypes,
   withOwnContextMark,
   withOwnDeclaredVoid,
   withOwnParamNames,
@@ -160,7 +161,7 @@ export function syntheticCases(filter: SyntheticFilter = {}): Case[] {
           ? spec.proto
           : withOwnDeclaredVoid(
               withOwnParamNames(
-                withOwnContextMark(spec.proto, spec.sym, ctxProtos),
+                withOwnContextMark(spec.proto, spec.sym, withCppOwnPrototypes(ctxProtos, spec.ctx!, spec.lang ?? 'c')),
                 spec.sym,
                 ctxProtos,
                 codegen.target,

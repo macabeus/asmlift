@@ -1942,16 +1942,18 @@ export function withContextPrototypes(
  *     definition may take any;
  *   - a struct passed by value, or a spelling nothing here sizes: either may fill any number of
  *     words;
- *   - a symbol that names a C++ member function or a mangled free function, whose declaration the
- *     context does not key by the symbol; a context naming one the same is not its declaration, so
- *     this abstains on it whatever it returns.
+ *   - a symbol that names a C++ member function or a mangled free function, unless its entry says
+ *     whether it takes `this` (`FnProto.memberThis`), which only an entry found by that symbol
+ *     carries ({@link cppOwnPrototypes}, whose key spells the scopes and every parameter type); a
+ *     context entry named as the symbol is otherwise not its declaration, so this abstains on it
+ *     whatever it returns.
  *  A bare count is no context entry (`prototypesFromContext` reads lists), and abstains as well. */
 export function ownContextEntry(context: Prototypes, own: string): FnProto | undefined {
   const p = Object.hasOwn(context, own) ? context[own] : undefined;
   if (p === undefined || p === null || typeof p.params === 'number') {
     return undefined;
   }
-  if (demangledName(own) !== null || implicitArgumentWords(own) !== 0) {
+  if ((demangledName(own) !== null || implicitArgumentWords(own) !== 0) && p.memberThis === undefined) {
     return undefined;
   }
   if (declaresAggregateReturn(p)) {

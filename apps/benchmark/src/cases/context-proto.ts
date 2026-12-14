@@ -14,6 +14,7 @@ import {
   globalsFromContext,
   prototypesFromContext,
   withContextPrototypes,
+  withCppOwnPrototypes,
   withOwnContextMark,
   withOwnDeclaredVoid,
   withOwnParamNames,
@@ -24,6 +25,9 @@ import type { TargetDescription } from '@asmlift/core/target';
 
 /** parsed contexts, keyed by dialect and vendored file: the rows of one unit share a context */
 const parsed = new Map<string, Prototypes>();
+/** the same, with each C++ function under its symbol (core `withCppOwnPrototypes`): what a row's own
+ *  entry is looked up in */
+const parsedOwn = new Map<string, Prototypes>();
 
 /** The row's prototype table: the manifest's `proto` over its vendored context
  *  (`withContextPrototypes`, which says whose entry wins and why the row's own is left out) — and,
@@ -48,6 +52,11 @@ export function rowPrototypes(
     derived = prototypesFromContext(ctxI, language, { names: true });
     parsed.set(key, derived);
   }
+  let ownTable = parsedOwn.get(key);
+  if (ownTable === undefined) {
+    ownTable = withCppOwnPrototypes(derived, ctxI, language);
+    parsedOwn.set(key, ownTable);
+  }
   // …and the names the context's declaration gives its parameters, and the void it declares, on
   // the own entry whichever of the two states it (core `withOwnParamNames`, `withOwnDeclaredVoid`):
   // read for nothing but the printed names
@@ -56,7 +65,7 @@ export function rowPrototypes(
       withOwnContextMark(
         withContextPrototypes(withOwnReturnLayout(manifest, sym, ctxI, language), derived, sym, symbols, target),
         sym,
-        derived,
+        ownTable,
       ),
       sym,
       derived,

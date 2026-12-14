@@ -1486,7 +1486,14 @@ describe('a C++ function found by its mangled symbol', () => {
     expect(cppOwnPrototypes('void f(int);', 'c')).toEqual({});
   });
 
-  test('a callee table never holds it', () => {
+  test("the entry is the function's own only by its symbol, and only in the own table", () => {
+    const own = withCppOwnPrototypes(prototypesFromContext(ZEN, 'c++'), ZEN, 'c++');
+    expect(ownContextEntry(own, 'RotAxisX__Q23zen17particleGeneratorFRA3_A4_fRfRf')?.memberThis).toBe(true);
+    expect(ownContextEntry(own, 'RotAxisY__Q23zen17particleGeneratorFRA3_A4_fRfRf')).toBeUndefined();
+    // a plain entry named as the symbol wins, and says nothing of `this`, so the lookup abstains
+    const clash = withCppOwnPrototypes({ multiply__4QuatFR4Quat: { params: ['int'] } }, ZEN, 'c++');
+    expect(ownContextEntry(clash, 'multiply__4QuatFR4Quat')).toBeUndefined();
+    // a callee's table never holds it
     expect(prototypesFromContext(ZEN, 'c++')['RotAxisX__Q23zen17particleGeneratorFRA3_A4_fRfRf']).toBeUndefined();
   });
 });

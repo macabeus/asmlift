@@ -482,7 +482,7 @@ export function ownFirstArgumentPassed(
  *  hidden words that may come ahead of them (`undefined` where they cannot be bounded: a
  *  constructor's or destructor's flag), and whether `this` is surely passed (`true` for a
  *  constructor or destructor, `false` for a free function, `undefined` for a symbol that only may
- *  be a method).
+ *  be a method — and where the declaration says, `FnProto.memberThis`, what it says).
  *
  *  A bare count is no declaration this can lay out, so it reads as none. */
 function ownArguments(
@@ -497,7 +497,11 @@ function ownArguments(
   if (typeof p?.params === 'number') {
     return undefined;
   }
-  const implicit = implicitArgumentWords(name);
+  // a declaration that says whether it takes `this` (`FnProto.memberThis`) makes the "may" sure; a
+  // constructor's or destructor's flag stays unbounded
+  const mangled = implicitArgumentWords(name);
+  const stated = p?.memberThis;
+  const implicit = mangled === undefined || stated === undefined ? mangled : stated ? 1 : 0;
   const widths = ownParamWidths(name, p ?? undefined, target);
   if (widths === undefined) {
     return undefined;
@@ -505,7 +509,7 @@ function ownArguments(
   return {
     widths,
     hidden: implicit === undefined ? undefined : (registerReturn || showsScalarReturn(p) ? 0 : 1) + implicit,
-    passesThis: implicit === undefined ? true : implicit === 0 ? false : undefined,
+    passesThis: implicit === undefined ? true : stated !== undefined ? stated : implicit === 0 ? false : undefined,
   };
 }
 
