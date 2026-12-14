@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { SYNTHETIC_CPP } from '../dataset/synthetic';
-import { cppOwnForM2c, syntheticCases } from '../src/cases/synthetic';
+import { syntheticCases } from '../src/cases/synthetic';
 
 describe('SYNTHETIC_CPP (pinned)', () => {
   test('every spec is c++ on CodeWarrior, and names its symbol by C linkage or by its own declaration', () => {
@@ -36,28 +36,17 @@ describe('SYNTHETIC_CPP (pinned)', () => {
   });
 
   // the member rows: asmlift's own entry rides in `proto` under the context mark, and m2c is handed
-  // the same entry as C in its `ctx`
-  test("a member row's own entry reaches both decompilers", () => {
+  // none, as on the real tier
+  test("a member row's own entry reaches asmlift alone", () => {
     const cases = syntheticCases({ only: 'put__3Cvt' });
     const ints = cases.find((c) => c.id === 'synthetic:put__3CvtFRiRf:mwcc_233_163n');
     expect(ints?.proto?.put__3CvtFRiRf).toEqual({
-      returnsVoid: true,
+      returns: 'int',
       params: ['int &', 'float &'],
       wordParams: [0, 1],
       memberThis: true,
       fromContext: true,
     });
-    expect(ints?.ctx).toBe('void put__3CvtFRiRf(void *, int *, float *);');
-    const half = syntheticCases({ only: 'half__3Mth' }).find((c) => c.id === 'synthetic:half__3MthFRfRf:mwcc_242_81');
-    expect(half?.ctx).toBe('void half__3MthFRfRf(float *, float *);');
-  });
-
-  test('an own declaration m2c cannot be handed as C is refused', () => {
-    expect(() => cppOwnForM2c('f__1KFR3Vec', { returnsVoid: true, params: ['Vec &'], memberThis: true })).toThrow(
-      /cannot be handed as C/,
-    );
-    expect(cppOwnForM2c('f__1KCFv', { returns: 'float', params: [], memberThis: true })).toBe(
-      'float f__1KCFv(void *);',
-    );
+    expect(ints?.ctx).toBeUndefined();
   });
 });

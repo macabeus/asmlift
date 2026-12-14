@@ -88,9 +88,9 @@ export interface SynthSpec {
   /** THE C++ DECLARATIONS A ROW'S OWN FUNCTION IS FOUND IN BY ITS MANGLED SYMBOL (core proto-context.ts
    *  `cppOwnPrototypes`), as a real C++ row's is found in its vendored context: its class, its
    *  namespace, its overloads. asmlift reads its own entry from it, carried in `proto` under the
-   *  context mark; m2c, whose context parser reads C alone, is handed the same entry rendered as C
-   *  in its `ctx` (src/cases/synthetic.ts `cppOwnForM2c`). A `c++` row only. Absent on every other
-   *  row, so the tier is unchanged by this field existing. */
+   *  context mark. m2c is handed none of it, as on the real tier, where m2c demangles the symbol
+   *  itself. A `c++` row only. Absent on every other row, so the tier is unchanged by this field
+   *  existing. */
   cppContext?: string;
 }
 
@@ -26139,8 +26139,8 @@ export const SYNTHETIC: SynthSpec[] = [
 // spell — candidates stay plain C and score through the normal C path. The member rows after them
 // score the MANGLED symbol itself (`cppContext`), the candidate still plain C named by it.
 // an overload pair in one class, and the same name with the same list in another
-const CVT_CLASS = 'class Cvt { public: int mBias; void put(float &dst, float &src); void put(int &dst, float &src); };';
-const CVT_CONTEXT = `${CVT_CLASS}\nclass Other { public: int put(float &dst, float &src); };`;
+const CVT_CLASS = 'class Cvt { public: int mBias; float put(float &dst, float &src); int put(int &dst, float &src); };';
+const CVT_CONTEXT = `${CVT_CLASS}\nclass Other { public: void put(float &dst, float &src); };`;
 export const SYNTHETIC_CPP: SynthSpec[] = [
   {
     sym: 'Vec__len2',
@@ -26187,16 +26187,18 @@ export const SYNTHETIC_CPP: SynthSpec[] = [
       note: 'C++ member found by its mangled symbol: static, no this',
     },
     // an overload pair, and the same name with the same list in another class: each symbol finds
-    // its own declaration
+    // its own declaration. The pair return in f1 and in r3, and Other::put nothing, so an entry
+    // found for the wrong overload or class scores differently from the right one's (measured on
+    // mwcc_233_163n: 2/4 and 2/10 where the right one matches)
     {
       sym: 'put__3CvtFRfRf',
-      src: `${CVT_CLASS}\nvoid Cvt::put(float &dst, float &src) { dst = src + src; }`,
+      src: `${CVT_CLASS}\nfloat Cvt::put(float &dst, float &src) { float v = src + src; dst = v; return v; }`,
       cppContext: CVT_CONTEXT,
       note: 'C++ overload found by its mangled symbol: the float one',
     },
     {
       sym: 'put__3CvtFRiRf',
-      src: `${CVT_CLASS}\nvoid Cvt::put(int &dst, float &src) { dst = mBias + (int)src; }`,
+      src: `${CVT_CLASS}\nint Cvt::put(int &dst, float &src) { int v = mBias + (int)src; dst = v; return v; }`,
       cppContext: CVT_CONTEXT,
       note: 'C++ overload found by its mangled symbol: the int one',
     },
