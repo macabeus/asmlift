@@ -29,8 +29,9 @@ export interface SymbolRef {
   info: SymbolInfo;
   /** NAME-ONLY symbols (no map shape): the bare off-0 access facts observed in the candidate's
    *  own IR — attached by the enumeration (rank.ts bareGlobalAccessFacts), consumed by the
-   *  declaration synthesis (declare.ts) as the width/signedness authority for `extern T name;`. */
-  access?: { width: number; signed: boolean };
+   *  declaration synthesis (declare.ts) as the width/signedness authority for `extern T name;`, and
+   *  `float` where every such access moves a float of that width. */
+  access?: { width: number; signed: boolean; float?: boolean };
   /** NO SYMBOL MAP ACCOUNTS FOR THIS NAME'S DECLARATION — one fact with two provenances the
    *  consumer must be able to tell apart. A map that names the symbol accounts for it, except for a
    *  `fitted` callee declaration, which no map states (a map entry says `g1` is code, never that it

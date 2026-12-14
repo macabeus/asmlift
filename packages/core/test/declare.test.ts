@@ -7,8 +7,11 @@
 import { expect, test } from 'vitest';
 
 import { declarationsKeptWithHeaders, renderDeclarations } from '../src/declare';
+import { type Fn, type Op, type Value, mkOp, mkValue } from '../src/ir/core';
+import { T } from '../src/ir/types';
 import type { SymbolRef } from '../src/l3/symbol-refs';
 import { enumerateCandidates } from '../src/rank';
+import { bareGlobalAccessFacts } from '../src/rank-declare';
 import { ARMV4T_AGBCC, PPC_MWCC } from '../src/target';
 
 const ref = (name: string, info: Omit<SymbolRef['info'], 'name'>): SymbolRef => ({
@@ -115,6 +118,39 @@ test('a name-only symbol with IR access facts declares that exact cell (the widt
   expect(renderDeclarations([at('gLevel', { width: 1, signed: true })])).toBe('extern s8 gLevel;\n');
   // an un-declarable width (8-byte cell) falls back to the u32 address cell
   expect(renderDeclarations([at('gWide', { width: 8, signed: false })])).toBe('extern u32 gWide;\n');
+});
+
+// A CELL EVERY BARE ACCESS MOVES AS A FLOAT is that float. The structurer prints such a global
+// bare only where a declaration states the float (`floatScalarDeclared`); the TU this block is
+// scored in does not carry that declaration, and `extern u32 gFld;` under `gFld = gFld + a0;`
+// is an integer add of a converted float (synthetic:fldglob, KMC: 30/31 under u32, a match under
+// float). A cell moved both ways records no fact, and keeps the address cell.
+test('a name-only symbol every bare access moves as a float declares that float', () => {
+  const at = (name: string, access: { width: number; signed: boolean; float?: boolean }) => ({
+    ...ref(name, { kind: 'data' }),
+    access,
+  });
+  expect(renderDeclarations([at('gFld', { width: 4, signed: true, float: true })])).toBe('extern float gFld;\n');
+  expect(renderDeclarations([at('gDbl', { width: 8, signed: true, float: true })])).toBe('extern double gDbl;\n');
+});
+
+test('the access facts say float only where every bare access moves one', () => {
+  const g = mkValue(T.unk(32));
+  const f = mkValue(T.f32());
+  const w = mkValue(T.unk(32));
+  const fnOf = (ops: Op[]): Fn => ({
+    name: 'f',
+    blocks: [{ params: [f, w], ops: [mkOp('gaddr', { results: [g], attrs: { sym: 'gX' } }), ...ops] }],
+    writeOrder: undefined,
+    slotHomes: undefined,
+    paramEvidence: undefined,
+    localObjects: undefined,
+    asmLayout: undefined,
+  });
+  const store = (v: Value) => mkOp('store', { operands: [g, v], attrs: { off: 0, width: 4 } });
+  expect(bareGlobalAccessFacts(fnOf([store(f)])).get('gX')).toEqual({ width: 4, signed: false, float: true });
+  expect(bareGlobalAccessFacts(fnOf([store(w)])).get('gX')).toEqual({ width: 4, signed: false });
+  expect(bareGlobalAccessFacts(fnOf([store(f), store(w)])).has('gX')).toBe(false);
 });
 
 test('a narrow scalar without signedness is skipped; a 4-byte one is the C89 enum (s32)', () => {

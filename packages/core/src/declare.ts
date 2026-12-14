@@ -376,7 +376,14 @@ export function renderDeclarations(refs: SymbolRef[]): string {
           lines.push(`extern ${quals(info)}${passedAs} ${name};`);
           break;
         }
-        const t = access ? intType(access.width, access.signed) : null;
+        // …and a cell every bare access moves as a float is that float (`access.float`).
+        const t = access?.float
+          ? access.width === 8
+            ? 'double'
+            : 'float'
+          : access
+            ? intType(access.width, access.signed)
+            : null;
         lines.push(`extern ${quals(info)}${t ?? 'u32'} ${name};`);
         break;
       }

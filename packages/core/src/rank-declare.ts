@@ -40,7 +40,7 @@ import { type TargetDescription, globalRegisterSymbol } from './target';
  *  and the structurer spells it as the literal (`gS = 65535; gW = 65535;`). Under `extern s16 gS`,
  *  that literal converts to -1, and the shared register splits in two. The veto only ever chooses
  *  the unsigned default, which is what the declaration was before stamps existed. */
-export function bareGlobalAccessFacts(fn: Fn): Map<string, { width: number; signed: boolean }> {
+export function bareGlobalAccessFacts(fn: Fn): Map<string, { width: number; signed: boolean; float?: boolean }> {
   const defs = defOpMap(fn);
   const symOf = (v: Value): string | null => {
     const d = defs.get(v);
@@ -48,12 +48,26 @@ export function bareGlobalAccessFacts(fn: Fn): Map<string, { width: number; sign
   };
   const acc = new Map<
     string,
-    { widths: Set<number>; signs: Set<boolean>; stored: Set<boolean>; unsignedLiteral: boolean; interior: boolean }
+    {
+      widths: Set<number>;
+      signs: Set<boolean>;
+      stored: Set<boolean>;
+      floats: Set<boolean>;
+      unsignedLiteral: boolean;
+      interior: boolean;
+    }
   >();
   const get = (s: string) =>
     acc.get(s) ??
     acc
-      .set(s, { widths: new Set(), signs: new Set(), stored: new Set(), unsignedLiteral: false, interior: false })
+      .set(s, {
+        widths: new Set(),
+        signs: new Set(),
+        stored: new Set(),
+        floats: new Set(),
+        unsignedLiteral: false,
+        interior: false,
+      })
       .get(s)!;
   for (const b of fn.blocks) {
     for (const op of b.ops) {
@@ -65,6 +79,7 @@ export function bareGlobalAccessFacts(fn: Fn): Map<string, { width: number; sign
             a.interior = true;
           } else {
             a.widths.add(op.attrs.width as number);
+            a.floats.add((op.opcode === 'load' ? op.results[0] : op.operands[1]).type.kind === 'float');
             if (op.opcode === 'load') {
               a.signs.add(accessSignedness(op.attrs.width as number, op.attrs.signed as boolean | undefined));
             } else if (op.attrs.signed !== undefined) {
@@ -96,9 +111,9 @@ export function bareGlobalAccessFacts(fn: Fn): Map<string, { width: number; sign
       }
     }
   }
-  const out = new Map<string, { width: number; signed: boolean }>();
+  const out = new Map<string, { width: number; signed: boolean; float?: boolean }>();
   for (const [s, a] of acc) {
-    if (a.interior || a.widths.size !== 1 || a.signs.size > 1) {
+    if (a.interior || a.widths.size !== 1 || a.signs.size > 1 || a.floats.size > 1) {
       continue;
     }
     // Loads decide when there are any. Stores whose stamps disagree pick no view, nor does a signed
@@ -106,7 +121,10 @@ export function bareGlobalAccessFacts(fn: Fn): Map<string, { width: number; sign
     // the unsigned default it had before stamps existed.
     const signed =
       a.signs.size === 1 ? a.signs.has(true) : a.stored.size === 1 && a.stored.has(true) && !a.unsignedLiteral;
-    out.set(s, { width: [...a.widths][0], signed });
+    // A cell every access moves as a float is that float: the structurer spells it bare only where
+    // a declaration states it (structure/declared-storage.ts `floatScalarDeclared`), and an integer
+    // declaration under the bare spelling would convert it in every read and write.
+    out.set(s, { width: [...a.widths][0], signed, ...(a.floats.has(true) ? { float: true } : {}) });
   }
   return out;
 }
