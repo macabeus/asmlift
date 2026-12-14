@@ -150,7 +150,7 @@ const FP_COND_BRANCH: Readonly<Record<string, boolean>> = { bc1t: true, bc1f: fa
  *  conversions between the precisions, the indexed loads and stores — keeps the register-file
  *  refusal `opaqueDest` gives it, and so does one of these naming an odd register (a double's second
  *  half, or a single this frontend does not key) or a target with no `fpu` homes.
- *  `docs/floating-point.md` says what the next layer is. */
+ *  `docs/floating-point.md` §6 says what is built and what still declines. */
 const FP_ARITH: Readonly<Record<string, { op: Opcode | 'copy'; width: 32 | 64 }>> = {
   'add.s': { op: 'fadd', width: 32 },
   'sub.s': { op: 'fsub', width: 32 },

@@ -13,7 +13,7 @@ integers after it (a double takes two integer slots), so a C++ declaration of th
 for the same reason a declared `double` over a lifted 32-bit integer slot refuses when the body reads
 that slot, and when a lifted parameter follows it, unless it is the last declared parameter and the
 body reads none of the slots from it on.
-§6 says what is built and what the next layer is; `docs/level-tower.md` ("A float, across the
+§6 says what is built and what still declines; `docs/level-tower.md` ("A float, across the
 tower") carries the refusal table. Every other FPU instruction declines, naming the register file.
 On the GBA none of this shows up at all, because agbcc routes every `float` and `double` through
 soft-float helper calls; asmlift folds the double arithmetic ones to float ops (§6) and passes the
@@ -249,9 +249,10 @@ memory by loading it straight into the FPU, and store a truncation from there (c
 `float *q` is `trunc.w.s $f2,$f0; swc1 $f2,0(a0)`. IDO compiles both through the integer file
 (`lw` + `mtc1`, `mfc1` + `sw`). The word those move is the integer access an `lw`/`sw` would have been,
 so the MIPS frontend reads it as one (`frontend/mips.ts` `wordMoves`): an `lwc1` whose next reader is a
-`cvt.s.w`/`cvt.d.w` loads a 4-byte integer, and an `swc1` of a register holding a word stores one.
-Neither states a precision. Anything else an `lwc1` loads is a float, and a float's bits moved out
-(`mfc1`) or a word read as a float still refuse.
+`cvt.s.w`/`cvt.d.w` loads a 4-byte integer (in the delay slot of a transfer too), and an `swc1` of a
+register a `trunc.w` wrote last stores one. Neither states a precision. Anything else an `lwc1` loads
+is a float, and a float's bits moved out (`mfc1`), a word read as a float, and any other word an
+`swc1` stores (`mtc1 a1,$f4; swc1 $f4,0(a0)`) still refuse.
 
 ## 4. What layer 4 costs, measured
 
@@ -295,7 +296,7 @@ omission. The predicate itself has exactly one copy, and a test counts them: the
 which tokens still carry a sigil when the frontend's policy sees them, so a second copy is not a
 duplicate but a second half of one decision.
 
-## 6. What is built, and the next layer
+## 6. What is built, and what still declines
 
 Built downwards, in §5's order, and every step of it is in `docs/level-tower.md` ("A float, across the
 tower"): an `IrType` kind and its C spelling, the float opcodes and their own L3 operators, the ABI
@@ -440,13 +441,21 @@ single: af `Skin_Matrix_MulMatrix`, which makes no call), and an integer word mo
 refuses, each under its own reason: a float in a frame slot outside the local area (IDO's `swc1
 $f12,0(sp)` of an unused argument, a float local IDO or gcc keeps in a slot, a float argument IDO
 passes through its home word, the union pun); the prologue save of a callee-saved FPR before the
-body names it; an odd half; and a `%lo` float LOAD from a symbol the object does not place undefined
-(`*UND*`, an `extern`), common, or in a writable data section, which may be a compiler's literal: IDO
-loads `0.1f` from the `.rodata` section symbol, and a Splat tree names the same word `RO_FLT_…` or
-`D_…`, a plain name only a section tells from a global, so a load from `.rodata`, `.rdata`,
-`.lit4`/`.lit8` or from a symbol no table places refuses rather than print a read of a global the
-source never declared (also through an address an `addiu %lo` completed first). A store is never a
-literal's. A call beside one refuses as before (`lowerJal` refuses every `jal` in a function naming
+body names it; an odd half; a store of an FPU register holding a word no `trunc.w` left (`mtc1
+a1,$f4; swc1 $f4,0(a0)`, a float argument o32 passes in a GPR), since only `wordMoves` says a word
+store is one, the same list the precision reads; and a float LOAD that may read a compiler's
+literal. Which those are is read off the ops that built the ADDRESS (`frontend/mips.ts`
+`symbolAddressed`: a `gaddr` through `add`s), not off its spelling: a `%lo` on the load, an `addiu
+%lo` completing the address first, a constant added after. A compiler reads a literal at a CONSTANT
+address and never indexes one. So at a constant address a load lifts only from a symbol the object
+places undefined (`*UND*`, an `extern`), common, or in a writable data section: IDO loads `0.1f` from
+the `.rodata` section symbol, and a Splat tree names the same word `RO_FLT_…` or `D_…`, a plain name
+only a section tells from a global, so a load from `.rodata`, `.rdata`, `.lit4`/`.lit8` or from a
+symbol no table places refuses rather than print a read of a global the source never declared. At a
+runtime index the address is a table, `static const float t[8]` read `t[i]`, and lifts
+(`((float *)&t)[i]`) however the index reaches it, between the halves or after; only a read-only
+table that nothing but its section symbol names refuses (KMC's `addiu v0,v0,%lo(.rodata); addu
+v1,a1,v0`), since no C name spells `.rodata`. A store is never a literal's. A call beside one refuses as before (`lowerJal` refuses every `jal` in a function naming
 an FPU register). Rows: `fldcp`, `flddbl`, `fldmem`, `fldglob`, `fldxyz`, `fldtw` and `fldcv` on the
 three MIPS toolchains, all matching but `fldxyz` on IDO (the operand order below); `flitk` still
 declines on IDO. A float global the context declares prints bare (`gFld = gFld + a0;`), and the
@@ -513,8 +522,8 @@ prologue save of a callee-saved FPR (mwcc's `stfd f31,K(r1)` beside `psq_st f31,
 SSA for floats), a float through a member a map types or a member of a struct-array element
 (`raise/struct-arrays.ts` builds those from widths), and a float load or store in a function that makes a call, which refuses
 as float arithmetic there does: a float loaded into `f1` is the callee's argument and one stored from
-`f1` after it is the callee's return, and neither is modelled. MIPS decodes no float load or store
-yet. A context's declared float member of a global is read through `float *` (`((float *)&gs)[1]`),
+`f1` after it is the callee's return, and neither is modelled. MIPS decodes its
+own the same way (above). A context's declared float member of a global is read through `float *` (`((float *)&gs)[1]`),
 not by its name.
 
 **A double on agbcc is the same type without the file.** agbcc has no FPU and emits every `double`
