@@ -1504,6 +1504,18 @@ describe('a C++ function found by its mangled symbol', () => {
     expect(t['self__1DFP1D']).toMatchObject({ returns: 'B *', params: ['D *'] });
   });
 
+  // measured on mwcc 2.3.3 -lang=c++: `e__1AF11_GXTexMapID`, `f__1AFP8_GXColor`
+  test('a typedef of a tag it defines names the tag, as the Dolphin SDK writes `typedef struct _X { … } X`', () => {
+    const t = cppOwnPrototypes(
+      `typedef enum _GXTexMapID { GX_TEXMAP0, GX_TEXMAP1 } GXTexMapID;
+       typedef struct _GXColor { unsigned char r, g, b, a; } GXColor;
+       class A { public: int k; void e(GXTexMapID id); void f(GXColor *c); };`,
+      'c++',
+    );
+    expect(t['e__1AF11_GXTexMapID']?.params).toEqual(['GXTexMapID']);
+    expect(t['f__1AFP8_GXColor']?.params).toEqual(['GXColor *']);
+  });
+
   test('two declarations of one symbol that read differently drop it', () => {
     const t = cppOwnPrototypes('class A { int f(int); };\nclass A { short f(int); };', 'c++');
     expect(t['f__1AFi']).toBeUndefined();

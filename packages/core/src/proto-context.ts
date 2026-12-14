@@ -2543,7 +2543,9 @@ function cwTypeOf(t: DeclaredType, scope: readonly string[], names: CppNames, de
   const builtin = t.type.kind === 'words' ? builtinOf(t.type.words) : undefined;
   if (builtin !== undefined) {
     base = { kind: 'builtin', name: builtin };
-  } else if (name !== undefined && !(t.type.kind === 'tag' && t.type.body !== undefined)) {
+  } else if (name !== undefined) {
+    // a tag with a body, as a typedef states one (`typedef struct _GXColor { … } GXColor`), names the
+    // class it defines, which is declared in the typedef's own scope
     const found = lookupType(name, scope, names);
     if (found?.kind === 'class') {
       base = { kind: 'class', scopes: found.scopes };
