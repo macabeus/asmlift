@@ -2327,13 +2327,17 @@ type ScopedType =
  *  qualifiers and every parameter's type, so a declaration whose symbol is the one being lifted
  *  declares THAT function, and an overload (`Matrix4f::multiply(Matrix4f&)` beside
  *  `Quat::multiply(Quat&)` and `forceFinish()` beside `forceFinish(CallBack1*, CallBack2*)`) never
- *  stands for another. A name is looked up as C++ looks it up — the innermost enclosing scope that
- *  declares it, a class's bases before the scopes around it, out to the top level, a qualified one
- *  (`zen::Foo`) from the innermost scope that holds its first part ({@link lookupType}) — and a type
- *  this cannot spell (a template, a function or member pointer, a name no scope declares, a name a
- *  base this cannot read may declare) leaves the function out: no key is better than a guessed one. A member must be declared in its class, so a misread
- *  that still produced another member's symbol would meet that member's own declaration under the
- *  same key, and two declarations of one key that read differently drop it.
+ *  stands for another. A name is looked up as C++ looks it up — among the declarations ahead of the
+ *  function, the innermost enclosing scope that declares it, a class's bases before the scopes
+ *  around it, out to the top level, a qualified one (`zen::Foo`) from the innermost scope that holds
+ *  its first part ({@link lookupType}), and an elaborated `struct X` no declaration ahead names as the
+ *  class it declares in the nearest namespace — and a type this cannot spell (a template, a function
+ *  or member pointer, a name no scope declares, a name a base this cannot read may declare) leaves
+ *  the function out: no key is better than a guessed one. A member must be declared in its class, so
+ *  a misread that still produced another member's symbol would meet that member's own declaration
+ *  under the same key, and two declarations of one key that read differently drop it. A free
+ *  function has no such backstop, as its definition may be its only declaration: one in a namespace
+ *  where the walk skips a name (`namespacesSkippingNames`) looks no name up.
  *
  *  THE ENTRY IS READ AT THE TOP LEVEL, as a C declaration is (`readSignature`), so its widths and
  *  layouts are the top level's types. A parameter or return named by a type a nested scope declares
@@ -2352,18 +2356,27 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
   const all = scopedDeclarations(ctx);
   const scoped = all.filter((x) => x.template !== true);
   const types = new Map<string, ScopedType | null>();
-  const scopes = new Set<string>(['']);
+  // where each type and scope is first declared, by its declaration's place in `all`, which is the
+  // context's order: a name is visible from there on
+  const at = new Map(all.map((x, i) => [x, i]));
+  const typesAt = new Map<string, number>();
+  const scopes = new Map<string, number>([['', -1]]);
   const bases = new Map<string, readonly string[]>();
-  const declare = (key: string, t: ScopedType) => {
+  const declare = (key: string, t: ScopedType, i: number) => {
     const had = types.get(key);
     types.set(key, had === undefined || JSON.stringify(had) === JSON.stringify(t) ? t : null);
+    typesAt.set(key, Math.min(typesAt.get(key) ?? i, i));
   };
   // a class where its body is, or a declaration names it alone (`class particleGenerator;`): a tag
   // a declaration only uses (`struct Foo *p;`) may name one an outer scope declares, and a friend
   // (`friend class PSUPtrLink;`) names one the class does not (`append__10PSUPtrListFP10PSUPtrLink`)
-  for (const { scope, declaration: d } of scoped) {
+  for (const x of scoped) {
+    const { scope, declaration: d } = x;
     const path = scope.map((s) => s.name);
-    path.forEach((_, i) => scopes.add(path.slice(0, i + 1).join('::')));
+    path.forEach((_, i) => {
+      const key = path.slice(0, i + 1).join('::');
+      scopes.set(key, Math.min(scopes.get(key) ?? at.get(x)!, at.get(x)!));
+    });
     const t = d.specifiers.type;
     if (
       t.kind === 'tag' &&
@@ -2372,7 +2385,7 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
       (t.body !== undefined ||
         (d.declarators.length === 0 && !d.specifiers.typedef && !d.specifiers.storage.includes('friend')))
     ) {
-      declare([...path, t.tag].join('::'), { kind: 'class', scopes: [...path, t.tag] });
+      declare([...path, t.tag].join('::'), { kind: 'class', scopes: [...path, t.tag] }, at.get(x)!);
     }
     if (t.kind === 'tag' && t.keyword !== 'enum' && t.body !== undefined && t.tag !== undefined) {
       const key = [...path, t.tag].join('::');
@@ -2384,16 +2397,18 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
   }
   // a class template, by the type names its body declares: a class's base may be one
   // (`class KEffect : public zen::CallBack1<zen::particleGenerator *>`), and C++ looks in it first
-  for (const { scope, declaration: d } of all.filter((x) => x.template === true)) {
+  for (const x of all.filter((y) => y.template === true)) {
+    const { scope, declaration: d } = x;
     const t = d.specifiers.type;
     if (t.kind === 'tag' && t.keyword !== 'enum' && t.tag !== undefined && t.body !== undefined) {
       const name = t.tag.split('<')[0];
       const path = scope.map((s) => s.name);
       const members = t.tag.includes('<') ? null : templateTypeNames(ctx, t.body);
-      declare([...path, name].join('::'), { kind: 'template', members, bases: t.bases ?? [], scope: path });
+      declare([...path, name].join('::'), { kind: 'template', members, bases: t.bases ?? [], scope: path }, at.get(x)!);
     }
   }
-  for (const { scope, declaration: d } of scoped) {
+  for (const y of scoped) {
+    const { scope, declaration: d } = y;
     const path = scope.map((s) => s.name);
     const t = d.specifiers.type;
     for (const x of d.specifiers.typedef ? d.declarators : []) {
@@ -2410,21 +2425,57 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
         declare(
           [...path, x.name].join('::'),
           anonymous ? { kind: 'class', scopes: [...path, x.name] } : { kind: 'typedef', type, scope: path },
+          at.get(y)!,
         );
       }
     }
   }
-  const names: CppNames = { types, scopes, bases, tokens: ctx.tokens };
-  const spell = (t: DeclaredType, scope: readonly string[], parameter = false) =>
-    cwTypeOf(t, scope, names, 0, parameter);
+  const names: CppNames = { types, typesAt, scopes, bases, tokens: ctx.tokens, before: Infinity, blind: false };
+  // a typedef of a class no declaration ahead of it names (`typedef struct note_ note;`,
+  // `typedef struct Bank_ Bank_;` ahead of `struct Bank_ { … }`) declares that class where it is, at
+  // namespace scope, as an elaborated `struct X` does in C++
+  for (const y of scoped) {
+    const { scope, declaration: d } = y;
+    const t = d.specifiers.type;
+    const path = scope.map((s) => s.name);
+    if (
+      d.specifiers.typedef &&
+      t.kind === 'tag' &&
+      t.keyword !== 'enum' &&
+      t.body === undefined &&
+      t.tag !== undefined &&
+      WORD.test(t.tag) &&
+      scope.every((s) => s.kind === 'namespace') &&
+      lookupKey(t.tag, path, { ...names, before: at.get(y)! }) === null
+    ) {
+      declare([...path, t.tag].join('::'), { kind: 'class', scopes: [...path, t.tag] }, at.get(y)!);
+    }
+  }
+  const skipped = namespacesSkippingNames(ctx.tokens);
   const table = typeTable(ctx);
   const written = typedefTypes(ctx);
   const layoutOf = layoutReader(ctx, table);
   const found = new Map<string, FnProto | null>();
-  for (const { scope, linkage, declaration: d } of scoped) {
+  for (const y of scoped) {
+    const { scope, linkage, declaration: d } = y;
     const s = d.specifiers;
     const path = scope.map((x) => x.name);
     const inClass = scope.at(-1)?.kind === 'class';
+    // each name is looked up among the declarations ahead of this one: one an inner scope makes
+    // after it does not hide the outer one C++ binds (`namespace zen { typedef int T; namespace in {
+    // float f(T *); typedef float T; } }` is `f__Q23zen2inFPi`, measured on mwcc 2.3.3). A free
+    // function in a namespace where a name is skipped (`namespacesSkippingNames`) looks up none.
+    const view: CppNames = {
+      ...names,
+      before: at.get(y)!,
+      home: path.slice(
+        0,
+        scope.reduce((n, x, i) => (x.kind === 'namespace' ? i + 1 : n), 0),
+      ),
+      blind: !inClass && skipped.some((p) => p.every((n, i) => path[i] === n)),
+    };
+    const spell = (t: DeclaredType, from: readonly string[], parameter = false) =>
+      cwTypeOf(t, from, view, 0, parameter);
     if (
       s.typedef ||
       s.storage.includes('friend') ||
@@ -2496,6 +2547,42 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
     }
   }
   return Object.fromEntries([...found].filter((e): e is [string, FnProto] => e[1] !== null));
+}
+
+/** THE NAMESPACES WHERE A NAME IS DECLARED THAT THE WALK DOES NOT SEE (`scopedDeclarations`), each
+ *  by its path: a `using` declaration or directive, an unnamed namespace (whose names the namespace
+ *  around it sees) and a namespace alias. A name looked up in one of them, or in a namespace inside
+ *  one, may be that name. A member's misread meets the real member's own declaration in its class,
+ *  under the same key ({@link cppOwnPrototypes}); a free function has no such backstop, so one
+ *  declared in such a namespace is not keyed. `namespace other { using zen::Foo; float f(Foo *); }`
+ *  is `f__5otherFPQ23zen3Foo` on mwcc 2.3.3, and read without the `using` it would be keyed
+ *  `f__5otherFP3Foo`, the symbol of `other::f(::Foo *)`. A `using` in a class names a base's
+ *  member, which the lookup reads through the base. Read off the tokens, as `templateTypeNames`
+ *  reads a template's body: every brace is opened by a namespace, a linkage block or anything else,
+ *  and only one at namespace scope counts. */
+function namespacesSkippingNames(tokens: Tokens): string[][] {
+  // each open brace: a namespace by its name, a linkage block (no scope), or anything else (null)
+  const open: Array<string | undefined | null> = [];
+  const paths: string[][] = [];
+  const atNamespaceScope = () => open.every((o) => o !== null);
+  const path = () => open.filter((o): o is string => o !== undefined);
+  for (let k = 0; k < tokens.count; k++) {
+    const t = tokens.text(k);
+    if (t === '{') {
+      const named = tokens.is(k - 2, 'namespace') && tokens.kind(k - 1) === 'identifier';
+      const linkage = tokens.is(k - 2, 'extern') && tokens.kind(k - 1) === 'string';
+      open.push(named ? tokens.text(k - 1) : tokens.is(k - 1, 'namespace') ? '' : linkage ? undefined : null);
+    } else if (t === '}') {
+      open.pop();
+    } else if (
+      atNamespaceScope() &&
+      (tokens.is(k, 'using') ||
+        (tokens.is(k, 'namespace') && (tokens.kind(k + 1) !== 'identifier' || tokens.text(k + 2) !== '{')))
+    ) {
+      paths.push(path());
+    }
+  }
+  return paths;
 }
 
 /** A parameter's type as its symbol spells it: its top-level qualifiers dropped, and an array
@@ -2571,11 +2658,24 @@ function cwTypeOf(
   } else if (name !== undefined) {
     // a tag with a body, as a typedef states one (`typedef struct _GXColor { … } GXColor`), names the
     // class it defines, which is declared in the typedef's own scope
-    const found = lookupType(name, scope, names);
+    const key = lookupKey(name, scope, names);
+    const found = typeof key === 'string' ? (names.types.get(key) ?? undefined) : undefined;
     if (found?.kind === 'class') {
       base = { kind: 'class', scopes: found.scopes };
     } else if (found?.kind === 'typedef' && t.type.kind === 'words') {
-      base = cwTypeOf(found.type, found.scope, names, depth + 1);
+      // its own names are looked up where the typedef is declared, a tag it defines included
+      const before = names.typesAt.get(key as string)! + 1;
+      base = cwTypeOf(found.type, found.scope, { ...names, before, home: undefined }, depth + 1);
+    } else if (
+      key === null &&
+      t.type.kind === 'tag' &&
+      t.type.keyword !== 'enum' &&
+      WORD.test(name) &&
+      names.home !== undefined
+    ) {
+      // `struct note_ *` no declaration ahead of it names declares the class in the nearest
+      // namespace around the function (`void f(struct note_ *)` ahead of `struct note_ { … }`)
+      base = { kind: 'class', scopes: [...names.home, name] };
     }
   }
   let out = qualifiedCw(base, t.qualifiers);
@@ -2615,12 +2715,20 @@ function qualifiedCw(t: CwType | undefined, qualifiers: readonly Qualifier[]): C
 
 /** What a C++ context's names are looked up in ({@link lookupType}): its types by qualified name,
  *  the scopes it opens, each class it reads the body of with the bases its clause names, and its
- *  tokens, for an array's size. */
+ *  tokens, for an array's size. Each type and scope is keyed to where it is first declared
+ *  (`typesAt`, `scopes`), and a lookup sees only those declared ahead of `before`. */
 interface CppNames {
   readonly types: ReadonlyMap<string, ScopedType | null>;
-  readonly scopes: ReadonlySet<string>;
+  readonly typesAt: ReadonlyMap<string, number>;
+  readonly scopes: ReadonlyMap<string, number>;
   readonly bases: ReadonlyMap<string, readonly string[]>;
   readonly tokens: Tokens;
+  readonly before: number;
+  /** the namespace a class an elaborated `struct X` first names is declared in; undefined where it
+   *  is not known, and then such a name spells nothing */
+  readonly home?: readonly string[];
+  /** a name the walk skipped may be visible (`namespacesSkippingNames`), so no name is looked up */
+  readonly blind: boolean;
 }
 
 /** The type `name` names in `scope`, as C++ looks it up: the innermost enclosing scope that declares
@@ -2632,7 +2740,14 @@ interface CppNames {
  *  whose body is not in the context), whose members may hold the name; a template name is never
  *  looked up. */
 function lookupType(name: string, scope: readonly string[], names: CppNames, depth = 0): ScopedType | undefined {
-  if (name.includes('<') || depth > 16) {
+  const key = lookupKey(name, scope, names, depth);
+  return typeof key === 'string' ? (names.types.get(key) ?? undefined) : undefined;
+}
+
+/** {@link lookupType}'s qualified name for the type it finds: null where no scope declares it,
+ *  undefined where it cannot say. */
+function lookupKey(name: string, scope: readonly string[], names: CppNames, depth = 0): string | null | undefined {
+  if (name.includes('<') || depth > 16 || names.blind) {
     return undefined;
   }
   const absolute = name.startsWith('::');
@@ -2645,12 +2760,14 @@ function lookupType(name: string, scope: readonly string[], names: CppNames, dep
     let key = at;
     for (const part of rest) {
       const next =
-        key === undefined || !names.scopes.has(key) ? undefined : declaredIn(key.split('::'), part, names, depth);
+        key === undefined || !visible(names.scopes, key, names)
+          ? undefined
+          : declaredIn(key.split('::'), part, names, depth);
       key = next ?? undefined;
     }
-    return key === undefined ? undefined : (names.types.get(key) ?? undefined);
+    return key;
   }
-  return undefined;
+  return null;
 }
 
 /** Where the scope `path` declares the name `id`, as the qualified name it declares: in the scope
@@ -2658,7 +2775,7 @@ function lookupType(name: string, scope: readonly string[], names: CppNames, dep
  *  not; undefined where it cannot say (a base this cannot read) or two bases declare it. */
 function declaredIn(path: readonly string[], id: string, names: CppNames, depth: number): string | null | undefined {
   const key = [...path, id].join('::');
-  if (names.types.has(key) || names.scopes.has(key)) {
+  if (visible(names.typesAt, key, names) || visible(names.scopes, key, names)) {
     return key;
   }
   const own = path.join('::');
@@ -2692,6 +2809,10 @@ function declaredIn(path: readonly string[], id: string, names: CppNames, depth:
   }
   return found.size > 1 ? undefined : ([...found][0] ?? null);
 }
+
+/** Whether `key` is declared in `at` ahead of where `names` looks it up from. */
+const visible = (at: ReadonlyMap<string, number>, key: string, names: CppNames): boolean =>
+  (at.get(key) ?? Infinity) < names.before;
 
 /** Whether the template class `base` names (`zen::CallBack1<P2DPane *>`, looked up in `scope`)
  *  surely declares no type `id`: neither its body nor, through its own bases, any template it

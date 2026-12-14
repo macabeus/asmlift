@@ -1548,6 +1548,55 @@ describe('a C++ function found by its mangled symbol', () => {
     expect(t['keep__1KFPiPi']?.params).toEqual(['int *', 'Own *']);
   });
 
+  // measured on mwcc 2.3.3 -lang=c++: `f__5otherFPQ23zen3Foo`, where read without the `using` the
+  // key would be `f__5otherFP3Foo`, the symbol of `other::f(::Foo *)`. A free function has no class
+  // to meet a misread in, so one a skipped name may reach is left out; a member keeps its key.
+  test('a free function is keyed only where the walk skips no name around it: a using, an unnamed namespace', () => {
+    const t = cppOwnPrototypes(
+      `struct Foo { int a; }; namespace zen { struct Foo { float b; }; }
+       namespace other { using zen::Foo; float f(Foo *p); }
+       class K { public: int k; void m(int *p); };`,
+      'c++',
+    );
+    expect(Object.keys(t)).toEqual(['m__1KFPi']);
+    const anon = cppOwnPrototypes(
+      'typedef int T; namespace { typedef float T2; } namespace z { void f(T *p); }',
+      'c++',
+    );
+    expect(anon).toEqual({});
+    // one skipped elsewhere hides nothing here: ac-decomp's `namespace JGadget { namespace { … } }`
+    const elsewhere = cppOwnPrototypes(
+      'typedef int T; namespace J { namespace { typedef float T; } } namespace z { void f(T *p); }',
+      'c++',
+    );
+    expect(Object.keys(elsewhere)).toEqual(['f__1zFPi']);
+  });
+
+  // measured on mwcc 2.3.3 -lang=c++: `f__Q23zen2inFPi`. A name an inner scope declares after the
+  // function does not hide the one C++ binds where the function is declared, and a typedef's own
+  // names are looked up where the typedef is.
+  test('a name is looked up among the declarations ahead of the function', () => {
+    const t = cppOwnPrototypes(
+      `namespace zen { typedef int T; namespace in { float f(T *p); typedef float T; void g(T *p); } }
+       namespace y { typedef int U; namespace in { typedef U *P; typedef float U; void h(P *p); } }`,
+      'c++',
+    );
+    expect(Object.keys(t).filter((k) => k.startsWith('f__'))).toEqual(['f__Q23zen2inFPi']);
+    expect(t['g__Q23zen2inFPf']?.params).toEqual(['T *']);
+    expect(Object.keys(t).filter((k) => k.startsWith('h__'))).toEqual(['h__Q21y2inFPPi']);
+  });
+
+  // measured on mwcc 2.3.3 -lang=c++: `f__FP1S`, `g__1nFPQ21n1Q`. An elaborated `struct X` no
+  // declaration ahead of it names declares X in the nearest namespace around it, and a later `struct
+  // Q { … }` at the top level is another class than the `n::Q` it named.
+  test('an elaborated class named ahead of its definition is the one it declares there', () => {
+    const t = cppOwnPrototypes(
+      'typedef struct S S;\nvoid f(S *p);\nstruct S { int a; };\nnamespace n { void g(struct Q *p); }\nstruct Q { int b; };',
+      'c++',
+    );
+    expect(Object.keys(t)).toEqual(['f__FP1S', 'g__1nFPQ21n1Q']);
+  });
+
   test('two declarations of one symbol that read differently drop it', () => {
     const t = cppOwnPrototypes('class A { int f(int); };\nclass A { short f(int); };', 'c++');
     expect(t['f__1AFi']).toBeUndefined();
