@@ -60,13 +60,16 @@ export type TypeSpecifier =
   /** `unsigned int`, `Vec`, `A::B`, `TVec3<f32>`; none for a constructor, a destructor or a
    *  conversion operator */
   | { readonly kind: 'words'; readonly words: string[] }
-  /** `base`: a C++ base clause or an enum's underlying type ahead of the body */
+  /** `base`: a C++ base clause or an enum's underlying type ahead of the body; `bases`: a class's
+   *  base clause, each base by its name as written, its access and `virtual` dropped (`Node`,
+   *  `zen::Node`, `TList<int>`) */
   | {
       readonly kind: 'tag';
       readonly keyword: TagKeyword;
       readonly tag?: string;
       readonly body?: Range;
       readonly base: boolean;
+      readonly bases?: readonly string[];
     };
 
 export interface Specifiers {
@@ -257,6 +260,9 @@ export function scopedDeclarations(ctx: ParsedContext): ScopedDeclaration[] {
 const WORD = /^[A-Za-z_$][\w$]*$/;
 
 type Context = 'top' | 'member' | 'parameter';
+
+/** what a base clause writes ahead of a base's name */
+const BASE_SPECIFIERS = new Set(['public', 'protected', 'private', 'virtual']);
 
 const SEMICOLON = 59;
 const COLON = 58;
@@ -775,6 +781,7 @@ class Parser {
     const tag = this.t.kind(this.i) === 'identifier' && !this.isAttribute(this.i) ? this.typeName(to) : undefined;
     this.beforeBody(s);
     let base = false;
+    let bases: string[] | undefined;
     if (this.t.char(this.i) === COLON && !this.t.is(this.i, '::') && context !== 'parameter') {
       // a base clause or an enum base runs to the body; a `:` with no body after it is a bit width
       let j = this.i;
@@ -789,6 +796,7 @@ class Parser {
       }
       if (this.t.char(j) === OPEN_BRACE) {
         base = true;
+        bases = keyword === 'enum' ? undefined : this.baseNames(this.i + 1, j);
         this.i = j;
       }
     }
@@ -798,7 +806,36 @@ class Parser {
       body = { from: this.i + 1, to: close };
       this.i = close + 1;
     }
-    return { kind: 'tag', keyword, ...(tag !== undefined ? { tag } : {}), ...(body ? { body } : {}), base };
+    return {
+      kind: 'tag',
+      keyword,
+      ...(tag !== undefined ? { tag } : {}),
+      ...(body ? { body } : {}),
+      base,
+      ...(bases !== undefined ? { bases } : {}),
+    };
+  }
+
+  /** A base clause's bases, from `from` to `to` (the `{`): each by its tokens as written, joined, with
+   *  its access and `virtual` dropped; a comma inside a template's `<…>` does not end a base. */
+  baseNames(from: number, to: number): string[] {
+    const out: string[] = [];
+    let words: string[] = [];
+    let depth = 0;
+    for (let k = from; k <= to; k++) {
+      const c = this.t.char(k);
+      if (k === to || (c === COMMA && depth === 0)) {
+        out.push(words.join(''));
+        words = [];
+        continue;
+      }
+      depth += c === LESS ? 1 : c === GREATER ? -1 : 0;
+      const w = this.t.text(k);
+      if (depth > 0 || !BASE_SPECIFIERS.has(w)) {
+        words.push(w);
+      }
+    }
+    return out;
   }
 
   beforeBody(s: Specifiers): void {

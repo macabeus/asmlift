@@ -1480,6 +1480,30 @@ describe('a C++ function found by its mangled symbol', () => {
     expect(Object.keys(table).some((k) => k.startsWith('take'))).toBe(false);
   });
 
+  // C++ looks a name up in a class's bases before the scopes around the class, so a base's member
+  // type is never read as an outer one of the same name (`f__1BFi` here would be a guessed key).
+  test("a name a base class declares is the base's, never the outer scope's", () => {
+    const t = cppOwnPrototypes(
+      `typedef int T;
+       struct A { typedef float T; struct In { int x; }; };
+       struct B : public A { int k; void f(T x); T get(); void g(In *p); void h(int *p); };
+       template <class X> struct Cb { typedef X T; virtual void call(X); };
+       template <class X> struct Cb2 : public Cb<X> { };
+       template <class X> struct Plain { virtual void call(X); };
+       struct C : public Cb2<int> { void f(T x); void h(int *p); };
+       struct D : public Plain<int> { void f(T x); B *self(D *d); };`,
+      'c++',
+    );
+    expect(Object.keys(t).filter((k) => /^(f|get|g)__1B/.test(k))).toEqual(['g__1BFPQ21A2In']);
+    expect(t['h__1BFPi']?.params).toEqual(['int *']);
+    // a template base that declares the name, through its own template base too, stops the lookup
+    expect(Object.keys(t).filter((k) => k.startsWith('f__1C'))).toEqual([]);
+    expect(t['h__1CFPi']?.params).toEqual(['int *']);
+    // one that does not leaves the outer name and the class's own name found
+    expect(t['f__1DFi']?.params).toEqual(['int']);
+    expect(t['self__1DFP1D']).toMatchObject({ returns: 'B *', params: ['D *'] });
+  });
+
   test('two declarations of one symbol that read differently drop it', () => {
     const t = cppOwnPrototypes('class A { int f(int); };\nclass A { short f(int); };', 'c++');
     expect(t['f__1AFi']).toBeUndefined();
