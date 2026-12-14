@@ -1665,9 +1665,9 @@ function liftOnce(
    *  address (a `pool-address` in `nonValues`) read by anything but that `lfs`. */
   const isPoolSym = (sym: string) => classifyRelocSymbol(sym) === 'anon-pool';
   const poolHalves = new Map<Value, Instr>();
-  /** The halves a low half completed, so one none completed refuses by name too, where
-   *  `assertAllConsumed` would name only the missing `@l`. */
-  const poolPaired = new Set<Value>();
+  /** Every high half a low half completed, any symbol's: a pool entry's (`poolHalves`) none completed
+   *  refuses by name too, where `assertAllConsumed` would name only the missing `@l`. */
+  const pairedHalves = new Set<Value>();
   const refusePool = (at: Instr): never => fail(`${relocSite(at)} ${unspellableReason(at.reloc?.sym ?? '')}`);
   /** The jump-table bases a recovered dispatch reads from outside its own block — the `@l` that
    *  completes one defines no value but the base (frontend/jump-table.ts). */
@@ -2538,7 +2538,7 @@ function liftOnce(
       // different addresses.
       const half = readVar(rHi, bi);
       const hi = highHalves.pair(relocSite(ins), rHi, half, lo.sym, (h) => h.addend === lo.addend);
-      poolPaired.add(half);
+      pairedHalves.add(half);
       return hi;
     };
     // `lwz rD,SYM@l(rHi)` — the LOW half in the DISPLACEMENT of a load or store, completing a `lis
@@ -2616,10 +2616,15 @@ function liftOnce(
      *  read-only data, with no relocation in it), the load reads the entry itself and not a byte
      *  into it, the function computes in single precision, the compiler reads the literal's spelling
      *  back as the same single, and the single is finite. Every other case refuses, naming why. An
-     *  `lfd` of an entry is not read here: the doubles mwcc pools are its int-to-float conversion's
-     *  magic constant, and that conversion is not modelled. */
-    const poolLiteral = (ins: Instr, entry: { sym: string; off: number }): Value => {
+     *  `lfd` of an entry refuses too: a double literal read out of the pool is not built. Most
+     *  doubles mwcc pools are ordinary literals (`x + 1.0`), the rest its int-to-float conversion's
+     *  magic constant, and mwcc is not measured to read a double literal's spelling back
+     *  (`roundTripsDoubleLiterals`). */
+    const poolLiteral = (ins: Instr, entry: { sym: string; off: number }, bytes: 4 | 8): Value => {
       const at = `${relocSite(ins)} reads the anonymous constant pool entry '${entry.sym}'`;
+      if (bytes !== 4) {
+        fail(`${at} as a double, and a double literal read out of the pool is not built`);
+      }
       if (entry.off !== 0) {
         fail(`${at} at byte ${entry.off}, not the entry itself — a literal is read whole`);
       }
@@ -2630,15 +2635,7 @@ function liftOnce(
       if ('refused' in read) {
         return fail(`${at}, which ${read.refused}`);
       }
-      if (callInsn) {
-        fail(
-          `${at} into a float register, and '${callInsn.mnemonic}' at 0x${callInsn.addr.toString(16)} makes a ` +
-            'call — the floating-point registers a call reads, returns in and destroys are not modelled',
-        );
-      }
-      if (fpType === null) {
-        refuseBothPrecisions(name, ins.mnemonic);
-      }
+      refuseCrossingUnmodelled(ins, `reads the anonymous constant pool entry '${entry.sym}' into a float register,`);
       if (!typeEquals(fpType!, T.f32())) {
         fail(`${at} as a single in a function that computes in ${typeToString(fpType!)} — not modelled`);
       }
@@ -2783,9 +2780,9 @@ function liftOnce(
             `slot '${s}', and a float in a frame slot is not modelled`,
         );
       }
-      const entry = mnem === 'lfs' ? poolEntry(ins, s) : null;
+      const entry = m.kind === 'load' ? poolEntry(ins, s) : null;
       if (entry !== null) {
-        writeVar(d, bi, poolLiteral(ins, entry));
+        writeVar(d, bi, poolLiteral(ins, entry, m.bytes));
         return;
       }
       const { base, off } = memOperand(ins, s, m.bytes);
@@ -2823,12 +2820,13 @@ function liftOnce(
       }
       return v;
     };
-    // A compare or a conversion refuses beside a call (`callInsn`), and in a function its own
-    // declaration puts in both precisions (`declaredPrecision`): neither states a precision itself.
-    const refuseCrossingUnmodelled = (ins: Instr) => {
+    // A compare, a conversion and a pool literal (`poolLiteral`) refuse beside a call (`callInsn`),
+    // and in a function its own declaration puts in both precisions (`declaredPrecision`): none
+    // states a precision itself. `does` is what the instruction does, for the sentence.
+    const refuseCrossingUnmodelled = (ins: Instr, does = 'computes on a float') => {
       if (callInsn) {
         throw new PpcUnsupportedError(
-          `cannot lift '${name}': '${ins.mnemonic}' computes on a float and '${callInsn.mnemonic}' at ` +
+          `cannot lift '${name}': '${ins.mnemonic}' ${does} and '${callInsn.mnemonic}' at ` +
             `0x${callInsn.addr.toString(16)} makes a call — the floating-point registers a call reads, returns ` +
             `in and destroys are not modelled`,
         );
@@ -4039,11 +4037,13 @@ function liftOnce(
   const homes = fpu ? returns.map(({ bi }) => floatHomeAt(ssa, fpu.returnReg, bi)) : [];
   const reading = fpu ? readFloatHome(homeRule, homes, irBlocks) : undefined;
   carryFloatHome(reading, returns, (bi) => readReg(fpu!.returnReg, bi));
-  // A high half no `@l` ever completed — every `@l` consumer this frontend does not model (`ori`, a
-  // float load's displacement) lands here, which is what keeps "not modelled" from becoming "not
-  // emitted".
+  // A high half no `@l` ever completed refuses here, which is what keeps "not modelled" from
+  // becoming "not emitted": an `ori` or any other reader of a pending half refuses at the read
+  // (`placeholders.guardRead`), so what reaches this is a half nothing read. A constant pool
+  // entry's refuses first, by the naming policy's sentence, where `assertAllConsumed` would name
+  // only the missing `@l`.
   for (const [half, lis] of poolHalves) {
-    if (!poolPaired.has(half)) {
+    if (!pairedHalves.has(half)) {
       refusePool(lis);
     }
   }

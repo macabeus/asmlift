@@ -1678,9 +1678,16 @@ describe('PowerPC: a float literal read out of the constant pool', () => {
       'its high half read as a value',
       '   0:\tlis     r4,0\n\t\t\t2: R_PPC_ADDR16_HA\t@5\n   4:\tmr      r3,r4\n   8:\tblr\n',
     ],
-    ['a double load of an entry', '   0:\tlfd     f1,0(0)\n\t\t\t0: R_PPC_EMB_SDA21\t@5\n   4:\tblr\n'],
   ])('%s refuses by name', (_what, body) => {
     expect(() => ppc('p', objdump('p', body))).toThrow(POOL_REFUSAL);
+  });
+
+  test('a double load of an entry refuses as the double literal it is, which is not built', () => {
+    // mwcc_242_81 pools the `1.0` of `double dadd(double x){return x+1.0;}` and loads it so (compiled)
+    const dadd = '   0:\tlfd     f0,0(0)\n\t\t\t0: R_PPC_EMB_SDA21\t@5\n   4:\tfadd    f1,f0,f1\n   8:\tblr\n';
+    expect(() => ppc('p', objdump('p', dadd))).toThrow(
+      /'lfd' at 0x0 reads the anonymous constant pool entry '@5' as a double, and a double literal read out of the pool is not built/,
+    );
   });
 
   test('its address passed to a call refuses by name', () => {

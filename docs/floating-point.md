@@ -486,10 +486,13 @@ mwcc builds: the same 1000 patterns, 1000/1000) and the single is finite. A NaN 
 byte into an entry, an entry in writable data or with no object data, a double function and a
 literal beside a call refuse, each naming why. The pool NAME stays unspellable
 (`frontend/reloc-symbol.ts`): the `lis` of an entry and the address an `addi` or `li @sda21` completes
-are placeholders only that `lfs` consumes, so a store into an entry, an integer or `lfd` load of one,
-its address passed, returned or joined, and one nothing reads still refuse with the naming policy's
-sentence. An `lfd` of an entry is not read: the doubles mwcc pools in this corpus are its
-int-to-float conversion's magic constant (`0x4330000080000000`), and that conversion is not modelled.
+are placeholders only that `lfs` consumes, so a store into an entry, an integer load of one, its
+address passed, returned or joined, and one nothing reads still refuse with the naming policy's
+sentence. An `lfd` of an entry refuses as the double literal it reads, which is the open case here:
+a double literal read out of the pool is not built. mwcc pools ordinary double literals (`x + 1.0`
+loads its `1.0` with `lfd f0,@5@sda21`) as well as its int-to-float conversion's magic constant
+(`0x4330000080000000`), and it is not measured to read a double literal's spelling back
+(`roundTripsDoubleLiterals`), which the build would start from.
 Rows: `flitret`, `flitk`, `flitz`, `flitst` on the three mwcc builds, `flitlis` (small data off) on
 mwcc_242_81, and `flitstr`, a pooled string's address, which declines. Real: ac-decomp
 `check_percent_abs` and marioparty4 `BoardCharWheelSpeedSet` match. Still declined behind a pool
