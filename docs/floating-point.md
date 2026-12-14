@@ -250,7 +250,9 @@ memory by loading it straight into the FPU, and store a truncation from there (c
 (`lw` + `mtc1`, `mfc1` + `sw`). The word those move is the integer access an `lw`/`sw` would have been,
 so the MIPS frontend reads it as one (`frontend/mips.ts` `wordMoves`): an `lwc1` whose next reader is a
 `cvt.s.w`/`cvt.d.w` loads a 4-byte integer (in the delay slot of a transfer too), and an `swc1` of a
-register a `trunc.w` wrote last stores one. Neither states a precision. Anything else an `lwc1` loads
+register a `trunc.w` wrote last stores one, each lowered by the integer path itself, so a word in a
+frame slot or an incoming stack argument is what it is for an `lw` (KMC `return (float)e;` over a
+fifth `int e` is `lwc1 $f0,16(sp); cvt.s.w`). Neither states a precision. Anything else an `lwc1` loads
 is a float, and a float's bits moved out (`mfc1`), a word read as a float, and any other word an
 `swc1` stores (`mtc1 a1,$f4; swc1 $f4,0(a0)`) still refuse.
 
@@ -444,10 +446,13 @@ passes through its home word, the union pun); the prologue save of a callee-save
 body names it (both in `frontend/fpu.ts` `refuseFloatFrameSlot`, which PowerPC calls too, over the
 target's `fpu.calleeSaved`); an odd half; a store of an FPU register holding a word no `trunc.w` left (`mtc1
 a1,$f4; swc1 $f4,0(a0)`, a float argument o32 passes in a GPR), since only `wordMoves` says a word
-store is one, the same list the precision reads; and a float LOAD that may read a compiler's
-literal. Which those are is read off the ops that built the ADDRESS (`frontend/mips.ts`
-`symbolsAddressed`: a `gaddr` through `add`s and through the block parameters a join or a loop carries
-it in, asked once every block is filled), not off its spelling: a `%lo` on the load, an `addiu %lo`
+store is one, the same list the precision reads; a float argument the function's own declaration
+passes outside the FPU's argument registers, in a function naming the FPU (`frontend/fpu.ts`
+`refuseFloatArgumentOutsideFpu`: gcc 2.7.2 and KMC store such an argument with a plain `sw`, which
+no FPU check sees, beside the `lwc1`/`swc1` of a float copy); and a float LOAD that may read a
+compiler's literal. Which those are is read off the ops that built the ADDRESS (`frontend/fpu.ts`
+`refuseFloatLiteralReads`, one pass over the IR once every block is filled: a `gaddr` through `add`s
+and through the block parameters a join or a loop carries it in), not off its spelling: a `%lo` on the load, an `addiu %lo`
 completing the address first, a constant added after, a loop that carries it unstepped. A compiler reads a literal at a CONSTANT
 address and never indexes one. So at a constant address a load lifts only from a symbol the object
 places undefined (`*UND*`, an `extern`), common, or in a writable data section: IDO loads `0.1f` from
@@ -458,7 +463,9 @@ runtime index the address is a table, `static const float t[8]` read `t[i]`, and
 (`((float *)&t)[i]`) however the index reaches it, between the halves, after, or as a loop stepping
 the address; only a read-only
 table that nothing but its section symbol names refuses (KMC's `addiu v0,v0,%lo(.rodata); addu
-v1,a1,v0`), since no C name spells `.rodata`. A store is never a literal's. A call beside one refuses as before (`lowerJal` refuses every `jal` in a function naming
+v1,a1,v0`), since no C name spells `.rodata`. A store is never a literal's. Only MIPS asks the gate
+yet: PowerPC's `lfs` of an `.sdata2` literal a dtk tree names `lbl_N` still lifts as a read of that
+global. A call beside one refuses as before (`lowerJal` refuses every `jal` in a function naming
 an FPU register). Rows: `fldcp`, `flddbl`, `fldmem`, `fldglob`, `fldxyz`, `fldtw` and `fldcv` on the
 three MIPS toolchains, all matching but `fldxyz` on IDO (the operand order below); `flitk` still
 declines on IDO. A float global the context declares prints bare (`gFld = gFld + a0;`), and the
