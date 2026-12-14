@@ -441,19 +441,22 @@ single: af `Skin_Matrix_MulMatrix`, which makes no call), and an integer word mo
 refuses, each under its own reason: a float in a frame slot outside the local area (IDO's `swc1
 $f12,0(sp)` of an unused argument, a float local IDO or gcc keeps in a slot, a float argument IDO
 passes through its home word, the union pun); the prologue save of a callee-saved FPR before the
-body names it; an odd half; a store of an FPU register holding a word no `trunc.w` left (`mtc1
+body names it (both in `frontend/fpu.ts` `refuseFloatFrameSlot`, which PowerPC calls too, over the
+target's `fpu.calleeSaved`); an odd half; a store of an FPU register holding a word no `trunc.w` left (`mtc1
 a1,$f4; swc1 $f4,0(a0)`, a float argument o32 passes in a GPR), since only `wordMoves` says a word
 store is one, the same list the precision reads; and a float LOAD that may read a compiler's
 literal. Which those are is read off the ops that built the ADDRESS (`frontend/mips.ts`
-`symbolAddressed`: a `gaddr` through `add`s), not off its spelling: a `%lo` on the load, an `addiu
-%lo` completing the address first, a constant added after. A compiler reads a literal at a CONSTANT
+`symbolsAddressed`: a `gaddr` through `add`s and through the block parameters a join or a loop carries
+it in, asked once every block is filled), not off its spelling: a `%lo` on the load, an `addiu %lo`
+completing the address first, a constant added after, a loop that carries it unstepped. A compiler reads a literal at a CONSTANT
 address and never indexes one. So at a constant address a load lifts only from a symbol the object
 places undefined (`*UND*`, an `extern`), common, or in a writable data section: IDO loads `0.1f` from
 the `.rodata` section symbol, and a Splat tree names the same word `RO_FLT_…` or `D_…`, a plain name
 only a section tells from a global, so a load from `.rodata`, `.rdata`, `.lit4`/`.lit8` or from a
 symbol no table places refuses rather than print a read of a global the source never declared. At a
 runtime index the address is a table, `static const float t[8]` read `t[i]`, and lifts
-(`((float *)&t)[i]`) however the index reaches it, between the halves or after; only a read-only
+(`((float *)&t)[i]`) however the index reaches it, between the halves, after, or as a loop stepping
+the address; only a read-only
 table that nothing but its section symbol names refuses (KMC's `addiu v0,v0,%lo(.rodata); addu
 v1,a1,v0`), since no C name spells `.rodata`. A store is never a literal's. A call beside one refuses as before (`lowerJal` refuses every `jal` in a function naming
 an FPU register). Rows: `fldcp`, `flddbl`, `fldmem`, `fldglob`, `fldxyz`, `fldtw` and `fldcv` on the
