@@ -54,6 +54,13 @@ export interface HighHalfDialect {
   lo: string;
   /** The frontend's designed loud-failure signal (`PpcUnsupportedError`, `FrontendUnsupportedError`). */
   fail: FrontendRefusal;
+  /** The frontend's own refusal for a half whose symbol no C source can name (a compiler's anonymous
+   *  constant pool entry), or undefined for one it can. Asked by every exit a half refuses at that
+   *  is not a pairing — read as a value, never completed, reaching a merge — before the generic
+   *  sentence, so the same unnamed symbol refuses by the same sentence wherever it stops. A frontend
+   *  that lets a reader complete such a half (the pool literal's load) records it like any other;
+   *  only the halves no reader took refuse here. */
+  unspellable?: (info: HighHalfInfo) => string | undefined;
 }
 
 export interface HighHalves {
@@ -106,6 +113,12 @@ export interface HighHalves {
 
 export function makeHighHalves(d: HighHalfDialect): HighHalves {
   const halves = new Map<Value, { info: HighHalfInfo; consumed: boolean }>();
+  const refuseUnspellable = (info: HighHalfInfo): void => {
+    const why = d.unspellable?.(info);
+    if (why !== undefined) {
+      d.fail(why);
+    }
+  };
   return {
     record: (v, info) => void halves.set(v, { info, consumed: false }),
     has: (v) => halves.has(v),
@@ -151,6 +164,7 @@ export function makeHighHalves(d: HighHalfDialect): HighHalves {
     guardRead(name, reg, v) {
       const hi = halves.get(v)?.info;
       if (hi) {
+        refuseUnspellable(hi);
         d.fail(
           `cannot lift '${name}': ${reg} holds the high half of '${hi.sym}' (the '${hi.mnemonic}' at ` +
             `0x${hi.addr.toString(16)}) and is read as a value — only its matching '${d.lo}' half may consume it`,
@@ -160,11 +174,14 @@ export function makeHighHalves(d: HighHalfDialect): HighHalves {
     },
     assertAllConsumed(name) {
       // Lowest address first, so a function with several dangling halves names the one a reader
-      // meets first in the listing rather than whichever the map happened to iterate to.
-      const dangling = [...halves.values()]
+      // meets first in the listing rather than whichever the map happened to iterate to — save that
+      // a half the frontend calls unspellable refuses first, by its own sentence.
+      const left = [...halves.values()]
         .filter((h) => !h.consumed)
         .map((h) => h.info)
-        .sort((a, b) => a.addr - b.addr)[0];
+        .sort((a, b) => a.addr - b.addr);
+      left.forEach(refuseUnspellable);
+      const dangling = left[0];
       if (dangling) {
         d.fail(
           `cannot lift '${name}': '${dangling.mnemonic}' at 0x${dangling.addr.toString(16)} carries the ` +
@@ -177,6 +194,7 @@ export function makeHighHalves(d: HighHalfDialect): HighHalves {
       const escaped = (v: Value): void => {
         const hi = halves.get(v)?.info;
         if (hi) {
+          refuseUnspellable(hi);
           d.fail(
             `cannot lift '${name}': the high half of '${hi.sym}' (the '${hi.mnemonic}' at ` +
               `0x${hi.addr.toString(16)}) reaches a merge with values that are not it — what the register ` +

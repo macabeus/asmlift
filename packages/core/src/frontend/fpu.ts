@@ -84,9 +84,9 @@ export interface FpAccess {
 }
 
 /** THE FLOAT LOAD AND STORE THE FPU FRONTENDS ARE TO BUILD (frontend/mips.ts, frontend/ppc.ts), so
- *  the two build one op under one set of refusals. NO FRONTEND CALLS IT YET: both still refuse every
- *  float load and store as an unmodelled instruction, and this is the contract their decode is
- *  written against. The frontend decodes the mnemonic and resolves the address; this builds the
+ *  the two build one op under one set of refusals. PowerPC decodes its displacement loads and stores
+ *  through it (frontend/ppc.ts); MIPS still refuses every float load and store as an unmodelled
+ *  instruction, and this is the contract its decode is written against. The frontend decodes the mnemonic and resolves the address; this builds the
  *  `load` or `store` of a float at the access's width, which `ir/verify.ts` rule 4 admits, and
  *  refuses where the float is not the one the function computes on:
  *
@@ -151,7 +151,11 @@ export function fpMemoryOp(name: string, fpType: IrType | null, access: FpAccess
   return mkOp('store', { operands: [base, value], attrs: { off, width: bytes } });
 }
 
-/** A CONSTANT WORD MOVED INTO AN FPU REGISTER, as the single literal it is, or null where it stays a
+/** A single literal (`op`, the `fconst`), or why the word is none (`refused`): a clause that follows,
+ *  after a comma, a sentence naming the word (`'lfs' at 0x8 reads the pool entry '@5', <refused>`). */
+export type SingleLiteral = { op: Op } | { refused: string };
+
+/** A CONSTANT WORD MOVED INTO AN FPU REGISTER, as the single literal it is, or why it stays a
  *  word. A compiler builds a float constant in the integer file and moves it over: IDO 7.1 spells
  *  `1.0f` as `lui at,0x3f80; mtc1 at,$fN` (a single whose low half is zero) and `0.0f` as `mtc1
  *  zero,$fN`, GCC 2.7.2 and KMC every single as `lui` (+`ori`) and `mtc1` (COMPILED at each
@@ -172,22 +176,32 @@ export function fpMemoryOp(name: string, fpType: IrType | null, access: FpAccess
  *   - the single is finite: NaN and the infinities have no C literal.
  *
  *  A frontend that reads the register back as a word (`mfc1`, `cvt.s.w`) is to read the word, not
- *  the literal: the literal is what a FLOAT read finds there. */
+ *  the literal: the literal is what a FLOAT read finds there. Where it is no literal, `refused` says
+ *  which of these failed (`SingleLiteral`), so a caller that refuses names the one reason that holds
+ *  and not a guess at it. */
 export function singleLiteral(
   fpType: IrType | null,
   word: number | undefined,
   behaviors: TargetDescription['compilerBehaviors'],
-): Op | null {
-  if (
-    word === undefined ||
-    fpType === null ||
-    !typeEquals(fpType, T.f32()) ||
-    behaviors.roundTripsFloatLiterals !== true
-  ) {
-    return null;
+): SingleLiteral {
+  if (word === undefined) {
+    return { refused: 'and the word is not a constant — a word computed at run time is no literal' };
+  }
+  if (fpType === null) {
+    return { refused: 'in a function that computes in no one precision — not modelled' };
+  }
+  if (!typeEquals(fpType, T.f32())) {
+    return { refused: `as a single in a function that computes in ${typeToString(fpType)} — not modelled` };
+  }
+  if (behaviors.roundTripsFloatLiterals !== true) {
+    return {
+      refused: "and this compiler is not measured to read a single literal's spelling back as the same single",
+    };
   }
   const bits = singleBits(word);
-  return spellsAsFloatLiteral(bits) ? mkOp('fconst', { results: [mkValue(T.f32())], attrs: { bits } }) : null;
+  return spellsAsFloatLiteral(bits)
+    ? { op: mkOp('fconst', { results: [mkValue(T.f32())], attrs: { bits } }) }
+    : { refused: `whose bits 0x${bits} are a NaN or an infinity, which no C literal spells` };
 }
 
 /** THE ARGUMENT SLOTS OF BOTH REGISTER FILES, as the one `ArgSlots` the MIPS and PowerPC frontends

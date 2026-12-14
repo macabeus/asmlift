@@ -54,7 +54,7 @@ import {
 } from '../ir/core';
 import { deletableWhenDead } from '../ir/discipline';
 import { FCMP_TRUTH, NEGATED_FCMP, type Opcode, fcmpOfTruth } from '../ir/opcodes';
-import { T, typeEquals, typeToString } from '../ir/types';
+import { T } from '../ir/types';
 import {
   type FnProto,
   type Prototypes,
@@ -1655,19 +1655,22 @@ function liftOnce(
     hiArticle: 'an',
     lo: '@l',
     fail,
+    // A constant pool entry's half no low half completed refuses by the naming policy's sentence at
+    // every exit a half refuses at. A jump table's own `@N` name is read as data only (`tableBases`).
+    unspellable: (hi) =>
+      isPoolSym(hi.sym) && !tableBases.wants(hi)
+        ? `cannot lift '${name}': '${hi.mnemonic}' at 0x${hi.addr.toString(16)} ${unspellableReason(hi.sym)}`
+        : undefined,
   });
   /** THE COMPILER'S ANONYMOUS CONSTANT POOL (`@N`), which no C source names. One use of an entry has
    *  a spelling: an `lfs` of a whole 4-byte entry in read-only data is the single literal its bytes
    *  spell (`poolLiteral`). So a `lis` of an entry's high half, an `addi` completing its address and
    *  `li rD,@N@sda21` defer the naming policy to what reads them, and every other use refuses with
-   *  the policy's own sentence (`refusePool`): the half read as a value (`poolHalves`, asked by the
-   *  read guard), an `@l` displacement of any other access (`loHalfAccess`), and the completed
-   *  address (a `pool-address` in `nonValues`) read by anything but that `lfs`. */
+   *  the policy's own sentence: the half read as a value, left uncompleted or carried into a merge
+   *  (the dialect's `unspellable`, which `highHalves` asks at each of those exits), an `@l`
+   *  displacement of any other access (`loHalfAccess`, `refusePool`), and the completed address (a
+   *  `pool-address` in `nonValues`) read by anything but that `lfs`. */
   const isPoolSym = (sym: string) => classifyRelocSymbol(sym) === 'anon-pool';
-  const poolHalves = new Map<Value, Instr>();
-  /** Every high half a low half completed, any symbol's: a pool entry's (`poolHalves`) none completed
-   *  refuses by name too, where `assertAllConsumed` would name only the missing `@l`. */
-  const pairedHalves = new Set<Value>();
   const refusePool = (at: Instr): never => fail(`${relocSite(at)} ${unspellableReason(at.reloc?.sym ?? '')}`);
   /** The jump-table bases a recovered dispatch reads from outside its own block — the `@l` that
    *  completes one defines no value but the base (frontend/jump-table.ts). */
@@ -1701,13 +1704,7 @@ function liftOnce(
    *  drop what the case handed on. */
   const placeholders = {
     has: (v: Value) => highHalves.has(v) || tableBases.has(v) || nonValueOf(v, 'pool-address') !== undefined,
-    guardRead: (n: string, r: string, v: Value) => {
-      const lis = poolHalves.get(v);
-      if (lis !== undefined) {
-        refusePool(lis);
-      }
-      return tableBases.guardRead(n, r, highHalves.guardRead(n, r, v));
-    },
+    guardRead: (n: string, r: string, v: Value) => tableBases.guardRead(n, r, highHalves.guardRead(n, r, v)),
   };
   /** Reading a register AS A VALUE. A register holding a high half is not one, so this refuses loud
    *  rather than handing back a plausible number standing for an address. `pairLoHalf` is the only
@@ -1804,7 +1801,7 @@ function liftOnce(
     'pool-address': { refuseAtRead: true, mustBeConsumed: true },
   };
   const nonValues = new Map<Value, NonValue>();
-  /** The non-values their consumer took (only `frame-address` has one that must). */
+  /** The non-values their consumer took (`mustBeConsumed`: a `frame-address` and a `pool-address`). */
   const consumedNonValues = new Set<Value>();
   /** The non-value of kind `k` that `v` stands for, or undefined. */
   const nonValueOf = <K extends NonValue['kind']>(v: Value, k: K): Extract<NonValue, { kind: K }> | undefined => {
@@ -2536,10 +2533,7 @@ function liftOnce(
       // The per-ISA rest of the match: PowerPC is RELA, so the two records must agree on the addend
       // as well as the symbol — two `@ha`/`@l` pairs into the same array at different offsets are
       // different addresses.
-      const half = readVar(rHi, bi);
-      const hi = highHalves.pair(relocSite(ins), rHi, half, lo.sym, (h) => h.addend === lo.addend);
-      pairedHalves.add(half);
-      return hi;
+      return highHalves.pair(relocSite(ins), rHi, readVar(rHi, bi), lo.sym, (h) => h.addend === lo.addend);
     };
     // `lwz rD,SYM@l(rHi)` — the LOW half in the DISPLACEMENT of a load or store, completing a `lis
     // rHi,SYM@ha`: the access is to `SYM` plus the relocation's addend, the same address `addi
@@ -2638,19 +2632,12 @@ function liftOnce(
       // worded apart from the naming policy's sentence: what refuses here is the call or the
       // precision, so the decline is the float ABI's and not the pool's
       refuseCrossingUnmodelled(ins, `reads a float literal out of the constant pool ('${entry.sym}'),`);
-      if (!typeEquals(fpType!, T.f32())) {
-        fail(`${at} as a single in a function that computes in ${typeToString(fpType!)} — not modelled`);
-      }
       const literal = singleLiteral(fpType, parseInt(read.bits, 16), target.compilerBehaviors);
-      if (literal === null) {
-        fail(
-          target.compilerBehaviors.roundTripsFloatLiterals !== true
-            ? `${at}, and this compiler is not measured to read a single literal's spelling back as the same single`
-            : `${at}, whose bits 0x${read.bits} are a NaN or an infinity, which no C literal spells`,
-        );
+      if ('refused' in literal) {
+        return fail(`${at}, ${literal.refused}`);
       }
-      ops.push(literal!);
-      return literal!.results[0];
+      ops.push(literal.op);
+      return literal.op.results[0];
     };
     /** `addi rD,rHi,SYM@l` completing the base of a jump table a dispatch reads from outside its
      *  block: the pair is proven as `pairLoHalf` proves it, and rD holds the table base. */
@@ -3226,9 +3213,6 @@ function liftOnce(
             const pool = !table && isPoolSym(ins.reloc.sym);
             relocTaken = true;
             const hi = mkValue(T.unk(32));
-            if (pool) {
-              poolHalves.set(hi, ins);
-            }
             highHalves.record(hi, {
               sym: table || pool ? ins.reloc.sym : spellableSym(ins),
               addend: ins.reloc.addend,
@@ -4042,13 +4026,8 @@ function liftOnce(
   // A high half no `@l` ever completed refuses here, which is what keeps "not modelled" from
   // becoming "not emitted": an `ori` or any other reader of a pending half refuses at the read
   // (`placeholders.guardRead`), so what reaches this is a half nothing read. A constant pool
-  // entry's refuses first, by the naming policy's sentence, where `assertAllConsumed` would name
-  // only the missing `@l`.
-  for (const [half, lis] of poolHalves) {
-    if (!pairedHalves.has(half)) {
-      refusePool(lis);
-    }
-  }
+  // entry's refuses first, by the naming policy's sentence (the dialect's `unspellable`), where the
+  // generic one would name only the missing `@l`.
   highHalves.assertAllConsumed(name);
   tableBases.prove(name, ssa);
   refuseStaleIdiomReads(name, irBlocks, staleIdiom, ssa, prototypes[name] ?? contextOwnProto?.proto, ppcRefusal, calls);

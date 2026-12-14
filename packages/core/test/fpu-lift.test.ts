@@ -19,6 +19,7 @@ import {
   readFloatHome,
   returnHomeRule,
   settleReturnHome,
+  singleLiteral,
 } from '../src/frontend/fpu';
 import { type Fn, type Op, type Value, mkOp, mkValue } from '../src/ir/core';
 import { parse } from '../src/ir/parse';
@@ -1753,5 +1754,35 @@ describe('PowerPC: a float literal read out of the constant pool', () => {
       '   0:\tli      r4,0\n\t\t\t2: R_PPC_EMB_SDA21\t@5\n   4:\tcmpwi   r3,0\n   8:\tbeq-    10 <p+0x10>\n' +
       '   c:\tli      r4,0\n\t\t\te: R_PPC_EMB_SDA21\t@10\n  10:\tlfs     f1,0(r4)\n  14:\tblr\n';
     expect(() => ppc('p', objdump('p', join), { prototypes: { p: { returns: 'float' } } })).toThrow(POOL_REFUSAL);
+  });
+
+  test('a high half its `@l` completed on one path but carried into a merge on another refuses by name', () => {
+    // the `lfs` below the join reads r4 as the block parameter, which the `lis` reaches as an argument:
+    // every exit a pending half refuses at names the pool entry, this one (`assertNoneEscaped`) too
+    const merged =
+      '   0:\tcmpwi   r3,0\n   4:\tbeq-    10 <p+0x10>\n   8:\tlis     r4,0\n\t\t\ta: R_PPC_ADDR16_HA\t@5\n' +
+      '   c:\tlfs     f1,0(r4)\n\t\t\te: R_PPC_ADDR16_LO\t@5\n  10:\tlfs     f1,4(r4)\n  14:\tblr\n';
+    const asmData = parseAsmData(LIS_DATA, LIS_DATA, LIS_DATA, true);
+    expect(() =>
+      decompile('p', objdump('p', merged), PPC_MWCC, { asmData, prototypes: { p: { returns: 'float' } } }),
+    ).toThrow(/'lis' at 0x8 names an anonymous constant pool entry \('@5'\)/);
+  });
+});
+
+describe('singleLiteral says why a word is no literal', () => {
+  const MWCC = PPC_MWCC.compilerBehaviors;
+  test.each([
+    ['a word computed at run time', T.f32(), undefined, MWCC, /not a constant/],
+    ['a double function', T.f64(), 0x3f800000, MWCC, /computes in f64/],
+    ['an unmeasured compiler', T.f32(), 0x3f800000, { ...MWCC, roundTripsFloatLiterals: undefined }, /not measured/],
+    ['a NaN', T.f32(), 0x7fc00000, MWCC, /bits 0x7fc00000 are a NaN or an infinity/],
+  ] as const)('%s', (_what, fpType, word, behaviors, why) => {
+    const literal = singleLiteral(fpType, word, behaviors);
+    expect('refused' in literal && literal.refused).toMatch(why);
+  });
+
+  test('a finite single word in a single function is the literal of its bits', () => {
+    const literal = singleLiteral(T.f32(), 0x3f800000, PPC_MWCC.compilerBehaviors);
+    expect('op' in literal && literal.op.attrs.bits).toBe('3f800000');
   });
 });
