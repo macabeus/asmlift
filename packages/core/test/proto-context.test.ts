@@ -1597,6 +1597,27 @@ describe('a C++ function found by its mangled symbol', () => {
     expect(Object.keys(t)).toEqual(['f__FP1S', 'g__1nFPQ21n1Q']);
   });
 
+  // measured on mwcc 2.3.3 -lang=c++: `g__1qFPQ21q2Z2` in each. The class an elaborated `struct X`
+  // declares is there for every later lookup, whether a member's parameter, a member, a class's
+  // typedef or a parameter's parameter names it; `g` never takes the `g__1qFP2Z2` of `q::g(::Z2 *)`.
+  test('an elaborated class declares its name for the declarations after it', () => {
+    const later = (s: string) => Object.keys(cppOwnPrototypes(s, 'c++')).filter((k) => k.startsWith('g__'));
+    expect(later('namespace q { struct A { void m(struct Z2 *p); }; } namespace q { void g(Z2 *p); }')).toEqual([
+      'g__1qFPQ21q2Z2',
+    ]);
+    expect(later('namespace q { struct A { struct Z2 *p; }; void g(Z2 *p); }')).toEqual(['g__1qFPQ21q2Z2']);
+    expect(later('namespace q { struct A { typedef struct Z2 W; }; void g(Z2 *p); }')).toEqual(['g__1qFPQ21q2Z2']);
+    expect(later('namespace q { void h(void (*f)(struct Z2 *)); void g(Z2 *p); }')).toEqual(['g__1qFPQ21q2Z2']);
+    // `::Z2` beside it: read at the top level the entry would be `::Z2`'s, so `g` is left out
+    expect(
+      later(
+        'namespace q { struct A { void m(struct Z2 *p); }; } struct Z2 { float z; }; namespace q { void g(Z2 *p); }',
+      ),
+    ).toEqual([]);
+    // a class whose base this cannot read may declare Z2, so whether q declares it is unknown
+    expect(later('namespace q { struct A : B { void m(struct Z2 *p); }; } namespace q { void g(Z2 *p); }')).toEqual([]);
+  });
+
   test('two declarations of one symbol that read differently drop it', () => {
     const t = cppOwnPrototypes('class A { int f(int); };\nclass A { short f(int); };', 'c++');
     expect(t['f__1AFi']).toBeUndefined();

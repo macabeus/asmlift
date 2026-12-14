@@ -2430,24 +2430,57 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
     }
   }
   const names: CppNames = { types, typesAt, scopes, bases, tokens: ctx.tokens, before: Infinity, blind: false };
-  // a typedef of a class no declaration ahead of it names (`typedef struct note_ note;`,
-  // `typedef struct Bank_ Bank_;` ahead of `struct Bank_ { … }`) declares that class where it is, at
-  // namespace scope, as an elaborated `struct X` does in C++
-  for (const y of scoped) {
+  // an elaborated `struct X` no declaration ahead of it names declares X where it is, in the nearest
+  // namespace around it, for every later lookup: a typedef's (`typedef struct Bank_ Bank_;` ahead of
+  // `struct Bank_ { … }`), a parameter's at any depth and a member's (`namespace q { struct A { void
+  // m(struct Z *); }; } struct Z { … }; namespace q { void g(Z *); }` is `g__1qFPQ21q1Z`, measured on
+  // mwcc 2.3.3, not the `g__1qFP1Z` of `q::g(::Z *)`). Each is declared in the context's order, so a
+  // lookup here sees only those ahead of it. One whose lookup cannot say (a base this cannot read)
+  // may declare X there or not, so X is unknown there. A friend's names nothing here.
+  for (const y of all) {
     const { scope, declaration: d } = y;
-    const t = d.specifiers.type;
+    if (d.specifiers.storage.includes('friend')) {
+      continue;
+    }
     const path = scope.map((s) => s.name);
-    if (
-      d.specifiers.typedef &&
-      t.kind === 'tag' &&
-      t.keyword !== 'enum' &&
-      t.body === undefined &&
-      t.tag !== undefined &&
-      WORD.test(t.tag) &&
-      scope.every((s) => s.kind === 'namespace') &&
-      lookupKey(t.tag, path, { ...names, before: at.get(y)! }) === null
-    ) {
-      declare([...path, t.tag].join('::'), { kind: 'class', scopes: [...path, t.tag] }, at.get(y)!);
+    const home = path.slice(
+      0,
+      scope.reduce((n, x, i) => (x.kind === 'namespace' ? i + 1 : n), 0),
+    );
+    const i = at.get(y)!;
+    const elaborate = (t: TypeSpecifier) => {
+      if (
+        t.kind !== 'tag' ||
+        t.keyword === 'enum' ||
+        t.body !== undefined ||
+        t.tag === undefined ||
+        !WORD.test(t.tag)
+      ) {
+        return;
+      }
+      const found = lookupKey(t.tag, path, { ...names, before: i });
+      const key = [...home, t.tag].join('::');
+      if (found === null) {
+        declare(key, { kind: 'class', scopes: [...home, t.tag] }, i);
+      } else if (found === undefined) {
+        types.set(key, null);
+        typesAt.set(key, Math.min(typesAt.get(key) ?? i, i));
+      }
+    };
+    const inParams = (ds: readonly Derivation[]) => {
+      for (const x of ds) {
+        for (const p of x.kind === 'function' ? (x.params ?? []) : []) {
+          elaborate(p.specifiers.type);
+          inParams(p.declarator.derivations);
+        }
+      }
+    };
+    // `struct X;` alone declares X in its own scope, as the class pass above reads it
+    if (d.declarators.length > 0) {
+      elaborate(d.specifiers.type);
+    }
+    for (const x of d.declarators) {
+      inParams(x.derivations);
     }
   }
   const skipped = namespacesSkippingNames(ctx.tokens);
