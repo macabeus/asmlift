@@ -2184,4 +2184,16 @@ describe('MIPS: the float loads and stores', () => {
       /'swc1' stores an FPU register that holds unk32, not a f32/,
     );
   });
+
+  // A WORD LOAD'S CONVERSION IN THE DELAY SLOT: KMC and gcc 2.7.2 compile
+  // `float r5(int *p){ return (float)p[1]; }` to `lwc1 $f0,4(a0); jr ra; cvt.s.w $f0,$f0`; the slot
+  // runs before the return lands, so the load is the integer word it converts.
+  test('an lwc1 whose cvt.s.w sits in the return delay slot loads the integer word', () => {
+    const r5 = '   0:\tlwc1\t$f0,4(a0)\n   4:\tjr\tra\n   8:\tcvt.s.w\t$f0,$f0\n';
+    for (const [, target] of KMC_GCC) {
+      expect(mipsAt('r5', r5, target, { prototypes: { r5: { returns: 'float' } } } as never)).toContain(
+        'return (float)a0[1];',
+      );
+    }
+  });
 });

@@ -212,7 +212,8 @@ const statesPrecision = (ins: Instr, words: ReadonlySet<Instr>): boolean =>
  *  `*p = (int)f` is `trunc.w.s $f2,$f0; swc1 $f2,0(a0)`. IDO uses `lw`+`mtc1` and `mfc1`+`sw` for the
  *  same source. The bits are a word either way, so the word load or store is the integer access the
  *  `lw`/`sw` would have been. Read off the listing, inside one straight run of it (no branch target
- *  and no transfer between, save that a store in a delay slot reads past its own transfer): a load
+ *  and no transfer between, save that a delay slot runs before its transfer lands, so a store in one
+ *  reads past it and a load's reader may sit in one): a load
  *  whose next reader of its register is the source of a `cvt.s.w`/`cvt.d.w`, and a store whose
  *  register a `trunc.w` wrote last. Nothing else is: a load any other instruction reads first is a
  *  float, and a word read as one refuses (`readFloat`); any other store is a float's, and `fpMemoryOp`
@@ -230,11 +231,17 @@ function wordMoves(instrs: readonly Instr[]): Set<Instr> {
     }
     if (m.kind === 'load') {
       for (let j = i + 1; j < instrs.length && !targets.has(instrs[j].addr); j++) {
-        const o = instrs[j];
+        // a transfer that does not name the register ends the run past its delay slot, which runs
+        // before it lands: `lwc1 $f0,4(a0); jr ra; cvt.s.w $f0,$f0` (KMC and gcc 2.7.2)
+        const slot = isControlTransfer(instrs[j]) && !names(instrs[j], key) ? instrs[j + 1] : undefined;
+        const o = slot ?? instrs[j];
         if (isControlTransfer(o) || names(o, key)) {
           if (/^cvt\.[sd]\.w$/.test(o.mnemonic) && fpPairKey(o.ops[1] ?? '') === key) {
             words.add(ins);
           }
+          return;
+        }
+        if (slot !== undefined) {
           return;
         }
       }
