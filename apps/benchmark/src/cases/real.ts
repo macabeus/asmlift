@@ -17,7 +17,7 @@ import { asIfUndecompiled } from '@asmlift/core/symbols';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
-import { buildRealTarget, makeRealCompile, makeRealScorer, scoringLadder } from '../compile/real';
+import { buildRealTarget, makeRealCompile, makeRealScorer } from '../compile/real';
 import { type BuiltTarget, TOOLCHAINS, type ToolchainId, codegenFor } from '../toolchains';
 import { rowContextGlobals, rowPrototypes } from './context-proto';
 import { type RealFunction, loadManifests } from './manifests';
@@ -78,12 +78,13 @@ export function realCases(filter: RealFilter = {}): Case[] {
           symbols: symbols && asIfUndecompiled(symbols, f.sym),
           scorer: makeRealScorer(...scoring),
           compile: makeRealCompile(...scoring),
-          // The ladder's ORDER rides the digest too, derived from the ladder itself: the closures
-          // score a candidate in the first rung that compiles it, so reordering the rungs moves a
-          // score with every argument above unchanged, and an m2c entry keyed without it replays
-          // the old order's number.
+          // `ladder` is the closures' CODE, by hand: they score a candidate in the first rung of
+          // compile/real.ts `scoringLadder` that compiles it, so a change to what the ladder holds or
+          // the order it tries it in moves a score with every argument above unchanged, and an m2c
+          // entry keyed without it replays the old ladder's number. Bump it with such a change; 2 is
+          // the assembled ladder opening on the vendored context. It re-keys the real rows only.
           scoringContext: createHash('sha256')
-            .update(JSON.stringify([...scoring, ladderOrder(man.tu, f.prependC ?? '', vendored.ctxI, f.sym)]))
+            .update(JSON.stringify([...scoring, { ladder: 2 }]))
             .digest('hex'),
         };
       };
@@ -208,6 +209,3 @@ export function m2cOwnPrototype(sym: string, proto: Prototypes | undefined, ctx:
   const params = Array.isArray(p.params) ? (p.params.length === 0 ? 'void' : p.params.join(', ')) : '';
   return `void ${sym}(${params});`;
 }
-
-/** The names of a row's scoring rungs, in the order its closures try them. */
-const ladderOrder = (...args: Parameters<typeof scoringLadder>): string[] => scoringLadder(...args).map((r) => r.name);
