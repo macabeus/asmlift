@@ -144,6 +144,28 @@ main && echo clean`.** An empty selection — a typo'd `--only`/`--project`/`--a
   0.9 s to refuse). A row the artifact genuinely does not carry (one your branch adds) is refused
   for the same reason; `--force` enumerates anyway.
 
+**What the assembled ladder costs since it opens on the vendored context (2026-12-14).** An assembled
+real row now compiles each candidate in its vendored context first and falls back to bare typedefs and
+the manifest's prelude only for a candidate the context refuses (`compile/real.ts` `scoringLadder`).
+Three things follow for cost. First, every real candidate's translation unit text changed, so the
+first run on a tree with this ladder finds the candidate cache cold for every real row. The full bench
+at `0a690b02` on `14fef51e` read the ranked pass at 3,352.4 s → 4,554.1 s (1.36×) with the fan unmoved
+at 305,835 → 305,835 and no row newly stopped. The synthetic rows, which have no ladder, read 1.72× in
+the same run, so the multiplier is mostly the host. The cold rows that rose most were
+`pokeemerald:SetMauvilleOldManLanguage` (6.4 → 47.3 s), `PrintMenuActionTexts` (9.0 → 47.9 s),
+`snowboardkids2:func_800B3784` (7.2 → 30.6 s) and `marioparty3:FileSeek` (4.7 → 20.5 s). Re-run warm,
+with other lanes holding the heavy-job lock, they read 20.9 s, 12.6 s, 7.8 s and 20.8 s. Second, the
+compile itself is cheaper on most lanes: the vendored context compiled the published sources of
+every assembled row at 0.62× (ido) to 0.89× (mwcc_242_81) the time of the bare-first order. A
+preprocessed context costs the compiler less than a candidate costs when a poorer rung refuses it and
+the next one is tried. Third, pikmin's C++ rows pay
+for their C fallback. A candidate the C++ front end refuses everywhere is compiled as C, and the
+row's C++ context is refused as C before the candidate's first token (0.1–6.9 s a compile, 9
+compiles and 14.8 s over pikmin's published sources). That run read pikmin's rank-seconds at
+14.4 → 21.8 s (1.51×). A compile whose attempts are unread now probes each such prelude once per row
+and skips it from then on (`deadRung`), so a fan pays that compile once rather than once per
+C-fallback candidate.
+
 Summed out of the committed artifact of **2026-12-14**, taken at `fa35704`
 (`decode-mips-float-loads-and-stores` on `14fef51`, regenerated after a float read from a function-scope static
 passes the literal gate; 0 field changes, 0 added, 0 removed against the `0d4adb6` artifact; fan 305,920 →
