@@ -64,7 +64,15 @@ describe('refuses what would otherwise decompile at a guessed arity', () => {
   test('a misspelled key, which would simply do nothing', () => {
     expect(validatePrototypes({ f: { returnVoid: true } })).toEqual([
       'f: unknown key "returnVoid" (expected "params", "returnsVoid", "returns", "returnLayout", "wordParams", ' +
-        '"byValueParams", "byValueLayouts", "variadicParams", "fromContext", "paramNames" or "declaredVoid")',
+        '"byValueParams", "byValueLayouts", "variadicParams", "fromContext", "paramNames", "declaredVoid" or ' +
+        '"memberThis")',
+    ]);
+  });
+
+  test('whether a C++ function takes `this`, which is a boolean', () => {
+    expect(validatePrototypes({ f: { params: [], memberThis: true } })).toEqual([]);
+    expect(validatePrototypes({ f: { params: [], memberThis: 1 } as never })).toEqual([
+      'f: "memberThis" must be a boolean',
     ]);
   });
 

@@ -6,12 +6,14 @@ import { describe, expect, test } from 'vitest';
 import { decompile } from '../src/pipeline';
 import { declaredCallArgs, declaredWidth, validatePrototypes } from '../src/proto';
 import {
+  cppOwnPrototypes,
   globalsFromContext,
   ownContextEntry,
   ownParamNames,
   prototypesFromContext,
   splitOwnContext,
   withContextPrototypes,
+  withCppOwnPrototypes,
   withOwnContextMark,
   withOwnDeclaredVoid,
   withOwnParamNames,
@@ -1392,5 +1394,99 @@ describe("the declaration's parameter names", () => {
     ]) {
       expect(validatePrototypes({ f: bad }), JSON.stringify(bad)).toHaveLength(1);
     }
+  });
+});
+
+// A C++ function's own declaration, found by the symbol CodeWarrior gives it (`cppOwnPrototypes`):
+// the symbol spells the scopes, the name, a member's own qualifiers and every parameter type, so an
+// overload or a same-named member of another class is never the one found.
+describe('a C++ function found by its mangled symbol', () => {
+  const ZEN = `
+    typedef float f32;
+    typedef f32 Mtx[3][4];
+    typedef unsigned long u32;
+    class Graphics;
+    struct G { int x; };
+    namespace zen {
+      struct G { int y; };
+      class particleGenerator {
+      public:
+        void RotAxisX(Mtx &, f32 &, f32 &);
+        void forceFinish();
+        void forceFinish(int, G *);
+        static u32 count(const f32 &);
+        f32 getScale() const;
+        void take(G);
+        friend class Graphics;
+      };
+    }
+    class Matrix4f { public: void multiply(Matrix4f &); };
+    class Quat { public: void multiply(Quat &); };
+    void freeFn(int, Graphics &);
+    extern "C" { void cFn(int); }
+  `;
+  const table = cppOwnPrototypes(ZEN, 'c++');
+
+  test('a non-static member over typedef references takes `this`', () => {
+    expect(table['RotAxisX__Q23zen17particleGeneratorFRA3_A4_fRfRf']).toEqual({
+      returnsVoid: true,
+      params: ['Mtx &', 'f32 &', 'f32 &'],
+      wordParams: [0, 1, 2],
+      memberThis: true,
+    });
+  });
+
+  test('an overload pair: each list finds its own declaration, and only it', () => {
+    expect(table['forceFinish__Q23zen17particleGeneratorFv']).toEqual({
+      returnsVoid: true,
+      params: [],
+      memberThis: true,
+    });
+    // `G` inside zen is zen::G
+    expect(table['forceFinish__Q23zen17particleGeneratorFiPQ23zen1G']).toEqual({
+      returnsVoid: true,
+      params: ['int', 'G *'],
+      memberThis: true,
+    });
+    expect(table['forceFinish__Q23zen17particleGeneratorFiP1G']).toBeUndefined();
+    expect(table['forceFinish__Q23zen17particleGeneratorFi']).toBeUndefined();
+  });
+
+  test('the same name in two classes: each class keys its own', () => {
+    expect(table['multiply__8Matrix4fFR8Matrix4f']?.params).toEqual(['Matrix4f &']);
+    expect(table['multiply__4QuatFR4Quat']?.params).toEqual(['Quat &']);
+    expect(table['multiply__8Matrix4fFR4Quat']).toBeUndefined();
+  });
+
+  test('a static member takes no `this`, a const one keys its qualifier, a free function takes none', () => {
+    expect(table['count__Q23zen17particleGeneratorFRCf']).toEqual({
+      returns: 'u32',
+      params: ['const f32 &'],
+      wordParams: [0],
+      memberThis: false,
+    });
+    expect(table['getScale__Q23zen17particleGeneratorCFv']).toEqual({ returns: 'float', params: [], memberThis: true });
+    expect(table['getScale__Q23zen17particleGeneratorFv']).toBeUndefined();
+    expect(table['freeFn__FiR8Graphics']).toEqual({
+      returnsVoid: true,
+      params: ['int', 'Graphics &'],
+      wordParams: [1],
+      memberThis: false,
+    });
+  });
+
+  test('a C function, a friend and a by-value type the top level reads differently are left out', () => {
+    expect(Object.keys(table).some((k) => k.startsWith('cFn'))).toBe(false);
+    expect(Object.keys(table).some((k) => k.startsWith('take'))).toBe(false);
+  });
+
+  test('two declarations of one symbol that read differently drop it', () => {
+    const t = cppOwnPrototypes('class A { int f(int); };\nclass A { short f(int); };', 'c++');
+    expect(t['f__1AFi']).toBeUndefined();
+    expect(cppOwnPrototypes('void f(int);', 'c')).toEqual({});
+  });
+
+  test('a callee table never holds it', () => {
+    expect(prototypesFromContext(ZEN, 'c++')['RotAxisX__Q23zen17particleGeneratorFRA3_A4_fRfRf']).toBeUndefined();
   });
 });

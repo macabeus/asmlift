@@ -148,6 +148,16 @@ export interface FnProto {
    *  such a function, `SFn.declaredVoid`): it is not `returnsVoid`, and no lift, bound or call reads
    *  it, so an entry carrying it lifts exactly as one without it. */
   declaredVoid?: true;
+  /** WHETHER A C++ FUNCTION TAKES `this`, where its declaration is known to be the function's own:
+   *  `true` for a non-static member function, handed `this` ahead of its declared parameters (and
+   *  behind a struct return's hidden pointer, which comes first: mwcc's `Vector3f GoalItem::getSuckPos()`
+   *  stores its result through r3 and reads its members through r4), `false` for a static member or
+   *  a free function, which takes none. A context states it on the entry it found by the function's
+   *  mangled symbol (proto-context.ts `cppOwnPrototypes`), and it is what lets that entry be read as
+   *  the function's own (`ownContextEntry`); without it a mangled symbol only MAY name a method
+   *  (`mangle.ts` `implicitArgumentWords`), and its own words are bounded as "may". On a callee's
+   *  entry it is ignored. */
+  memberThis?: boolean;
 }
 
 /** A struct or union a declaration spells: what it is, and its members as the header lists them.
@@ -1167,13 +1177,18 @@ export function validatePrototypes(value: unknown): string[] {
         key !== 'variadicParams' &&
         key !== 'fromContext' &&
         key !== 'paramNames' &&
-        key !== 'declaredVoid'
+        key !== 'declaredVoid' &&
+        key !== 'memberThis'
       ) {
         problems.push(
           `${sym}: unknown key "${key}" (expected "params", "returnsVoid", "returns", "returnLayout", "wordParams", ` +
-            '"byValueParams", "byValueLayouts", "variadicParams", "fromContext", "paramNames" or "declaredVoid")',
+            '"byValueParams", "byValueLayouts", "variadicParams", "fromContext", "paramNames", "declaredVoid" or ' +
+            '"memberThis")',
         );
       }
+    }
+    if ('memberThis' in proto && typeof (proto as { memberThis?: unknown }).memberThis !== 'boolean') {
+      problems.push(`${sym}: "memberThis" must be a boolean`);
     }
     if ('fromContext' in proto && typeof (proto as { fromContext?: unknown }).fromContext !== 'boolean') {
       problems.push(`${sym}: "fromContext" must be a boolean`);

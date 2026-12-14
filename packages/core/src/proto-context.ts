@@ -15,9 +15,10 @@ import {
   declaredType,
   memberDeclarations,
   parseDeclarations,
+  scopedDeclarations,
 } from './cdecl/parse';
 import { asParameter, spellType } from './cdecl/spell';
-import { demangledName, implicitArgumentWords } from './mangle';
+import { type CwType, demangledName, implicitArgumentWords, mangleCw } from './mangle';
 import type { AggregateLayout, AggregateMember, FnProto, ParamType, Prototypes } from './proto';
 import {
   declaredCallArgs,
@@ -2275,4 +2276,315 @@ function contextReturnUnder(
     return undefined;
   }
   return returned !== undefined && returned.size !== null && returned.size * 8 !== width ? undefined : kept;
+}
+
+/** A context's prototypes with its C++ functions under the symbols CodeWarrior gives them
+ *  ({@link cppOwnPrototypes}) beside them: the table a lift's OWN entry is looked up in
+ *  ({@link ownContextEntry}, `withOwnContextMark`), and never a callee's. An entry the context keys
+ *  by the same name as its plain declaration wins, and carries no `memberThis`, so the own lookup
+ *  abstains on the name: two declarations for one symbol say nothing about which one it is. */
+export function withCppOwnPrototypes(context: Prototypes, src: string, language: Language): Prototypes {
+  return language === 'c++' ? { ...cppOwnPrototypes(src, language), ...context } : context;
+}
+
+/** A type a C++ context declares in one of its scopes, keyed by its qualified name
+ *  (`zen::particleGenerator`, `Mtx`): a class, struct, union or enum by its full scope path, or a
+ *  typedef by the type it stands for and the scopes its own names are looked up in. `null` where two
+ *  declarations of the name disagree. */
+type ScopedType =
+  | { readonly kind: 'class'; readonly scopes: readonly string[] }
+  | { readonly kind: 'typedef'; readonly type: DeclaredType; readonly scope: readonly string[] };
+
+/** THE C++ FUNCTIONS A CONTEXT DECLARES, KEYED BY THE SYMBOL CODEWARRIOR GIVES EACH (`mangle.ts`
+ *  `mangleCw`): a member function by its class's scopes, a free function by its namespaces, every
+ *  parameter by its type with each typedef resolved — `RotAxisX__Q23zen17particleGeneratorFRA3_A4_fRfRf`
+ *  for `namespace zen { class particleGenerator { void RotAxisX(Mtx&, f32&, f32&); }; }` over
+ *  `typedef f32 Mtx[3][4]`. Each entry is the declaration as `prototypesFromContext` reads a C one,
+ *  with `FnProto.memberThis` saying whether it takes `this`: `true` for a non-static member, `false`
+ *  for a static one and a free function. Empty for a C context.
+ *
+ *  IT IS READ FOR ONE FUNCTION ONLY, the one being lifted (`ownContextEntry`), and never as a
+ *  callee's table: a call to a member passes `this` ahead of the declared list, which no call
+ *  lowering here reads.
+ *
+ *  THE KEY IS THE PROOF. CodeWarrior's symbol spells the function's scopes, its name, a member's own
+ *  qualifiers and every parameter's type, so a declaration whose symbol is the one being lifted
+ *  declares THAT function, and an overload (`Matrix4f::multiply(Matrix4f&)` beside
+ *  `Quat::multiply(Quat&)` and `forceFinish()` beside `forceFinish(CallBack1*, CallBack2*)`) never
+ *  stands for another. A name is looked up as C++ looks it up — the innermost enclosing scope that
+ *  declares it, out to the top level, a qualified one (`zen::Foo`) from the innermost scope that
+ *  holds its first part — and a type this cannot spell (a template, a function or member pointer, a
+ *  name no scope declares, a base class's member type, which is not looked up) leaves the function
+ *  out: no key is better than a guessed one. A member must be declared in its class, so a misread
+ *  that still produced another member's symbol would meet that member's own declaration under the
+ *  same key, and two declarations of one key that read differently drop it.
+ *
+ *  THE ENTRY IS READ AT THE TOP LEVEL, as a C declaration is (`readSignature`), so its widths and
+ *  layouts are the top level's types. A parameter or return named by a type a nested scope declares
+ *  differently from the top level, and passed by value, leaves the function out: read at the top
+ *  level, it would be a different type. Behind a pointer or a reference its type takes one word
+ *  either way. Not read: the return's layout in a nested scope, and a constructor, a destructor or
+ *  an operator, which `ownContextEntry` never reads either. */
+export function cppOwnPrototypes(src: string, language: Language): Prototypes {
+  if (language !== 'c++') {
+    return {};
+  }
+  const ctx = parseDeclarations(src, language);
+  const scoped = scopedDeclarations(ctx);
+  const types = new Map<string, ScopedType | null>();
+  const scopes = new Set<string>(['']);
+  const declare = (key: string, t: ScopedType) => {
+    const had = types.get(key);
+    types.set(key, had === undefined || JSON.stringify(had) === JSON.stringify(t) ? t : null);
+  };
+  // a class where its body is, or a declaration names it alone (`class particleGenerator;`): a tag
+  // a declaration only uses (`struct Foo *p;`) may name one an outer scope declares, and a friend
+  // (`friend class PSUPtrLink;`) names one the class does not (`append__10PSUPtrListFP10PSUPtrLink`)
+  for (const { scope, declaration: d } of scoped) {
+    const path = scope.map((s) => s.name);
+    path.forEach((_, i) => scopes.add(path.slice(0, i + 1).join('::')));
+    const t = d.specifiers.type;
+    if (
+      t.kind === 'tag' &&
+      t.tag !== undefined &&
+      WORD.test(t.tag) &&
+      (t.body !== undefined ||
+        (d.declarators.length === 0 && !d.specifiers.typedef && !d.specifiers.storage.includes('friend')))
+    ) {
+      declare([...path, t.tag].join('::'), { kind: 'class', scopes: [...path, t.tag] });
+    }
+  }
+  for (const { scope, declaration: d } of scoped) {
+    const path = scope.map((s) => s.name);
+    const t = d.specifiers.type;
+    for (const x of d.specifiers.typedef ? d.declarators : []) {
+      if (x.name === undefined || !WORD.test(x.name)) {
+        continue;
+      }
+      const type = declaredType(d.specifiers, x.derivations);
+      const bare = x.derivations.length === 0 && d.specifiers.qualifiers.length === 0;
+      // `typedef struct { … } Anon;` names the struct by the typedef's name, as the symbol does
+      const anonymous = t.kind === 'tag' && t.tag === undefined && bare;
+      // `typedef S S;` and `typedef struct S { … } S;` restate a name
+      const restates = bare && (t.kind === 'tag' ? t.tag : t.words.length === 1 ? t.words[0] : undefined) === x.name;
+      if (!restates) {
+        declare(
+          [...path, x.name].join('::'),
+          anonymous ? { kind: 'class', scopes: [...path, x.name] } : { kind: 'typedef', type, scope: path },
+        );
+      }
+    }
+  }
+  const spell = (t: DeclaredType, scope: readonly string[]) => cwTypeOf(t, scope, types, scopes, ctx.tokens, 0);
+  const table = typeTable(ctx);
+  const written = typedefTypes(ctx);
+  const layoutOf = layoutReader(ctx, table);
+  const found = new Map<string, FnProto | null>();
+  for (const { scope, linkage, declaration: d } of scoped) {
+    const s = d.specifiers;
+    const path = scope.map((x) => x.name);
+    const inClass = scope.at(-1)?.kind === 'class';
+    if (
+      s.typedef ||
+      s.storage.includes('friend') ||
+      (linkage === 'c' && !inClass) ||
+      (s.type.kind === 'tag' && s.type.body !== undefined)
+    ) {
+      continue;
+    }
+    for (const x of d.declarators) {
+      const [fn, ...returns] = x.derivations;
+      if (
+        fn?.kind !== 'function' ||
+        fn.params === undefined ||
+        fn.variadic ||
+        x.name === undefined ||
+        !WORD.test(x.name) ||
+        x.name === path.at(-1) ||
+        (s.spelling === '' && s.qualifiers.length === 0)
+      ) {
+        continue;
+      }
+      const ret = declaredType(s, returns);
+      const isVoid = isVoidList(fn, ctx.tokens, table.typedefs);
+      const params = isVoid ? [] : fn.params.map((q) => declaredType(q.specifiers, q.declarator.derivations));
+      const indirect = (t: DeclaredType) =>
+        t.derivations[0]?.kind === 'pointer' || t.derivations[0]?.kind === 'reference';
+      // a type whose reading here and at the top level differ, passed by value: read at the top level
+      // (`readSignature`) it would be another type
+      const sameAtTop = (t: DeclaredType) =>
+        indirect(t) || JSON.stringify(spell(t, path) ?? null) === JSON.stringify(spell(t, []) ?? 'unread');
+      const cw = params.map((t) => parameterCw(spell(t, path)));
+      const symbol =
+        cw.some((t) => t === undefined) || !params.every(sameAtTop) || !sameAtTop(ret)
+          ? undefined
+          : mangleCw({
+              name: x.name,
+              scopes: path,
+              const: fn.qualifiers?.includes('const') === true,
+              volatile: fn.qualifiers?.includes('volatile') === true,
+              params: cw as CwType[],
+            });
+      if (symbol === undefined) {
+        continue;
+      }
+      const read = readSignature(
+        ret,
+        fn,
+        ctx,
+        table.typedefs,
+        (t) => layoutOf(t, 0),
+        (t) => passingOf(t, table, written),
+      );
+      const entry = admissible(symbol, { ...read, memberThis: inClass && !s.storage.includes('static') });
+      const prior = found.get(symbol);
+      found.set(
+        symbol,
+        entry === undefined || prior === null || (prior !== undefined && !same(prior, entry)) ? null : entry,
+      );
+    }
+  }
+  return Object.fromEntries([...found].filter((e): e is [string, FnProto] => e[1] !== null));
+}
+
+/** A parameter's type as its symbol spells it: its top-level qualifiers dropped, and an array
+ *  adjusted to a pointer to its element. */
+function parameterCw(t: CwType | undefined): CwType | undefined {
+  const top = t?.kind === 'qualified' ? t.of : t;
+  return top?.kind === 'array' ? { kind: 'pointer', to: top.of } : top;
+}
+
+/** The builtin a run of C type words spells, by the name `mangle.ts` codes it under. */
+function builtinOf(words: readonly string[]): string | undefined {
+  const count = (w: string) => words.filter((x) => x === w).length;
+  const sign = count('unsigned') > 0 ? 'unsigned ' : '';
+  const signed = count('signed') > 0;
+  const longs = count('long');
+  const known = new Set([
+    'unsigned',
+    'signed',
+    'char',
+    'short',
+    'int',
+    'long',
+    'float',
+    'double',
+    'void',
+    'bool',
+    'wchar_t',
+  ]);
+  if (words.length === 0 || !words.every((w) => known.has(w)) || (sign !== '' && signed)) {
+    return undefined;
+  }
+  const lone = ['float', 'double', 'void', 'bool', 'wchar_t', 'char', 'short'].filter((w) => count(w) > 0);
+  if (lone.length > 1 || lone.some((w) => count(w) > 1) || longs > 2) {
+    return undefined;
+  }
+  const [only] = lone;
+  if (only === 'char') {
+    return words.length === 1 + (sign !== '' || signed ? 1 : 0) ? (signed ? 'signed char' : `${sign}char`) : undefined;
+  }
+  if (only === 'double') {
+    return sign === '' && !signed && longs <= 1 && words.length === 1 + longs
+      ? longs === 1
+        ? 'long double'
+        : 'double'
+      : undefined;
+  }
+  if (only !== undefined && only !== 'short') {
+    return words.length === 1 ? only : undefined;
+  }
+  const base = only === 'short' ? 'short' : longs === 2 ? 'long long' : longs === 1 ? 'long' : 'int';
+  return `${sign}${base}`;
+}
+
+/** `t`, declared in `scope`, as CodeWarrior's symbol spells its type (`mangle.ts` `CwType`), each
+ *  name looked up as C++ looks it up and each typedef resolved; undefined for a type this cannot
+ *  spell. */
+function cwTypeOf(
+  t: DeclaredType,
+  scope: readonly string[],
+  types: ReadonlyMap<string, ScopedType | null>,
+  scopes: ReadonlySet<string>,
+  tokens: Tokens,
+  depth: number,
+): CwType | undefined {
+  if (depth > 16 || t.unknownWords.length > 0) {
+    return undefined;
+  }
+  let base: CwType | undefined;
+  const name = t.type.kind === 'tag' ? t.type.tag : t.type.words.length === 1 ? t.type.words[0] : undefined;
+  const builtin = t.type.kind === 'words' ? builtinOf(t.type.words) : undefined;
+  if (builtin !== undefined) {
+    base = { kind: 'builtin', name: builtin };
+  } else if (name !== undefined && !(t.type.kind === 'tag' && t.type.body !== undefined)) {
+    const found = lookupType(name, scope, types, scopes);
+    if (found?.kind === 'class') {
+      base = { kind: 'class', scopes: found.scopes };
+    } else if (found?.kind === 'typedef' && t.type.kind === 'words') {
+      base = cwTypeOf(found.type, found.scope, types, scopes, tokens, depth + 1);
+    }
+  }
+  let out = qualifiedCw(base, t.qualifiers);
+  for (const d of [...t.derivations].reverse()) {
+    if (out === undefined) {
+      return undefined;
+    }
+    if (d.kind === 'pointer') {
+      out = d.member !== undefined ? undefined : qualifiedCw({ kind: 'pointer', to: out }, d.qualifiers);
+    } else if (d.kind === 'reference') {
+      out = { kind: 'reference', to: out };
+    } else if (d.kind === 'array') {
+      const n = d.size === undefined ? undefined : constantValue(tokens, d.size);
+      out = n === undefined ? undefined : { kind: 'array', size: n, of: out };
+    } else {
+      out = undefined;
+    }
+  }
+  return out;
+}
+
+/** `t` under `qualifiers`: an array's qualifiers are its element's, and a qualified type's join
+ *  them. */
+function qualifiedCw(t: CwType | undefined, qualifiers: readonly Qualifier[]): CwType | undefined {
+  if (t === undefined || qualifiers.length === 0) {
+    return t;
+  }
+  if (t.kind === 'array') {
+    const of = qualifiedCw(t.of, qualifiers);
+    return of === undefined ? undefined : { ...t, of };
+  }
+  const has = (q: Qualifier) => qualifiers.includes(q) || (t.kind === 'qualified' && t[q]);
+  return { kind: 'qualified', const: has('const'), volatile: has('volatile'), of: t.kind === 'qualified' ? t.of : t };
+}
+
+/** The type `name` names in `scope`, as C++ looks it up: the innermost enclosing scope that declares
+ *  it, out to the top level, and for a qualified name (`zen::Foo`, `::Foo`) the innermost that holds
+ *  its first part. Undefined where none declares it, or the scope that does declares it twice
+ *  differently; a template name is never looked up. */
+function lookupType(
+  name: string,
+  scope: readonly string[],
+  types: ReadonlyMap<string, ScopedType | null>,
+  scopes: ReadonlySet<string>,
+): ScopedType | undefined {
+  if (name.includes('<')) {
+    return undefined;
+  }
+  const absolute = name.startsWith('::');
+  const parts = (absolute ? name.slice(2) : name).split('::');
+  for (let i = absolute ? 0 : scope.length; i >= 0; i--) {
+    const at = [...scope.slice(0, i), ...parts.slice(0, -1)].join('::');
+    if (parts.length > 1 && !scopes.has(at)) {
+      continue;
+    }
+    const key = [...scope.slice(0, i), ...parts].join('::');
+    if (types.has(key)) {
+      return types.get(key) ?? undefined;
+    }
+    if (parts.length > 1) {
+      return undefined;
+    }
+  }
+  return undefined;
 }
