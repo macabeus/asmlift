@@ -222,7 +222,11 @@ test('splat: an FP global load (lwc1 %lo) declines loud, never a silently droppe
     /* 10C 8000010C 00000000 */   nop
 endlabel getF
 `;
-  expect(() => decompile('getF', fp, MIPS_IDO)).toThrow(/'lwc1'.*R_MIPS_LO16.*'gFloat'.*not a modelled consumer/s);
+  // The load is decoded now (frontend/mips.ts `emitFpMemory`), and a Splat name no symbol table
+  // places may be a compiler's float literal, so it still declines, naming the symbol it read.
+  expect(() => decompile('getF', fp, MIPS_IDO)).toThrow(
+    /'lwc1' at 0x80000104 loads a float from 'gFloat', which no symbol table places in a section/,
+  );
 });
 
 test('splat: an unpaired %lo (no matching %hi in scope) declines loud, never a fabricated base', () => {

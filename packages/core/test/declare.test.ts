@@ -123,7 +123,7 @@ test('a name-only symbol with IR access facts declares that exact cell (the widt
 // A CELL EVERY BARE ACCESS MOVES AS A FLOAT is that float. The structurer prints such a global
 // bare only where a declaration states the float (`floatScalarDeclared`); the TU this block is
 // scored in does not carry that declaration, and `extern u32 gFld;` under `gFld = gFld + a0;`
-// is an integer add of a converted float (synthetic:fldglob, KMC: 30/31 under u32, a match under
+// is an integer add of a converted float (the `fldglob` row on KMC: 30/31 under u32, a match under
 // float). A cell moved both ways records no fact, and keeps the address cell.
 test('a name-only symbol every bare access moves as a float declares that float', () => {
   const at = (name: string, access: { width: number; signed: boolean; float?: boolean }) => ({
