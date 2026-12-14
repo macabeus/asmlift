@@ -223,12 +223,17 @@ export type ConstantBits = { bits: string } | { refused: string };
  *  the object's byte order. ISA-neutral: a frontend locates the constant (PowerPC by its pool
  *  symbol, `readConstantSymbol`; MIPS by a section-relative `%lo`), and this answers what it holds.
  *  Fail-closed, so a value it returns is the one the program reads:
- *   - the section is read-only data (`READ_ONLY_DATA_SECTIONS`), and its bytes are in hand;
+ *   - the section is read-only data (`READ_ONLY_DATA_SECTIONS`), and its bytes are in hand; a section
+ *     `dataSectionKind` does not place refuses as unknown, not as writable;
  *   - the constant lies wholly inside them;
  *   - no relocation lands in it: a relocated word is an address the linker writes, and its printed
  *     bytes are the placeholder. */
 export function readConstant(ad: AsmData, section: string, offset: number, bytes: 4 | 8): ConstantBits {
-  if (dataSectionKind(section) !== 'rodata') {
+  const kind = dataSectionKind(section);
+  if (kind === undefined) {
+    return { refused: `lies in '${section}', which no table here places as read-only or writable data` };
+  }
+  if (kind !== 'rodata') {
     return { refused: `lies in '${section}', which is not read-only data, so its bytes are only an initial value` };
   }
   const sec = ad.sections.get(section);

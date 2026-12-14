@@ -60,6 +60,11 @@ test('a constant the object does not hand over whole refuses, saying why', () =>
   // a string in writable data: its bytes are an initial value
   expect(readConstantSymbol(ad, '@280', 4)).toEqual({ refused: 'is 35 bytes, and the access reads 4' });
   expect(readConstant(ad, '.data', 0x40, 4)).toMatchObject({ refused: expect.stringMatching(/not read-only data/) });
+  // a section neither table places is unknown, not called writable
+  expect(readConstant(ad, '.ctors', 0, 4)).toEqual({
+    refused: "lies in '.ctors', which no table here places as read-only or writable data",
+  });
+  expect(readConstant(ad, '.text', 0, 4)).toMatchObject({ refused: expect.stringMatching(/no table here places/) });
   // a width that is not the symbol's
   expect(readConstantSymbol(ad, '@193', 8)).toMatchObject({ refused: 'is 4 bytes, and the access reads 8' });
   // past the section's bytes
