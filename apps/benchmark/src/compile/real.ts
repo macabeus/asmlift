@@ -294,15 +294,26 @@ export function ladderCompile(
   // `deadPrelude`'s answer per dialect and prelude, which is all it depends on
   const deadPreludes = new Map<string, DeadRung | null>();
   /** Whether a compile whose attempts are unread may skip `ladder[i]`: a rung that cannot accept any
-   *  candidate. Null for a rung that has to run. */
+   *  candidate. Null for a rung that has to run.
+   *
+   *  In the row's own dialect that is a rung that fails on one of its own includes, and never the
+   *  first, whose complaint a candidate compiled nowhere publishes. In the FALLBACK dialect (C, for a
+   *  C++ row) it is also any rung the compiler refuses with nothing after it: the prelude there is
+   *  text written for the other language — the C++ row's preprocessed context, or a prependC
+   *  declaring classes — and its first error comes before the candidate's first token, which cannot
+   *  cure it. Measured on the corpus's 43 C++ rows: their vendored context and their prependC are
+   *  each refused alone as C on all 43, so a C-shaped candidate paid a compile of the context that
+   *  was certain to fail (about 1.6 s each on pikmin) before it reached the bare rung; the probe
+   *  pays it once per row instead. */
   const deadRung = (ladder: readonly ScoringRung[], i: number, dialect: 'c' | 'c++'): DeadRung | null => {
     const rung = ladder[i];
-    if (i === 0 || includesOf(rung.prelude).length === 0) {
+    const foreign = dialect !== language;
+    if (!foreign && (i === 0 || includesOf(rung.prelude).length === 0)) {
       return null;
     }
     const key = `${dialect}\0${rung.prelude}`;
     if (!deadPreludes.has(key)) {
-      deadPreludes.set(key, deadPrelude(rc, rung.prelude, cflags, dialect));
+      deadPreludes.set(key, deadPrelude(rc, rung.prelude, cflags, dialect, foreign));
     }
     return deadPreludes.get(key)!;
   };
@@ -440,11 +451,16 @@ function deadPrelude(
   prelude: string,
   cflags: readonly string[],
   dialect: 'c' | 'c++',
+  /** the prelude is written for another language than `dialect` (deadRung): any rejection kills it */
+  foreign = false,
 ): DeadRung | null {
   try {
     releaseScratch(rc.compileCandidate(prelude, 'asmlift_dead_rung_probe', cflags, dialect));
     return null;
   } catch (e) {
+    if (foreign && e instanceof CompilerRejection) {
+      return { rejection: true };
+    }
     const text = `${e instanceof Error ? e.message : String(e)}\n${e instanceof CompilerRejection ? e.diagnostic : ''}`;
     return failsOnOwnInclude(prelude, text) ? { rejection: e instanceof CompilerRejection } : null;
   }

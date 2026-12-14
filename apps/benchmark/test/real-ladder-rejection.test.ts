@@ -267,3 +267,35 @@ test('a transient in the vendored ctx is thrown, not answered by the bare rung',
   expect((thrown as Error).message).toContain('did not run to completion');
   expect(compiled).toHaveLength(1);
 });
+
+// The C fallback of a C++ row: its vendored context is C++ text, which C refuses before the candidate's
+// first token. A compile whose attempts are unread probes it once and skips it for every candidate
+// after; one whose attempts are read still runs it.
+test("a C++ row's C fallback skips a context C refuses on its own, once probed", async () => {
+  const CPP_CTX = 'class K { int k; };\n';
+  const probes: string[] = [];
+  const compiled: string[] = [];
+  const rc: RealCompile = {
+    ...fakeAgbcc([]),
+    compileCandidate(tu, sym, _cflags, language) {
+      (sym === 'asmlift_dead_rung_probe' ? probes : compiled).push(`${language}:${tu}`);
+      if (language === 'c++' || (language === 'c' && tu.includes(CPP_CTX))) {
+        throw new CompilerRejection('mwcceppc failed: syntax error', 'syntax error');
+      }
+      return '/fake/cand.o';
+    },
+  };
+  const source = 'void f(void){}\n';
+  for (const unread of [true, false]) {
+    probes.length = 0;
+    compiled.length = 0;
+    const compile = ladderCompile(rc, [], 'assembled', '', CPP_CTX, 'c++');
+    for (let k = 0; k < 3; k++) {
+      expect(await compile(source, 'f', undefined, undefined, { attemptsUnread: unread })).toBe('/fake/cand.o');
+    }
+    const cInCtx = compiled.filter((tu) => tu.startsWith('c:') && tu.includes(CPP_CTX)).length;
+    // unread: the context is probed once as C and never compiled with a candidate in it
+    expect(cInCtx).toBe(unread ? 0 : 3);
+    expect(probes.filter((tu) => tu.startsWith('c:') && tu.includes(CPP_CTX))).toHaveLength(unread ? 1 : 0);
+  }
+});
