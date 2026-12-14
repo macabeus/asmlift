@@ -2103,7 +2103,7 @@ describe('MIPS: the float loads and stores', () => {
     );
   });
 
-  // THE LITERAL GATE READS THE ADDRESS, not its spelling (frontend/mips.ts `symbolsAddressed`). A
+  // THE LITERAL GATE READS THE ADDRESS, not its spelling (frontend/fpu.ts `refuseFloatLiteralReads`). A
   // compiler reads a literal at a CONSTANT address and never indexes one, so `static const float
   // tbl[4]` (`l O .rodata`) read `tbl[i]` lifts however the index reaches the address: IDO adds it
   // between the halves (`lui at,%hi(tbl); addu at,at,a0; lwc1 $f4,%lo(tbl)(at)`), KMC and gcc after

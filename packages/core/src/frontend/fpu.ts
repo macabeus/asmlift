@@ -8,6 +8,7 @@
 // the decode and neither of these, `float fadd(float a, float b){ return a + b; }` lifts on every
 // FPU target as `void fadd(s32 a0, s32 a1) { return; }` — two phantom integer parameters and a dead
 // add. `docs/floating-point.md` §2 measures that.
+import { constWord, incomingArgs } from '../ir/bits';
 import { type Block, type Fn, type Op, type Value, mkOp, mkValue } from '../ir/core';
 import { singleBits, spellsAsFloatLiteral } from '../ir/float-bits';
 import { FLOAT_OPS, FLOAT_RESIZE, FLOAT_TO_INT, INT_TO_FLOAT, NEGATED_FCMP } from '../ir/opcodes';
@@ -180,6 +181,107 @@ export function fpMemoryOp(name: string, fpType: IrType | null, access: FpAccess
     );
   }
   return mkOp('store', { operands: [base, value], attrs: { off, width: bytes } });
+}
+
+/** A FLOAT LOAD MAY READ A COMPILER'S LITERAL, and that is no C object: IDO 7.1 loads `a * 2.7f` as
+ *  `lwc1 $f4,%lo(.rodata)(at)` (the section symbol), and a Splat tree names the same word
+ *  `D_800A8980_A9580` or `RO_FLT_80116EE4_jp`, a plain name only its section tells from a global.
+ *  Read as memory, it prints `*(float *)&.rodata` or a read of a global the source never declared.
+ *  This refuses every such load in `reads` (each a site, `cannot lift 'f': 'mnemonic' at 0x…`, and
+ *  the address it loads from), asked once every block is filled, over the IR alone, so it is no
+ *  ISA's.
+ *
+ *  WHAT TELLS ONE IS WHERE THE ADDRESS IS, read off the ops that built it, not how it is spelled: a
+ *  `gaddr`, through `add`s of it and through the block parameters a join or a loop carries it in,
+ *  whether the frontend put the offset on the access or added it first. A compiler reads a literal
+ *  at a CONSTANT address, and never indexes one. So a load lifts at a constant address only into a
+ *  symbol the object places where no compiler puts a literal (`sectionOf`, which answers a section
+ *  symbol by itself): undefined here (`*UND*`, an `extern`), common, or a writable data section;
+ *  `.rodata`, `.rdata`, `.lit4`/`.lit8`, or a symbol no table places, which is every Splat name
+ *  without one, refuses until the literal is built as the constant it spells. At a runtime index —
+ *  a term no constant (ir/bits.ts `constWord`) added, or an address a loop steps (`p = &t; … p = p +
+ *  4`) — it is a table (`static const float t[8]` read `t[i]`), and lifts, unless only a read-only
+ *  section's own symbol names it (KMC's `addiu v0,v0,%lo(.rodata); addu v1,a1,v0`), which no C name
+ *  spells. An address no `gaddr` is under, or with two under one sum, names no symbol here. A STORE
+ *  is never a literal's: a word the function writes is writable.
+ *
+ *  KNOWN GAP: only frontend/mips.ts asks it. PowerPC's `fpMemory` does not yet, and lifts a `lfs`
+ *  from an `.sdata2` literal a dtk tree names `lbl_N` as a read of that global. */
+export function refuseFloatLiteralReads(
+  blocks: readonly Block[],
+  reads: readonly { site: string; address: Value }[],
+  sectionOf: (sym: string) => string | undefined,
+): void {
+  if (reads.length === 0) {
+    return;
+  }
+  const defs = new Map(blocks.flatMap((b) => b.ops.flatMap((o) => o.results.map((r) => [r, o] as const))));
+  const incoming = incomingArgs(blocks);
+  const constant = (t: Value) => constWord({ defs }, t) !== null;
+  type Leaf = { sym: string; indexed: boolean } | { loop: Value; stepped: boolean };
+  const walk = (x: Value, stepped: boolean, path: ReadonlySet<Value>): Leaf[] => {
+    const d = defs.get(x);
+    if (d?.opcode === 'gaddr') {
+      return [{ sym: d.attrs.sym as string, indexed: false }];
+    }
+    if (d?.opcode === 'add' && d.operands.length === 2) {
+      const terms = d.operands.filter((t) => !constant(t));
+      if (terms.length === 1) {
+        return walk(terms[0], true, path);
+      }
+      // A loop's own parameter under a sum is the loop stepping it, by a runtime stride.
+      const under = terms.flatMap((t) => walk(t, true, path));
+      const syms = under.flatMap((l) => ('sym' in l ? [l] : []));
+      return [
+        ...(terms.length === 2 && syms.length === 1 ? [{ sym: syms[0].sym, indexed: true }] : []),
+        ...under.filter((l) => 'loop' in l),
+      ];
+    }
+    const from = d === undefined ? incoming.get(x) : undefined;
+    if (from === undefined) {
+      return [];
+    }
+    if (path.has(x)) {
+      return [{ loop: x, stepped }];
+    }
+    const into = new Set([...path, x]);
+    const leaves = from.flatMap((a) => (a === undefined ? [] : walk(a, false, into)));
+    const steps = leaves.some((l) => 'loop' in l && l.loop === x && l.stepped);
+    return leaves
+      .filter((l) => !('loop' in l && l.loop === x))
+      .map((l) => ('sym' in l && steps ? { sym: l.sym, indexed: true } : l));
+  };
+  for (const { site, address } of reads) {
+    for (const leaf of walk(address, false, new Set())) {
+      if (!('sym' in leaf)) {
+        continue;
+      }
+      const { sym, indexed } = leaf;
+      const section = sectionOf(sym) ?? (sym.startsWith('.') ? sym : undefined);
+      if (
+        (section !== undefined && /^(\*UND\*|\*COM\*|\.s?data|\.s?bss)$/.test(section)) ||
+        (indexed && section !== sym)
+      ) {
+        continue;
+      }
+      if (indexed) {
+        throw new FrontendUnsupportedError(
+          `${site} loads a float from the section '${sym}' at a runtime index: a read-only table only its ` +
+            'section symbol names, which no C name spells',
+        );
+      }
+      const where =
+        section === sym
+          ? `the section '${sym}'`
+          : section === undefined
+            ? `'${sym}', which no symbol table places in a section`
+            : `'${sym}' in '${section}'`;
+      throw new FrontendUnsupportedError(
+        `${site} loads a float from ${where}: it may be a compiler's float literal, and a literal read ` +
+          'from memory is not modelled',
+      );
+    }
+  }
 }
 
 /** A single literal (`op`, the `fconst`), or why the word is none (`refused`): a clause that follows,
