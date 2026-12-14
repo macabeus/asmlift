@@ -181,7 +181,7 @@ describe('real-row scoring context (ctx.i + wrapped compile command)', () => {
   };
   /** the richest rung — what `bench target` materializes for all but the escalation-stopped rows */
   const vendoredRung = (ctxI: string, sym: string, prependC = ''): string =>
-    scoringLadder('assembled', prependC, ctxI, sym).at(-1)!.prelude;
+    scoringLadder('assembled', prependC, ctxI, sym).find((r) => r.name === 'vendored ctx')!.prelude;
 
   test('every rung re-provides NULL (the vendored context is preprocessed — the macro is gone)', () => {
     for (const tu of ['assembled', 'unit'] as const) {
@@ -197,10 +197,21 @@ describe('real-row scoring context (ctx.i + wrapped compile command)', () => {
     const ladder = scoringLadder('unit', '', 'u32 BoardRand(void) { return 1; }\n', 'BoardRandMod');
     expect(ladder.map((r) => r.name)).toEqual(['unit context', 'bare typedefs']);
     expect(ladder[0].prelude).toContain('u32 BoardRand(void) { return 1; }');
+  });
+
+  // The same argument on an assembled row: the target was built with its vendored context in front of
+  // it. Bare typedefs declare every callee implicitly `int`, and mwcc places float literals by the
+  // read-only data before them, so the bare score of a source is no statement about the unit.
+  test('an assembled row tries its vendored context first, then the context-free rungs', () => {
     expect(scoringLadder('assembled', '', 'x;\n', 'f').map((r) => r.name)).toEqual([
+      'vendored ctx',
       'bare typedefs',
       '+ manifest prependC',
-      'vendored ctx',
+    ]);
+    // no vendored context: the two context-free rungs, poorer first
+    expect(scoringLadder('assembled', '', '', 'f').map((r) => r.name)).toEqual([
+      'bare typedefs',
+      '+ manifest prependC',
     ]);
   });
 
@@ -242,7 +253,9 @@ describe('real-row scoring context (ctx.i + wrapped compile command)', () => {
       expect(bare).toContain('typedef unsigned short u16;'); // a name the context does not declare
       expect(bare).not.toContain('void g(void)'); // and still nothing else of the context
     }
-    const prepend = scoringLadder('assembled', 'struct S { s32 x; };', ctx, 'f')[1].prelude;
+    const prepend = scoringLadder('assembled', 'struct S { s32 x; };', ctx, 'f').find(
+      (r) => r.name === '+ manifest prependC',
+    )!.prelude;
     expect(prepend).toContain('typedef signed long s32;');
   });
 
@@ -283,7 +296,9 @@ describe('real-row scoring context (ctx.i + wrapped compile command)', () => {
     inDir((dir) => {
       // the rung is not always the richest: a project prototype can reject what bare typedefs
       // accept, and materializing the vendored ctx for such a row leaves NO scorable candidate
-      const rung1 = scoringLadder('assembled', '', 'u32 thunk(void);\n', 'f')[0].prelude;
+      const rung1 = scoringLadder('assembled', '', 'u32 thunk(void);\n', 'f').find(
+        (r) => r.name === 'bare typedefs',
+      )!.prelude;
       expect(materializeScoringContext(rung1, dir)).toBe('ctx.i');
       expect(readFileSync(join(dir, 'ctx.i'), 'utf8')).toBe(rung1);
       expect(readFileSync(join(dir, 'ctx.i'), 'utf8')).not.toContain('u32 thunk(void);');

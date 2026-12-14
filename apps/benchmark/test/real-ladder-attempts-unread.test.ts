@@ -31,7 +31,10 @@ import type { RealCompile } from '../src/compile/types';
 import { canonicalCodegen } from '../src/toolchains';
 
 const CTX = 'struct S { s32 x; };\n';
-/** compiles in the vendored context only: the bare rung has no `struct S` */
+/** a vendored context that declares `struct S` without its members: it refuses SOURCE, so the ladder
+ *  goes on past it — it comes first — to the manifest rung */
+const INCOMPLETE_CTX = 'struct S;\n';
+/** compiles only where `struct S` is complete: the bare rung has none, INCOMPLETE_CTX has no members */
 const SOURCE = 'void f(struct S *s) { s->x = 1; }\n';
 /** refused by every rung */
 const REFUSED = 'void f(struct S *s) { s->x = ; }\n';
@@ -68,6 +71,10 @@ async function outcome(compile: ReturnType<typeof ladderCompile>, source: string
   }
 }
 
+/** `o` without the attempt `label`: what a compile that skipped that rung publishes. */
+const withoutAttempt = (o: Outcome, label: string): Outcome =>
+  'labels' in o ? { ...o, labels: o.labels.filter((l) => l !== label) } : o;
+
 /** A header file outside the compile's directory, named by its absolute path so `-nostdinc` finds it. */
 function header(text: string): string {
   const path = join(processScratchDir('ladder-unread-'), 'found.h');
@@ -80,7 +87,7 @@ const COMPILE_BUDGET = 60_000;
 describe.skipIf(!agbccAvailable())('an agbcc ladder whose attempts are unread', () => {
   const agbcc = realCompilerFor('agbcc');
   const cflags = canonicalCodegen('agbcc').cflags;
-  const ladder = (prependC: string, ctxI = CTX) => {
+  const ladder = (prependC: string, ctxI = INCOMPLETE_CTX) => {
     const o = observed(agbcc);
     return { ...o, compile: ladderCompile(o.rc, cflags, 'assembled', prependC, ctxI, 'c') };
   };
@@ -97,8 +104,10 @@ describe.skipIf(!agbccAvailable())('an agbcc ladder whose attempts are unread', 
       expect(inManifestRung(unread.compiled, MISSING)).toBe(0);
       expect(unread.compiled).toHaveLength(5);
 
+      // the dead rung is the ladder's last, so a candidate that reaches it is refused either way, and
+      // the two outcomes differ by that rung's attempt alone
       const read = ladder(MISSING);
-      expect(first).toEqual(await outcome(read.compile, SOURCE, false));
+      expect(first).toEqual(withoutAttempt(await outcome(read.compile, SOURCE, false), '+ manifest prependC (c)'));
       expect(inManifestRung(read.compiled, MISSING)).toBe(1);
       expect(read.compiled).toHaveLength(3);
     },
@@ -108,8 +117,8 @@ describe.skipIf(!agbccAvailable())('an agbcc ladder whose attempts are unread', 
   test(
     "throws the richest rung's message and class whether the dead rung ran or not",
     async () => {
-      const skipped = await outcome(ladder(MISSING).compile, REFUSED, true);
-      const ran = await outcome(ladder(MISSING).compile, REFUSED, false);
+      const skipped = await outcome(ladder(MISSING, CTX).compile, REFUSED, true);
+      const ran = await outcome(ladder(MISSING, CTX).compile, REFUSED, false);
       expect(ran).toMatchObject({
         rejection: true,
         message: expect.stringMatching(/^agbcc failed: c\.c:\d+: syntax error/),
@@ -202,12 +211,12 @@ describe.runIf(ppcDockerAvailable('mwcc_242_81'))('a CodeWarrior ladder whose at
     const counts: number[] = [];
     for (const unread of [true, false]) {
       const o = observed(realCompilerFor('mwcc_242_81'));
-      const compile = ladderCompile(o.rc, cflags, 'assembled', prependC, CTX, 'c');
+      const compile = ladderCompile(o.rc, cflags, 'assembled', prependC, INCOMPLETE_CTX, 'c');
       runs.push(await outcome(compile, SOURCE, unread));
       counts.push(o.compiled.filter((tu) => tu.includes(prependC) && tu.includes('void f(')).length);
     }
     expect(counts).toEqual([0, 1]);
-    expect(runs[0]).toEqual(runs[1]);
+    expect(runs[0]).toEqual(withoutAttempt(runs[1], '+ manifest prependC (c)'));
   }, 120_000);
 
   test("skips a rung only in the dialect it is dead in: a C++ row's C fallback compiles it", async () => {
@@ -302,8 +311,12 @@ describe.skipIf(!agbccAvailable())('the ranked driver over a ladder with a dead 
       expect(ranked).not.toBeInstanceOf(Error);
       const { candidates: scored, dropped, withheld } = ranked as Awaited<ReturnType<typeof decompileRankedParallel>>;
       expect(scored.length + dropped.length + withheld.length).toBe(candidates.length);
-      expect(reachedDeadRung).toEqual([0, ...probeIndices(candidates)]);
-      expect(reachedDeadRung.length).toBeLessThan(candidates.length);
+      // The dead rung comes after the vendored ctx and the bare rung, so only a candidate both refused
+      // reaches it: of those, the default and the probes compile it, and every other one skips it.
+      const refused = new Set(dropped.map((d) => d.variations.join('\0')));
+      const refusedAt = (i: number) => refused.has(candidates[i].variations.join('\0'));
+      expect(reachedDeadRung).toEqual([0, ...probeIndices(candidates)].filter(refusedAt));
+      expect(candidates.some((_, i) => refusedAt(i) && !reachedDeadRung.includes(i))).toBe(true);
     },
     COMPILE_BUDGET,
   );

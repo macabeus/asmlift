@@ -130,7 +130,7 @@ test('the published message stays the richest rung’s: the world the candidate 
   expect(thrown).toBeInstanceOf(CompilerRejection);
   const e = thrown as CompilerRejection;
   expect(e.message).toBe('cpp failed: c.c:3:10: fatal error: global.h: No such file or directory');
-  // and the diagnostic names every rung the ladder tried, poorest first
+  // and the diagnostic names every rung the ladder tried, the vendored ctx first
   expect(e.diagnostic).toContain('--- bare typedefs (c) ---');
   expect(e.diagnostic).toContain('--- + manifest prependC (c) ---');
   expect(e.diagnostic).toContain('--- vendored ctx (c) ---');
@@ -143,19 +143,19 @@ test('a C++ row’s rejection splits back into its six attempts, in the order th
   expect(thrown).toBeInstanceOf(CompilerRejection);
   const attempts = attemptsOf((thrown as CompilerRejection).diagnostic);
   expect(attempts.map((a) => a.label)).toEqual([
+    'vendored ctx (c++)',
     'bare typedefs (c++)',
     '+ manifest prependC (c++)',
-    'vendored ctx (c++)',
+    'vendored ctx (c)',
     'bare typedefs (c)',
     '+ manifest prependC (c)',
-    'vendored ctx (c)',
   ]);
   // each attempt holds what ITS rung said, and nothing another rung said
   expect(attempts.map((a) => errorMessages(a.diagnostic))).toEqual(
     [0, 1].flatMap(() => [
+      ['global.h: No such file or directory'],
       ['dereferencing pointer to incomplete type'],
       ["too many arguments to function `g'", "too many arguments to function `h'"],
-      ['global.h: No such file or directory'],
     ]),
   );
 });
@@ -207,4 +207,38 @@ test('one rung that did not run to completion leaves the candidate undecided: a 
   const thrown = await thrownBy(compile, fan()[0].source);
   expect(thrown).toBeInstanceOf(Error);
   expect(thrown).not.toBeInstanceOf(CompilerRejection);
+});
+
+// WHICH WORLD A CANDIDATE IS SCORED IN: the first rung that compiles it, and on an assembled row with a
+// vendored context that is the context, because the target was built with it in front of it. A source
+// that compiles in the bare rung too is not scored there: there its callees are implicitly `int`, and
+// mwcc places its float literals differently, so the bare object is not the unit's.
+test('a candidate the vendored ctx and the bare rung both compile is compiled in the ctx', async () => {
+  const compiled: string[] = [];
+  const rc: RealCompile = {
+    ...fakeAgbcc([]),
+    compileCandidate: (tu) => (compiled.push(tu), `/fake/${compiled.length}.o`),
+  };
+  const object = await ladderCompile(rc, [], 'assembled', '', 'u16 g(void);\n', 'c')('void f(void){ g(); }\n', 'f');
+  expect(compiled).toHaveLength(1);
+  expect(object).toBe('/fake/1.o');
+  expect(compiled[0]).toContain('u16 g(void);');
+});
+
+test('a candidate the vendored ctx refuses falls back to the bare rung', async () => {
+  const compiled: string[] = [];
+  const rc: RealCompile = {
+    ...fakeAgbcc([]),
+    compileCandidate(tu) {
+      compiled.push(tu);
+      if (tu.includes('int g(int);')) {
+        throw new CompilerRejection("agbcc failed: c.c:3: too many arguments to function `g'", 'too many arguments');
+      }
+      return `/fake/${compiled.length}.o`;
+    },
+  };
+  const object = await ladderCompile(rc, [], 'assembled', '', 'int g(int);\n', 'c')('void f(void){ g(1, 2); }\n', 'f');
+  expect(compiled).toHaveLength(2);
+  expect(object).toBe('/fake/2.o');
+  expect(compiled[1]).not.toContain('int g(int);');
 });

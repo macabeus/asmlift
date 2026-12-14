@@ -141,17 +141,31 @@ export function redeclare(ctxI: string, sym: string, declarator: string): string
   return replaced ? lines.join('\n') : null;
 }
 
+/** The assembled ladder's context rung, by name: `richestRung` finds it by this, not by place. */
+const VENDORED_CTX = 'vendored ctx';
+
 /** The escalation ladder for ONE real function, tried in order: the first rung a candidate compiles in is the
  *  world it is scored in. What the ladder is depends on the row's translation unit (`tu`):
  *
- *  ASSEMBLED — cheapest → richest:
- *    1. bare typedefs: asmlift's typedef family, each name spelled as the vendored context spells it
+ *  ASSEMBLED — the vendored context first, where the row has one, then the context-free rungs for a
+ *  candidate it refuses:
+ *    1. vendored ctx: the function's preprocessed context — its real types, extern globals and the
+ *       callees' prototypes, with the prototype of `sym` itself stripped (the candidate's definition
+ *       must be the only one) and the typedefs that context does not itself define added back
+ *       (ctxTypedefPrelude — the SAME helper decomp-config.ts materializes into the reproduction's
+ *       ctx.i);
+ *    2. bare typedefs: asmlift's typedef family, each name spelled as the vendored context spells it
  *       (bareTypedefs), enough for a candidate that names nothing else of the project;
- *    2. + manifest prependC (skipping those typedefs when that prelude owns `u8` already);
- *    3. vendored ctx: the function's preprocessed context — its real types + extern globals, with the
- *       prototype of `sym` itself stripped (the candidate's definition must be the only one) and the
- *       typedefs that context does not itself define added back (ctxTypedefPrelude — the SAME helper
- *       decomp-config.ts materializes into the reproduction's ctx.i).
+ *    3. + manifest prependC (skipping those typedefs when that prelude owns `u8` already).
+ *  The context leads for the unit's reason below: the target was built with that context in front of
+ *  it, and a poorer world compiles the same source to other code. Measured on every assembled row's
+ *  published winners, on four compilers: in the bare rung each callee is declared implicitly `int`, so
+ *  `ac-decomp:mPr_SetPossessionItem` loses the `clrlwi` its unit puts after a `u16` callee's result
+ *  (bare 5/57, its context 13/59); and mwcc addresses a function's float literals by what read-only
+ *  data precedes them, which an inline `sqrtf`'s static constants do in `check_percent_abs`'s unit and
+ *  nothing does in the bare rung (bare 10/39, its context instruction-identical). So the bare score of
+ *  a source is no statement about the real unit, either way. A row with no vendored context keeps the
+ *  two context-free rungs, poorer first.
  *
  *  UNIT — the unit first, because the unit is where the game's function was compiled and a poorer world
  *  compiles the same source to other code. Measured on Mario Party 4: `BoardRandMod`'s own source
@@ -206,14 +220,15 @@ export function scoringLadder(
   }
   // All or nothing: a prependC that declares SOME of the family but not `u8` gets the whole family
   // again. mwcc accepts an identical redeclaration, but ido7.1's cfe rejects even that. So on the 18
-  // af rows whose prependC declares `s32`, `s16` or `s8` without `u8`, this rung never compiles and a
-  // candidate falls through to the vendored ctx. That costs a compile, not a score. Skipping the
+  // af rows whose prependC declares `s32`, `s16` or `s8` without `u8`, this rung never compiles, and
+  // a candidate the vendored ctx and the bare rung both refuse is refused here too. That costs a
+  // compile, not a score. Skipping the
   // family per name (as ctxTypedefPrelude does) would revive the rung and move those rows' scores.
   const proDefsU8 = /typedef\s+unsigned\s+char\s+u8\b/.test(prependC);
   return [
+    ...(ctxI ? [{ name: VENDORED_CTX, prelude: `${ctxTypedefPrelude(ctxI)}${stripPrototype(ctxI, sym)}\n` }] : []),
     bare,
     { name: '+ manifest prependC', prelude: `${proDefsU8 ? '' : typedefs}\n${prependC}\n` },
-    ...(ctxI ? [{ name: 'vendored ctx', prelude: `${ctxTypedefPrelude(ctxI)}${stripPrototype(ctxI, sym)}\n` }] : []),
   ].map(withNull);
 }
 
@@ -231,7 +246,7 @@ const withNull = (r: ScoringRung): ScoringRung => ({ ...r, prelude: `#define NUL
  *  decompilers rather than a per-tool shim: a genuine member definition — what asmlift's C++
  *  backend emits — keeps its normal mangling inside the block, which is what the standard says and
  *  what mwcceppc was measured to do (`int Vec::dot(Vec*o){…}` inside `extern "C"` still exports
- *  `dot__3VecFP3Vec`). The block wraps the CANDIDATE alone, never the prelude: rung 3 is the
+ *  `dot__3VecFP3Vec`). The block wraps the CANDIDATE alone, never the prelude: the vendored rung is the
  *  project's own preprocessed C++ context, and templates inside a linkage block are ill-formed. */
 export function candidateLinkage(language: 'c' | 'c++', candC: string): string {
   return language === 'c++' ? `extern "C" {\n${candC}\n}\n` : `${candC}\n`;
@@ -301,7 +316,8 @@ export function ladderCompile(
     options?: CandidateCompileOptions,
   ): Promise<string> => {
     // The candidate's ADDRESS-CAST MACRO defines ride every rung. Every rung here is a headers
-    // world — rungs 1/2 are asmlift's own prelude, rung 3 the project's PREPROCESSED context —
+    // world — the context-free rungs are asmlift's own prelude, the vendored one the project's
+    // PREPROCESSED context —
     // and none of them can contain a macro, so a macro-named candidate is `undeclared identifier`
     // without this. So do its global register variables, whose names the lift made up and no context
     // declares, and its FITTED callee declarations (`float g1(float); /* fitted */`), for a callee
@@ -463,9 +479,10 @@ export function resolveScoringPrelude(
   return { rung: richestRung(tu, ladder), language };
 }
 
-/** The richest rung of a ladder: the project's own context where the row has one. */
+/** The richest rung of a ladder: the project's own context where the row has one, named rather than
+ *  counted, and the manifest's prelude on an assembled row with none. */
 export const richestRung = (tu: TuModel, ladder: readonly ScoringRung[]): ScoringRung =>
-  tu === 'unit' ? ladder[0] : ladder[ladder.length - 1];
+  tu === 'unit' ? ladder[0] : (ladder.find((r) => r.name === VENDORED_CTX) ?? ladder[ladder.length - 1]);
 
 /** A context-aware Scorer (real tier): compile the candidate in project context, then objdiff it
  *  against the target. Shares makeRealCompile so asmlift and m2c compile in the identical context. */
