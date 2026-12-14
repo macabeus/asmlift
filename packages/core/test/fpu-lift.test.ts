@@ -2174,4 +2174,14 @@ describe('MIPS: the float loads and stores', () => {
       /'lwc1' at 0x10 loads a float at a runtime index into the section '\.rodata'/,
     );
   });
+
+  // A WORD STORED FROM THE FPU IS ONLY WHAT `trunc.w` LEFT (`wordMoves`, the list the precision
+  // reads too): a word `mtc1` moved in and `swc1` stored is a float argument o32 passed in a GPR,
+  // `void sp4(float *p, float x){ *p = x; }`, which is not modelled, and refuses.
+  test('an swc1 of a word mtc1 moved in refuses', () => {
+    const sp4 = '   0:\tmtc1\ta1,$f4\n   4:\tjr\tra\n   8:\tswc1\t$f4,0(a0)\n';
+    expect(() => mipsAt('sp4', sp4, MIPS_GCC, voidProto('sp4'))).toThrow(
+      /'swc1' stores an FPU register that holds unk32, not a f32/,
+    );
+  });
 });

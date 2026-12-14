@@ -215,8 +215,9 @@ const statesPrecision = (ins: Instr, words: ReadonlySet<Instr>): boolean =>
  *  and no transfer between, save that a store in a delay slot reads past its own transfer): a load
  *  whose next reader of its register is the source of a `cvt.s.w`/`cvt.d.w`, and a store whose
  *  register a `trunc.w` wrote last. Nothing else is: a load any other instruction reads first is a
- *  float, and a word read as one refuses (`readFloat`); a store's own lowering asks what the register
- *  holds, so this only keeps the word out of the precision (`statesPrecision`). */
+ *  float, and a word read as one refuses (`readFloat`); any other store is a float's, and `fpMemoryOp`
+ *  refuses a word there. The one list both the lowering (`emitFpMemory`) and the precision
+ *  (`statesPrecision`) read. */
 function wordMoves(instrs: readonly Instr[]): Set<Instr> {
   const targets = new Set(instrs.flatMap((ins) => (ins.target === undefined ? [] : [ins.target])));
   const words = new Set<Instr>();
@@ -3130,11 +3131,13 @@ function liftOnce(
       }
       const { base, off } = fpAddress(ins, m.bytes, key);
       const access = { kind: m.kind, mnemonic: ins.mnemonic, bytes: m.bytes, base, off };
-      // AN INTEGER WORD MOVED THROUGH THE FPU (`wordMoves`) is the integer access: a store of what a
-      // `trunc.w` or a non-literal `mtc1` left, and a load a `cvt.s.w`/`cvt.d.w` reads.
+      // AN INTEGER WORD MOVED THROUGH THE FPU (`wordMoves`, the one list of them, which the precision
+      // reads too) is the integer access: a store of what a `trunc.w` left, and a load a
+      // `cvt.s.w`/`cvt.d.w` reads. Any other store is a float's, and `fpMemoryOp` refuses a word there
+      // (`mtc1 a1,$f4; swc1 $f4,0(a0)`, a float argument o32 passes in a GPR, which is not modelled).
       if (m.kind === 'store') {
         const held = read(key);
-        const word = m.bytes === 4 && held.type.kind !== 'float' ? held : undefined;
+        const word = fpWords.has(ins) && held.type.kind !== 'float' ? held : undefined;
         ops.push(
           word !== undefined
             ? mkOp('store', { operands: [base, word], attrs: { off, width: 4 } })
