@@ -150,6 +150,21 @@ test('self-declared world: the synthesized declaration block joins the typedef p
   expect(written).toContain('return gMmio;');
 });
 
+test('self-declared world: a struct the command already defines drops from the block, and only it', async () => {
+  // a C++ context accepts the prelude (an identical typedef may be repeated), so the world probe
+  // says self-declared; the command injects `struct R`, and any second definition of it fails, as
+  // `struct/union/enum/class tag 'R' redefined` does on mwcc -lang=c++
+  const compile = compileFromCommand(
+    `test "$( { echo 'struct R { int a; };'; cat {{inputPath}}; } | grep -c '^struct R {')" -le 1 && cp {{inputPath}} {{outputPath}}`,
+  );
+  const decls = 'struct R { s32 a; };\ntypedef struct R R;\nstruct S { s32 b; };\n';
+  const obj = await compile('R f(void) { R r; r.a = 1; return r; }\n', 'f', 'c', decls);
+  const written = readFileSync(obj, 'utf8');
+  expect(written).not.toContain('struct R { s32 a; };');
+  expect(written).toContain('typedef struct R R;');
+  expect(written).toContain('struct S { s32 b; };');
+});
+
 test('headers world: the declaration block drops WITH the prelude (headers own everything)', async () => {
   // the typedef-rejecting template simulates a header-injecting project (C89 duplicate-typedef
   // collision); the synthesized decls would equally collide (duplicate struct/extern), so both go

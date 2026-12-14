@@ -426,6 +426,28 @@ export function declarationsKeptWithHeaders(declarations: string | undefined): s
   return lines.length ? lines.join('\n') + '\n' : '';
 }
 
+/** A struct or union definition line `renderDeclarations` prints (`struct R { … };`), by the head
+ *  it opens with (`struct R`). */
+const DEFINITION = /^((?:struct|union) [A-Za-z_]\w*) \{/;
+
+/** The heads of the struct and union definitions a declaration block prints (`struct R`), each once. */
+export function definedTags(declarations: string | undefined): string[] {
+  const heads = (declarations ?? '').split('\n').map((l) => DEFINITION.exec(l)?.[1]);
+  return [...new Set(heads.filter((h): h is string => h !== undefined))];
+}
+
+/** A declaration block without the definitions of the tags in `heads`: tags the compile command's
+ *  own context already defines, where a second definition is an error in C and C++ alike. */
+export function withoutDefinitions(declarations: string | undefined, heads: ReadonlySet<string>): string | undefined {
+  if (declarations === undefined || heads.size === 0) {
+    return declarations;
+  }
+  return declarations
+    .split('\n')
+    .filter((l) => !heads.has(DEFINITION.exec(l)?.[1] ?? ''))
+    .join('\n');
+}
+
 /** THE self-declared world's compilation context: asmlift's typedef prelude followed by this
  *  candidate's declaration block. One composition with two callers — the cli's compile seam
  *  (compile-command.ts, whose probe decides whether the world is self-declared at all) and the
