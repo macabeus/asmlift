@@ -162,7 +162,7 @@ describe('writeScoreConfig (the repro decomp.yaml)', () => {
   });
 });
 
-// Real rows are SCORED inside ONE rung of compile/real.ts's escalation ladder — `bench target`
+// Real rows are SCORED inside ONE rung of compile/real.ts's scoring ladder — `bench target`
 // materializes that exact prelude as ctx.i and the generated compile command concatenates it
 // ahead of every candidate, so the repro scripts grade in the same world the benchmark did.
 // The ctx.i CONTENT is scoringLadder's business (one definition, shared with the scorer);
@@ -179,7 +179,7 @@ describe('real-row scoring context (ctx.i + wrapped compile command)', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   };
-  /** the richest rung — what `bench target` materializes for all but the escalation-stopped rows */
+  /** the richest rung — what `bench target` materializes for all but the rows whose source the context refused */
   const vendoredRung = (ctxI: string, sym: string, prependC = ''): string =>
     scoringLadder('assembled', prependC, ctxI, sym).find((r) => r.name === 'vendored ctx')!.prelude;
 

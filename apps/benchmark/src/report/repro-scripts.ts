@@ -291,12 +291,14 @@ gunzip -kc "$ASMLIFT_PATH/${declarations}" > declarations.i`
     fn.tier === 'real'
       ? `
 # (real tier: candidates are scored INSIDE a project context — step 1 materializes ONE rung of
-# the benchmark's escalation ladder next to target.o as ctx.i, and the generated decomp.yaml
-# concatenates it ahead of every candidate. That rung is the one THIS ROW'S PUBLISHED SOURCE
-# stops at — the richest rung on a row asmlift declined — while the harness escalates PER
-# CANDIDATE. So this reproduces the row; it does not reproduce a CHANGED asmlift, whose new
-# candidate may name a project type this rung does not declare. See docs/ranked-repro.md,
-# "What this vehicle does NOT reproduce".)`
+# the benchmark's scoring ladder next to target.o as ctx.i, and the generated decomp.yaml
+# concatenates it ahead of every candidate. That rung is the first one THIS ROW'S PUBLISHED SOURCE
+# compiles in — usually the vendored context, and always the first, richest rung on a row
+# asmlift declined — while the harness walks the ladder PER CANDIDATE. So this reproduces the
+# row; it does not reproduce a CHANGED asmlift, whose new candidate the frozen context may refuse
+# where the harness scores it in a context-free rung (or, on a row frozen in a context-free rung,
+# may name a project type that rung does not declare). See docs/ranked-repro.md, "What this
+# vehicle does NOT reproduce".)`
       : '';
   return `#!/usr/bin/env bash
 # Reproduce asmlift on \`${fn.sym}\` — benchmark function ${fn.id}.

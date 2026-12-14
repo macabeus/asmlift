@@ -1,8 +1,9 @@
 // Real-project (Tier B) case provider: manifests + their VENDORED preprocessed TUs → Case[].
 // Targets compile from the frozen `.i` blobs (no project checkouts at run time) at their unit's flags, and a
-// target that is not the function the ROM holds is refused; m2c candidates score with progressively richer
-// context up to the function's own vendored context (makeRealScorer), so an output referencing project
-// globals/structs is never noncompile merely for missing context.
+// target that is not the function the ROM holds is refused; m2c candidates score in the function's own
+// vendored context first and in a context-free rung only when that context refuses them (makeRealScorer,
+// compile/real.ts scoringLadder), so an output referencing project globals/structs is never noncompile
+// merely for missing context, and an output that compiles in the context is scored where the target was built.
 //
 // PROVISIONING: both tools read the project's declarations out of the same vendored freeze —
 // asmlift the vendored symbol map (`symbols`) and its context's callee declarations (`proto`), m2c

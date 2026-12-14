@@ -385,14 +385,18 @@ killed or timed-out compiler) makes `bench target` fail and say so rather than f
 it, as the harness's own ladder stops there instead of scoring the candidate in a poorer world.
 An assembled row's ladder opens on its vendored context, so a published source that compiles there
 freezes the whole vendored context — the world the target was built in — and the reproduction then
-grades every candidate in it, as the harness grades a candidate that compiles there. The drift is the
-other way round: a published source the vendored context REFUSED was scored in a context-free rung,
-and freezes that rung — a few typedefs and the manifest's prelude, a fraction of the context's size.
+grades every candidate in it, as the harness grades a candidate that compiles there.
 
-So a candidate your change makes asmlift emit that names a project type or global (`bool8`,
-`gEntityArray`, a `struct`) **noncompiles there and would have been scored by the harness** — in the
-vendored context, which the harness tries first for every candidate: the fan size, and therefore the
-`[ranked]` line, can differ from the harness's at the same commit. The
+So on such a row — almost every one — the drift is a candidate your change makes asmlift emit that the
+vendored context REFUSES (it defines a type the context already defines, or declares a callee
+against the context's prototype): it **noncompiles there and would have been scored by the harness** in a
+context-free rung, which the harness falls back to for that candidate alone. The rarer row is the
+other way round: a published source the vendored context refused was scored in a context-free rung
+and freezes that rung — a few typedefs and the manifest's prelude, a fraction of the context's size —
+so there a candidate that names a project type or global (`bool8`, `gEntityArray`, a `struct`)
+noncompiles and would have been scored by the harness in the vendored context, which it tries first
+for every candidate. Either way the fan size, and therefore the `[ranked]` line, can differ from the
+harness's at the same commit. The
 vehicle is faithful to the row as published, and drifts from the harness exactly as your change
 starts working. Confirm a moved row with `pnpm bench run --tier real --only <sym>`, whose cost is
 the ROW's own and spans three orders of magnitude across this tier — ask `pnpm bench baseline <sym>`

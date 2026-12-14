@@ -214,7 +214,7 @@ if (opts.tier !== 'both' && opts.tier !== 'synthetic' && opts.tier !== 'real') {
 
 /** The published WINNING source for one real row — but only when asmlift's outcome was actually
  *  SCORED (a declined/noncompile/failed row's stored text compiles nowhere, so it pins nothing).
- *  `bench target` replays the scoring escalation over it to recover the context rung the harness
+ *  `bench target` replays the scoring ladder over it to recover the context rung the harness
  *  used.
  *
  *  The committed artifact first, because that is what every checkout has — a user running a
@@ -612,12 +612,13 @@ switch (command) {
         }
       }
     }
-    // REAL rows are scored inside an ESCALATING context (compile/real.ts) — materialize the rung
-    // the harness actually stopped at for this row, so the generated compile command grades the
-    // candidate in the same world the benchmark did. Not always the richest: a project context
-    // can reject what bare typedefs accept (its prototype vs. an implicitly-declared call), and
-    // the row's published source is the evidence of where escalation stopped — so replay the
-    // ladder against it. (Synthetic rows have no context: they are scored bare, config stays bare.)
+    // REAL rows are scored down a LADDER of contexts (compile/real.ts) — materialize the rung the
+    // harness actually scored this row's source in, so the generated compile command grades the
+    // candidate in the same world the benchmark did. Usually the first, richest rung, but not
+    // always: a project context can reject what bare typedefs accept (its prototype vs. an
+    // implicitly-declared call), and the row's published source is the evidence of which rung
+    // compiled it — so replay the ladder against it. (Synthetic rows have no context: they are
+    // scored bare, config stays bare.)
     let ctxFile: string | undefined;
     let ctxRung = '';
     // The dialect the row's CANDIDATE was scored in, which is not the dialect its TARGET was built
@@ -679,7 +680,7 @@ switch (command) {
         c.tier === 'real' ? `, the flags of ${c.unit}` : ''
       }${elf ? ' + symbol-map ELF' : ''}${
         symbolsFile ? ' + authored symbol map' : ''
-      }${ctxFile ? ` + scoring context (escalation rung: ${ctxRung})` : ''})`,
+      }${ctxFile ? ` + scoring context (ladder rung: ${ctxRung})` : ''})`,
     );
     break;
   }
