@@ -2102,4 +2102,76 @@ describe('MIPS: the float loads and stores', () => {
       's32 vr(float *a0) {\n    *(volatile float *)a0;\n    return 3;\n}\n',
     );
   });
+
+  // THE LITERAL GATE READS THE ADDRESS, not its spelling (frontend/mips.ts `symbolAddressed`). A
+  // compiler reads a literal at a CONSTANT address and never indexes one, so `static const float
+  // tbl[4]` (`l O .rodata`) read `tbl[i]` lifts however the index reaches the address: IDO adds it
+  // between the halves (`lui at,%hi(tbl); addu at,at,a0; lwc1 $f4,%lo(tbl)(at)`), KMC and gcc after
+  // an `addiu %lo` completed it.
+  const sectioned = (sym: string, relocs: [number, string, string][], symbols: string[]) =>
+    parseAsmData(
+      '',
+      ['RELOCATION RECORDS FOR [.text]:', 'OFFSET   TYPE              VALUE']
+        .concat(relocs.map(([o, t, r]) => `${o.toString(16).padStart(8, '0')} ${t.padEnd(18)}${r}`))
+        .join('\n'),
+      [
+        'SYMBOL TABLE:',
+        '00000000 l    d  .text\t00000040 .text',
+        '00000000 l    d  .rodata\t00000020 .rodata',
+        `00000000 g     F .text\t00000040 ${sym}`,
+        ...symbols,
+      ].join('\n'),
+      true,
+    );
+  const TBL = '00000000 l     O .rodata\t00000010 tbl';
+  test('a float read from a read-only table at a runtime index lifts, the index between the halves or after', () => {
+    const between =
+      '   0:\tsll\ta0,a0,0x2\n   4:\tlui\tat,0x0\n   8:\taddu\tat,at,a0\n   c:\tlwc1\t$f4,0(at)\n' +
+      '  10:\tjr\tra\n  14:\tswc1\t$f4,0(a1)\n';
+    const after =
+      '   0:\tsll\ta0,a0,0x2\n   4:\tlui\tv0,0x0\n   8:\taddiu\tv0,v0,0\n   c:\taddu\tv0,v0,a0\n' +
+      '  10:\tlwc1\t$f4,0(v0)\n  14:\tjr\tra\n  18:\tswc1\t$f4,0(a1)\n';
+    const want = 'void tb(s32 a0, float *a1) {\n    *a1 = ((float *)&tbl)[a0];\n}\n';
+    for (const [body, lo] of [
+      [between, 0xc],
+      [after, 8],
+    ] as const) {
+      const asmData = sectioned(
+        'tb',
+        [
+          [4, 'R_MIPS_HI16', 'tbl'],
+          [lo, 'R_MIPS_LO16', 'tbl'],
+        ],
+        [TBL],
+      );
+      expect(mipsAt('tb', body, MIPS_IDO, { ...voidProto('tb'), asmData })).toBe(want);
+    }
+  });
+
+  // …while a CONSTANT address into `.rodata` refuses however it is reached, a constant added after
+  // the `addiu %lo` included (`((float *)&.rodata)[2]` would not compile, and may be a literal), and
+  // an indexed table only the `.rodata` section symbol names refuses too: KMC's
+  // `const float ct[8]` read `ct[i]` (`addiu v0,v0,%lo(.rodata); addu v1,a1,v0`), which no C name spells.
+  test('a constant address into .rodata past an addiu, or an index off the section symbol, refuses', () => {
+    const rodata = sectioned(
+      'tc',
+      [
+        [0, 'R_MIPS_HI16', '.rodata'],
+        [4, 'R_MIPS_LO16', '.rodata'],
+      ],
+      [],
+    );
+    const constant =
+      '   0:\tlui\tv0,0x0\n   4:\taddiu\tv0,v0,0\n   8:\taddiu\tv1,v0,8\n   c:\tlwc1\t$f0,0(v1)\n' +
+      '  10:\tjr\tra\n  14:\tswc1\t$f0,0(a0)\n';
+    expect(() => mipsAt('tc', constant, MIPS_GCC, { ...voidProto('tc'), asmData: rodata })).toThrow(
+      /'lwc1' at 0xc loads a float from the section '\.rodata': it may be a compiler's float literal/,
+    );
+    const indexed =
+      '   0:\tlui\tv0,0x0\n   4:\taddiu\tv0,v0,0\n   8:\tsll\ta1,a1,0x2\n   c:\taddu\tv1,a1,v0\n' +
+      '  10:\tlwc1\t$f0,0(v1)\n  14:\tjr\tra\n  18:\tswc1\t$f0,0(a0)\n';
+    expect(() => mipsAt('tc', indexed, MIPS_GCC, { ...voidProto('tc'), asmData: rodata })).toThrow(
+      /'lwc1' at 0x10 loads a float at a runtime index into the section '\.rodata'/,
+    );
+  });
 });

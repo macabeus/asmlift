@@ -2246,20 +2246,36 @@ function liftOnce(
   /** The single literal an `mtc1` of a constant word wrote, to the word itself, which a WORD read of
    *  the register (`mfc1`, `cvt.s.w`) finds instead (`emitFpMove`). */
   const literalWords = new Map<Value, Value>();
-  // The symbol each address a `%lo` completed is the address of, for the float literal gate
-  // (`refuseFloatLiteralRead`).
-  const addressOf = new Map<Value, string>();
   /** The `mtc1`s that wrote a single literal (`emitFpMove`), whose write of the float home is float
    *  work a compiler deletes when nothing reads it (`homeTouchesOf`). */
   const literalMoves = new Set<Instr>();
   /** The constant a word holds, where the ops that built it say (ir/bits.ts `constWord`: a `li`, a
    *  `lui` and the `ori` or `addiu` that completes it, `$zero`), over the ops filled so far.
    *  Undefined for any other word. */
-  const constantWord = (v: Value): number | undefined =>
-    constWord(
-      { defs: new Map(irBlocks.flatMap((b) => b.ops.flatMap((o) => o.results.map((r) => [r, o] as const)))) },
-      v,
-    ) ?? undefined;
+  const defsSoFar = () => new Map(irBlocks.flatMap((b) => b.ops.flatMap((o) => o.results.map((r) => [r, o] as const))));
+  const constantWord = (v: Value): number | undefined => constWord({ defs: defsSoFar() }, v) ?? undefined;
+  /** The symbol an address is taken from, read off the ops that built it: a `gaddr`, through `add`s
+   *  of it. `indexed` where some term added is no constant (ir/bits.ts `constWord`), a runtime index
+   *  into the object; undefined for an address no `gaddr` is under, or under two. */
+  const symbolAddressed = (v: Value): { sym: string; indexed: boolean } | undefined => {
+    const defs = defsSoFar();
+    const walk = (x: Value): { sym: string; indexed: boolean } | undefined => {
+      const d = defs.get(x);
+      if (d?.opcode === 'gaddr') {
+        return { sym: d.attrs.sym as string, indexed: false };
+      }
+      if (d?.opcode !== 'add' || d.operands.length !== 2) {
+        return undefined;
+      }
+      const terms = d.operands.filter((t) => constWord({ defs }, t) === null);
+      if (terms.length === 1) {
+        return walk(terms[0]);
+      }
+      const under = terms.flatMap((t) => walk(t) ?? []);
+      return terms.length === 2 && under.length === 1 ? { sym: under[0].sym, indexed: true } : undefined;
+    };
+    return walk(v);
+  };
   const fillBlock = (b: MipsBlock, bi: number) => {
     const ops = irBlocks[bi].ops;
     // A case target of an elided dispatch is entered with what the idiom left in its registers.
@@ -2282,7 +2298,6 @@ function liftOnce(
     const emitGaddr = (sym: string): Value => {
       const g = mkValue(T.unk(32));
       ops.push(mkOp('gaddr', { results: [g], attrs: { sym } }));
-      addressOf.set(g, sym);
       return g;
     };
     const read = (r: string): Value => {
@@ -3026,19 +3041,38 @@ function liftOnce(
     // NO CALL IS BESIDE ONE: `lowerJal` refuses every `jal` in a function naming an FPU register
     // (`fpuInstr`), and `jalr` and a tail `j` refuse function-wide, so a float loaded into `$f12` as an
     // argument, or stored from `$f0` as a result, never lifts as a dropped or a minted value.
-    // A `%lo` FLOAT LOAD MAY READ A COMPILER'S LITERAL, and that is no C object: IDO 7.1 loads
-    // `a * 2.7f` as `lwc1 $f4,%lo(.rodata)(at)` (the section symbol), and a Splat tree names the
-    // same word `D_800A8980_A9580` or `RO_FLT_80116EE4_jp`, a plain name only its section tells from
-    // a global. Read as memory, it prints `*(float *)&.rodata` or a read of a global the source never
-    // declared. So a load lifts only from a symbol the object places where no compiler puts a
-    // literal: undefined here (`*UND*`, an `extern`), common, or a writable data section. Anything
-    // else — `.rodata`, `.rdata`, `.lit4`/`.lit8`, or a symbol no table places, which is every Splat
-    // name without one — refuses until the literal is built as the constant it spells. A STORE is
-    // never a literal's: a word the function writes is writable.
-    const refuseFloatLiteralRead = (ins: Instr, sym: string): void => {
+    // A FLOAT LOAD MAY READ A COMPILER'S LITERAL, and that is no C object: IDO 7.1 loads `a * 2.7f`
+    // as `lwc1 $f4,%lo(.rodata)(at)` (the section symbol), and a Splat tree names the same word
+    // `D_800A8980_A9580` or `RO_FLT_80116EE4_jp`, a plain name only its section tells from a global.
+    // Read as memory, it prints `*(float *)&.rodata` or a read of a global the source never declared.
+    // What tells one is where the ADDRESS is, read off the ops that built it (`symbolAddressed`), not
+    // how it is spelled — a `%lo` on the load, or an `addiu %lo` completing it first, with or without
+    // a constant added after: a compiler reads a literal at a CONSTANT address, and never indexes
+    // one. So a load lifts at a constant address only into a symbol the object places where no
+    // compiler puts a literal: undefined here (`*UND*`, an `extern`), common, or a writable data
+    // section; `.rodata`, `.rdata`, `.lit4`/`.lit8`, or a symbol no table places, which is every
+    // Splat name without one, refuses until the literal is built as the constant it spells. At a
+    // runtime index it is a table (`static const float t[8]` read `t[i]`), and lifts — unless only a
+    // read-only section's own symbol names it (KMC's `addiu v0,v0,%lo(.rodata); addu v1,a1,v0`),
+    // which no C name spells. A STORE is never a literal's: a word the function writes is writable.
+    const refuseFloatLiteralRead = (ins: Instr, address: Value): void => {
+      const at = symbolAddressed(address);
+      if (at === undefined) {
+        return;
+      }
+      const { sym, indexed } = at;
       const section = asmData?.symbols.get(sym)?.section ?? (sym.startsWith('.') ? sym : undefined);
       if (section !== undefined && /^(\*UND\*|\*COM\*|\.s?data|\.s?bss)$/.test(section)) {
         return;
+      }
+      if (indexed && section !== sym) {
+        return;
+      }
+      if (indexed) {
+        throw new FrontendUnsupportedError(
+          `${site(ins)} loads a float at a runtime index into the section '${sym}', a read-only table only its ` +
+            'section symbol names, and no C name spells it',
+        );
       }
       const where =
         section === sym
@@ -3058,11 +3092,11 @@ function liftOnce(
     const fpAddress = (ins: Instr, bytes: number, key: string): { base: Value; off: number } => {
       const mem = ins.ops[1] ?? '';
       const load = FP_MEMORY[ins.mnemonic].kind === 'load';
-      if (load && ins.reloc?.type === 'R_MIPS_LO16') {
-        refuseFloatLiteralRead(ins, ins.reloc.sym);
-      }
       const g = globalBase(ins, mem);
       if (g) {
+        if (load) {
+          refuseFloatLiteralRead(ins, g.base);
+        }
         return g;
       }
       const { off, base } = parseMem(mem);
@@ -3081,13 +3115,9 @@ function liftOnce(
       if (at !== undefined) {
         return { base: at, off: 0 };
       }
-      // …and a load through a symbol's address an `addiu %lo` completed first (`lui v0,%hi(g);
-      // addiu v0,v0,%lo(g); lwc1 $f4,0(v0)`, IDO's spelling where it reuses the address) asks the
-      // same of that symbol.
       const held = read(base);
-      const sym = addressOf.get(held);
-      if (load && sym !== undefined) {
-        refuseFloatLiteralRead(ins, sym);
+      if (load) {
+        refuseFloatLiteralRead(ins, held);
       }
       return { base: held, off };
     };
@@ -3141,7 +3171,6 @@ function liftOnce(
       }
       const v = mkValue(T.unk(32));
       ops.push(mkOp('add', { operands: [g, index], results: [v] }));
-      addressOf.set(v, ins.reloc!.sym);
       return { base: v, off };
     };
     /** The byte offset into its symbol of the address the `%lo` at `ins` completes, the pair proven,
