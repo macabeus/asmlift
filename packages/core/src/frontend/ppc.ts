@@ -2635,7 +2635,9 @@ function liftOnce(
       if ('refused' in read) {
         return fail(`${at}, which ${read.refused}`);
       }
-      refuseCrossingUnmodelled(ins, `reads the anonymous constant pool entry '${entry.sym}' into a float register,`);
+      // worded apart from the naming policy's sentence: what refuses here is the call or the
+      // precision, so the decline is the float ABI's and not the pool's
+      refuseCrossingUnmodelled(ins, `reads a float literal out of the constant pool ('${entry.sym}'),`);
       if (!typeEquals(fpType!, T.f32())) {
         fail(`${at} as a single in a function that computes in ${typeToString(fpType!)} — not modelled`);
       }

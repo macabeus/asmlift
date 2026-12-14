@@ -1735,7 +1735,9 @@ describe('PowerPC: a float literal read out of the constant pool', () => {
       '   0:\tstwu    r1,-16(r1)\n   4:\tmflr    r0\n   8:\tstw     r0,20(r1)\n' +
       '   c:\tlfs     f1,0(0)\n\t\t\tc: R_PPC_EMB_SDA21\t@5\n  10:\tbl      10 <p+0x10>\n\t\t\t10: R_PPC_REL24\tg\n' +
       '  14:\tlwz     r0,20(r1)\n  18:\tmtlr    r0\n  1c:\taddi    r1,r1,16\n  20:\tblr\n';
-    expect(() => ppc('p', objdump('p', call))).toThrow(/'@5' into a float register, and 'bl' at 0x10 makes a call/);
+    expect(() => ppc('p', objdump('p', call))).toThrow(
+      /out of the constant pool \('@5'\), and 'bl' at 0x10 makes a call/,
+    );
     const unmeasured = {
       ...PPC_MWCC,
       compilerBehaviors: { ...PPC_MWCC.compilerBehaviors, roundTripsFloatLiterals: undefined },
