@@ -158,10 +158,14 @@ export interface CallPlan {
 export interface CallDeclarations {
   /** what any call leaves holding nothing this function can name (`clobberedByCall`) */
   readonly callClobbers: readonly string[];
-  /** whether nothing declares the function under lift, neither a stated entry nor the context's own:
-   *  its printed definition is then the only declaration a call to itself has (call-arity.ts
-   *  `sizeCallsToItself`) */
-  readonly undeclaredItself: boolean;
+  /** whether no callee entry declares the function under lift, so a call to itself is lowered at a
+   *  guessed arity, and its printed definition is the only declaration that call has
+   *  (call-arity.ts `sizeCallsToItself`). Its OWN declaration alone declares no call: a C++
+   *  function's context entry is found by its mangled symbol for the lift only (proto-context.ts
+   *  `cppOwnPrototypes`), and ac-decomp's `CpubufProcess__F13DSPBUF_EVENTS`, whose own entry takes
+   *  one `DSPBUF_EVENTS`, guessed its calls to itself at three and seven arguments under its
+   *  one-parameter definition. */
+  readonly guessesCallsToItself: boolean;
   /** whether a declaration rules out a struct returned through a hidden pointer at argument 0
    *  (`returnsWithoutHiddenPointer`, aggregate.ts), or, where none declares the callee's return, its
    *  own compiled body does (`CalleeReturnsNoHiddenPointer`, frontend/callee-body.ts). A call to the
@@ -1517,11 +1521,12 @@ export function callDeclarations(
       ssa.noteStructImage(bi, target.returnReg, res);
     }
   };
+  // nothing declares the function under lift, neither a callee entry nor its own declaration
   const undeclaredItself = (): boolean => !Object.hasOwn(prototypes, name) && ownDeclaration() === undefined;
   return {
     callClobbers,
-    get undeclaredItself() {
-      return undeclaredItself();
+    get guessesCallsToItself() {
+      return !Object.hasOwn(prototypes, name);
     },
     // a declaration, or else the callee's own body (one declared to return a struct is not read),
     // or else, for a call to the function under lift that nothing declares, this lift
