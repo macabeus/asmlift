@@ -646,8 +646,8 @@ function narrowingKeepsFrameAddresses(s: GuessedCallSite, argRegs: readonly stri
 
 /** A CALL TO THE FUNCTION ITSELF TAKES THE PARAMETERS ITS DEFINITION PRINTS, where no callee entry
  *  declares that function (call-plan.ts `guessesCallsToItself`; its own declaration alone declares
- *  no call): the printed definition is then the only declaration the call has, so a guessed arity that differs from the entry block's parameters
- *  spells a call that does not compile ("too many arguments to function `f'"), whether or not
+ *  no call): the printed definition is then the only declaration the call has, so a guessed arity
+ *  that differs from the entry block's parameters spells a call that does not compile ("too many arguments to function `f'"), whether or not
  *  the frame-object audit asks about the call. Run on the finished SSA (frontend/finish.ts
  *  `finishLift`), where the entry parameters are known.
  *    - A call passing MORE is cut to them: the definition reads nothing past its parameters, so

@@ -1648,7 +1648,7 @@ describe('PowerPC: the float loads and stores', () => {
   // A FLOAT RETURN PAST A CALL with no FPU instruction at all: `float g(float x){ return h(x); }`
   // with h undeclared compiles on mwcc_233_163n to `bl h` and nothing else between frame setup and
   // `blr`. f1 at the return is h's result, and the call destroyed the x that arrived there; read as
-  // the value before the call, the declared float return lifted `h(); return a0;`.
+  // the value before the call, the declared float return would lift `h(); return a0;`.
   test('a declared float return read past a call refuses: the call destroyed f1', () => {
     const body =
       '   0:\tmflr    r0\n   4:\tstw     r0,4(r1)\n   8:\tstwu    r1,-8(r1)\n' +

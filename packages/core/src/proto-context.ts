@@ -1942,12 +1942,11 @@ export function withContextPrototypes(
  *     definition may take any;
  *   - a struct passed by value, or a spelling nothing here sizes: either may fill any number of
  *     words;
- *   - a symbol that names a C++ member function or a mangled free function, unless its entry says
- *     whether it takes `this` (`FnProto.memberThis`), which only an entry found by that symbol
- *     carries ({@link cppOwnPrototypes}, whose key spells the scopes and every parameter type), and
- *     says what the symbol can be: never of a constructor or destructor, and `true` only of a symbol
- *     that may name a member; a context entry named as the symbol is otherwise not its declaration,
- *     so this abstains on it whatever it returns.
+ *   - a mangled C++ symbol (a member or a free function) whose entry carries no
+ *     `FnProto.memberThis`, which only an entry found by that symbol carries ({@link
+ *     cppOwnPrototypes}, whose key spells the scopes and every parameter type), or whose mark the
+ *     symbol contradicts: a constructor or destructor, or `true` on a symbol that cannot name a
+ *     member.
  *  A bare count is no context entry (`prototypesFromContext` reads lists), and abstains as well. */
 export function ownContextEntry(context: Prototypes, own: string): FnProto | undefined {
   const p = Object.hasOwn(context, own) ? context[own] : undefined;
@@ -2345,8 +2344,8 @@ type ScopedType =
  *  state a type its own key disproves (`typedef int Real;` beside `zen::Real` a float gives
  *  `g(Real *)` a key of `float *` and a top-level reading of `int *`). Behind a pointer, a reference
  *  or a parameter's array, a name the top level does not read at all stays: it takes one word
- *  either way, and the entry names it as written. Not read: the return's layout in a nested scope, and a constructor, a
- *  destructor or an operator, which `ownContextEntry` never reads either. */
+ *  either way, and the entry names it as written. Not read: a return laid out in a nested scope, and
+ *  a constructor, a destructor or an operator, which `ownContextEntry` never reads either. */
 export function cppOwnPrototypes(src: string, language: Language): Prototypes {
   if (language !== 'c++') {
     return {};

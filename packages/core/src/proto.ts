@@ -148,18 +148,15 @@ export interface FnProto {
    *  such a function, `SFn.declaredVoid`): it is not `returnsVoid`, and no lift, bound or call reads
    *  it, so an entry carrying it lifts exactly as one without it. */
   declaredVoid?: true;
-  /** WHETHER A C++ FUNCTION TAKES `this`, where its declaration is known to be the function's own:
-   *  `true` for a non-static member function, handed `this` ahead of its declared parameters (and
-   *  behind a struct return's hidden pointer, which comes first: mwcc's `Vector3f GoalItem::getSuckPos()`
-   *  stores its result through r3 and reads its members through r4), `false` for a static member or
-   *  a free function, which takes none. A context states it on the entry it found by the function's
-   *  mangled symbol (proto-context.ts `cppOwnPrototypes`), and it is what lets that entry be read as
-   *  the function's own (`ownContextEntry`); without it a mangled symbol only MAY name a method
-   *  (`mangle.ts` `implicitArgumentWords`), and its own words are bounded as "may". It is read only
-   *  on a symbol that may name a member, and on a callee's entry not at all. A table from outside
-   *  carries it only beside `fromContext` (`validatePrototypes`): the mark is how a benchmark row
-   *  publishes the entry its context lift found, and a hand-edited mark is trusted as the mark
-   *  itself is. */
+  /** WHETHER A C++ FUNCTION TAKES `this`: `true` for a non-static member, handed `this` ahead of
+   *  its declared parameters but behind a struct return's hidden pointer (mwcc's `Vector3f
+   *  GoalItem::getSuckPos()` stores its result through r3 and reads its members through r4), `false`
+   *  for a static member or a free function. Only an entry found by the function's mangled symbol
+   *  carries it (proto-context.ts `cppOwnPrototypes`), and it is what lets `ownContextEntry` read
+   *  that entry as the function's own; without it a mangled symbol only MAY name a method
+   *  (`mangle.ts` `implicitArgumentWords`). Read only on a symbol that may name a member, never on a
+   *  callee's entry. A table from outside carries it only beside `fromContext`
+   *  (`validatePrototypes`), and is trusted as that mark is. */
   memberThis?: boolean;
 }
 

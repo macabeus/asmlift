@@ -588,11 +588,9 @@ literal: a float member of a struct-array element (marioparty4 `fn_1_5D3C`, `fn_
 magic-constant conversion, and `lfsx`.
 
 **A C++ member's own declaration decides its return home too.** A C++ function is named by its
-mangled symbol, which no context table keys, so the return home of pikmin's `RotAxisX`,
-`multiply__8Matrix4f` and `getSuckPos` was undeclared and they declined. The context's own entry is
-now found by that symbol: `proto-context.ts` `cppOwnPrototypes` spells the symbol mwcc gives every
-C++ function the context declares (`mangle.ts` `mangleCw`, measured identical on the three
-CodeWarrior builds), and the lifted symbol finds its declaration by exact equality, so an overload
+mangled symbol, which no plain context table keys, so the context's own entry is found by that
+symbol: `proto-context.ts` `cppOwnPrototypes` spells the symbol mwcc gives every C++ function the
+context declares (`mangle.ts` `mangleCw`, measured identical on the three CodeWarrior builds), and the lifted symbol finds its declaration by exact equality, so an overload
 or a same-named member of another class is never the one read. The entry says whether `this`
 comes first (`FnProto.memberThis`), behind a struct return's hidden pointer: `getSuckPos` stores its
 `Vector3f` through r3 and reads `this` in r4. `RotAxisX` matches (0/15), `multiply` lifts (101/106),
