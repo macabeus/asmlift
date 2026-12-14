@@ -222,3 +222,104 @@ export function spellType(t: CppType): string {
 export function declareCpp(t: CppType, name: string): string {
   return t.ptr > 0 ? `${t.base} ${'*'.repeat(t.ptr)}${name}` : `${t.base} ${name}`;
 }
+
+/** A C++ type as CodeWarrior's mangling spells it, every typedef resolved: a builtin by its
+ *  canonical spelling (`unsigned int`, `signed char`), a class, struct, union or enum by the scopes
+ *  that name it (`['zen', 'particleGenerator']`), and the derivations built on them, a cv-qualified
+ *  type included. */
+export type CwType =
+  | { readonly kind: 'builtin'; readonly name: string }
+  | { readonly kind: 'class'; readonly scopes: readonly string[] }
+  | { readonly kind: 'pointer' | 'reference'; readonly to: CwType }
+  | { readonly kind: 'array'; readonly size: number; readonly of: CwType }
+  | { readonly kind: 'qualified'; readonly const: boolean; readonly volatile: boolean; readonly of: CwType };
+
+/** A C++ function as its declaration states it, for {@link mangleCw}: its name, the scopes it is
+ *  declared in (namespaces and classes, outermost first, none at the top level), the qualifiers a
+ *  member function writes after its list (`int get() const`), and its parameters, each with its
+ *  top-level qualifiers dropped and an array or function adjusted to a pointer, as a declaration's
+ *  type is. */
+export interface CwFunction {
+  readonly name: string;
+  readonly scopes: readonly string[];
+  readonly const: boolean;
+  readonly volatile: boolean;
+  readonly params: readonly CwType[];
+}
+
+/** The builtins CodeWarrior codes by letters, measured on mwcc 2.3.3 (`b__FScSccUcsUslUlxUx`,
+ *  `c__Ffdrbw`): plain `char` and `signed char` are two types with two codes. */
+const CW_BUILTIN: Readonly<Record<string, string>> = {
+  void: 'v',
+  bool: 'b',
+  char: 'c',
+  'signed char': 'Sc',
+  'unsigned char': 'Uc',
+  short: 's',
+  'unsigned short': 'Us',
+  int: 'i',
+  'unsigned int': 'Ui',
+  long: 'l',
+  'unsigned long': 'Ul',
+  'long long': 'x',
+  'unsigned long long': 'Ux',
+  float: 'f',
+  double: 'd',
+  'long double': 'r',
+  wchar_t: 'w',
+};
+
+/** A class's scopes as CodeWarrior qualifies a name: `3Vec`, and `Q23zen17particleGenerator` for a
+ *  nested one; undefined past the nine levels the one-digit count spells. */
+function cwQualifier(scopes: readonly string[]): string | undefined {
+  const parts = scopes.map((s) => `${s.length}${s}`).join('');
+  return scopes.length === 1
+    ? parts
+    : scopes.length > 1 && scopes.length <= 9
+      ? `Q${scopes.length}${parts}`
+      : undefined;
+}
+
+/** One type's code, measured on mwcc 2.3.3 (`a__Q23zen1KFRA3_A4_fRfRCf`, `d__Q23zen1KFPCcPcPCPCcPViPCVi`,
+ *  `h__Q23zen1KFPA4_iRA2_f`): `P` a pointer, `R` a reference, `A<n>_` an array, `C` and `V` (in that
+ *  order) the qualifiers of what follows them. Undefined for a qualified array, which this never
+ *  measured. */
+function cwType(t: CwType): string | undefined {
+  switch (t.kind) {
+    case 'builtin':
+      return CW_BUILTIN[t.name];
+    case 'class':
+      return cwQualifier(t.scopes);
+    case 'pointer':
+    case 'reference': {
+      const to = cwType(t.to);
+      return to === undefined ? undefined : `${t.kind === 'pointer' ? 'P' : 'R'}${to}`;
+    }
+    case 'array': {
+      const of = cwType(t.of);
+      return of === undefined || !Number.isInteger(t.size) || t.size <= 0 ? undefined : `A${t.size}_${of}`;
+    }
+    case 'qualified': {
+      const of = t.of.kind === 'array' || t.of.kind === 'qualified' ? undefined : cwType(t.of);
+      return of === undefined ? undefined : `${t.const ? 'C' : ''}${t.volatile ? 'V' : ''}${of}`;
+    }
+  }
+}
+
+/** THE SYMBOL CODEWARRIOR GIVES A FUNCTION ITS DECLARATION STATES (`RotAxisX__Q23zen17particleGeneratorFRA3_A4_fRfRf`
+ *  for `namespace zen { class particleGenerator { void RotAxisX(Mtx&, f32&, f32&); }; }`), or
+ *  undefined where it spells a type this does not code: a template, a function or member pointer,
+ *  an ellipsis (none reach here), a builtin outside {@link CW_BUILTIN}. The name, the scopes and every
+ *  parameter's type are in the symbol, and nothing else is: not the return, and not whether a
+ *  member is static. A member function's own qualifiers follow its class (`f__Q23zen1KCFv`, measured);
+ *  a free function in a namespace is qualified by it as a member is by its class
+ *  (`free2__3zenFPQ23zen1K`). */
+export function mangleCw(fn: CwFunction): string | undefined {
+  const qual = fn.scopes.length === 0 ? '' : cwQualifier(fn.scopes);
+  const params = fn.params.map(cwType);
+  if (qual === undefined || params.some((p) => p === undefined) || !/^[A-Za-z_]\w*$/.test(fn.name)) {
+    return undefined;
+  }
+  const marks = `${fn.const ? 'C' : ''}${fn.volatile ? 'V' : ''}`;
+  return `${fn.name}__${qual}${marks}F${params.length === 0 ? 'v' : params.join('')}`;
+}
