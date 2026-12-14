@@ -90,12 +90,14 @@ export type Derivation =
   | { readonly kind: 'reference' }
   | { readonly kind: 'array'; readonly size?: Range }
   /** `list`: the tokens between the parentheses. `params` is absent where they could not be read;
-   *  `()` is an empty list */
+   *  `()` is an empty list. `qualifiers`: a C++ member function's own, after the list
+   *  (`int get() const`), absent where none is written */
   | {
       readonly kind: 'function';
       readonly list: Range;
       readonly params?: Parameter[];
       readonly variadic: boolean;
+      readonly qualifiers?: Qualifier[];
     };
 
 export interface Declarator {
@@ -209,6 +211,119 @@ export function memberDeclarations(ctx: ParsedContext, body: Range): Declaration
   }
   return out;
 }
+
+/** One scope a C++ declaration sits in: a named namespace, or a class, struct or union by its tag. */
+export interface Scope {
+  readonly name: string;
+  readonly kind: 'namespace' | 'class';
+}
+
+/** A C++ declaration with the scopes it is declared in, outermost first, and its linkage: `c` inside
+ *  an `extern "C"` block, where a function is called by its own name, `c++` everywhere else. */
+export interface ScopedDeclaration {
+  readonly scope: readonly Scope[];
+  readonly linkage: 'c' | 'c++';
+  readonly declaration: Declaration;
+}
+
+/** EVERY DECLARATION OF A C++ CONTEXT WITH ITS SCOPE, which `parseDeclarations` does not read: the
+ *  top level's, a named namespace's at every depth, and each class, struct or union body's member
+ *  declarations, its nested ones included. A C++ function is called by its MANGLED symbol, which
+ *  spells the scope and the parameter types, so a reader that matches a symbol to its declaration
+ *  needs both (proto-context.ts `cppOwnPrototypes`). An anonymous namespace (whose names the
+ *  compiler makes unique to the unit), a `template`, a `using`, and a statement this cannot read are
+ *  skipped, as at the top level; a C context declares nothing here. The top level is read again
+ *  rather than taken from `parseDeclarations`, which this leaves as it was. */
+export function scopedDeclarations(ctx: ParsedContext): ScopedDeclaration[] {
+  if (ctx.language !== 'c++') {
+    return [];
+  }
+  const types = new Set(ctx.typeNames);
+  const p = new Parser(ctx.tokens, ctx.language, types);
+  const out: ScopedDeclaration[] = [];
+  const read = (d: Declaration, scope: readonly Scope[], linkage: 'c' | 'c++'): void => {
+    out.push({ scope, linkage, declaration: d });
+    declaresTypes(d, true, types);
+    const t = d.specifiers.type;
+    if (t.kind === 'tag' && t.keyword !== 'enum' && t.tag !== undefined && t.body !== undefined && WORD.test(t.tag)) {
+      const save = p.i;
+      members(t.body, [...scope, { name: t.tag, kind: 'class' }], linkage);
+      p.i = save;
+    }
+  };
+  const members = (body: Range, scope: readonly Scope[], linkage: 'c' | 'c++'): void => {
+    p.i = body.from;
+    while (p.i < body.to) {
+      const k = p.i;
+      if (p.t.char(k) === SEMICOLON) {
+        p.i++;
+      } else if (ACCESS.has(p.t.text(k)) && p.t.char(k + 1) === COLON && !p.t.is(k + 1, '::')) {
+        p.i += 2;
+      } else if (p.t.is(k, 'using') || p.t.is(k, 'template')) {
+        p.skipStatement(body.to);
+      } else {
+        const d = p.declaration(body.to, 'member');
+        if (d === null) {
+          p.i = k;
+          p.skipStatement(body.to);
+        } else {
+          const end = p.i;
+          read(d, scope, linkage);
+          p.i = end;
+        }
+      }
+    }
+  };
+  const block = (from: number, to: number, scope: readonly Scope[], linkage: 'c' | 'c++'): void => {
+    p.i = from;
+    while (p.i < to) {
+      const k = p.i;
+      const c = p.t.char(k);
+      if (c === SEMICOLON || c === CLOSE_BRACE) {
+        p.i++;
+      } else if (p.t.is(k, 'extern') && p.t.kind(k + 1) === 'string' && p.t.char(k + 2) === OPEN_BRACE) {
+        const close = p.closing(k + 2, to);
+        const inner = p.t.is(k + 1, '"C"') ? 'c' : p.t.is(k + 1, '"C++"') ? 'c++' : undefined;
+        if (inner !== undefined) {
+          block(k + 3, close, scope, inner);
+        }
+        p.i = Math.min(close + 1, to);
+      } else if (p.t.is(k, 'namespace')) {
+        const named = p.t.kind(k + 1) === 'identifier' && p.t.char(k + 2) === OPEN_BRACE;
+        let j = k + 1;
+        while (j < to && p.t.char(j) !== OPEN_BRACE && p.t.char(j) !== SEMICOLON) {
+          j++;
+        }
+        const close = p.t.char(j) === OPEN_BRACE ? p.closing(j, to) : j;
+        if (named) {
+          block(k + 3, close, [...scope, { name: p.t.text(k + 1), kind: 'namespace' }], linkage);
+        }
+        p.i = Math.min(close + 1, to);
+      } else if (
+        p.t.is(k, 'using') ||
+        p.t.is(k, 'template') ||
+        (ASM.has(p.t.text(k)) && p.t.char(k + 1) === OPEN_PAREN)
+      ) {
+        p.skipStatement(to);
+      } else {
+        const d = p.declaration(to, 'top');
+        if (d === null) {
+          p.i = k;
+          p.skipStatement(to);
+        } else {
+          const end = p.i;
+          read(d, scope, linkage);
+          p.i = end;
+        }
+      }
+    }
+  };
+  block(0, ctx.tokens.count, [], 'c++');
+  return out;
+}
+
+/** an identifier */
+const WORD = /^[A-Za-z_$][\w$]*$/;
 
 type Context = 'top' | 'member' | 'parameter';
 
@@ -855,14 +970,16 @@ class Parser {
         if (read === undefined) {
           this.unreadLists.push(this.i);
         }
+        const open = this.i;
+        this.i = close + 1;
+        const qualifiers = this.functionSuffixes(attributes);
         suffixes.push({
           kind: 'function',
-          list: { from: this.i + 1, to: close },
+          list: { from: open + 1, to: close },
           ...(read ? { params: read.params } : {}),
           variadic: read?.variadic ?? false,
+          ...(qualifiers.length > 0 ? { qualifiers } : {}),
         });
-        this.i = close + 1;
-        this.functionSuffixes(attributes);
       } else {
         break;
       }
@@ -1012,18 +1129,24 @@ class Parser {
     return written(this.t, { from, to: this.i });
   }
 
-  /** What may follow a function declarator's `)`: `const`, `throw(…)`, `noexcept`, attributes. */
-  functionSuffixes(attributes: Attribute[]): void {
+  /** What may follow a function declarator's `)`: `const`, `throw(…)`, `noexcept`, attributes. The
+   *  qualifiers among them are returned: a member function's own (`int get() const`). */
+  functionSuffixes(attributes: Attribute[]): Qualifier[] {
+    const qualifiers: Qualifier[] = [];
     for (;;) {
       if (this.isAttribute(this.i)) {
         attributes.push(this.attribute('declarator'));
       } else if (this.t.kind(this.i) === 'identifier' && FUNCTION_SUFFIXES.has(this.t.text(this.i))) {
+        const q = QUALIFIERS.get(this.t.text(this.i));
+        if (q !== undefined) {
+          qualifiers.push(q);
+        }
         this.i++;
         if (this.t.char(this.i) === OPEN_PAREN && this.t.match(this.i) > this.i) {
           this.i = this.t.match(this.i) + 1;
         }
       } else {
-        return;
+        return qualifiers;
       }
     }
   }
