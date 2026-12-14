@@ -49,7 +49,7 @@ The harness never reads the project's `.s` and never runs the project's `decomp.
   spelled as an instruction.
 - **The compile path differs.** Real rows are compiled inside `compile/real.ts`'s scoring
   ladder — on an assembled row the vendored `ctx.i` where the row has one, then bare
-  typedefs, then the manifest's `prependC`; on a unit row the unit's own context first —
+  typedefs; on a unit row the unit's own context first —
   at THE ROW'S OWN codegen flags, the ones its project's build compiles that unit with. That file
   says so in its own header: _"The target and every candidate compile at the row's codegen flags
   (`Case.codegen`)."_ The project's
@@ -345,8 +345,8 @@ prices the run it is refusing from the row's own count AND ITS OWN TIER. Scoring
 and the two tiers do not compile the same thing: `synthetic:sizebound:agbcc`'s 800 take **48 s
 cold** (10 s warm, 60 ms each), while `kleod:CountCollectedGems:agbcc`'s 5,952 took **518 s and
 483 s** on two cold runs (85 ms each, both reproducing the published `171/387`) — a real candidate
-climbs a ladder of up to three preludes in `compile/real.ts`, a synthetic one through a single small
-prelude; one rate for both under-prices the real tier by ~35%, on the row the refusal's own example
+climbed a ladder of up to three preludes in `compile/real.ts` when this was measured, a synthetic one
+a single small prelude; one rate for both under-prices the real tier by ~35%, on the row the refusal's own example
 is. So the limit is ~2 minutes of synthetic scoring, `CountCollectedGems` is ~8 minutes — a
 `--force` worth typing, not an hour — and `LoadBGTilemapData`'s 225,792 is a five-hour run;
 `--enumerate` is the answer at THAT size, and note the guard is checked after the pre-count

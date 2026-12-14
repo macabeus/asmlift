@@ -145,9 +145,9 @@ main && echo clean`.** An empty selection — a typo'd `--only`/`--project`/`--a
   for the same reason; `--force` enumerates anyway.
 
 **What the assembled ladder costs since it opens on the vendored context (2026-12-14).** An assembled
-real row now compiles each candidate in its vendored context first and falls back to bare typedefs and
-the manifest's prelude only for a candidate the context refuses (`compile/real.ts` `scoringLadder`).
-Three things follow for cost. First, every real candidate's translation unit text changed, so the
+real row now compiles each candidate in its vendored context first and falls back to bare typedefs
+only for a candidate the context refuses (`compile/real.ts` `scoringLadder`). Three things follow for
+cost. First, every real candidate's translation unit text changed, so the
 first run on a tree with this ladder finds the candidate cache cold for every real row. The full bench
 at `0a690b02` on `14fef51e` read the ranked pass at 3,352.4 s → 4,554.1 s (1.36×) with the fan unmoved
 at 305,835 → 305,835 and no row newly stopped. The synthetic rows, which have no ladder, read 1.72× in
@@ -170,7 +170,14 @@ C-fallback candidate. That did not bring pikmin's figure down. `pnpm bench run -
 pikmin` at `57a32d49` read 22.6 s over its 42 rows, with every score unchanged and 102 s of wall
 clock. Few candidates reach the C fallback, so the rise is most likely the ladder's first rung: every
 pikmin candidate now compiles inside the row's C++ context first, where it used to compile under bare
-typedefs first.
+typedefs first. The ladder's third rung, the manifest's `prependC` after bare typedefs, was dropped
+the same day. It was a poorer copy of the vendored context, and no candidate first compiled in it. That
+was measured over every candidate of ac-decomp, af and kleod and of the 39 rows elsewhere whose
+prependC includes no header, with the candidate store off for the first three: 176,209 compiles
+landed in the context, and the 239 candidates the context refused were refused by bare typedefs and
+by the prependC rung as well. On the other rows the rung could compile nothing: 197 rows' prependC
+includes a header the candidate compile cannot open, and 60 rows' is empty. Dropping it saves one
+compile for each candidate that every rung refuses, about 1 in 740 of a fan on that census.
 
 Summed out of the committed artifact of **2026-12-14**, taken at `fa35704`
 (`decode-mips-float-loads-and-stores` on `14fef51`, regenerated after a float read from a function-scope static

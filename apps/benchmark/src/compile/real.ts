@@ -94,8 +94,8 @@ export function buildRealTarget(
 // A decompiler's output for a REAL function may reference the project's globals/structs; with
 // only bare typedefs available, every such function would be noncompile — a harness artifact,
 // not a decompiler weakness. The scorer therefore compiles a candidate in the function's VENDORED
-// preprocessed context first (the same text the target compiled against), and falls back to the
-// context-free rungs only for a candidate that context refuses (scoringLadder).
+// preprocessed context first (the same text the target compiled against), and falls back to bare
+// typedefs only for a candidate that context refuses (scoringLadder).
 
 /** One context a candidate may be compiled in: a complete prelude, ready to be concatenated ahead of it. */
 export interface ScoringRung {
@@ -313,7 +313,7 @@ export function ladderCompile(
     options?: CandidateCompileOptions,
   ): Promise<string> => {
     // The candidate's ADDRESS-CAST MACRO defines ride every rung. Every rung here is a headers
-    // world — the context-free rungs are asmlift's own prelude, the vendored one the project's
+    // world — the bare rung is asmlift's own prelude, the vendored one the project's
     // PREPROCESSED context —
     // and none of them can contain a macro, so a macro-named candidate is `undeclared identifier`
     // without this. So do its global register variables, whose names the lift made up and no context
