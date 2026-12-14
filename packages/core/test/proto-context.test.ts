@@ -1414,6 +1414,7 @@ describe('a C++ function found by its mangled symbol', () => {
         void RotAxisX(Mtx &, f32 &, f32 &);
         void forceFinish();
         void forceFinish(int, G *);
+        void forceFinish(int, Graphics *);
         static u32 count(const f32 &);
         f32 getScale() const;
         void take(G);
@@ -1442,12 +1443,14 @@ describe('a C++ function found by its mangled symbol', () => {
       params: [],
       memberThis: true,
     });
-    // `G` inside zen is zen::G
-    expect(table['forceFinish__Q23zen17particleGeneratorFiPQ23zen1G']).toEqual({
+    expect(table['forceFinish__Q23zen17particleGeneratorFiP8Graphics']).toEqual({
       returnsVoid: true,
-      params: ['int', 'G *'],
+      params: ['int', 'Graphics *'],
       memberThis: true,
     });
+    // `G` inside zen is zen::G, which the top level the entry is read at names ::G: no key, rather
+    // than an entry its own key disproves, and never ::G's
+    expect(table['forceFinish__Q23zen17particleGeneratorFiPQ23zen1G']).toBeUndefined();
     expect(table['forceFinish__Q23zen17particleGeneratorFiP1G']).toBeUndefined();
     expect(table['forceFinish__Q23zen17particleGeneratorFi']).toBeUndefined();
   });
@@ -1525,6 +1528,24 @@ describe('a C++ function found by its mangled symbol', () => {
     expect(t['ar__1AFPA4_i']?.params).toEqual(['int (*)[4]']);
     expect(t['car__1AFPA4_Ci']?.params).toEqual(['const int (*)[4]']);
     expect(t['sz__1AFPA4_i']?.params).toEqual(['int (*)[4]']);
+  });
+
+  // the key is read in the declaration's scope, the entry at the top level: where the two read one
+  // name differently, behind a pointer too, the entry would state a type its own key disproves
+  test('a name the top level reads as another type leaves the function out, behind a pointer too', () => {
+    const t = cppOwnPrototypes(
+      `typedef float T; typedef int U; typedef int Real; struct S { int a; };
+       class K { public: typedef int T; typedef float U;
+         void put2(T *p, int v); float get2(U *p); void cp(T *d, U *s);
+         typedef int Own; void keep(int *p, Own *v); };
+       namespace zen { typedef float Real; struct S { float b; };
+         class K { public: void g(Real *a); S *h(); }; void f(Real *a); }`,
+      'c++',
+    );
+    expect(Object.keys(t).filter((k) => /^(put2|get2|cp)__1K|__3zen/.test(k))).toEqual([]);
+    // a name the top level does not read at all is one word either way
+    expect(Object.keys(t)).toEqual(['keep__1KFPiPi']);
+    expect(t['keep__1KFPiPi']?.params).toEqual(['int *', 'Own *']);
   });
 
   test('two declarations of one symbol that read differently drop it', () => {

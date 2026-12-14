@@ -2337,9 +2337,11 @@ type ScopedType =
  *
  *  THE ENTRY IS READ AT THE TOP LEVEL, as a C declaration is (`readSignature`), so its widths and
  *  layouts are the top level's types. A parameter or return named by a type a nested scope declares
- *  differently from the top level, and passed by value, leaves the function out: read at the top
- *  level, it would be a different type. Behind a pointer, a reference or a parameter's array its type
- *  takes one word either way. Not read: the return's layout in a nested scope, and a constructor, a
+ *  differently from the top level leaves the function out: read at the top level, the entry would
+ *  state a type its own key disproves (`typedef int Real;` beside `zen::Real` a float gives
+ *  `g(Real *)` a key of `float *` and a top-level reading of `int *`). Behind a pointer, a reference
+ *  or a parameter's array, a name the top level does not read at all stays: it takes one word
+ *  either way, and the entry names it as written. Not read: the return's layout in a nested scope, and a constructor, a
  *  destructor or an operator, which `ownContextEntry` never reads either. */
 export function cppOwnPrototypes(src: string, language: Language): Prototypes {
   if (language !== 'c++') {
@@ -2452,10 +2454,16 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
         t.derivations[0]?.kind === 'pointer' ||
         t.derivations[0]?.kind === 'reference' ||
         t.derivations[0]?.kind === 'array';
-      // a type whose reading here and at the top level differ, passed by value: read at the top level
-      // (`readSignature`) it would be another type
-      const sameAtTop = (t: DeclaredType) =>
-        indirect(t) || JSON.stringify(spell(t, path) ?? null) === JSON.stringify(spell(t, []) ?? 'unread');
+      // a type whose reading here and at the top level differ: read at the top level
+      // (`readSignature`) it would be another type. Behind a pointer, a reference or an array, a
+      // name the top level does not read at all stays, an opaque word either way
+      const sameAtTop = (t: DeclaredType) => {
+        const top = spell(t, []);
+        return (
+          (indirect(t) && top === undefined) ||
+          JSON.stringify(spell(t, path) ?? null) === JSON.stringify(top ?? 'unread')
+        );
+      };
       const cw = params.map((t) => parameterCw(spell(t, path, true)));
       const symbol =
         cw.some((t) => t === undefined) || !params.every(sameAtTop) || !sameAtTop(ret)
