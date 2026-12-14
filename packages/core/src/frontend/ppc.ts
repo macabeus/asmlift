@@ -91,6 +91,7 @@ import {
   readFloatHome,
   refuseBothPrecisions,
   refuseFloatFrameSlot,
+  refuseFloatLiteralReads,
   refuseFpWordCrossings,
   returnHomeRule,
   settleReturnHome,
@@ -2093,6 +2094,9 @@ function liftOnce(
     }
   };
 
+  /** The float loads the literal gate is asked of once every block is filled (frontend/fpu.ts
+   *  `refuseFloatLiteralReads`): each load's site and the address it loads from. */
+  const literalReads: { site: string; address: Value }[] = [];
   const fillBlock = (b: PpcBlock, bi: number) => {
     const ops = irBlocks[bi].ops;
     const succ = (j: number): Successor => ({ block: irBlocks[j], args: [] });
@@ -2777,6 +2781,10 @@ function liftOnce(
         );
         return;
       }
+      literalReads.push({
+        site: `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)}`,
+        address: base,
+      });
       const op = fpMemoryOp(name, fpType, { kind: 'load', mnemonic: mnem, bytes: m.bytes, base, off });
       ops.push(op);
       writeVar(d, bi, op.results[0]);
@@ -3987,6 +3995,7 @@ function liftOnce(
     fillBlock(b, bi);
     ssa.markFilled(bi);
   });
+  refuseFloatLiteralReads(irBlocks, literalReads, (sym) => asmData?.symbols.get(sym)?.section);
   refuseSavedRegisterLeaks(
     name,
     blocks.map((b) => ({

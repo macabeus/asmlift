@@ -1428,8 +1428,23 @@ describe('a write into the float home that only a return reads proves the float 
 // listing is marioparty4's fn_1_3990 as mwcc 2.4.2 build 81 compiled it (`-O0,p`), its globals
 // renamed: `int f(void){ return gA <= gB; }` over two floats.
 describe('PowerPC: the float loads and stores', () => {
+  // A symbol table placing every symbol a relocation names `*UND*` (an `extern`), or in `section`:
+  // a float load from a symbol no table places may read a literal (frontend/fpu.ts
+  // `refuseFloatLiteralReads`).
+  const symbolsOf = (body: string, section = '*UND*') =>
+    parseAsmData(
+      '',
+      '',
+      [
+        'SYMBOL TABLE:',
+        ...[...new Set([...body.matchAll(/R_PPC_\w+\t(\S+)/g)].map((m) => m[1]))].map(
+          (r) => `00000000 g     O ${section}\t00000004 ${r}`,
+        ),
+      ].join('\n'),
+      true,
+    );
   const ppc = (sym: string, body: string, options: Parameters<typeof decompile>[3] = {}) =>
-    decompile(sym, objdump(sym, body), PPC_MWCC, options).source;
+    decompile(sym, objdump(sym, body), PPC_MWCC, { asmData: symbolsOf(body), ...options }).source;
   const voidProto = (sym: string) => ({ prototypes: { [sym]: { returnsVoid: true } } });
   const GLE =
     '   0:\tlis     r3,0\n\t\t\t2: R_PPC_ADDR16_HA\tgA\n   4:\taddi    r3,r3,0\n\t\t\t6: R_PPC_ADDR16_LO\tgA\n' +
@@ -1448,6 +1463,16 @@ describe('PowerPC: the float loads and stores', () => {
     const src = ppc('f', GLE);
     expect(src).toContain('*(float *)&gA <= *(float *)&gB');
     expect(src).not.toMatch(/s32 \*/);
+  });
+
+  // …and a load from a read-only or an unplaced name refuses, as on MIPS: a dtk tree names an
+  // `.sdata2` literal `lbl_N`, and it is no global the source declared.
+  test.each([
+    ['.sdata2', /loads a float from 'gA' in '\.sdata2': it may be a compiler's float literal/],
+    [undefined, /loads a float from 'gA', which no symbol table places in a section/],
+  ])('a float loaded from a symbol in %s refuses as a possible literal', (section, why) => {
+    const asmData = section === undefined ? undefined : symbolsOf(GLE, section);
+    expect(() => decompile('f', objdump('f', GLE), PPC_MWCC, { asmData })).toThrow(why);
   });
 
   // marioparty4 fn_1_C2BC's shape: `void f(float *p, float a, float b){ p[0] = a; p[1] = b; }`

@@ -332,11 +332,11 @@ export const DECLINE_CLASSES: DeclineClass[] = [
     // read as anything but that float (`raise/floathelpers.ts`): the return register holds its bits,
     // and the candidate's C converts the value wherever it lands in an integer — and a float returned
     // beside a return of an integer word, which the function's float return would convert. And the
-    // float load or store both FPU frontends are to build (frontend/fpu.ts `fpMemoryOp`) at the other
+    // float load or store both FPU frontends build (frontend/fpu.ts `fpMemoryOp`) at the other
     // precision, or storing an integer word an FPU register holds; that load or store moving a float
     // through a frame slot, which the slot model does not hold (PowerPC `fpMemory`, MIPS
     // `fpAddress`), or saving a callee-saved FPR there in the prologue, which the register save model
-    // does not; a MIPS `%lo` float load from where a compiler keeps its literals (`.rodata`, or a
+    // does not; a float load from where a compiler keeps its literals (`.rodata`, `.sdata2`, or a
     // symbol no table places), which may be a literal no C object names; and the verifier
     // refusing a float element of an array whose element is no such float (ir/verify.ts
     // `verifyFloatElement`: a member of a struct-array element).

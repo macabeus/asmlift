@@ -16,7 +16,7 @@ import { pruneDeadParams } from '../ir/simplify';
 import { type IrType, T, typeEquals, typeToString } from '../ir/types';
 import { declaresAggregateReturn, declaresVoidReturn, floatingSpelling, isFloatingSpelling } from '../proto';
 import type { CompilerBehaviors, TargetDescription } from '../target';
-import type { ConstantBits } from './asmdata';
+import { type ConstantBits, dataSectionKind } from './asmdata';
 import { computedOnlyToReturn } from './dead-reads';
 import { FrontendUnsupportedError } from './errors';
 import type { OwnDeclaration } from './frontend';
@@ -196,17 +196,18 @@ export function fpMemoryOp(name: string, fpType: IrType | null, access: FpAccess
  *  whether the frontend put the offset on the access or added it first. A compiler reads a literal
  *  at a CONSTANT address, and never indexes one. So a load lifts at a constant address only into a
  *  symbol the object places where no compiler puts a literal (`sectionOf`, which answers a section
- *  symbol by itself): undefined here (`*UND*`, an `extern`), common, or a writable data section;
- *  `.rodata`, `.rdata`, `.lit4`/`.lit8`, or a symbol no table places, which is every Splat name
- *  without one, refuses until the literal is built as the constant it spells. At a runtime index —
- *  a term no constant (ir/bits.ts `constWord`) added, or an address a loop steps (`p = &t; … p = p +
- *  4`) — it is a table (`static const float t[8]` read `t[i]`), and lifts, unless only a read-only
+ *  symbol by itself): undefined here (`*UND*`, an `extern`), common, or a writable data section
+ *  (frontend/asmdata.ts `dataSectionKind`); read-only data (`.rodata`, `.sdata2`, `.rdata`,
+ *  `.lit4`/`.lit8`), a section that table does not place, or a symbol no table places, which is
+ *  every Splat name without one, refuses until the literal is built as the constant it spells. At
+ *  a runtime index — a term no constant (ir/bits.ts `constWord`) added, or an address a loop steps
+ *  (`p = &t; … p = p + 4`) — it is a table (`static const float t[8]` read `t[i]`), and lifts, unless only a read-only
  *  section's own symbol names it (KMC's `addiu v0,v0,%lo(.rodata); addu v1,a1,v0`), which no C name
  *  spells. An address no `gaddr` is under, or with two under one sum, names no symbol here. A STORE
  *  is never a literal's: a word the function writes is writable.
  *
- *  KNOWN GAP: only frontend/mips.ts asks it. PowerPC's `fpMemory` does not yet, and lifts a `lfs`
- *  from an `.sdata2` literal a dtk tree names `lbl_N` as a read of that global. */
+ *  Both FPU frontends ask it of every float load that is not PowerPC's constant pool entry, which
+ *  is read as the literal (`constantLiteral`): a dtk tree names an `.sdata2` literal `lbl_N`. */
 export function refuseFloatLiteralReads(
   blocks: readonly Block[],
   reads: readonly { site: string; address: Value }[],
@@ -259,7 +260,8 @@ export function refuseFloatLiteralReads(
       const { sym, indexed } = leaf;
       const section = sectionOf(sym) ?? (sym.startsWith('.') ? sym : undefined);
       if (
-        (section !== undefined && /^(\*UND\*|\*COM\*|\.s?data|\.s?bss)$/.test(section)) ||
+        (section !== undefined &&
+          (section === '*UND*' || section === '*COM*' || ['data', 'bss'].includes(dataSectionKind(section) ?? ''))) ||
         (indexed && section !== sym)
       ) {
         continue;

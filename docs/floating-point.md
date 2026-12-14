@@ -463,9 +463,10 @@ runtime index the address is a table, `static const float t[8]` read `t[i]`, and
 (`((float *)&t)[i]`) however the index reaches it, between the halves, after, or as a loop stepping
 the address; only a read-only
 table that nothing but its section symbol names refuses (KMC's `addiu v0,v0,%lo(.rodata); addu
-v1,a1,v0`), since no C name spells `.rodata`. A store is never a literal's. Only MIPS asks the gate
-yet: PowerPC's `lfs` of an `.sdata2` literal a dtk tree names `lbl_N` still lifts as a read of that
-global. A call beside one refuses as before (`lowerJal` refuses every `jal` in a function naming
+v1,a1,v0`), since no C name spells `.rodata`. A store is never a literal's. Which section is
+read-only is `frontend/asmdata.ts` `dataSectionKind`'s answer, and PowerPC asks the same gate of every
+`lfs`/`lfd` but a constant pool entry, so its `lfs` of an `.sdata2` literal a dtk tree names `lbl_N`
+refuses too. A call beside one refuses as before (`lowerJal` refuses every `jal` in a function naming
 an FPU register). Rows: `fldcp`, `flddbl`, `fldmem`, `fldglob`, `fldxyz`, `fldtw` and `fldcv` on the
 three MIPS toolchains, all matching but `fldxyz` on IDO (the operand order below); `flitk` still
 declines on IDO. A float global the context declares prints bare (`gFld = gFld + a0;`), and the
@@ -482,7 +483,7 @@ return.
 **PowerPC decodes the displacement loads and stores, and a float in memory is spelled as itself.**
 `lfs`, `lfd`, `stfs` and `stfd` go through `fpMemoryOp` at the integer access's address
 (`frontend/ppc.ts` `fpMemory`), save a load of a constant pool entry, which is a literal and no
-load (`constantLiteral`, below): a small-data global, an `@l`-completed register, a global whose `@l`
+load (`constantLiteral`, below), and save a load the literal gate above refuses: a small-data global, an `@l`-completed register, a global whose `@l`
 half is the displacement itself (`lis r3,g@ha; lfs f1,g@l(r3)`, `loHalfAccess`, which completes the
 `lis` for an integer access too), an addressed local's `laddr`. The update and indexed forms (`lfsu`, `lfsx`, `stfdu` …) still refuse. `lfs`, `lfd` and
 `stfs` state their precision to `fpPrecision`; `stfd` states none, because mwcc stores `fctiwz`'s
