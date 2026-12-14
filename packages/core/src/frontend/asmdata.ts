@@ -221,7 +221,9 @@ export type ConstantBits = { bits: string } | { refused: string };
 
 /** THE BYTES OF A CONSTANT, read out of the object: the `bytes` (4 or 8) at `offset` of `section`, in
  *  the object's byte order. ISA-neutral: a frontend locates the constant (PowerPC by its pool
- *  symbol, `readConstantSymbol`; MIPS by a section-relative `%lo`), and this answers what it holds.
+ *  symbol, `readConstantSymbol`; a MIPS `.rodata` literal, which frontend/fpu.ts
+ *  `refuseFloatLiteralReads` still refuses, would be by a section-relative `%lo`), and this answers
+ *  what it holds.
  *  Fail-closed, so a value it returns is the one the program reads:
  *   - the section is read-only data (`READ_ONLY_DATA_SECTIONS`), and its bytes are in hand; a section
  *     `dataSectionKind` does not place refuses as unknown, not as writable;

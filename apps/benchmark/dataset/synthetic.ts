@@ -3138,6 +3138,62 @@ export const SYNTHETIC: SynthSpec[] = [
     cflags: [...MWCC_O4P, '-sdata', '0', '-sdata2', '0'],
     ctx: 'float flitlis(float);',
   },
+  // THE MIPS FPU LOADS AND STORES (core frontend/mips.ts `emitFpMemory`, through frontend/fpu.ts
+  // `fpMemoryOp`): a float or a double copied between pointers (`ldc1`/`sdc1` for the double), float
+  // members of a struct, an extern float global read and written through `%hi`/`%lo`, and the
+  // three-member add af's `xyz_t_add` is. `fldtw` and `fldcv` are the integer words KMC and gcc
+  // 2.7.2 move through FP memory (`trunc.w.s` + `swc1`, `lwc1` + `cvt.s.w`; frontend/mips.ts
+  // `wordMoves`), which IDO moves through the integer file instead. Each returns nothing, which the
+  // `proto` says: IDO leaves `fldglob`'s global address in `v0`.
+  ...(
+    [
+      ['fldcp', 'void fldcp(float *d, float *s){ *d = *s; }', 'void fldcp(float *d, float *s);', ['pointer']],
+      [
+        'flddbl',
+        'void flddbl(double *d, double *s){ *d = *s * *s; }',
+        'void flddbl(double *d, double *s);',
+        ['double', 'pointer'],
+      ],
+      [
+        'fldmem',
+        'typedef struct { int k; float a, b; } FldS;\nvoid fldmem(FldS *d, FldS *s){ d->k = s->k; d->b = s->a; }',
+        'typedef struct { int k; float a, b; } FldS;\nvoid fldmem(FldS *d, FldS *s);',
+        ['struct', 'field'],
+      ],
+      [
+        'fldglob',
+        'extern float gFld;\nvoid fldglob(float a){ gFld = gFld + a; }',
+        'extern float gFld;\nvoid fldglob(float a);',
+        ['global'],
+      ],
+      [
+        'fldxyz',
+        'typedef struct { float x, y, z; } FldXyz;\n' +
+          'void fldxyz(FldXyz *a, FldXyz *b, FldXyz *t){ t->x = a->x + b->x; t->y = a->y + b->y; t->z = a->z + b->z; }',
+        'typedef struct { float x, y, z; } FldXyz;\nvoid fldxyz(FldXyz *a, FldXyz *b, FldXyz *t);',
+        ['struct', 'field', 'arithmetic'],
+      ],
+      [
+        'fldtw',
+        'void fldtw(int *p, float *q){ *p = (int)*q; }',
+        'void fldtw(int *p, float *q);',
+        ['float-to-int', 'cast'],
+      ],
+      [
+        'fldcv',
+        'void fldcv(float *p, int *q){ *p = (float)*q; }',
+        'void fldcv(float *p, int *q);',
+        ['int-to-float', 'cast'],
+      ],
+    ] as const
+  ).map(([sym, src, ctx, features]): SynthSpec => ({
+    sym,
+    src,
+    features: ['float', 'memory', 'load', 'store', ...features],
+    toolchains: ['ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2'],
+    ctx,
+    proto: { [sym]: { returnsVoid: true } },
+  })),
   // agbcc's single-precision runtime (core runtime-helpers.ts AGBCC_RUNTIME_HELPERS): `__negsf2`
   // folds to a negation, `__fixsfsi` to the cast (`fconv`); and a helper whose result reaches only a
   // GUESSED call is that call's argument, agbcc from -O1 deleting a helper call nothing reads (core

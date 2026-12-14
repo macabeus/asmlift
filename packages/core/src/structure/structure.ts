@@ -3690,6 +3690,9 @@ function structureRanked(
     const v = movedValue(op);
     return v?.type.kind === 'float' ? v.type : undefined;
   };
+  // The access, flagged as the float cell it is where it moves one (`floatCell` below).
+  const floatFlagged = (op: Op, access: Expr): Expr =>
+    floatMoved(op) !== undefined && access.k === 'index' && access.whole !== true ? { ...access, float: true } : access;
   const pinnedAccess = (op: Op, access: Expr): Expr => {
     const by = qualifiedBy(op);
     if (by === null || (by === 'declaration' && !castOffDeclaration(access, printedCType) && !throughLocal(access))) {
@@ -3724,7 +3727,10 @@ function structureRanked(
         ...(float ? { float: true as const } : {}),
       };
     }
-    const q = qualifiedMemoryAccess(access, printedCType);
+    // The qualifier goes on the pointee the access moves, a float's included: flagged after, the
+    // cast `qualifiedMemoryAccess` puts on would point at the integer of that width, and the printer
+    // would cast again over it, `*(volatile float *)(volatile s32 *)p` (`floatCell` re-checks it).
+    const q = qualifiedMemoryAccess(floatFlagged(op, access), printedCType);
     if (q === null) {
       throw new StructureError(
         `cannot structure '${fn.name}': a ${placedAt(op)} ${op.opcode} that must stay volatile is reached through a ` +
@@ -4107,7 +4113,7 @@ function structureRanked(
     if (ft === undefined) {
       return access;
     }
-    const cell: Expr = access.k === 'index' && access.whole !== true ? { ...access, float: true } : access;
+    const cell = floatFlagged(op, access);
     if (!spelledFloat(cell, ft)) {
       throw new StructureError(
         `a ${placedAt(op)} ${op.opcode} moves a ${typeToString(ft)}, and its spelling here is no ${typeToString(ft)}: C would convert it`,

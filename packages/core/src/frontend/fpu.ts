@@ -8,6 +8,7 @@
 // the decode and neither of these, `float fadd(float a, float b){ return a + b; }` lifts on every
 // FPU target as `void fadd(s32 a0, s32 a1) { return; }` — two phantom integer parameters and a dead
 // add. `docs/floating-point.md` §2 measures that.
+import { constWord, incomingArgs } from '../ir/bits';
 import { type Block, type Fn, type Op, type Value, mkOp, mkValue } from '../ir/core';
 import { singleBits, spellsAsFloatLiteral } from '../ir/float-bits';
 import { FLOAT_OPS, FLOAT_RESIZE, FLOAT_TO_INT, INT_TO_FLOAT, NEGATED_FCMP } from '../ir/opcodes';
@@ -15,7 +16,7 @@ import { pruneDeadParams } from '../ir/simplify';
 import { type IrType, T, typeEquals, typeToString } from '../ir/types';
 import { declaresAggregateReturn, declaresVoidReturn, floatingSpelling, isFloatingSpelling } from '../proto';
 import type { CompilerBehaviors, TargetDescription } from '../target';
-import type { ConstantBits } from './asmdata';
+import { type ConstantBits, dataSectionKind } from './asmdata';
 import { computedOnlyToReturn } from './dead-reads';
 import { FrontendUnsupportedError } from './errors';
 import type { OwnDeclaration } from './frontend';
@@ -71,6 +72,34 @@ export function refuseBothPrecisions(name: string, mnemonic: string): never {
   );
 }
 
+/** A FLOAT THROUGH A FRAME SLOT OUTSIDE THE LOCAL AREA, which each FPU frontend refuses before it
+ *  builds the access (`fpMemoryOp`): a frame slot is not memory there (the integer word in one is a
+ *  slot value), and a float read through the stack pointer would not be the slot's. `at` is the
+ *  frontend's `cannot lift 'f': 'mnemonic' at 0x…`, `slot` the operand as written, `reg` the FPU
+ *  register keyed as `fpu.calleeSaved` keys it, and `namedBefore` whether an instruction before
+ *  this one names it.
+ *
+ *  A STORE OF A CALLEE-SAVED REGISTER NOTHING BEFORE IT NAMES IS THE PROLOGUE SAVING THE CALLER'S
+ *  VALUE (IDO 7.1 and gcc 2.7.2 `sdc1 $f20,8(sp)`, mwcc `stfd f31,K(r1)` beside `psq_st`), not a
+ *  float local: it refuses under its own reason, so a census of "a float in a frame slot" does not
+ *  size slot SSA for what is the FPR save model. */
+export function refuseFloatFrameSlot(
+  fpu: Fpu,
+  at: string,
+  slot: string,
+  access: { kind: 'load' | 'store'; reg: string; namedBefore: boolean },
+): never {
+  if (access.kind === 'store' && fpu.calleeSaved.includes(access.reg) && !access.namedBefore) {
+    throw new FrontendUnsupportedError(
+      `${at} saves the callee-saved ${access.reg} to the frame slot '${slot}' before the body names it, and ` +
+        'saving and restoring a callee-saved floating-point register is not modelled',
+    );
+  }
+  throw new FrontendUnsupportedError(
+    `${at} moves a float through the frame slot '${slot}', and a float in a frame slot is not modelled`,
+  );
+}
+
 /** One float LOAD or STORE, as an FPU frontend has decoded it: the access's own byte width (4 for
  *  `lwc1`/`lfs`/`swc1`/`stfs`, 8 for `ldc1`/`lfd`/`sdc1`/`stfd`), the address the frontend resolved
  *  (its base value and displacement, through whatever folding of `%lo` or `@sda21` is its own), and
@@ -84,14 +113,12 @@ export interface FpAccess {
   readonly value?: Value;
 }
 
-/** THE FLOAT LOAD AND STORE THE FPU FRONTENDS ARE TO BUILD (frontend/mips.ts, frontend/ppc.ts), so
- *  the two build one op under one set of refusals. PowerPC decodes its displacement loads and stores
- *  through it (frontend/ppc.ts), save a load of a read-only constant, which is the literal its bytes
- *  spell and no load (`constantLiteral`); MIPS still refuses every float load and store as an
- *  unmodelled instruction, and this is the contract its decode is written against. The frontend
- *  decodes the mnemonic and resolves the address; this builds the `load` or `store` of a float at
- *  the access's width, which `ir/verify.ts` rule 4 admits, and refuses where the float is not the
- *  one the function computes on:
+/** THE FLOAT LOAD AND STORE THE FPU FRONTENDS BUILD (frontend/mips.ts, frontend/ppc.ts), so
+ *  the two build one op under one set of refusals (PowerPC `fpMemory`, MIPS `emitFpMemory`), save
+ *  PowerPC's load of a read-only constant, which is the literal its bytes spell and no load
+ *  (`constantLiteral`). The frontend decodes the mnemonic and resolves the address; this builds the
+ *  `load` or `store` of a float at the access's width, which `ir/verify.ts` rule 4 admits, and
+ *  refuses where the float is not the one the function computes on:
  *
  *   - the access's precision is not the function's (`fpType`, `fpPrecision`): a `lwc1` in a
  *     function computing in double is how a double moves as two words, and a word half of a double
@@ -102,8 +129,10 @@ export interface FpAccess {
  *     never wrote — `docs/floating-point.md` §3's carrier decode, the other direction.
  *
  *  `fpType` IS THE CALLER'S `fpPrecision` WITH ITS LOADS AND STORES COUNTED: the access states its
- *  own precision, as an arithmetic op does, so the decode lane adds the load and store mnemonics to
- *  the width table `fpPrecision` reads. A function whose `fpType` is still of no stated precision
+ *  own precision, as an arithmetic op does, so each frontend adds the loads and stores that state one
+ *  to the width table `fpPrecision` reads — not PowerPC's `stfd`, which also stores `fctiwz`'s word,
+ *  and not a MIPS access through `sp` (a frame slot, or a callee-saved FPR's save) or one moving an
+ *  integer word (`wordMoves`). A function whose `fpType` is still of no stated precision
  *  (`f?`) has not, and refuses here: a float in memory has a stated precision (rule 4).
  *
  *  A FRAME ACCESS IS THIS OP TOO, NOT A FRAME SLOT'S SSA. The return rule's no-dead-work reading
@@ -152,6 +181,121 @@ export function fpMemoryOp(name: string, fpType: IrType | null, access: FpAccess
     );
   }
   return mkOp('store', { operands: [base, value], attrs: { off, width: bytes } });
+}
+
+/** A FLOAT LOAD MAY READ A COMPILER'S LITERAL, and that is no C object: IDO 7.1 loads `a * 2.7f` as
+ *  `lwc1 $f4,%lo(.rodata)(at)` (the section symbol), and a Splat tree names the same word
+ *  `D_800A8980_A9580` or `RO_FLT_80116EE4_jp`, a plain name only its section tells from a global.
+ *  Read as memory, it prints `*(float *)&.rodata` or a read of a global the source never declared.
+ *  This refuses every such load in `reads` (each a site, `cannot lift 'f': 'mnemonic' at 0x…`, and
+ *  the address it loads from), asked once every block is filled, over the IR alone, so it is no
+ *  ISA's.
+ *
+ *  WHAT TELLS ONE IS WHERE THE ADDRESS IS, read off the ops that built it, not how it is spelled: a
+ *  `gaddr`, through `add`s of it and through the block parameters a join or a loop carries it in,
+ *  whether the frontend put the offset on the access or added it first. A compiler reads a literal
+ *  at a CONSTANT address, and never indexes one. So a load lifts at a constant address only into a
+ *  symbol the object places where no compiler puts a literal (`sectionOf`, which answers a section
+ *  symbol by itself): undefined here (`*UND*`, an `extern`), common, or a writable data section
+ *  (frontend/asmdata.ts `dataSectionKind`); read-only data (`.rodata`, `.sdata2`, `.rdata`,
+ *  `.lit4`/`.lit8`), a section that table does not place, or a symbol no table places, which is
+ *  every Splat name without one, refuses until the literal is built as the constant it spells. At
+ *  a runtime index — a term no constant (ir/bits.ts `constWord`) added, or an address a loop steps
+ *  (`p = &t; … p = p + 4`) — it is a table (`static const float t[8]` read `t[i]`), and lifts, unless only a read-only
+ *  section's own symbol names it (KMC's `addiu v0,v0,%lo(.rodata); addu v1,a1,v0`), which no C name
+ *  spells. An address no `gaddr` is under, or with two under one sum, names no symbol here. A STORE
+ *  is never a literal's: a word the function writes is writable.
+ *
+ *  A symbol the lift DEFINES (`definedHere`) is no literal wherever it lies: PowerPC writes a
+ *  function-scope static (`t$4`, `static const float t[4]` in `.rodata`) from the object's own
+ *  bytes (frontend/ppc.ts `spellableSym`), so its read is the source's own object.
+ *
+ *  Both FPU frontends ask it of every float load that is not PowerPC's constant pool entry, which
+ *  is read as the literal (`constantLiteral`): a dtk tree names an `.sdata2` literal `lbl_N`, a
+ *  global-binding name no table entry tells from a source's `const float gT[4]`. So a read-only
+ *  global the source did declare (`gT[1]`, compiled), and every named float load of a listing
+ *  given with no symbol table (the playground's text input), refuse too: decided losses
+ *  (docs/floating-point.md §6). */
+export function refuseFloatLiteralReads(
+  blocks: readonly Block[],
+  reads: readonly { site: string; address: Value }[],
+  sectionOf: (sym: string) => string | undefined,
+  definedHere: (sym: string) => boolean = () => false,
+): void {
+  if (reads.length === 0) {
+    return;
+  }
+  const defs = new Map(blocks.flatMap((b) => b.ops.flatMap((o) => o.results.map((r) => [r, o] as const))));
+  const incoming = incomingArgs(blocks);
+  const constant = (t: Value) => constWord({ defs }, t) !== null;
+  type Leaf = { sym: string; indexed: boolean } | { loop: Value; stepped: boolean };
+  const walk = (x: Value, stepped: boolean, path: ReadonlySet<Value>): Leaf[] => {
+    const d = defs.get(x);
+    if (d?.opcode === 'gaddr') {
+      return [{ sym: d.attrs.sym as string, indexed: false }];
+    }
+    if (d?.opcode === 'add' && d.operands.length === 2) {
+      const terms = d.operands.filter((t) => !constant(t));
+      if (terms.length === 1) {
+        return walk(terms[0], true, path);
+      }
+      // A loop's own parameter under a sum is the loop stepping it, by a runtime stride.
+      const under = terms.flatMap((t) => walk(t, true, path));
+      const syms = under.flatMap((l) => ('sym' in l ? [l] : []));
+      return [
+        ...(terms.length === 2 && syms.length === 1 ? [{ sym: syms[0].sym, indexed: true }] : []),
+        ...under.filter((l) => 'loop' in l),
+      ];
+    }
+    const from = d === undefined ? incoming.get(x) : undefined;
+    if (from === undefined) {
+      return [];
+    }
+    if (path.has(x)) {
+      return [{ loop: x, stepped }];
+    }
+    const into = new Set([...path, x]);
+    const leaves = from.flatMap((a) => (a === undefined ? [] : walk(a, false, into)));
+    const steps = leaves.some((l) => 'loop' in l && l.loop === x && l.stepped);
+    return leaves
+      .filter((l) => !('loop' in l && l.loop === x))
+      .map((l) => ('sym' in l && steps ? { sym: l.sym, indexed: true } : l));
+  };
+  for (const { site, address } of reads) {
+    for (const leaf of walk(address, false, new Set())) {
+      if (!('sym' in leaf)) {
+        continue;
+      }
+      const { sym, indexed } = leaf;
+      if (definedHere(sym)) {
+        continue;
+      }
+      const section = sectionOf(sym) ?? (sym.startsWith('.') ? sym : undefined);
+      if (
+        (section !== undefined &&
+          (section === '*UND*' || section === '*COM*' || ['data', 'bss'].includes(dataSectionKind(section) ?? ''))) ||
+        (indexed && section !== sym)
+      ) {
+        continue;
+      }
+      if (indexed) {
+        throw new FrontendUnsupportedError(
+          `${site} loads a float from the section '${sym}' at a runtime index: a read-only table only its ` +
+            'section symbol names, which no C name spells',
+        );
+      }
+      const where =
+        section === sym
+          ? `the section '${sym}'`
+          : section === undefined
+            ? `'${sym}', which no symbol table places in a section`
+            : `'${sym}' in '${section}'`;
+      throw new FrontendUnsupportedError(
+        `${site} loads a float from ${where}: it may be a compiler's float literal, and a literal read ` +
+          'from memory is not modelled',
+      );
+    }
+  }
 }
 
 /** A single literal (`op`, the `fconst`), or why the word is none (`refused`): a clause that follows,
@@ -324,6 +468,45 @@ export function fpuArgSlots(
   };
 }
 
+/** A FLOAT ARGUMENT THE FUNCTION'S OWN DECLARATION PASSES OUTSIDE THE FPU'S FILE, refused in a
+ *  function that names that file (`usesFpu`). Under `'leading'` (MIPS o32) a float argument is in
+ *  `fpu.argRegs[k]` only while arguments 0..k are all floating, and any other one arrives in a
+ *  general register or a stack word; under `'separate'` the floats past `fpu.argRegs` arrive in the
+ *  stack. Such an argument is a float the integer file carries, which no FPU frontend models (the
+ *  `mtc1 a1,$f4` that moves one in reads as a word, and `fpMemoryOp` refuses its `swc1`), and it
+ *  has a spelling no FPU instruction sees: gcc 2.7.2 and KMC store `void r5(Obj *o, float v){ o->x
+ *  = v; o->y = o->z; }`'s `v` with `sw a1,0(a0)` beside the `lwc1`/`swc1` of the copy, which would
+ *  lift as an integer stored into the float member. A function naming no FPU register is left as
+ *  it was: its float argument is a word it only moves, and the lift of it stays the integer access. */
+export function refuseFloatArgumentOutsideFpu(
+  name: string,
+  fpu: Fpu,
+  own: OwnDeclaration | undefined,
+  usesFpu: boolean,
+): void {
+  const params = own?.proto.params;
+  if (!usesFpu || !Array.isArray(params)) {
+    return;
+  }
+  let floats = 0;
+  params.forEach((t, i) => {
+    if (!isFloatingSpelling(t)) {
+      return;
+    }
+    const inFpu =
+      fpu.slots === 'leading'
+        ? i < fpu.argRegs.length && params.slice(0, i).every(isFloatingSpelling)
+        : floats < fpu.argRegs.length;
+    floats++;
+    if (!inFpu) {
+      throw new FrontendUnsupportedError(
+        `cannot lift '${name}': its declaration passes the floating-point argument ${i + 1} ('${t}') outside ` +
+          "the FPU's argument registers, in the integer file, which is not modelled",
+      );
+    }
+  });
+}
+
 /** Which home a function returns in, as far as can be said BEFORE its blocks are filled: the float
  *  home, the integer one (which covers a `void` function), or `undecided`, which `settleReturnHome`
  *  answers once the lift is done, from the value each home holds at each `ret`. The function's OWN
@@ -409,7 +592,7 @@ const FLOAT_IN_FILE: ReadonlySet<string> = new Set([...FLOAT_OPS, ...Object.keys
 /** Whether a float this function holds can LEAVE THE FPU FILE, or enter it as no float op's result:
  *  some op other than float arithmetic, a conversion between the precisions or a `ret` reads one —
  *  a compare or a conversion into the integer file, a store to memory, the frame included
- *  (`fpMemoryOp`; PowerPC decodes one, MIPS not yet), or a call argument — or some op outside
+ *  (`fpMemoryOp`), or a call argument — or some op outside
  *  `DELETABLE_FLOAT_WORK` writes one: a `load`, a `call` to a callee declared to return a float, and
  *  whatever op comes to write a float next, which falls on this side unless it is added there. A
  *  join is no reader: an edge passes a float to a float parameter (`refuseFpWordCrossings`).

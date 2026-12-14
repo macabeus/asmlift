@@ -51,10 +51,14 @@ import {
   carryFloatHome,
   deletableFloatWork,
   floatHomeAt,
+  fpMemoryOp,
   fpPrecision,
   fpuArgSlots,
   readFloatHome,
   refuseBothPrecisions,
+  refuseFloatArgumentOutsideFpu,
+  refuseFloatFrameSlot,
+  refuseFloatLiteralReads,
   refuseFpWordCrossings,
   returnHomeRule,
   settleReturnHome,
@@ -144,11 +148,12 @@ const FP_COND_BRANCH: Readonly<Record<string, boolean>> = { bc1t: true, bc1f: fa
 
 /** The FPU arithmetic this frontend lifts, onto the float opcodes (`mov.s`/`mov.d` are copies and
  *  have none), with the precision each computes in: `.s` single, `.d` double, one per function
- *  (`frontend/fpu.ts` `fpPrecision`). With the conversions and compares below, and `mfc1`/`mtc1`,
- *  that is the decode; every other FPU instruction — the moves to and from memory, the conversions
- *  between the precisions — keeps the register-file refusal `opaqueDest` gives it, and so does one
- *  of these naming an odd register (a double's second half, or a single this frontend does not
- *  key) or a target with no `fpu` homes. `docs/floating-point.md` says what the next layer is. */
+ *  (`frontend/fpu.ts` `fpPrecision`). With the conversions and compares below, the loads and stores
+ *  (`FP_MEMORY`), and `mfc1`/`mtc1`, that is the decode; every other FPU instruction — the
+ *  conversions between the precisions, the indexed loads and stores — keeps the register-file
+ *  refusal `opaqueDest` gives it, and so does one of these naming an odd register (a double's second
+ *  half, or a single this frontend does not key) or a target with no `fpu` homes.
+ *  `docs/floating-point.md` §6 says what is built and what still declines. */
 const FP_ARITH: Readonly<Record<string, { op: Opcode | 'copy'; width: 32 | 64 }>> = {
   'add.s': { op: 'fadd', width: 32 },
   'sub.s': { op: 'fsub', width: 32 },
@@ -186,6 +191,80 @@ const FP_COMPARE: Readonly<Record<string, { op: Opcode; width: 32 | 64 }>> = {
   'c.lt.d': { op: 'fcmp_olt', width: 64 },
   'c.le.d': { op: 'fcmp_ole', width: 64 },
 };
+/** The FPU loads and stores, decoded through frontend/fpu.ts `fpMemoryOp`: the bytes each moves, and
+ *  the precision it states. IDO 7.1, KMC and gcc 2.7.2 move a `float` lvalue with `lwc1`/`swc1` and
+ *  a `double` with `ldc1`/`sdc1`, and never an aggregate or a `long long` (compiled: a struct of
+ *  floats is copied with `lw`/`sw`). AN ACCESS THROUGH `sp` STATES NO PRECISION, and
+ *  `statesPrecision` leaves it out: it is a frame slot or the save of a callee-saved FPR (IDO and gcc
+ *  save `$f20` with `sdc1 $f20,8(sp)` in a function computing in single), and refuses on its own
+ *  reason (`fpAddress`) rather than as "both precisions". */
+const FP_MEMORY: Readonly<Record<string, { kind: 'load' | 'store'; bytes: 4 | 8; width: 32 | 64 }>> = {
+  lwc1: { kind: 'load', bytes: 4, width: 32 },
+  ldc1: { kind: 'load', bytes: 8, width: 64 },
+  swc1: { kind: 'store', bytes: 4, width: 32 },
+  sdc1: { kind: 'store', bytes: 8, width: 64 },
+};
+/** Whether an FPU load or store states the precision of the function it is in (`FP_MEMORY`): one
+ *  through `sp` does not, and neither does one moving an integer word (`wordMoves`). */
+const statesPrecision = (ins: Instr, words: ReadonlySet<Instr>): boolean =>
+  FP_MEMORY[ins.mnemonic] === undefined || (!isStackPtr(parseMem(ins.ops[1] ?? '').base) && !words.has(ins));
+
+/** THE `lwc1`/`swc1` THAT MOVE AN INTEGER WORD, not a float. KMC and gcc 2.7.2 convert an `int` in
+ *  memory to a float by loading it straight into the FPU, and store a truncation from there (compiled,
+ *  `-O1`/`-O2`): `*p = (float)*q` over `int *q` is `lwc1 $f0,0(a1); cvt.s.w $f0,$f0`, and
+ *  `*p = (int)f` is `trunc.w.s $f2,$f0; swc1 $f2,0(a0)`. IDO uses `lw`+`mtc1` and `mfc1`+`sw` for the
+ *  same source. The bits are a word either way, so the word load or store is the integer access the
+ *  `lw`/`sw` would have been. Read off the listing, inside one straight run of it (no branch target
+ *  and no transfer between, save that a delay slot runs before its transfer lands, so a store in one
+ *  reads past it and a load's reader may sit in one): a load
+ *  whose next reader of its register is the source of a `cvt.s.w`/`cvt.d.w`, and a store whose
+ *  register a `trunc.w` wrote last. Nothing else is: a load any other instruction reads first is a
+ *  float, and a word read as one refuses (`readFloat`); any other store is a float's, and `fpMemoryOp`
+ *  refuses a word there. The one list both the lowering (`emitFpMemory`) and the precision
+ *  (`statesPrecision`) read. */
+function wordMoves(instrs: readonly Instr[]): Set<Instr> {
+  const targets = new Set(instrs.flatMap((ins) => (ins.target === undefined ? [] : [ins.target])));
+  const words = new Set<Instr>();
+  const names = (ins: Instr, key: string) => ins.ops.some((o) => fpPairKey(o) === key);
+  instrs.forEach((ins, i) => {
+    const m = FP_MEMORY[ins.mnemonic];
+    const key = mipsEvenFpKey(ins.ops[0] ?? '');
+    if (m === undefined || m.bytes !== 4 || key === null) {
+      return;
+    }
+    if (m.kind === 'load') {
+      for (let j = i + 1; j < instrs.length && !targets.has(instrs[j].addr); j++) {
+        // a transfer that does not name the register ends the run past its delay slot, which runs
+        // before it lands: `lwc1 $f0,4(a0); jr ra; cvt.s.w $f0,$f0` (KMC and gcc 2.7.2)
+        const slot = isControlTransfer(instrs[j]) && !names(instrs[j], key) ? instrs[j + 1] : undefined;
+        const o = slot ?? instrs[j];
+        if (isControlTransfer(o) || names(o, key)) {
+          if (FP_CONVERT[o.mnemonic]?.op === 'sitofp' && fpPairKey(o.ops[1] ?? '') === key) {
+            words.add(ins);
+          }
+          return;
+        }
+        if (slot !== undefined) {
+          return;
+        }
+      }
+      return;
+    }
+    for (let j = i - 1; j >= 0 && !targets.has(instrs[j + 1].addr); j--) {
+      const o = instrs[j];
+      if (isControlTransfer(o) && j === i - 1) {
+        continue; // the store is this transfer's delay slot, which runs before it lands
+      }
+      if (isControlTransfer(o) || names(o, key)) {
+        if (FP_CONVERT[o.mnemonic]?.op === 'fptosi' && fpPairKey(o.ops[0] ?? '') === key) {
+          words.add(ins);
+        }
+        return;
+      }
+    }
+  });
+  return words;
+}
 /** A key the SSA builder holds for the FPU's file: `mipsEvenFpKey`'s canonical spelling. */
 const isFpKey = (k: string) => /^\$f\d+$/.test(k);
 
@@ -221,7 +300,12 @@ function homeTouchesOf(home: string, list: readonly Instr[], literals: ReadonlyS
     }
     const m = ins.mnemonic;
     const reads = FP_COMPARE[m] !== undefined || m === 'mfc1' || /^s[wd]c1$/.test(m);
-    const dst = FP_ARITH[m] !== undefined || FP_CONVERT[m] !== undefined ? 0 : m === 'mtc1' ? 1 : -1;
+    const dst =
+      FP_ARITH[m] !== undefined || FP_CONVERT[m] !== undefined || FP_MEMORY[m]?.kind === 'load'
+        ? 0
+        : m === 'mtc1'
+          ? 1
+          : -1;
     if (reads || at.some((i) => i !== dst)) {
       touches.push({ kind: 'read' });
     }
@@ -1193,8 +1277,9 @@ interface RaState {
 
 /** Bytes a store mnemonic writes. Only the stores the lowering models (`emitStore`) are named; the
  *  proof treats any other instruction that writes no register and addresses memory through `sp`
- *  (`swl`/`swr`, `sc`, `sd*`, `swc1`/`sdc1`, all refused earlier by `opaqueDest`'s `storeClass` or
- *  the FPU arm today) as a store of unknown bytes, which overwrites the save word. */
+ *  (`swl`/`swr`, `sc`, `sd*`, all refused earlier by `opaqueDest`'s `storeClass`, and `swc1`/`sdc1`,
+ *  which refuse through `sp` outside the local area, `emitFpMemory`) as a store of unknown bytes,
+ *  which overwrites the save word. */
 const STORE_BYTES: Readonly<Record<string, [before: number, width: number]>> = {
   sb: [0, 1],
   sh: [0, 2],
@@ -1706,8 +1791,12 @@ function liftOnce(
   // its first use, while `saveSlots` below fills progressively. The function's own declaration
   // bounds the argument registers (`ownArgumentWordsOn`): KMC and gcc 2.7.2 home a local in a2/a3
   // past a two-parameter one.
+  const fpWords = wordMoves(instrs);
   const fpType = movedInPrecision(
-    fpPrecision(instrs, (m) => FP_ARITH[m]?.width ?? FP_CONVERT[m]?.width ?? FP_COMPARE[m]?.width),
+    fpPrecision(
+      instrs.filter((ins) => statesPrecision(ins, fpWords)),
+      (m) => FP_ARITH[m]?.width ?? FP_CONVERT[m]?.width ?? FP_COMPARE[m]?.width ?? FP_MEMORY[m]?.width,
+    ),
     instrs,
   );
   const savedRegs = prologueSavedRegs(
@@ -2174,11 +2263,11 @@ function liftOnce(
   /** The constant a word holds, where the ops that built it say (ir/bits.ts `constWord`: a `li`, a
    *  `lui` and the `ori` or `addiu` that completes it, `$zero`), over the ops filled so far.
    *  Undefined for any other word. */
-  const constantWord = (v: Value): number | undefined =>
-    constWord(
-      { defs: new Map(irBlocks.flatMap((b) => b.ops.flatMap((o) => o.results.map((r) => [r, o] as const)))) },
-      v,
-    ) ?? undefined;
+  const defsSoFar = () => new Map(irBlocks.flatMap((b) => b.ops.flatMap((o) => o.results.map((r) => [r, o] as const))));
+  const constantWord = (v: Value): number | undefined => constWord({ defs: defsSoFar() }, v) ?? undefined;
+  /** The float loads the literal gate is asked of once every block is filled (frontend/fpu.ts
+   *  `refuseFloatLiteralReads`): each load's site and the address it loads from. */
+  const literalReads: { site: string; address: Value }[] = [];
   const fillBlock = (b: MipsBlock, bi: number) => {
     const ops = irBlocks[bi].ops;
     // A case target of an elided dispatch is entered with what the idiom left in its registers.
@@ -2739,6 +2828,12 @@ function liftOnce(
         case 'c.le.d':
           emitFpCompare(ins);
           break;
+        case 'lwc1':
+        case 'ldc1':
+        case 'swc1':
+        case 'sdc1':
+          emitFpMemory(ins);
+          break;
         default:
           emitOpaqueDest(ins);
           break; // unmodelled: an honest opaque, never a silent drop
@@ -2773,11 +2868,12 @@ function liftOnce(
       }
       // storeClass: unmodelled MIPS stores, whose FIRST token is a register (a SOURCE, not a dest)
       // that would otherwise fabricate an opaque write to it while dropping the real memory write.
-      // `swc1`/`sdc1` are in the list and are NOT reached by any spelling `fpReg` covers — an FPU
-      // store's `rt` is an FP register by ISA, so the arm above claims it first — but that is a
-      // claim about the PREDICATE, not about the ISA, and it is false for every register spelling
-      // the predicate misses: the store then arrives here and is named by the memory it writes
-      // instead of by the file it moves. So they are kept as a live backstop, and
+      // `swc1`/`sdc1` are in the list and are NOT reached by any spelling `fpReg` covers — an even
+      // register is decoded (`emitFpMemory`), and an odd half, or one on a target with no float
+      // homes, is an FP register by ISA, so the arm above claims it first — but that is a claim
+      // about the PREDICATE, not about the ISA, and it is false for every
+      // register spelling the predicate misses: the store then arrives here and is named by the
+      // memory it writes instead of by the file it moves. So they are kept as a live backstop, and
       // `test/fp-refusal.test.ts` asserts the FP arm wins on each spelling rather than assuming it.
       // Everything else here is genuinely reachable: `swl`/`swr` are the unaligned pair, `sc`/`sd*`
       // the rest.
@@ -2919,6 +3015,88 @@ function liftOnce(
       const value = mkValue(T.unk(32));
       ops.push(mkOp(opcode, { operands: [lhs, rhs], results: [value] }));
       fcc = { opcode, lhs, rhs, value };
+    };
+    // A FLOAT LOAD OR STORE (`FP_MEMORY`), built by the one helper every FPU frontend shares
+    // (frontend/fpu.ts `fpMemoryOp`), which refuses a precision the function does not compute in and
+    // a store of anything but that float. The address is the integer access's: a `%lo` global
+    // (`globalBase`), an access in the local area or through a frame sum (`frameAccess`), or a
+    // register. An odd half, or a target with no float homes, keeps the register-file refusal.
+    //
+    // A FRAME SLOT IS NOT MEMORY HERE: a word there is a slot value (`emitStore`), and a float
+    // through `sp` outside the local area refuses rather than be read through the stack pointer.
+    // IDO and gcc keep float locals in such slots with no address taken (`swc1 $f4,0(sp)`), IDO
+    // stores an unused float argument into its home (`swc1 $f12,0(sp)`), and IDO -O2 passes a float
+    // after an integer through its home word (`sw a2,8(sp); lwc1 $f6,8(sp)`). The prologue's save of
+    // a callee-saved FPR (`sdc1 $f20,8(sp)`, IDO and gcc, before the body names `$f20`) refuses under
+    // its own reason, so a census of floats in frame slots does not count the FPR save model (both in
+    // frontend/fpu.ts `refuseFloatFrameSlot`, the one copy every FPU frontend calls).
+    //
+    // NO CALL IS BESIDE ONE: `lowerJal` refuses every `jal` in a function naming an FPU register
+    // (`fpuInstr`), and `jalr` and a tail `j` refuse function-wide, so a float loaded into `$f12` as an
+    // argument, or stored from `$f0` as a result, never lifts as a dropped or a minted value.
+    //
+    // A FLOAT LOAD MAY READ A COMPILER'S LITERAL, which is no C object: every load's address is asked
+    // of the gate once every block is filled (frontend/fpu.ts `refuseFloatLiteralReads`, which says
+    // why), so an address a loop carries is read with its back edge in place.
+    const fpAddress = (ins: Instr, bytes: number, key: string): { base: Value; off: number } => {
+      const mem = ins.ops[1] ?? '';
+      const load = FP_MEMORY[ins.mnemonic].kind === 'load';
+      const g = globalBase(ins, mem);
+      if (g) {
+        if (load) {
+          literalReads.push({ site: site(ins), address: g.base });
+        }
+        return g;
+      }
+      const { off, base } = parseMem(mem);
+      if (isStackPtr(base) && !inLocalArea(ins, off, bytes)) {
+        refuseFloatFrameSlot(fpu!, site(ins), mem, {
+          kind: FP_MEMORY[ins.mnemonic].kind,
+          reg: key,
+          namedBefore: instrs.some((o) => o.addr < ins.addr && o.ops.some((t) => fpPairKey(t) === key)),
+        });
+      }
+      const at = frameAccess(ins, base, off, bytes);
+      if (at !== undefined) {
+        return { base: at, off: 0 };
+      }
+      const held = read(base);
+      if (load) {
+        literalReads.push({ site: site(ins), address: held });
+      }
+      return { base: held, off };
+    };
+    const emitFpMemory = (ins: Instr) => {
+      const m = FP_MEMORY[ins.mnemonic];
+      const key = mipsEvenFpKey(ins.ops[0] ?? '');
+      if (fpu === undefined || key === null) {
+        emitOpaqueDest(ins);
+        return;
+      }
+      // AN INTEGER WORD MOVED THROUGH THE FPU (`wordMoves`, the one list of them, which the precision
+      // reads too) is the integer access an `lw`/`sw` would have been, lowered by the integer path
+      // itself (`emitLoad`/`emitStore`), frame slot and incoming stack argument alike: a store of
+      // what a `trunc.w` left, and a load a `cvt.s.w`/`cvt.d.w` reads (KMC `return (float)e;` over a
+      // fifth `int e` is `lwc1 $f0,16(sp); cvt.s.w`). Any other store is a float's, and `fpMemoryOp`
+      // refuses a word there (`mtc1 a1,$f4; swc1 $f4,0(a0)`, a float argument o32 passes in a GPR,
+      // which is not modelled).
+      if (fpWords.has(ins) && (m.kind === 'load' || read(key).type.kind !== 'float')) {
+        if (m.kind === 'load') {
+          emitLoad(ins, key, ins.ops[1] ?? '', 4, true);
+        } else {
+          emitStore(ins, key, ins.ops[1] ?? '', 4);
+        }
+        return;
+      }
+      const { base, off } = fpAddress(ins, m.bytes, key);
+      const access = { kind: m.kind, mnemonic: ins.mnemonic, bytes: m.bytes, base, off };
+      if (m.kind === 'store') {
+        ops.push(fpMemoryOp(name, fpType, { ...access, value: read(key) }));
+        return;
+      }
+      const op = fpMemoryOp(name, fpType, access);
+      ops.push(op);
+      write(key, op.results[0]);
     };
     // `%lo` completes the address a `lui %hi` began. The pairing asks SSA — through `readVar`, not
     // `read`, which refuses a half — what `rHi` holds HERE, so a pair separated by unrelated
@@ -3540,6 +3718,7 @@ function liftOnce(
     fillBlock(b, bi);
     ssa.markFilled(bi);
   });
+  refuseFloatLiteralReads(irBlocks, literalReads, (sym) => asmData?.symbols.get(sym)?.section);
   for (const [ins, { bi, here, n, reads, callee }] of bodyLicences) {
     for (const off of valueSlots) {
       if (off < STACK_ARGS_AT || off >= (frameSize ?? 0) || off >= loadedWordBound) {
@@ -3617,6 +3796,14 @@ function liftOnce(
   mintArgSlotHoles(ssa, preds[0].length > 0, argSlots);
   ssa.finish();
   refuseFpWordCrossings(name, ssa.fn);
+  if (fpu) {
+    refuseFloatArgumentOutsideFpu(
+      name,
+      fpu,
+      ownDeclarationOf(name, prototypes, options.contextOwnProto),
+      fpuInstr !== undefined,
+    );
+  }
   // Asked once the lift is done, so a refusal the stream meets first keeps its own reason.
   if (fpu) {
     settleReturnHome(name, ssa.fn, homeRule, returns, homes, reading!, fpu, RET, movedIn);

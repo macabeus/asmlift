@@ -90,6 +90,8 @@ import {
   fpuArgSlots,
   readFloatHome,
   refuseBothPrecisions,
+  refuseFloatFrameSlot,
+  refuseFloatLiteralReads,
   refuseFpWordCrossings,
   returnHomeRule,
   settleReturnHome,
@@ -2092,6 +2094,9 @@ function liftOnce(
     }
   };
 
+  /** The float loads the literal gate is asked of once every block is filled (frontend/fpu.ts
+   *  `refuseFloatLiteralReads`): each load's site and the address it loads from. */
+  const literalReads: { site: string; address: Value }[] = [];
   const fillBlock = (b: PpcBlock, bi: number) => {
     const ops = irBlocks[bi].ops;
     const succ = (j: number): Successor => ({ block: irBlocks[j], args: [] });
@@ -2732,18 +2737,11 @@ function liftOnce(
     // small-data or `@l` global, a register, or an addressed local in the frame's local area, through
     // its `laddr`. A frame SLOT outside that area is not memory here — the integer word there is a
     // slot value (`frameStore`) — and a float in one declines rather than be read through the stack
-    // pointer. An access the address refuses keeps that reason; one it admits refuses beside a call
+    // pointer (frontend/fpu.ts `refuseFloatFrameSlot`, which tells a callee-saved FPR's save apart).
+    // An access the address refuses keeps that reason; one it admits refuses beside a call
     // (`callInsn`), as an arithmetic op does: a float loaded into f1 is the callee's argument, a float
     // stored from f1 after it is the callee's return, and neither is modelled — the load would be
     // dropped and the store would read the caller's f1.
-    // A frame-slot store of a callee-saved FPR (f14..f31) that no instruction before it names is the
-    // prologue saving the caller's value (mwcc: `stfd f31,K(r1)` beside `psq_st f31,K+8(r1)`, its
-    // epilogue `psq_l` + `lfd` putting it back), not a float local: it refuses under its own reason,
-    // so a census of "a float in a frame slot" does not size slot SSA for what is the FPR save model.
-    const savesCalleeSavedFpr = (ins: Instr, kind: 'load' | 'store', reg: string): boolean =>
-      kind === 'store' &&
-      /^f(1[4-9]|2\d|3[01])$/.test(reg) &&
-      !reached.some((o) => o.addr < ins.addr && o.ops.includes(reg));
     const fpMemory = (ins: Instr, mnem: string, d: string, s: string): void => {
       const m = FP_MEMORY[mnem];
       if (fpu === undefined || !isFpKey(d)) {
@@ -2751,17 +2749,11 @@ function liftOnce(
         return;
       }
       if (parseMem(s).base === 'r1' && inLocalArea(ins, s, m.bytes) === undefined) {
-        if (savesCalleeSavedFpr(ins, m.kind, d)) {
-          throw new PpcUnsupportedError(
-            `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)} saves the callee-saved ` +
-              `${d} to the frame slot '${s}' before the body names it, and saving and restoring a callee-saved ` +
-              `floating-point register is not modelled`,
-          );
-        }
-        throw new PpcUnsupportedError(
-          `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)} moves a float through the frame ` +
-            `slot '${s}', and a float in a frame slot is not modelled`,
-        );
+        refuseFloatFrameSlot(fpu, `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)}`, s, {
+          kind: m.kind,
+          reg: d,
+          namedBefore: reached.some((o) => o.addr < ins.addr && o.ops.includes(d)),
+        });
       }
       const entry = m.kind === 'load' ? poolEntry(ins, s) : null;
       if (entry !== null) {
@@ -2789,6 +2781,10 @@ function liftOnce(
         );
         return;
       }
+      literalReads.push({
+        site: `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)}`,
+        address: base,
+      });
       const op = fpMemoryOp(name, fpType, { kind: 'load', mnemonic: mnem, bytes: m.bytes, base, off });
       ops.push(op);
       writeVar(d, bi, op.results[0]);
@@ -3999,6 +3995,13 @@ function liftOnce(
     fillBlock(b, bi);
     ssa.markFilled(bi);
   });
+  // a function-scope static reached a `gaddr` only through `spellableSym`, which read its definition
+  refuseFloatLiteralReads(
+    irBlocks,
+    literalReads,
+    (sym) => asmData?.symbols.get(sym)?.section,
+    (sym) => classifyRelocSymbol(sym) === 'local-static',
+  );
   refuseSavedRegisterLeaks(
     name,
     blocks.map((b) => ({

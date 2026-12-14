@@ -949,7 +949,12 @@ const FLOAT_TYPEDEFS: ReadonlyMap<string, string> = new Map([
 
 /** An FPU with no registers, which `validatePrototypes` hands `spellableProto` to ask about a table
  *  for no target: with it, neither floating type takes a general word. */
-const NO_GENERAL_FLOATS: NonNullable<TargetDescription['fpu']> = { argRegs: [], returnReg: '', slots: 'separate' };
+const NO_GENERAL_FLOATS: NonNullable<TargetDescription['fpu']> = {
+  argRegs: [],
+  returnReg: '',
+  slots: 'separate',
+  calleeSaved: [],
+};
 
 /** The C89 integer bases, which need no declaration anywhere. `signed`/`unsigned` is stripped
  *  before the lookup, exactly as {@link declaredWidth} strips it. */
