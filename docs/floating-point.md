@@ -448,7 +448,11 @@ loads `0.1f` from the `.rodata` section symbol, and a Splat tree names the same 
 source never declared (also through an address an `addiu %lo` completed first). A store is never a
 literal's. A call beside one refuses as before (`lowerJal` refuses every `jal` in a function naming
 an FPU register). Rows: `fldcp`, `flddbl`, `fldmem`, `fldglob`, `fldxyz`, `fldtw` and `fldcv` on the
-three MIPS toolchains; `flitk` still declines on IDO. Real rows that lift: marioparty3
+three MIPS toolchains, all matching but `fldxyz` on IDO (the operand order below); `flitk` still
+declines on IDO. A float global the context declares prints bare (`gFld = gFld + a0;`), and the
+declaration the candidate is scored under (`declare.ts`) is `extern float gFld;` where every bare
+access moves a float (`rank-declare.ts` `bareGlobalAccessFacts`): it was `extern u32`, which made
+the same source an integer add, and PowerPC `fgle` matches by the same fix. Real rows that lift: marioparty3
 `func_80052E14_53A14`, af `xyz_t_sub` and `xyz_t_sub_ss` match; `CameraScissorSet` (§3),
 `func_800570A8_57CA8`, `xyz_t_add` and `chase_angle` lift and do not. `xyz_t_add` is an operand
 order: IDO swaps the operands of `a[0] + b[0]` over two `float *` and keeps `t->x = a->x + b->x`
