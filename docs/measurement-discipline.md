@@ -143,7 +143,9 @@ candidate's** alignment, so a different candidate is scored against a different 
   code: `ac-decomp:check_percent_abs`'s winner scored 10/39 under bare typedefs and is
   instruction-identical in its own context, and `ac-decomp:mPr_SetPossessionItem`'s scored a
   flattering 5/57 that its context makes 13/59. `compile/real.ts` `scoringLadder` is where the
-  benchmark keeps this rule.
+  benchmark keeps this rule. A compile that did not run to completion (a killed or timed-out compiler) refused
+  nothing, so the ladder stops at it and the candidate is undecided: falling through to a poorer rung
+  would publish a host's bad minute as a score.
 
 ## 6. Never explain a discrepancy — re-run it
 

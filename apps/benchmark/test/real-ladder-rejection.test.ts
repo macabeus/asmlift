@@ -242,3 +242,28 @@ test('a candidate the vendored ctx refuses falls back to the bare rung', async (
   expect(object).toBe('/fake/2.o');
   expect(compiled[1]).not.toContain('int g(int);');
 });
+
+// A rung that did not run to completion ENDS the climb: the candidate is undecided there, and a poorer
+// rung that compiles it would publish a score from a world the target was not built in, only because
+// the host had a bad minute. On check_percent_abs that was a match turned into the bare rung's 10/39.
+test('a transient in the vendored ctx is thrown, not answered by the bare rung', async () => {
+  const compiled: string[] = [];
+  const rc: RealCompile = {
+    ...fakeAgbcc([]),
+    compileCandidate(tu) {
+      compiled.push(tu);
+      if (tu.includes('u16 g(void);')) {
+        throw new Error('mwcceppc (docker) did not run to completion (exit 137) — transient, not a rejection');
+      }
+      return `/fake/${compiled.length}.o`;
+    },
+  };
+  const thrown = await thrownBy(
+    ladderCompile(rc, [], 'assembled', '', 'u16 g(void);\n', 'c'),
+    'void f(void){ g(); }\n',
+  );
+  expect(thrown).toBeInstanceOf(Error);
+  expect(thrown).not.toBeInstanceOf(CompilerRejection);
+  expect((thrown as Error).message).toContain('did not run to completion');
+  expect(compiled).toHaveLength(1);
+});

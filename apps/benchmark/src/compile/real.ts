@@ -345,12 +345,16 @@ export function ladderCompile(
     // The whole context ladder in the row's own dialect BEFORE the fallback dialect is tried at
     // all: a richer context is the ordinary reason a candidate compiles, and paying for the
     // fallback first would double every C++ row's compiles to answer a rarer question.
-    for (const dialect of candidateDialects(language)) {
+    climb: for (const dialect of candidateDialects(language)) {
       const body = candidateLinkage(dialect, candC);
       for (const [i, rung] of ladder.entries()) {
         const dead = options?.attemptsUnread === true ? deadRung(ladder, i, dialect) : null;
         if (dead !== null) {
+          // skipped or run, a dead rung ends the climb where running it would have
           transient ||= !dead.rejection;
+          if (!dead.rejection) {
+            break climb;
+          }
           continue;
         }
         try {
@@ -358,13 +362,23 @@ export function ladderCompile(
         } catch (e) {
           // A rung that did not run to completion leaves the candidate UNDECIDED, whatever the
           // other rungs said: the thrown error is then no `CompilerRejection`, and the ranking
-          // driver's stillborn rule treats it as the transient it is.
+          // driver's stillborn rule treats it as the transient it is. The climb STOPS there. A
+          // poorer rung that compiled the candidate would publish its score in a world the row's
+          // target was not built in, and only because this host had a bad minute: on the ac-decomp
+          // row check_percent_abs, a transient in the vendored context turned a match into the bare
+          // rung's 10/39. Measured over every real row's published sources, no error of this class
+          // comes before the rung that compiles them. The ones that are not transient (a missing
+          // include, which the host cpp of the IDO and gcc 2.7.2 lanes reports as a plain Error) are
+          // each in a manifest rung, the ladder's last.
           transient ||= !(e instanceof CompilerRejection);
           if (e instanceof CompilerRejection) {
             rejections.push({ label: `${rung.name} (${dialect})`, diagnostic: e.diagnostic });
           }
           if (rung === richest) {
             failed.set(dialect, e instanceof Error ? e : new Error(String(e)));
+          }
+          if (!(e instanceof CompilerRejection)) {
+            break climb;
           }
         }
       }
@@ -441,10 +455,12 @@ function deadPrelude(
 /** Which rung of the ladder a KNOWN source actually compiles in — i.e. the world the harness
  *  scored that source in. `bench target` replays it over a published row's winning source so the
  *  reproduction script grades where the benchmark graded: materializing the richest rung
- *  unconditionally is wrong whenever escalation stopped earlier, because a richer context can
+ *  unconditionally is wrong whenever the source fell past it, because a richer context can
  *  REJECT what a poorer one accepts (a project prototype vs. the candidate's implicitly-declared
- *  call). Costs 1–3 candidate compiles. Falls back to the richest rung when nothing compiles —
- *  the same context today's unconditional materialization would have used. */
+ *  call). Costs 1–3 candidate compiles. Falls back to the richest rung when every rung REJECTS
+ *  the source — the same context today's unconditional materialization would have used — and
+ *  throws when one did not run to completion, as the scoring ladder stops there (ladderCompile):
+ *  the rung after it is not where the harness scored the source. */
 export function resolveScoringPrelude(
   toolchain: ToolchainId,
   cflags: readonly string[],
@@ -471,8 +487,13 @@ export function resolveScoringPrelude(
       try {
         releaseScratch(rc.compileCandidate(`${rung.prelude}${macros}${body}`, sym, cflags, dialect));
         return { rung, language: dialect };
-      } catch {
-        // next rung
+      } catch (e) {
+        if (!(e instanceof CompilerRejection)) {
+          throw new Error(
+            `the ${rung.name} (${dialect}) compile did not run to completion, so the rung this source ` +
+              `was scored in is undecided; run it again: ${e instanceof Error ? e.message : String(e)}`,
+          );
+        }
       }
     }
   }

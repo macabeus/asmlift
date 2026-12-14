@@ -377,10 +377,12 @@ this. When you need to quote a number a reader can re-derive from a published ar
 ### What this vehicle does NOT reproduce: your CHANGED asmlift
 
 The materialized context is pinned to **the published winner**, not to the ladder. The harness runs
-the escalation ladder **per candidate** (`compile/real.ts`, `makeRealCompile` — first rung that
+the scoring ladder **per candidate** (`compile/real.ts`, `makeRealCompile` — first rung that
 compiles wins, for every candidate in the fan); `bench target` replays that ladder once, against the
 row's published source, and freezes the single rung it lands on (`compile/real.ts`'s
-`resolveScoringPrelude`, called from `cli.ts`).
+`resolveScoringPrelude`, called from `cli.ts`). A rung whose compile did not run to completion (a
+killed or timed-out compiler) makes `bench target` fail and say so rather than freeze the rung after
+it, as the harness's own ladder stops there instead of scoring the candidate in a poorer world.
 An assembled row's ladder opens on its vendored context, so a published source that compiles there
 freezes the whole vendored context — the world the target was built in — and the reproduction then
 grades every candidate in it, as the harness grades a candidate that compiles there. The drift is the
