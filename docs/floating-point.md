@@ -494,8 +494,12 @@ loads its `1.0` with `lfd f0,@5@sda21`) as well as its int-to-float conversion's
 (`0x4330000080000000`), and it is not measured to read a double literal's spelling back
 (`roundTripsDoubleLiterals`), which the build would start from.
 Rows: `flitret`, `flitk`, `flitz`, `flitst` on the three mwcc builds, `flitlis` (small data off) on
-mwcc_242_81, and `flitstr`, a pooled string's address, which declines. Real: ac-decomp
-`check_percent_abs` and marioparty4 `BoardCharWheelSpeedSet` match. Still declined behind a pool
+mwcc_242_81, and `flitstr`, a pooled string's address, which declines. Real: marioparty4
+`BoardCharWheelSpeedSet` matches. ac-decomp `check_percent_abs` lifts, and matches when compiled from
+its repro source, but the bench records it nonmatch 10/39: in its translation unit the function's own
+declaration is `(f32, f32, f32, f32, int)`, and the lift orders its parameters by register file, every
+integer register before every float register (`(s32 a0, float a1..a4)`), which disagrees with that
+declaration. Still declined behind a pool
 literal: a float member of a struct-array element (marioparty4 `fn_1_5D3C`, `fn_1_67A4`), a C++
 member's own declaration for the return home (pikmin `RotAxisX`, `multiply__8Matrix4f`,
 `getSuckPos`), the magic-constant conversion, and `lfsx`.
