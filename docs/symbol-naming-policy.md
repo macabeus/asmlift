@@ -24,7 +24,7 @@ Party 4, Pikmin), classified by `classifyRelocSymbol` itself rather than by eye.
 | kind                    | distinct | sites | example                                    | what happens                                     |
 | ----------------------- | -------: | ----: | ------------------------------------------ | ------------------------------------------------ |
 | plain external          |       79 |   212 | `minimumVcount`, `g_fdinfo`, `lbl_1_bss_8` | recovered; the declaration minter may declare it |
-| anonymous constant pool |      129 |   362 | `@193`, `@1135`                            | **refused**                                      |
+| anonymous constant pool |      129 |   362 | `@193`, `@1135`                            | **refused**, but an `lfs` of a single literal    |
 | C++ mangled class scope |        9 |    16 | `statbuff__9CmdStream`                     | **refused**                                      |
 | function-scope static   |        7 |    22 | `sprHideTbl$797`                           | defined in the body, from the target's data      |
 | C++ vtable              |        4 |     8 | `__vt__6System`                            | **refused**                                      |
@@ -34,7 +34,11 @@ Party 4, Pikmin), classified by `classifyRelocSymbol` itself rather than by eye.
   declaration for. `@193` is not a C identifier, so minting `extern u32 @193;` would trade a clean
   decline for a syntax error. Emitting the pool's _bytes_ instead is the right long-term answer and
   is a different capability: 257 of the 362 sites take the pool's ADDRESS (`lis`/`addi`/`li`, which
-  needs a `static const` object, not a literal) and the other 105 are float loads.
+  needs a `static const` object, not a literal) and the other 105 are float loads. The ppc frontend
+  emits the bytes for one use: an `lfs` of a whole 4-byte entry in read-only data is the single
+  literal those bytes spell (`frontend/ppc.ts` `poolLiteral`, `docs/floating-point.md` §6). The name
+  is still never written: the `lis`, `addi` or `li` that forms the entry's address is a placeholder
+  only that `lfs` consumes, and every other use of it refuses by this kind.
 
   The same kind covers gcc's anonymous constant, the GNU as local label `.LC0` (agbcc writes it for
   a string literal and for a local aggregate's initializer image). The Thumb frontend READS that
@@ -210,8 +214,9 @@ what separates it from `sprHideTbl$797`, where the `$797` is the compiler's and 
 ## Guards with no inhabitant
 
 `docs/level-tower.md`'s **earn the level** governs REPRESENTATION — an opcode, a pass boundary, a
-recovery — and it is why `ori`, `addic` and the `@l`-in-a-displacement form are not modelled here
-although the wider corpus has thousands of sites: no benchmark row reaches them.
+recovery — and it is why `ori` and `addic` are not modelled here although the wider corpus has
+sites: no benchmark row reaches them. The `@l`-in-a-displacement form (`lwz rD,g@l(rHi)`) earned its
+level when rows did (ac-decomp `mGcgba_IsTypes`, and mwcc's pooled float literals).
 
 It does not govern REFUSALS, and the two must not be confused. A guard's job is to make a shape that
 is not modelled fail loud; a guard with no inhabitant costs a branch and buys the guarantee that the

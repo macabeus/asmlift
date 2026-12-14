@@ -12,6 +12,7 @@
 // stores them in `.rodata` with `R_MIPS_32 .text`; mwcc stores ZERO bytes in `.data` and carries
 // the whole map in `R_PPC_ADDR32 <fn>+<off>` relocs. All three reduce to: target .text offset =
 // symbolBase(reloc.sym) + reloc.addend + inlineWord — the reader below.
+import { singleBits } from '../ir/float-bits';
 
 /** One relocation record (from `objdump -r`). `sym` is the target symbol (a section symbol like
  *  `.text`/`.rodata`, an object symbol like `@15`, or a function symbol like `sw_jt`); `addend` is the
@@ -188,4 +189,81 @@ export function readJumpTable(ad: AsmData, tableSym: string, tableAddend: number
  *  or ADDR16 reloc), or `null`. Used by a frontend to find where its dispatch's table lives. */
 export function textRelocAt(ad: AsmData, insnAddr: number): Reloc | null {
   return ad.relocs.find((r) => r.section === '.text' && r.offset === insnAddr) ?? null;
+}
+
+/** The sections a compiler puts CONSTANTS in, which a running program never writes: `.rodata`
+ *  (every compiler here), mwcc's small read-only data `.sdata2`, and the MIPS literal pools `.rdata`,
+ *  `.lit4` and `.lit8`. A word in any other section (`.data`, `.sdata`, `.bss`) may be written before
+ *  the read, so its bytes in the object are an initial value, not the value read. The one table:
+ *  `dataSectionKind` answers by it, for `readConstant` and frontend/local-object.ts. */
+export const READ_ONLY_DATA_SECTIONS: ReadonlySet<string> = new Set(['.rodata', '.sdata2', '.rdata', '.lit4', '.lit8']);
+
+/** What a data section holds: constants (`rodata`), initialised writable data (`data`) or zeroed
+ *  writable data (`bss`). */
+export type DataSectionKind = 'rodata' | 'data' | 'bss';
+const WRITABLE_DATA_SECTIONS: Readonly<Record<string, DataSectionKind>> = {
+  '.data': 'data',
+  '.sdata': 'data',
+  '.bss': 'bss',
+  '.sbss': 'bss',
+};
+/** THE ONE ANSWER TO "DOES THIS SECTION HOLD CONSTANTS": read-only data by `READ_ONLY_DATA_SECTIONS`,
+ *  the writable sections every compiler here emits (`.data`, `.sdata`, `.bss`, `.sbss`), and
+ *  undefined for a section neither table places. A caller treats undefined as unknown, neither a
+ *  constant nor known writable, and refuses whatever depends on telling them apart. */
+export const dataSectionKind = (section: string): DataSectionKind | undefined =>
+  READ_ONLY_DATA_SECTIONS.has(section) ? 'rodata' : WRITABLE_DATA_SECTIONS[section];
+
+/** A constant's bits, as the hex digits of its value (8 for 4 bytes, 16 for 8, as `ir/float-bits.ts`
+ *  spells an `fconst`), or why the object does not hand them over: the clause completes a sentence
+ *  about the constant (`'@193' <refused>`). */
+export type ConstantBits = { bits: string } | { refused: string };
+
+/** THE BYTES OF A CONSTANT, read out of the object: the `bytes` (4 or 8) at `offset` of `section`, in
+ *  the object's byte order. ISA-neutral: a frontend locates the constant (PowerPC by its pool
+ *  symbol, `readConstantSymbol`; MIPS by a section-relative `%lo`), and this answers what it holds.
+ *  Fail-closed, so a value it returns is the one the program reads:
+ *   - the section is read-only data (`READ_ONLY_DATA_SECTIONS`), and its bytes are in hand; a section
+ *     `dataSectionKind` does not place refuses as unknown, not as writable;
+ *   - the constant lies wholly inside them;
+ *   - no relocation lands in it: a relocated word is an address the linker writes, and its printed
+ *     bytes are the placeholder. */
+export function readConstant(ad: AsmData, section: string, offset: number, bytes: 4 | 8): ConstantBits {
+  const kind = dataSectionKind(section);
+  if (kind === undefined) {
+    return { refused: `lies in '${section}', which no table here places as read-only or writable data` };
+  }
+  if (kind !== 'rodata') {
+    return { refused: `lies in '${section}', which is not read-only data, so its bytes are only an initial value` };
+  }
+  const sec = ad.sections.get(section);
+  if (sec === undefined) {
+    return { refused: `lies in '${section}', whose bytes are not in the object data this lift was given` };
+  }
+  if (offset < 0 || offset + bytes > sec.length) {
+    return { refused: `lies at ${section}+0x${offset.toString(16)}, past the ${sec.length} bytes of that section` };
+  }
+  const reloc = ad.relocs.find((r) => r.section === section && r.offset >= offset && r.offset < offset + bytes);
+  if (reloc !== undefined) {
+    return { refused: `holds a relocation against '${reloc.sym}', an address the linker writes and not a constant` };
+  }
+  const word = (k: number) => singleBits(readU32(sec, offset + k, ad.bigEndian));
+  if (bytes === 4) {
+    return { bits: word(0) };
+  }
+  // the high word is the first in a big-endian object and the second in a little-endian one
+  return { bits: ad.bigEndian ? word(0) + word(4) : word(4) + word(0) };
+}
+
+/** The constant a symbol names, read whole: the symbol must be in the object's table and exactly
+ *  `bytes` long, so the access reads the whole object it names and nothing past it. */
+export function readConstantSymbol(ad: AsmData, sym: string, bytes: 4 | 8): ConstantBits {
+  const s = ad.symbols.get(sym);
+  if (s === undefined) {
+    return { refused: "is not in the object's symbol table this lift was given" };
+  }
+  if (s.size !== bytes) {
+    return { refused: `is ${s.size} bytes, and the access reads ${bytes}` };
+  }
+  return readConstant(ad, s.section, s.value, bytes);
 }

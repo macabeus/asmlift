@@ -2887,11 +2887,11 @@ function liftOnce(
       } else {
         const v = read(ins.ops[0]);
         const literal = singleLiteral(fpType, constantWord(v), target.compilerBehaviors);
-        if (literal !== null) {
-          ops.push(literal);
-          literalWords.set(literal.results[0], v);
+        if ('op' in literal) {
+          ops.push(literal.op);
+          literalWords.set(literal.op.results[0], v);
           literalMoves.add(ins);
-          write(keys[0], literal.results[0]);
+          write(keys[0], literal.op.results[0]);
           return;
         }
         movedIn.add(v);

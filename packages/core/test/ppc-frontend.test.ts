@@ -1171,7 +1171,9 @@ describe('PPC-WIDEN frontend (calls, frame transparency, rlwinm extract, CTR loo
       '0:\tlis     r4,0\n\t\t\t2: R_PPC_ADDR16_HA\tgTable\n4:\taddi    r4,r4,0\n\t\t\t6: R_PPC_ADDR16_LO\tgTable\n' +
       '8:\taddi    r3,r4,0\nc:\tb       10 <mv+0x10>\n10:\tblr\n';
     const src = decompile('mv', `0 <mv>:\n${asm}`, PPC_MWCC).source;
-    expect(src).toContain('return &gTable;');
+    // cast: mwcc's C refuses the implicit pointer-to-integer conversion of the return
+    // (`strictPointerConversions`)
+    expect(src).toContain('return (s32)&gTable;');
     expect(src).not.toContain('+ 0');
     expect(dis('mvp', '0:\taddi    r4,r3,0\n4:\tlwz     r3,4(r4)\n8:\tblr\n')).toBe(
       's32 mvp(s32 *a0) {\n    return a0[1];\n}\n',

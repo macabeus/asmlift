@@ -15,6 +15,7 @@ import { pruneDeadParams } from '../ir/simplify';
 import { type IrType, T, typeEquals, typeToString } from '../ir/types';
 import { declaresAggregateReturn, declaresVoidReturn, floatingSpelling, isFloatingSpelling } from '../proto';
 import type { CompilerBehaviors, TargetDescription } from '../target';
+import type { ConstantBits } from './asmdata';
 import { computedOnlyToReturn } from './dead-reads';
 import { FrontendUnsupportedError } from './errors';
 import type { OwnDeclaration } from './frontend';
@@ -84,11 +85,13 @@ export interface FpAccess {
 }
 
 /** THE FLOAT LOAD AND STORE THE FPU FRONTENDS ARE TO BUILD (frontend/mips.ts, frontend/ppc.ts), so
- *  the two build one op under one set of refusals. NO FRONTEND CALLS IT YET: both still refuse every
- *  float load and store as an unmodelled instruction, and this is the contract their decode is
- *  written against. The frontend decodes the mnemonic and resolves the address; this builds the
- *  `load` or `store` of a float at the access's width, which `ir/verify.ts` rule 4 admits, and
- *  refuses where the float is not the one the function computes on:
+ *  the two build one op under one set of refusals. PowerPC decodes its displacement loads and stores
+ *  through it (frontend/ppc.ts), save a load of a read-only constant, which is the literal its bytes
+ *  spell and no load (`constantLiteral`); MIPS still refuses every float load and store as an
+ *  unmodelled instruction, and this is the contract its decode is written against. The frontend
+ *  decodes the mnemonic and resolves the address; this builds the `load` or `store` of a float at
+ *  the access's width, which `ir/verify.ts` rule 4 admits, and refuses where the float is not the
+ *  one the function computes on:
  *
  *   - the access's precision is not the function's (`fpType`, `fpPrecision`): a `lwc1` in a
  *     function computing in double is how a double moves as two words, and a word half of a double
@@ -151,7 +154,11 @@ export function fpMemoryOp(name: string, fpType: IrType | null, access: FpAccess
   return mkOp('store', { operands: [base, value], attrs: { off, width: bytes } });
 }
 
-/** A CONSTANT WORD MOVED INTO AN FPU REGISTER, as the single literal it is, or null where it stays a
+/** A single literal (`op`, the `fconst`), or why the word is none (`refused`): a clause that follows,
+ *  after a comma, a sentence naming the word (`'lfs' at 0x8 reads the pool entry '@5', <refused>`). */
+export type SingleLiteral = { op: Op } | { refused: string };
+
+/** A CONSTANT WORD MOVED INTO AN FPU REGISTER, as the single literal it is, or why it stays a
  *  word. A compiler builds a float constant in the integer file and moves it over: IDO 7.1 spells
  *  `1.0f` as `lui at,0x3f80; mtc1 at,$fN` (a single whose low half is zero) and `0.0f` as `mtc1
  *  zero,$fN`, GCC 2.7.2 and KMC every single as `lui` (+`ori`) and `mtc1` (COMPILED at each
@@ -172,22 +179,53 @@ export function fpMemoryOp(name: string, fpType: IrType | null, access: FpAccess
  *   - the single is finite: NaN and the infinities have no C literal.
  *
  *  A frontend that reads the register back as a word (`mfc1`, `cvt.s.w`) is to read the word, not
- *  the literal: the literal is what a FLOAT read finds there. */
+ *  the literal: the literal is what a FLOAT read finds there. Where it is no literal, `refused` says
+ *  which of these failed (`SingleLiteral`), so a caller that refuses names the one reason that holds
+ *  and not a guess at it. */
 export function singleLiteral(
   fpType: IrType | null,
   word: number | undefined,
   behaviors: TargetDescription['compilerBehaviors'],
-): Op | null {
-  if (
-    word === undefined ||
-    fpType === null ||
-    !typeEquals(fpType, T.f32()) ||
-    behaviors.roundTripsFloatLiterals !== true
-  ) {
-    return null;
+): SingleLiteral {
+  if (word === undefined) {
+    return { refused: 'and the word is not a constant — a word computed at run time is no literal' };
+  }
+  if (fpType === null) {
+    return { refused: 'in a function that computes in no one precision — not modelled' };
+  }
+  if (!typeEquals(fpType, T.f32())) {
+    return { refused: `as a single in a function that computes in ${typeToString(fpType)} — not modelled` };
+  }
+  if (behaviors.roundTripsFloatLiterals !== true) {
+    return {
+      refused: "and this compiler is not measured to read a single literal's spelling back as the same single",
+    };
   }
   const bits = singleBits(word);
-  return spellsAsFloatLiteral(bits) ? mkOp('fconst', { results: [mkValue(T.f32())], attrs: { bits } }) : null;
+  return spellsAsFloatLiteral(bits)
+    ? { op: mkOp('fconst', { results: [mkValue(T.f32())], attrs: { bits } }) }
+    : { refused: `whose bits 0x${bits} are a NaN or an infinity, which no C literal spells` };
+}
+
+/** A FLOAT LOAD OF A READ-ONLY CONSTANT, as the literal its bytes spell (`singleLiteral`), or why it
+ *  is none. The frontend locates the constant and reads it (frontend/asmdata.ts `readConstant`, or
+ *  `readConstantSymbol` for a PowerPC pool entry, into `read`), and refuses what is its own to
+ *  refuse (a read into the middle of the constant, a call beside it); this is the part every FPU
+ *  frontend shares. A `bytes`-8 load refuses: a double literal read out of data is not built. A
+ *  constant whose bytes the object does not hand over refuses with `read`'s reason. */
+export function constantLiteral(
+  fpType: IrType | null,
+  bytes: 4 | 8,
+  read: ConstantBits,
+  behaviors: TargetDescription['compilerBehaviors'],
+): SingleLiteral {
+  if (bytes !== 4) {
+    return { refused: 'as a double, and a double literal read out of read-only data is not built' };
+  }
+  if ('refused' in read) {
+    return { refused: `which ${read.refused}` };
+  }
+  return singleLiteral(fpType, Number.parseInt(read.bits, 16), behaviors);
 }
 
 /** THE ARGUMENT SLOTS OF BOTH REGISTER FILES, as the one `ArgSlots` the MIPS and PowerPC frontends
@@ -370,8 +408,8 @@ const FLOAT_IN_FILE: ReadonlySet<string> = new Set([...FLOAT_OPS, ...Object.keys
 
 /** Whether a float this function holds can LEAVE THE FPU FILE, or enter it as no float op's result:
  *  some op other than float arithmetic, a conversion between the precisions or a `ret` reads one —
- *  a compare or a conversion into the integer file, and (once decoded) a store to memory, the frame
- *  included (`fpMemoryOp`), or a call argument — or some op outside
+ *  a compare or a conversion into the integer file, a store to memory, the frame included
+ *  (`fpMemoryOp`; PowerPC decodes one, MIPS not yet), or a call argument — or some op outside
  *  `DELETABLE_FLOAT_WORK` writes one: a `load`, a `call` to a callee declared to return a float, and
  *  whatever op comes to write a float next, which falls on this side unless it is added there. A
  *  join is no reader: an edge passes a float to a float parameter (`refuseFpWordCrossings`).

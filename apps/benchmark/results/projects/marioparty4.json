@@ -110,17 +110,48 @@
       "asmlift": {
         "decompiler": "asmlift",
         "symbolMap": true,
-        "outcome": "declined",
-        "source": "/* asmlift could not decompile 'BoardCharWheelSpeedSet' — lift: cannot lift 'BoardCharWheelSpeedSet': 'lfs' at 0x1b8 names an anonymous constant pool entry ('@315') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   000001b8 <BoardCharWheelSpeedSet>: */\n/*    1b8:\tlfs     f0,0(0) */\n/*   \t\t\t1b8: R_PPC_EMB_SDA21\t@315 */\n/*    1bc:\tfcmpo   cr0,f1,f0 */\n/*    1c0:\tcror    eq,lt,eq */\n/*    1c4:\tbne-    1cc <BoardCharWheelSpeedSet+0x14> */\n/*    1c8:\tlfs     f1,0(0) */\n/*   \t\t\t1c8: R_PPC_EMB_SDA21\t@286 */\n/*    1cc:\tstfs    f1,0(0) */\n/*   \t\t\t1cc: R_PPC_EMB_SDA21\twheelSpeed */\n/*    1d0:\tblr */\nvoid BoardCharWheelSpeedSet(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'BoardCharWheelSpeedSet': 'lfs' at 0x1b8 names an anonymous constant pool entry ('@315') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it\");\n}\n",
-        "score": null,
-        "maxScore": null,
+        "winnerVariations": [
+          "unsigned"
+        ],
+        "fanSize": 5,
+        "fanVariations": {
+          "unsigned": {
+            "candidates": 5
+          },
+          "flip-join": {
+            "candidates": 2
+          },
+          "fresh-merge": {
+            "candidates": 4
+          },
+          "unmerge": {
+            "candidates": 2
+          }
+        },
+        "rankSeconds": 0.14,
+        "symbolsUsed": [
+          {
+            "name": "wheelSpeed"
+          }
+        ],
+        "outcome": "match",
+        "source": "void BoardCharWheelSpeedSet(float a0) {\n    if (a0 <= 0.0f) a0 = 18.0f;\n    wheelSpeed = a0;\n    return;\n}\n",
+        "score": 0,
+        "maxScore": 7,
         "compileErrors": null,
+        "breakdown": {
+          "insert": 0,
+          "delete": 0,
+          "replace": 0,
+          "opMismatch": 0,
+          "argMismatch": 0
+        },
         "quality": {
-          "score": 88,
-          "lines": 18,
+          "score": 100,
+          "lines": 5,
           "gotos": 0,
-          "casts": 1,
-          "unkGlue": 1,
+          "casts": 0,
+          "unkGlue": 0,
           "rawMem": 0,
           "addrDeref": 0,
           "habits": {
@@ -131,18 +162,15 @@
             "decimalMasks": 0,
             "incrStmts": 0,
             "compoundStmts": 0,
-            "voidTail": 0,
+            "voidTail": 1,
             "elseAfterReturn": 0,
             "callNeZero": 0,
             "localGaps": 0,
             "unusedLocals": 0,
-            "placeholderParams": 0,
+            "placeholderParams": 1,
             "genericCounters": 0
           }
-        },
-        "errorMarkers": [
-          "lift: cannot lift 'BoardCharWheelSpeedSet': 'lfs' at 0x1b8 names an anonymous constant pool entry ('@315') — the compiler generated that name for a literal it has no declaration for, so no C source can refe"
-        ]
+        }
       },
       "m2c": {
         "decompiler": "m2c",
@@ -184,19 +212,7 @@
           }
         }
       },
-      "gapSize": {
-        "decompiler": "m2c",
-        "score": 10,
-        "maxScore": 14,
-        "ratio": 0.7142857142857143,
-        "kinds": {
-          "insert": 7,
-          "delete": 0,
-          "replace": 0,
-          "opMismatch": 0,
-          "argMismatch": 3
-        }
-      },
+      "gapSize": null,
       "scripts": {
         "m2c": "#!/usr/bin/env bash\n# Reproduce m2c on `BoardCharWheelSpeedSet` — benchmark function marioparty4:BoardCharWheelSpeedSet:mwcc_247_107.\nset -euo pipefail\n\n# m2c checkout (https://github.com/matt-kempster/m2c); the benchmark pins commit 708d2d2:\n#   git clone https://github.com/matt-kempster/m2c && git -C m2c checkout 708d2d2cb2698f091a92492b328f73b24209f72d\nM2C_PATH='/path/to/m2c'\n# asmlift checkout — this function's context is the project's own vendored preprocessor\n# output, stored in the repo (referenced rather than embedded — it can be hundreds of KB):\nASMLIFT_PATH='/path/to/asmlift'\n\n# The benchmark's objdump→GNU-as normalization of this function's disassembly (m2c cannot\n# read raw objdump), including the jump-table/const data sections recovered from the target\n# object — the exact text the benchmark fed m2c.\ncat > in.s <<'ASM_INPUT'\nglabel BoardCharWheelSpeedSet\n    lfs     f0,data_315@sda21(r2)\n    fcmpo   cr0,f1,f0\n    cror    2,0,2\n    bne-     .L1cc\n    lfs     f1,data_286@sda21(r2)\n.L1cc:\n    stfs    f1,wheelSpeed@sda21(r13)\n    blr\n.rodata\nglabel data_315\n.word 0x0\n.rodata\nglabel data_286\n.word 0x41900000\nASM_INPUT\n\n# The project context the benchmark passed via --context: the VERBATIM vendored blob — this\n# function's translation unit run through the project's own preprocessor without the function, and\n# nothing added (where that preprocessor is CodeWarrior's, every other function body is removed too,\n# because m2c reads only declarations and cannot parse CodeWarrior's inline asm). How much that is\n# varies by project (a full header tree for some, a handful of typedefs for others); the file below\n# is the exact bytes, so read it rather than this comment.\ngunzip -kc \"$ASMLIFT_PATH/apps/benchmark/dataset/real/tu/marioparty4/ctx-5a094fe9b5b3.i.gz\" > ctx.h\n\nargs=(\n  --target ppc-mwcc-c     # ISA + compiler dialect (selects m2c's code-shape assumptions)\n  --function BoardCharWheelSpeedSet # the symbol to decompile from in.s\n  --context ctx.h         # the project context header written above\n  --no-cache              # bypass m2c's on-disk cache — always a fresh run\n)\npython3 \"$M2C_PATH/m2c.py\" \"${args[@]}\" in.s\n",
         "asmlift": "#!/usr/bin/env bash\n# Reproduce asmlift on `BoardCharWheelSpeedSet` — benchmark function marioparty4:BoardCharWheelSpeedSet:mwcc_247_107.\nset -euo pipefail\n\n# asmlift checkout — run `pnpm install` there once, with this function's toolchain available\n# (`pnpm bench setup` fetches bench-owned toolchains + pinned project checkouts;\n# apps/benchmark/README lists the env-var overrides; .github/workflows/benchmark.yml shows a\n# complete from-scratch setup):\nASMLIFT_PATH='/path/to/asmlift'\n\n# This function's decomp project — the PINNED benchmark branch (provenance base + one\n# integration commit). Not needed to run this script (inputs are embedded/vendored); to\n# rebuild the project itself:\n#   git clone --branch asmlift-benchmark https://github.com/macabeus/marioparty4.git marioparty4\n#   make -C marioparty4\n# SYMBOLS: this row ran WITH the project's symbol map (names + declaration shapes derived\n# from the ELF its decomp.yaml names), vendored at apps/benchmark/dataset/real/tu/marioparty4/symbols.json.gz\n#   sha256 of the decompressed map JSON: e02e954674a91f87a2ecfac9e3c574041c338c962f73f070cf7ef07058c167f3\n# Set PROJECT_PATH to your BUILT checkout of the project above (clone recipe in the comments);\n# step 1 then points the scoring config at the checkout's decomp.yaml (tools.asmlift.elf) —\n# the CLI loads the same map, so this run reproduces the row's named spellings. A missing\n# checkout/ELF warns and runs map-less (output may then differ from the row).\nPROJECT_PATH='/path/to/marioparty4'\n\n# ── Step 1: scoring inputs ───────────────────────────────────────────────────\n# Builds this function's target object (content-cached) and writes a decomp.yaml whose compile\n# command is the benchmark's own toolchain invocation — what --score-against compiles with. That\n# command carries the flags the target and every candidate compile with, and step 1 prints them:\n# the flags of this function's unit, copied from the project's build.\n# --project-root grafts the checkout's tools.asmlift.elf (the symbol map) into that decomp.yaml.\n# (progress goes to stderr so the script's stdout stays purely the decompiled source)\npnpm --dir \"$ASMLIFT_PATH\" bench target marioparty4:BoardCharWheelSpeedSet:mwcc_247_107 --out \"$PWD\" --project-root \"$PROJECT_PATH\" 1>&2\n\n# ── Step 2: the input the benchmark fed asmlift, verbatim ────────────────────\n# The exact `objdump -d --no-show-raw-insn` text.\ncat > in.asm <<'ASM_INPUT'\n\ntarget.o:     file format elf32-powerpc\n\n\nDisassembly of section .text:\n\n000001b8 <BoardCharWheelSpeedSet>:\n 1b8:\tlfs     f0,0(0)\n\t\t\t1b8: R_PPC_EMB_SDA21\t@315\n 1bc:\tfcmpo   cr0,f1,f0\n 1c0:\tcror    eq,lt,eq\n 1c4:\tbne-    1cc <BoardCharWheelSpeedSet+0x14>\n 1c8:\tlfs     f1,0(0)\n\t\t\t1c8: R_PPC_EMB_SDA21\t@286\n 1cc:\tstfs    f1,0(0)\n\t\t\t1cc: R_PPC_EMB_SDA21\twheelSpeed\n 1d0:\tblr\nASM_INPUT\n\n# The target object's objdump -s -r -t dump — the data sections (jump tables, anonymous\n# constants) the text-only disassembly lacks; the benchmark recovered them from the object.\ncat > dump.txt <<'DUMP_INPUT'\n\ntarget.o:     file format elf32-powerpc\n\nSYMBOL TABLE:\n00000000 l    df *ABS*\t00000000 u.c\n00000000 l    d  .text\t00000000 .text\n00000000 l    d  .data\t00000000 .data\n00000000 l    d  .sdata\t00000000 .sdata\n00000000 l    d  .sbss\t00000000 .sbss\n00000000 l    d  .sdata2\t00000000 .sdata2\n00000000 l     O .sdata\t00000001 wheelPos\n00000002 l     O .sdata\t00000002 wheelSprGrp\n00000004 l     O .sdata\t00000004 wheelFXStat\n00000000 l     O .data\t00000028 wheelSprTbl\n00000028 l     O .data\t0000000e wheelSprPrio\n00000038 l     O .data\t00000020 wheelCharIconTbl\n00000000 l     O .sbss\t00000004 charWheelObj\n00000010 l     O .sbss\t00000004 wheelSpeed\n00000010 l     O .sdata2\t00000004 @286\n00000000 l       *UND*\t00000000 ExecCharWheel\n00000018 l     O .sbss\t00000004 wheelChars\n00000014 l     O .sdata2\t00000004 @315\n00000004 l     O .sbss\t00000002 targetF\n00000008 l     O .sbss\t00000004 angleOfs\n0000000c l     O .sbss\t00000002 targetVal\n00000014 l     O .sbss\t00000002 wheelTimer\n00000016 l     O .sbss\t00000002 comDelay\n00000000  w    O .sdata2\t00000008 _half$localstatic3$sqrtf\n00000008  w    O .sdata2\t00000008 _three$localstatic4$sqrtf\n00000000         *UND*\t00000000 boardObjMan\n00000000         *UND*\t00000000 GWPlayer\n00000000         *UND*\t00000000 omAddObjEx\n00000000 g     F .text\t0000011c BoardCharWheelInit\n0000011c g     F .text\t00000034 BoardCharWheelCheck\n00000000         *UND*\t00000000 HuPrcVSleep\n00000150 g     F .text\t00000050 BoardCharWheelWait\n000001a0 g     F .text\t00000018 BoardCharWheelResultGet\n000001b8 g     F .text\t0000001c BoardCharWheelSpeedSet\n\n\nRELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n000001b8 R_PPC_EMB_SDA21   @315\n000001c8 R_PPC_EMB_SDA21   @286\n000001cc R_PPC_EMB_SDA21   wheelSpeed\n\n\nContents of section .text:\n 01b0 7c630774 4e800020 c0000000 fc010040  |c.tN.. .......@\n 01c0 4c401382 40820008 c0200000 d0200000  L@..@.... ... ..\n 01d0 4e800020                             N..             \nContents of section .data:\n 0000 00070036 00070038 00070038 00070038  ...6...8...8...8\n 0010 00070037 00070037 00070037 00070037  ...7...7...7...7\n 0020 0007003a 00070039 3c505050 50505050  ...:...9<PPPPPPP\n 0030 141e4646 46460000 0007003b 0007003c  ..FFFF.....;...<\n 0040 0007003d 0007003e 0007003f 00070040  ...=...>...?...@\n 0050 00070041 00070042                    ...A...B        \nContents of section .sdata:\n 0000 ff00ffff ffffffff                    ........        \nContents of section .sdata2:\n 0000 3fe00000 00000000 40080000 00000000  ?.......@.......\n 0010 41900000 00000000                    A.......        \nContents of section .comment:\n 0000 436f6465 57617272 696f720a 02040701  CodeWarrior.....\n 0010 01020016 2c000000 00000000 00000000  ....,...........\n 0020 00000000 00000000 00000000 00000000  ................\n 0030 00000000 00000001 00000000 00000004  ................\n 0040 00000000 00000008 00000000 00000008  ................\n 0050 00000000 00000008 00000000 00000008  ................\n 0060 00000000 00000001 00000000 00000002  ................\n 0070 00000000 00000004 00000000 00000004  ................\n 0080 00000000 00000001 00000000 00000004  ................\n 0090 00000000 00000004 00000000 00000004  ................\n 00a0 00000000 00000004 00000000 00000000  ................\n 00b0 00000000 00000001 00000000 00000004  ................\n 00c0 00000000 00000002 00000000 00000004  ................\n 00d0 00000000 00000002 00000000 00000002  ................\n 00e0 00000000 00000002 00000000 00000008  ................\n 00f0 0d000000 00000008 0d000000 00000000  ................\n 0100 00000000 00000000 00000000 00000000  ................\n 0110 00000000 00000004 00000000 00000004  ................\n 0120 00000000 00000000 00000000 00000004  ................\n 0130 00000000 00000004 00000000 00000004  ................\n 0140 00000000                             ....\nDUMP_INPUT\n\n# The prototypes the benchmark fed asmlift: its callees' arities, void-ness and declared types.\ncat > proto.json <<'PROTO_INPUT'\n{\n  \"BoardCharWheelInit\": {\n    \"returns\": \"s32\",\n    \"params\": [\n      \"s32\",\n      \"s32\"\n    ]\n  },\n  \"BoardCharWheelCheck\": {\n    \"returns\": \"int\",\n    \"params\": []\n  },\n  \"BoardCharWheelWait\": {\n    \"returnsVoid\": true,\n    \"params\": []\n  },\n  \"BoardCharWheelResultGet\": {\n    \"returns\": \"s32\",\n    \"params\": []\n  },\n  \"HuPrcVSleep\": {\n    \"returnsVoid\": true\n  },\n  \"omAddObjEx\": {\n    \"returns\": \"struct omObj_s *\",\n    \"params\": [\n      \"HUPROCESS *\",\n      \"s16\",\n      \"u16\",\n      \"u16\",\n      \"s16\",\n      \"void (*)(OMOBJ *obj)\"\n    ]\n  },\n  \"ExecCharWheel\": {\n    \"returnsVoid\": true,\n    \"params\": [\n      \"struct omObj_s *\"\n    ]\n  },\n  \"BoardCharWheelSpeedSet\": {\n    \"returnsVoid\": true\n  }\n}\nPROTO_INPUT\n\n# The project declarations the benchmark lifted this row against (asmlift's --context): the row's\n# vendored unit context, VERBATIM. What it declares decides spellings, e.g. a member of a struct\n# array the project declares is spelled through that array. It is not always the scoring rung\n# step 1 writes as ctx.i, which can be smaller.\ngunzip -kc \"$ASMLIFT_PATH/apps/benchmark/dataset/real/tu/marioparty4/ctx-a1cbe8be1592.i.gz\" > declarations.i\n\n# ── Step 3: decompile + benchmark-grade scoring ──────────────────────────────\n# (real tier: candidates are scored INSIDE a project context — step 1 materializes ONE rung of\n# the benchmark's escalation ladder next to target.o as ctx.i, and the generated decomp.yaml\n# concatenates it ahead of every candidate. That rung is the one THIS ROW'S PUBLISHED SOURCE\n# stops at — the richest rung on a row asmlift declined — while the harness escalates PER\n# CANDIDATE. So this reproduces the row; it does not reproduce a CHANGED asmlift, whose new\n# candidate may name a project type this rung does not declare. See docs/ranked-repro.md,\n# \"What this vehicle does NOT reproduce\".)\nargs=(\n  in.asm                  # input: the disassembly text above\n  --target mwcc_247_107   # frontend + target description (ISA, calling convention, compiler idioms)\n  --name BoardCharWheelSpeedSet # the symbol to decompile (multi-function input selects by name)\n  --asm-data dump.txt     # the data sections above (jump-table/const recovery)\n  --proto proto.json      # the prototype hints above (callee arities / void-ness)\n  --config decomp.yaml    # the compile command from step 1\n  --context declarations.i # the project declarations above\n  --score-against target.o # rank the candidates, objdiff-score each; exit 0 only on byte-exact\n)\n# the checkout's own asmlift bin — the BUILT bundle, not the repo's TypeScript sources run\n# through a loader. That build output is gitignored, so a fresh clone's first `pnpm install`\n# cannot create this link (it warns `Failed to create bin … ENOENT` and skips it): run\n# `pnpm --filter @asmlift/cli build` in the checkout, then `pnpm install` again.\n\"$ASMLIFT_PATH/node_modules/.bin/asmlift\" \"${args[@]}\"\n"
@@ -1335,7 +1351,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.12,
+        "rankSeconds": 0.13,
         "symbolsUsed": [
           {
             "name": "boardRandSeed"
@@ -2993,7 +3009,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.23,
+        "rankSeconds": 0.24,
         "symbolsUsed": [
           {
             "name": "charSelProhibitF"
@@ -3366,7 +3382,7 @@
         },
         "fanNotCompiled": 3,
         "fanNotCompiledDigest": "9f65780d7adeb5f0",
-        "rankSeconds": 0.38,
+        "rankSeconds": 0.37,
         "source": "void ExecState(s32 *object) {\n    s32 *v0;\n    s32 v1;\n    v0 = (s32 *)object[23];\n    switch (object[4]) {\n        case 0:\n            object[4] = 1;\n        case 1:\n            WipeCreate(1, -1, 60);\n            object[4] = 2;\n            return;\n        case 2:\n            if ((WipeStatGet() & 0xff) != 0 || ((s32 *)v0[0])[8] != 0) break;\n            OptionRoomExecModeSet(optionRoom, 1);\n            object[4] = 3;\n        case 3:\n            if (OptionRoomExecModeGet(optionRoom)) break;\n            object[4] = 4;\n        case 4:\n            OptionWinAnimIn((void *)v0[0]);\n            OptionWinMesSet((void *)v0[0], 3080359);\n            object[4] = 5;\n        case 5:\n            if (((s32 *)v0[0])[8] != 0) break;\n            OptionWinChoiceSet((void *)v0[0], 1);\n            object[4] = 6;\n        case 6:\n            if (((s32 *)v0[0])[8] == 0) {\n                OptionWinAnimOut((void *)v0[0]);\n                if (((s32 *)v0[0])[7] == 0) {\n                    v0[1] = 0;\n                    object[4] = 7;\n                    return;\n                } else {\n                    object[4] = 2;\n                    return;\n                }\n            }\n            break;\n        case 7:\n            object[4] = 8;\n            v0[1] = 0;\n        case 8:\n            if (((s32 *)v0[0])[8] == 0) {\n                v1 = v0[1];\n                v0[1] = v1 + 1;\n                if (v1 >= 60) {\n                    omSysExitReq = 1;\n                    return;\n                }\n            }\n            break;\n    }\n}\n",
         "score": null,
         "maxScore": null,
@@ -4604,7 +4620,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.26,
+        "rankSeconds": 0.32,
         "symbolsUsed": [
           {
             "name": "lbl_1_bss_160"
@@ -6396,7 +6412,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.51,
+        "rankSeconds": 0.47,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void fn_1_1F84(u8 *a0, s32 a1, s32 a2) {\n    s32 i;\n    u8 *v0;\n    if (a2 > 0) {\n        i = a2;\n        v0 = a0;\n        while (i != 0) {\n            *v0 = a1 & 0xff;\n            i = i + -1;\n            v0 = v0 + 1;\n        }\n    }\n    return;\n}\n",
@@ -6919,7 +6935,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.17,
+        "rankSeconds": 0.15,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 fn_1_233C(s16 *arg0) {\n    s32 i;\n    i = 0;\n    while (i < *arg0) {\n        if (*(s32 *)(s16 *)((u8 *)arg0 + ((i << 2) + 80)) != 0 && ((u32)*(u8 *)(*(s32 *)(s16 *)((u8 *)arg0 + ((i << 2) + 80)) + 76) >> 5 & 1 & 0xff) != 0) {\n            return 0;\n        } else {\n            i = i + 1;\n        }\n    }\n    return 1;\n}\n",
@@ -7744,7 +7760,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.2,
+        "rankSeconds": 0.17,
         "symbolsUsed": [
           {
             "name": "lbl_1_bss_158"
@@ -7945,7 +7961,7 @@
             "candidates": 3
           }
         },
-        "rankSeconds": 0.27,
+        "rankSeconds": 0.24,
         "symbolsUsed": [
           {
             "name": "lbl_1_bss_28"
@@ -12440,7 +12456,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'fn_1_5D3C' — lift: cannot lift 'fn_1_5D3C': 'lis' at 0x5d80 names an anonymous constant pool entry ('@462') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00005d3c <fn_1_5D3C>: */\n/*       5d3c:\tstwu    r1,-16(r1) */\n/*       5d40:\tstw     r31,12(r1) */\n/*       5d44:\tstw     r30,8(r1) */\n/*       5d48:\tlwz     r5,152(r3) */\n/*       5d4c:\tlwz     r0,264(r3) */\n/*       5d50:\tmulli   r0,r0,20 */\n/*       5d54:\tadd     r30,r5,r0 */\n/*       5d58:\tslwi    r6,r30,4 */\n/*       5d5c:\tlis     r5,0 */\n/*   \t\t\t5d5e: R_PPC_ADDR16_HA\tlbl_1_bss_AC */\n/*       5d60:\taddi    r0,r5,0 */\n/*   \t\t\t5d62: R_PPC_ADDR16_LO\tlbl_1_bss_AC */\n/*       5d64:\tadd     r31,r0,r6 */\n/*       5d68:\tlwz     r5,0(r4) */\n/*       5d6c:\tlwz     r0,4(r4) */\n/*       5d70:\tstw     r5,0(r31) */\n/*       5d74:\tstw     r0,4(r31) */\n/*       5d78:\tlwz     r0,8(r4) */\n/*       5d7c:\tstw     r0,8(r31) */\n/*       5d80:\tlis     r5,0 */\n/*   \t\t\t5d82: R_PPC_ADDR16_HA\t@462 */\n/*       5d84:\taddi    r5,r5,0 */\n/*   \t\t\t5d86: R_PPC_ADDR16_LO\t@462 */\n/*       5d88:\tlfs     f0,0(r5) */\n/*       5d8c:\tstfs    f0,12(r31) */\n/*       5d90:\tlwz     r5,152(r3) */\n/*       5d94:\taddi    r6,r5,1 */\n/*       5d98:\tlis     r5,26214 */\n/*       5d9c:\taddi    r5,r5,26215 */\n/*       5da0:\tmulhw   r0,r5,r6 */\n/*       5da4:\tsrawi   r0,r0,3 */\n/*       5da8:\tsrwi    r5,r0,31 */\n/*       5dac:\tadd     r0,r0,r5 */\n/*       5db0:\tmulli   r0,r0,20 */\n/*       5db4:\tsubf    r0,r0,r6 */\n/*       5db8:\tstw     r0,152(r3) */\n/*       5dbc:\tlwz     r31,12(r1) */\n/*       5dc0:\tlwz     r30,8(r1) */\n/*       5dc4:\taddi    r1,r1,16 */\n/*       5dc8:\tblr */\nvoid fn_1_5D3C(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'fn_1_5D3C': 'lis' at 0x5d80 names an anonymous constant pool entry ('@462') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it\");\n}\n",
+        "source": "/* asmlift could not decompile 'fn_1_5D3C' — verify: an 'astore' moves a f32 as no element of a f32 array (element 16 bytes, at a member offset) (fn 'fn_1_5D3C', block ^bb0, op 13) */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00005d3c <fn_1_5D3C>: */\n/*       5d3c:\tstwu    r1,-16(r1) */\n/*       5d40:\tstw     r31,12(r1) */\n/*       5d44:\tstw     r30,8(r1) */\n/*       5d48:\tlwz     r5,152(r3) */\n/*       5d4c:\tlwz     r0,264(r3) */\n/*       5d50:\tmulli   r0,r0,20 */\n/*       5d54:\tadd     r30,r5,r0 */\n/*       5d58:\tslwi    r6,r30,4 */\n/*       5d5c:\tlis     r5,0 */\n/*   \t\t\t5d5e: R_PPC_ADDR16_HA\tlbl_1_bss_AC */\n/*       5d60:\taddi    r0,r5,0 */\n/*   \t\t\t5d62: R_PPC_ADDR16_LO\tlbl_1_bss_AC */\n/*       5d64:\tadd     r31,r0,r6 */\n/*       5d68:\tlwz     r5,0(r4) */\n/*       5d6c:\tlwz     r0,4(r4) */\n/*       5d70:\tstw     r5,0(r31) */\n/*       5d74:\tstw     r0,4(r31) */\n/*       5d78:\tlwz     r0,8(r4) */\n/*       5d7c:\tstw     r0,8(r31) */\n/*       5d80:\tlis     r5,0 */\n/*   \t\t\t5d82: R_PPC_ADDR16_HA\t@462 */\n/*       5d84:\taddi    r5,r5,0 */\n/*   \t\t\t5d86: R_PPC_ADDR16_LO\t@462 */\n/*       5d88:\tlfs     f0,0(r5) */\n/*       5d8c:\tstfs    f0,12(r31) */\n/*       5d90:\tlwz     r5,152(r3) */\n/*       5d94:\taddi    r6,r5,1 */\n/*       5d98:\tlis     r5,26214 */\n/*       5d9c:\taddi    r5,r5,26215 */\n/*       5da0:\tmulhw   r0,r5,r6 */\n/*       5da4:\tsrawi   r0,r0,3 */\n/*       5da8:\tsrwi    r5,r0,31 */\n/*       5dac:\tadd     r0,r0,r5 */\n/*       5db0:\tmulli   r0,r0,20 */\n/*       5db4:\tsubf    r0,r0,r6 */\n/*       5db8:\tstw     r0,152(r3) */\n/*       5dbc:\tlwz     r31,12(r1) */\n/*       5dc0:\tlwz     r30,8(r1) */\n/*       5dc4:\taddi    r1,r1,16 */\n/*       5dc8:\tblr */\nvoid fn_1_5D3C(void) {\n    ASMLIFT_ERROR(\"could not decompile (verify): an 'astore' moves a f32 as no element of a f32 array (element 16 bytes, at a member offset) (fn 'fn_1_5D3C', block ^bb0, op 13)\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -12470,7 +12486,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'fn_1_5D3C': 'lis' at 0x5d80 names an anonymous constant pool entry ('@462') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it"
+          "verify: an 'astore' moves a f32 as no element of a f32 array (element 16 bytes, at a member offset) (fn 'fn_1_5D3C', block ^bb0, op 13)"
         ]
       },
       "m2c": {
@@ -12792,7 +12808,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'fn_1_67A4' — lift: cannot lift 'fn_1_67A4': 'lis' at 0x1e5c names an anonymous constant pool entry ('@233') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00001e40 <fn_1_67A4>: */\n/*       1e40:\tstwu    r1,-16(r1) */\n/*       1e44:\tstw     r31,12(r1) */\n/*       1e48:\tslwi    r5,r3,6 */\n/*       1e4c:\tlis     r4,0 */\n/*   \t\t\t1e4e: R_PPC_ADDR16_HA\tlbl_1_bss_C0 */\n/*       1e50:\taddi    r0,r4,0 */\n/*   \t\t\t1e52: R_PPC_ADDR16_LO\tlbl_1_bss_C0 */\n/*       1e54:\tadd     r31,r0,r5 */\n/*       1e58:\tlfs     f1,28(r31) */\n/*       1e5c:\tlis     r4,0 */\n/*   \t\t\t1e5e: R_PPC_ADDR16_HA\t@233 */\n/*       1e60:\taddi    r4,r4,0 */\n/*   \t\t\t1e62: R_PPC_ADDR16_LO\t@233 */\n/*       1e64:\tlfs     f0,0(r4) */\n/*       1e68:\tfcmpo   cr0,f1,f0 */\n/*       1e6c:\tcror    eq,gt,eq */\n/*       1e70:\tmfcr    r0 */\n/*       1e74:\trlwinm  r3,r0,3,31,31 */\n/*       1e78:\tlwz     r31,12(r1) */\n/*       1e7c:\taddi    r1,r1,16 */\n/*       1e80:\tblr */\nvoid fn_1_67A4(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'fn_1_67A4': 'lis' at 0x1e5c names an anonymous constant pool entry ('@233') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it\");\n}\n",
+        "source": "/* asmlift could not decompile 'fn_1_67A4' — verify: an 'aload' moves a f32 as no element of a f32 array (element 64 bytes, at a member offset) (fn 'fn_1_67A4', block ^bb0, op 1) */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00001e40 <fn_1_67A4>: */\n/*       1e40:\tstwu    r1,-16(r1) */\n/*       1e44:\tstw     r31,12(r1) */\n/*       1e48:\tslwi    r5,r3,6 */\n/*       1e4c:\tlis     r4,0 */\n/*   \t\t\t1e4e: R_PPC_ADDR16_HA\tlbl_1_bss_C0 */\n/*       1e50:\taddi    r0,r4,0 */\n/*   \t\t\t1e52: R_PPC_ADDR16_LO\tlbl_1_bss_C0 */\n/*       1e54:\tadd     r31,r0,r5 */\n/*       1e58:\tlfs     f1,28(r31) */\n/*       1e5c:\tlis     r4,0 */\n/*   \t\t\t1e5e: R_PPC_ADDR16_HA\t@233 */\n/*       1e60:\taddi    r4,r4,0 */\n/*   \t\t\t1e62: R_PPC_ADDR16_LO\t@233 */\n/*       1e64:\tlfs     f0,0(r4) */\n/*       1e68:\tfcmpo   cr0,f1,f0 */\n/*       1e6c:\tcror    eq,gt,eq */\n/*       1e70:\tmfcr    r0 */\n/*       1e74:\trlwinm  r3,r0,3,31,31 */\n/*       1e78:\tlwz     r31,12(r1) */\n/*       1e7c:\taddi    r1,r1,16 */\n/*       1e80:\tblr */\nvoid fn_1_67A4(void) {\n    ASMLIFT_ERROR(\"could not decompile (verify): an 'aload' moves a f32 as no element of a f32 array (element 64 bytes, at a member offset) (fn 'fn_1_67A4', block ^bb0, op 1)\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -12822,7 +12838,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'fn_1_67A4': 'lis' at 0x1e5c names an anonymous constant pool entry ('@233') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it"
+          "verify: an 'aload' moves a f32 as no element of a f32 array (element 64 bytes, at a member offset) (fn 'fn_1_67A4', block ^bb0, op 1)"
         ]
       },
       "m2c": {
@@ -14733,7 +14749,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'fn_1_77A4' — lift: cannot lift 'fn_1_77A4': 'lis' at 0x4414 names an anonymous constant pool entry ('@992') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   000043fc <fn_1_77A4>: */\n/*       43fc:\tstwu    r1,-16(r1) */\n/*       4400:\tmflr    r0 */\n/*       4404:\tstw     r0,20(r1) */\n/*       4408:\tsth     r3,8(r1) */\n/*       440c:\tsth     r4,10(r1) */\n/*       4410:\tsth     r5,12(r1) */\n/*       4414:\tlis     r3,0 */\n/*   \t\t\t4416: R_PPC_ADDR16_HA\t@992 */\n/*       4418:\taddi    r3,r3,0 */\n/*   \t\t\t441a: R_PPC_ADDR16_LO\t@992 */\n/*       441c:\tlhz     r4,8(r1) */\n/*       4420:\tlhz     r5,10(r1) */\n/*       4424:\tlhz     r6,12(r1) */\n/*       4428:\tcrclr   4*cr1+eq */\n/*       442c:\tbl      442c <fn_1_77A4+0x30> */\n/*   \t\t\t442c: R_PPC_REL24\tOSReport */\n/*       4430:\tlwz     r0,20(r1) */\n/*       4434:\tmtlr    r0 */\n/*       4438:\taddi    r1,r1,16 */\n/*       443c:\tblr */\nvoid fn_1_77A4(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'fn_1_77A4': 'lis' at 0x4414 names an anonymous constant pool entry ('@992') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it\");\n}\n",
+        "source": "/* asmlift could not decompile 'fn_1_77A4' — lift: cannot lift 'fn_1_77A4 @0x4428': unmodelled effect instruction 'crclr' — no register destination to degrade, and skipping it would silently delete its effect */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   000043fc <fn_1_77A4>: */\n/*       43fc:\tstwu    r1,-16(r1) */\n/*       4400:\tmflr    r0 */\n/*       4404:\tstw     r0,20(r1) */\n/*       4408:\tsth     r3,8(r1) */\n/*       440c:\tsth     r4,10(r1) */\n/*       4410:\tsth     r5,12(r1) */\n/*       4414:\tlis     r3,0 */\n/*   \t\t\t4416: R_PPC_ADDR16_HA\t@992 */\n/*       4418:\taddi    r3,r3,0 */\n/*   \t\t\t441a: R_PPC_ADDR16_LO\t@992 */\n/*       441c:\tlhz     r4,8(r1) */\n/*       4420:\tlhz     r5,10(r1) */\n/*       4424:\tlhz     r6,12(r1) */\n/*       4428:\tcrclr   4*cr1+eq */\n/*       442c:\tbl      442c <fn_1_77A4+0x30> */\n/*   \t\t\t442c: R_PPC_REL24\tOSReport */\n/*       4430:\tlwz     r0,20(r1) */\n/*       4434:\tmtlr    r0 */\n/*       4438:\taddi    r1,r1,16 */\n/*       443c:\tblr */\nvoid fn_1_77A4(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'fn_1_77A4 @0x4428': unmodelled effect instruction 'crclr' — no register destination to degrade, and skipping it would silently delete its effect\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -14763,7 +14779,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'fn_1_77A4': 'lis' at 0x4414 names an anonymous constant pool entry ('@992') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it"
+          "lift: cannot lift 'fn_1_77A4 @0x4428': unmodelled effect instruction 'crclr' — no register destination to degrade, and skipping it would silently delete its effect"
         ]
       },
       "m2c": {
@@ -16312,7 +16328,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'fn_1_83C8' — lift: cannot lift 'fn_1_83C8': 'lis' at 0x1b80 names an anonymous constant pool entry ('@544') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00001b68 <fn_1_83C8>: */\n/*       1b68:\tstwu    r1,-112(r1) */\n/*       1b6c:\tmflr    r0 */\n/*       1b70:\tstw     r0,116(r1) */\n/*       1b74:\taddi    r11,r1,112 */\n/*       1b78:\tbl      1b78 <fn_1_83C8+0x10> */\n/*   \t\t\t1b78: R_PPC_REL24\t_savegpr_27 */\n/*       1b7c:\taddi    r6,r1,4 */\n/*       1b80:\tlis     r4,0 */\n/*   \t\t\t1b82: R_PPC_ADDR16_HA\t@544 */\n/*       1b84:\taddi    r4,r4,0 */\n/*   \t\t\t1b86: R_PPC_ADDR16_LO\t@544 */\n/*       1b88:\taddi    r5,r4,-4 */\n/*       1b8c:\tli      r0,9 */\n/*       1b90:\tmtctr   r0 */\n/*       1b94:\tlwz     r4,4(r5) */\n/*       1b98:\tlwzu    r0,8(r5) */\n/*       1b9c:\tstw     r4,4(r6) */\n/*       1ba0:\tstwu    r0,8(r6) */\n/*       1ba4:\tbdnz+   1b94 <fn_1_83C8+0x2c> */\n/*       1ba8:\tcmpwi   r3,0 */\n/*       1bac:\tblt-    1bb8 <fn_1_83C8+0x50> */\n/*       1bb0:\tcmpwi   r3,1024 */\n/*       1bb4:\tblt-    1bbc <fn_1_83C8+0x54> */\n/*       1bb8:\tb       1c58 <fn_1_83C8+0xf0> */\n/*       1bbc:\tslwi    r0,r3,27 */\n/*       1bc0:\tsrwi    r4,r3,31 */\n/*       1bc4:\tsubf    r0,r4,r0 */\n/*       1bc8:\trotlwi  r0,r0,5 */\n/*       1bcc:\tadd     r28,r0,r4 */\n/*       1bd0:\tsubf    r0,r28,r3 */\n/*       1bd4:\tsrawi   r0,r0,5 */\n/*       1bd8:\taddze   r27,r0 */\n/*       1bdc:\tli      r31,0 */\n/*       1be0:\tb       1c50 <fn_1_83C8+0xe8> */\n/*       1be4:\tslwi    r0,r31,3 */\n/*       1be8:\taddi    r4,r1,8 */\n/*       1bec:\tlwzx    r0,r4,r0 */\n/*       1bf0:\tadd     r30,r28,r0 */\n/*       1bf4:\tslwi    r5,r31,3 */\n/*       1bf8:\taddi    r4,r1,8 */\n/*       1bfc:\taddi    r0,r5,4 */\n/*       1c00:\tlwzx    r0,r4,r0 */\n/*       1c04:\tadd     r29,r27,r0 */\n/*       1c08:\tcmpwi   r30,0 */\n/*       1c0c:\tblt-    1c4c <fn_1_83C8+0xe4> */\n/*       1c10:\tcmpwi   r30,32 */\n/*       1c14:\tbge-    1c4c <fn_1_83C8+0xe4> */\n/*       1c18:\tcmpwi   r29,0 */\n/*       1c1c:\tblt-    1c4c <fn_1_83C8+0xe4> */\n/*       1c20:\tcmpwi   r29,32 */\n/*       1c24:\tbge-    1c4c <fn_1_83C8+0xe4> */\n/*       1c28:\tslwi    r0,r29,5 */\n/*       1c2c:\tadd     r0,r30,r0 */\n/*       1c30:\tslwi    r5,r0,1 */\n/*       1c34:\tlis     r4,0 */\n/*   \t\t\t1c36: R_PPC_ADDR16_HA\tlbl_1_bss_5880 */\n/*       1c38:\taddi    r0,r4,0 */\n/*   \t\t\t1c3a: R_PPC_ADDR16_LO\tlbl_1_bss_5880 */\n/*       1c3c:\tadd     r5,r0,r5 */\n/*       1c40:\tlhz     r4,0(r5) */\n/*       1c44:\taddi    r0,r4,-1 */\n/*       1c48:\tsth     r0,0(r5) */\n/*       1c4c:\taddi    r31,r31,1 */\n/*       1c50:\tcmpwi   r31,9 */\n/*       1c54:\tblt+    1be4 <fn_1_83C8+0x7c> */\n/*       1c58:\taddi    r11,r1,112 */\n/*       1c5c:\tbl      1c5c <fn_1_83C8+0xf4> */\n/*   \t\t\t1c5c: R_PPC_REL24\t_restgpr_27 */\n/*       1c60:\tlwz     r0,116(r1) */\n/*       1c64:\tmtlr    r0 */\n/*       1c68:\taddi    r1,r1,112 */\n/*       1c6c:\tblr */\nvoid fn_1_83C8(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'fn_1_83C8': 'lis' at 0x1b80 names an anonymous constant pool entry ('@544') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it\");\n}\n",
+        "source": "/* asmlift could not decompile 'fn_1_83C8' — lift: cannot lift 'fn_1_83C8': 'addi' at 0x1b84 names an anonymous constant pool entry ('@544') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00001b68 <fn_1_83C8>: */\n/*       1b68:\tstwu    r1,-112(r1) */\n/*       1b6c:\tmflr    r0 */\n/*       1b70:\tstw     r0,116(r1) */\n/*       1b74:\taddi    r11,r1,112 */\n/*       1b78:\tbl      1b78 <fn_1_83C8+0x10> */\n/*   \t\t\t1b78: R_PPC_REL24\t_savegpr_27 */\n/*       1b7c:\taddi    r6,r1,4 */\n/*       1b80:\tlis     r4,0 */\n/*   \t\t\t1b82: R_PPC_ADDR16_HA\t@544 */\n/*       1b84:\taddi    r4,r4,0 */\n/*   \t\t\t1b86: R_PPC_ADDR16_LO\t@544 */\n/*       1b88:\taddi    r5,r4,-4 */\n/*       1b8c:\tli      r0,9 */\n/*       1b90:\tmtctr   r0 */\n/*       1b94:\tlwz     r4,4(r5) */\n/*       1b98:\tlwzu    r0,8(r5) */\n/*       1b9c:\tstw     r4,4(r6) */\n/*       1ba0:\tstwu    r0,8(r6) */\n/*       1ba4:\tbdnz+   1b94 <fn_1_83C8+0x2c> */\n/*       1ba8:\tcmpwi   r3,0 */\n/*       1bac:\tblt-    1bb8 <fn_1_83C8+0x50> */\n/*       1bb0:\tcmpwi   r3,1024 */\n/*       1bb4:\tblt-    1bbc <fn_1_83C8+0x54> */\n/*       1bb8:\tb       1c58 <fn_1_83C8+0xf0> */\n/*       1bbc:\tslwi    r0,r3,27 */\n/*       1bc0:\tsrwi    r4,r3,31 */\n/*       1bc4:\tsubf    r0,r4,r0 */\n/*       1bc8:\trotlwi  r0,r0,5 */\n/*       1bcc:\tadd     r28,r0,r4 */\n/*       1bd0:\tsubf    r0,r28,r3 */\n/*       1bd4:\tsrawi   r0,r0,5 */\n/*       1bd8:\taddze   r27,r0 */\n/*       1bdc:\tli      r31,0 */\n/*       1be0:\tb       1c50 <fn_1_83C8+0xe8> */\n/*       1be4:\tslwi    r0,r31,3 */\n/*       1be8:\taddi    r4,r1,8 */\n/*       1bec:\tlwzx    r0,r4,r0 */\n/*       1bf0:\tadd     r30,r28,r0 */\n/*       1bf4:\tslwi    r5,r31,3 */\n/*       1bf8:\taddi    r4,r1,8 */\n/*       1bfc:\taddi    r0,r5,4 */\n/*       1c00:\tlwzx    r0,r4,r0 */\n/*       1c04:\tadd     r29,r27,r0 */\n/*       1c08:\tcmpwi   r30,0 */\n/*       1c0c:\tblt-    1c4c <fn_1_83C8+0xe4> */\n/*       1c10:\tcmpwi   r30,32 */\n/*       1c14:\tbge-    1c4c <fn_1_83C8+0xe4> */\n/*       1c18:\tcmpwi   r29,0 */\n/*       1c1c:\tblt-    1c4c <fn_1_83C8+0xe4> */\n/*       1c20:\tcmpwi   r29,32 */\n/*       1c24:\tbge-    1c4c <fn_1_83C8+0xe4> */\n/*       1c28:\tslwi    r0,r29,5 */\n/*       1c2c:\tadd     r0,r30,r0 */\n/*       1c30:\tslwi    r5,r0,1 */\n/*       1c34:\tlis     r4,0 */\n/*   \t\t\t1c36: R_PPC_ADDR16_HA\tlbl_1_bss_5880 */\n/*       1c38:\taddi    r0,r4,0 */\n/*   \t\t\t1c3a: R_PPC_ADDR16_LO\tlbl_1_bss_5880 */\n/*       1c3c:\tadd     r5,r0,r5 */\n/*       1c40:\tlhz     r4,0(r5) */\n/*       1c44:\taddi    r0,r4,-1 */\n/*       1c48:\tsth     r0,0(r5) */\n/*       1c4c:\taddi    r31,r31,1 */\n/*       1c50:\tcmpwi   r31,9 */\n/*       1c54:\tblt+    1be4 <fn_1_83C8+0x7c> */\n/*       1c58:\taddi    r11,r1,112 */\n/*       1c5c:\tbl      1c5c <fn_1_83C8+0xf4> */\n/*   \t\t\t1c5c: R_PPC_REL24\t_restgpr_27 */\n/*       1c60:\tlwz     r0,116(r1) */\n/*       1c64:\tmtlr    r0 */\n/*       1c68:\taddi    r1,r1,112 */\n/*       1c6c:\tblr */\nvoid fn_1_83C8(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'fn_1_83C8': 'addi' at 0x1b84 names an anonymous constant pool entry ('@544') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -16342,7 +16358,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'fn_1_83C8': 'lis' at 0x1b80 names an anonymous constant pool entry ('@544') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it"
+          "lift: cannot lift 'fn_1_83C8': 'addi' at 0x1b84 names an anonymous constant pool entry ('@544') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it"
         ]
       },
       "m2c": {
@@ -17246,17 +17262,39 @@
       "asmlift": {
         "decompiler": "asmlift",
         "symbolMap": true,
-        "outcome": "declined",
-        "source": "/* asmlift could not decompile 'fn_1_8FF4' — lift: cannot lift 'fn_1_8FF4': 'lis' at 0x1628 names an anonymous constant pool entry ('@451') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00001624 <fn_1_8FF4>: */\n/*       1624:\tstwu    r1,-16(r1) */\n/*       1628:\tlis     r3,0 */\n/*   \t\t\t162a: R_PPC_ADDR16_HA\t@451 */\n/*       162c:\taddi    r3,r3,0 */\n/*   \t\t\t162e: R_PPC_ADDR16_LO\t@451 */\n/*       1630:\tlfs     f0,0(r3) */\n/*       1634:\tfmuls   f0,f0,f1 */\n/*       1638:\tfctiwz  f0,f0 */\n/*       163c:\tstfd    f0,8(r1) */\n/*       1640:\tlwz     r0,12(r1) */\n/*       1644:\tlis     r3,0 */\n/*   \t\t\t1646: R_PPC_ADDR16_HA\tlbl_1_data_268 */\n/*       1648:\taddi    r3,r3,0 */\n/*   \t\t\t164a: R_PPC_ADDR16_LO\tlbl_1_data_268 */\n/*       164c:\tstb     r0,3(r3) */\n/*       1650:\taddi    r1,r1,16 */\n/*       1654:\tblr */\nvoid fn_1_8FF4(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'fn_1_8FF4': 'lis' at 0x1628 names an anonymous constant pool entry ('@451') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it\");\n}\n",
-        "score": null,
-        "maxScore": null,
+        "winnerVariations": [
+          "unsigned"
+        ],
+        "fanSize": 1,
+        "fanVariations": {
+          "unsigned": {
+            "candidates": 1
+          }
+        },
+        "rankSeconds": 0.03,
+        "symbolsUsed": [
+          {
+            "name": "lbl_1_data_268"
+          }
+        ],
+        "outcome": "nonmatch",
+        "source": "void fn_1_8FF4(float a0) {\n    ((u8 *)&lbl_1_data_268)[3] = (s32)(255.0f * a0);\n}\n",
+        "score": 1,
+        "maxScore": 14,
         "compileErrors": null,
+        "breakdown": {
+          "insert": 1,
+          "delete": 0,
+          "replace": 0,
+          "opMismatch": 0,
+          "argMismatch": 0
+        },
         "quality": {
-          "score": 88,
-          "lines": 25,
+          "score": 100,
+          "lines": 3,
           "gotos": 0,
-          "casts": 1,
-          "unkGlue": 1,
+          "casts": 2,
+          "unkGlue": 0,
           "rawMem": 0,
           "addrDeref": 0,
           "habits": {
@@ -17272,13 +17310,10 @@
             "callNeZero": 0,
             "localGaps": 0,
             "unusedLocals": 0,
-            "placeholderParams": 0,
+            "placeholderParams": 1,
             "genericCounters": 0
           }
-        },
-        "errorMarkers": [
-          "lift: cannot lift 'fn_1_8FF4': 'lis' at 0x1628 names an anonymous constant pool entry ('@451') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it"
-        ]
+        }
       },
       "m2c": {
         "decompiler": "m2c",
@@ -17321,7 +17356,7 @@
         }
       },
       "gapSize": {
-        "decompiler": "m2c",
+        "decompiler": "asmlift",
         "score": 1,
         "maxScore": 14,
         "ratio": 0.07142857142857142,
@@ -19820,7 +19855,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'fn_1_BB54' — lift: cannot lift 'fn_1_BB54': 'lis' at 0x70d8 names an anonymous constant pool entry ('@1135') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   000070d4 <fn_1_BB54>: */\n/*       70d4:\tstwu    r1,-16(r1) */\n/*       70d8:\tlis     r4,0 */\n/*   \t\t\t70da: R_PPC_ADDR16_HA\t@1135 */\n/*       70dc:\taddi    r5,r4,0 */\n/*   \t\t\t70de: R_PPC_ADDR16_LO\t@1135 */\n/*       70e0:\tlwz     r4,0(r5) */\n/*       70e4:\tlwz     r0,4(r5) */\n/*       70e8:\tstw     r4,8(r1) */\n/*       70ec:\tstw     r0,12(r1) */\n/*       70f0:\tclrlwi  r0,r3,31 */\n/*       70f4:\tslwi    r0,r0,2 */\n/*       70f8:\taddi    r4,r1,8 */\n/*       70fc:\tlfsx    f1,r4,r0 */\n/*       7100:\taddi    r1,r1,16 */\n/*       7104:\tblr */\nvoid fn_1_BB54(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'fn_1_BB54': 'lis' at 0x70d8 names an anonymous constant pool entry ('@1135') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it\");\n}\n",
+        "source": "/* asmlift could not decompile 'fn_1_BB54' — lift: cannot lift 'fn_1_BB54': 'addi' at 0x70dc names an anonymous constant pool entry ('@1135') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   000070d4 <fn_1_BB54>: */\n/*       70d4:\tstwu    r1,-16(r1) */\n/*       70d8:\tlis     r4,0 */\n/*   \t\t\t70da: R_PPC_ADDR16_HA\t@1135 */\n/*       70dc:\taddi    r5,r4,0 */\n/*   \t\t\t70de: R_PPC_ADDR16_LO\t@1135 */\n/*       70e0:\tlwz     r4,0(r5) */\n/*       70e4:\tlwz     r0,4(r5) */\n/*       70e8:\tstw     r4,8(r1) */\n/*       70ec:\tstw     r0,12(r1) */\n/*       70f0:\tclrlwi  r0,r3,31 */\n/*       70f4:\tslwi    r0,r0,2 */\n/*       70f8:\taddi    r4,r1,8 */\n/*       70fc:\tlfsx    f1,r4,r0 */\n/*       7100:\taddi    r1,r1,16 */\n/*       7104:\tblr */\nvoid fn_1_BB54(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'fn_1_BB54': 'addi' at 0x70dc names an anonymous constant pool entry ('@1135') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -19850,7 +19885,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'fn_1_BB54': 'lis' at 0x70d8 names an anonymous constant pool entry ('@1135') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it"
+          "lift: cannot lift 'fn_1_BB54': 'addi' at 0x70dc names an anonymous constant pool entry ('@1135') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it"
         ]
       },
       "m2c": {
@@ -21656,7 +21691,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.15,
+        "rankSeconds": 0.09,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void fn_1_C2BC(float *a0, float a1, float a2) {\n    a0[0] = a1;\n    a0[1] = a2;\n}\n",
@@ -22255,7 +22290,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.1,
+        "rankSeconds": 0.11,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void fn_1_F4D4(s32 *a0, u16 a1, u16 a2) {\n    *a0 = *a0 & ~a1;\n    *a0 = *a0 | a2;\n}\n",
@@ -23657,7 +23692,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.15,
+        "rankSeconds": 0.16,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void fn_2_E66C(s32 *a0, s32 *a1) {\n    s32 *v0;\n    s32 v1;\n    v0 = (s32 *)a0[23];\n    v1 = a1[1];\n    v0[1] = a1[0];\n    v0[2] = v1;\n    v0[3] = a1[2];\n}\n",
@@ -25528,7 +25563,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.18,
+        "rankSeconds": 0.17,
         "symbolsUsed": [
           {
             "name": "hostPos"
@@ -26479,7 +26514,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.05,
+        "rankSeconds": 0.06,
         "symbolsUsed": [
           {
             "name": "minimumVcount"
@@ -26871,7 +26906,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'HuSysVWaitSet' — lift: cannot lift 'HuSysVWaitSet': 'lfd' at 0x23c names an anonymous constant pool entry ('@304') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   0000022c <HuSysVWaitSet>: */\n/*    22c:\tstwu    r1,-16(r1) */\n/*    230:\textsh   r0,r3 */\n/*    234:\tstw     r0,0(0) */\n/*   \t\t\t234: R_PPC_EMB_SDA21\tminimumVcount */\n/*    238:\textsh   r0,r3 */\n/*    23c:\tlfd     f1,0(0) */\n/*   \t\t\t23c: R_PPC_EMB_SDA21\t@304 */\n/*    240:\txoris   r0,r0,32768 */\n/*    244:\tstw     r0,12(r1) */\n/*    248:\tlis     r0,17200 */\n/*    24c:\tstw     r0,8(r1) */\n/*    250:\tlfd     f0,8(r1) */\n/*    254:\tfsubs   f0,f0,f1 */\n/*    258:\tstfs    f0,0(0) */\n/*   \t\t\t258: R_PPC_EMB_SDA21\tminimumVcountf */\n/*    25c:\taddi    r1,r1,16 */\n/*    260:\tblr */\nvoid HuSysVWaitSet(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'HuSysVWaitSet': 'lfd' at 0x23c names an anonymous constant pool entry ('@304') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it\");\n}\n",
+        "source": "/* asmlift could not decompile 'HuSysVWaitSet' — lift: cannot lift 'HuSysVWaitSet': 'lfd' is in a function that computes in both single and double precision, and the rounding between them is not modelled */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   0000022c <HuSysVWaitSet>: */\n/*    22c:\tstwu    r1,-16(r1) */\n/*    230:\textsh   r0,r3 */\n/*    234:\tstw     r0,0(0) */\n/*   \t\t\t234: R_PPC_EMB_SDA21\tminimumVcount */\n/*    238:\textsh   r0,r3 */\n/*    23c:\tlfd     f1,0(0) */\n/*   \t\t\t23c: R_PPC_EMB_SDA21\t@304 */\n/*    240:\txoris   r0,r0,32768 */\n/*    244:\tstw     r0,12(r1) */\n/*    248:\tlis     r0,17200 */\n/*    24c:\tstw     r0,8(r1) */\n/*    250:\tlfd     f0,8(r1) */\n/*    254:\tfsubs   f0,f0,f1 */\n/*    258:\tstfs    f0,0(0) */\n/*   \t\t\t258: R_PPC_EMB_SDA21\tminimumVcountf */\n/*    25c:\taddi    r1,r1,16 */\n/*    260:\tblr */\nvoid HuSysVWaitSet(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'HuSysVWaitSet': 'lfd' is in a function that computes in both single and double precision, and the rounding between them is not modelled\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -26901,7 +26936,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'HuSysVWaitSet': 'lfd' at 0x23c names an anonymous constant pool entry ('@304') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it"
+          "lift: cannot lift 'HuSysVWaitSet': 'lfd' is in a function that computes in both single and double precision, and the rounding between them is not modelled"
         ]
       },
       "m2c": {
@@ -29666,7 +29701,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'ObjectSetup' — lift: cannot lift 'ObjectSetup': 'lis' at 0x10 names an anonymous constant pool entry ('@280') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <ObjectSetup>: */\n/*      0:\tstwu    r1,-64(r1) */\n/*      4:\tmflr    r0 */\n/*      8:\tstw     r0,68(r1) */\n/*      c:\tstw     r31,60(r1) */\n/*     10:\tlis     r3,0 */\n/*   \t\t\t12: R_PPC_ADDR16_HA\t@280 */\n/*     14:\taddi    r3,r3,0 */\n/*   \t\t\t16: R_PPC_ADDR16_LO\t@280 */\n/*     18:\tcrclr   4*cr1+eq */\n/*     1c:\tbl      1c <ObjectSetup+0x1c> */\n/*   \t\t\t1c: R_PPC_REL24\tOSReport */\n/*     20:\tli      r3,50 */\n/*     24:\tli      r4,8192 */\n/*     28:\tbl      28 <ObjectSetup+0x28> */\n/*   \t\t\t28: R_PPC_REL24\tomInitObjMan */\n/*     2c:\tmr      r31,r3 */\n/*     30:\tmr      r3,r31 */\n/*     34:\tbl      34 <ObjectSetup+0x34> */\n/*   \t\t\t34: R_PPC_REL24\tomGameSysInit */\n/*     38:\tli      r3,1 */\n/*     3c:\tbl      3c <ObjectSetup+0x3c> */\n/*   \t\t\t3c: R_PPC_REL24\tHu3DCameraCreate */\n/*     40:\tli      r3,1 */\n/*     44:\tlis     r4,0 */\n/*   \t\t\t46: R_PPC_ADDR16_HA\t@281 */\n/*     48:\taddi    r4,r4,0 */\n/*   \t\t\t4a: R_PPC_ADDR16_LO\t@281 */\n/*     4c:\tlfs     f1,0(r4) */\n/*     50:\tlis     r4,0 */\n/*   \t\t\t52: R_PPC_ADDR16_HA\t@282 */\n/*     54:\taddi    r4,r4,0 */\n/*   \t\t\t56: R_PPC_ADDR16_LO\t@282 */\n/*     58:\tlfs     f2,0(r4) */\n/*     5c:\tlis     r4,0 */\n/*   \t\t\t5e: R_PPC_ADDR16_HA\t@283 */\n/*     60:\taddi    r4,r4,0 */\n/*   \t\t\t62: R_PPC_ADDR16_LO\t@283 */\n/*     64:\tlfs     f3,0(r4) */\n/*     68:\tlis     r4,0 */\n/*   \t\t\t6a: R_PPC_ADDR16_HA\t@284 */\n/*     6c:\taddi    r4,r4,0 */\n/*   \t\t\t6e: R_PPC_ADDR16_LO\t@284 */\n/*     70:\tlfs     f4,0(r4) */\n/*     74:\tbl      74 <ObjectSetup+0x74> */\n/*   \t\t\t74: R_PPC_REL24\tHu3DCameraPerspectiveSet */\n/*     78:\tli      r3,1 */\n/*     7c:\tlis     r4,0 */\n/*   \t\t\t7e: R_PPC_ADDR16_HA\t@285 */\n/*     80:\taddi    r4,r4,0 */\n/*   \t\t\t82: R_PPC_ADDR16_LO\t@285 */\n/*     84:\tlfs     f1,0(r4) */\n/*     88:\tlis     r4,0 */\n/*   \t\t\t8a: R_PPC_ADDR16_HA\t@285 */\n/*     8c:\taddi    r4,r4,0 */\n/*   \t\t\t8e: R_PPC_ADDR16_LO\t@285 */\n/*     90:\tlfs     f2,0(r4) */\n/*     94:\tlis     r4,0 */\n/*   \t\t\t96: R_PPC_ADDR16_HA\t@286 */\n/*     98:\taddi    r4,r4,0 */\n/*   \t\t\t9a: R_PPC_ADDR16_LO\t@286 */\n/*     9c:\tlfs     f3,0(r4) */\n/*     a0:\tlis     r4,0 */\n/*   \t\t\ta2: R_PPC_ADDR16_HA\t@287 */\n/*     a4:\taddi    r4,r4,0 */\n/*   \t\t\ta6: R_PPC_ADDR16_LO\t@287 */\n/*     a8:\tlfs     f4,0(r4) */\n/*     ac:\tlis     r4,0 */\n/*   \t\t\tae: R_PPC_ADDR16_HA\t@285 */\n/*     b0:\taddi    r4,r4,0 */\n/*   \t\t\tb2: R_PPC_ADDR16_LO\t@285 */\n/*     b4:\tlfs     f5,0(r4) */\n/*     b8:\tlis     r4,0 */\n/*   \t\t\tba: R_PPC_ADDR16_HA\t@288 */\n/*     bc:\taddi    r4,r4,0 */\n/*   \t\t\tbe: R_PPC_ADDR16_LO\t@288 */\n/*     c0:\tlfs     f6,0(r4) */\n/*     c4:\tbl      c4 <ObjectSetup+0xc4> */\n/*   \t\t\tc4: R_PPC_REL24\tHu3DCameraViewportSet */\n/*     c8:\tmr      r3,r31 */\n/*     cc:\tli      r4,32730 */\n/*     d0:\tli      r5,0 */\n/*     d4:\tli      r6,0 */\n/*     d8:\tli      r7,-1 */\n/*     dc:\tlis     r8,0 */\n/*   \t\t\tde: R_PPC_ADDR16_HA\tomOutView */\n/*     e0:\taddi    r8,r8,0 */\n/*   \t\t\te2: R_PPC_ADDR16_LO\tomOutView */\n/*     e4:\tbl      e4 <ObjectSetup+0xe4> */\n/*   \t\t\te4: R_PPC_REL24\tomAddObjEx */\n/*     e8:\tlis     r4,0 */\n/*   \t\t\tea: R_PPC_ADDR16_HA\tlbl_1_bss_950 */\n/*     ec:\taddi    r4,r4,0 */\n/*   \t\t\tee: R_PPC_ADDR16_LO\tlbl_1_bss_950 */\n/*     f0:\tstw     r3,0(r4) */\n/*     f4:\tmr      r3,r31 */\n/*     f8:\tli      r4,0 */\n/*     fc:\tli      r5,0 */\n/*    100:\tli      r6,0 */\n/*    104:\tli      r7,-1 */\n/*    108:\tlis     r8,0 */\n/*   \t\t\t10a: R_PPC_ADDR16_HA\tfn_1_458 */\n/*    10c:\taddi    r8,r8,0 */\n/*   \t\t\t10e: R_PPC_ADDR16_LO\tfn_1_458 */\n/*    110:\tbl      110 <ObjectSetup+0x110> */\n/*   \t\t\t110: R_PPC_REL24\tomAddObjEx */\n/*    114:\tlis     r4,0 */\n/*   \t\t\t116: R_PPC_ADDR16_HA\tlbl_1_bss_958 */\n/*    118:\taddi    r4,r4,0 */\n/*   \t\t\t11a: R_PPC_ADDR16_LO\tlbl_1_bss_958 */\n/*    11c:\tstw     r3,0(r4) */\n/*    120:\tmr      r3,r31 */\n/*    124:\tbl      124 <ObjectSetup+0x124> */\n/*   \t\t\t124: R_PPC_REL24\tfn_1_1260 */\n/*    128:\tmr      r3,r31 */\n/*    12c:\tli      r4,10 */\n/*    130:\tli      r5,0 */\n/*    134:\tli      r6,0 */\n/*    138:\tli      r7,-1 */\n/*    13c:\tlis     r8,0 */\n/*   \t\t\t13e: R_PPC_ADDR16_HA\tfn_1_6E5C */\n/*    140:\taddi    r8,r8,0 */\n/*   \t\t\t142: R_PPC_ADDR16_LO\tfn_1_6E5C */\n/*    144:\tbl      144 <ObjectSetup+0x144> */\n/*   \t\t\t144: R_PPC_REL24\tomAddObjEx */\n/*    148:\tlis     r4,0 */\n/*   \t\t\t14a: R_PPC_ADDR16_HA\tlbl_1_bss_954 */\n/*    14c:\taddi    r4,r4,0 */\n/*   \t\t\t14e: R_PPC_ADDR16_LO\tlbl_1_bss_954 */\n/*    150:\tstw     r3,0(r4) */\n/*    154:\tlis     r3,0 */\n/*   \t\t\t156: R_PPC_ADDR16_HA\t@285 */\n/*    158:\taddi    r3,r3,0 */\n/*   \t\t\t15a: R_PPC_ADDR16_LO\t@285 */\n/*    15c:\tlfs     f0,0(r3) */\n/*    160:\tstfs    f0,32(r1) */\n/*    164:\tlis     r3,0 */\n/*   \t\t\t166: R_PPC_ADDR16_HA\t@289 */\n/*    168:\taddi    r3,r3,0 */\n/*   \t\t\t16a: R_PPC_ADDR16_LO\t@289 */\n/*    16c:\tlfs     f0,0(r3) */\n/*    170:\tstfs    f0,36(r1) */\n/*    174:\tlis     r3,0 */\n/*   \t\t\t176: R_PPC_ADDR16_HA\t@288 */\n/*    178:\taddi    r3,r3,0 */\n/*   \t\t\t17a: R_PPC_ADDR16_LO\t@288 */\n/*    17c:\tlfs     f0,0(r3) */\n/*    180:\tstfs    f0,40(r1) */\n/*    184:\tlis     r3,0 */\n/*   \t\t\t186: R_PPC_ADDR16_HA\t@285 */\n/*    188:\taddi    r3,r3,0 */\n/*   \t\t\t18a: R_PPC_ADDR16_LO\t@285 */\n/*    18c:\tlfs     f0,0(r3) */\n/*    190:\tstfs    f0,20(r1) */\n/*    194:\tlis     r3,0 */\n/*   \t\t\t196: R_PPC_ADDR16_HA\t@288 */\n/*    198:\taddi    r3,r3,0 */\n/*   \t\t\t19a: R_PPC_ADDR16_LO\t@288 */\n/*    19c:\tlfs     f0,0(r3) */\n/*    1a0:\tstfs    f0,24(r1) */\n/*    1a4:\tlis     r3,0 */\n/*   \t\t\t1a6: R_PPC_ADDR16_HA\t@285 */\n/*    1a8:\taddi    r3,r3,0 */\n/*   \t\t\t1aa: R_PPC_ADDR16_LO\t@285 */\n/*    1ac:\tlfs     f0,0(r3) */\n/*    1b0:\tstfs    f0,28(r1) */\n/*    1b4:\tlis     r3,0 */\n/*   \t\t\t1b6: R_PPC_ADDR16_HA\t@285 */\n/*    1b8:\taddi    r3,r3,0 */\n/*   \t\t\t1ba: R_PPC_ADDR16_LO\t@285 */\n/*    1bc:\tlfs     f0,0(r3) */\n/*    1c0:\tstfs    f0,8(r1) */\n/*    1c4:\tlis     r3,0 */\n/*   \t\t\t1c6: R_PPC_ADDR16_HA\t@285 */\n/*    1c8:\taddi    r3,r3,0 */\n/*   \t\t\t1ca: R_PPC_ADDR16_LO\t@285 */\n/*    1cc:\tlfs     f0,0(r3) */\n/*    1d0:\tstfs    f0,12(r1) */\n/*    1d4:\tlis     r3,0 */\n/*   \t\t\t1d6: R_PPC_ADDR16_HA\t@285 */\n/*    1d8:\taddi    r3,r3,0 */\n/*   \t\t\t1da: R_PPC_ADDR16_LO\t@285 */\n/*    1dc:\tlfs     f0,0(r3) */\n/*    1e0:\tstfs    f0,16(r1) */\n/*    1e4:\tlis     r3,0 */\n/*   \t\t\t1e6: R_PPC_ADDR16_HA\t@281 */\n/*    1e8:\taddi    r3,r3,0 */\n/*   \t\t\t1ea: R_PPC_ADDR16_LO\t@281 */\n/*    1ec:\tlfs     f1,0(r3) */\n/*    1f0:\tlis     r3,0 */\n/*   \t\t\t1f2: R_PPC_ADDR16_HA\t@282 */\n/*    1f4:\taddi    r3,r3,0 */\n/*   \t\t\t1f6: R_PPC_ADDR16_LO\t@282 */\n/*    1f8:\tlfs     f2,0(r3) */\n/*    1fc:\tlis     r3,0 */\n/*   \t\t\t1fe: R_PPC_ADDR16_HA\t@283 */\n/*    200:\taddi    r3,r3,0 */\n/*   \t\t\t202: R_PPC_ADDR16_LO\t@283 */\n/*    204:\tlfs     f3,0(r3) */\n/*    208:\tbl      208 <ObjectSetup+0x208> */\n/*   \t\t\t208: R_PPC_REL24\tHu3DShadowCreate */\n/*    20c:\tlis     r3,0 */\n/*   \t\t\t20e: R_PPC_ADDR16_HA\t@290 */\n/*    210:\taddi    r3,r3,0 */\n/*   \t\t\t212: R_PPC_ADDR16_LO\t@290 */\n/*    214:\tlfs     f1,0(r3) */\n/*    218:\tbl      218 <ObjectSetup+0x218> */\n/*   \t\t\t218: R_PPC_REL24\tHu3DShadowTPLvlSet */\n/*    21c:\taddi    r3,r1,32 */\n/*    220:\taddi    r4,r1,20 */\n/*    224:\taddi    r5,r1,8 */\n/*    228:\tbl      228 <ObjectSetup+0x228> */\n/*   \t\t\t228: R_PPC_REL24\tHu3DShadowPosSet */\n/*    22c:\tbl      22c <ObjectSetup+0x22c> */\n/*   \t\t\t22c: R_PPC_REL24\tHu3DLightAllKill */\n/*    230:\tlis     r3,0 */\n/*   \t\t\t232: R_PPC_ADDR16_HA\t@291 */\n/*    234:\taddi    r3,r3,0 */\n/*   \t\t\t236: R_PPC_ADDR16_LO\t@291 */\n/*    238:\tlfs     f1,0(r3) */\n/*    23c:\tlis     r3,0 */\n/*   \t\t\t23e: R_PPC_ADDR16_HA\t@292 */\n/*    240:\taddi    r3,r3,0 */\n/*   \t\t\t242: R_PPC_ADDR16_LO\t@292 */\n/*    244:\tlfs     f2,0(r3) */\n/*    248:\tlis     r3,0 */\n/*   \t\t\t24a: R_PPC_ADDR16_HA\t@293 */\n/*    24c:\taddi    r3,r3,0 */\n/*   \t\t\t24e: R_PPC_ADDR16_LO\t@293 */\n/*    250:\tlfs     f3,0(r3) */\n/*    254:\tlis     r3,0 */\n/*   \t\t\t256: R_PPC_ADDR16_HA\t@285 */\n/*    258:\taddi    r3,r3,0 */\n/*   \t\t\t25a: R_PPC_ADDR16_LO\t@285 */\n/*    25c:\tlfs     f4,0(r3) */\n/*    260:\tlis     r3,0 */\n/*   \t\t\t262: R_PPC_ADDR16_HA\t@294 */\n/*    264:\taddi    r3,r3,0 */\n/*   \t\t\t266: R_PPC_ADDR16_LO\t@294 */\n/*    268:\tlfs     f5,0(r3) */\n/*    26c:\tlis     r3,0 */\n/*   \t\t\t26e: R_PPC_ADDR16_HA\t@295 */\n/*    270:\taddi    r3,r3,0 */\n/*   \t\t\t272: R_PPC_ADDR16_LO\t@295 */\n/*    274:\tlfs     f6,0(r3) */\n/*    278:\tlis     r3,0 */\n/*   \t\t\t27a: R_PPC_ADDR16_HA\tlbl_1_data_38 */\n/*    27c:\taddi    r3,r3,0 */\n/*   \t\t\t27e: R_PPC_ADDR16_LO\tlbl_1_data_38 */\n/*    280:\tlbz     r3,0(r3) */\n/*    284:\tlis     r4,0 */\n/*   \t\t\t286: R_PPC_ADDR16_HA\tlbl_1_data_38 */\n/*    288:\taddi    r4,r4,0 */\n/*   \t\t\t28a: R_PPC_ADDR16_LO\tlbl_1_data_38 */\n/*    28c:\tlbz     r4,1(r4) */\n/*    290:\tlis     r5,0 */\n/*   \t\t\t292: R_PPC_ADDR16_HA\tlbl_1_data_38 */\n/*    294:\taddi    r5,r5,0 */\n/*   \t\t\t296: R_PPC_ADDR16_LO\tlbl_1_data_38 */\n/*    298:\tlbz     r5,2(r5) */\n/*    29c:\tbl      29c <ObjectSetup+0x29c> */\n/*   \t\t\t29c: R_PPC_REL24\tHu3DGLightCreate */\n/*    2a0:\tlis     r4,0 */\n/*   \t\t\t2a2: R_PPC_ADDR16_HA\tlbl_1_bss_91A */\n/*    2a4:\taddi    r4,r4,0 */\n/*   \t\t\t2a6: R_PPC_ADDR16_LO\tlbl_1_bss_91A */\n/*    2a8:\tsth     r3,0(r4) */\n/*    2ac:\tlis     r3,0 */\n/*   \t\t\t2ae: R_PPC_ADDR16_HA\tlbl_1_bss_91A */\n/*    2b0:\taddi    r3,r3,0 */\n/*   \t\t\t2b2: R_PPC_ADDR16_LO\tlbl_1_bss_91A */\n/*    2b4:\tlha     r3,0(r3) */\n/*    2b8:\tli      r4,1 */\n/*    2bc:\tbl      2bc <ObjectSetup+0x2bc> */\n/*   \t\t\t2bc: R_PPC_REL24\tHu3DGLightStaticSet */\n/*    2c0:\tlis     r3,0 */\n/*   \t\t\t2c2: R_PPC_ADDR16_HA\tlbl_1_bss_91A */\n/*    2c4:\taddi    r3,r3,0 */\n/*   \t\t\t2c6: R_PPC_ADDR16_LO\tlbl_1_bss_91A */\n/*    2c8:\tlha     r3,0(r3) */\n/*    2cc:\tbl      2cc <ObjectSetup+0x2cc> */\n/*   \t\t\t2cc: R_PPC_REL24\tHu3DGLightInfinitytSet */\n/*    2d0:\tlis     r3,0 */\n/*   \t\t\t2d2: R_PPC_ADDR16_HA\t@285 */\n/*    2d4:\taddi    r3,r3,0 */\n/*   \t\t\t2d6: R_PPC_ADDR16_LO\t@285 */\n/*    2d8:\tlfs     f1,0(r3) */\n/*    2dc:\tlis     r3,0 */\n/*   \t\t\t2de: R_PPC_ADDR16_HA\t@285 */\n/*    2e0:\taddi    r3,r3,0 */\n/*   \t\t\t2e2: R_PPC_ADDR16_LO\t@285 */\n/*    2e4:\tlfs     f2,0(r3) */\n/*    2e8:\tlis     r3,0 */\n/*   \t\t\t2ea: R_PPC_ADDR16_HA\t@285 */\n/*    2ec:\taddi    r3,r3,0 */\n/*   \t\t\t2ee: R_PPC_ADDR16_LO\t@285 */\n/*    2f0:\tlfs     f3,0(r3) */\n/*    2f4:\tlis     r3,0 */\n/*   \t\t\t2f6: R_PPC_ADDR16_HA\t@285 */\n/*    2f8:\taddi    r3,r3,0 */\n/*   \t\t\t2fa: R_PPC_ADDR16_LO\t@285 */\n/*    2fc:\tlfs     f4,0(r3) */\n/*    300:\tlis     r3,0 */\n/*   \t\t\t302: R_PPC_ADDR16_HA\t@285 */\n/*    304:\taddi    r3,r3,0 */\n/*   \t\t\t306: R_PPC_ADDR16_LO\t@285 */\n/*    308:\tlfs     f5,0(r3) */\n/*    30c:\tlis     r3,0 */\n/*   \t\t\t30e: R_PPC_ADDR16_HA\t@285 */\n/*    310:\taddi    r3,r3,0 */\n/*   \t\t\t312: R_PPC_ADDR16_LO\t@285 */\n/*    314:\tlfs     f6,0(r3) */\n/*    318:\tli      r3,0 */\n/*    31c:\tli      r4,0 */\n/*    320:\tli      r5,0 */\n/*    324:\tbl      324 <ObjectSetup+0x324> */\n/*   \t\t\t324: R_PPC_REL24\tHu3DGLightCreate */\n/*    328:\tlis     r4,0 */\n/*   \t\t\t32a: R_PPC_ADDR16_HA\tlbl_1_bss_91A */\n/*    32c:\taddi    r4,r4,0 */\n/*   \t\t\t32e: R_PPC_ADDR16_LO\tlbl_1_bss_91A */\n/*    330:\tsth     r3,2(r4) */\n/*    334:\tlis     r3,0 */\n/*   \t\t\t336: R_PPC_ADDR16_HA\tlbl_1_bss_91A */\n/*    338:\taddi    r3,r3,0 */\n/*   \t\t\t33a: R_PPC_ADDR16_LO\tlbl_1_bss_91A */\n/*    33c:\tlha     r3,2(r3) */\n/*    340:\tli      r4,1 */\n/*    344:\tbl      344 <ObjectSetup+0x344> */\n/*   \t\t\t344: R_PPC_REL24\tHu3DGLightStaticSet */\n/*    348:\tlis     r3,0 */\n/*   \t\t\t34a: R_PPC_ADDR16_HA\tlbl_1_bss_91A */\n/*    34c:\taddi    r3,r3,0 */\n/*   \t\t\t34e: R_PPC_ADDR16_LO\tlbl_1_bss_91A */\n/*    350:\tlha     r3,2(r3) */\n/*    354:\tlis     r4,0 */\n/*   \t\t\t356: R_PPC_ADDR16_HA\t@285 */\n/*    358:\taddi    r4,r4,0 */\n/*   \t\t\t35a: R_PPC_ADDR16_LO\t@285 */\n/*    35c:\tlfs     f1,0(r4) */\n/*    360:\tlis     r4,0 */\n/*   \t\t\t362: R_PPC_ADDR16_HA\t@285 */\n/*    364:\taddi    r4,r4,0 */\n/*   \t\t\t366: R_PPC_ADDR16_LO\t@285 */\n/*    368:\tlfs     f2,0(r4) */\n/*    36c:\tli      r4,3 */\n/*    370:\tbl      370 <ObjectSetup+0x370> */\n/*   \t\t\t370: R_PPC_REL24\tHu3DGLightPointSet */\n/*    374:\tli      r0,0 */\n/*    378:\tlis     r3,0 */\n/*   \t\t\t37a: R_PPC_ADDR16_HA\tlbl_1_bss_918 */\n/*    37c:\taddi    r3,r3,0 */\n/*   \t\t\t37e: R_PPC_ADDR16_LO\tlbl_1_bss_918 */\n/*    380:\tsth     r0,0(r3) */\n/*    384:\tli      r3,41 */\n/*    388:\tbl      388 <ObjectSetup+0x388> */\n/*   \t\t\t388: R_PPC_REL24\tHuAudSndGrpSet */\n/*    38c:\tli      r3,0 */\n/*    390:\tli      r4,0 */\n/*    394:\tli      r5,0 */\n/*    398:\tbl      398 <ObjectSetup+0x398> */\n/*   \t\t\t398: R_PPC_REL24\tHu3DBGColorSet */\n/*    39c:\tmr      r3,r31 */\n/*    3a0:\tbl      3a0 <ObjectSetup+0x3a0> */\n/*   \t\t\t3a0: R_PPC_REL24\tfn_1_79D0 */\n/*    3a4:\tlwz     r31,60(r1) */\n/*    3a8:\tlwz     r0,68(r1) */\n/*    3ac:\tmtlr    r0 */\n/*    3b0:\taddi    r1,r1,64 */\n/*    3b4:\tblr */\nvoid ObjectSetup(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'ObjectSetup': 'lis' at 0x10 names an anonymous constant pool entry ('@280') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it\");\n}\n",
+        "source": "/* asmlift could not decompile 'ObjectSetup' — lift: cannot lift 'ObjectSetup @0x18': unmodelled effect instruction 'crclr' — no register destination to degrade, and skipping it would silently delete its effect */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <ObjectSetup>: */\n/*      0:\tstwu    r1,-64(r1) */\n/*      4:\tmflr    r0 */\n/*      8:\tstw     r0,68(r1) */\n/*      c:\tstw     r31,60(r1) */\n/*     10:\tlis     r3,0 */\n/*   \t\t\t12: R_PPC_ADDR16_HA\t@280 */\n/*     14:\taddi    r3,r3,0 */\n/*   \t\t\t16: R_PPC_ADDR16_LO\t@280 */\n/*     18:\tcrclr   4*cr1+eq */\n/*     1c:\tbl      1c <ObjectSetup+0x1c> */\n/*   \t\t\t1c: R_PPC_REL24\tOSReport */\n/*     20:\tli      r3,50 */\n/*     24:\tli      r4,8192 */\n/*     28:\tbl      28 <ObjectSetup+0x28> */\n/*   \t\t\t28: R_PPC_REL24\tomInitObjMan */\n/*     2c:\tmr      r31,r3 */\n/*     30:\tmr      r3,r31 */\n/*     34:\tbl      34 <ObjectSetup+0x34> */\n/*   \t\t\t34: R_PPC_REL24\tomGameSysInit */\n/*     38:\tli      r3,1 */\n/*     3c:\tbl      3c <ObjectSetup+0x3c> */\n/*   \t\t\t3c: R_PPC_REL24\tHu3DCameraCreate */\n/*     40:\tli      r3,1 */\n/*     44:\tlis     r4,0 */\n/*   \t\t\t46: R_PPC_ADDR16_HA\t@281 */\n/*     48:\taddi    r4,r4,0 */\n/*   \t\t\t4a: R_PPC_ADDR16_LO\t@281 */\n/*     4c:\tlfs     f1,0(r4) */\n/*     50:\tlis     r4,0 */\n/*   \t\t\t52: R_PPC_ADDR16_HA\t@282 */\n/*     54:\taddi    r4,r4,0 */\n/*   \t\t\t56: R_PPC_ADDR16_LO\t@282 */\n/*     58:\tlfs     f2,0(r4) */\n/*     5c:\tlis     r4,0 */\n/*   \t\t\t5e: R_PPC_ADDR16_HA\t@283 */\n/*     60:\taddi    r4,r4,0 */\n/*   \t\t\t62: R_PPC_ADDR16_LO\t@283 */\n/*     64:\tlfs     f3,0(r4) */\n/*     68:\tlis     r4,0 */\n/*   \t\t\t6a: R_PPC_ADDR16_HA\t@284 */\n/*     6c:\taddi    r4,r4,0 */\n/*   \t\t\t6e: R_PPC_ADDR16_LO\t@284 */\n/*     70:\tlfs     f4,0(r4) */\n/*     74:\tbl      74 <ObjectSetup+0x74> */\n/*   \t\t\t74: R_PPC_REL24\tHu3DCameraPerspectiveSet */\n/*     78:\tli      r3,1 */\n/*     7c:\tlis     r4,0 */\n/*   \t\t\t7e: R_PPC_ADDR16_HA\t@285 */\n/*     80:\taddi    r4,r4,0 */\n/*   \t\t\t82: R_PPC_ADDR16_LO\t@285 */\n/*     84:\tlfs     f1,0(r4) */\n/*     88:\tlis     r4,0 */\n/*   \t\t\t8a: R_PPC_ADDR16_HA\t@285 */\n/*     8c:\taddi    r4,r4,0 */\n/*   \t\t\t8e: R_PPC_ADDR16_LO\t@285 */\n/*     90:\tlfs     f2,0(r4) */\n/*     94:\tlis     r4,0 */\n/*   \t\t\t96: R_PPC_ADDR16_HA\t@286 */\n/*     98:\taddi    r4,r4,0 */\n/*   \t\t\t9a: R_PPC_ADDR16_LO\t@286 */\n/*     9c:\tlfs     f3,0(r4) */\n/*     a0:\tlis     r4,0 */\n/*   \t\t\ta2: R_PPC_ADDR16_HA\t@287 */\n/*     a4:\taddi    r4,r4,0 */\n/*   \t\t\ta6: R_PPC_ADDR16_LO\t@287 */\n/*     a8:\tlfs     f4,0(r4) */\n/*     ac:\tlis     r4,0 */\n/*   \t\t\tae: R_PPC_ADDR16_HA\t@285 */\n/*     b0:\taddi    r4,r4,0 */\n/*   \t\t\tb2: R_PPC_ADDR16_LO\t@285 */\n/*     b4:\tlfs     f5,0(r4) */\n/*     b8:\tlis     r4,0 */\n/*   \t\t\tba: R_PPC_ADDR16_HA\t@288 */\n/*     bc:\taddi    r4,r4,0 */\n/*   \t\t\tbe: R_PPC_ADDR16_LO\t@288 */\n/*     c0:\tlfs     f6,0(r4) */\n/*     c4:\tbl      c4 <ObjectSetup+0xc4> */\n/*   \t\t\tc4: R_PPC_REL24\tHu3DCameraViewportSet */\n/*     c8:\tmr      r3,r31 */\n/*     cc:\tli      r4,32730 */\n/*     d0:\tli      r5,0 */\n/*     d4:\tli      r6,0 */\n/*     d8:\tli      r7,-1 */\n/*     dc:\tlis     r8,0 */\n/*   \t\t\tde: R_PPC_ADDR16_HA\tomOutView */\n/*     e0:\taddi    r8,r8,0 */\n/*   \t\t\te2: R_PPC_ADDR16_LO\tomOutView */\n/*     e4:\tbl      e4 <ObjectSetup+0xe4> */\n/*   \t\t\te4: R_PPC_REL24\tomAddObjEx */\n/*     e8:\tlis     r4,0 */\n/*   \t\t\tea: R_PPC_ADDR16_HA\tlbl_1_bss_950 */\n/*     ec:\taddi    r4,r4,0 */\n/*   \t\t\tee: R_PPC_ADDR16_LO\tlbl_1_bss_950 */\n/*     f0:\tstw     r3,0(r4) */\n/*     f4:\tmr      r3,r31 */\n/*     f8:\tli      r4,0 */\n/*     fc:\tli      r5,0 */\n/*    100:\tli      r6,0 */\n/*    104:\tli      r7,-1 */\n/*    108:\tlis     r8,0 */\n/*   \t\t\t10a: R_PPC_ADDR16_HA\tfn_1_458 */\n/*    10c:\taddi    r8,r8,0 */\n/*   \t\t\t10e: R_PPC_ADDR16_LO\tfn_1_458 */\n/*    110:\tbl      110 <ObjectSetup+0x110> */\n/*   \t\t\t110: R_PPC_REL24\tomAddObjEx */\n/*    114:\tlis     r4,0 */\n/*   \t\t\t116: R_PPC_ADDR16_HA\tlbl_1_bss_958 */\n/*    118:\taddi    r4,r4,0 */\n/*   \t\t\t11a: R_PPC_ADDR16_LO\tlbl_1_bss_958 */\n/*    11c:\tstw     r3,0(r4) */\n/*    120:\tmr      r3,r31 */\n/*    124:\tbl      124 <ObjectSetup+0x124> */\n/*   \t\t\t124: R_PPC_REL24\tfn_1_1260 */\n/*    128:\tmr      r3,r31 */\n/*    12c:\tli      r4,10 */\n/*    130:\tli      r5,0 */\n/*    134:\tli      r6,0 */\n/*    138:\tli      r7,-1 */\n/*    13c:\tlis     r8,0 */\n/*   \t\t\t13e: R_PPC_ADDR16_HA\tfn_1_6E5C */\n/*    140:\taddi    r8,r8,0 */\n/*   \t\t\t142: R_PPC_ADDR16_LO\tfn_1_6E5C */\n/*    144:\tbl      144 <ObjectSetup+0x144> */\n/*   \t\t\t144: R_PPC_REL24\tomAddObjEx */\n/*    148:\tlis     r4,0 */\n/*   \t\t\t14a: R_PPC_ADDR16_HA\tlbl_1_bss_954 */\n/*    14c:\taddi    r4,r4,0 */\n/*   \t\t\t14e: R_PPC_ADDR16_LO\tlbl_1_bss_954 */\n/*    150:\tstw     r3,0(r4) */\n/*    154:\tlis     r3,0 */\n/*   \t\t\t156: R_PPC_ADDR16_HA\t@285 */\n/*    158:\taddi    r3,r3,0 */\n/*   \t\t\t15a: R_PPC_ADDR16_LO\t@285 */\n/*    15c:\tlfs     f0,0(r3) */\n/*    160:\tstfs    f0,32(r1) */\n/*    164:\tlis     r3,0 */\n/*   \t\t\t166: R_PPC_ADDR16_HA\t@289 */\n/*    168:\taddi    r3,r3,0 */\n/*   \t\t\t16a: R_PPC_ADDR16_LO\t@289 */\n/*    16c:\tlfs     f0,0(r3) */\n/*    170:\tstfs    f0,36(r1) */\n/*    174:\tlis     r3,0 */\n/*   \t\t\t176: R_PPC_ADDR16_HA\t@288 */\n/*    178:\taddi    r3,r3,0 */\n/*   \t\t\t17a: R_PPC_ADDR16_LO\t@288 */\n/*    17c:\tlfs     f0,0(r3) */\n/*    180:\tstfs    f0,40(r1) */\n/*    184:\tlis     r3,0 */\n/*   \t\t\t186: R_PPC_ADDR16_HA\t@285 */\n/*    188:\taddi    r3,r3,0 */\n/*   \t\t\t18a: R_PPC_ADDR16_LO\t@285 */\n/*    18c:\tlfs     f0,0(r3) */\n/*    190:\tstfs    f0,20(r1) */\n/*    194:\tlis     r3,0 */\n/*   \t\t\t196: R_PPC_ADDR16_HA\t@288 */\n/*    198:\taddi    r3,r3,0 */\n/*   \t\t\t19a: R_PPC_ADDR16_LO\t@288 */\n/*    19c:\tlfs     f0,0(r3) */\n/*    1a0:\tstfs    f0,24(r1) */\n/*    1a4:\tlis     r3,0 */\n/*   \t\t\t1a6: R_PPC_ADDR16_HA\t@285 */\n/*    1a8:\taddi    r3,r3,0 */\n/*   \t\t\t1aa: R_PPC_ADDR16_LO\t@285 */\n/*    1ac:\tlfs     f0,0(r3) */\n/*    1b0:\tstfs    f0,28(r1) */\n/*    1b4:\tlis     r3,0 */\n/*   \t\t\t1b6: R_PPC_ADDR16_HA\t@285 */\n/*    1b8:\taddi    r3,r3,0 */\n/*   \t\t\t1ba: R_PPC_ADDR16_LO\t@285 */\n/*    1bc:\tlfs     f0,0(r3) */\n/*    1c0:\tstfs    f0,8(r1) */\n/*    1c4:\tlis     r3,0 */\n/*   \t\t\t1c6: R_PPC_ADDR16_HA\t@285 */\n/*    1c8:\taddi    r3,r3,0 */\n/*   \t\t\t1ca: R_PPC_ADDR16_LO\t@285 */\n/*    1cc:\tlfs     f0,0(r3) */\n/*    1d0:\tstfs    f0,12(r1) */\n/*    1d4:\tlis     r3,0 */\n/*   \t\t\t1d6: R_PPC_ADDR16_HA\t@285 */\n/*    1d8:\taddi    r3,r3,0 */\n/*   \t\t\t1da: R_PPC_ADDR16_LO\t@285 */\n/*    1dc:\tlfs     f0,0(r3) */\n/*    1e0:\tstfs    f0,16(r1) */\n/*    1e4:\tlis     r3,0 */\n/*   \t\t\t1e6: R_PPC_ADDR16_HA\t@281 */\n/*    1e8:\taddi    r3,r3,0 */\n/*   \t\t\t1ea: R_PPC_ADDR16_LO\t@281 */\n/*    1ec:\tlfs     f1,0(r3) */\n/*    1f0:\tlis     r3,0 */\n/*   \t\t\t1f2: R_PPC_ADDR16_HA\t@282 */\n/*    1f4:\taddi    r3,r3,0 */\n/*   \t\t\t1f6: R_PPC_ADDR16_LO\t@282 */\n/*    1f8:\tlfs     f2,0(r3) */\n/*    1fc:\tlis     r3,0 */\n/*   \t\t\t1fe: R_PPC_ADDR16_HA\t@283 */\n/*    200:\taddi    r3,r3,0 */\n/*   \t\t\t202: R_PPC_ADDR16_LO\t@283 */\n/*    204:\tlfs     f3,0(r3) */\n/*    208:\tbl      208 <ObjectSetup+0x208> */\n/*   \t\t\t208: R_PPC_REL24\tHu3DShadowCreate */\n/*    20c:\tlis     r3,0 */\n/*   \t\t\t20e: R_PPC_ADDR16_HA\t@290 */\n/*    210:\taddi    r3,r3,0 */\n/*   \t\t\t212: R_PPC_ADDR16_LO\t@290 */\n/*    214:\tlfs     f1,0(r3) */\n/*    218:\tbl      218 <ObjectSetup+0x218> */\n/*   \t\t\t218: R_PPC_REL24\tHu3DShadowTPLvlSet */\n/*    21c:\taddi    r3,r1,32 */\n/*    220:\taddi    r4,r1,20 */\n/*    224:\taddi    r5,r1,8 */\n/*    228:\tbl      228 <ObjectSetup+0x228> */\n/*   \t\t\t228: R_PPC_REL24\tHu3DShadowPosSet */\n/*    22c:\tbl      22c <ObjectSetup+0x22c> */\n/*   \t\t\t22c: R_PPC_REL24\tHu3DLightAllKill */\n/*    230:\tlis     r3,0 */\n/*   \t\t\t232: R_PPC_ADDR16_HA\t@291 */\n/*    234:\taddi    r3,r3,0 */\n/*   \t\t\t236: R_PPC_ADDR16_LO\t@291 */\n/*    238:\tlfs     f1,0(r3) */\n/*    23c:\tlis     r3,0 */\n/*   \t\t\t23e: R_PPC_ADDR16_HA\t@292 */\n/*    240:\taddi    r3,r3,0 */\n/*   \t\t\t242: R_PPC_ADDR16_LO\t@292 */\n/*    244:\tlfs     f2,0(r3) */\n/*    248:\tlis     r3,0 */\n/*   \t\t\t24a: R_PPC_ADDR16_HA\t@293 */\n/*    24c:\taddi    r3,r3,0 */\n/*   \t\t\t24e: R_PPC_ADDR16_LO\t@293 */\n/*    250:\tlfs     f3,0(r3) */\n/*    254:\tlis     r3,0 */\n/*   \t\t\t256: R_PPC_ADDR16_HA\t@285 */\n/*    258:\taddi    r3,r3,0 */\n/*   \t\t\t25a: R_PPC_ADDR16_LO\t@285 */\n/*    25c:\tlfs     f4,0(r3) */\n/*    260:\tlis     r3,0 */\n/*   \t\t\t262: R_PPC_ADDR16_HA\t@294 */\n/*    264:\taddi    r3,r3,0 */\n/*   \t\t\t266: R_PPC_ADDR16_LO\t@294 */\n/*    268:\tlfs     f5,0(r3) */\n/*    26c:\tlis     r3,0 */\n/*   \t\t\t26e: R_PPC_ADDR16_HA\t@295 */\n/*    270:\taddi    r3,r3,0 */\n/*   \t\t\t272: R_PPC_ADDR16_LO\t@295 */\n/*    274:\tlfs     f6,0(r3) */\n/*    278:\tlis     r3,0 */\n/*   \t\t\t27a: R_PPC_ADDR16_HA\tlbl_1_data_38 */\n/*    27c:\taddi    r3,r3,0 */\n/*   \t\t\t27e: R_PPC_ADDR16_LO\tlbl_1_data_38 */\n/*    280:\tlbz     r3,0(r3) */\n/*    284:\tlis     r4,0 */\n/*   \t\t\t286: R_PPC_ADDR16_HA\tlbl_1_data_38 */\n/*    288:\taddi    r4,r4,0 */\n/*   \t\t\t28a: R_PPC_ADDR16_LO\tlbl_1_data_38 */\n/*    28c:\tlbz     r4,1(r4) */\n/*    290:\tlis     r5,0 */\n/*   \t\t\t292: R_PPC_ADDR16_HA\tlbl_1_data_38 */\n/*    294:\taddi    r5,r5,0 */\n/*   \t\t\t296: R_PPC_ADDR16_LO\tlbl_1_data_38 */\n/*    298:\tlbz     r5,2(r5) */\n/*    29c:\tbl      29c <ObjectSetup+0x29c> */\n/*   \t\t\t29c: R_PPC_REL24\tHu3DGLightCreate */\n/*    2a0:\tlis     r4,0 */\n/*   \t\t\t2a2: R_PPC_ADDR16_HA\tlbl_1_bss_91A */\n/*    2a4:\taddi    r4,r4,0 */\n/*   \t\t\t2a6: R_PPC_ADDR16_LO\tlbl_1_bss_91A */\n/*    2a8:\tsth     r3,0(r4) */\n/*    2ac:\tlis     r3,0 */\n/*   \t\t\t2ae: R_PPC_ADDR16_HA\tlbl_1_bss_91A */\n/*    2b0:\taddi    r3,r3,0 */\n/*   \t\t\t2b2: R_PPC_ADDR16_LO\tlbl_1_bss_91A */\n/*    2b4:\tlha     r3,0(r3) */\n/*    2b8:\tli      r4,1 */\n/*    2bc:\tbl      2bc <ObjectSetup+0x2bc> */\n/*   \t\t\t2bc: R_PPC_REL24\tHu3DGLightStaticSet */\n/*    2c0:\tlis     r3,0 */\n/*   \t\t\t2c2: R_PPC_ADDR16_HA\tlbl_1_bss_91A */\n/*    2c4:\taddi    r3,r3,0 */\n/*   \t\t\t2c6: R_PPC_ADDR16_LO\tlbl_1_bss_91A */\n/*    2c8:\tlha     r3,0(r3) */\n/*    2cc:\tbl      2cc <ObjectSetup+0x2cc> */\n/*   \t\t\t2cc: R_PPC_REL24\tHu3DGLightInfinitytSet */\n/*    2d0:\tlis     r3,0 */\n/*   \t\t\t2d2: R_PPC_ADDR16_HA\t@285 */\n/*    2d4:\taddi    r3,r3,0 */\n/*   \t\t\t2d6: R_PPC_ADDR16_LO\t@285 */\n/*    2d8:\tlfs     f1,0(r3) */\n/*    2dc:\tlis     r3,0 */\n/*   \t\t\t2de: R_PPC_ADDR16_HA\t@285 */\n/*    2e0:\taddi    r3,r3,0 */\n/*   \t\t\t2e2: R_PPC_ADDR16_LO\t@285 */\n/*    2e4:\tlfs     f2,0(r3) */\n/*    2e8:\tlis     r3,0 */\n/*   \t\t\t2ea: R_PPC_ADDR16_HA\t@285 */\n/*    2ec:\taddi    r3,r3,0 */\n/*   \t\t\t2ee: R_PPC_ADDR16_LO\t@285 */\n/*    2f0:\tlfs     f3,0(r3) */\n/*    2f4:\tlis     r3,0 */\n/*   \t\t\t2f6: R_PPC_ADDR16_HA\t@285 */\n/*    2f8:\taddi    r3,r3,0 */\n/*   \t\t\t2fa: R_PPC_ADDR16_LO\t@285 */\n/*    2fc:\tlfs     f4,0(r3) */\n/*    300:\tlis     r3,0 */\n/*   \t\t\t302: R_PPC_ADDR16_HA\t@285 */\n/*    304:\taddi    r3,r3,0 */\n/*   \t\t\t306: R_PPC_ADDR16_LO\t@285 */\n/*    308:\tlfs     f5,0(r3) */\n/*    30c:\tlis     r3,0 */\n/*   \t\t\t30e: R_PPC_ADDR16_HA\t@285 */\n/*    310:\taddi    r3,r3,0 */\n/*   \t\t\t312: R_PPC_ADDR16_LO\t@285 */\n/*    314:\tlfs     f6,0(r3) */\n/*    318:\tli      r3,0 */\n/*    31c:\tli      r4,0 */\n/*    320:\tli      r5,0 */\n/*    324:\tbl      324 <ObjectSetup+0x324> */\n/*   \t\t\t324: R_PPC_REL24\tHu3DGLightCreate */\n/*    328:\tlis     r4,0 */\n/*   \t\t\t32a: R_PPC_ADDR16_HA\tlbl_1_bss_91A */\n/*    32c:\taddi    r4,r4,0 */\n/*   \t\t\t32e: R_PPC_ADDR16_LO\tlbl_1_bss_91A */\n/*    330:\tsth     r3,2(r4) */\n/*    334:\tlis     r3,0 */\n/*   \t\t\t336: R_PPC_ADDR16_HA\tlbl_1_bss_91A */\n/*    338:\taddi    r3,r3,0 */\n/*   \t\t\t33a: R_PPC_ADDR16_LO\tlbl_1_bss_91A */\n/*    33c:\tlha     r3,2(r3) */\n/*    340:\tli      r4,1 */\n/*    344:\tbl      344 <ObjectSetup+0x344> */\n/*   \t\t\t344: R_PPC_REL24\tHu3DGLightStaticSet */\n/*    348:\tlis     r3,0 */\n/*   \t\t\t34a: R_PPC_ADDR16_HA\tlbl_1_bss_91A */\n/*    34c:\taddi    r3,r3,0 */\n/*   \t\t\t34e: R_PPC_ADDR16_LO\tlbl_1_bss_91A */\n/*    350:\tlha     r3,2(r3) */\n/*    354:\tlis     r4,0 */\n/*   \t\t\t356: R_PPC_ADDR16_HA\t@285 */\n/*    358:\taddi    r4,r4,0 */\n/*   \t\t\t35a: R_PPC_ADDR16_LO\t@285 */\n/*    35c:\tlfs     f1,0(r4) */\n/*    360:\tlis     r4,0 */\n/*   \t\t\t362: R_PPC_ADDR16_HA\t@285 */\n/*    364:\taddi    r4,r4,0 */\n/*   \t\t\t366: R_PPC_ADDR16_LO\t@285 */\n/*    368:\tlfs     f2,0(r4) */\n/*    36c:\tli      r4,3 */\n/*    370:\tbl      370 <ObjectSetup+0x370> */\n/*   \t\t\t370: R_PPC_REL24\tHu3DGLightPointSet */\n/*    374:\tli      r0,0 */\n/*    378:\tlis     r3,0 */\n/*   \t\t\t37a: R_PPC_ADDR16_HA\tlbl_1_bss_918 */\n/*    37c:\taddi    r3,r3,0 */\n/*   \t\t\t37e: R_PPC_ADDR16_LO\tlbl_1_bss_918 */\n/*    380:\tsth     r0,0(r3) */\n/*    384:\tli      r3,41 */\n/*    388:\tbl      388 <ObjectSetup+0x388> */\n/*   \t\t\t388: R_PPC_REL24\tHuAudSndGrpSet */\n/*    38c:\tli      r3,0 */\n/*    390:\tli      r4,0 */\n/*    394:\tli      r5,0 */\n/*    398:\tbl      398 <ObjectSetup+0x398> */\n/*   \t\t\t398: R_PPC_REL24\tHu3DBGColorSet */\n/*    39c:\tmr      r3,r31 */\n/*    3a0:\tbl      3a0 <ObjectSetup+0x3a0> */\n/*   \t\t\t3a0: R_PPC_REL24\tfn_1_79D0 */\n/*    3a4:\tlwz     r31,60(r1) */\n/*    3a8:\tlwz     r0,68(r1) */\n/*    3ac:\tmtlr    r0 */\n/*    3b0:\taddi    r1,r1,64 */\n/*    3b4:\tblr */\nvoid ObjectSetup(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'ObjectSetup @0x18': unmodelled effect instruction 'crclr' — no register destination to degrade, and skipping it would silently delete its effect\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -29696,7 +29731,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'ObjectSetup': 'lis' at 0x10 names an anonymous constant pool entry ('@280') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it"
+          "lift: cannot lift 'ObjectSetup @0x18': unmodelled effect instruction 'crclr' — no register destination to degrade, and skipping it would silently delete its effect"
         ]
       },
       "m2c": {
@@ -30311,7 +30346,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.07,
+        "rankSeconds": 0.09,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void OptionSelHide(s32 *object) {\n    static const u32 sprHideTbl[7] = { 0xc, 0, 1, 2, 3, 4, 5 };\n    s32 v0;\n    s32 i;\n    v0 = object[23];\n    for (i = 0; i < 7; i = i + 1) {\n        espDispOff(*(s16 *)(v0 + ((sprHideTbl[i] << 1) + 160)));\n    }\n}\n",
@@ -30709,7 +30744,7 @@
         },
         "fanNotCompiled": 1,
         "fanNotCompiledDigest": "8f7eb492adcb7cf8",
-        "rankSeconds": 0.28,
+        "rankSeconds": 0.26,
         "source": "void SceneMain(s32 *arg0) {\n    switch (arg0[4]) {\n        case 0:\n            arg0[4] = 1;\n        case 1:\n            if (omSysExitReq == 0) return;\n            arg0[4] = 2;\n        case 2:\n            WipeCreate(2, 0, 60);\n            HuAudFadeOut(1000);\n            arg0[4] = 3;\n            break;\n        case 3:\n            break;\n        default:\n            return;\n    }\n    if ((WipeStatGet() & 0xff) == 0) {\n        OptionStateKill(optionState);\n        if (rumbleF != (s8)((u8 *)&GWGameStat)[4]) {\n            omSysExitReq = 0;\n            KillScene();\n        }\n        omOvlReturnEx(1, 1);\n    }\n}\n",
         "score": null,
         "maxScore": null,
@@ -31234,7 +31269,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.24,
+        "rankSeconds": 0.36,
         "symbolsUsed": [
           {
             "name": "CARDGetSerialNo",

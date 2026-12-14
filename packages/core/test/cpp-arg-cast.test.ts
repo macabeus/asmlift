@@ -103,6 +103,34 @@ describe('C++ call arguments', () => {
     expect(withRet(t)).toBe('return (u32 *)t;');
   });
 
+  // mwcc's C: "illegal implicit conversion from 'unsigned int *' to 'volatile int'" on `p0[53] = &gA;`
+  // into a `volatile s32 *p0`, `gA` an `extern u32 gA[]` (compiled)
+  test('an address or an array written into an integer slot is cast where the front end refuses it', () => {
+    const assigned = (value: Expr, extra: Partial<SFn> = {}): string =>
+      cBackend
+        .emit({
+          ...fnWith(a0, 'toS32'),
+          locals: [{ name: 'sp8', type: T.array(T.u(8), 8) }],
+          body: [
+            { k: 'assign', name: 'a1', value },
+            { k: 'return', value: a1 },
+          ],
+          ...extra,
+        })
+        .split('\n')
+        .find((l) => l.includes('a1 ='))!
+        .trim();
+    const gA: Expr = { k: 'addr', name: 'gA' };
+    const sp8: Expr = { k: 'var', name: 'sp8' };
+    expect(assigned(gA, { strictConversions: true })).toBe('a1 = (s32)&gA;');
+    expect(assigned(gA, { dialect: 'c++' })).toBe('a1 = (s32)&gA;');
+    expect(assigned(sp8, { strictConversions: true })).toBe('a1 = (s32)sp8;');
+    // C converts both implicitly, and an integer needs nothing
+    expect(assigned(gA)).toBe('a1 = &gA;');
+    expect(assigned(sp8)).toBe('a1 = sp8;');
+    expect(assigned({ k: 'const', value: 3 }, { strictConversions: true })).toBe('a1 = 3;');
+  });
+
   // mwcc's C: "illegal implicit conversion from 'unsigned char[20]' to 'int *'" on `f(sp8)` into the
   // function's own `s32 *a0` (compiled): a call to itself is declared by the definition printed
   test('a call to the function itself converts to the parameters it prints, where nothing declares it', () => {

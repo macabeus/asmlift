@@ -68,7 +68,7 @@ import type { ContextGlobals } from '../proto-context';
 import { registerSaveRoutineOf } from '../runtime-helpers';
 import type { SymbolMap } from '../symbols';
 import type { TargetDescription } from '../target';
-import { type AsmData, readJumpTable } from './asmdata';
+import { type AsmData, readConstantSymbol, readJumpTable } from './asmdata';
 import { type CallDeclarations, type ParamClass, callDeclarations } from './call-plan';
 import type { CalleeBodyReaders } from './callee-body';
 import { type Declarations, computedOnlyToReturn, leftInDiscardRegister, unreadPairHalf } from './dead-reads';
@@ -81,6 +81,7 @@ import { assertInputFormat } from './format';
 import {
   type ReturnHomeRule,
   carryFloatHome,
+  constantLiteral,
   declaredPrecision,
   floatHomeAlone,
   floatHomeAt,
@@ -102,7 +103,7 @@ import {
 } from './frame-objects';
 import { type Frontend, type LiftOptions, type OwnDeclaration, ownDeclarationOf } from './frontend';
 import { gasIntLiteral } from './gas-int';
-import { makeHighHalves } from './high-half';
+import { type HighHalfInfo, makeHighHalves } from './high-half';
 import {
   type HoistedDispatch,
   type IdiomLeft,
@@ -1654,7 +1655,23 @@ function liftOnce(
     hiArticle: 'an',
     lo: '@l',
     fail,
+    // A constant pool entry's half no low half completed refuses by the naming policy's sentence at
+    // every exit a half refuses at. A jump table's own `@N` name is read as data only (`tableBases`).
+    unspellable: (hi) =>
+      isPoolSym(hi.sym) && !tableBases.wants(hi)
+        ? `cannot lift '${name}': '${hi.mnemonic}' at 0x${hi.addr.toString(16)} ${unspellableReason(hi.sym)}`
+        : undefined,
   });
+  /** THE COMPILER'S ANONYMOUS CONSTANT POOL (`@N`), which no C source names. One use of an entry has
+   *  a spelling: an `lfs` of a whole 4-byte entry in read-only data is the single literal its bytes
+   *  spell (`poolLiteral`). So a `lis` of an entry's high half, an `addi` completing its address and
+   *  `li rD,@N@sda21` defer the naming policy to what reads them, and every other use refuses with
+   *  the policy's own sentence: the half read as a value, left uncompleted or carried into a merge
+   *  (the dialect's `unspellable`, which `highHalves` asks at each of those exits), an `@l`
+   *  displacement of any other access (`loHalfAccess`, `refusePool`), and the completed address (a
+   *  `pool-address` in `nonValues`) read by anything but that `lfs`. */
+  const isPoolSym = (sym: string) => classifyRelocSymbol(sym) === 'anon-pool';
+  const refusePool = (at: Instr): never => fail(`${relocSite(at)} ${unspellableReason(at.reloc?.sym ?? '')}`);
   /** The jump-table bases a recovered dispatch reads from outside its own block — the `@l` that
    *  completes one defines no value but the base (frontend/jump-table.ts). */
   const tableBases = makeTableBases(
@@ -1681,15 +1698,16 @@ function liftOnce(
   const parked = parkedIn(staleIdiom);
   const marker = markerIn(staleIdiom);
   const scaledIndex = scaledIndexIn(staleIdiom);
-  /** What this frontend defines registers with that is no argument: a pending `@ha` half and a
-   *  table base. NOT a marker an elided dispatch left (`staleIdiom`): a case may copy one
-   *  (`mr r3,r4`), and a return or a call that skipped it would drop what the case handed on. */
+  /** What this frontend defines registers with that is no argument: a pending `@ha` half, a table
+   *  base and a constant pool entry's address (`poolAddress`). NOT a marker an elided dispatch left
+   *  (`staleIdiom`): a case may copy one (`mr r3,r4`), and a return or a call that skipped it would
+   *  drop what the case handed on. */
   const placeholders = {
-    has: (v: Value) => highHalves.has(v) || tableBases.has(v),
+    has: (v: Value) => highHalves.has(v) || tableBases.has(v) || nonValueOf(v, 'pool-address') !== undefined,
     guardRead: (n: string, r: string, v: Value) => tableBases.guardRead(n, r, highHalves.guardRead(n, r, v)),
   };
   /** Reading a register AS A VALUE. A register holding a high half is not one, so this refuses loud
-   *  rather than handing back a plausible number standing for an address. `foldLoHalf` is the only
+   *  rather than handing back a plausible number standing for an address. `pairLoHalf` is the only
    *  code entitled to look at a high half, which is why it reaches `readVar` directly. */
   const readReg = (r: string, at: number): Value => {
     if (SMALL_DATA_BASES.includes(r)) {
@@ -1764,20 +1782,26 @@ function liftOnce(
    *    expression spells: a store elsewhere refuses at once, anything else once the function is
    *    built. A read alone does not refuse, so a copy (`mr`) still carries it to its save.
    *  - `fctiwz-high`: the HIGH word an `stfd` of an `fctiwz` result stores, with the address of the
-   *    `stfd`. `fctiwz` leaves that half undefined, so a reload of it is no value. No consumer. */
+   *    `stfd`. `fctiwz` leaves that half undefined, so a reload of it is no value. No consumer.
+   *  - `pool-address`: the address of an anonymous constant pool entry (`isPoolSym`) plus an addend,
+   *    formed by the instruction `at`. Its one consumer is an `lfs` that reads the entry as a
+   *    literal (`poolLiteral`); any other use names the entry, which no C source can, and one
+   *    nothing took refuses as well. */
   type NonValue =
     | { kind: 'frame-address'; off: number | string; addr: number }
     | { kind: 'restored'; reg: string; addr: number }
     | { kind: 'return-address'; addr: number }
-    | { kind: 'fctiwz-high'; addr: number };
+    | { kind: 'fctiwz-high'; addr: number }
+    | { kind: 'pool-address'; sym: string; addend: number; at: Instr };
   const NON_VALUE_RULES: Record<NonValue['kind'], { refuseAtRead: boolean; mustBeConsumed: boolean }> = {
     'frame-address': { refuseAtRead: true, mustBeConsumed: true },
     restored: { refuseAtRead: true, mustBeConsumed: false },
     'return-address': { refuseAtRead: false, mustBeConsumed: false },
     'fctiwz-high': { refuseAtRead: true, mustBeConsumed: false },
+    'pool-address': { refuseAtRead: true, mustBeConsumed: true },
   };
   const nonValues = new Map<Value, NonValue>();
-  /** The non-values their consumer took (only `frame-address` has one that must). */
+  /** The non-values their consumer took (`mustBeConsumed`: a `frame-address` and a `pool-address`). */
   const consumedNonValues = new Set<Value>();
   /** The non-value of kind `k` that `v` stands for, or undefined. */
   const nonValueOf = <K extends NonValue['kind']>(v: Value, k: K): Extract<NonValue, { kind: K }> | undefined => {
@@ -1803,6 +1827,8 @@ function liftOnce(
           `cannot lift '${name}': the high word the 'stfd' at 0x${nv.addr.toString(16)} stores is reloaded and ` +
             `used — 'fctiwz' leaves that half of its result undefined`,
         );
+      case 'pool-address':
+        return refusePool(nv.at);
     }
   };
   /** Checked on the finished function, after `finish` pruned the joins nothing reads. */
@@ -2455,13 +2481,17 @@ function liftOnce(
       }
       return { base: emitGaddr(spellableSym(ins)), off: ins.reloc.addend };
     };
-    // The base value + byte offset of a displacement memory operand: a small-data global, or an
-    // ordinary register base. Read BEFORE a store's source register, because read order decides
-    // block-parameter layout.
+    // The base value + byte offset of a displacement memory operand: a small-data global, a global
+    // whose `@l` half is the displacement, or an ordinary register base. Read BEFORE a store's
+    // source register, because read order decides block-parameter layout.
     const memOperand = (ins: Instr, mem: string, width: number): { base: Value; off: number } => {
       const sda = sdaAccess(ins, mem);
       if (sda) {
         return sda;
+      }
+      const lo = loHalfAccess(ins, mem);
+      if (lo) {
+        return lo;
       }
       const local = inLocalArea(ins, mem, width);
       if (local !== undefined) {
@@ -2471,7 +2501,9 @@ function liftOnce(
       const { off, base } = parseMem(mem);
       return { base: read(base), off };
     };
-    // `addi rD,rHi,SYM@l` — the LOW half that completes a `lis rHi,SYM@ha`. Returns `&SYM`.
+    // THE LOW HALF that completes a `lis rHi,SYM@ha` — `addi rD,rHi,SYM@l` (rD = &SYM) or the
+    // displacement of a load or store (`loHalfAccess`): `ins` carries it, and the field it lands in
+    // (`placeholder`, printed as `field`) must be the 0 the relocation fills at link.
     //
     // The pairing is PROVEN, not guessed: the value rHi holds HERE must be the very placeholder a
     // `lis` defined, and the two relocations must name the same symbol with the same addend.
@@ -2489,23 +2521,120 @@ function liftOnce(
     // pair split across a diamond even when BOTH paths carry the same half. Over a 29,850-function
     // sweep this refusal has 0 inhabitants (`assertNoneEscaped` has 113), so the residual is
     // written down rather than built.
-    const foldLoHalf = (ins: Instr, rHi: string, imm: string): Value => {
+    const pairLoHalf = (ins: Instr, rHi: string, field: string, placeholder: number): HighHalfInfo => {
       relocTaken = true;
       const lo = ins.reloc!;
-      if (parseImm(imm) !== 0) {
+      if (placeholder !== 0) {
         throw new PpcUnsupportedError(
-          `${relocSite(ins)} carries the '@l' half of '${lo.sym}' but its immediate is '${imm}', ` +
+          `${relocSite(ins)} carries the '@l' half of '${lo.sym}' but its ${field}, ` +
             `not the expected 0 placeholder`,
         );
       }
       // The per-ISA rest of the match: PowerPC is RELA, so the two records must agree on the addend
       // as well as the symbol — two `@ha`/`@l` pairs into the same array at different offsets are
       // different addresses.
-      const hi = highHalves.pair(relocSite(ins), rHi, readVar(rHi, bi), lo.sym, (h) => h.addend === lo.addend);
-      return emitGaddr(hi.sym);
+      return highHalves.pair(relocSite(ins), rHi, readVar(rHi, bi), lo.sym, (h) => h.addend === lo.addend);
+    };
+    // `lwz rD,SYM@l(rHi)` — the LOW half in the DISPLACEMENT of a load or store, completing a `lis
+    // rHi,SYM@ha`: the access is to `SYM` plus the relocation's addend, the same address `addi
+    // rB,rHi,SYM@l` then `lwz rD,0(rB)` forms. mwcc reads a scalar global this way wherever small
+    // data is off (`-sdata 0`), and its float constants too. The pair is proven as `pairLoHalf`
+    // proves it, and the printed displacement is the placeholder. A base of r0 is the literal 0 in
+    // this field and r1 is the frame, so neither holds a half; a jump table's half (`tableBases`) is
+    // read only through its dispatch, and its word through a displacement refuses.
+    const loHalfAccess = (ins: Instr, mem: string): { base: Value; off: number } | null => {
+      const hi = loHalfPair(ins, mem);
+      if (hi === null) {
+        return null;
+      }
+      if (isPoolSym(hi.sym)) {
+        refusePool(ins);
+      }
+      return { base: emitGaddr(hi.sym), off: hi.addend | 0 };
+    };
+    const loHalfPair = (ins: Instr, mem: string): HighHalfInfo | null => {
+      if (ins.reloc?.type !== 'R_PPC_ADDR16_LO') {
+        return null;
+      }
+      const { off, base } = parseMem(mem);
+      if (!isReg(base) || base === 'r0' || base === 'r1') {
+        throw new PpcUnsupportedError(
+          `${relocSite(ins)} carries the '@l' half of '${ins.reloc.sym}' but its base is '${mem}', ` +
+            `which holds no high half`,
+        );
+      }
+      if (tableBases.wants({ sym: ins.reloc.sym, addend: ins.reloc.addend })) {
+        throw new PpcUnsupportedError(
+          `${relocSite(ins)} reads the jump table '${ins.reloc.sym}' through a displacement, which only ` +
+            `its dispatch is modelled to read`,
+        );
+      }
+      return pairLoHalf(ins, base, `displacement is '${mem}'`, off);
+    };
+    /** The completed address of a constant pool entry, which only `poolLiteral` reads. */
+    const poolAddress = (at: Instr, addend: number): Value => {
+      const v = mkValue(T.unk(32));
+      nonValues.set(v, { kind: 'pool-address', sym: at.reloc!.sym, addend: addend | 0, at });
+      return v;
+    };
+    /** The constant pool entry, and the byte offset into it, that the address of `ins`'s memory
+     *  operand `mem` names, or null where it names none: `@N@sda21(0)`, `@N@l(rHi)` completing a
+     *  `lis` of the entry, or a register holding its completed address (`poolAddress`), which the
+     *  read takes. */
+    const poolEntry = (ins: Instr, mem: string): { sym: string; off: number } | null => {
+      const r = ins.reloc;
+      if (r?.type === 'R_PPC_EMB_SDA21' && isPoolSym(r.sym) && mem === '0(0)') {
+        relocTaken = true;
+        return { sym: r.sym, off: r.addend | 0 };
+      }
+      if (r?.type === 'R_PPC_ADDR16_LO' && isPoolSym(r.sym)) {
+        const hi = loHalfPair(ins, mem)!;
+        return { sym: hi.sym, off: hi.addend | 0 };
+      }
+      const { off, base } = parseMem(mem);
+      if (r !== undefined || !isReg(base) || base === 'r0' || base === 'r1') {
+        return null;
+      }
+      const held = readVar(base, bi);
+      const nv = nonValueOf(held, 'pool-address');
+      if (nv === undefined) {
+        return null;
+      }
+      consumedNonValues.add(held);
+      return { sym: nv.sym, off: nv.addend + off };
+    };
+    /** AN `lfs` OF A WHOLE CONSTANT POOL ENTRY is the single literal its bytes spell, an `fconst`
+     *  (frontend/fpu.ts `constantLiteral`): mwcc puts every float constant a function reads in the
+     *  pool and loads it, so the entry's bytes ARE the constant the source wrote. What is PowerPC's
+     *  own is refused here: a load of a byte into the entry and not the entry itself, an object whose
+     *  data this lift was not given, a call beside the literal and a declaration in both precisions.
+     *  The rest is `constantLiteral`'s: the object hands the bytes over whole (frontend/asmdata.ts
+     *  `readConstantSymbol`: an entry in read-only data, with no relocation in it), the load is a
+     *  single (an `lfd` refuses: mwcc pools ordinary double literals, `x + 1.0`, and is not measured
+     *  for `roundTripsDoubleLiterals`), the function computes in single precision, the compiler reads
+     *  the literal's spelling back as the same single, and the single is finite. Every case refuses
+     *  naming why. */
+    const poolLiteral = (ins: Instr, entry: { sym: string; off: number }, bytes: 4 | 8): Value => {
+      const at = `${relocSite(ins)} reads the anonymous constant pool entry '${entry.sym}'`;
+      if (entry.off !== 0) {
+        fail(`${at} at byte ${entry.off}, not the entry itself — a literal is read whole`);
+      }
+      if (asmData === undefined) {
+        fail(`${at}, whose bytes are in the object's data, which this lift was not given`);
+      }
+      // worded apart from the naming policy's sentence: what refuses here is the call or the
+      // precision, so the decline is the float ABI's and not the pool's
+      refuseCrossingUnmodelled(ins, `reads a float literal out of the constant pool ('${entry.sym}'),`);
+      const read = readConstantSymbol(asmData!, entry.sym, bytes);
+      const literal = constantLiteral(fpType, bytes, read, target.compilerBehaviors);
+      if ('refused' in literal) {
+        return fail(`${at}, ${literal.refused}`);
+      }
+      ops.push(literal.op);
+      return literal.op.results[0];
     };
     /** `addi rD,rHi,SYM@l` completing the base of a jump table a dispatch reads from outside its
-     *  block: the pair is proven as `foldLoHalf` proves it, and rD holds the table base. */
+     *  block: the pair is proven as `pairLoHalf` proves it, and rD holds the table base. */
     const foldTableBase = (ins: Instr, rHi: string): Value | null => {
       const lo = ins.reloc!;
       const key = { sym: lo.sym, addend: lo.addend };
@@ -2634,6 +2763,11 @@ function liftOnce(
             `slot '${s}', and a float in a frame slot is not modelled`,
         );
       }
+      const entry = m.kind === 'load' ? poolEntry(ins, s) : null;
+      if (entry !== null) {
+        writeVar(d, bi, poolLiteral(ins, entry, m.bytes));
+        return;
+      }
       const { base, off } = memOperand(ins, s, m.bytes);
       if (callInsn) {
         throw new PpcUnsupportedError(
@@ -2669,12 +2803,13 @@ function liftOnce(
       }
       return v;
     };
-    // A compare or a conversion refuses beside a call (`callInsn`), and in a function its own
-    // declaration puts in both precisions (`declaredPrecision`): neither states a precision itself.
-    const refuseCrossingUnmodelled = (ins: Instr) => {
+    // A compare, a conversion and a pool literal (`poolLiteral`) refuse beside a call (`callInsn`),
+    // and in a function its own declaration puts in both precisions (`declaredPrecision`): none
+    // states a precision itself. `does` is what the instruction does, for the sentence.
+    const refuseCrossingUnmodelled = (ins: Instr, does = 'computes on a float') => {
       if (callInsn) {
         throw new PpcUnsupportedError(
-          `cannot lift '${name}': '${ins.mnemonic}' computes on a float and '${callInsn.mnemonic}' at ` +
+          `cannot lift '${name}': '${ins.mnemonic}' ${does} and '${callInsn.mnemonic}' at ` +
             `0x${callInsn.addr.toString(16)} makes a call — the floating-point registers a call reads, returns ` +
             `in and destroys are not modelled`,
         );
@@ -3038,6 +3173,11 @@ function liftOnce(
                   `immediate is '${s}', not the expected 0 placeholder`,
               );
             }
+            if (isPoolSym(ins.reloc.sym)) {
+              relocTaken = true;
+              write(d, poolAddress(ins, ins.reloc.addend));
+              break;
+            }
             const g = emitGaddr(spellableSym(ins));
             if (ins.reloc.addend === 0) {
               write(d, g);
@@ -3062,11 +3202,13 @@ function liftOnce(
             // A jump table's own name is read as data and never written down, so the naming policy
             // does not ask it; RELA pairs a half only with a low half of the same symbol and addend,
             // and that one, with no immediate of its own, makes a table base (`foldTableBase`).
+            // A constant pool entry's half defers the policy to its reader (`isPoolSym`).
             const table = tableBases.wants({ sym: ins.reloc.sym, addend: ins.reloc.addend });
+            const pool = !table && isPoolSym(ins.reloc.sym);
             relocTaken = true;
             const hi = mkValue(T.unk(32));
             highHalves.record(hi, {
-              sym: table ? ins.reloc.sym : spellableSym(ins),
+              sym: table || pool ? ins.reloc.sym : spellableSym(ins),
               addend: ins.reloc.addend,
               addr: ins.addr,
               mnemonic: ins.mnemonic,
@@ -3136,20 +3278,23 @@ function liftOnce(
             break;
           }
           // `addi rD,rHi,SYM@l` completes the address a `lis` began: rD = &SYM (+ the relocation's
-          // addend). It is the only `@l` consumer modelled here, and an update form's `@l`
-          // displacement reaches it as the `addi` that advances its base (`withUpdate`). The others —
-          // `ori`, `addic`, and the `@l`-in-a-displacement form of a PLAIN load or store (1,935
-          // integer load/store sites across the three checkouts, plus the float loads) — are left
-          // unbuilt per docs/level-tower.md's "earn the level": no row in this benchmark reaches
-          // them. Each refuses at its own guard, and a high half none of them consumed is caught
-          // by `readReg` or by the dangling-`@ha` check.
+          // addend). An update form's `@l` displacement reaches it as the `addi` that advances its
+          // base (`withUpdate`); a plain load or store's is completed in place (`loHalfAccess`). The
+          // others — `ori`, `addic` — are left unbuilt per docs/level-tower.md's "earn the level":
+          // no row in this benchmark reaches them. Each refuses at its own guard, and a high half
+          // none of them consumed is caught by `readReg` or by the dangling-`@ha` check.
           if (mnem === 'addi' && ins.reloc?.type === 'R_PPC_ADDR16_LO') {
             const base = parseImm(t) === 0 ? foldTableBase(ins, s) : null;
             if (base !== null) {
               write(d, base);
               break;
             }
-            const g = foldLoHalf(ins, s, t);
+            const hi = pairLoHalf(ins, s, `immediate is '${t}'`, parseImm(t));
+            if (isPoolSym(hi.sym)) {
+              write(d, poolAddress(ins, hi.addend));
+              break;
+            }
+            const g = emitGaddr(hi.sym);
             if (ins.reloc.addend === 0) {
               write(d, g);
             } else {
@@ -3872,9 +4017,11 @@ function liftOnce(
   const homes = fpu ? returns.map(({ bi }) => floatHomeAt(ssa, fpu.returnReg, bi)) : [];
   const reading = fpu ? readFloatHome(homeRule, homes, irBlocks) : undefined;
   carryFloatHome(reading, returns, (bi) => readReg(fpu!.returnReg, bi));
-  // A high half no `@l` ever completed — every `@l` consumer this frontend does not model (`ori`, a
-  // float load's displacement) lands here, which is what keeps "not modelled" from becoming "not
-  // emitted".
+  // A high half no `@l` ever completed refuses here, which is what keeps "not modelled" from
+  // becoming "not emitted": an `ori` or any other reader of a pending half refuses at the read
+  // (`placeholders.guardRead`), so what reaches this is a half nothing read. A constant pool
+  // entry's refuses first, by the naming policy's sentence (the dialect's `unspellable`), where the
+  // generic one would name only the missing `@l`.
   highHalves.assertAllConsumed(name);
   tableBases.prove(name, ssa);
   refuseStaleIdiomReads(name, irBlocks, staleIdiom, ssa, prototypes[name] ?? contextOwnProto?.proto, ppcRefusal, calls);

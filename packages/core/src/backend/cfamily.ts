@@ -782,11 +782,21 @@ function legalizePointerWrites(fn: SFn): SFn {
   // `return t;` from an `s32 *` function when `t` is a `const u32[2]` static (mwcc: "illegal implicit
   // conversion" of an `unsigned int *` to an `int *`, compiled), and takes it cast (`otherPointee`
   // says which `void *` converts implicitly).
+  //
+  // A strict front end also refuses an ADDRESS or an ARRAY into an integer slot, which `exprCType`
+  // does not type as a pointer: mwcc rejects `p0[53] = &gA;` into a `volatile s32 *p0` of an
+  // `extern u32 gA[]`, an "illegal implicit conversion" of `unsigned int *` to `volatile int`
+  // (compiled), as `argConversion` says for an argument.
   const strict = fn.dialect === 'c++' || fn.strictConversions === true;
+  const intoInt = (t: IrType | undefined, e: Expr): boolean => {
+    if (t?.kind !== 'int') {
+      return false;
+    }
+    const ct = exprCType(e, vt);
+    return ct?.kind === 'ptr' || (strict && (e.k === 'addr' || ct?.kind === 'array'));
+  };
   const castTo = (t: IrType | undefined, e: Expr): Expr =>
-    writesNonPointerIntoPointer(t, e, vt) ||
-    (t?.kind === 'int' && exprCType(e, vt)?.kind === 'ptr') ||
-    (strict && otherPointee(t, e, vt, fn.dialect === 'c++'))
+    writesNonPointerIntoPointer(t, e, vt) || intoInt(t, e) || (strict && otherPointee(t, e, vt, fn.dialect === 'c++'))
       ? { k: 'cast', to: t!, e }
       : e;
   const fix = (s: Stmt): Stmt => {

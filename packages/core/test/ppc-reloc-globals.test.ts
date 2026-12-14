@@ -231,18 +231,10 @@ test('an `@ha` whose `@l` never arrives refuses — the `lis` is not silently dr
 });
 
 test('the `@l` consumers this frontend does not model still refuse — none of them completes quietly', () => {
-  // Only `addi` is modelled, because only `addi` has an inhabitant. The other two shapes that can
-  // carry `R_PPC_ADDR16_LO` each refuse at their OWN guard, reached before the dangling-`@ha` one:
-  // a float load reads its base register as an integer load does, which is the pending half, and an
-  // `ori` over a PENDING half is refused by the same read, which names the half and the `lis` that
-  // made it. A lone `@l` on an
-  // `ori`, with no pending half to read, reaches the choke point instead. What matters is that no
-  // route silently completes the address.
-  const flt =
-    '   0:\tlis     r4,0\n\t\t\t2: R_PPC_ADDR16_HA\tgFloat\n' +
-    '   4:\tlfs     f1,0(r4)\n\t\t\t6: R_PPC_ADDR16_LO\tgFloat\n' +
-    '   8:\tblr\n';
-  expect(() => dis('flt', flt)).toThrow(/r4 holds the high half of 'gFloat' \(the 'lis' at 0x0\)/);
+  // `addi` and the displacement of a load or store are modelled, because both have inhabitants. An
+  // `ori` over a PENDING half is refused by the read of its base, which names the half and the
+  // `lis` that made it. A lone `@l` on an `ori`, with no pending half to read, reaches the choke
+  // point instead. What matters is that no route silently completes the address.
   const ori =
     '   0:\tlis     r4,0\n\t\t\t2: R_PPC_ADDR16_HA\tgVal\n' +
     '   4:\tori     r4,r4,0\n\t\t\t6: R_PPC_ADDR16_LO\tgVal\n' +
@@ -250,6 +242,64 @@ test('the `@l` consumers this frontend does not model still refuse — none of t
   expect(() => dis('ori', ori)).toThrow(/r4 holds the high half of 'gVal' \(the 'lis' at 0x0\)/);
   const lone = '   0:\tori     r4,r3,0\n\t\t\t2: R_PPC_ADDR16_LO\tgVal\n   4:\tblr\n';
   expect(() => dis('lone', lone)).toThrow(/'ori' at 0x0 carries a data relocation \('gVal'\)/);
+});
+
+// ── the `@l` half in a load or store's DISPLACEMENT ─────────────────────────────────────────────
+// `lis rHi,SYM@ha; lwz rD,SYM@l(rHi)` reads `SYM` with no `addi` between: mwcc's scalar global
+// read wherever small data is off (`-sdata 0`), and its float constants too. The pair is proven as
+// the `addi` fold proves it, and the printed displacement is the placeholder the low half fills.
+const HA = (at: number, sym: string) => `\t\t\t${(at + 2).toString(16)}: R_PPC_ADDR16_HA\t${sym}\n`;
+const LO = (at: number, sym: string) => `\t\t\t${(at + 2).toString(16)}: R_PPC_ADDR16_LO\t${sym}\n`;
+
+test('an `@l` displacement completes its `@ha` for a load and a store', () => {
+  // mGcgba_IsTypes (ac-decomp, mwcc 2.4.2) reads its global this way.
+  const ld = '   0:\tlis     r4,0\n' + HA(0, 'gVal') + '   4:\tlwz     r3,0(r4)\n' + LO(4, 'gVal') + '   8:\tblr\n';
+  expect(dis('ld', ld)).toMatch(/return gVal;/);
+  const st = '   0:\tlis     r4,0\n' + HA(0, 'gVal') + '   4:\tstw     r3,0(r4)\n' + LO(4, 'gVal') + '   8:\tblr\n';
+  expect(dis('st', st)).toMatch(/gVal = a0;/);
+  // one half, two consumers: each completes the same address
+  const two =
+    '   0:\tlis     r4,0\n' +
+    HA(0, 'gVal') +
+    '   4:\tlwz     r3,0(r4)\n' +
+    LO(4, 'gVal') +
+    '   8:\tstw     r5,0(r4)\n' +
+    LO(8, 'gVal') +
+    '   c:\tblr\n';
+  expect(dis('two', two)).toMatch(/gVal = a2;/);
+});
+
+test("the relocation's addend is the access's offset from the symbol", () => {
+  const asm =
+    '   0:\tlis     r4,0\n' + HA(0, 'gArr+0x8') + '   4:\tlhz     r3,0(r4)\n' + LO(4, 'gArr+0x8') + '   8:\tblr\n';
+  expect(dis('addend', asm)).toMatch(/\(\(u16 \*\)&gArr\)\[4\]/);
+});
+
+test('a float load or store through an `@l` displacement moves the float of the global it names', () => {
+  const stf = '   0:\tlis     r4,0\n' + HA(0, 'gF') + '   4:\tstfs    f1,0(r4)\n' + LO(4, 'gF') + '   8:\tblr\n';
+  const src = decompile('stf', `0 <stf>:\n${stf}`, PPC_MWCC, { prototypes: { stf: { returnsVoid: true } } }).source;
+  expect(src).toBe('void stf(float a0) {\n    *(float *)&gF = a0;\n}\n');
+});
+
+test('an `@l` displacement refuses where the pair or its placeholder is not what the fold proves', () => {
+  // a different addend: two pairs into one array at different offsets are different addresses
+  const addend =
+    '   0:\tlis     r4,0\n' + HA(0, 'gVal+0x4') + '   4:\tlwz     r3,0(r4)\n' + LO(4, 'gVal') + '   8:\tblr\n';
+  expect(() => dis('addend', addend)).toThrow(/r4 holds the high half of 'gVal' — this frontend will not guess/);
+  // a printed displacement that is not the 0 the relocation fills
+  const disp = '   0:\tlis     r4,0\n' + HA(0, 'gVal') + '   4:\tlwz     r3,8(r4)\n' + LO(4, 'gVal') + '   8:\tblr\n';
+  expect(() => dis('disp', disp)).toThrow(/its displacement is '8\(r4\)', not the expected 0 placeholder/);
+  // the base register redefined between the halves
+  const redef =
+    '   0:\tlis     r4,0\n' +
+    HA(0, 'gVal') +
+    '   4:\tmr      r4,r5\n   8:\tlwz     r3,0(r4)\n' +
+    LO(8, 'gVal') +
+    '   c:\tblr\n';
+  expect(() => dis('redef', redef)).toThrow(/r4 holds no high half here/);
+  // a base of r0 is the literal 0 in this field
+  const r0 = '   0:\tlwz     r3,0(r0)\n' + LO(0, 'gVal') + '   4:\tblr\n';
+  expect(() => dis('r0', r0)).toThrow(/its base is '0\(r0\)', which holds no high half/);
 });
 
 test('an `@l` whose symbol differs from the pending `@ha` refuses', () => {
