@@ -1516,6 +1516,17 @@ describe('a C++ function found by its mangled symbol', () => {
     expect(t['f__1AFP8_GXColor']?.params).toEqual(['GXColor *']);
   });
 
+  // measured on mwcc 2.3.3 -lang=c++: `ar__1AFPA4_i`, `car__1AFPA4_Ci`
+  test("a parameter's outer array is a pointer to its element, an unstated size included", () => {
+    const t = cppOwnPrototypes(
+      'class A { public: int k; void ar(int a[][4]); void car(const int a[][4]); void sz(int a[2][4]); };',
+      'c++',
+    );
+    expect(t['ar__1AFPA4_i']?.params).toEqual(['int (*)[4]']);
+    expect(t['car__1AFPA4_Ci']?.params).toEqual(['const int (*)[4]']);
+    expect(t['sz__1AFPA4_i']?.params).toEqual(['int (*)[4]']);
+  });
+
   test('two declarations of one symbol that read differently drop it', () => {
     const t = cppOwnPrototypes('class A { int f(int); };\nclass A { short f(int); };', 'c++');
     expect(t['f__1AFi']).toBeUndefined();

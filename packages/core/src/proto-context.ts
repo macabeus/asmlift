@@ -2333,9 +2333,9 @@ type ScopedType =
  *  THE ENTRY IS READ AT THE TOP LEVEL, as a C declaration is (`readSignature`), so its widths and
  *  layouts are the top level's types. A parameter or return named by a type a nested scope declares
  *  differently from the top level, and passed by value, leaves the function out: read at the top
- *  level, it would be a different type. Behind a pointer or a reference its type takes one word
- *  either way. Not read: the return's layout in a nested scope, and a constructor, a destructor or
- *  an operator, which `ownContextEntry` never reads either. */
+ *  level, it would be a different type. Behind a pointer, a reference or a parameter's array its type
+ *  takes one word either way. Not read: the return's layout in a nested scope, and a constructor, a
+ *  destructor or an operator, which `ownContextEntry` never reads either. */
 export function cppOwnPrototypes(src: string, language: Language): Prototypes {
   if (language !== 'c++') {
     return {};
@@ -2408,7 +2408,8 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
     }
   }
   const names: CppNames = { types, scopes, bases, tokens: ctx.tokens };
-  const spell = (t: DeclaredType, scope: readonly string[]) => cwTypeOf(t, scope, names, 0);
+  const spell = (t: DeclaredType, scope: readonly string[], parameter = false) =>
+    cwTypeOf(t, scope, names, 0, parameter);
   const table = typeTable(ctx);
   const written = typedefTypes(ctx);
   const layoutOf = layoutReader(ctx, table);
@@ -2441,13 +2442,16 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
       const ret = declaredType(s, returns);
       const isVoid = isVoidList(fn, ctx.tokens, table.typedefs);
       const params = isVoid ? [] : fn.params.map((q) => declaredType(q.specifiers, q.declarator.derivations));
+      // a parameter's outer array is a pointer too
       const indirect = (t: DeclaredType) =>
-        t.derivations[0]?.kind === 'pointer' || t.derivations[0]?.kind === 'reference';
+        t.derivations[0]?.kind === 'pointer' ||
+        t.derivations[0]?.kind === 'reference' ||
+        t.derivations[0]?.kind === 'array';
       // a type whose reading here and at the top level differ, passed by value: read at the top level
       // (`readSignature`) it would be another type
       const sameAtTop = (t: DeclaredType) =>
         indirect(t) || JSON.stringify(spell(t, path) ?? null) === JSON.stringify(spell(t, []) ?? 'unread');
-      const cw = params.map((t) => parameterCw(spell(t, path)));
+      const cw = params.map((t) => parameterCw(spell(t, path, true)));
       const symbol =
         cw.some((t) => t === undefined) || !params.every(sameAtTop) || !sameAtTop(ret)
           ? undefined
@@ -2533,8 +2537,15 @@ function builtinOf(words: readonly string[]): string | undefined {
 
 /** `t`, declared in `scope`, as CodeWarrior's symbol spells its type (`mangle.ts` `CwType`), each
  *  name looked up as C++ looks it up and each typedef resolved; undefined for a type this cannot
- *  spell. */
-function cwTypeOf(t: DeclaredType, scope: readonly string[], names: CppNames, depth: number): CwType | undefined {
+ *  spell. A `parameter`'s own outer array is a pointer to its element, whatever its size, an unstated
+ *  one included (`int a[][4]` is `PA4_i`, measured on mwcc 2.3.3). */
+function cwTypeOf(
+  t: DeclaredType,
+  scope: readonly string[],
+  names: CppNames,
+  depth: number,
+  parameter = false,
+): CwType | undefined {
   if (depth > 16 || t.unknownWords.length > 0) {
     return undefined;
   }
@@ -2554,11 +2565,13 @@ function cwTypeOf(t: DeclaredType, scope: readonly string[], names: CppNames, de
     }
   }
   let out = qualifiedCw(base, t.qualifiers);
-  for (const d of [...t.derivations].reverse()) {
+  for (const [k, d] of [...t.derivations.entries()].reverse()) {
     if (out === undefined) {
       return undefined;
     }
-    if (d.kind === 'pointer') {
+    if (parameter && k === 0 && d.kind === 'array') {
+      out = { kind: 'pointer', to: out };
+    } else if (d.kind === 'pointer') {
       out = d.member !== undefined ? undefined : qualifiedCw({ kind: 'pointer', to: out }, d.qualifiers);
     } else if (d.kind === 'reference') {
       out = { kind: 'reference', to: out };
