@@ -195,8 +195,24 @@ export function textRelocAt(ad: AsmData, insnAddr: number): Reloc | null {
  *  (every compiler here), mwcc's small read-only data `.sdata2`, and the MIPS literal pools `.rdata`,
  *  `.lit4` and `.lit8`. A word in any other section (`.data`, `.sdata`, `.bss`) may be written before
  *  the read, so its bytes in the object are an initial value, not the value read. The one table:
- *  frontend/local-object.ts reads an object in one of these as `rodata` by it. */
+ *  `dataSectionKind` answers by it, for `readConstant` and frontend/local-object.ts. */
 export const READ_ONLY_DATA_SECTIONS: ReadonlySet<string> = new Set(['.rodata', '.sdata2', '.rdata', '.lit4', '.lit8']);
+
+/** What a data section holds: constants (`rodata`), initialised writable data (`data`) or zeroed
+ *  writable data (`bss`). */
+export type DataSectionKind = 'rodata' | 'data' | 'bss';
+const WRITABLE_DATA_SECTIONS: Readonly<Record<string, DataSectionKind>> = {
+  '.data': 'data',
+  '.sdata': 'data',
+  '.bss': 'bss',
+  '.sbss': 'bss',
+};
+/** THE ONE ANSWER TO "DOES THIS SECTION HOLD CONSTANTS": read-only data by `READ_ONLY_DATA_SECTIONS`,
+ *  the writable sections every compiler here emits (`.data`, `.sdata`, `.bss`, `.sbss`), and
+ *  undefined for a section neither table places. A caller treats undefined as unknown, neither a
+ *  constant nor known writable, and refuses whatever depends on telling them apart. */
+export const dataSectionKind = (section: string): DataSectionKind | undefined =>
+  READ_ONLY_DATA_SECTIONS.has(section) ? 'rodata' : WRITABLE_DATA_SECTIONS[section];
 
 /** A constant's bits, as the hex digits of its value (8 for 4 bytes, 16 for 8, as `ir/float-bits.ts`
  *  spells an `fconst`), or why the object does not hand them over: the clause completes a sentence
@@ -212,7 +228,7 @@ export type ConstantBits = { bits: string } | { refused: string };
  *   - no relocation lands in it: a relocated word is an address the linker writes, and its printed
  *     bytes are the placeholder. */
 export function readConstant(ad: AsmData, section: string, offset: number, bytes: 4 | 8): ConstantBits {
-  if (!READ_ONLY_DATA_SECTIONS.has(section)) {
+  if (dataSectionKind(section) !== 'rodata') {
     return { refused: `lies in '${section}', which is not read-only data, so its bytes are only an initial value` };
   }
   const sec = ad.sections.get(section);
