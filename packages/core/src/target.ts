@@ -252,8 +252,19 @@ export interface TargetDescription {
    *     `a1`, while `float f(int a, float b)` receives `b` in `a1` and moves it over with `mtc1`.
    *   - `'separate'` (PowerPC EABI): floating arguments count on their own and take no integer
    *     slot — `float g(int *p, float b)` and `float g(float b, int *p)` are one object, `r3` and
-   *     `f1` either way. */
-  fpu?: { argRegs: readonly string[]; returnReg: string; slots: 'leading' | 'separate' };
+   *     `f1` either way.
+   *
+   *  `calleeSaved` are the float registers a function must hand back as it found them, keyed as
+   *  `argRegs` (an even register for an o32 pair): its prologue saves one to a frame slot before the
+   *  body names it, which `refuseFloatFrameSlot` (frontend/fpu.ts) tells from a float local. o32:
+   *  `$f20`..`$f30`, the even halves (IDO 7.1 and gcc 2.7.2 `sdc1 $f20,K(sp)`); PowerPC EABI:
+   *  `f14`..`f31` (mwcc `stfd f31,K(r1)` beside `psq_st`). */
+  fpu?: {
+    argRegs: readonly string[];
+    returnReg: string;
+    slots: 'leading' | 'separate';
+    calleeSaved: readonly string[];
+  };
   /** A `double` crosses a call in GENERAL argument words: the two a 64-bit argument takes wherever
    *  this target's call placement puts them, HIGH word first, so the sign and exponent are in the
    *  first word. Its readers are `proto.ts` `declaredCallArgs` (the call's layout) and
@@ -2053,7 +2064,12 @@ export const ARMV4T_AGBCC: TargetDescription = {
 
 /** MIPS o32's floating-point homes, shared by both compilers that target it (see `fpu`). The odd
  *  halves (`$f13`, `$f15`) carry the other word of a DOUBLE argument, which no frontend lifts. */
-const O32_FPU: TargetDescription['fpu'] = { argRegs: ['$f12', '$f14'], returnReg: '$f0', slots: 'leading' };
+const O32_FPU: TargetDescription['fpu'] = {
+  argRegs: ['$f12', '$f14'],
+  returnReg: '$f0',
+  slots: 'leading',
+  calleeSaved: ['$f20', '$f22', '$f24', '$f26', '$f28', '$f30'],
+};
 
 /** O32's register partition, shared by every compiler that targets it (`nonArgRegs` and
  *  `scratchRegs`). Every general register but the four argument registers and the ones that are
@@ -2458,7 +2474,12 @@ export const PPC_MWCC: TargetDescription = {
   registerSaveRoutines: PPC_MWCC_SAVE_ROUTINES,
   // PPC EABI with `-fp hard`, measured at the synthetic tier's flags: `fadds f1,f1,f2; blr`, a third
   // float argument in f3, and the GPR/FPR order of mixed parameters absent from the object.
-  fpu: { argRegs: ['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8'], returnReg: 'f1', slots: 'separate' },
+  fpu: {
+    argRegs: ['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8'],
+    returnReg: 'f1',
+    slots: 'separate',
+    calleeSaved: Array.from({ length: 18 }, (_, i) => `f${14 + i}`),
+  },
   capabilities: { endianness: 'big', hwDivide: true, hwFloat: true, flags: true },
   // CodeWarrior's structuring compiler behaviors are UNKNOWN until fixtures reveal them — safe universal
   // defaults; coalesceLoopInit false until a CW loop fixture says otherwise — the second of the

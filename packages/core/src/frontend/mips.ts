@@ -56,6 +56,7 @@ import {
   fpuArgSlots,
   readFloatHome,
   refuseBothPrecisions,
+  refuseFloatFrameSlot,
   refuseFpWordCrossings,
   returnHomeRule,
   settleReturnHome,
@@ -3110,7 +3111,8 @@ function liftOnce(
     // stores an unused float argument into its home (`swc1 $f12,0(sp)`), and IDO -O2 passes a float
     // after an integer through its home word (`sw a2,8(sp); lwc1 $f6,8(sp)`). The prologue's save of
     // a callee-saved FPR (`sdc1 $f20,8(sp)`, IDO and gcc, before the body names `$f20`) refuses under
-    // its own reason, so a census of floats in frame slots does not count the FPR save model.
+    // its own reason, so a census of floats in frame slots does not count the FPR save model (both in
+    // frontend/fpu.ts `refuseFloatFrameSlot`, the one copy every FPU frontend calls).
     //
     // NO CALL IS BESIDE ONE: `lowerJal` refuses every `jal` in a function naming an FPU register
     // (`fpuInstr`), and `jalr` and a tail `j` refuse function-wide, so a float loaded into `$f12` as an
@@ -3137,10 +3139,6 @@ function liftOnce(
       }
       at.forEach((leaf) => refuseLiteralLeaf(ins, leaf));
     };
-    const savesCalleeSavedFpr = (ins: Instr, key: string): boolean =>
-      FP_MEMORY[ins.mnemonic].kind === 'store' &&
-      /^\$f(2[02468]|30)$/.test(key) &&
-      !instrs.some((o) => o.addr < ins.addr && o.ops.some((t) => fpPairKey(t) === key));
     const fpAddress = (ins: Instr, bytes: number, key: string): { base: Value; off: number } => {
       const mem = ins.ops[1] ?? '';
       const load = FP_MEMORY[ins.mnemonic].kind === 'load';
@@ -3153,15 +3151,11 @@ function liftOnce(
       }
       const { off, base } = parseMem(mem);
       if (isStackPtr(base) && !inLocalArea(ins, off, bytes)) {
-        if (savesCalleeSavedFpr(ins, key)) {
-          throw new FrontendUnsupportedError(
-            `${site(ins)} saves the callee-saved ${key} to the frame slot '${mem}' before the body names it, and ` +
-              'saving and restoring a callee-saved floating-point register is not modelled',
-          );
-        }
-        throw new FrontendUnsupportedError(
-          `${site(ins)} moves a float through the frame slot '${mem}', and a float in a frame slot is not modelled`,
-        );
+        refuseFloatFrameSlot(fpu!, site(ins), mem, {
+          kind: FP_MEMORY[ins.mnemonic].kind,
+          reg: key,
+          namedBefore: instrs.some((o) => o.addr < ins.addr && o.ops.some((t) => fpPairKey(t) === key)),
+        });
       }
       const at = frameAccess(ins, base, off, bytes);
       if (at !== undefined) {

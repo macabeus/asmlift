@@ -71,6 +71,34 @@ export function refuseBothPrecisions(name: string, mnemonic: string): never {
   );
 }
 
+/** A FLOAT THROUGH A FRAME SLOT OUTSIDE THE LOCAL AREA, which each FPU frontend refuses before it
+ *  builds the access (`fpMemoryOp`): a frame slot is not memory there (the integer word in one is a
+ *  slot value), and a float read through the stack pointer would not be the slot's. `at` is the
+ *  frontend's `cannot lift 'f': 'mnemonic' at 0x…`, `slot` the operand as written, `reg` the FPU
+ *  register keyed as `fpu.calleeSaved` keys it, and `namedBefore` whether an instruction before
+ *  this one names it.
+ *
+ *  A STORE OF A CALLEE-SAVED REGISTER NOTHING BEFORE IT NAMES IS THE PROLOGUE SAVING THE CALLER'S
+ *  VALUE (IDO 7.1 and gcc 2.7.2 `sdc1 $f20,8(sp)`, mwcc `stfd f31,K(r1)` beside `psq_st`), not a
+ *  float local: it refuses under its own reason, so a census of "a float in a frame slot" does not
+ *  size slot SSA for what is the FPR save model. */
+export function refuseFloatFrameSlot(
+  fpu: Fpu,
+  at: string,
+  slot: string,
+  access: { kind: 'load' | 'store'; reg: string; namedBefore: boolean },
+): never {
+  if (access.kind === 'store' && fpu.calleeSaved.includes(access.reg) && !access.namedBefore) {
+    throw new FrontendUnsupportedError(
+      `${at} saves the callee-saved ${access.reg} to the frame slot '${slot}' before the body names it, and ` +
+        'saving and restoring a callee-saved floating-point register is not modelled',
+    );
+  }
+  throw new FrontendUnsupportedError(
+    `${at} moves a float through the frame slot '${slot}', and a float in a frame slot is not modelled`,
+  );
+}
+
 /** One float LOAD or STORE, as an FPU frontend has decoded it: the access's own byte width (4 for
  *  `lwc1`/`lfs`/`swc1`/`stfs`, 8 for `ldc1`/`lfd`/`sdc1`/`stfd`), the address the frontend resolved
  *  (its base value and displacement, through whatever folding of `%lo` or `@sda21` is its own), and

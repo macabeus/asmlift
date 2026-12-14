@@ -228,12 +228,32 @@ describe('the floating-point homes a target declares', () => {
     }
   });
 
+  // A callee-saved FPR (`refuseFloatFrameSlot` tells its prologue save from a float local) is in the
+  // FPU file and is never where a float argument or the float result travels.
+  test('the callee-saved float registers are in the FPU file, and never a float home', () => {
+    for (const d of descriptions.filter((x) => x.fpu)) {
+      const fpu = d.fpu!;
+      const file = d.id === 'mips' ? MIPS_FP_REG : /^f\d+$/;
+      expect(fpu.calleeSaved.length, `${d.compiler}`).toBeGreaterThan(0);
+      for (const r of fpu.calleeSaved) {
+        expect(r, `${d.compiler}`).toMatch(file);
+        expect([...fpu.argRegs, fpu.returnReg]).not.toContain(r);
+      }
+    }
+    expect(PPC_MWCC.fpu?.calleeSaved).toEqual(Array.from({ length: 18 }, (_, i) => `f${14 + i}`));
+  });
+
   // o32 hands float argument k its register only while it also has integer slot k to shadow.
   test("a 'leading' ABI has no more float argument registers than integer ones", () => {
     for (const d of descriptions.filter((x) => x.fpu?.slots === 'leading')) {
       expect(d.fpu!.argRegs.length).toBeLessThanOrEqual(d.argRegs.length);
     }
-    expect(MIPS_IDO.fpu).toEqual({ argRegs: ['$f12', '$f14'], returnReg: '$f0', slots: 'leading' });
+    expect(MIPS_IDO.fpu).toEqual({
+      argRegs: ['$f12', '$f14'],
+      returnReg: '$f0',
+      slots: 'leading',
+      calleeSaved: ['$f20', '$f22', '$f24', '$f26', '$f28', '$f30'],
+    });
     expect(MIPS_GCC.fpu).toEqual(MIPS_IDO.fpu);
     expect(PPC_MWCC.fpu?.slots).toBe('separate');
     expect(PPC_MWCC.fpu?.returnReg).toBe('f1');
