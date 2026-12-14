@@ -164,7 +164,11 @@ row's C++ context is refused as C before the candidate's first token (0.1–6.9 
 compiles and 14.8 s over pikmin's published sources). That run read pikmin's rank-seconds at
 14.4 → 21.8 s (1.51×). A compile whose attempts are unread now probes each such prelude once per row
 and skips it from then on (`deadRung`), so a fan pays that compile once rather than once per
-C-fallback candidate.
+C-fallback candidate. That did not bring pikmin's figure down. `pnpm bench run --tier real --project
+pikmin` at `57a32d49` read 22.6 s over its 42 rows, with every score unchanged and 102 s of wall
+clock. Few candidates reach the C fallback, so the rise is most likely the ladder's first rung: every
+pikmin candidate now compiles inside the row's C++ context first, where it used to compile under bare
+typedefs first.
 
 Summed out of the committed artifact of **2026-12-14**, taken at `fa35704`
 (`decode-mips-float-loads-and-stores` on `14fef51`, regenerated after a float read from a function-scope static
