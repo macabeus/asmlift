@@ -2171,7 +2171,7 @@ describe('MIPS: the float loads and stores', () => {
       '   0:\tlui\tv0,0x0\n   4:\taddiu\tv0,v0,0\n   8:\tsll\ta1,a1,0x2\n   c:\taddu\tv1,a1,v0\n' +
       '  10:\tlwc1\t$f0,0(v1)\n  14:\tjr\tra\n  18:\tswc1\t$f0,0(a0)\n';
     expect(() => mipsAt('tc', indexed, MIPS_GCC, { ...voidProto('tc'), asmData: rodata })).toThrow(
-      /'lwc1' at 0x10 loads a float at a runtime index into the section '\.rodata'/,
+      /'lwc1' at 0x10 loads a float from the section '\.rodata' at a runtime index/,
     );
   });
 

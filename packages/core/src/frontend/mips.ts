@@ -3078,8 +3078,8 @@ function liftOnce(
       }
       if (indexed) {
         throw new FrontendUnsupportedError(
-          `${site(ins)} loads a float at a runtime index into the section '${sym}', a read-only table only its ` +
-            'section symbol names, and no C name spells it',
+          `${site(ins)} loads a float from the section '${sym}' at a runtime index: a read-only table only its ` +
+            'section symbol names, which no C name spells',
         );
       }
       const where =
