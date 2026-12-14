@@ -2175,6 +2175,34 @@ describe('MIPS: the float loads and stores', () => {
     );
   });
 
+  // …and a LOOP CARRIES THE ADDRESS IN A BLOCK PARAMETER, whose incoming values the gate waits for:
+  // one the loop does not step is the constant address (refuses), one it steps walks the table (a
+  // named table lifts; the section symbol's refuses as indexed), so a body read before its back edge
+  // is filled is never taken for "no symbol".
+  test('a float read in a loop through a carried .rodata address is gated on what the loop carries', () => {
+    const loop = (step: boolean) =>
+      '   0:\tlui\tv1,0x0\n   4:\taddiu\tv1,v1,0\n   8:\tmtc1\tzero,$f0\n   c:\tlwc1\t$f4,0(v1)\n' +
+      `  10:\taddiu\ta0,a0,-1\n  14:\taddiu\t${step ? 'v1,v1,4' : 'a1,a1,4'}\n  18:\tbnez\ta0,c <lp+0xc>\n` +
+      '  1c:\tadd.s\t$f0,$f0,$f4\n  20:\tjr\tra\n  24:\tnop\n';
+    const at = (sym: string, symbols: string[]) =>
+      sectioned(
+        'lp',
+        [
+          [0, 'R_MIPS_HI16', sym],
+          [4, 'R_MIPS_LO16', sym],
+        ],
+        symbols,
+      );
+    const proto = { prototypes: { lp: { returns: 'float' as const } } };
+    expect(() => mipsAt('lp', loop(false), MIPS_GCC, { ...proto, asmData: at('tbl', [TBL]) })).toThrow(
+      /'lwc1' at 0xc loads a float from 'tbl' in '\.rodata': it may be a compiler's float literal/,
+    );
+    expect(mipsAt('lp', loop(true), MIPS_GCC, { ...proto, asmData: at('tbl', [TBL]) })).toContain('v0 = *v1;');
+    expect(() => mipsAt('lp', loop(true), MIPS_GCC, { ...proto, asmData: at('.rodata', []) })).toThrow(
+      /'lwc1' at 0xc loads a float from the section '\.rodata' at a runtime index/,
+    );
+  });
+
   // A WORD STORED FROM THE FPU IS ONLY WHAT `trunc.w` LEFT (`wordMoves`, the list the precision
   // reads too): a word `mtc1` moved in and `swc1` stored is a float argument o32 passed in a GPR,
   // `void sp4(float *p, float x){ *p = x; }`, which is not modelled, and refuses.

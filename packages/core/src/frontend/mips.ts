@@ -2262,28 +2262,94 @@ function liftOnce(
    *  Undefined for any other word. */
   const defsSoFar = () => new Map(irBlocks.flatMap((b) => b.ops.flatMap((o) => o.results.map((r) => [r, o] as const))));
   const constantWord = (v: Value): number | undefined => constWord({ defs: defsSoFar() }, v) ?? undefined;
-  /** The symbol an address is taken from, read off the ops that built it: a `gaddr`, through `add`s
-   *  of it. `indexed` where some term added is no constant (ir/bits.ts `constWord`), a runtime index
-   *  into the object; undefined for an address no `gaddr` is under, or under two. */
-  const symbolAddressed = (v: Value): { sym: string; indexed: boolean } | undefined => {
+  /** The symbols an address is taken from, read off the ops that built it: a `gaddr`, through `add`s
+   *  of it and through the block parameters a join or a loop carries it in. `indexed` where some
+   *  term added is no constant (ir/bits.ts `constWord`), a runtime index into the object, or where a
+   *  loop steps the address it carries (`p = &t; … p = p + 4`). Empty for an address no `gaddr` is
+   *  under, or where two are under one sum. `deferred` where the walk meets a block parameter while
+   *  the stream is still filling: a loop body's parameter has no incoming values until its back edge
+   *  is filled, so the answer waits for every block (`literalReads`), never reads as "no symbol". */
+  const symbolsAddressed = (v: Value, filled: boolean): { sym: string; indexed: boolean }[] | 'deferred' => {
     const defs = defsSoFar();
-    const walk = (x: Value): { sym: string; indexed: boolean } | undefined => {
+    const paramAt = new Map(irBlocks.flatMap((b) => b.params.map((p, i) => [p, { b, i }] as const)));
+    type Leaf = { sym: string; indexed: boolean } | { loop: Value; stepped: boolean };
+    let deferred = false;
+    const walk = (x: Value, stepped: boolean, path: Set<Value>): Leaf[] => {
       const d = defs.get(x);
       if (d?.opcode === 'gaddr') {
-        return { sym: d.attrs.sym as string, indexed: false };
+        return [{ sym: d.attrs.sym as string, indexed: false }];
       }
-      if (d?.opcode !== 'add' || d.operands.length !== 2) {
-        return undefined;
+      if (d?.opcode === 'add' && d.operands.length === 2) {
+        const terms = d.operands.filter((t) => constWord({ defs }, t) === null);
+        if (terms.length === 1) {
+          return walk(terms[0], true, path);
+        }
+        // A loop's own parameter under a sum is the loop stepping it, by a runtime stride.
+        const under = terms.flatMap((t) => walk(t, true, path));
+        const syms = under.flatMap((l) => ('sym' in l ? [l] : []));
+        return [
+          ...(terms.length === 2 && syms.length === 1 ? [{ sym: syms[0].sym, indexed: true }] : []),
+          ...under.filter((l) => 'loop' in l),
+        ];
       }
-      const terms = d.operands.filter((t) => constWord({ defs }, t) === null);
-      if (terms.length === 1) {
-        return walk(terms[0]);
+      const at = d === undefined ? paramAt.get(x) : undefined;
+      if (at === undefined) {
+        return [];
       }
-      const under = terms.flatMap((t) => walk(t) ?? []);
-      return terms.length === 2 && under.length === 1 ? { sym: under[0].sym, indexed: true } : undefined;
+      if (path.has(x)) {
+        return [{ loop: x, stepped }];
+      }
+      if (!filled) {
+        deferred = true;
+        return [];
+      }
+      const into = new Set([...path, x]);
+      const leaves = irBlocks.flatMap((b) =>
+        b.ops.flatMap((o) =>
+          o.successors
+            .filter((s) => s.block === at.b && s.args[at.i] !== undefined)
+            .flatMap((s) => walk(s.args[at.i], false, into)),
+        ),
+      );
+      const steps = leaves.some((l) => 'loop' in l && l.loop === x && l.stepped);
+      return leaves
+        .filter((l) => !('loop' in l && l.loop === x))
+        .map((l) => ('sym' in l && steps ? { sym: l.sym, indexed: true } : l));
     };
-    return walk(v);
+    const leaves = walk(v, false, new Set());
+    return deferred ? 'deferred' : leaves.flatMap((l) => ('sym' in l ? [l] : []));
   };
+  /** The float literal gate (`refuseFloatLiteralRead` in `fillBlock`, which says why) for one symbol
+   *  a load's address is taken from. */
+  const refuseLiteralLeaf = (ins: Instr, { sym, indexed }: { sym: string; indexed: boolean }): void => {
+    const site = `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)}`;
+    const section = asmData?.symbols.get(sym)?.section ?? (sym.startsWith('.') ? sym : undefined);
+    if (section !== undefined && /^(\*UND\*|\*COM\*|\.s?data|\.s?bss)$/.test(section)) {
+      return;
+    }
+    if (indexed && section !== sym) {
+      return;
+    }
+    if (indexed) {
+      throw new FrontendUnsupportedError(
+        `${site} loads a float from the section '${sym}' at a runtime index: a read-only table only its ` +
+          'section symbol names, which no C name spells',
+      );
+    }
+    const where =
+      section === sym
+        ? `the section '${sym}'`
+        : section === undefined
+          ? `'${sym}', which no symbol table places in a section`
+          : `'${sym}' in '${section}'`;
+    throw new FrontendUnsupportedError(
+      `${site} loads a float from ${where}: it may be a compiler's float literal, and a literal read ` +
+        'from memory is not modelled',
+    );
+  };
+  /** The float loads whose address a block parameter carries, asked of the gate once every block is
+   *  filled (`symbolsAddressed`). */
+  const literalReads: { ins: Instr; address: Value }[] = [];
   const fillBlock = (b: MipsBlock, bi: number) => {
     const ops = irBlocks[bi].ops;
     // A case target of an elided dispatch is entered with what the idiom left in its registers.
@@ -3055,8 +3121,8 @@ function liftOnce(
     // Read as memory, it prints `*(float *)&.rodata` or a read of a global the source never declared.
     // What tells one is where the ADDRESS is, read off the ops that built it (`symbolAddressed`), not
     // how it is spelled — a `%lo` on the load, or an `addiu %lo` completing it first, with or without
-    // a constant added after: a compiler reads a literal at a CONSTANT address, and never indexes
-    // one. So a load lifts at a constant address only into a symbol the object places where no
+    // a constant added after, or carried into a loop that does not step it: a compiler reads a
+    // literal at a CONSTANT address, and never indexes one. So a load lifts at a constant address only into a symbol the object places where no
     // compiler puts a literal: undefined here (`*UND*`, an `extern`), common, or a writable data
     // section; `.rodata`, `.rdata`, `.lit4`/`.lit8`, or a symbol no table places, which is every
     // Splat name without one, refuses until the literal is built as the constant it spells. At a
@@ -3064,34 +3130,12 @@ function liftOnce(
     // read-only section's own symbol names it (KMC's `addiu v0,v0,%lo(.rodata); addu v1,a1,v0`),
     // which no C name spells. A STORE is never a literal's: a word the function writes is writable.
     const refuseFloatLiteralRead = (ins: Instr, address: Value): void => {
-      const at = symbolAddressed(address);
-      if (at === undefined) {
+      const at = symbolsAddressed(address, false);
+      if (at === 'deferred') {
+        literalReads.push({ ins, address });
         return;
       }
-      const { sym, indexed } = at;
-      const section = asmData?.symbols.get(sym)?.section ?? (sym.startsWith('.') ? sym : undefined);
-      if (section !== undefined && /^(\*UND\*|\*COM\*|\.s?data|\.s?bss)$/.test(section)) {
-        return;
-      }
-      if (indexed && section !== sym) {
-        return;
-      }
-      if (indexed) {
-        throw new FrontendUnsupportedError(
-          `${site(ins)} loads a float from the section '${sym}' at a runtime index: a read-only table only its ` +
-            'section symbol names, which no C name spells',
-        );
-      }
-      const where =
-        section === sym
-          ? `the section '${sym}'`
-          : section === undefined
-            ? `'${sym}', which no symbol table places in a section`
-            : `'${sym}' in '${section}'`;
-      throw new FrontendUnsupportedError(
-        `${site(ins)} loads a float from ${where}: it may be a compiler's float literal, and a literal read ` +
-          'from memory is not modelled',
-      );
+      at.forEach((leaf) => refuseLiteralLeaf(ins, leaf));
     };
     const savesCalleeSavedFpr = (ins: Instr, key: string): boolean =>
       FP_MEMORY[ins.mnemonic].kind === 'store' &&
@@ -3782,6 +3826,12 @@ function liftOnce(
     fillBlock(b, bi);
     ssa.markFilled(bi);
   });
+  for (const { ins, address } of literalReads) {
+    const at = symbolsAddressed(address, true);
+    if (at !== 'deferred') {
+      at.forEach((leaf) => refuseLiteralLeaf(ins, leaf));
+    }
+  }
   for (const [ins, { bi, here, n, reads, callee }] of bodyLicences) {
     for (const off of valueSlots) {
       if (off < STACK_ARGS_AT || off >= (frameSize ?? 0) || off >= loadedWordBound) {
