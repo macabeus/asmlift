@@ -325,7 +325,7 @@ export async function cachedM2cResult(
   // differently. Off the key, a scorer bump replays the old engine's numbers out of a warm cache
   // and a per-row diff reports the bump inert without having scored anything.
   // `scoring` is derived too. On the real tier the score comes from a closure (compile/real.ts
-  // `makeRealScorer`) over the unit model, the manifest's prependC and the row's VENDORED context.
+  // `makeRealScorer`) over the unit model and the row's VENDORED context.
   // `ctx`, m2c's own, carries part of that at most. On 295 of the 421 rows m2c's vendored file is
   // that context byte for byte, and `ctx` is that file plus at most the row's own prototype line
   // (cases/real.ts `appendCtxProto`), so it equals the context outright on only 194 of them. m2c's
@@ -333,9 +333,8 @@ export async function cachedM2cResult(
   // ac-decomp row vendor none for m2c: there `ctx` is the row's hand-written context, if it has one
   // (only the ac-decomp row does), then the callee declarations asmlift's lift read that it does not
   // already declare (eval/evaluate.ts `m2cDeclarations`) — none on the ac-decomp row, and some on
-  // all 42 of pikmin's. Off the key, an edit to a prependC or to the
-  // typedef spelling the context-free rungs take from the context (compile/util.ts `bareTypedefs`)
-  // replays the old score. The digest covers the closure's ARGUMENTS, not its code: a change to the
+  // all 42 of pikmin's. Off the key, an edit to the context or to the typedef spelling the bare
+  // rung takes from it (compile/util.ts `bareTypedefs`) replays the old score. The digest covers the closure's ARGUMENTS, not its code: a change to the
   // ladder itself (compile/real.ts `scoringLadder`, what a rung holds or the order the rungs are
   // tried in) owes a bump of the `ladder` literal the digest carries (cases/real.ts), which re-keys
   // the real rows alone.

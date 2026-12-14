@@ -58,10 +58,10 @@ test('…and it is the only C++ front end: every other toolchain refuses a c++ r
   // scores, and publishes a number about a language the toolchain never read. No container: the
   // refusal happens while the case is built, before anything compiles.
   for (const id of ['agbcc', 'ido7.1', 'gcc2.7.2', 'gcc2.7.2kmc'] as const) {
-    expect(() => makeRealCompile(id, [], 'assembled', '', '', 'c++'), id).toThrow(/has no C\+\+ front end/);
+    expect(() => makeRealCompile(id, [], 'assembled', '', 'c++'), id).toThrow(/has no C\+\+ front end/);
     expect(() => buildRealTarget(id, 'f', [], 'int f(void){return 0;}', 'c++'), id).toThrow(/has no C\+\+ front end/);
   }
-  expect(() => makeRealCompile('agbcc', [], 'assembled', '', '', 'c')).not.toThrow();
+  expect(() => makeRealCompile('agbcc', [], 'assembled', '', 'c')).not.toThrow();
 });
 
 // WHICH BINARY A ROW'S TOOLCHAIN ID ACTUALLY RUNS. Three CodeWarrior builds share one module, one
@@ -289,7 +289,7 @@ describe.runIf(ppcDockerAvailable('mwcc_242_81'))('the CodeWarrior real tier', (
   test(
     "a unit row that compiles nowhere publishes its unit's complaint",
     async () => {
-      const compile = makeRealCompile('mwcc_242_81', CFLAGS, 'unit', '', 'typedef struct { int a; } S;\nS g;\n', 'c');
+      const compile = makeRealCompile('mwcc_242_81', CFLAGS, 'unit', 'typedef struct { int a; } S;\nS g;\n', 'c');
       const message = await compile('int f(void) { return g.b; }', 'f').then(
         () => '',
         (e: unknown) => (e as Error).message,
@@ -307,7 +307,7 @@ describe.runIf(ppcDockerAvailable('mwcc_242_81'))('the CodeWarrior real tier', (
     "a unit row's candidate compiles after the unit's own callers of it",
     () => {
       const ctx = 'void f(void);\nvoid g(void) { f(); }\n';
-      const [unit] = scoringLadder('unit', '', ctx, 'f');
+      const [unit] = scoringLadder('unit', ctx, 'f');
       expect(unit.name).toBe('unit context');
       const obj = mwcc.compileCandidate(`${unit.prelude}void f(void) {}\n`, 'f', CFLAGS, 'c');
       expect(exportedFunctions(obj).sort()).toEqual(['f', 'g']);
@@ -323,7 +323,7 @@ describe.runIf(ppcDockerAvailable('mwcc_242_81'))('the CodeWarrior real tier', (
     () => {
       const ctx = 'unsigned int f(unsigned int value);\nunsigned int g(void) { return f(3); }\n';
       const candidate = 'int f(unsigned int arg0) { return arg0 + 1; }\n';
-      const [unit, own] = scoringLadder('unit', '', ctx, 'f', candidate);
+      const [unit, own] = scoringLadder('unit', ctx, 'f', candidate);
       expect(own.name).toBe("unit context, the candidate's signature");
       expect(() => mwcc.compileCandidate(`${unit.prelude}${candidate}`, 'f', CFLAGS, 'c')).toThrow(/redeclared/);
       expect(exportedFunctions(mwcc.compileCandidate(`${own.prelude}${candidate}`, 'f', CFLAGS, 'c')).sort()).toEqual([
@@ -417,7 +417,7 @@ describe.runIf(ppcDockerAvailable('mwcc_242_81'))('a C++ row', () => {
       // The ladder reaches it, and — the reason the fallback is sound rather than convenient — a C
       // compile exports the name the candidate is WRITTEN with, which on a C++ row is the mangled
       // symbol itself. No linkage block, and the same alignment key.
-      const compile = makeRealCompile('mwcc_242_81', CFLAGS, 'assembled', '', '', 'c++');
+      const compile = makeRealCompile('mwcc_242_81', CFLAGS, 'assembled', '', 'c++');
       expect(exportedFunctions(await compile(withThis, 'dot__3VecFP3Vec'))).toEqual(['dot__3VecFP3Vec']);
 
       // …and the two routes are the same OBJECT for a C-shaped body, which is what makes scoring
@@ -438,7 +438,7 @@ describe.runIf(ppcDockerAvailable('mwcc_242_81'))('a C++ row', () => {
       // diagnostic about the harness's ladder, which would bury the one sentence describing the
       // decompiler's output. Same defect class as cache.ts's v17.
       const broken = `${VEC}int Vec::dot(Vec * o) { return x * o->x + undeclared_thing; }\n`;
-      const compile = makeRealCompile('mwcc_242_81', CFLAGS, 'assembled', '', '', 'c++');
+      const compile = makeRealCompile('mwcc_242_81', CFLAGS, 'assembled', '', 'c++');
       const message = await compile(broken, 'dot__3VecFP3Vec').then(
         () => '',
         (e: unknown) => (e as Error).message,

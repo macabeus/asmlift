@@ -145,16 +145,15 @@ export function redeclare(ctxI: string, sym: string, declarator: string): string
 /** The scoring ladder for ONE real function, tried in order: the first rung a candidate compiles in is the
  *  world it is scored in. What the ladder is depends on the row's translation unit (`tu`):
  *
- *  ASSEMBLED — the vendored context first, where the row has one, then the context-free rungs for a
- *  candidate it refuses:
+ *  ASSEMBLED — the vendored context first, where the row has one, then bare typedefs for a candidate
+ *  it refuses:
  *    1. vendored ctx: the function's preprocessed context — its real types, extern globals and the
  *       callees' prototypes, with the prototype of `sym` itself stripped (the candidate's definition
  *       must be the only one) and the typedefs that context does not itself define added back
  *       (ctxTypedefPrelude — the SAME helper decomp-config.ts materializes into the reproduction's
  *       ctx.i);
  *    2. bare typedefs: asmlift's typedef family, each name spelled as the vendored context spells it
- *       (bareTypedefs), enough for a candidate that names nothing else of the project;
- *    3. + manifest prependC (skipping those typedefs when that prelude owns `u8` already).
+ *       (bareTypedefs), enough for a candidate that names nothing else of the project.
  *  The context leads for the unit's reason below: the target was built with that context in front of
  *  it, and a poorer world compiles the same source to other code. Measured on every assembled row's
  *  published winners, on four compilers: in the bare rung each callee is declared implicitly `int`, so
@@ -163,7 +162,14 @@ export function redeclare(ctxI: string, sym: string, declarator: string): string
  *  data precedes them, which an inline `sqrtf`'s static constants do in `check_percent_abs`'s unit and
  *  nothing does in the bare rung (bare 10/39, its context instruction-identical). So the bare score of
  *  a source is no statement about the real unit, either way. A row with no vendored context (none of the
- *  421 today) keeps the two context-free rungs alone, in the same order.
+ *  421 today) keeps the bare rung alone.
+ *
+ *  There is no rung of the manifest's `prependC`. The vendored context IS the row's headers and its
+ *  prependC, preprocessed (cases/vendor.ts), so such a rung would be a poorer copy of the first. It was
+ *  the third rung until it was measured: over the fans of every assembled row, no candidate compiled
+ *  first in it. On the 197 rows whose prependC includes a project header it cannot compile anything (a
+ *  candidate compile has no project `-I`). On the 60 with an empty prependC it repeats the bare rung.
+ *  On the other 122 it refused every candidate the two rungs before it refused.
  *
  *  UNIT — the unit first, because the unit is where the game's function was compiled and a poorer world
  *  compiles the same source to other code. Measured on Mario Party 4: `BoardRandMod`'s own source
@@ -194,7 +200,6 @@ export function redeclare(ctxI: string, sym: string, declarator: string): string
  *  see resolveScoringPrelude. */
 export function scoringLadder(
   tu: TuModel,
-  prependC: string,
   ctxI: string,
   sym: string,
   /** the candidate about to be compiled — the unit's second rung is written from its signature, and a
@@ -216,17 +221,9 @@ export function scoringLadder(
       bare,
     ].map(withNull);
   }
-  // All or nothing: a prependC that declares SOME of the family but not `u8` gets the whole family
-  // again. mwcc accepts an identical redeclaration, but ido7.1's cfe rejects even that. So on the 18
-  // af rows whose prependC declares `s32`, `s16` or `s8` without `u8`, this rung never compiles, and
-  // a candidate the vendored ctx and the bare rung both refuse is refused here too. That costs a
-  // compile, not a score. Skipping the
-  // family per name (as ctxTypedefPrelude does) would revive the rung and move those rows' scores.
-  const proDefsU8 = /typedef\s+unsigned\s+char\s+u8\b/.test(prependC);
   return [
     ...(ctxI ? [{ name: 'vendored ctx', prelude: `${ctxTypedefPrelude(ctxI)}${stripPrototype(ctxI, sym)}\n` }] : []),
     bare,
-    { name: '+ manifest prependC', prelude: `${proDefsU8 ? '' : typedefs}\n${prependC}\n` },
   ].map(withNull);
 }
 
@@ -275,11 +272,10 @@ export function makeRealCompile(
   toolchain: ToolchainId,
   cflags: readonly string[],
   tu: TuModel,
-  prependC: string,
   ctxI: string,
   language: 'c' | 'c++',
 ) {
-  return ladderCompile(compilerFor(toolchain, language), cflags, tu, prependC, ctxI, language);
+  return ladderCompile(compilerFor(toolchain, language), cflags, tu, ctxI, language);
 }
 
 /** `makeRealCompile` over an explicit compile module — the seam its tests hand a fake to. */
@@ -287,35 +283,27 @@ export function ladderCompile(
   rc: RealCompile,
   cflags: readonly string[],
   tu: TuModel,
-  prependC: string,
   ctxI: string,
   language: 'c' | 'c++',
 ) {
-  // `deadPrelude`'s answer per dialect and prelude, which is all it depends on
-  const deadPreludes = new Map<string, DeadRung | null>();
-  /** Whether a compile whose attempts are unread may skip `ladder[i]`: a rung that cannot accept any
-   *  candidate. Null for a rung that has to run.
-   *
-   *  In the row's own dialect that is a rung that fails on one of its own includes, and never the
-   *  first, whose complaint a candidate compiled nowhere publishes. In the FALLBACK dialect (C, for a
-   *  C++ row) it is also any rung the compiler refuses with nothing after it: the prelude there is
-   *  text written for the other language — the C++ row's preprocessed context, or a prependC
-   *  declaring classes — and its first error comes before the candidate's first token, which cannot
-   *  cure it. Measured on the corpus's 43 C++ rows: their vendored context and their prependC are
-   *  each refused alone as C on all 43, so a C-shaped candidate paid a compile of the context that
-   *  was certain to fail (about 1.6 s each on pikmin) before it reached the bare rung; the probe
-   *  pays it once per row instead. */
-  const deadRung = (ladder: readonly ScoringRung[], i: number, dialect: 'c' | 'c++'): DeadRung | null => {
-    const rung = ladder[i];
-    const foreign = dialect !== language;
-    if (!foreign && (i === 0 || includesOf(rung.prelude).length === 0)) {
-      return null;
+  // `refusedAlone`'s answer per prelude, which is all it depends on
+  const refused = new Map<string, boolean>();
+  /** Whether a compile whose attempts are unread may skip `rung` in `dialect`: a rung that cannot
+   *  accept any candidate there. That is a rung of the FALLBACK dialect (C, for a C++ row) that the
+   *  compiler refuses with nothing after it: its prelude is text written for the other language, the
+   *  C++ row's preprocessed context, and its first error comes before the candidate's first token,
+   *  which cannot cure it. Measured on the corpus's 43 C++ rows: their vendored context is refused
+   *  alone as C on all 43, so a C-shaped candidate paid a compile of the context that was certain to
+   *  fail (about 1.6 s each on pikmin) before it reached the bare rung; the probe pays it once per
+   *  row instead. A rung of the row's own dialect always runs. */
+  const deadRung = (rung: ScoringRung, dialect: 'c' | 'c++'): boolean => {
+    if (dialect === language) {
+      return false;
     }
-    const key = `${dialect}\0${rung.prelude}`;
-    if (!deadPreludes.has(key)) {
-      deadPreludes.set(key, deadPrelude(rc, rung.prelude, cflags, dialect, foreign));
+    if (!refused.has(rung.prelude)) {
+      refused.set(rung.prelude, refusedAlone(rc, rung.prelude, cflags, dialect));
     }
-    return deadPreludes.get(key)!;
+    return refused.get(rung.prelude)!;
   };
   return async (
     candC: string,
@@ -341,29 +329,23 @@ export function ladderCompile(
     const failed = new Map<'c' | 'c++', Error>();
     // EVERY rung's diagnostic, one ATTEMPT each (core `joinAttempts`), for the ranking driver's
     // stillborn rule. That rule compares what two candidates were rejected FOR, and the richest rung
-    // alone cannot say: when it fails for a reason the candidate has no hand in — the corpus's shape
-    // is cpp's `global.h: No such file or directory` — every candidate carries its one sentence, the
-    // fan reads as rejected "for the same reason", and the product of two variations that each cure
-    // one of the poorer rung's errors is never compiled. The rule reads the attempts apart, so a
-    // dead rung stops no fan that another rung still tells apart. A compile whose attempts are unread
-    // (`CandidateCompiler`) skips the rungs `deadRung` names.
+    // alone cannot say: when it fails for a reason the candidate has no hand in — a C++ row's context
+    // compiled as C fails before the candidate's first token — every candidate carries its one
+    // sentence, the fan reads as rejected "for the same reason", and the product of two variations
+    // that each cure one of another rung's errors is never compiled. The rule reads the attempts
+    // apart, so a dead rung stops no fan that another rung still tells apart. A compile whose attempts
+    // are unread (`CandidateCompiler`) skips the rungs `deadRung` names.
     const rejections: Attempt[] = [];
     let transient = false;
-    const ladder = scoringLadder(tu, prependC, ctxI, sym, candC);
+    const ladder = scoringLadder(tu, ctxI, sym, candC);
     const richest = richestRung(ladder);
     // The whole context ladder in the row's own dialect BEFORE the fallback dialect is tried at
     // all: a richer context is the ordinary reason a candidate compiles, and paying for the
     // fallback first would double every C++ row's compiles to answer a rarer question.
     climb: for (const dialect of candidateDialects(language)) {
       const body = candidateLinkage(dialect, candC);
-      for (const [i, rung] of ladder.entries()) {
-        const dead = options?.attemptsUnread === true ? deadRung(ladder, i, dialect) : null;
-        if (dead !== null) {
-          // skipped or run, a dead rung ends the climb where running it would have
-          transient ||= !dead.rejection;
-          if (!dead.rejection) {
-            break climb;
-          }
+      for (const rung of ladder) {
+        if (options?.attemptsUnread === true && deadRung(rung, dialect)) {
           continue;
         }
         try {
@@ -376,9 +358,9 @@ export function ladderCompile(
           // target was not built in, and only because this host had a bad minute: on the ac-decomp
           // row check_percent_abs, a transient in the vendored context turned a match into the bare
           // rung's 10/39. Measured over every real row's published sources, no error of this class
-          // comes before the rung that compiles them. The ones that are not transient (a missing
-          // include, which the host cpp of the IDO and gcc 2.7.2 lanes reports as a plain Error) are
-          // each in a manifest rung, the ladder's last.
+          // comes before the rung that compiles them. Nor can a missing header, which the host cpp of
+          // the IDO and gcc 2.7.2 lanes reports as a plain Error, stop it: no rung of either ladder
+          // holds an `#include`, the vendored context being preprocessed.
           transient ||= !(e instanceof CompilerRejection);
           if (e instanceof CompilerRejection) {
             rejections.push({ label: `${rung.name} (${dialect})`, diagnostic: e.diagnostic });
@@ -406,63 +388,14 @@ export function ladderCompile(
   };
 }
 
-/** A rung that cannot accept a candidate. `rejection` is whether running it would have thrown a
- *  `CompilerRejection` or a plain `Error`, which the ladder's thrown error keeps. */
-interface DeadRung {
-  rejection: boolean;
-}
-
-/** Each `#include` of a prelude: the header it names, and its line counted from 1. A rung's prelude
- *  opens the candidate's translation unit, so that is the line a compiler reports the include at. */
-function includesOf(prelude: string): { header: string; line: number }[] {
-  return prelude.split('\n').flatMap((text, k) => {
-    const m = /^\s*#\s*include\s*(?:"([^"\n]+)"|<([^>\n]+)>)/.exec(text);
-    return m === null ? [] : [{ header: m[1] ?? m[2], line: k + 1 }];
-  });
-}
-
-/** A missing include, reported where it is included: gcc's cpp at `<file>:<line>:<column>:`, and
- *  mwcc in a record that echoes the line before the message. A message with no line (`cc1: fatal
- *  error: …/c.i: No such file or directory`, a compile whose own input went missing) names no
- *  include. */
-const MISSING_INCLUDE: readonly RegExp[] = [
-  /:(?<line>\d+):(?:\d+:)? fatal error: (?<header>[^\r\n]+): No such file or directory\r?$/gm,
-  /^#\s+(?<line>\d+): [^\r\n]*\r?\n#\s+Error:[^\r\n]*\r?\n#\s+the file '(?<header>[^'\r\n]+)' cannot be opened/gm,
-];
-
-/** Whether a compile of `prelude` failed on one of the prelude's own includes: a diagnostic that
- *  names the header an `#include` of the prelude names, at that include's line. */
-export function failsOnOwnInclude(prelude: string, diagnostic: string): boolean {
-  const includes = includesOf(prelude);
-  return MISSING_INCLUDE.some((re) =>
-    [...diagnostic.matchAll(re)].some((m) =>
-      includes.some((inc) => inc.header === m.groups!.header && inc.line === Number(m.groups!.line)),
-    ),
-  );
-}
-
-/** The prelude compiled with nothing after it: dead when it fails on one of its own includes. The
- *  preprocessor reaches that include before anything appended to the prelude and fails it the same
- *  way, and a reported error fails the compile, so the prelude refuses every candidate. Null when
- *  it compiles or fails for anything else: an error a candidate might not hit, or a failure of
- *  this one compile. */
-function deadPrelude(
-  rc: RealCompile,
-  prelude: string,
-  cflags: readonly string[],
-  dialect: 'c' | 'c++',
-  /** the prelude is written for another language than `dialect` (deadRung): any rejection kills it */
-  foreign = false,
-): DeadRung | null {
+/** Whether the compiler refuses `prelude` with nothing after it. False when it compiles, or when the
+ *  compile did not run to completion: that says nothing of the prelude. */
+function refusedAlone(rc: RealCompile, prelude: string, cflags: readonly string[], dialect: 'c' | 'c++'): boolean {
   try {
     releaseScratch(rc.compileCandidate(prelude, 'asmlift_dead_rung_probe', cflags, dialect));
-    return null;
+    return false;
   } catch (e) {
-    if (foreign && e instanceof CompilerRejection) {
-      return { rejection: true };
-    }
-    const text = `${e instanceof Error ? e.message : String(e)}\n${e instanceof CompilerRejection ? e.diagnostic : ''}`;
-    return failsOnOwnInclude(prelude, text) ? { rejection: e instanceof CompilerRejection } : null;
+    return e instanceof CompilerRejection;
   }
 }
 
@@ -471,7 +404,7 @@ function deadPrelude(
  *  reproduction script grades where the benchmark graded: materializing the richest rung
  *  unconditionally is wrong whenever the source fell past it, because a richer context can
  *  REJECT what a poorer one accepts (a project prototype vs. the candidate's implicitly-declared
- *  call). Costs 1–3 candidate compiles. Falls back to the richest rung when every rung REJECTS
+ *  call). Costs a candidate compile per rung it tries. Falls back to the richest rung when every rung REJECTS
  *  the source — the same context today's unconditional materialization would have used — and
  *  throws when one did not run to completion, as the scoring ladder stops there (ladderCompile):
  *  the rung after it is not where the harness scored the source. */
@@ -479,7 +412,6 @@ export function resolveScoringPrelude(
   toolchain: ToolchainId,
   cflags: readonly string[],
   tu: TuModel,
-  prependC: string,
   ctxI: string,
   sym: string,
   candC: string,
@@ -491,7 +423,7 @@ export function resolveScoringPrelude(
   macros = '',
 ): { rung: ScoringRung; language: 'c' | 'c++' } {
   const rc = compilerFor(toolchain, language);
-  const ladder = scoringLadder(tu, prependC, ctxI, sym, candC);
+  const ladder = scoringLadder(tu, ctxI, sym, candC);
   // The DIALECT is replayed with the rung, for the same reason the rung is replayed at all: a C++
   // row whose source only compiles as C was scored as C, and a reproduction that states the row's
   // dialect would refuse the very source the benchmark published.
@@ -525,11 +457,10 @@ export function makeRealScorer(
   toolchain: ToolchainId,
   cflags: readonly string[],
   tu: TuModel,
-  prependC: string,
   ctxI: string,
   language: 'c' | 'c++',
 ) {
-  const compile = makeRealCompile(toolchain, cflags, tu, prependC, ctxI, language);
+  const compile = makeRealCompile(toolchain, cflags, tu, ctxI, language);
   return async (candC: string, sym: string, targetObj: string): Promise<MatchScore> => {
     const obj = await compile(candC, sym);
     try {

@@ -7,7 +7,7 @@ import type { CandidateCompiler } from '@asmlift/cli/compile-command';
 import { decompileRankedParallel } from '@asmlift/cli/rank';
 import { EngineFailedError, scoreObjects } from '@asmlift/cli/score';
 import { CompilerRejection, attemptsOf } from '@asmlift/core/compiler-diagnostics';
-import { agbccAvailable } from '@asmlift/toolchains';
+import { agbccAvailable, ppcDockerAvailable } from '@asmlift/toolchains';
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 
@@ -61,23 +61,29 @@ describe.skipIf(!agbccAvailable())('a row compile pool', () => {
     }
   }, 120_000);
 
-  // A compile whose attempts are unread reaches the worker's ladder as one: BootScreenHandler's
-  // manifest rung includes a header the candidate compile cannot open, so the worker skips it.
-  test('passes on a compile whose attempts are unread', async () => {
-    const [c] = realCases({ only: 'BootScreenHandler' }).filter((x) => x.id === 'kleod:BootScreenHandler:agbcc');
-    const pool = compilePool({ tier: 'real', id: c.id, sym: c.sym });
-    const labels = (e: unknown) => attemptsOf((e as CompilerRejection).diagnostic).map((a) => a.label);
-    try {
-      const compile = pool.worker();
-      const refused = 'void BootScreenHandler(void) { int x = ; }\n';
-      const read = await compile(refused, c.sym, 'c').catch((e: unknown) => e);
-      const unread = await compile(refused, c.sym, 'c', undefined, { attemptsUnread: true }).catch((e: unknown) => e);
-      expect(labels(read)).toContain('+ manifest prependC (c)');
-      expect(labels(unread)).toEqual(labels(read).filter((l) => l !== '+ manifest prependC (c)'));
-    } finally {
-      await pool.close();
-    }
-  }, 120_000);
+  // A compile whose attempts are unread reaches the worker's ladder as one: a pikmin row is C++, its
+  // C fallback cannot read its C++ context, so the worker skips that rung.
+  test.runIf(ppcDockerAvailable('mwcc_233_163n'))(
+    'passes on a compile whose attempts are unread',
+    async () => {
+      const [c] = realCases({ only: 'getStartHour__11PlayerStateFv' }).filter(
+        (x) => x.id === 'pikmin:getStartHour__11PlayerStateFv:mwcc_233_163n',
+      );
+      const pool = compilePool({ tier: 'real', id: c.id, sym: c.sym });
+      const labels = (e: unknown) => attemptsOf((e as CompilerRejection).diagnostic).map((a) => a.label);
+      try {
+        const compile = pool.worker();
+        const refused = `int ${c.sym}(void) { int x = ; }\n`;
+        const read = await compile(refused, c.sym, 'c').catch((e: unknown) => e);
+        const unread = await compile(refused, c.sym, 'c', undefined, { attemptsUnread: true }).catch((e: unknown) => e);
+        expect(labels(read)).toContain('vendored ctx (c)');
+        expect(labels(unread)).toEqual(labels(read).filter((l) => l !== 'vendored ctx (c)'));
+      } finally {
+        await pool.close();
+      }
+    },
+    240_000,
+  );
 
   test('a worker that dies fails its compiles and the pool, never a candidate alone', async () => {
     const pool = compilePool({ tier: 'synthetic', id: 'synthetic:nosuchrow:agbcc', sym: 'nosuchrow' });

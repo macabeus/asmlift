@@ -633,9 +633,8 @@ switch (command) {
       const man = loadManifests().find((m) => m.project === c.project);
       if (man) {
         const { ctxI } = man.vendored(c.sym);
-        const prependC = man.functions.find((f) => f.sym === c.sym)?.prependC ?? '';
         const source = publishedAsmliftSource(rowId);
-        const ladder = scoringLadder(man.tu, prependC, ctxI, c.sym);
+        const ladder = scoringLadder(man.tu, ctxI, c.sym);
         // Address-cast macro defines the published source NAMES. Every rung needs them (the
         // scoring compile prepends them too), and the reproduction context must carry them or
         // the published script cannot build the source the benchmark published.
@@ -645,17 +644,7 @@ switch (command) {
         // that compiles anywhere (a marker stub, an error string), so replaying would just burn
         // three compiles to land on the richest rung — take it directly.
         const picked = source
-          ? resolveScoringPrelude(
-              c.toolchain.id,
-              c.codegen.cflags,
-              man.tu,
-              prependC,
-              ctxI,
-              c.sym,
-              source,
-              c.language,
-              macros,
-            )
+          ? resolveScoringPrelude(c.toolchain.id, c.codegen.cflags, man.tu, ctxI, c.sym, source, c.language, macros)
           : { rung: richestRung(ladder), language: c.language };
         ctxRung = picked.rung.name;
         ctxLanguage = picked.language;
