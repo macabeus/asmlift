@@ -1698,7 +1698,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.16,
+        "rankSeconds": 0.12,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 countAKeys__8AnimInfoFv(s32 *a0) {\n    s32 *v0;\n    s32 result;\n    v0 = (s32 *)a0[17];\n    result = 0;\n    while (v0 != a0 + 14) {\n        v0 = (s32 *)v0[3];\n        result++;\n    }\n    return result;\n}\n",
@@ -2253,7 +2253,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.2,
+        "rankSeconds": 0.16,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 doDoAI__4PikiFv(void) {\n    switch (getState__4PikiFv()) {\n        case 0:\n        case 14:\n        case 18:\n        case 20:\n        case 21:\n            return 1;\n        case 1:\n        case 2:\n        case 3:\n        case 4:\n        case 5:\n        case 6:\n        case 7:\n        case 8:\n        case 9:\n        case 10:\n        case 11:\n        case 12:\n        case 13:\n        case 15:\n        case 16:\n        case 17:\n        case 19:\n            return 0;\n        default:\n            return 0;\n    }\n}\n",
@@ -3302,7 +3302,7 @@
             "withheld": 424
           }
         },
-        "rankSeconds": 9.31,
+        "rankSeconds": 8.28,
         "withheldCandidates": [
           {
             "variations": [
@@ -9119,7 +9119,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.14,
+        "rankSeconds": 0.09,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 getFlag__11ResultFlagsFi(s32 *a0, u32 a1) {\n    s32 v0;\n    v0 = ((s32 *)a0[18])[a1];\n    return *(u8 *)(a0[2] + (v0 >> 2)) >> (v0 - (v0 >> 2 << 2) << 1) & 3;\n}\n",
@@ -9684,7 +9684,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.18,
+        "rankSeconds": 0.14,
         "symbolsUsed": [
           {
             "name": "gameflow"
@@ -9891,7 +9891,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 11.15,
+        "rankSeconds": 0.07,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "float * getSuckPos__8GoalItemFv(float *a0, float *a1) {\n    float v0;\n    float v1;\n    v0 = a1[38];\n    v1 = a1[39];\n    a0[0] = a1[37];\n    a0[1] = v0 + 74.0f;\n    a0[2] = v1;\n    return a0;\n}\n",
@@ -10827,7 +10827,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.12,
+        "rankSeconds": 0.08,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 inside__5KRectFR8Vector3f(float *a0, float *a1) {\n    if (a1[0] >= a0[0] && a1[0] <= a0[0] + a0[3] + a0[6] && a1[2] >= a0[2] && a1[2] <= a0[2] + a0[5] + a0[8]) {\n        return 1;\n    } else {\n        return 0;\n    }\n}\n",
@@ -11236,7 +11236,7 @@
             "candidates": 32
           }
         },
-        "rankSeconds": 1.77,
+        "rankSeconds": 1.22,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 * multiply__8Matrix4fFR8Matrix4f(s32 *a0, u32 a1) {\n    float v4;\n    float v5;\n    float v6;\n    float v7;\n    float v8;\n    float v9;\n    float v10;\n    float v11;\n    s32 v12;\n    s32 v13;\n    s32 v14;\n    s32 v15;\n    s32 v16;\n    s32 v17;\n    s32 v18;\n    s32 v19;\n    s32 v1;\n    float *v0;\n    s32 i;\n    float *v2;\n    s32 v3;\n    s32 j;\n    u8 sp8[88];\n    s32 *p0;\n    p0 = (s32 *)sp8;\n    v0 = (float *)a0;\n    i = 0;\n    v1 = (u32)sp8 + 20;\n    do {\n        j = 2;\n        v2 = (float *)v1;\n        v3 = 0;\n        do {\n            v2[0] = 0.0f;\n            v4 = v0[0] * *(float *)(a1 + v3);\n            v2[0] = v2[0] + v4;\n            v5 = v0[1] * ((float *)(a1 + v3))[4];\n            v2[0] = v2[0] + v5;\n            v6 = v0[2] * ((float *)(a1 + v3))[8];\n            v2[0] = v2[0] + v6;\n            v7 = v0[3] * ((float *)(a1 + v3))[12];\n            v2[0] = v2[0] + v7;\n            v2[1] = 0.0f;\n            v8 = v0[0] * *(float *)(a1 + (v3 + 4));\n            v2[1] = v2[1] + v8;\n            v9 = v0[1] * ((float *)(a1 + (v3 + 4)))[4];\n            v2[1] = v2[1] + v9;\n            v10 = v0[2] * ((float *)(a1 + (v3 + 4)))[8];\n            v2[1] = v2[1] + v10;\n            v11 = v0[3] * ((float *)(a1 + (v3 + 4)))[12];\n            v2[1] = v2[1] + v11;\n            v3 = v3 + 4 + 4;\n            v2 += 2;\n            j--;\n        } while (j != 0);\n        i++;\n        v1 += 16;\n        v0 += 4;\n    } while (i < 4);\n    v12 = p0[6];\n    a0[0] = p0[5];\n    a0[1] = v12;\n    v13 = p0[8];\n    a0[2] = p0[7];\n    a0[3] = v13;\n    v14 = p0[10];\n    a0[4] = p0[9];\n    a0[5] = v14;\n    v15 = p0[12];\n    a0[6] = p0[11];\n    a0[7] = v15;\n    v16 = p0[14];\n    a0[8] = p0[13];\n    a0[9] = v16;\n    v17 = p0[16];\n    a0[10] = p0[15];\n    a0[11] = v17;\n    v18 = p0[18];\n    a0[12] = p0[17];\n    a0[13] = v18;\n    v19 = p0[20];\n    a0[14] = p0[19];\n    a0[15] = v19;\n    return a0;\n}\n",
@@ -11994,7 +11994,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 12.63,
+        "rankSeconds": 0.18,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void RotAxisX__Q23zen17particleGeneratorFRA3_A4_fRfRf(s32 a0, float *a1, float *a2, float *a3) {\n    float v0;\n    float v1;\n    v0 = *a3;\n    a1[10] = v0;\n    a1[5] = v0;\n    v1 = *a2;\n    a1[9] = v1;\n    a1[6] = -v1;\n    a1[8] = 0.0f;\n    a1[2] = 0.0f;\n    a1[4] = 0.0f;\n    a1[1] = 0.0f;\n    a1[0] = 1.0f;\n}\n",
@@ -12198,7 +12198,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.42,
+        "rankSeconds": 0.3,
         "symbolsUsed": [
           {
             "name": "kanji_convert_table"
@@ -12886,7 +12886,7 @@
         },
         "fanNotCompiled": 492,
         "fanNotCompiledDigest": "8e1733a16d2f8685",
-        "rankSeconds": 8.53,
+        "rankSeconds": 6.34,
         "source": "u8 * setMatMatrices__11DGXGraphicsFP8Materiali(s32 *a0, s32 *a1, s32 a2) {\n    s32 v5;\n    s32 v7;\n    u8 *v10;\n    u8 *v8;\n    u32 i;\n    s32 v2;\n    s32 v4;\n    s32 v3;\n    u8 *v1;\n    s32 v0;\n    s32 v6;\n    s32 v9;\n    if (a1[32] != 0) {\n        v0 = 1;\n    } else {\n        v0 = 0;\n    }\n    a0[201] = v0 & 0xff;\n    v1 = GXSetNumTexGens(a1[30] & 0xff);\n    v2 = 0;\n    v3 = 0;\n    v4 = 30;\n    for (i = 0; i < a1[30]; i++) {\n        v5 = a1[34];\n        if (((u8 *)(v5 + v2))[3] != 10) {\n            v6 = v4;\n        } else {\n            v6 = 60;\n        }\n        GXSetTexCoordGen2(*(u8 *)(v5 + v2), ((u8 *)(v5 + v2))[1], ((u8 *)(v5 + v2))[2], v6, 0, 125);\n        if (*(u8 *)(a1[34] + (v2 + 1)) == 1) {\n            v7 = a1[33];\n            v8 = (u8 *)(v7 + v3);\n            switch (((u8 *)(v7 + v3))[20]) {\n                case 10:\n                    v9 = 60;\n                    v10 = GXLoadTexMtxImm(v7 + v3 + 92, v9, 1);\n                    if (a0[201] != 0) {\n                        v8 = (u8 *)a1[34];\n                        if (*(v8 + (v2 + 2)) == 1) {\n                            a0[247] = v4;\n                            v4 = v4 + a1[32] * a2 * 3;\n                        } else {\n                            v10 = v8;\n                            v8 = v10;\n                            v4 += 3;\n                        }\n                    } else {\n                        v8 = v10;\n                        v4 += 3;\n                    }\n                    break;\n                case 255:\n                    break;\n                default:\n                    v9 = v4;\n                    v10 = GXLoadTexMtxImm(v7 + v3 + 92, v9, 1);\n                    if (a0[201] != 0) {\n                        v8 = (u8 *)a1[34];\n                        if (*(v8 + (v2 + 2)) == 1) {\n                            a0[247] = v4;\n                            v4 = v4 + a1[32] * a2 * 3;\n                        } else {\n                            v10 = v8;\n                            v8 = v10;\n                            v4 += 3;\n                        }\n                    } else {\n                        v8 = v10;\n                        v4 += 3;\n                    }\n            }\n            v3 += 156;\n        } else {\n            v8 = (u8 *)a1[34];\n        }\n        v1 = v8;\n        v2 += 4;\n    }\n    return v1;\n}\n",
         "score": null,
         "maxScore": null,
@@ -13079,7 +13079,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.39,
+        "rankSeconds": 0.29,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 stringDup__9StdSystemFPc(u32 a0) {\n    s32 v0;\n    s32 result;\n    v0 = strlen((const char *)a0);\n    result = alloc__6SystemFUl(v0 + 1);\n    memcpy((void *)result, (const void *)a0, v0 + 1);\n    return result;\n}\n",
@@ -13284,7 +13284,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.1,
+        "rankSeconds": 0.06,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "u8 * updateID__4ID32Fv(u8 *a0) {\n    a0[0] = a0[4];\n    a0[1] = a0[5];\n    a0[2] = a0[6];\n    a0[3] = a0[7];\n    return a0;\n}\n",
@@ -13669,7 +13669,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.24,
+        "rankSeconds": 0.16,
         "symbolsUsed": [
           {
             "name": "CARDGetResultCode",
