@@ -662,13 +662,20 @@ describe('scopedDeclarations', () => {
     ]);
   });
 
-  test('reads nothing in C, and skips a template', () => {
+  test('reads nothing in C, and hands a template over marked, its body not entered', () => {
     expect(scopedDeclarations(parseDeclarations('void f(int);', 'c'))).toEqual([]);
     expect(read('template <class T> class V { void f(T); }; void g(int);')).toEqual(['c++ g']);
+    const scoped = scopedDeclarations(
+      parseDeclarations('template <class T> class V { void f(T); }; void g(int);', 'c++'),
+    );
+    expect(scoped.map((x) => x.template === true)).toEqual([true, false]);
   });
 
-  test('leaves the top-level reading as it was: namespaces stay unread there', () => {
-    const ctx = parseDeclarations('namespace zen { void f(int); } void g(int);', 'c++');
+  test('is the walk the top level is read by, which keeps only the top level and extern "C"', () => {
+    const src =
+      'namespace zen { void f(int); } extern "C++" { class K { void put(float &); }; void h(int); } void g(int);';
+    const ctx = parseDeclarations(src, 'c++');
     expect(ctx.declarations.flatMap((d) => d.declarators.map((x) => x.name))).toEqual(['g']);
+    expect(read(src)).toEqual(['c++ ns:zen/f', 'c++ cls:K/put', 'c++ h', 'c++ g']);
   });
 });

@@ -2332,7 +2332,8 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
     return {};
   }
   const ctx = parseDeclarations(src, language);
-  const scoped = scopedDeclarations(ctx);
+  // a template's declarations are never keyed: its symbol spells its arguments
+  const scoped = scopedDeclarations(ctx).filter((x) => x.template !== true);
   const types = new Map<string, ScopedType | null>();
   const scopes = new Set<string>(['']);
   const declare = (key: string, t: ScopedType) => {

@@ -160,7 +160,12 @@ export function parseDeclarations(src: string, language: Language): ParsedContex
   const typeNames = new Set<string>();
   const parser = new Parser(tokens, language, typeNames);
   const declarations: Declaration[] = [];
-  parser.topLevel(0, tokens.count, declarations, typeNames);
+  parser.walk(0, tokens.count, false, [], 'c++', (d, { template }) => {
+    if (!template) {
+      declarations.push(d);
+      declaresTypes(d, parser.cxx, typeNames);
+    }
+  });
   return { declarations, unread: parser.unread, unreadLists: parser.unreadLists, tokens, language, typeNames };
 }
 
@@ -188,28 +193,13 @@ export function parseTypeName(src: string): TypeName | undefined {
 export function memberDeclarations(ctx: ParsedContext, body: Range): Declaration[] | undefined {
   const p = new Parser(ctx.tokens, ctx.language, ctx.typeNames);
   const out: Declaration[] = [];
-  p.i = body.from;
-  while (p.i < body.to) {
-    const k = p.i;
-    if (p.t.char(k) === SEMICOLON) {
-      p.i++;
-    } else if (p.cxx && ACCESS.has(p.t.text(k)) && p.t.char(k + 1) === COLON && !p.t.is(k + 1, '::')) {
-      p.i += 2;
-    } else if (p.cxx && p.t.is(k, 'using')) {
-      p.skipStatement(body.to);
-    } else if (p.cxx && p.t.is(k, 'template')) {
-      if (!p.template(body.to, 'member')) {
-        return undefined;
-      }
-    } else {
-      const d = p.declaration(body.to, 'member');
-      if (d === null) {
-        return undefined;
-      }
+  return p.members(body, false, [], 'c++', (d, { template }) => {
+    if (!template) {
       out.push(d);
     }
-  }
-  return out;
+  })
+    ? out
+    : undefined;
 }
 
 /** One scope a C++ declaration sits in: a named namespace, or a class, struct or union by its tag. */
@@ -224,16 +214,29 @@ export interface ScopedDeclaration {
   readonly scope: readonly Scope[];
   readonly linkage: 'c' | 'c++';
   readonly declaration: Declaration;
+  /** a template's declaration, `template <…>` ahead of it */
+  readonly template?: true;
 }
 
+/** Where a walk ({@link Parser.walk}) found a declaration: its scopes, outermost first, its linkage,
+ *  and whether it is a template's. */
+interface Found {
+  readonly scope: readonly Scope[];
+  readonly linkage: 'c' | 'c++';
+  readonly template: boolean;
+}
+
+type Visit = (d: Declaration, at: Found) => void;
+
 /** EVERY DECLARATION OF A C++ CONTEXT WITH ITS SCOPE, which `parseDeclarations` does not read: the
- *  top level's, a named namespace's at every depth, and each class, struct or union body's member
- *  declarations, its nested ones included. A C++ function is called by its MANGLED symbol, which
- *  spells the scope and the parameter types, so a reader that matches a symbol to its declaration
- *  needs both (proto-context.ts `cppOwnPrototypes`). An anonymous namespace (whose names the
- *  compiler makes unique to the unit), a `template`, a `using`, and a statement this cannot read are
- *  skipped, as at the top level; a C context declares nothing here. The top level is read again
- *  rather than taken from `parseDeclarations`, which this leaves as it was. */
+ *  top level's, an `extern "C++"` block's, a named namespace's at every depth, and each class, struct
+ *  or union body's member declarations, its nested ones included. A C++ function is called by its
+ *  MANGLED symbol, which spells the scope and the parameter types, so a reader that matches a symbol
+ *  to its declaration needs both (proto-context.ts `cppOwnPrototypes`). An anonymous namespace (whose
+ *  names the compiler makes unique to the unit), a `using`, and a statement this cannot read are
+ *  skipped; a `template` is read, and handed over marked as one, its body not entered. A C context
+ *  declares nothing here. It is the same walk as `parseDeclarations`' (`Parser.walk`), which keeps
+ *  only the top level and `extern "C"` blocks. */
 export function scopedDeclarations(ctx: ParsedContext): ScopedDeclaration[] {
   if (ctx.language !== 'c++') {
     return [];
@@ -241,84 +244,12 @@ export function scopedDeclarations(ctx: ParsedContext): ScopedDeclaration[] {
   const types = new Set(ctx.typeNames);
   const p = new Parser(ctx.tokens, ctx.language, types);
   const out: ScopedDeclaration[] = [];
-  const read = (d: Declaration, scope: readonly Scope[], linkage: 'c' | 'c++'): void => {
-    out.push({ scope, linkage, declaration: d });
-    declaresTypes(d, true, types);
-    const t = d.specifiers.type;
-    if (t.kind === 'tag' && t.keyword !== 'enum' && t.tag !== undefined && t.body !== undefined && WORD.test(t.tag)) {
-      const save = p.i;
-      members(t.body, [...scope, { name: t.tag, kind: 'class' }], linkage);
-      p.i = save;
+  p.walk(0, ctx.tokens.count, true, [], 'c++', (declaration, { scope, linkage, template }) => {
+    out.push({ scope, linkage, declaration, ...(template ? { template } : {}) });
+    if (!template) {
+      declaresTypes(declaration, true, types);
     }
-  };
-  const members = (body: Range, scope: readonly Scope[], linkage: 'c' | 'c++'): void => {
-    p.i = body.from;
-    while (p.i < body.to) {
-      const k = p.i;
-      if (p.t.char(k) === SEMICOLON) {
-        p.i++;
-      } else if (ACCESS.has(p.t.text(k)) && p.t.char(k + 1) === COLON && !p.t.is(k + 1, '::')) {
-        p.i += 2;
-      } else if (p.t.is(k, 'using') || p.t.is(k, 'template')) {
-        p.skipStatement(body.to);
-      } else {
-        const d = p.declaration(body.to, 'member');
-        if (d === null) {
-          p.i = k;
-          p.skipStatement(body.to);
-        } else {
-          const end = p.i;
-          read(d, scope, linkage);
-          p.i = end;
-        }
-      }
-    }
-  };
-  const block = (from: number, to: number, scope: readonly Scope[], linkage: 'c' | 'c++'): void => {
-    p.i = from;
-    while (p.i < to) {
-      const k = p.i;
-      const c = p.t.char(k);
-      if (c === SEMICOLON || c === CLOSE_BRACE) {
-        p.i++;
-      } else if (p.t.is(k, 'extern') && p.t.kind(k + 1) === 'string' && p.t.char(k + 2) === OPEN_BRACE) {
-        const close = p.closing(k + 2, to);
-        const inner = p.t.is(k + 1, '"C"') ? 'c' : p.t.is(k + 1, '"C++"') ? 'c++' : undefined;
-        if (inner !== undefined) {
-          block(k + 3, close, scope, inner);
-        }
-        p.i = Math.min(close + 1, to);
-      } else if (p.t.is(k, 'namespace')) {
-        const named = p.t.kind(k + 1) === 'identifier' && p.t.char(k + 2) === OPEN_BRACE;
-        let j = k + 1;
-        while (j < to && p.t.char(j) !== OPEN_BRACE && p.t.char(j) !== SEMICOLON) {
-          j++;
-        }
-        const close = p.t.char(j) === OPEN_BRACE ? p.closing(j, to) : j;
-        if (named) {
-          block(k + 3, close, [...scope, { name: p.t.text(k + 1), kind: 'namespace' }], linkage);
-        }
-        p.i = Math.min(close + 1, to);
-      } else if (
-        p.t.is(k, 'using') ||
-        p.t.is(k, 'template') ||
-        (ASM.has(p.t.text(k)) && p.t.char(k + 1) === OPEN_PAREN)
-      ) {
-        p.skipStatement(to);
-      } else {
-        const d = p.declaration(to, 'top');
-        if (d === null) {
-          p.i = k;
-          p.skipStatement(to);
-        } else {
-          const end = p.i;
-          read(d, scope, linkage);
-          p.i = end;
-        }
-      }
-    }
-  };
-  block(0, ctx.tokens.count, [], 'c++');
+  });
   return out;
 }
 
@@ -409,9 +340,13 @@ class Parser {
     this.types = types;
   }
 
-  /** The declarations from `from` to `to`, into `out`, and the names they declare as types, into
-   *  `types`. */
-  topLevel(from: number, to: number, out: Declaration[], types: Set<string>): void {
+  /** THE ONE WALK OVER A CONTEXT'S DECLARATIONS, from `from` to `to`: each declaration read is handed
+   *  to `visit` with where it was found, the declaration a `template <…>` opens included (marked).
+   *  The top level and an `extern "C"` block are walked always; `nested` walks a C++ context's other
+   *  scopes too — an `extern "C++"` block, a named namespace, and a class, struct or union body
+   *  ({@link members}) — where without it they are skipped whole, as a C reader needs
+   *  (`parseDeclarations`). A statement this cannot read is counted in `unread` and skipped. */
+  walk(from: number, to: number, nested: boolean, scope: readonly Scope[], linkage: 'c' | 'c++', visit: Visit): void {
     this.i = from;
     while (this.i < to) {
       const k = this.i;
@@ -423,8 +358,9 @@ class Parser {
         this.i++;
       } else if (this.t.is(k, 'extern') && this.t.kind(k + 1) === 'string' && this.t.char(k + 2) === OPEN_BRACE) {
         const close = this.closing(k + 2, to);
-        if (this.t.is(k + 1, '"C"')) {
-          this.topLevel(k + 3, close, out, types);
+        const inner = this.t.is(k + 1, '"C"') ? 'c' : nested && this.t.is(k + 1, '"C++"') ? 'c++' : undefined;
+        if (inner !== undefined) {
+          this.walk(k + 3, close, nested, scope, inner, visit);
         }
         this.i = Math.min(close + 1, to);
       } else if (this.cxx && this.t.is(k, 'namespace')) {
@@ -432,14 +368,21 @@ class Parser {
         while (j < to && this.t.char(j) !== OPEN_BRACE && this.t.char(j) !== SEMICOLON) {
           j++;
         }
-        this.i = this.t.char(j) === OPEN_BRACE ? Math.min(this.closing(j, to) + 1, to) : j + 1;
+        const close = this.t.char(j) === OPEN_BRACE ? this.closing(j, to) : j;
+        if (nested && this.t.kind(k + 1) === 'identifier' && j === k + 2 && close > j) {
+          this.walk(j + 1, close, nested, [...scope, { name: this.t.text(k + 1), kind: 'namespace' }], linkage, visit);
+        }
+        this.i = Math.min(close + 1, to);
       } else if (
         (this.cxx && this.t.is(k, 'using')) ||
         (ASM.has(this.t.text(k)) && this.t.char(k + 1) === OPEN_PAREN)
       ) {
         this.skipStatement(to);
       } else if (this.cxx && this.t.is(k, 'template')) {
-        this.template(to, 'top');
+        const d = this.template(to, 'top');
+        if (d !== null) {
+          visit(d, { scope, linkage, template: true });
+        }
       } else {
         const d = this.declaration(to, 'top');
         if (d === null) {
@@ -452,16 +395,69 @@ class Parser {
             this.skipStatement(to);
           }
         } else {
-          out.push(d);
-          declaresTypes(d, this.cxx, types);
+          this.found(d, nested, scope, linkage, visit);
         }
       }
     }
   }
 
-  /** A `template <…>` declaration, read and discarded: what it declares is never called by a C
-   *  name. One that cannot be read is counted. */
-  template(to: number, context: Context): boolean {
+  /** A class, struct or union body's member declarations, each handed to `visit`, as {@link walk}
+   *  hands a scope's. An access label is not a member, and a `using` declares no storage. A member
+   *  this cannot read ends the walk, which answers false, unless `nested`, where it is skipped. */
+  members(body: Range, nested: boolean, scope: readonly Scope[], linkage: 'c' | 'c++', visit: Visit): boolean {
+    this.i = body.from;
+    while (this.i < body.to) {
+      const k = this.i;
+      if (this.t.char(k) === SEMICOLON) {
+        this.i++;
+      } else if (this.cxx && ACCESS.has(this.t.text(k)) && this.t.char(k + 1) === COLON && !this.t.is(k + 1, '::')) {
+        this.i += 2;
+      } else if (this.cxx && this.t.is(k, 'using')) {
+        this.skipStatement(body.to);
+      } else if (this.cxx && this.t.is(k, 'template')) {
+        const d = this.template(body.to, 'member');
+        if (d !== null) {
+          visit(d, { scope, linkage, template: true });
+        } else if (!nested) {
+          return false;
+        }
+      } else {
+        const d = this.declaration(body.to, 'member');
+        if (d !== null) {
+          this.found(d, nested, scope, linkage, visit);
+        } else if (nested) {
+          this.i = k;
+          this.skipStatement(body.to);
+        } else {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** A declaration {@link walk} read, handed to `visit`; under `nested`, a class, struct or union it
+   *  defines is walked into next, and the walk goes on past the declaration. */
+  found(d: Declaration, nested: boolean, scope: readonly Scope[], linkage: 'c' | 'c++', visit: Visit): void {
+    visit(d, { scope, linkage, template: false });
+    const t = d.specifiers.type;
+    if (
+      nested &&
+      t.kind === 'tag' &&
+      t.keyword !== 'enum' &&
+      t.tag !== undefined &&
+      t.body !== undefined &&
+      WORD.test(t.tag)
+    ) {
+      const end = this.i;
+      this.members(t.body, nested, [...scope, { name: t.tag, kind: 'class' }], linkage, visit);
+      this.i = end;
+    }
+  }
+
+  /** A `template <…>` declaration: the declaration it opens, which a C reader discards, since what it
+   *  declares is never called by a C name. One that cannot be read is counted, and is null. */
+  template(to: number, context: Context): Declaration | null {
     const k = this.i;
     while (this.t.is(this.i, 'template')) {
       this.i++;
@@ -469,13 +465,14 @@ class Parser {
         break;
       }
     }
-    if (!this.t.is(this.i, 'template') && this.declaration(to, context) !== null) {
-      return true;
+    const d = this.t.is(this.i, 'template') ? null : this.declaration(to, context);
+    if (d !== null) {
+      return d;
     }
     this.unread.push(k);
     this.i = k;
     this.skipStatement(to);
-    return false;
+    return null;
   }
 
   /** Past the statement at `i`: its `;`, or the end of a block that ends it. */
