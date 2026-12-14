@@ -671,11 +671,18 @@ interface StaleRead {
  *  CHECKED rather than trusted, the way `checkedLiveInModel` checks the register partition: a
  *  register the caller passes arguments in is by construction one the callee may destroy, so
  *  `argRegs` must be a subset of `callerSaved`. A target spelling one of them differently in the two
- *  lists would silently stop refusing reads of it. */
+ *  lists would silently stop refusing reads of it.
+ *
+ *  THE FPU'S ARGUMENT AND RETURN REGISTERS TOO (`TargetDescription.fpu`): every ABI here passes and
+ *  returns a float in registers its callee may destroy, and no call names what it leaves in them —
+ *  a callee declared to take or return a float refuses (call-plan.ts `plan`). Left out, a read of
+ *  one past a call resolved to its value before the call: `float g(float x){ return h(x); }` is
+ *  `bl h; blr` on mwcc, and its declared float return read f1 as `x`, lifting `h(); return x;`. */
 export function clobberedByCall(target: {
   callerSaved: readonly string[];
   argRegs: readonly string[];
   returnReg: string;
+  fpu?: { argRegs: readonly string[]; returnReg: string };
 }): readonly string[] {
   const missing = target.argRegs.filter((r) => !target.callerSaved.includes(r));
   if (missing.length > 0) {
@@ -684,7 +691,8 @@ export function clobberedByCall(target: {
         `as caller-saved, so a read of one past a call cannot be refused`,
     );
   }
-  return target.callerSaved.filter((r) => r !== target.returnReg);
+  const fpu = target.fpu === undefined ? [] : [...target.fpu.argRegs, target.fpu.returnReg];
+  return [...new Set([...target.callerSaved.filter((r) => r !== target.returnReg), ...fpu])];
 }
 
 /** One asm block as {@link recordAsmLayout} reads it: its instructions without its control transfer,
