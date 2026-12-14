@@ -38,7 +38,7 @@ import {
   type LocalObjects,
   LOCAL_OBJECT_ADDRESS_BYTES as POINTER_BYTES,
 } from '../ir/core';
-import type { AsmData } from './asmdata';
+import { type AsmData, READ_ONLY_DATA_SECTIONS } from './asmdata';
 import { classifyRelocSymbol, localStaticName, unspellableReason } from './reloc-symbol';
 
 /** A definition, or why there is none: the tail of a refusal sentence the caller opens with
@@ -471,14 +471,16 @@ export function gasPoolReferrers(asm: string, symbol: string): Set<string> {
 
 // ── An object file's side table (mwcc) ───────────────────────────────────────────────────────────
 
-const OBJECT_SECTIONS: Readonly<Record<string, LocalObject['section']>> = {
-  '.rodata': 'rodata',
-  '.sdata2': 'rodata',
+/** The section kind an object lies in: read-only data is the one table `READ_ONLY_DATA_SECTIONS`
+ *  (frontend/asmdata.ts), and mwcc's writable sections are these. */
+const WRITABLE_OBJECT_SECTIONS: Readonly<Record<string, LocalObject['section']>> = {
   '.data': 'data',
   '.sdata': 'data',
   '.bss': 'bss',
   '.sbss': 'bss',
 };
+const objectSection = (section: string): LocalObject['section'] | undefined =>
+  READ_ONLY_DATA_SECTIONS.has(section) ? 'rodata' : WRITABLE_OBJECT_SECTIONS[section];
 
 /** The relocations that fill a pointer-width word with a symbol's absolute address — the only kind
  *  an initializer's address constant is. Each is listed where a frontend reads its objects through
@@ -531,7 +533,7 @@ export function readObjectLocalObject(ad: AsmData, symbol: string, fn: string): 
   if (sym === undefined) {
     return refused("whose definition the object's symbol table does not carry");
   }
-  const kind = OBJECT_SECTIONS[sym.section];
+  const kind = objectSection(sym.section);
   if (kind === undefined) {
     return refused(`defined in section '${sym.section}', which is not data this reader defines`);
   }

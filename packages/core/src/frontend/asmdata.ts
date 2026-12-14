@@ -12,6 +12,7 @@
 // stores them in `.rodata` with `R_MIPS_32 .text`; mwcc stores ZERO bytes in `.data` and carries
 // the whole map in `R_PPC_ADDR32 <fn>+<off>` relocs. All three reduce to: target .text offset =
 // symbolBase(reloc.sym) + reloc.addend + inlineWord — the reader below.
+import { singleBits } from '../ir/float-bits';
 
 /** One relocation record (from `objdump -r`). `sym` is the target symbol (a section symbol like
  *  `.text`/`.rodata`, an object symbol like `@15`, or a function symbol like `sw_jt`); `addend` is the
@@ -193,7 +194,8 @@ export function textRelocAt(ad: AsmData, insnAddr: number): Reloc | null {
 /** The sections a compiler puts CONSTANTS in, which a running program never writes: `.rodata`
  *  (every compiler here), mwcc's small read-only data `.sdata2`, and the MIPS literal pools `.rdata`,
  *  `.lit4` and `.lit8`. A word in any other section (`.data`, `.sdata`, `.bss`) may be written before
- *  the read, so its bytes in the object are an initial value, not the value read. */
+ *  the read, so its bytes in the object are an initial value, not the value read. The one table:
+ *  frontend/local-object.ts reads an object in one of these as `rodata` by it. */
 export const READ_ONLY_DATA_SECTIONS: ReadonlySet<string> = new Set(['.rodata', '.sdata2', '.rdata', '.lit4', '.lit8']);
 
 /** A constant's bits, as the hex digits of its value (8 for 4 bytes, 16 for 8, as `ir/float-bits.ts`
@@ -224,10 +226,7 @@ export function readConstant(ad: AsmData, section: string, offset: number, bytes
   if (reloc !== undefined) {
     return { refused: `holds a relocation against '${reloc.sym}', an address the linker writes and not a constant` };
   }
-  const word = (k: number) =>
-    readU32(sec, offset + k, ad.bigEndian)
-      .toString(16)
-      .padStart(8, '0');
+  const word = (k: number) => singleBits(readU32(sec, offset + k, ad.bigEndian));
   if (bytes === 4) {
     return { bits: word(0) };
   }
