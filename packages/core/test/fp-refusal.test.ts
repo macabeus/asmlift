@@ -2,9 +2,9 @@
 //
 // asmlift lifts part of that file through the ABI's float homes — the arithmetic, the compares,
 // some conversions, the moves to and from the integer file, and the displacement loads and stores
-// (`fpu-lift.test.ts` pins what lifts, `docs/floating-point.md` says what is next). Every other
-// instruction that touches the file declines, and so does a decoded one naming the odd half of a
-// MIPS register pair, or an indexed or update PowerPC form. What these tests pin is WHICH
+// (`fpu-lift.test.ts` pins what lifts, `docs/floating-point.md` §6 what still declines). Every
+// other instruction that touches the file declines, and so does a decoded one naming the odd half
+// of a MIPS register pair, or an indexed or update PowerPC form. What these tests pin is WHICH
 // capability that decline names, because before `fpReg` the same missing file surfaced under three
 // different messages chosen by the SHAPE of the instruction rather than by the gap:
 //

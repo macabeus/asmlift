@@ -2869,9 +2869,9 @@ function liftOnce(
       // storeClass: unmodelled MIPS stores, whose FIRST token is a register (a SOURCE, not a dest)
       // that would otherwise fabricate an opaque write to it while dropping the real memory write.
       // `swc1`/`sdc1` are in the list and are NOT reached by any spelling `fpReg` covers — an even
-      // one is decoded (`emitFpMemory`), and an odd half or one on a target with no float homes comes
-      // here, where an FPU store's `rt` is an FP register by ISA, so the arm above claims it first —
-      // but that is a claim about the PREDICATE, not about the ISA, and it is false for every
+      // register is decoded (`emitFpMemory`), and an odd half, or one on a target with no float
+      // homes, is an FP register by ISA, so the arm above claims it first — but that is a claim
+      // about the PREDICATE, not about the ISA, and it is false for every
       // register spelling the predicate misses: the store then arrives here and is named by the
       // memory it writes instead of by the file it moves. So they are kept as a live backstop, and
       // `test/fp-refusal.test.ts` asserts the FP arm wins on each spelling rather than assuming it.
@@ -3034,19 +3034,17 @@ function liftOnce(
     // NO CALL IS BESIDE ONE: `lowerJal` refuses every `jal` in a function naming an FPU register
     // (`fpuInstr`), and `jalr` and a tail `j` refuse function-wide, so a float loaded into `$f12` as an
     // argument, or stored from `$f0` as a result, never lifts as a dropped or a minted value.
+    //
     // A FLOAT LOAD MAY READ A COMPILER'S LITERAL, which is no C object: every load's address is asked
     // of the gate once every block is filled (frontend/fpu.ts `refuseFloatLiteralReads`, which says
     // why), so an address a loop carries is read with its back edge in place.
-    const refuseFloatLiteralRead = (ins: Instr, address: Value): void => {
-      literalReads.push({ site: site(ins), address });
-    };
     const fpAddress = (ins: Instr, bytes: number, key: string): { base: Value; off: number } => {
       const mem = ins.ops[1] ?? '';
       const load = FP_MEMORY[ins.mnemonic].kind === 'load';
       const g = globalBase(ins, mem);
       if (g) {
         if (load) {
-          refuseFloatLiteralRead(ins, g.base);
+          literalReads.push({ site: site(ins), address: g.base });
         }
         return g;
       }
@@ -3064,7 +3062,7 @@ function liftOnce(
       }
       const held = read(base);
       if (load) {
-        refuseFloatLiteralRead(ins, held);
+        literalReads.push({ site: site(ins), address: held });
       }
       return { base: held, off };
     };

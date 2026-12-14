@@ -2175,10 +2175,9 @@ describe('MIPS: the float loads and stores', () => {
     );
   });
 
-  // …and a LOOP CARRIES THE ADDRESS IN A BLOCK PARAMETER, whose incoming values the gate waits for:
-  // one the loop does not step is the constant address (refuses), one it steps walks the table (a
-  // named table lifts; the section symbol's refuses as indexed), so a body read before its back edge
-  // is filled is never taken for "no symbol".
+  // …and a LOOP CARRIES THE ADDRESS IN A BLOCK PARAMETER, which the gate reads once every block is
+  // filled, back edge included: one the loop does not step is the constant address (refuses), one it
+  // steps walks the table (a named table lifts; the section symbol's refuses as indexed).
   test('a float read in a loop through a carried .rodata address is gated on what the loop carries', () => {
     const loop = (step: boolean) =>
       '   0:\tlui\tv1,0x0\n   4:\taddiu\tv1,v1,0\n   8:\tmtc1\tzero,$f0\n   c:\tlwc1\t$f4,0(v1)\n' +
