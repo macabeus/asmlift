@@ -516,6 +516,24 @@ describe('the sweep refusals', () => {
     expect(r).toContain('agbcc');
   });
 
+  it('refuses --asm-dir under a build with no canonical flags before any lift, instead of a parseFlags TypeError', async () => {
+    // MEASURED: `--asm-dir <dir> --toolchain mwcc_233_163n` died in parseFlags(undefined) <- targetFor
+    // <- canonicalCodegen, exit 1 — this command's "rows moved" code.
+    for (const toolchain of ['mwcc_233_163n', 'mwcc_247_107']) {
+      const r = sweepRefusal({ ...ok, asmDir: '/tmp', toolchain });
+      expect(r).toContain(`--toolchain ${toolchain} has no canonical flags`);
+      expect(r).toContain('--dtk <project root>');
+    }
+    expect(sweepRefusal({ ...ok, asmDir: '/tmp', toolchain: 'mwcc_242_81' })).toBeUndefined();
+    const { sweep } = await import('../src/run/sweep');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await sweep({ ...ok, asmDir: '/tmp', toolchain: 'mwcc_233_163n' })).toBe(2);
+    } finally {
+      err.mockRestore();
+    }
+  });
+
   it('refuses an --asm-dir that does not exist', () => {
     expect(sweepRefusal({ ...ok, asmDir: '/definitely/no/such/dir', toolchain: 'agbcc' })).toContain('does not exist');
   });
