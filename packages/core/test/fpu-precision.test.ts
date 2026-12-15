@@ -128,6 +128,13 @@ describe('the argument slots of a function in both precisions', () => {
     expect(lift(MIPS_IDO, ido)).toBe(
       'double a(double a0, float a1, s32 a2) {\n    return (double)a1 + a0 + (double)a2;\n}\n',
     );
+    // gcc 2.7.2's, whose `nop`s name no register
+    const gcc =
+      '   0:\tcvt.d.s\t$f14,$f14\n   4:\tadd.d\t$f12,$f12,$f14\n   8:\tmtc1\ta3,$f0\n   c:\tnop\n' +
+      '  10:\tcvt.d.w\t$f0,$f0\n  14:\tjr\tra\n  18:\tadd.d\t$f0,$f12,$f0\n  1c:\tnop\n';
+    expect(lift(MIPS_GCC, gcc)).toBe(
+      'double a(double a0, float a1, s32 a2) {\n    return a0 + (double)a1 + (double)a2;\n}\n',
+    );
     // `float g3(float a, double b){ return a + (float)b; }`: a double after a single starts at slot 2
     expect(lift(MIPS_GCC, '   0:\tcvt.s.d\t$f0,$f14\n   4:\tjr\tra\n   8:\tadd.s\t$f0,$f12,$f0\n')).toBe(
       'float a(float a0, double a1) {\n    return a0 + (float)a1;\n}\n',

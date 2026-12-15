@@ -304,7 +304,8 @@ function fpPairKey(tok: string): string | null {
 function mipsFpAccess(ins: Instr, words: ReadonlySet<Instr>): FpAccessOf {
   const m = ins.mnemonic;
   const keys = ins.ops.map((o) => fpPairKey(o));
-  const at = (k: string | null, width: 32 | 64 | null) => (k === null ? [] : [{ key: k, width }]);
+  const at = (k: string | null | undefined, width: 32 | 64 | null) =>
+    k === null || k === undefined ? [] : [{ key: k, width }];
   if (FP_COMPARE[m] !== undefined) {
     return { reads: [...at(keys[0], FP_COMPARE[m].width), ...at(keys[1], FP_COMPARE[m].width)], writes: [] };
   }
