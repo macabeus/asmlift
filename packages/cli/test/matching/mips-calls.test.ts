@@ -281,60 +281,73 @@ describe('a 64-bit bitfield read declines on IDO, naming its helper', () => {
 });
 
 // A float that crosses a call untouched in $f0 or $f12: the caller names no FPU register, and the
-// callee's declaration is what shows the float is there.
-describe('a callee declared with a float declines, naming it', () => {
+// callee's declaration is what shows the float is there. Declared, it crosses in its FPU home: an
+// argument the function receives in $f12 is the call's, and a return in $f0 is the function's where
+// its own declaration says it returns a float. Without that, its return home is undecided, and refuses.
+describe('a callee declared with a float takes and returns it in the FPU', () => {
+  const OWN_RET = { f: { params: ['s32'], returns: 'float' } };
+  const LIFTS_RETURN = /^float f\((?:s32|int) a0\) \{\n {4}return g\(a0 \+ 1\);\n\}\n$/;
+  const LIFTS_PARAM = /^void f\(float a0\) \{\n {4}g\(a0\);\n\}\n$/;
   const FLOATS = [
     {
       name: 'a float return',
       c: 'float g(int); float f(int a) { return g(a + 1); }',
-      prototypes: { g: { params: ['s32'], returns: 'float' } },
-      message: /'g' is declared to return float/,
+      prototypes: { g: { params: ['s32'], returns: 'float' }, ...OWN_RET },
+      lifts: LIFTS_RETURN,
     },
     {
       name: 'a float parameter',
       c: 'void g(float); void f(float x) { g(x); }',
       prototypes: { g: { params: ['float'], returnsVoid: true } },
-      message: /'g' is declared to take float as its parameter 1/,
+      lifts: LIFTS_PARAM,
     },
     {
       name: 'an f32 return',
       c: 'float g(int); float f(int a) { return g(a + 1); }',
-      prototypes: { g: { params: ['s32'], returns: 'f32' } },
-      message: /'g' is declared to return f32/,
+      prototypes: { g: { params: ['s32'], returns: 'f32' }, ...OWN_RET },
+      lifts: LIFTS_RETURN,
     },
     {
       name: 'an f32 parameter',
       c: 'void g(float); void f(float x) { g(x); }',
       prototypes: { g: { params: ['f32'], returnsVoid: true } },
-      message: /'g' is declared to take f32 as its parameter 1/,
+      lifts: LIFTS_PARAM,
     },
     {
       name: 'a float return its context declares',
       c: 'float g(int); float f(int a) { return g(a + 1); }',
-      prototypes: prototypesFromContext('typedef float f32; f32 g(int);', 'c'),
-      message: /'g' is declared to return float/,
+      prototypes: prototypesFromContext('typedef float f32; f32 g(int); float f(int a);', 'c'),
+      lifts: LIFTS_RETURN,
+    },
+    {
+      name: 'a float return, with no declaration of its own',
+      c: 'float g(int); float f(int a) { return g(a + 1); }',
+      prototypes: { g: { params: ['s32'], returns: 'float' } },
+      refuses: /whether it returns \$f0, v0 or nothing is not decided by the bytes/,
     },
   ];
+  const check = (out: () => string, lifts?: RegExp, refuses?: RegExp) =>
+    refuses === undefined ? expect(out()).toMatch(lifts ?? /^$/) : expect(out).toThrow(refuses);
 
-  test.runIf(idoAvailable()).each(FLOATS)('ido7.1: $name', ({ c, prototypes, message }) => {
+  test.runIf(idoAvailable()).each(FLOATS)('ido7.1: $name', ({ c, prototypes, lifts, refuses }) => {
     const { obj, asm } = compileMipsTarget(c, 'f', TOOLCHAIN_TARGETS['ido7.1'].canonicalFlags);
-    expect(() => lift('f', asm, obj, MIPS_IDO, prototypes)).toThrow(message);
+    check(() => lift('f', asm, obj, MIPS_IDO, prototypes), lifts, refuses);
   });
 
   test.runIf(kmcGate('mips-calls-kmc')).each(FLOATS)(
     'gcc2.7.2kmc: $name',
-    ({ c, prototypes, message }) => {
+    ({ c, prototypes, lifts, refuses }) => {
       const { obj, asm } = compileMipsGccTarget(c, 'f', TOOLCHAIN_TARGETS['gcc2.7.2kmc'].canonicalFlags);
-      expect(() => lift('f', asm, obj, MIPS_GCC, prototypes)).toThrow(message);
+      check(() => lift('f', asm, obj, MIPS_GCC, prototypes), lifts, refuses);
     },
     60_000,
   );
 
   test.runIf(gcc272Available()).each(FLOATS)(
     'gcc2.7.2: $name',
-    ({ c, prototypes, message }) => {
+    ({ c, prototypes, lifts, refuses }) => {
       const { obj, asm } = compileMipsGcc272Target(c, 'f', TOOLCHAIN_TARGETS['gcc2.7.2'].canonicalFlags);
-      expect(() => lift('f', asm, obj, MIPS_GCC, prototypes)).toThrow(message);
+      check(() => lift('f', asm, obj, MIPS_GCC, prototypes), lifts, refuses);
     },
     60_000,
   );
