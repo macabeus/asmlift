@@ -115,7 +115,8 @@ describe('on O32 (gcc2.7.2kmc), a gap is decided where the own declaration rules
   // crosses in $f12 and leaves a0 holding nothing
   test('…and refuses where a leading float may have left a0 empty', () => {
     expect(() => lift(passgap, 'logv')).toThrow(/a1 holds a value and a0 holds none/);
-    expect(() => lift(passgap, 'logv', own(['float']))).toThrow(/a1 holds a value and a0 holds none/);
+    // …and with its own declaration's float, which may be the undeclared callee's argument in $f12
+    expect(() => lift(passgap, 'logv', own(['float']))).toThrow(/\$f12 may hold a float argument of 'logv'/);
   });
 
   // `int g3(); int f(int a, int b){ return g3(1, b, 3) + 1; }`
@@ -212,8 +213,9 @@ describe('on PowerPC (mwcc_242_81), a gap is decided where no 8-byte argument ca
       'return logv(a0, 1) + 1;',
     );
     expect(() => decompile('f', passgap, PPC_MWCC)).toThrow(/r4 holds a value and r3 holds none/);
+    // …and an own declared float may be the undeclared callee's argument in f1, which refuses first
     expect(() => decompile('f', passgap, PPC_MWCC, { prototypes: own(['s32', 'float']) })).toThrow(
-      /r4 holds a value and r3 holds none/,
+      /f1 may hold a float argument of 'logv'/,
     );
     // …nor where the own declaration gives r3 no parameter
     expect(() => decompile('f', passgap, PPC_MWCC, { prototypes: own([]) })).toThrow(

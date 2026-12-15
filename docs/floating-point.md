@@ -664,7 +664,9 @@ pins each shape and its NaN-aware host differential.
 What still refuses, each under its own reason: a float that may be the argument of a call nothing
 declares with a typed parameter list (an undeclared callee, a count, a variadic one, an indirect
 call), wherever an FPU argument register holds a value the function wrote or may still hold the
-entry's (`f1 may hold a float argument of 'g', which nothing declares …`) — pikmin's
+entry's (`f1 may hold a float argument of 'g', which nothing declares …`), asked in every function
+that names an FPU register or whose own declaration declares a floating parameter (`void f(float x){
+g(x); }` is `bl g` alone, and names none) — pikmin's
 `act__17TaiRotatingActionFR4Teki` loads its float into `f1` ahead of the `bl`, and lifted undeclared
 it would drop it; a float the declaration places in general words (o32's float after an integer,
 after the hidden struct-return pointer, or beside a by-value struct), a `long double`, and a float

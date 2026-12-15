@@ -1803,13 +1803,17 @@ describe('PowerPC: the float loads and stores', () => {
   // A FLOAT RETURN PAST A CALL with no FPU instruction at all: `float g(float x){ return h(x); }`
   // with h undeclared compiles on mwcc_233_163n to `bl h` and nothing else between frame setup and
   // `blr`. f1 at the return is h's result, and the call destroyed the x that arrived there; read as
-  // the value before the call, the declared float return would lift `h(); return a0;`.
+  // the value before the call, the declared float return would lift `h(); return a0;`. With h
+  // undeclared, the declared float x may be h's argument, and that refuses first; with h declared to
+  // take nothing and return an int, the read of f1 at the return refuses.
   test('a declared float return read past a call refuses: the call destroyed f1', () => {
     const body =
       '   0:\tmflr    r0\n   4:\tstw     r0,4(r1)\n   8:\tstwu    r1,-8(r1)\n' +
       '   c:\tbl      c <g+0xc>\n\t\t\tc: R_PPC_REL24\th\n  10:\tlwz     r0,12(r1)\n' +
       '  14:\taddi    r1,r1,8\n  18:\tmtlr    r0\n  1c:\tblr\n';
-    expect(() => ppc('g', body, { prototypes: { g: { returns: 'float', params: ['float'] } } })).toThrow(
+    const g = { returns: 'float', params: ['float'] };
+    expect(() => ppc('g', body, { prototypes: { g } })).toThrow(/f1 may hold a float argument of 'h'/);
+    expect(() => ppc('g', body, { prototypes: { g, h: { returns: 'int', params: [] } } })).toThrow(
       /f1 is read on a path where a call has destroyed it/,
     );
   });

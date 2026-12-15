@@ -1069,17 +1069,21 @@ export function callDeclarations(
             declaredVoid: false,
           };
     // A CALL WHOSE DECLARATION DOES NOT STATE THE FLOATING-POINT REGISTERS IT READS (`fpuDecided`), in
-    // a function that names the FPU's file, refuses where a float may be its argument: a value this
-    // function put in an FPU argument register, or the one that arrived there, unless the function's
-    // own declaration proves it takes no float. The call would drop it: pikmin's
+    // a function that names the FPU's file or whose own declaration declares a floating parameter,
+    // refuses where a float may be its argument: a value this function put in an FPU argument
+    // register, or the one that arrived there, unless the function's own declaration proves it takes
+    // no float. A declared float the function passes on untouched names no FPU register at all
+    // (`void f(float x){ g(x); }` is `bl g`), so the declaration alone opens the question there, and
+    // without it the call is lifted `g()` and the parameter dropped. The call would drop it: pikmin's
     // `act__17TaiRotatingActionFR4Teki` loads its argument into f1 ahead of the `bl`, which lifts
     // `g(a1, a1)` with the load a discarded read. What such a call returns in the FPU is never read: its
     // return register is destroyed with the rest (`clobberedByCall`), so a read of it after the call
     // refuses rather than mint a parameter (`*p = gf(1)` stores f1 after `bl gf`).
     const fpu = target.fpu;
-    if (fpu !== undefined && site.fpu?.inUse === true && p.fpuDecided !== true) {
-      const own = ownDeclaration();
-      const ownFloats = own === undefined ? undefined : ownDeclaresFloatingParam(name, own.proto);
+    const ownForFpu = fpu !== undefined && p.fpuDecided !== true ? ownDeclaration() : undefined;
+    const ownFloats = ownForFpu === undefined ? undefined : ownDeclaresFloatingParam(name, ownForFpu.proto);
+    if (fpu !== undefined && (site.fpu?.inUse === true || ownFloats === true) && p.fpuDecided !== true) {
+      const own = ownForFpu;
       const entryMayBeArgument = !(own?.proves === true && ownFloats === false);
       const held = fpu.argRegs.find(
         (r) =>

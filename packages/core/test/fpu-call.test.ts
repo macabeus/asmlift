@@ -435,3 +435,33 @@ describe('PowerPC: a call to itself takes its arguments in the order the definit
     );
   });
 });
+
+// `void u(float); void up1(float x){ u(x); }` with u undeclared: x crosses the call untouched in f1 /
+// $f12, so the function names no FPU register, and only its own declaration shows the float. Lifted,
+// it would be `void up1(void) { u(); }`, the parameter and the argument both dropped.
+describe('an own declared float handed on untouched to an undeclared call refuses', () => {
+  test('PowerPC (mwcc 2.4.2)', () => {
+    const body = ppcBody('up1', [
+      'stwu r1,-16(r1)',
+      'mflr r0',
+      'stw r0,20(r1)',
+      'bl u',
+      'lwz r0,20(r1)',
+      'mtlr r0',
+      'addi r1,r1,16',
+      'blr',
+    ]);
+    expect(() => lift('up1', body, PPC_MWCC, { up1: { params: ['float'], returnsVoid: true } })).toThrow(
+      /f1 may hold a float argument of 'u'/,
+    );
+    // an own declaration of integers only still lifts it, as before
+    expect(lift('up1', body, PPC_MWCC, { up1: { params: ['int'], returnsVoid: true } })).toMatch(/u\(/);
+  });
+
+  test('MIPS (IDO 7.1)', () => {
+    const lines = ['addiu sp,sp,-24', 'sw ra,20(sp)', 'jal u', 'nop', 'lw ra,20(sp)', 'addiu sp,sp,24', 'jr ra', 'nop'];
+    expect(() => liftMips('up1', lines, MIPS_IDO, { up1: { params: ['float'], returnsVoid: true } })).toThrow(
+      /\$f12 may hold a float argument of 'u'/,
+    );
+  });
+});
