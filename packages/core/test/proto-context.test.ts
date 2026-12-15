@@ -1678,6 +1678,21 @@ describe('a C++ function found by its mangled symbol', () => {
     expect(keys('struct Node { int x; }; template<class Node> struct W { Node n; }; void g(Node *p);')).toEqual([
       'g__FP4Node',
     ]);
+    // a template's non-type parameter or default argument declares its class (`g__1qFPQ21q1Z` on mwcc
+    // 2.3.3), and a `<` in a default argument hides no later name; a qualified declarator's
+    // specifier is looked up where it stands (`g__Q21q1rFPQ31q1r1Z`)
+    for (const shape of [
+      'namespace q { template<struct Z *P> void t(); } struct Z { int x; }; namespace q { void g(Z *p); }',
+      'namespace q { template<class T = struct Z> struct D; } struct Z { int x; }; namespace q { void g(Z *p); }',
+      'namespace q { template<class T> struct W { void m(struct Z *p); }; } struct Z { int x; }; namespace q { void g(Z *p); } template<class T, bool B = sizeof(T) < 4> struct V; void f(struct Z *p);',
+    ]) {
+      expect(keys(shape).filter((k) => k.startsWith('g__'))).toEqual([]);
+    }
+    expect(
+      keys(
+        'namespace q { namespace r { struct A { static struct Z *f(); }; struct Z *A::f() { return 0; } } } namespace q { namespace r { struct Z { int x; }; void g(Z *p); } }',
+      ).filter((k) => k.startsWith('g__')),
+    ).toEqual(['g__Q21q1rFPQ31q1r1Z']);
     // where the unread name stands is not known, so a namespace's own Z2, before or after it, settles
     // nothing (each `g__1qFPQ21q2Z2` on mwcc 2.3.3)
     expect(
