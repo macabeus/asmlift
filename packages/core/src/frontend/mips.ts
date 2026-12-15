@@ -62,7 +62,6 @@ import {
   fpuArgSlots,
   precisionsAtEntry,
   readFloatHome,
-  refuseBothPrecisions,
   refuseFloatArgumentOutsideFpu,
   refuseFloatFrameSlot,
   refuseFloatLiteralReads,
@@ -3034,9 +3033,6 @@ function liftOnce(
         emitOpaqueDest(ins);
         return;
       }
-      if (fpType === null && !mixed) {
-        refuseBothPrecisions(name, ins.mnemonic);
-      }
       const [dst, ...srcs] = keys as string[];
       const { op, width } = FP_ARITH[ins.mnemonic];
       if (op === 'copy') {
@@ -3107,9 +3103,6 @@ function liftOnce(
       if (fpu === undefined || keys.some((k) => k === null)) {
         emitOpaqueDest(ins);
         return null;
-      }
-      if (fpType === null && !mixed) {
-        refuseBothPrecisions(name, ins.mnemonic);
       }
       return keys as string[];
     };
@@ -3236,7 +3229,7 @@ function liftOnce(
       const { base, off } = fpAddress(ins, m.bytes, key);
       const access = { kind: m.kind, mnemonic: ins.mnemonic, bytes: m.bytes, base, off };
       // typed value by value, an access is of its own precision, and a store of the other refuses
-      const accessType = mixed ? widthType(m.width) : fpType;
+      const accessType = mixed ? widthType(m.width) : fpType!;
       if (m.kind === 'store') {
         ops.push(fpMemoryOp(name, accessType, { ...access, value: read(key) }));
         return;

@@ -856,9 +856,6 @@ describe('a float load or store, built once for every FPU frontend', () => {
     expect(() =>
       fpMemoryOp('f', T.f32(), { kind: 'store', mnemonic: 'sdc1', bytes: 8, base, off: 0, value: mkValue(T.f64()) }),
     ).toThrow(/'sdc1' moves a 8-byte float in a function that computes in f32/);
-    expect(() => fpMemoryOp('f', null, { kind: 'load', mnemonic: 'lfs', bytes: 4, base, off: 0 })).toThrow(
-      /computes in both single and double precision/,
-    );
   });
 
   // A function `fpPrecision` left of no stated precision has not counted its loads and stores: the
@@ -2253,7 +2250,7 @@ describe('MIPS: the float loads and stores', () => {
 
   // A CALLEE-SAVED FPR SAVE is not a float local, and states no precision: af's
   // Skin_Matrix_MulMatrix (IDO 7.1, single precision, no call) opens `sdc1 $f22,16(sp); sdc1
-  // $f20,8(sp)`. Counted as a double, it would read as "both precisions".
+  // $f20,8(sp)`. Counted as a double, it would put the function in both precisions.
   test('a prologue save of a callee-saved FPR refuses as that save, not as both precisions', () => {
     const save =
       '   0:\taddiu\tsp,sp,-16\n   4:\tsdc1\t$f20,8(sp)\n   8:\tlwc1\t$f20,0(a0)\n   c:\tswc1\t$f20,0(a1)\n' +
@@ -2262,7 +2259,6 @@ describe('MIPS: the float loads and stores', () => {
     expect(run).toThrow(
       /'sdc1' at 0x4 saves the callee-saved \$f20 to the frame slot '8\(sp\)' before the body names it/,
     );
-    expect(run).not.toThrow(/both single and double precision/);
   });
 
   // A FLOAT LOAD OR STORE BESIDE A CALL refuses (`lowerJal`, which every function naming an FPU

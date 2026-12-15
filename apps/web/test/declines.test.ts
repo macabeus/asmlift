@@ -75,13 +75,14 @@ describe('specific instruction families beat the generic opaque bucket', () => {
     expect(classOf(marker)).toBe('float');
   });
 
-  // A function computing in both precisions is a floating-point gap too, whichever instruction of it
-  // the refusal names. mwcc_242_81 compiles `double mixp(float a, float b, double c){ return a*b + c; }`
-  // to `fmuls f0,f1,f2; fadd f1,f3,f0; blr`, and the lift refuses at the `fmuls`.
-  test('a function computing in both precisions classifies as float', () => {
+  // A function computing in both precisions is typed value by value, and what still refuses there is
+  // a register converted on only some of its paths: a floating-point gap too. mwcc_242_81 compiles
+  // `double r2(float a, double *p, int n){ double r = a; while (n--) r = r * *p; return r; }` with
+  // f1 a single on the entry edge into the loop and a double on its back edge.
+  test('a join of a single and a double classifies as float', () => {
     const marker =
-      "lift: cannot lift 'mixp__Fffd': 'fmuls' is in a function that computes in both single and double " +
-      'precision, and the rounding between them is not modelled';
+      "lift: cannot lift 'r2__FfPdi': f1 holds a single on one path into a join and a double on another, and " +
+      'a variable converted on only some of its paths is not modelled';
     expect(classOf(marker)).toBe('float');
   });
 
@@ -1080,7 +1081,7 @@ describe('a class may not outlive the message it classifies', () => {
     ['pic-globals', 'carries a small-data relocation', 'packages/core/src/frontend/ppc.ts'],
     ['store-class', 'unmodelled store-class', 'packages/core/src/frontend/opaque.ts'],
     ['float', 'unmodelled floating-point instruction', 'packages/core/src/frontend/opaque.ts'],
-    ['float', 'both single and double precision', 'packages/core/src/frontend/fpu.ts'],
+    ['float', 'converted on only some of its paths', 'packages/core/src/frontend/fpu.ts'],
     ['float', 'the floating-point registers a call', 'packages/core/src/frontend/mips.ts'],
     ['runtime-helper', 'no model for the runtime helper', 'packages/core/src/l3/ast.ts'],
     ['carry', 'reads the carry bit (XER[CA])', 'packages/core/src/frontend/ppc.ts'],

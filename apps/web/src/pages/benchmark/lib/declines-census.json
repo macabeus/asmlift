@@ -1,7 +1,7 @@
 {
   "generatedBy": "pnpm regen:declines-census (scripts/regen-decline-census.ts) — do not hand-edit",
   "distinctMessages": 382,
-  "residueTotal": 172,
+  "residueTotal": 171,
   "residueByFile": [
     {
       "file": "frontend/thumb.ts",
@@ -210,12 +210,11 @@
     },
     {
       "file": "frontend/fpu.ts",
-      "count": 5,
+      "count": 4,
       "messages": [
-        "X takes an absolute value, which this compiler has no C spelling of",
+        "X takes X, which this compiler has no C spelling of",
+        "X takes X, which this compiler spells 'X', and that is the function being lifted: the C would call itself",
         "X takes an absolute value, which this compiler spells 'X', and the function's context does not declare 'X' to return a X",
-        "cannot lift 'X': X holds a single on one path into a join and a double on another, and a variable converted on only some of its paths is not modelled",
-        "cannot lift 'X': a block boundary passes a X where a X arrives, and a variable converted on only some of its paths is not modelled",
         "cannot lift 'X': it returns a X where it returns a X elsewhere or by its declaration, with no instruction converting it — not modelled"
       ]
     },

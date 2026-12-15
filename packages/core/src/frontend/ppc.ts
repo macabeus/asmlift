@@ -96,7 +96,6 @@ import {
   fpuArgSlots,
   precisionsAtEntry,
   readFloatHome,
-  refuseBothPrecisions,
   refuseFloatFrameSlot,
   refuseFloatLiteralReads,
   refuseFpWordCrossings,
@@ -2855,7 +2854,7 @@ function liftOnce(
       // `float *` to a `double *` is `lfs; stfd`.
       const held = m.kind === 'store' ? readFloat(ins, d) : undefined;
       const widens = !mixed && m.bytes === 8 && held !== undefined && typeEquals(held.type, T.f32());
-      const accessType = mixed || widens ? (m.bytes === 8 ? T.f64() : T.f32()) : fpType;
+      const accessType = mixed || widens ? (m.bytes === 8 ? T.f64() : T.f32()) : fpType!;
       if (held !== undefined) {
         if (mixed && m.bytes === 4 && !typeEquals(held.type, T.f32())) {
           throw new PpcUnsupportedError(
@@ -2893,9 +2892,8 @@ function liftOnce(
       }
       return v;
     };
-    // A compare, a conversion and a pool literal (`poolLiteral`) refuse beside a call (`callInsn`),
-    // and in a function its own declaration puts in both precisions (`declaredPrecision`): none
-    // states a precision itself. `does` is what the instruction does, for the sentence.
+    // A compare, a conversion and a pool literal (`poolLiteral`) refuse beside a call (`callInsn`).
+    // `does` is what the instruction does, for the sentence.
     const refuseCrossingUnmodelled = (ins: Instr, does = 'computes on a float') => {
       if (callInsn) {
         throw new PpcUnsupportedError(
@@ -2903,9 +2901,6 @@ function liftOnce(
             `0x${callInsn.addr.toString(16)} makes a call — the floating-point registers a call reads, returns ` +
             `in and destroys are not modelled`,
         );
-      }
-      if (fpType === null && !mixed) {
-        refuseBothPrecisions(name, ins.mnemonic);
       }
     };
     /** IN A FUNCTION TYPED VALUE BY VALUE (`mixed`), `v` as an operand of an op computing in `width`:
@@ -3958,9 +3953,6 @@ function liftOnce(
                 `0x${callInsn.addr.toString(16)} makes a call — the floating-point registers a call reads, returns ` +
                 `in and destroys are not modelled`,
             );
-          }
-          if (fpType === null && !mixed) {
-            refuseBothPrecisions(name, ins.mnemonic);
           }
           const [dst, ...srcs] = ins.ops;
           if (op === 'copy') {

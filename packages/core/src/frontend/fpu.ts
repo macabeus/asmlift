@@ -86,18 +86,6 @@ export function declaredPrecision(lifted: IrType | null, own: OwnDeclaration | u
   return spelled.every((f) => f === 'double') ? T.f64() : spelled.every((f) => f === 'float') ? lifted : null;
 }
 
-/** Refuse a function computing in both precisions, where the frontend DECODES a float instruction of
- *  it, so a refusal the stream reaches first keeps its own reason. Only where the function is not
- *  typed value by value: a frontend that types each value by its own instruction
- *  (`precisionsAtEntry`) refuses instead the one value whose precision it cannot decide. It throws
- *  here, so its throw site is the one `declines.test.ts` harvests. */
-export function refuseBothPrecisions(name: string, mnemonic: string): never {
-  throw new FrontendUnsupportedError(
-    `cannot lift '${name}': '${mnemonic}' is in a function that computes in ` +
-      'both single and double precision, and the rounding between them is not modelled',
-  );
-}
-
 /** The precision an FPU register holds at a point: one, or `'both'` where paths bring each. */
 export type HeldPrecision = 32 | 64 | 'both';
 
@@ -394,8 +382,8 @@ export interface FpAccess {
  *
  *   - the access's precision is not the function's (`fpType`, `fpPrecision`): a `lwc1` in a
  *     function computing in double is how a double moves as two words, and a word half of a double
- *     read as a float is a wrong program. A function in both precisions refuses as it does anywhere
- *     (`refuseBothPrecisions`).
+ *     read as a float is a wrong program. A function in both precisions is typed value by value, and
+ *     its frontend hands each access its own width here.
  *   - a store's value is no float: an FPU register holding an integer word (`mtc1`, `trunc.w`)
  *     stored by `swc1` is a word store, and typing it a float would print a conversion the source
  *     never wrote — `docs/floating-point.md` §3's carrier decode, the other direction.
@@ -430,11 +418,8 @@ export interface FpAccess {
  *  A load's result is typed the function's float. The address stays as the frontend left it:
  *  recovery types a 4-byte access's base `s32 *`, or an integer where a compare reads it, and rule
  *  4 then refuses the access until a pass types the pointee a float. */
-export function fpMemoryOp(name: string, fpType: IrType | null, access: FpAccess): Op {
+export function fpMemoryOp(name: string, fpType: IrType, access: FpAccess): Op {
   const { kind, mnemonic, bytes, base, off, value } = access;
-  if (fpType === null) {
-    return refuseBothPrecisions(name, mnemonic);
-  }
   const type = bytes === 8 ? T.f64() : T.f32();
   if (!typeEquals(type, fpType)) {
     throw new FrontendUnsupportedError(
