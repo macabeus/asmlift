@@ -641,8 +641,8 @@ switch (command) {
         const symbols = man.symbolsFor(moduleOf(c.addr));
         const macros = source && symbols ? macroDefinesUsedBy(symbols, source) : '';
         // Only a SCORED row's source pins a rung. declined/noncompile/failed rows have no source
-        // that compiles anywhere (a marker stub, an error string), so replaying would just burn
-        // three compiles to land on the richest rung — take it directly.
+        // that compiles anywhere (a marker stub, an error string), so replaying would just burn a
+        // compile per rung (and per dialect) to land on the richest rung — take it directly.
         const picked = source
           ? resolveScoringPrelude(c.toolchain.id, c.codegen.cflags, man.tu, ctxI, c.sym, source, c.language, macros)
           : { rung: richestRung(ladder), language: c.language };
