@@ -3268,8 +3268,13 @@ export const SYNTHETIC: SynthSpec[] = [
   // before: a declared precision other than the function's refused at the call.
   ...(
     [
-      ['fcwarg', 'void fcwarg(float *p){ fcWd(p[2]); }', 'void fcwarg(float *p);', ['load', 'cast']],
-      ['fcwret', 'void fcwret(float *p, float *q){ *q = fcWdd(*p); }', 'void fcwret(float *p, float *q);', ['cast']],
+      ['fcwarg', 'void fcwarg(float *p){ fcWd(p[2]); }', 'void fcwarg(float *p);', ['load']],
+      [
+        'fcwret',
+        'void fcwret(float *p, float *q){ *q = fcWdd(*p); }',
+        'void fcwret(float *p, float *q);',
+        ['load', 'store'],
+      ],
       [
         'fcwtwo',
         'void fcwtwo(float *p, double *q){ *p = fcWf(); *q = fcWdv(); }',
