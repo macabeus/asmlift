@@ -29,12 +29,25 @@
 // contaminate; what CAN cross is an environment variable, and
 // both sides inherit the same one deliberately, because a toolchain that resolves on one side and
 // not the other is a difference this command must NOT attribute to the code.
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 import type { VendoredManifest } from '../cases/manifests';
 import type { SweepRecord } from './sweep';
+import {
+  DTK_DISASM_FLAGS,
+  type DtkCensus,
+  dtkCensusLine,
+  dtkId,
+  dtkObjdump,
+  emptyDtkCensus,
+  objectFunctions,
+  readDtkUnits,
+  unitFlags,
+  withinSymbol,
+} from './sweep-dtk';
 
 export interface SweepSelection {
   /** `synthetic`, `real` or both */
@@ -59,6 +72,9 @@ export interface SweepSelection {
   toolchain?: string;
   /** `--asm-dir` only: whose symbol map to use for the `harness` map mode */
   asmProject?: string;
+  /** sweep a dtk project's unit objects, one record per function, each at its unit's own compiler
+   *  and flags (`sweep-dtk.ts`) */
+  dtk?: string;
   /** `--repeat` only: iterate the selection in REVERSE. A pass that carries state between rows
    *  (a module-level cache, a counter, a `Map` keyed by nothing row-specific) disagrees with
    *  itself under reordering and agrees under repetition, so a repeat-only determinism check is
@@ -460,6 +476,11 @@ export async function collect(root: string, sel: SweepSelection): Promise<SweepR
     }
   };
 
+  if (sel.dtk !== undefined) {
+    await collectDtk(root, m, sel, sel.dtk, record, out);
+    return out;
+  }
+
   if (sel.asmDir !== undefined) {
     // RAW `.s` MODE. No target object, so no `asmData` side table, no prototypes, no candidate
     // compiler — the same disclosure `bench fan --asm` prints, and for the same reason: this
@@ -538,6 +559,149 @@ export async function collect(root: string, sel: SweepSelection): Promise<SweepR
     record(c.id, runs, c.sym, asm, c.codegen.target, fanAllowed);
   }
   return out;
+}
+
+/** The tree-under-test modules only `--dtk` reads, loaded on demand so that a base tree older than
+ *  one of them still sweeps every other population. */
+const DTK_TREE_MODULES = [
+  'packages/core/src/codegen-flags.ts',
+  'packages/core/src/target.ts',
+  'apps/benchmark/src/eval/function-scope.ts',
+] as const;
+
+type RecordFn = (
+  id: string,
+  runs: MapModeRun[],
+  sym: string,
+  asm: string,
+  targetDesc: unknown,
+  fanAllowed: boolean,
+) => void;
+
+/** `--dtk`: every function of every unit object of a dtk project (`sweep-dtk.ts`), in `objdiff.json`
+ *  order then symbol-table order, each at its unit's compiler and flags.
+ *
+ *  A function that is not lifted still gets its records — a compiler asmlift has no target for, a
+ *  toolchain unavailable here, flags the tree cannot read, an object it cannot cut — so the
+ *  denominator is every function the project's objects define, and the per-set counts say what
+ *  became of each. A unit with no object, or an object with no function, has no record to carry;
+ *  those are counted in the census line instead. */
+async function collectDtk(
+  root: string,
+  m: Awaited<ReturnType<typeof treeModules>>,
+  sel: SweepSelection,
+  project: string,
+  record: RecordFn,
+  out: SweepRecord[],
+): Promise<void> {
+  const objdump = dtkObjdump(project);
+  if (objdump === undefined) {
+    throw new Error(
+      `--dtk ${project}: no PowerPC objdump — the project has no build/binutils/powerpc-eabi-objdump (run its configure.py and ninja once) and ASMLIFT_PPC_OBJDUMP is unset`,
+    );
+  }
+  for (const p of DTK_TREE_MODULES) {
+    try {
+      statSync(`${root}/${p}`);
+    } catch {
+      throw new Error(`tree ${root} has no ${p}, which --dtk reads — compare against a newer revision`);
+    }
+  }
+  const [flags, target, scope] = await Promise.all(DTK_TREE_MODULES.map((p) => import(`${root}/${p}`)));
+  const census: DtkCensus = emptyDtkCensus();
+  // one record per selected map mode, for a function that is not lifted: no symbol map exists here,
+  // so the two map modes are one computation anyway
+  const unlifted = (id: string, extra: Partial<SweepRecord>): void => {
+    for (const mapMode of sel.mapModes) {
+      out.push({ id, mapMode, ...extra });
+    }
+  };
+  const units = readDtkUnits(project);
+  for (const u of sel.reverse === true ? [...units].reverse() : units) {
+    census.units++;
+    if (u.targetPath === undefined) {
+      census.unbuilt++;
+      continue;
+    }
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(join(project, u.targetPath));
+    } catch {
+      census.unbuilt++;
+      continue;
+    }
+    const listing = objectFunctions(bytes);
+    if (listing === undefined) {
+      census.unreadable++;
+      continue;
+    }
+    if (listing.functions.length === 0) {
+      census.textless++;
+      continue;
+    }
+    const uf = unitFlags(u, (id) => id in m.toolchains.TOOLCHAINS);
+    const compiler = uf.kind === 'missing' ? '(none)' : uf.kind === 'known' ? uf.toolchain : uf.compiler;
+    census.byCompiler[compiler] = (census.byCompiler[compiler] ?? 0) + listing.functions.length;
+    const fns = sel.reverse === true ? [...listing.functions].reverse() : listing.functions;
+    if (uf.kind !== 'known') {
+      const reason =
+        uf.kind === 'unknown'
+          ? `${u.name} is compiled by ${uf.compiler}, and asmlift has no ${uf.compiler} target`
+          : `${u.name} names no ${uf.what} in objdiff.json`;
+      for (const f of fns) {
+        unlifted(dtkId(u.name, f.name), { cls: 'unit-compiler-unknown', reason });
+      }
+      continue;
+    }
+    const tc = m.toolchains.TOOLCHAINS[uf.toolchain];
+    if (!tc.available()) {
+      for (const f of fns) {
+        unlifted(dtkId(u.name, f.name), { skipped: 'toolchain', cls: 'unmeasured' });
+      }
+      continue;
+    }
+    let codegen: { target: unknown };
+    try {
+      const family = target.TOOLCHAIN_TARGETS[uf.toolchain].family;
+      codegen = m.toolchains.codegenFor(uf.toolchain, flags.storedFlags(family, flags.tokenizeFlags(uf.cflags)));
+    } catch (e) {
+      const threw = `${u.name} flags: ${firstLine(e)}`;
+      for (const f of fns) {
+        unlifted(dtkId(u.name, f.name), { threw, cls: 'threw' });
+      }
+      continue;
+    }
+    if (listing.codeSections.length > 1) {
+      census.multiSection++;
+      census.multiSectionFunctions += fns.length;
+      for (const f of fns) {
+        unlifted(dtkId(u.name, f.name), {
+          cls: 'unsplit',
+          reason: `${u.targetPath} holds ${listing.codeSections.length} code sections`,
+        });
+      }
+      continue;
+    }
+    const obj = join(project, u.targetPath);
+    const text = execFileSync(objdump, [...DTK_DISASM_FLAGS, obj], { encoding: 'utf8', maxBuffer: 1 << 28 });
+    for (const f of fns) {
+      const id = dtkId(u.name, f.name);
+      let asm: string;
+      try {
+        const cut = withinSymbol(scope.functionDisassembly(text, f.name), f.value + f.size, f.value);
+        census.cutAtSize += cut.dropped > 0 ? 1 : 0;
+        asm = m.scrub.scrubObjectHeader(cut.text);
+      } catch (e) {
+        unlifted(id, { cls: 'unsplit', reason: firstLine(e) });
+        continue;
+      }
+      const runs = mapModesFor(sel.mapModes, false, () =>
+        m.evalAsmlift.rankOptionsFor(tc, codegen, obj, f.name, undefined, undefined, undefined, undefined, undefined),
+      );
+      record(id, runs, f.name, asm, codegen.target, sel.fan === true);
+    }
+  }
+  console.error(dtkCensusLine(project, objdump, census));
 }
 
 /** The project's BASE vendored symbol map, for `--asm-dir --project`.

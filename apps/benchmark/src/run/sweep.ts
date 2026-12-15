@@ -703,9 +703,15 @@ function collectInChild(
  *  each on only when it is non-empty (`sweep-driver.ts`), and `bench run`'s `tierIsFiltered` reads
  *  them the same way, so `--only=` lifts the whole corpus and is whole here too. */
 export function sweepIsWholeCorpus(
-  o: Pick<SweepOptions, 'tiers' | 'only' | 'project' | 'asmDir' | 'compare'>,
+  o: Pick<SweepOptions, 'tiers' | 'only' | 'project' | 'asmDir' | 'dtk' | 'compare'>,
 ): boolean {
-  return o.compare === undefined && !o.only && o.asmDir === undefined && (!o.project || o.tiers.includes('synthetic'));
+  return (
+    o.compare === undefined &&
+    !o.only &&
+    o.asmDir === undefined &&
+    o.dtk === undefined &&
+    (!o.project || o.tiers.includes('synthetic'))
+  );
 }
 
 /** Where `sweepRequest` reads which rows a scoped selection names, each read only when the price
@@ -752,7 +758,7 @@ export function sweepRequest(o: SweepOptions, rows: SweepPriceRows = DEFAULT_PRI
       : 'one lift pass';
   let pass = whole;
   let what = `${passes} over the whole corpus (${gb(pass)})`;
-  if ((o.only || o.project) && o.asmDir === undefined) {
+  if ((o.only || o.project) && o.asmDir === undefined && o.dtk === undefined) {
     const parts: string[] = [];
     let synthetic = 0;
     // `--project` narrows the real tier only (`selectsRow`), so the synthetic tier is read in full
@@ -949,6 +955,26 @@ export function sweepRefusal(o: SweepOptions): string | undefined {
   if (o.repeat !== undefined && (o.base !== undefined || o.baseDir !== undefined)) {
     return '--repeat asks whether THIS tree agrees with itself; --base asks whether it agrees with another. Run them separately, so a disagreement has one cause.';
   }
+  if (o.dtk !== undefined) {
+    // THE POPULATION NAMES ITS OWN TARGETS: each unit says which compiler and flags build it, and
+    // every flag below that would pick one for it is accepted-then-ignored, refused as such.
+    const clash = [
+      o.asmDir !== undefined && '--asm-dir',
+      o.toolchain !== undefined && '--toolchain',
+      o.asmProject !== undefined && '--asm-project',
+      o.only && '--only',
+      o.project && '--project',
+    ].filter((x): x is string => typeof x === 'string');
+    if (clash.length > 0) {
+      return `--dtk reads every unit's own compiler and flags from the project's objdiff.json, so it takes no ${clash.join(', ')}.`;
+    }
+    if (!existsSync(join(o.dtk, 'objdiff.json'))) {
+      return `--dtk ${o.dtk}: no objdiff.json there — point it at a dtk project's root, where configure.py writes one`;
+    }
+    if (o.fan === true && o.force !== true) {
+      return '--fan over --dtk has no size guard: the limit is read off the committed artifact, which prices dataset rows only. Sweep without --fan, or pass --force.';
+    }
+  }
   if (o.asmDir !== undefined && o.toolchain === undefined) {
     return '--asm-dir needs --toolchain: a .s file does not say which target lifted it.';
   }
@@ -1038,6 +1064,7 @@ const selectionOf = (o: SweepOptions): SweepSelection => ({
   ...(o.force !== undefined ? { force: o.force } : {}),
   ...(o.overLimit !== undefined ? { overLimit: o.overLimit } : {}),
   ...(o.asmDir !== undefined ? { asmDir: o.asmDir } : {}),
+  ...(o.dtk !== undefined ? { dtk: o.dtk } : {}),
   ...(o.toolchain !== undefined ? { toolchain: o.toolchain } : {}),
   ...(o.asmProject !== undefined ? { asmProject: o.asmProject } : {}),
 });
@@ -1051,7 +1078,7 @@ function overLimitRows(o: SweepOptions): { over: Record<string, number>; unreada
   // `.s` has no recorded count, and printing "`--fan` skips kleod:ProcessInputAndUpdateEntities"
   // over a selection that never iterates a dataset row told a reader a guard had fired when none
   // could. `sweepRefusal` refuses that combination; this keeps the note off the other paths too.
-  if (o.fan !== true || o.force === true || o.asmDir !== undefined) {
+  if (o.fan !== true || o.force === true || o.asmDir !== undefined || o.dtk !== undefined) {
     return { over: {} };
   }
   return fanGuard(o, recordedFans());
@@ -1185,6 +1212,10 @@ export async function sweep(o: SweepOptions): Promise<number> {
     note(
       `asmlift: [sweep] --asm-dir without --asm-project: there is no symbol map, so the 'harness' map mode IS the 'nomap' map mode here.`,
     );
+  }
+  if (o.dtk !== undefined && o.mapModes.includes('harness')) {
+    // the same disclosure: a unit object carries no project symbol map here, and no context
+    note(`asmlift: [sweep] --dtk: there is no symbol map, so the 'harness' map mode IS the 'nomap' map mode here.`);
   }
   for (const [id, n] of Object.entries(over)) {
     note(

@@ -534,6 +534,17 @@ describe('the sweep refusals', () => {
     }
   });
 
+  it('refuses --dtk beside any flag that would pick a target for it, and a root with no objdiff.json', () => {
+    const root = processScratchDir('sweep-dtk-refuse-');
+    expect(sweepRefusal({ ...ok, dtk: root })).toMatch(/no objdiff\.json there/);
+    writeFileSync(join(root, 'objdiff.json'), '{"units":[]}');
+    expect(sweepRefusal({ ...ok, dtk: root })).toBeUndefined();
+    expect(sweepRefusal({ ...ok, dtk: root, toolchain: 'mwcc_242_81' })).toMatch(/takes no --toolchain/);
+    expect(sweepRefusal({ ...ok, dtk: root, asmDir: root, only: 'f' })).toMatch(/takes no --asm-dir, --only/);
+    expect(sweepRefusal({ ...ok, dtk: root, fan: true })).toMatch(/--fan over --dtk has no size guard/);
+    expect(sweepIsWholeCorpus({ ...ok, dtk: root })).toBe(false);
+  });
+
   it('refuses an --asm-dir that does not exist', () => {
     expect(sweepRefusal({ ...ok, asmDir: '/definitely/no/such/dir', toolchain: 'agbcc' })).toContain('does not exist');
   });
