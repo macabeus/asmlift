@@ -82,6 +82,33 @@ describe('PowerPC: frsp rounds a double to a single', () => {
   });
 });
 
+// A function whose instructions state one precision while its own declaration spells a float of the
+// other is in both (frontend/fpu.ts `declaredPrecision`), and is typed value by value: a declared
+// double read by no op that states a precision stays the double it is declared.
+describe('the own declaration of the other precision than the instructions state', () => {
+  // `float w6(double *p, double x, float a){ *p = x; return a + a; }`: `stfd f1; fadds f1,f2,f2`
+  test('PowerPC: a declared double stored by stfd beside single arithmetic', () => {
+    const body = '   0:\tstfd    f1,0(r3)\n   4:\tfadds   f1,f2,f2\n   8:\tblr\n';
+    expect(lift(PPC_MWCC, body, { a: fn(['double *', 'double', 'float'], 'float') })).toBe(
+      'float a(double *a0, double a1, float a2) {\n    *a0 = a1;\n    return a2 + a2;\n}\n',
+    );
+  });
+  // `double h(double x, float *q){ *q = *q * *q; return __fabs(x); }`
+  test('PowerPC: a declared double absolute value returned beside single arithmetic', () => {
+    const body =
+      '   0:\tlfs     f0,0(r3)\n   4:\tfabs    f1,f1\n   8:\tfmuls   f0,f0,f0\n   c:\tstfs    f0,0(r3)\n  10:\tblr\n';
+    expect(lift(PPC_MWCC, body, { a: fn(['double', 'float *'], 'double') })).toBe(
+      'double a(float *a0, double a1) {\n    *a0 = *a0 * *a0;\n    return __fabs(a1);\n}\n',
+    );
+  });
+  // gcc 2.7.2's `float w7(double x, float a){ return a + a; }`: the double takes two integer slots
+  test('MIPS: an unread declared double beside a single', () => {
+    expect(lift(MIPS_GCC, '   0:\tjr\tra\n   4:\tadd.s\t$f0,$f14,$f14\n', { a: fn(['double', 'float'], 'float') })).toBe(
+      'float a(double a0, float a1) {\n    return a1 + a1;\n}\n',
+    );
+  });
+});
+
 describe('PowerPC: what refuses', () => {
   // `fadds` rounds the exact sum of its operands once; `(float)d + f` in C rounds twice
   test('a single op over a double', () => {

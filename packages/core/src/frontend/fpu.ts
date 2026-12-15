@@ -53,16 +53,24 @@ export function fpPrecision(
         : T.fUnstated();
 }
 
-/** The precision a function's OWN DECLARATION states for the floats it computes on, where none of
- *  its instructions states one (`T.fUnstated`): `double` where every floating parameter and a
- *  floating return are spelled `double`. PowerPC's `fcmpo`, `fctiwz`, `fmr` and `fneg` are one
+/** The precision a function's OWN DECLARATION, where it may prove (`OwnDeclaration.proves`), gives
+ *  the floats of a function its instructions type `lifted` (`fpPrecision`).
+ *
+ *  Where none of its instructions states one (`T.fUnstated`): `double` where every floating parameter
+ *  and a floating return are spelled `double`. PowerPC's `fcmpo`, `fctiwz`, `fmr` and `fneg` are one
  *  object over a float and a double, so `int d2i(double x){ return (int)x; }` is the bytes of the
- *  `float` function too, and only a declaration that may prove (`OwnDeclaration.proves`) tells them
- *  apart. A declaration spelling both is a function in both precisions, null, which refuses where a
- *  float instruction is decoded (`refuseBothPrecisions`). Any other leaves the precision unstated,
- *  which C spells `float`: a `float` parameter of an old-style definition arrives as a double. */
+ *  `float` function too, and only the declaration tells them apart. Any other leaves the precision
+ *  unstated, which C spells `float`: a `float` parameter of an old-style definition arrives as a
+ *  double.
+ *
+ *  Where the declaration spells a float of the other precision than its instructions state, or of
+ *  both, the function is in both precisions, null, and a frontend types it value by value
+ *  (`precisionsAtEntry`), each argument and the return by the declaration: `double h(double x, float
+ *  *q){ *q = *q * *q; return __fabs(x); }` states only single precision (`lfs; fabs; fmuls; stfs`),
+ *  and one function-wide single would type `x` and the return `float`, which contradicts the
+ *  declaration it was compiled under. */
 export function declaredPrecision(lifted: IrType | null, own: OwnDeclaration | undefined): IrType | null {
-  if (lifted?.kind !== 'float' || lifted.width !== null || !own?.proves) {
+  if (lifted?.kind !== 'float' || !own?.proves) {
     return lifted;
   }
   const { params, returns } = own.proto;
@@ -71,6 +79,9 @@ export function declaredPrecision(lifted: IrType | null, own: OwnDeclaration | u
     .filter((f) => f !== undefined);
   if (spelled.length === 0 || spelled.some((f) => f === 'long double')) {
     return lifted;
+  }
+  if (lifted.width !== null) {
+    return spelled.every((f) => f === (lifted.width === 64 ? 'double' : 'float')) ? lifted : null;
   }
   return spelled.every((f) => f === 'double') ? T.f64() : spelled.every((f) => f === 'float') ? lifted : null;
 }

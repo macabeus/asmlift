@@ -54,6 +54,7 @@ import {
   argumentDemands,
   carryFloatHome,
   declaredArgumentPrecisions,
+  declaredPrecision,
   declaredReturnPrecision,
   deletableFloatWork,
   floatHomeAt,
@@ -1870,7 +1871,12 @@ function liftOnce(
   // bounds the argument registers (`ownArgumentWordsOn`): KMC and gcc 2.7.2 home a local in a2/a3
   // past a two-parameter one.
   const fpWords = wordMoves(instrs);
-  const fpType = movedInPrecision(
+  // A precision the instructions state that the own declaration contradicts puts the function in
+  // both (frontend/fpu.ts `declaredPrecision`): `float w(double x, float a){ return a + a; }` states
+  // only single precision, and a function-wide single would type the declared double `float`. A
+  // function stating none keeps its own reading (`movedInPrecision`).
+  const ownFp = ownDeclarationOf(name, prototypes, options.contextOwnProto);
+  const stated = movedInPrecision(
     fpPrecision(
       instrs.filter((ins) => statesPrecision(ins, fpWords)),
       (m) =>
@@ -1882,13 +1888,13 @@ function liftOnce(
     ),
     instrs,
   );
+  const fpType = stated?.kind === 'float' && stated.width !== null ? declaredPrecision(stated, ownFp) : stated;
   // A FUNCTION IN BOTH PRECISIONS IS TYPED VALUE BY VALUE: every MIPS FPU instruction names the
   // precision it reads and writes, so each float is typed by its own, an argument by the own
   // declaration or else by what reads it first, and a register the SSA builder mints a join for by
   // what it holds there (frontend/fpu.ts `precisionsAtEntry`). The ISA converts nothing implicitly:
   // a value read in the other precision refuses (`ofWidth`).
   const bodies = blocks.map((b) => [...b.body, ...(b.delay ? [b.delay] : [])]);
-  const ownFp = ownDeclarationOf(name, prototypes, options.contextOwnProto);
   const argPrecisions = new Map<string, 32 | 64>();
   if (target.fpu !== undefined && fpType === null) {
     const declared = declaredArgumentPrecisions(target.fpu, ownFp);
