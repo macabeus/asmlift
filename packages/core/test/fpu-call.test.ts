@@ -534,13 +534,13 @@ describe('PowerPC: a callee-saved FPR in the one save model', () => {
     );
   });
 
-  test("a second save into a saved FPR's slot refuses at the restore, under the save model's reason", () => {
+  test("a second save into a saved FPR's slot refuses at that save, under the save model's reason", () => {
     const resaved = FCKEEP.replace('psq_st  f31,24(r1),0,0', 'stfd    f30,16(r1)').replace(
       'psq_l   f31,24(r1),0,0',
       'nop',
     );
     expect(() => lift('fckeep', resaved, PPC_MWCC, PROTOS)).toThrow(
-      /reload of '16\(r1\)' into f31, a slot f30 was saved into/,
+      /the 'stfd' at 0x10 saves f30 over '16\(r1\)', a word that already holds the caller's f31/,
     );
   });
 
@@ -707,5 +707,57 @@ describe('PowerPC: r3 destroyed by a float-returning call on every path is no re
   });
   test('stated, as before', () => {
     expect(lift('f', F, PPC_MWCC, { ...G, f: { params: ['float *'], returnsVoid: true } })).toMatch(/void f\(/);
+  });
+});
+
+// A SAVE OVER A WORD ANOTHER SAVE HOLDS loses one of them: a word stored over the second half of an
+// 8-byte FPR save hands the caller's double back with that word replaced. No compiler lays a frame
+// out that way, so this is hand asm, and the lift would drop the change to the caller's f31/$f20.
+describe('a save over a word another save already holds refuses', () => {
+  const OWN = { f: { params: ['float', 'int'], returns: 'float' } } as Record<string, FnProto>;
+  test('PowerPC: a word, or a paired single, over the second half of an stfd save', () => {
+    const over = (second: string, restore: string) =>
+      ppcBody('f', [
+        'stwu r1,-32(r1)',
+        'stfd f31,16(r1)',
+        second,
+        'fmr f31,f1',
+        'mr r30,r3',
+        'fmuls f1,f31,f31',
+        'stw r30,0(r30)',
+        restore,
+        'lfd f31,16(r1)',
+        'addi r1,r1,32',
+        'blr',
+      ]);
+    expect(() => lift('f', over('stw r30,20(r1)', 'lwz r30,20(r1)'), PPC_MWCC, OWN)).toThrow(
+      /saves r30 over '20\(r1\)', a word that already holds the caller's f31 \(the second half of its 8-byte save\)/,
+    );
+    expect(() => lift('f', over('psq_st f31,20(r1),0,0', 'nop'), PPC_MWCC, OWN)).toThrow(
+      /saves f31 over '20\(r1\)', a word that already holds the caller's f31/,
+    );
+  });
+  test('MIPS (gcc 2.7.2): a word over the second half of an sdc1 save', () => {
+    const lines = (call: string[]) => [
+      'addiu sp,sp,-32',
+      'sw ra,24(sp)',
+      'sdc1 $f20,16(sp)',
+      'sw s0,20(sp)',
+      'mov.s $f20,$f12',
+      'move s0,a1',
+      ...call,
+      'mul.s $f0,$f20,$f20',
+      'sw s0,0(s0)',
+      'lw ra,24(sp)',
+      'lw s0,20(sp)',
+      'ldc1 $f20,16(sp)',
+      'jr ra',
+      'addiu sp,sp,32',
+    ];
+    for (const call of [[], ['jal g0', 'nop']]) {
+      expect(() => liftMips('f', lines(call), MIPS_GCC, { ...OWN, g0: { params: [], returnsVoid: true } })).toThrow(
+        /saves s0 over '20\(sp\)', a word that already holds the caller's \$f20/,
+      );
+    }
   });
 });

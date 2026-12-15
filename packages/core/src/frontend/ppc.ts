@@ -2228,6 +2228,23 @@ function liftOnce(
     /** The instruction a save or restore refusal names. */
     const site = (ins: Instr) =>
       `the '${ins.mnemonic}'${ins.mnemonic === 'bl' && ins.reloc ? ` to '${ins.reloc.sym}'` : ''} at 0x${ins.addr.toString(16)}`;
+    /** Record the save word at entry offset `off`. A word that already holds another save — another
+     *  register's, or one in another form, as a word stored over the second half of an 8-byte FPR
+     *  save — would be overwritten, and the register saved first comes back with a word it never
+     *  held, which no C spells: it refuses. The same register saved again in the same form changes
+     *  nothing. */
+    const claimSaveSlot = (ins: Instr, mem: string, off: number, entry: { reg: string; form: SaveForm }) => {
+      refuseMixedSlot(ins, mem, off, 'save');
+      const held = saveSlots.get(off);
+      if (held !== undefined && (held.reg !== entry.reg || held.form !== entry.form)) {
+        throw new PpcUnsupportedError(
+          `cannot lift '${name}': ${site(ins)} saves ${entry.reg} over '${mem}', a word that already holds the ` +
+            `caller's ${held.reg}${held.form === 'tail' ? ' (the second half of its 8-byte save)' : ''}, so one of ` +
+            'the two comes back with a word it never held',
+        );
+      }
+      saveSlots.set(off, entry);
+    };
     /** Save `reg`'s entry value into the save slot at entry offset `off`, named `mem` in `ins`, in
      *  `form` (`SaveForm`): one word for a GPR, two for an FPR. */
     const saveInto = (ins: Instr, reg: string, off: number, mem: string, form: SaveForm = 'word') => {
@@ -2242,11 +2259,9 @@ function liftOnce(
                 `over in a register no argument is passed in, which a compiled prologue saves before any use`,
         );
       }
-      refuseMixedSlot(ins, mem, off, 'save');
-      saveSlots.set(off, { reg, form });
+      claimSaveSlot(ins, mem, off, { reg, form });
       if (form !== 'word') {
-        refuseMixedSlot(ins, mem, off + 4, 'save');
-        saveSlots.set(off + 4, { reg, form: 'tail' });
+        claimSaveSlot(ins, mem, off + 4, { reg, form: 'tail' });
       }
     };
     /** Restore `reg` from the save slot at `off`: it must be the slot `reg` was saved into, and `reg`
@@ -2299,8 +2314,7 @@ function liftOnce(
               }`,
           );
         }
-        refuseMixedSlot(ins, mem, off, 'save');
-        saveSlots.set(off, { reg: srcReg, form: 'word' });
+        claimSaveSlot(ins, mem, off, { reg: srcReg, form: 'word' });
         return true;
       }
       // Any other save stores what the register held at entry: nothing defined it on any path. An
@@ -3189,8 +3203,7 @@ function liftOnce(
             // The push also STORES: the entry r1, at its new top, which is the entry offset of `s`
             // because r1 has not moved yet. A value stored there before the push is overwritten, and
             // a load from it afterwards reads the caller's r1.
-            refuseMixedSlot(ins, s, parseMem(s).off, 'save');
-            saveSlots.set(parseMem(s).off, { reg: 'r1', form: 'word' });
+            claimSaveSlot(ins, s, parseMem(s).off, { reg: 'r1', form: 'word' });
             break;
           }
           withUpdate('stw', true);

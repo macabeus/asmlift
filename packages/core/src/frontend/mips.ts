@@ -2062,14 +2062,29 @@ function liftOnce(
       );
     }
   };
+  /** Record the save word at `sp` offset `off`. A word that already holds another save — another
+   *  register's, or one at another width, as a word stored over the second half of an `sdc1` save —
+   *  would be overwritten, and the register saved first comes back with a word it never held, which
+   *  no C spells: it refuses. The same register saved again at the same width changes nothing. */
+  const claimSaveSlot = (ins: Instr, mem: string, off: number, entry: { reg: string; bytes: 4 | 8 | 'tail' }) => {
+    refuseMixedSlot(ins, mem, off, 'save');
+    const held = saveSlots.get(off);
+    if (held !== undefined && (held.reg !== entry.reg || held.bytes !== entry.bytes)) {
+      throw new FrontendUnsupportedError(
+        `cannot lift '${name}': the '${ins.mnemonic}' at 0x${ins.addr.toString(16)} saves ${entry.reg} over ` +
+          `'${mem}', a word that already holds the caller's ${held.reg}` +
+          `${held.bytes === 'tail' ? ' (the second half of its 8-byte save)' : ''}, so one of the two comes back ` +
+          'with a word it never held',
+      );
+    }
+    saveSlots.set(off, entry);
+  };
   /** Save `reg`'s entry value into the slot at `sp` offset `off`: a word for a GPR, a double for an
    *  FPR, whose second word is the slot's too. */
   const saveInto = (ins: Instr, reg: string, off: number, mem: string, bytes: 4 | 8) => {
-    refuseMixedSlot(ins, mem, off, 'save');
-    saveSlots.set(off, { reg, bytes });
+    claimSaveSlot(ins, mem, off, { reg, bytes });
     if (bytes === 8) {
-      refuseMixedSlot(ins, mem, off + 4, 'save');
-      saveSlots.set(off + 4, { reg, bytes: 'tail' });
+      claimSaveSlot(ins, mem, off + 4, { reg, bytes: 'tail' });
     }
   };
   /** Restore `reg` from the save slot at `off`, read `bytes` wide: it must be the slot `reg` was
