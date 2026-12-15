@@ -566,7 +566,9 @@ describe('what the lowering does not build still declines', () => {
   });
 
   test('a float argument', () => {
-    expect(() => lift('sretf', IDO_SRETF, MIPS_IDO)).toThrow(/cannot lift 'sretf': `mkf` returns struct SF/);
+    expect(() => lift('sretf', IDO_SRETF, MIPS_IDO)).toThrow(
+      /cannot lift 'sretf': `mkf` is declared so that its parameter 1 is 'float' after the hidden struct-return pointer/,
+    );
   });
 });
 

@@ -3,7 +3,7 @@
 // neutral and consumes the Fn without knowing which frontend produced it. See registry.ts
 // for target→frontend dispatch.
 import type { Fn } from '../ir/core';
-import type { FnProto, Prototypes } from '../proto';
+import { type FnProto, type Prototypes, ownFpuArgumentRegisters } from '../proto';
 import type { ContextGlobals } from '../proto-context';
 import type { SymbolMap } from '../symbols';
 import type { TargetDescription } from '../target';
@@ -68,6 +68,21 @@ export function ownDeclarationOf(
   context: OwnDeclaration | undefined,
 ): OwnDeclaration | undefined {
   return Object.hasOwn(prototypes, name) ? { proto: prototypes[name], proves: true } : context;
+}
+
+/** How many of the FPU's argument registers the function's own declaration can fill
+ *  (`proto.ts` `ownFpuArgumentRegisters`), read only off a declaration that proves
+ *  (`OwnDeclaration.proves`); the FPU half of the live-in model's edge (frontend/ssa.ts
+ *  `registerLiveIns`). Not off a mangled name alone: a C symbol can read as a mangling
+ *  (`g__Fii` over a body that takes a float), and a false demangle would refuse a real float. */
+export function ownFpuArgumentBound(
+  name: string,
+  prototypes: Prototypes,
+  context: OwnDeclaration | undefined,
+  target: Pick<TargetDescription, 'fpu'>,
+): number | undefined {
+  const own = ownDeclarationOf(name, prototypes, context);
+  return own?.proves === true && own.proto !== undefined ? ownFpuArgumentRegisters(name, own.proto, target) : undefined;
 }
 
 /** A question the asm leaves open that a frontend answers one way by default and, asked, the other

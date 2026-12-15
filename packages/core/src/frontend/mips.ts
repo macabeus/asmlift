@@ -72,7 +72,7 @@ import {
   landsOnArea,
   liftWithRelift,
 } from './frame-objects';
-import { type Frontend, type LiftOptions, ownDeclarationOf } from './frontend';
+import { type Frontend, type LiftOptions, ownDeclarationOf, ownFpuArgumentBound } from './frontend';
 import { gasIntLiteral } from './gas-int';
 import { makeHighHalves } from './high-half';
 import {
@@ -288,9 +288,8 @@ function homeTouchesOf(home: string, list: readonly Instr[], literals: ReadonlyS
   const touches: HomeTouch[] = [];
   for (const ins of list) {
     if (isCallInstr(ins)) {
-      // the callee's result, or what it destroys: no float work deleted for being unread. Every call
-      // in a function naming an FPU register refuses today (`lowerJal`, `jalr`, a tail `j`), so this
-      // keeps the proof closed for when one lifts.
+      // the callee's result, or what it destroys: no float work deleted for being unread, so a write
+      // into the home before a call proves nothing, and a return a call reaches answers no
       touches.push({ kind: 'write', deletable: false });
       continue;
     }
@@ -1275,15 +1274,17 @@ interface RaState {
   readonly depth: number | null;
 }
 
-/** Bytes a store mnemonic writes. Only the stores the lowering models (`emitStore`) are named; the
- *  proof treats any other instruction that writes no register and addresses memory through `sp`
- *  (`swl`/`swr`, `sc`, `sd*`, all refused earlier by `opaqueDest`'s `storeClass`, and `swc1`/`sdc1`,
- *  which refuse through `sp` outside the local area, `emitFpMemory`) as a store of unknown bytes,
- *  which overwrites the save word. */
+/** Bytes a store mnemonic writes. Only the stores the lowering models (`emitStore`, and the FPU's
+ *  `swc1`/`sdc1`, which `emitFpMemory` lowers through `sp` as a callee-saved FPR's save or refuses)
+ *  are named; the proof treats any other instruction that writes no register and addresses memory
+ *  through `sp` (`swl`/`swr`, `sc`, `sd`, all refused earlier by `opaqueDest`'s `storeClass`) as a
+ *  store of unknown bytes, which overwrites the save word. */
 const STORE_BYTES: Readonly<Record<string, [before: number, width: number]>> = {
   sb: [0, 1],
   sh: [0, 2],
   sw: [0, 4],
+  swc1: [0, 4],
+  sdc1: [0, 8],
 };
 
 /** Whether `r` is one of the target's `kernelRegs` (O32's `k0`/`k1`), in any spelling. */
@@ -1378,7 +1379,8 @@ function refuseReturnsNotThroughCallersRa(
       }
       const w = writtenReg(ins);
       if (w === null) {
-        if (ins.ops.some((op) => op.includes('(') && isStackPtr(parseMem(op).base))) {
+        // an FPU load through `sp` writes an FPU register and no memory (a callee-saved FPR's restore)
+        if (!/^l[wd]c1$/.test(mn) && ins.ops.some((op) => op.includes('(') && isStackPtr(parseMem(op).base))) {
           slot = null;
         }
         return;
@@ -1811,6 +1813,8 @@ function liftOnce(
     target,
     savedRegs,
     options.contextOwnWords ?? ownArgumentWordsOn(name, prototypes[name], target),
+    undefined,
+    ownFpuArgumentBound(name, prototypes, options.contextOwnProto, target),
   );
   const ssa = makeSsaBuilder(
     name,
@@ -1926,9 +1930,10 @@ function liftOnce(
     options.stackSized,
   );
   // The first instruction naming the FPU's file, a data register or the control register. A call
-  // in a function that has one refuses: which floating-point registers a callee reads, returns in
-  // and destroys is not modelled. A float that crosses the call untouched in $f12 or $f0 names no
-  // register here, so only the callee's declaration shows it (`plan`).
+  // in a function that has one asks its callee's declaration which FPRs it reads and returns in
+  // (frontend/call-plan.ts `lower`), and refuses where that is not stated and a float may be its
+  // argument. A float that crosses the call untouched in $f12 or $f0 names no register here, so
+  // only the callee's declaration shows it (`plan`).
   const fpuInstr = instrs.find(
     (ins) => /^(cfc1|ctc1)$/i.test(ins.mnemonic) || ins.ops.some((o) => MIPS_FP_REG.test(o)),
   );
@@ -1972,7 +1977,12 @@ function liftOnce(
   // register refuses. Every other word store is a VALUE slot, and a slot is one kind for the whole
   // function. Keyed by the raw `sp` offset, as every slot here is, so a prologue save matches an
   // epilogue restore in any block.
-  const saveSlots = new Map<number, string>();
+  //
+  // A CALLEE-SAVED FPR (`fpu.calleeSaved`) IS SAVED THE SAME WAY, as a double: IDO 7.1, gcc 2.7.2 and
+  // KMC store `$f20` with `sdc1 $f20,K(sp)` and reload it with `ldc1` (`emitFpMemory`). Its slot
+  // takes the word after it too (`bytes: 8` at K, a `tail` at K+4), so no word lands inside it unseen,
+  // and a restore must reload it at the width that saved it (`saveInto`, `restoreFrom`).
+  const saveSlots = new Map<number, { reg: string; bytes: 4 | 8 | 'tail' }>();
   const valueSlots = new Set<number>();
   // WHETHER EACH OUTGOING-AREA WORD IS PENDING, per block, as lowered so far: a store to it
   // (`emitStore`) makes it pending, and a call that took it as a stack argument (`lowerJal`'s
@@ -2032,8 +2042,8 @@ function liftOnce(
     );
   };
   const restores = new Map<Value, { reg: string; addr: number }>();
-  // Each `lw` that restores a save, and the register it restores: a save holds only while every path
-  // restores it after its last write (`refuseSavedRegisterLeaks`).
+  // Each `lw` or `ldc1` that restores a save, and the register it restores: a save holds only while
+  // every path restores it after its last write (`refuseSavedRegisterLeaks`).
   const restoredBy = new Map<Instr, ReadonlySet<string>>();
   // Every load into the register the compiler discards an unused read into at a level that keeps a
   // plain one (`compilerBehaviors.discardsUnusedReadsInto`, frontend/dead-reads.ts `discarded`):
@@ -2051,6 +2061,55 @@ function liftOnce(
           `is a word this function both saves a register in and stores a value to`,
       );
     }
+  };
+  /** Record the save word at `sp` offset `off`. A word that already holds another save — another
+   *  register's, or one at another width, as a word stored over the second half of an `sdc1` save —
+   *  would be overwritten, and the register saved first comes back with a word it never held, which
+   *  no C spells: it refuses. The same register saved again at the same width changes nothing. */
+  const claimSaveSlot = (ins: Instr, mem: string, off: number, entry: { reg: string; bytes: 4 | 8 | 'tail' }) => {
+    refuseMixedSlot(ins, mem, off, 'save');
+    const held = saveSlots.get(off);
+    if (held !== undefined && (held.reg !== entry.reg || held.bytes !== entry.bytes)) {
+      throw new FrontendUnsupportedError(
+        `cannot lift '${name}': the '${ins.mnemonic}' at 0x${ins.addr.toString(16)} saves ${entry.reg} over ` +
+          `'${mem}', a word that already holds the caller's ${held.reg}` +
+          `${held.bytes === 'tail' ? ' (the second half of its 8-byte save)' : ''}, so one of the two comes back ` +
+          'with a word it never held',
+      );
+    }
+    saveSlots.set(off, entry);
+  };
+  /** Save `reg`'s entry value into the slot at `sp` offset `off`: a word for a GPR, a double for an
+   *  FPR, whose second word is the slot's too. */
+  const saveInto = (ins: Instr, reg: string, off: number, mem: string, bytes: 4 | 8) => {
+    claimSaveSlot(ins, mem, off, { reg, bytes });
+    if (bytes === 8) {
+      claimSaveSlot(ins, mem, off + 4, { reg, bytes: 'tail' });
+    }
+  };
+  /** Restore `reg` from the save slot at `off`, read `bytes` wide: it must be the slot `reg` was
+   *  saved into, at that width, and `reg` then holds the caller's value, which no C value names. */
+  const restoreFrom = (
+    ins: Instr,
+    reg: string,
+    off: number,
+    mem: string,
+    bytes: 4 | 8,
+    write: (r: string, v: Value) => void,
+  ) => {
+    const saved = saveSlots.get(off)!;
+    if (saved.reg !== reg || saved.bytes !== bytes) {
+      throw new FrontendUnsupportedError(
+        `cannot lift '${name}': reload of '${mem}' into ${reg}, ` +
+          (saved.reg !== reg
+            ? `a slot ${saved.reg} was saved into — the word holds the caller's ${saved.reg}, which no C value names`
+            : `the slot ${saved.reg} was saved into, ${saved.bytes === 'tail' ? 'from inside it' : `${bytes} bytes of a ${saved.bytes}-byte save`}`),
+      );
+    }
+    const caller = mkValue(T.unk(32));
+    restores.set(caller, { reg, addr: ins.addr });
+    restoredBy.set(ins, new Set([reg]));
+    write(reg, caller);
   };
 
   const code = blocks.flatMap((b) => [...b.body, ...(b.delay ? [b.delay] : [])]);
@@ -3031,9 +3090,11 @@ function liftOnce(
     // its own reason, so a census of floats in frame slots does not count the FPR save model (both in
     // frontend/fpu.ts `refuseFloatFrameSlot`, the one copy every FPU frontend calls).
     //
-    // NO CALL IS BESIDE ONE: `lowerJal` refuses every `jal` in a function naming an FPU register
-    // (`fpuInstr`), and `jalr` and a tail `j` refuse function-wide, so a float loaded into `$f12` as an
-    // argument, or stored from `$f0` as a result, never lifts as a dropped or a minted value.
+    // A CALL BESIDE ONE reads a float argument in `$f12`/`$f14` and defines `$f0` only as its callee's
+    // declaration says (frontend/call-plan.ts `lower`), and destroys every caller-saved FPR; a `jal`
+    // whose callee states no FPRs refuses where a float may be its argument, and `jalr` and a tail `j`
+    // refuse function-wide, so a float loaded into `$f12` as an argument, or stored from `$f0` as a
+    // result, never lifts as a dropped or a minted value.
     //
     // A FLOAT LOAD MAY READ A COMPILER'S LITERAL, which is no C object: every load's address is asked
     // of the gate once every block is filled (frontend/fpu.ts `refuseFloatLiteralReads`, which says
@@ -3072,6 +3133,30 @@ function liftOnce(
       if (fpu === undefined || key === null) {
         emitOpaqueDest(ins);
         return;
+      }
+      // A CALLEE-SAVED FPR'S SAVE AND RESTORE, through the one save model (`saveInto`/`restoreFrom`):
+      // an `sdc1` of one through `sp`, outside the local area, while it still holds the caller's
+      // value is the prologue saving it (gcc 2.7.2 `float fckeep(float a){ return a * gf(3); }` keeps
+      // `a` in `$f20` across the call: `sdc1 $f20,24(sp); mov.s $f20,$f12; jal gf; … ldc1 $f20,24(sp)`).
+      // It emits nothing, and a call preserves the register (`clobberedByCall` does not list it). A
+      // reload of a save slot into an FPR is its restore, under `restoreFrom`'s rules. A store of a
+      // register this function already wrote is no save, as for a word (`emitStore`), and any other
+      // access through such an offset keeps the frame-slot refusal.
+      const mem = parseMem(ins.ops[1] ?? '');
+      if (
+        /^[sl]dc1$/.test(ins.mnemonic) &&
+        isStackPtr(mem.base) &&
+        ins.reloc === undefined &&
+        !inLocalArea(ins, mem.off, 8)
+      ) {
+        if (ins.mnemonic === 'sdc1' && fpu.calleeSaved.includes(key) && ssa.holdsEntryValue(key, bi)) {
+          saveInto(ins, key, mem.off, ins.ops[1] ?? '', 8);
+          return;
+        }
+        if (ins.mnemonic === 'ldc1' && saveSlots.has(mem.off)) {
+          restoreFrom(ins, key, mem.off, ins.ops[1] ?? '', 8, write);
+          return;
+        }
       }
       // AN INTEGER WORD MOVED THROUGH THE FPU (`wordMoves`, the one list of them, which the precision
       // reads too) is the integer access an `lw`/`sw` would have been, lowered by the integer path
@@ -3207,18 +3292,8 @@ function liftOnce(
       // spurious pointer parameter). Compiler spills/reloads are always word-width; sub-word `sp`
       // access is not spill output, so it stays on the memory path.
       if (spSlotSafe && isStackPtr(base) && width === 4) {
-        const saved = saveSlots.get(off);
-        if (saved !== undefined) {
-          if (saved !== d) {
-            throw new FrontendUnsupportedError(
-              `cannot lift '${name}': reload of '${mem}' into ${d}, a slot ${saved} was saved into — the ` +
-                `word holds the caller's ${saved}, which no C value names`,
-            );
-          }
-          const caller = mkValue(T.unk(32));
-          restores.set(caller, { reg: d, addr: ins.addr });
-          restoredBy.set(ins, new Set([d]));
-          write(d, caller);
+        if (saveSlots.has(off)) {
+          restoreFrom(ins, d, off, mem, 4, write);
           return;
         }
         // SOUNDNESS GUARD (mirrors PPC frameLoad): only route through the slot SSA var if that slot was
@@ -3277,8 +3352,7 @@ function liftOnce(
         // records no definition for one (its writes are stores to the global), so "still holds the
         // entry value" is no evidence of a save there.
         if (savedByCallee(srcReg) && !liveIns.globalRegs?.has(srcReg) && ssa.holdsEntryValue(srcReg, bi)) {
-          refuseMixedSlot(ins, mem, off, 'save');
-          saveSlots.set(off, srcReg);
+          saveInto(ins, srcReg, off, mem, 4);
           return;
         }
         refuseMixedSlot(ins, mem, off, 'value');
@@ -3313,13 +3387,6 @@ function liftOnce(
         throw new FrontendUnsupportedError(
           `${site(ins)} has no callee symbol — no R_MIPS_26 relocation names it, and its operand ` +
             `'${ins.ops[0] ?? ''}' is not a name`,
-        );
-      }
-      if (fpuInstr !== undefined) {
-        throw new FrontendUnsupportedError(
-          `cannot lift '${name}': '${fpuInstr.mnemonic}' at 0x${fpuInstr.addr.toString(16)} uses the FPU and ` +
-            `'jal' at ${at} makes a call — the floating-point registers a call reads, returns in and destroys ` +
-            'are not modelled',
         );
       }
       if (frameSize === undefined) {
@@ -3442,6 +3509,16 @@ function liftOnce(
         bi,
         read,
         write,
+        ...(fpu === undefined
+          ? {}
+          : {
+              fpu: {
+                read: (r: string) => readVar(r, bi),
+                write: (r: string, v: Value) => writeVar(r, bi, v),
+                type: fpType,
+                inUse: fpuInstr !== undefined,
+              },
+            }),
         get stackWords() {
           return licensedStackWords();
         },
@@ -3752,8 +3829,15 @@ function liftOnce(
       returns: b.branch !== null && isReturn(b.branch) && b.branch.ops[0] === 'ra',
     })),
     preds,
-    new Set([...saveSlots.values()].filter((r) => r !== 'ra')),
-    (ins, r) => writtenReg(ins) === r,
+    new Set([...saveSlots.values()].map((x) => x.reg).filter((r) => r !== 'ra')),
+    // a GPR by the instruction's written register; an FPR by the FPU instruction that writes it, a call
+    // preserving it
+    (ins, r) =>
+      fpu?.calleeSaved.includes(r) === true
+        ? !isCallInstr(ins) &&
+          !/^(s[wd]c1|mfc1|cfc1|ctc1|c\..*|bc1\w*)$/.test(ins.mnemonic) &&
+          fpPairKey(ins.ops[ins.mnemonic === 'mtc1' ? 1 : 0] ?? '') === r
+        : writtenReg(ins) === r,
     restoredBy,
   );
   // What the float home holds at each return, and, where `readFloatHome` says the home is read at
@@ -3967,7 +4051,12 @@ function takesFrameAddress(ins: Instr): boolean {
  *  3, 4, g) + g;` is `sw s0,16(sp); jal k` and no reload of s0 — and counting it as a save would
  *  turn the read of `g` after the call into `uninit_s0` and drop the fifth argument. Any `lw` of the
  *  register from `sp` will do, whatever its word: which word a restore reads is judged where it is
- *  lowered. A function with no return keeps the entry-block reading: nothing reaches a caller. */
+ *  lowered. A function with no return keeps the entry-block reading: nothing reaches a caller.
+ *
+ *  A callee-saved FPR (`fpu.calleeSaved`) an `sdc1` through `sp` stores under the same first-naming
+ *  rule is saved too: the FPU's half of the unsaved partition (`registerLiveIns`), which refuses a
+ *  write to one nothing saved. A store this counts that the save model does not take reads the
+ *  register first, and refuses there. */
 function prologueSavedRegs(
   entry: readonly Instr[],
   target: TargetDescription,
@@ -3986,10 +4075,20 @@ function prologueSavedRegs(
         saved.add(src);
       }
     }
+    // a callee-saved FPR's double save (`sdc1 $f20,K(sp)`), as the save model takes it
+    const fpr =
+      ins.mnemonic === 'sdc1' && mem !== undefined && isStackPtr(parseMem(mem).base) ? mipsEvenFpKey(src ?? '') : null;
+    if (fpr !== null && target.fpu?.calleeSaved.includes(fpr) === true && !named.has(fpr)) {
+      saved.add(fpr);
+    }
     for (const op of ins.ops) {
       const reg = op.includes('(') ? parseMem(op).base : op;
       if (isMipsReg(reg)) {
         named.add(reg);
+      }
+      const key = mipsEvenFpKey(reg);
+      if (key !== null) {
+        named.add(key);
       }
     }
     const w = writtenReg(ins);

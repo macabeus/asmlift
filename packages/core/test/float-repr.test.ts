@@ -253,6 +253,7 @@ describe('the floating-point homes a target declares', () => {
       returnReg: '$f0',
       slots: 'leading',
       calleeSaved: ['$f20', '$f22', '$f24', '$f26', '$f28', '$f30'],
+      callerSaved: ['$f0', '$f2', '$f4', '$f6', '$f8', '$f10', '$f12', '$f14', '$f16', '$f18'],
     });
     expect(MIPS_GCC.fpu).toEqual(MIPS_IDO.fpu);
     expect(PPC_MWCC.fpu?.slots).toBe('separate');

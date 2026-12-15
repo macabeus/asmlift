@@ -63,7 +63,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.21,
+        "rankSeconds": 0.18,
         "symbolsUsed": [
           {
             "name": "gCameraList",
@@ -232,7 +232,7 @@
             "candidates": 20
           }
         },
-        "rankSeconds": 0.52,
+        "rankSeconds": 0.46,
         "symbolsUsed": [
           {
             "name": "D_800C9520_CA120",
@@ -462,7 +462,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.27,
+        "rankSeconds": 0.23,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void DecodeData(u32 src, u32 dest, u32 len, u32 decodeType) {\n    u8 sp16[16];\n    s32 *p0;\n    p0 = (s32 *)sp16;\n    p0[1] = src;\n    p0[2] = dest;\n    p0[3] = len;\n    *(u16 *)sp16 = 1024;\n    switch (decodeType) {\n        case 0:\n            HuDecodeNone(sp16);\n            break;\n        case 1:\n            HuDecodeLZ(sp16);\n            break;\n        case 2:\n            HuDecodeSlide(sp16);\n            break;\n        case 3:\n        case 4:\n            HuDecodeFslide(sp16);\n            break;\n        case 5:\n            HuDecodeRLE(sp16);\n            break;\n    }\n}\n",
@@ -646,7 +646,7 @@
             "candidates": 48
           }
         },
-        "rankSeconds": 6.66,
+        "rankSeconds": 5.64,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "struct Struct0 { u8 _pad0[4]; s32 field_4; u8 _pad1[4]; u16 field_12; s16 field_14; s32 field_16; s32 field_20; };\nvoid FileSeek(struct Struct0 *a0, s32 a1, s32 a2) {\n    s32 v3;\n    s32 v4;\n    s32 v1;\n    s32 v2;\n    u32 v0;\n    s32 v5;\n    if (a2 != 1) {\n        if (a2 < 2) {\n            if (a2 == 0) {\n                v0 = a1 + a0->field_16;\n            } else {\n                return;\n            }\n        } else {\n            if (a2 == 2) {\n                v1 = a0->field_16;\n                v2 = a0->field_4;\n                v0 = v1 + v2 + a1;\n            } else {\n                return;\n            }\n        }\n    } else {\n        v1 = a0->field_14;\n        v2 = a0->field_20;\n        v0 = v1 + v2 + a1;\n    }\n    if (v0 < a0->field_16) v0 = a0->field_16;\n    v3 = a0->field_16;\n    v4 = a0->field_4;\n    if (v0 >= v3 + v4) v0 = v3 + v4 + -1;\n    if (v0 >= a0->field_20) {\n        if (v0 < a0->field_20 + 1024) {\n            a0->field_14 = v0 - (u16)a0->field_20;\n            return;\n        } else {\n            v5 = 1;\n        }\n    } else {\n        v5 = 1;\n    }\n    a0->field_12 = v5;\n    a0->field_14 = v0 & 1;\n    a0->field_20 = v0 - (v0 & 1);\n    return;\n}\n",
@@ -802,7 +802,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.14,
+        "rankSeconds": 0.13,
         "symbolsUsed": [
           {
             "name": "frameBufferCount"
@@ -959,7 +959,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.13,
+        "rankSeconds": 0.11,
         "symbolsUsed": [
           {
             "name": "gThread3Stack"
@@ -1301,7 +1301,7 @@
             "withheld": 4
           }
         },
-        "rankSeconds": 1.09,
+        "rankSeconds": 1.04,
         "withheldCandidates": [
           {
             "variations": [
@@ -1784,7 +1784,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.13,
+        "rankSeconds": 0.12,
         "symbolsUsed": [
           {
             "name": "D_800D2008_D2C08"
@@ -1954,7 +1954,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'func_80012B14_13714' — lift: cannot lift 'func_80012B14_13714': outgoing stack arguments not modelled — nothing declares the callee of the `jal` at 0x98, so how many stack words it takes is unknown, and this compiler's local area starts past them */\n/* original assembly: */\n/*   target.o:     file format elf32-tradbigmips */\n/*   Disassembly of section .text: */\n/*   00000000 <func_80012B14_13714>: */\n/*      0:\taddiu\tsp,sp,-168 */\n/*      4:\tsw\tra,116(sp) */\n/*      8:\tsw\ts2,112(sp) */\n/*      c:\tsw\ts1,108(sp) */\n/*     10:\tsw\ts0,104(sp) */\n/*     14:\tsdc1\t$f30,160(sp) */\n/*     18:\tsdc1\t$f28,152(sp) */\n/*     1c:\tsdc1\t$f26,144(sp) */\n/*     20:\tsdc1\t$f24,136(sp) */\n/*     24:\tsdc1\t$f22,128(sp) */\n/*     28:\tsdc1\t$f20,120(sp) */\n/*     2c:\tmove\ts1,a1 */\n/*     30:\tmove\ts2,a2 */\n/*     34:\tsll\ta0,a0,0x10 */\n/*     38:\tsra\ta0,a0,0x10 */\n/*     3c:\tsll\ts0,a0,0x3 */\n/*     40:\taddu\ts0,s0,a0 */\n/*     44:\tsll\ts0,s0,0x2 */\n/*     48:\tsubu\ts0,s0,a0 */\n/*     4c:\tsll\ts0,s0,0x4 */\n/*     50:\tlui\tv0,0x0 */\n/*     54:\tlw\tv0,0(v0) */\n/*     58:\taddu\ts0,s0,v0 */\n/*     5c:\tlwc1\t$f0,28(s0) */\n/*     60:\tswc1\t$f0,16(sp) */\n/*     64:\tlwc1\t$f0,32(s0) */\n/*     68:\tswc1\t$f0,20(sp) */\n/*     6c:\tlwc1\t$f0,36(s0) */\n/*     70:\tswc1\t$f0,24(sp) */\n/*     74:\tlwc1\t$f0,40(s0) */\n/*     78:\tswc1\t$f0,28(sp) */\n/*     7c:\tlwc1\t$f0,44(s0) */\n/*     80:\tswc1\t$f0,32(sp) */\n/*     84:\tlwc1\t$f0,48(s0) */\n/*     88:\tswc1\t$f0,36(sp) */\n/*     8c:\tlw\ta1,16(s0) */\n/*     90:\tlw\ta2,20(s0) */\n/*     94:\tlw\ta3,24(s0) */\n/*     98:\tjal\t0 <func_80012B14_13714> */\n/*     9c:\taddiu\ta0,sp,40 */\n/*     a0:\tlwc1\t$f30,0(s1) */\n/*     a4:\tlwc1\t$f28,4(s1) */\n/*     a8:\tlwc1\t$f2,8(s1) */\n/*     ac:\tlwc1\t$f0,16(s0) */\n/*     b0:\tsub.s\t$f30,$f30,$f0 */\n/*     b4:\tlwc1\t$f0,20(s0) */\n/*     b8:\tsub.s\t$f28,$f28,$f0 */\n/*     bc:\tlwc1\t$f0,24(s0) */\n/*     c0:\tsub.s\t$f2,$f2,$f0 */\n/*     c4:\tlwc1\t$f24,40(sp) */\n/*     c8:\tmul.s\t$f24,$f30,$f24 */\n/*     cc:\tlwc1\t$f0,56(sp) */\n/*     d0:\tmul.s\t$f0,$f28,$f0 */\n/*     d4:\tadd.s\t$f24,$f24,$f0 */\n/*     d8:\tlwc1\t$f0,72(sp) */\n/*     dc:\tmul.s\t$f0,$f2,$f0 */\n/*     e0:\tadd.s\t$f24,$f24,$f0 */\n/*     e4:\tlwc1\t$f22,44(sp) */\n/*     e8:\tmul.s\t$f22,$f30,$f22 */\n/*     ec:\tlwc1\t$f0,60(sp) */\n/*     f0:\tmul.s\t$f0,$f28,$f0 */\n/*     f4:\tadd.s\t$f22,$f22,$f0 */\n/*     f8:\tlwc1\t$f0,76(sp) */\n/*     fc:\tmul.s\t$f0,$f2,$f0 */\n/*    100:\tadd.s\t$f22,$f22,$f0 */\n/*    104:\tlwc1\t$f20,48(sp) */\n/*    108:\tmul.s\t$f20,$f30,$f20 */\n/*    10c:\tlwc1\t$f0,64(sp) */\n/*    110:\tmul.s\t$f0,$f28,$f0 */\n/*    114:\tadd.s\t$f20,$f20,$f0 */\n/*    118:\tlwc1\t$f0,80(sp) */\n/*    11c:\tmul.s\t$f2,$f2,$f0 */\n/*    120:\tadd.s\t$f20,$f20,$f2 */\n/*    124:\tlwc1\t$f12,80(s0) */\n/*    128:\tlui\tat,0x4000 */\n/*    12c:\tmtc1\tat,$f26 */\n/*    130:\tnop */\n/*    134:\tjal\t0 <func_80012B14_13714> */\n/*    138:\tdiv.s\t$f12,$f12,$f26 */\n/*    13c:\tmov.s\t$f28,$f0 */\n/*    140:\tlwc1\t$f12,80(s0) */\n/*    144:\tjal\t0 <func_80012B14_13714> */\n/*    148:\tdiv.s\t$f12,$f12,$f26 */\n/*    14c:\tdiv.s\t$f30,$f28,$f0 */\n/*    150:\tmul.s\t$f30,$f30,$f20 */\n/*    154:\tlwc1\t$f0,52(s0) */\n/*    158:\tlwc1\t$f2,56(s0) */\n/*    15c:\tdiv.s\t$f0,$f0,$f2 */\n/*    160:\tmul.s\t$f30,$f30,$f0 */\n/*    164:\tlwc1\t$f12,80(s0) */\n/*    168:\tjal\t0 <func_80012B14_13714> */\n/*    16c:\tdiv.s\t$f12,$f12,$f26 */\n/*    170:\tmov.s\t$f28,$f0 */\n/*    174:\tlwc1\t$f12,80(s0) */\n/*    178:\tjal\t0 <func_80012B14_13714> */\n/*    17c:\tdiv.s\t$f12,$f12,$f26 */\n/*    180:\tdiv.s\t$f28,$f28,$f0 */\n/*    184:\tmul.s\t$f28,$f28,$f20 */\n/*    188:\tlwc1\t$f2,64(s0) */\n/*    18c:\tlui\tat,0x4080 */\n/*    190:\tmtc1\tat,$f4 */\n/*    194:\tnop */\n/*    198:\tdiv.s\t$f2,$f2,$f4 */\n/*    19c:\tneg.s\t$f0,$f30 */\n/*    1a0:\tdiv.s\t$f0,$f2,$f0 */\n/*    1a4:\tmul.s\t$f24,$f24,$f0 */\n/*    1a8:\tadd.s\t$f24,$f24,$f2 */\n/*    1ac:\tswc1\t$f24,0(s2) */\n/*    1b0:\tlwc1\t$f0,68(s0) */\n/*    1b4:\tdiv.s\t$f0,$f0,$f4 */\n/*    1b8:\tdiv.s\t$f2,$f0,$f28 */\n/*    1bc:\tmul.s\t$f22,$f22,$f2 */\n/*    1c0:\tadd.s\t$f22,$f22,$f0 */\n/*    1c4:\tswc1\t$f22,4(s2) */\n/*    1c8:\tlw\tra,116(sp) */\n/*    1cc:\tlw\ts2,112(sp) */\n/*    1d0:\tlw\ts1,108(sp) */\n/*    1d4:\tlw\ts0,104(sp) */\n/*    1d8:\tldc1\t$f30,160(sp) */\n/*    1dc:\tldc1\t$f28,152(sp) */\n/*    1e0:\tldc1\t$f26,144(sp) */\n/*    1e4:\tldc1\t$f24,136(sp) */\n/*    1e8:\tldc1\t$f22,128(sp) */\n/*    1ec:\tldc1\t$f20,120(sp) */\n/*    1f0:\tjr\tra */\n/*    1f4:\taddiu\tsp,sp,168 */\n/*   \t... */\nvoid func_80012B14_13714(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'func_80012B14_13714': outgoing stack arguments not modelled — nothing declares the callee of the `jal` at 0x98, so how many stack words it takes is unknown, and this compiler's local area starts past them\");\n}\n",
+        "source": "/* asmlift could not decompile 'func_80012B14_13714' — lift: cannot lift 'func_80012B14_13714': `guLookAtF` is declared so that its parameter 2 is 'float' after an argument that is not floating, which this ABI passes in general argument words, and a float in a general register is not modelled */\n/* original assembly: */\n/*   target.o:     file format elf32-tradbigmips */\n/*   Disassembly of section .text: */\n/*   00000000 <func_80012B14_13714>: */\n/*      0:\taddiu\tsp,sp,-168 */\n/*      4:\tsw\tra,116(sp) */\n/*      8:\tsw\ts2,112(sp) */\n/*      c:\tsw\ts1,108(sp) */\n/*     10:\tsw\ts0,104(sp) */\n/*     14:\tsdc1\t$f30,160(sp) */\n/*     18:\tsdc1\t$f28,152(sp) */\n/*     1c:\tsdc1\t$f26,144(sp) */\n/*     20:\tsdc1\t$f24,136(sp) */\n/*     24:\tsdc1\t$f22,128(sp) */\n/*     28:\tsdc1\t$f20,120(sp) */\n/*     2c:\tmove\ts1,a1 */\n/*     30:\tmove\ts2,a2 */\n/*     34:\tsll\ta0,a0,0x10 */\n/*     38:\tsra\ta0,a0,0x10 */\n/*     3c:\tsll\ts0,a0,0x3 */\n/*     40:\taddu\ts0,s0,a0 */\n/*     44:\tsll\ts0,s0,0x2 */\n/*     48:\tsubu\ts0,s0,a0 */\n/*     4c:\tsll\ts0,s0,0x4 */\n/*     50:\tlui\tv0,0x0 */\n/*     54:\tlw\tv0,0(v0) */\n/*     58:\taddu\ts0,s0,v0 */\n/*     5c:\tlwc1\t$f0,28(s0) */\n/*     60:\tswc1\t$f0,16(sp) */\n/*     64:\tlwc1\t$f0,32(s0) */\n/*     68:\tswc1\t$f0,20(sp) */\n/*     6c:\tlwc1\t$f0,36(s0) */\n/*     70:\tswc1\t$f0,24(sp) */\n/*     74:\tlwc1\t$f0,40(s0) */\n/*     78:\tswc1\t$f0,28(sp) */\n/*     7c:\tlwc1\t$f0,44(s0) */\n/*     80:\tswc1\t$f0,32(sp) */\n/*     84:\tlwc1\t$f0,48(s0) */\n/*     88:\tswc1\t$f0,36(sp) */\n/*     8c:\tlw\ta1,16(s0) */\n/*     90:\tlw\ta2,20(s0) */\n/*     94:\tlw\ta3,24(s0) */\n/*     98:\tjal\t0 <func_80012B14_13714> */\n/*     9c:\taddiu\ta0,sp,40 */\n/*     a0:\tlwc1\t$f30,0(s1) */\n/*     a4:\tlwc1\t$f28,4(s1) */\n/*     a8:\tlwc1\t$f2,8(s1) */\n/*     ac:\tlwc1\t$f0,16(s0) */\n/*     b0:\tsub.s\t$f30,$f30,$f0 */\n/*     b4:\tlwc1\t$f0,20(s0) */\n/*     b8:\tsub.s\t$f28,$f28,$f0 */\n/*     bc:\tlwc1\t$f0,24(s0) */\n/*     c0:\tsub.s\t$f2,$f2,$f0 */\n/*     c4:\tlwc1\t$f24,40(sp) */\n/*     c8:\tmul.s\t$f24,$f30,$f24 */\n/*     cc:\tlwc1\t$f0,56(sp) */\n/*     d0:\tmul.s\t$f0,$f28,$f0 */\n/*     d4:\tadd.s\t$f24,$f24,$f0 */\n/*     d8:\tlwc1\t$f0,72(sp) */\n/*     dc:\tmul.s\t$f0,$f2,$f0 */\n/*     e0:\tadd.s\t$f24,$f24,$f0 */\n/*     e4:\tlwc1\t$f22,44(sp) */\n/*     e8:\tmul.s\t$f22,$f30,$f22 */\n/*     ec:\tlwc1\t$f0,60(sp) */\n/*     f0:\tmul.s\t$f0,$f28,$f0 */\n/*     f4:\tadd.s\t$f22,$f22,$f0 */\n/*     f8:\tlwc1\t$f0,76(sp) */\n/*     fc:\tmul.s\t$f0,$f2,$f0 */\n/*    100:\tadd.s\t$f22,$f22,$f0 */\n/*    104:\tlwc1\t$f20,48(sp) */\n/*    108:\tmul.s\t$f20,$f30,$f20 */\n/*    10c:\tlwc1\t$f0,64(sp) */\n/*    110:\tmul.s\t$f0,$f28,$f0 */\n/*    114:\tadd.s\t$f20,$f20,$f0 */\n/*    118:\tlwc1\t$f0,80(sp) */\n/*    11c:\tmul.s\t$f2,$f2,$f0 */\n/*    120:\tadd.s\t$f20,$f20,$f2 */\n/*    124:\tlwc1\t$f12,80(s0) */\n/*    128:\tlui\tat,0x4000 */\n/*    12c:\tmtc1\tat,$f26 */\n/*    130:\tnop */\n/*    134:\tjal\t0 <func_80012B14_13714> */\n/*    138:\tdiv.s\t$f12,$f12,$f26 */\n/*    13c:\tmov.s\t$f28,$f0 */\n/*    140:\tlwc1\t$f12,80(s0) */\n/*    144:\tjal\t0 <func_80012B14_13714> */\n/*    148:\tdiv.s\t$f12,$f12,$f26 */\n/*    14c:\tdiv.s\t$f30,$f28,$f0 */\n/*    150:\tmul.s\t$f30,$f30,$f20 */\n/*    154:\tlwc1\t$f0,52(s0) */\n/*    158:\tlwc1\t$f2,56(s0) */\n/*    15c:\tdiv.s\t$f0,$f0,$f2 */\n/*    160:\tmul.s\t$f30,$f30,$f0 */\n/*    164:\tlwc1\t$f12,80(s0) */\n/*    168:\tjal\t0 <func_80012B14_13714> */\n/*    16c:\tdiv.s\t$f12,$f12,$f26 */\n/*    170:\tmov.s\t$f28,$f0 */\n/*    174:\tlwc1\t$f12,80(s0) */\n/*    178:\tjal\t0 <func_80012B14_13714> */\n/*    17c:\tdiv.s\t$f12,$f12,$f26 */\n/*    180:\tdiv.s\t$f28,$f28,$f0 */\n/*    184:\tmul.s\t$f28,$f28,$f20 */\n/*    188:\tlwc1\t$f2,64(s0) */\n/*    18c:\tlui\tat,0x4080 */\n/*    190:\tmtc1\tat,$f4 */\n/*    194:\tnop */\n/*    198:\tdiv.s\t$f2,$f2,$f4 */\n/*    19c:\tneg.s\t$f0,$f30 */\n/*    1a0:\tdiv.s\t$f0,$f2,$f0 */\n/*    1a4:\tmul.s\t$f24,$f24,$f0 */\n/*    1a8:\tadd.s\t$f24,$f24,$f2 */\n/*    1ac:\tswc1\t$f24,0(s2) */\n/*    1b0:\tlwc1\t$f0,68(s0) */\n/*    1b4:\tdiv.s\t$f0,$f0,$f4 */\n/*    1b8:\tdiv.s\t$f2,$f0,$f28 */\n/*    1bc:\tmul.s\t$f22,$f22,$f2 */\n/*    1c0:\tadd.s\t$f22,$f22,$f0 */\n/*    1c4:\tswc1\t$f22,4(s2) */\n/*    1c8:\tlw\tra,116(sp) */\n/*    1cc:\tlw\ts2,112(sp) */\n/*    1d0:\tlw\ts1,108(sp) */\n/*    1d4:\tlw\ts0,104(sp) */\n/*    1d8:\tldc1\t$f30,160(sp) */\n/*    1dc:\tldc1\t$f28,152(sp) */\n/*    1e0:\tldc1\t$f26,144(sp) */\n/*    1e4:\tldc1\t$f24,136(sp) */\n/*    1e8:\tldc1\t$f22,128(sp) */\n/*    1ec:\tldc1\t$f20,120(sp) */\n/*    1f0:\tjr\tra */\n/*    1f4:\taddiu\tsp,sp,168 */\n/*   \t... */\nvoid func_80012B14_13714(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'func_80012B14_13714': `guLookAtF` is declared so that its parameter 2 is 'float' after an argument that is not floating, which this ABI passes in general argument words, and a float in a general register is not modelled\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -1984,7 +1984,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'func_80012B14_13714': outgoing stack arguments not modelled — nothing declares the callee of the `jal` at 0x98, so how many stack words it takes is unknown, and this compiler's local area"
+          "lift: cannot lift 'func_80012B14_13714': `guLookAtF` is declared so that its parameter 2 is 'float' after an argument that is not floating, which this ABI passes in general argument words, and a float in a "
         ]
       },
       "m2c": {
@@ -2089,7 +2089,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.13,
+        "rankSeconds": 0.21,
         "symbolsUsed": [
           {
             "name": "D_800A0A78_A1678"
@@ -2524,7 +2524,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.1,
+        "rankSeconds": 0.09,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void func_8002FD48_30948(s32 *a0) {\n    a0[40] = 0;\n}\n",
@@ -2667,7 +2667,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.21,
+        "rankSeconds": 0.29,
         "symbolsUsed": [
           {
             "name": "omovl"
@@ -2833,7 +2833,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.47,
+        "rankSeconds": 0.3,
         "symbolsUsed": [
           {
             "name": "D_800A6D44_A7944",
@@ -2997,7 +2997,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.97,
+        "rankSeconds": 0.91,
         "symbolsUsed": [
           {
             "name": "D_800A1590_A2190"
@@ -3314,7 +3314,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.16,
+        "rankSeconds": 0.12,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void func_80047E90_48A90(s32 *a0, u32 a1) {\n    a0[4] = a1 | a0[4];\n}\n",
@@ -3453,7 +3453,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.15,
+        "rankSeconds": 0.12,
         "symbolsUsed": [
           {
             "name": "D_800A1780_A2380"
@@ -3764,7 +3764,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.11,
+        "rankSeconds": 0.1,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "struct Struct0 { u8 _pad0[12]; u16 field_12; u16 field_14; float field_16; u8 _pad1[84]; s32 field_104; u8 field_108; u16 field_110; u16 field_112; u16 field_114; float field_116; float field_120; u16 field_124; u8 field_126; u8 field_127; u8 field_128; s32 field_132; u8 field_136; u16 field_138; float field_140; u16 field_144; u8 field_146; };\nvoid func_80052E14_53A14(struct Struct0 *a0) {\n    a0->field_104 = a0->field_132;\n    a0->field_108 = a0->field_136;\n    a0->field_110 = a0->field_14;\n    a0->field_114 = a0->field_138;\n    a0->field_112 = a0->field_12;\n    a0->field_116 = a0->field_140;\n    a0->field_120 = a0->field_16;\n    a0->field_126 = a0->field_146;\n    a0->field_124 = a0->field_144;\n    a0->field_128 = 0;\n    a0->field_127 = 0;\n}\n",
@@ -3903,7 +3903,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.15,
+        "rankSeconds": 0.14,
         "symbolsUsed": [
           {
             "name": "D_800C9530_CA130"
@@ -4062,7 +4062,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.15,
+        "rankSeconds": 0.13,
         "symbolsUsed": [
           {
             "name": "D_800C9530_CA130"
@@ -4354,7 +4354,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.12,
+        "rankSeconds": 0.14,
         "symbolsUsed": [
           {
             "name": "D_800C9530_CA130"
@@ -4492,7 +4492,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.12,
+        "rankSeconds": 0.11,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 func_80056C98_57898(s32 *a0) {\n    s32 v0;\n    s32 v1;\n    s32 v2;\n    s32 v3;\n    v0 = *(u8 *)*a0;\n    v1 = ((u8 *)*a0)[1];\n    v2 = ((u8 *)*a0)[2];\n    v3 = ((u8 *)*a0)[3];\n    *a0 = *a0 + 4;\n    return (v0 << 24) + (v1 << 16) + (v2 << 8) + v3;\n}\n",
@@ -4659,7 +4659,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.39,
+        "rankSeconds": 0.21,
         "symbolsUsed": [
           {
             "name": "D_800D0A50_D1650"
@@ -4835,7 +4835,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.26,
+        "rankSeconds": 0.22,
         "symbolsUsed": [
           {
             "name": "D_800A232C_A2F2C"
@@ -5016,7 +5016,7 @@
             "candidates": 8
           }
         },
-        "rankSeconds": 0.58,
+        "rankSeconds": 0.43,
         "symbolsUsed": [
           {
             "name": "D_800CC69C_CD29C",
@@ -5173,7 +5173,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.2,
+        "rankSeconds": 0.18,
         "symbolsUsed": [
           {
             "name": "D_800CC69C_CD29C",
@@ -5321,7 +5321,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.12,
+        "rankSeconds": 0.21,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void func_80071B40_72740(u16 *a0, u32 a1) {\n    a0[11] = a1;\n}\n",
@@ -5460,7 +5460,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.85,
+        "rankSeconds": 0.79,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void func_8008A0D0_8ACD0(s32 *a0) {\n    a0[5] = 65536;\n    a0[0] = 65536;\n    a0[15] = 0;\n    a0[14] = 0;\n    a0[13] = 0;\n    a0[12] = 0;\n    a0[11] = 0;\n    a0[10] = 0;\n    a0[9] = 0;\n    a0[8] = 0;\n    a0[6] = 0;\n    a0[4] = 0;\n    a0[3] = 0;\n    a0[1] = 0;\n    a0[7] = 1;\n    a0[2] = 1;\n}\n",
@@ -5615,7 +5615,7 @@
             "candidates": 12
           }
         },
-        "rankSeconds": 0.54,
+        "rankSeconds": 0.76,
         "symbolsUsed": [
           {
             "name": "GwCommon",
@@ -5952,7 +5952,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'Hu3DCam3DToScreen' — lift: cannot lift 'Hu3DCam3DToScreen': outgoing stack arguments not modelled — nothing declares the callee of the `jal` at 0x98, so how many stack words it takes is unknown, and this compiler's local area starts past them */\n/* original assembly: */\n/*   target.o:     file format elf32-tradbigmips */\n/*   Disassembly of section .text: */\n/*   00000000 <Hu3DCam3DToScreen>: */\n/*      0:\taddiu\tsp,sp,-168 */\n/*      4:\tsw\tra,116(sp) */\n/*      8:\tsw\ts2,112(sp) */\n/*      c:\tsw\ts1,108(sp) */\n/*     10:\tsw\ts0,104(sp) */\n/*     14:\tsdc1\t$f30,160(sp) */\n/*     18:\tsdc1\t$f28,152(sp) */\n/*     1c:\tsdc1\t$f26,144(sp) */\n/*     20:\tsdc1\t$f24,136(sp) */\n/*     24:\tsdc1\t$f22,128(sp) */\n/*     28:\tsdc1\t$f20,120(sp) */\n/*     2c:\tmove\ts1,a1 */\n/*     30:\tmove\ts2,a2 */\n/*     34:\tsll\ta0,a0,0x10 */\n/*     38:\tsra\ta0,a0,0x10 */\n/*     3c:\tsll\ts0,a0,0x3 */\n/*     40:\taddu\ts0,s0,a0 */\n/*     44:\tsll\ts0,s0,0x2 */\n/*     48:\tsubu\ts0,s0,a0 */\n/*     4c:\tsll\ts0,s0,0x4 */\n/*     50:\tlui\tv0,0x0 */\n/*     54:\tlw\tv0,0(v0) */\n/*     58:\taddu\ts0,s0,v0 */\n/*     5c:\tlwc1\t$f0,28(s0) */\n/*     60:\tswc1\t$f0,16(sp) */\n/*     64:\tlwc1\t$f0,32(s0) */\n/*     68:\tswc1\t$f0,20(sp) */\n/*     6c:\tlwc1\t$f0,36(s0) */\n/*     70:\tswc1\t$f0,24(sp) */\n/*     74:\tlwc1\t$f0,40(s0) */\n/*     78:\tswc1\t$f0,28(sp) */\n/*     7c:\tlwc1\t$f0,44(s0) */\n/*     80:\tswc1\t$f0,32(sp) */\n/*     84:\tlwc1\t$f0,48(s0) */\n/*     88:\tswc1\t$f0,36(sp) */\n/*     8c:\tlw\ta1,16(s0) */\n/*     90:\tlw\ta2,20(s0) */\n/*     94:\tlw\ta3,24(s0) */\n/*     98:\tjal\t0 <Hu3DCam3DToScreen> */\n/*     9c:\taddiu\ta0,sp,40 */\n/*     a0:\tlwc1\t$f30,0(s1) */\n/*     a4:\tlwc1\t$f28,4(s1) */\n/*     a8:\tlwc1\t$f2,8(s1) */\n/*     ac:\tlwc1\t$f0,16(s0) */\n/*     b0:\tsub.s\t$f30,$f30,$f0 */\n/*     b4:\tlwc1\t$f0,20(s0) */\n/*     b8:\tsub.s\t$f28,$f28,$f0 */\n/*     bc:\tlwc1\t$f0,24(s0) */\n/*     c0:\tsub.s\t$f2,$f2,$f0 */\n/*     c4:\tlwc1\t$f24,40(sp) */\n/*     c8:\tmul.s\t$f24,$f30,$f24 */\n/*     cc:\tlwc1\t$f0,56(sp) */\n/*     d0:\tmul.s\t$f0,$f28,$f0 */\n/*     d4:\tadd.s\t$f24,$f24,$f0 */\n/*     d8:\tlwc1\t$f0,72(sp) */\n/*     dc:\tmul.s\t$f0,$f2,$f0 */\n/*     e0:\tadd.s\t$f24,$f24,$f0 */\n/*     e4:\tlwc1\t$f22,44(sp) */\n/*     e8:\tmul.s\t$f22,$f30,$f22 */\n/*     ec:\tlwc1\t$f0,60(sp) */\n/*     f0:\tmul.s\t$f0,$f28,$f0 */\n/*     f4:\tadd.s\t$f22,$f22,$f0 */\n/*     f8:\tlwc1\t$f0,76(sp) */\n/*     fc:\tmul.s\t$f0,$f2,$f0 */\n/*    100:\tadd.s\t$f22,$f22,$f0 */\n/*    104:\tlwc1\t$f20,48(sp) */\n/*    108:\tmul.s\t$f20,$f30,$f20 */\n/*    10c:\tlwc1\t$f0,64(sp) */\n/*    110:\tmul.s\t$f0,$f28,$f0 */\n/*    114:\tadd.s\t$f20,$f20,$f0 */\n/*    118:\tlwc1\t$f0,80(sp) */\n/*    11c:\tmul.s\t$f2,$f2,$f0 */\n/*    120:\tadd.s\t$f20,$f20,$f2 */\n/*    124:\tlwc1\t$f12,80(s0) */\n/*    128:\tlui\tat,0x4000 */\n/*    12c:\tmtc1\tat,$f26 */\n/*    130:\tnop */\n/*    134:\tjal\t0 <Hu3DCam3DToScreen> */\n/*    138:\tdiv.s\t$f12,$f12,$f26 */\n/*    13c:\tmov.s\t$f28,$f0 */\n/*    140:\tlwc1\t$f12,80(s0) */\n/*    144:\tjal\t0 <Hu3DCam3DToScreen> */\n/*    148:\tdiv.s\t$f12,$f12,$f26 */\n/*    14c:\tdiv.s\t$f30,$f28,$f0 */\n/*    150:\tmul.s\t$f30,$f30,$f20 */\n/*    154:\tlui\tat,0x3faa */\n/*    158:\tori\tat,at,0xaaab */\n/*    15c:\tmtc1\tat,$f0 */\n/*    160:\tnop */\n/*    164:\tmul.s\t$f30,$f30,$f0 */\n/*    168:\tlwc1\t$f12,80(s0) */\n/*    16c:\tjal\t0 <Hu3DCam3DToScreen> */\n/*    170:\tdiv.s\t$f12,$f12,$f26 */\n/*    174:\tmov.s\t$f28,$f0 */\n/*    178:\tlwc1\t$f12,80(s0) */\n/*    17c:\tjal\t0 <Hu3DCam3DToScreen> */\n/*    180:\tdiv.s\t$f12,$f12,$f26 */\n/*    184:\tdiv.s\t$f28,$f28,$f0 */\n/*    188:\tmul.s\t$f28,$f28,$f20 */\n/*    18c:\tneg.s\t$f0,$f30 */\n/*    190:\tlui\tat,0x4320 */\n/*    194:\tmtc1\tat,$f2 */\n/*    198:\tnop */\n/*    19c:\tdiv.s\t$f0,$f2,$f0 */\n/*    1a0:\tmul.s\t$f24,$f24,$f0 */\n/*    1a4:\tadd.s\t$f24,$f24,$f2 */\n/*    1a8:\tswc1\t$f24,0(s2) */\n/*    1ac:\tlui\tat,0x42f0 */\n/*    1b0:\tmtc1\tat,$f2 */\n/*    1b4:\tnop */\n/*    1b8:\tdiv.s\t$f0,$f2,$f28 */\n/*    1bc:\tmul.s\t$f22,$f22,$f0 */\n/*    1c0:\tadd.s\t$f22,$f22,$f2 */\n/*    1c4:\tswc1\t$f22,4(s2) */\n/*    1c8:\tlw\tra,116(sp) */\n/*    1cc:\tlw\ts2,112(sp) */\n/*    1d0:\tlw\ts1,108(sp) */\n/*    1d4:\tlw\ts0,104(sp) */\n/*    1d8:\tldc1\t$f30,160(sp) */\n/*    1dc:\tldc1\t$f28,152(sp) */\n/*    1e0:\tldc1\t$f26,144(sp) */\n/*    1e4:\tldc1\t$f24,136(sp) */\n/*    1e8:\tldc1\t$f22,128(sp) */\n/*    1ec:\tldc1\t$f20,120(sp) */\n/*    1f0:\tjr\tra */\n/*    1f4:\taddiu\tsp,sp,168 */\n/*   \t... */\nvoid Hu3DCam3DToScreen(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'Hu3DCam3DToScreen': outgoing stack arguments not modelled — nothing declares the callee of the `jal` at 0x98, so how many stack words it takes is unknown, and this compiler's local area starts past them\");\n}\n",
+        "source": "/* asmlift could not decompile 'Hu3DCam3DToScreen' — lift: cannot lift 'Hu3DCam3DToScreen': `guLookAtF` is declared so that its parameter 2 is 'float' after an argument that is not floating, which this ABI passes in general argument words, and a float in a general register is not modelled */\n/* original assembly: */\n/*   target.o:     file format elf32-tradbigmips */\n/*   Disassembly of section .text: */\n/*   00000000 <Hu3DCam3DToScreen>: */\n/*      0:\taddiu\tsp,sp,-168 */\n/*      4:\tsw\tra,116(sp) */\n/*      8:\tsw\ts2,112(sp) */\n/*      c:\tsw\ts1,108(sp) */\n/*     10:\tsw\ts0,104(sp) */\n/*     14:\tsdc1\t$f30,160(sp) */\n/*     18:\tsdc1\t$f28,152(sp) */\n/*     1c:\tsdc1\t$f26,144(sp) */\n/*     20:\tsdc1\t$f24,136(sp) */\n/*     24:\tsdc1\t$f22,128(sp) */\n/*     28:\tsdc1\t$f20,120(sp) */\n/*     2c:\tmove\ts1,a1 */\n/*     30:\tmove\ts2,a2 */\n/*     34:\tsll\ta0,a0,0x10 */\n/*     38:\tsra\ta0,a0,0x10 */\n/*     3c:\tsll\ts0,a0,0x3 */\n/*     40:\taddu\ts0,s0,a0 */\n/*     44:\tsll\ts0,s0,0x2 */\n/*     48:\tsubu\ts0,s0,a0 */\n/*     4c:\tsll\ts0,s0,0x4 */\n/*     50:\tlui\tv0,0x0 */\n/*     54:\tlw\tv0,0(v0) */\n/*     58:\taddu\ts0,s0,v0 */\n/*     5c:\tlwc1\t$f0,28(s0) */\n/*     60:\tswc1\t$f0,16(sp) */\n/*     64:\tlwc1\t$f0,32(s0) */\n/*     68:\tswc1\t$f0,20(sp) */\n/*     6c:\tlwc1\t$f0,36(s0) */\n/*     70:\tswc1\t$f0,24(sp) */\n/*     74:\tlwc1\t$f0,40(s0) */\n/*     78:\tswc1\t$f0,28(sp) */\n/*     7c:\tlwc1\t$f0,44(s0) */\n/*     80:\tswc1\t$f0,32(sp) */\n/*     84:\tlwc1\t$f0,48(s0) */\n/*     88:\tswc1\t$f0,36(sp) */\n/*     8c:\tlw\ta1,16(s0) */\n/*     90:\tlw\ta2,20(s0) */\n/*     94:\tlw\ta3,24(s0) */\n/*     98:\tjal\t0 <Hu3DCam3DToScreen> */\n/*     9c:\taddiu\ta0,sp,40 */\n/*     a0:\tlwc1\t$f30,0(s1) */\n/*     a4:\tlwc1\t$f28,4(s1) */\n/*     a8:\tlwc1\t$f2,8(s1) */\n/*     ac:\tlwc1\t$f0,16(s0) */\n/*     b0:\tsub.s\t$f30,$f30,$f0 */\n/*     b4:\tlwc1\t$f0,20(s0) */\n/*     b8:\tsub.s\t$f28,$f28,$f0 */\n/*     bc:\tlwc1\t$f0,24(s0) */\n/*     c0:\tsub.s\t$f2,$f2,$f0 */\n/*     c4:\tlwc1\t$f24,40(sp) */\n/*     c8:\tmul.s\t$f24,$f30,$f24 */\n/*     cc:\tlwc1\t$f0,56(sp) */\n/*     d0:\tmul.s\t$f0,$f28,$f0 */\n/*     d4:\tadd.s\t$f24,$f24,$f0 */\n/*     d8:\tlwc1\t$f0,72(sp) */\n/*     dc:\tmul.s\t$f0,$f2,$f0 */\n/*     e0:\tadd.s\t$f24,$f24,$f0 */\n/*     e4:\tlwc1\t$f22,44(sp) */\n/*     e8:\tmul.s\t$f22,$f30,$f22 */\n/*     ec:\tlwc1\t$f0,60(sp) */\n/*     f0:\tmul.s\t$f0,$f28,$f0 */\n/*     f4:\tadd.s\t$f22,$f22,$f0 */\n/*     f8:\tlwc1\t$f0,76(sp) */\n/*     fc:\tmul.s\t$f0,$f2,$f0 */\n/*    100:\tadd.s\t$f22,$f22,$f0 */\n/*    104:\tlwc1\t$f20,48(sp) */\n/*    108:\tmul.s\t$f20,$f30,$f20 */\n/*    10c:\tlwc1\t$f0,64(sp) */\n/*    110:\tmul.s\t$f0,$f28,$f0 */\n/*    114:\tadd.s\t$f20,$f20,$f0 */\n/*    118:\tlwc1\t$f0,80(sp) */\n/*    11c:\tmul.s\t$f2,$f2,$f0 */\n/*    120:\tadd.s\t$f20,$f20,$f2 */\n/*    124:\tlwc1\t$f12,80(s0) */\n/*    128:\tlui\tat,0x4000 */\n/*    12c:\tmtc1\tat,$f26 */\n/*    130:\tnop */\n/*    134:\tjal\t0 <Hu3DCam3DToScreen> */\n/*    138:\tdiv.s\t$f12,$f12,$f26 */\n/*    13c:\tmov.s\t$f28,$f0 */\n/*    140:\tlwc1\t$f12,80(s0) */\n/*    144:\tjal\t0 <Hu3DCam3DToScreen> */\n/*    148:\tdiv.s\t$f12,$f12,$f26 */\n/*    14c:\tdiv.s\t$f30,$f28,$f0 */\n/*    150:\tmul.s\t$f30,$f30,$f20 */\n/*    154:\tlui\tat,0x3faa */\n/*    158:\tori\tat,at,0xaaab */\n/*    15c:\tmtc1\tat,$f0 */\n/*    160:\tnop */\n/*    164:\tmul.s\t$f30,$f30,$f0 */\n/*    168:\tlwc1\t$f12,80(s0) */\n/*    16c:\tjal\t0 <Hu3DCam3DToScreen> */\n/*    170:\tdiv.s\t$f12,$f12,$f26 */\n/*    174:\tmov.s\t$f28,$f0 */\n/*    178:\tlwc1\t$f12,80(s0) */\n/*    17c:\tjal\t0 <Hu3DCam3DToScreen> */\n/*    180:\tdiv.s\t$f12,$f12,$f26 */\n/*    184:\tdiv.s\t$f28,$f28,$f0 */\n/*    188:\tmul.s\t$f28,$f28,$f20 */\n/*    18c:\tneg.s\t$f0,$f30 */\n/*    190:\tlui\tat,0x4320 */\n/*    194:\tmtc1\tat,$f2 */\n/*    198:\tnop */\n/*    19c:\tdiv.s\t$f0,$f2,$f0 */\n/*    1a0:\tmul.s\t$f24,$f24,$f0 */\n/*    1a4:\tadd.s\t$f24,$f24,$f2 */\n/*    1a8:\tswc1\t$f24,0(s2) */\n/*    1ac:\tlui\tat,0x42f0 */\n/*    1b0:\tmtc1\tat,$f2 */\n/*    1b4:\tnop */\n/*    1b8:\tdiv.s\t$f0,$f2,$f28 */\n/*    1bc:\tmul.s\t$f22,$f22,$f0 */\n/*    1c0:\tadd.s\t$f22,$f22,$f2 */\n/*    1c4:\tswc1\t$f22,4(s2) */\n/*    1c8:\tlw\tra,116(sp) */\n/*    1cc:\tlw\ts2,112(sp) */\n/*    1d0:\tlw\ts1,108(sp) */\n/*    1d4:\tlw\ts0,104(sp) */\n/*    1d8:\tldc1\t$f30,160(sp) */\n/*    1dc:\tldc1\t$f28,152(sp) */\n/*    1e0:\tldc1\t$f26,144(sp) */\n/*    1e4:\tldc1\t$f24,136(sp) */\n/*    1e8:\tldc1\t$f22,128(sp) */\n/*    1ec:\tldc1\t$f20,120(sp) */\n/*    1f0:\tjr\tra */\n/*    1f4:\taddiu\tsp,sp,168 */\n/*   \t... */\nvoid Hu3DCam3DToScreen(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'Hu3DCam3DToScreen': `guLookAtF` is declared so that its parameter 2 is 'float' after an argument that is not floating, which this ABI passes in general argument words, and a float in a general register is not modelled\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -5982,7 +5982,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'Hu3DCam3DToScreen': outgoing stack arguments not modelled — nothing declares the callee of the `jal` at 0x98, so how many stack words it takes is unknown, and this compiler's local area s"
+          "lift: cannot lift 'Hu3DCam3DToScreen': `guLookAtF` is declared so that its parameter 2 is 'float' after an argument that is not floating, which this ABI passes in general argument words, and a float in a ge"
         ]
       },
       "m2c": {
@@ -6255,7 +6255,7 @@
             "withheld": 2
           }
         },
-        "rankSeconds": 1.05,
+        "rankSeconds": 1.23,
         "withheldCandidates": [
           {
             "variations": [
@@ -6485,7 +6485,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.32,
+        "rankSeconds": 0.44,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "struct Struct0 { s32 field_0; u8 _pad0[1]; u8 field_5; u8 _pad1[6]; s32 field_12; };\ns32 HuMemUsedMemorySizeGet(struct Struct0 *a0) {\n    struct Struct0 *v0;\n    s32 result;\n    v0 = a0;\n    result = 0;\n    do {\n        if (v0->field_5 == 1) result = result + v0->field_0;\n        v0 = (struct Struct0 *)v0->field_12;\n    } while (v0 != a0);\n    return result;\n}\n",
@@ -6641,7 +6641,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.18,
+        "rankSeconds": 0.15,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void HuPrcChildUnlink(s32 *process) {\n    if (process[3] != 0) {\n        if (process[4] != 0) ((s32 *)process[4])[5] = process[5];\n        if (process[5] != 0) {\n            ((s32 *)process[5])[4] = process[4];\n        } else {\n            ((s32 *)process[3])[2] = process[4];\n        }\n        process[3] = 0;\n    }\n}\n",
@@ -6839,7 +6839,7 @@
             "candidates": 16
           }
         },
-        "rankSeconds": 0.98,
+        "rankSeconds": 1.07,
         "symbolsUsed": [
           {
             "name": "HuMemAlloc",
@@ -7005,7 +7005,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.12,
+        "rankSeconds": 0.11,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void UnlinkProcess(s32 *a0, s32 *a1) {\n    if (a1[0] != 0) ((s32 *)a1[0])[1] = a1[1];\n    if (a1[1] != 0) {\n        *(s32 *)a1[1] = a1[0];\n    } else {\n        *a0 = a1[0];\n    }\n}\n",

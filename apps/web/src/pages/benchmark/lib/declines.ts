@@ -335,13 +335,16 @@ export const DECLINE_CLASSES: DeclineClass[] = [
     // float load or store both FPU frontends build (frontend/fpu.ts `fpMemoryOp`) at the other
     // precision, or storing an integer word an FPU register holds; that load or store moving a float
     // through a frame slot, which the slot model does not hold (PowerPC `fpMemory`, MIPS
-    // `fpAddress`), or saving a callee-saved FPR there in the prologue, which the register save model
-    // does not; a float load from where a compiler keeps its literals (`.rodata`, `.sdata2`, or a
+    // `fpAddress`), or saving a callee-saved FPR there in the prologue before a write the save model
+    // cannot pair (frontend/ppc.ts `saveFpr`, frontend/mips.ts `emitFpMemory`); a float that may be
+    // the argument of a call nothing declares, a float a declaration places in general words or with
+    // no FPU home, and a float argument or return of the other precision (frontend/call-plan.ts
+    // `lower`, proto.ts `fpuCallArgs`); a float load from where a compiler keeps its literals (`.rodata`, `.sdata2`, or a
     // symbol no table places), which may be a literal no C object names; and the verifier
     // refusing a float element of an array whose element is no such float (ir/verify.ts
     // `verifyFloatElement`: a member of a struct-array element).
     pattern:
-      /a float in a frame slot is not modelled|saves the callee-saved |loads a float from |as no element of a f(32|64) array|unmodelled floating-point instruction|-byte float in a function that computes in|stores an FPU register that holds|hands back as bits in a general register|returns a float on one path|floating-point argument|the floating-point registers a call|both single and double precision|and it holds (an integer word|a float)|is handed (an integer word|a float)|an FPU register holds a float or an integer word|a float reaches the integer file|the float return register|condition code no compare|a compare in its delay slot|'cror' at|copy of the condition register|operands of an 'fcmpu'|'fctiwz' leaves that half/,
+      /a float in a frame slot is not modelled|saves the callee-saved |loads a float from |as no element of a f(32|64) array|unmodelled floating-point instruction|-byte float in a function that computes in|stores an FPU register that holds|hands back as bits in a general register|returns a float on one path|floating-point argument|may hold a float argument of|is declared so that|has no floating-point (return )?home here|in a function that computes in both precisions|is declared to take a float, and a parameter beside it|a conversion between the precisions is not modelled|and its register holds an integer word|both single and double precision|and it holds (an integer word|a float)|is handed (an integer word|a float)|an FPU register holds a float or an integer word|a float reaches the integer file|the float return register|condition code no compare|a compare in its delay slot|'cror' at|copy of the condition register|operands of an 'fcmpu'|'fctiwz' leaves that half/,
   },
   {
     // UNINHABITED AT THE SOURCE NOW, RATHER THAN BY ARRAY ORDER. Until `fpReg` landed, all 13

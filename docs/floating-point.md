@@ -116,8 +116,8 @@ table, whose biggest is 171. (The denominators are not the same and must not be 
 `glabel`-delimited functions in the three MIPS `asm/` trees. The comparison is of magnitudes.)
 
 But **87% of the 7,371 also contain a `jal` or `jalr`**, and the MIPS frontend refuses a call in a
-function that names an FPU register — `grep -n "the floating-point registers a call"
-packages/core/src/frontend/mips.ts` — so an FP model _alone_ reaches **950 = 39 per 1,000**. For
+function that names an FPU register (a refusal since replaced by the declared call contract below)
+— so an FP model _alone_ reaches **950 = 39 per 1,000**. For
 scale, the 64-bit gap a round built in September is 1.8 per 1,000 of the same remaining work.
 
 **So: a float across a MIPS call gates floating point.** Board 004 put calls first from the other
@@ -328,9 +328,9 @@ are all synthetic — `fadd`, `fsub`, `fmul` and `fdiv` on ido7.1, gcc2.7.2kmc a
 
 **§5's ordering held for MIPS remaining work and not for this.** Every MIPS row that declines on the
 FPU in the corpus is a leaf, and PowerPC calls are modelled, so 58 of the 69 are reachable with no call
-work. What bounds the PowerPC half is a refusal of this layer's own: a function that computes on a
-float and makes a call refuses, because which FPRs a callee reads, returns in and destroys is not
-modelled. MIPS refuses the same way, on any FPU register in a function that makes a call.
+work. What bounded the PowerPC half was a refusal of this layer's own: a function that computed on a
+float and made a call refused, because which FPRs a callee reads, returns in and destroys was not
+modelled. It is now, for a declared callee (**The floating-point registers across a call**, below).
 
 **The layer after it was 32-bit FP load and store** (`lwc1`/`swc1`, `lfs`/`stfs`), decoded on both
 ISAs (below): the second count above, 15 rows, 6 of which m2c matches, real rows among them. §3 is the warning that comes with it — the type
@@ -475,8 +475,8 @@ const float fsk[4]` read `fsk[3]` for the same reason (`l O .rodata` under a pla
 marks its `.sdata2` `lbl_N` literals local too); and every named PowerPC
 float load of a listing given with no symbol table (the playground's text input, the CLI fed
 objdump text), which refuses as a Splat name does on MIPS. No bench row has either shape (the
-ac-decomp, pikmin and marioparty4 sweeps moved 0 records). A call beside one refuses as before (`lowerJal` refuses every `jal` in a function naming
-an FPU register). Rows: `fldcp`, `flddbl`, `fldmem`, `fldglob`, `fldxyz`, `fldtw` and `fldcv` on the
+ac-decomp, pikmin and marioparty4 sweeps moved 0 records). A call beside one lifts where the callee's
+declaration states its FPRs, and refuses where a float may be an argument nothing declares (below). Rows: `fldcp`, `flddbl`, `fldmem`, `fldglob`, `fldxyz`, `fldtw` and `fldcv` on the
 three MIPS toolchains, all matching but `fldxyz` on IDO (the operand order below); `flitk` still
 declines on IDO. A float global the context declares prints bare (`gFld = gFld + a0;`), and the
 declaration the candidate is scored under (`declare.ts`) is `extern float gFld;` where every bare
@@ -538,14 +538,10 @@ is, and `lis; addi; lfs f1,52(r3); blr` is otherwise also a discarded volatile r
 `mKK_windowlight_alpha_get`). An integer or `void` return from a `()` declaration still decides
 nothing. `test/float-pointee.test.ts` and the PowerPC block of `test/fpu-lift.test.ts` pin all of it;
 the synthetic rows are `fgle`, `fcopy`, `fmember` and `fdcopy` on mwcc_242_81. Still declined on
-PowerPC: a float in a frame slot, the
-prologue save of a callee-saved FPR (mwcc's `stfd f31,K(r1)` beside `psq_st f31,K+8(r1)`, restored by
-`psq_l` + `lfd`; it refuses under its own reason, since what it lacks is the FPR save model, not slot
-SSA for floats), a float through a member a map types or a member of a struct-array element
-(`raise/struct-arrays.ts` builds those from widths), and a float load or store in a function that makes a call, which refuses
-as float arithmetic there does: a float loaded into `f1` is the callee's argument and one stored from
-`f1` after it is the callee's return, and neither is modelled. MIPS decodes its
-own the same way (above). A context's declared float member of a global is read through `float *` (`((float *)&gs)[1]`),
+PowerPC: a float in a frame slot, a float through a member a map types or a member of a struct-array
+element (`raise/struct-arrays.ts` builds those from widths), and a float load or store beside a call
+whose callee nothing declares with a typed parameter list (below). MIPS decodes its own the same way
+(above). A context's declared float member of a global is read through `float *` (`((float *)&gs)[1]`),
 not by its name.
 
 **A single literal on PowerPC is a constant pool entry.** mwcc loads every float constant out of an
@@ -559,7 +555,7 @@ entry is in read-only data, whole, with no relocation in it, the function comput
 precision, the compiler reads the literal's spelling back as the same single (measured on all three
 mwcc builds: the same 1000 patterns, 1000/1000) and the single is finite. A NaN or an infinity, a
 byte into an entry, an entry in writable data or with no object data, a double function and a
-literal beside a call refuse, each naming why. The pool NAME stays unspellable
+literal in an FPU argument register ahead of an undeclared call refuse, each naming why. The pool NAME stays unspellable
 (`frontend/reloc-symbol.ts`): the `lis` of an entry and the address an `addi` or `li @sda21` completes
 are placeholders only that `lfs` consumes, so a store into an entry, an integer load of one, its
 address passed, returned or joined, and one nothing reads still refuse with the naming policy's
@@ -644,6 +640,58 @@ conditional `__adddf3` of 2^32 that joins a 64-bit pair across the diamond, whic
 refuses), a single-precision literal word, a float loaded from or stored to memory, and a float carried to the return across an edge — the
 join of `return a < b ? b : a`, or an argument returned with no float use of its own beside one
 that has (`if (a < b) return c; return a;`).
+
+**The floating-point registers across a call.** Each target lists the FPRs a call destroys
+(`TargetDescription.fpu.callerSaved`: `f0`–`f13` on the PowerPC EABI, the even keys `$f0`–`$f18` on
+o32), and `frontend/ssa.ts` `clobberedByCall` destroys every one of them at every call, so a float
+read past a call is either the callee's return or refuses (`f0 is read on a path where a call has
+destroyed it`). What a call READS and RETURNS IN comes from the callee's declaration
+(`frontend/call-plan.ts` `plan`, `proto.ts` `fpuCallArgs`): on PowerPC the k-th floating parameter is
+`f(1+k)`, counted apart from the general words; on o32 a float is `$f12`/`$f14` only while every
+parameter before it is floating, and it shadows the general words it takes. A float return defines
+`f1`/`$f0` and leaves the integer return register destroyed. The call op names its float operands and
+result (`FLOATS_ATTR`, `floatReturn`), which `ir/verify.ts` rule 4 admits only where declared. A
+float kept across a call lives in a callee-saved FPR, which the prologue saves and the epilogue
+restores: mwcc `stfd f31,K(r1)` + `psq_st f31,K+8(r1),0,0` (restored by `psq_l` + `lfd`) or a
+`_savefpr_NN`/`_restfpr_NN` routine call, IDO and gcc `sdc1 $f20,K(sp)` (restored by `ldc1`). Each is
+read as a save by the one save model the general registers use (`frontend/ppc.ts` and
+`frontend/mips.ts` `saveInto`/`restoreFrom`), its slot 8 bytes wide and keyed by the form that filled
+it, where it stores a callee-saved FPR still holding the caller's value through the stack pointer;
+it emits nothing. A save over a word another save already holds (a `stw` over the second half of an
+`stfd` save) refuses at that save. A restore must reload the slot its register was saved into, in that
+form; a restored value is never read, and a write to a saved register, general or FPU, that reaches a
+return with no restore after it refuses (`refuseSavedRegisterLeaks`). The paired single holds only ps0,
+as a single: its save counts only beside a double save of the same register, and its `psq_l` is a
+write, so the double's reload must come after it.
+The restore's `lfd`/`ldc1` states no precision. Rows: `fcdarg`, `fcdret`, `fckeep` and `fcund` on
+mwcc_242_81, mwcc_233_163n, mwcc_247_107, ido7.1, gcc2.7.2 and gcc2.7.2kmc; `test/fpu-call.test.ts`
+pins each shape and its NaN-aware host differential.
+
+What still refuses, each under its own reason: a float that may be the argument of a call nothing
+declares with a typed parameter list (an undeclared callee, a count, a variadic one, an indirect
+call), wherever an FPU argument register holds a value the function or an earlier call wrote, asked
+on every target with an FPU (PowerPC `g(h())` with `float h(void)` declared is `bl h; bl g`, f1
+holding h's float and named nowhere), or may still hold the entry's, asked in every function that
+names an FPU register or whose own declaration declares a floating parameter (`void f(float x){
+g(x); }` is `bl g` alone, and names none) — all refusing as `f1 may hold a float argument of 'g',
+which nothing declares …`; pikmin's
+`act__17TaiRotatingActionFR4Teki` loads its float into `f1` ahead of the `bl`, and lifted undeclared
+it would drop it; a float the declaration places in general words (o32's float after an integer,
+after the hidden struct-return pointer, or beside a by-value struct), a `long double`, and a float
+returned through memory or in a struct; a declared precision other than the function's (no
+conversion between the precisions is modelled); a call to the function itself whose declared
+argument order is not the order its definition prints (PowerPC's `float rec(float x, int n)` prints
+in its declared order where the declaration decides it, `frontend/fpu.ts` `spellingRank`; printed
+`rec(s32 a0, float a1)`, its call `rec(x, n)` would hand each argument to the other's parameter:
+`call-arity.ts` `refuseCallsToItselfOutOfOrder`); a write to a callee-saved FPR the prologue did not
+save, which the caller sees (`fmr f31,f1; bl g` with no `stfd f31`, hand asm: the FPU's callee-saved
+half is in the live-in model's unsaved side, `frontend/ssa.ts` `registerLiveIns`, and refuses as an
+unsaved GPR's write does); a read of an FPU argument register past the ones the function's own
+declaration can fill (`void h(void){ float x; gv(x); }` is `bl gv` with f1 untouched, which would
+lift `void h(float a0)`: `proto.ts` `ownFpuArgumentRegisters`, `LiveInModel.fpuArgsPastOwn`); and
+agbcc, whose floats travel in general registers and are §6's helper calls. A PowerPC return reads r3
+only where a value this function named may reach it (`holdsValue`, as MIPS asks of `v0`): a
+float-returning call destroys r3, and past it on every path the function returns nothing.
 
 **The crossings on an FPU.** The MIPS frontend decodes `trunc.w.{s,d}`, `cvt.{s,d}.w`, `mfc1`/`mtc1` of
 an integer word and `c.{eq,lt,le}.{s,d}` with `bc1t`/`bc1f`; PowerPC decodes `fcmpo`/`fcmpu` with the

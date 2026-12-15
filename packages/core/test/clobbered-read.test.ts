@@ -61,6 +61,31 @@ describe('what a call clobbers', () => {
     expect(clobberedByCall(ARMV4T_AGBCC).some((r) => r.startsWith('f'))).toBe(false);
   });
 
+  // EVERY CALLER-SAVED FPR, not only the argument and return ones: mwcc keeps a float in f0 and
+  // f9..f13 as freely as in f1, and IDO, gcc 2.7.2 and KMC in $f2..$f10, $f16 and $f18. A read of one
+  // past a call would otherwise resolve to its value before the call. The callee-saved ones are not.
+  test("the FPU's whole caller-saved file is in it, and its callee-saved file is not", () => {
+    const ppc = clobberedByCall(PPC_MWCC);
+    for (let i = 0; i < 14; i++) {
+      expect(ppc).toContain(`f${i}`);
+    }
+    for (let i = 14; i < 32; i++) {
+      expect(ppc).not.toContain(`f${i}`);
+    }
+    for (const t of [MIPS_IDO, MIPS_GCC]) {
+      const o32 = clobberedByCall(t);
+      expect(o32).toEqual(expect.arrayContaining(['$f0', '$f2', '$f4', '$f10', '$f12', '$f14', '$f16', '$f18']));
+      for (const r of ['$f20', '$f22', '$f24', '$f26', '$f28', '$f30']) {
+        expect(o32).not.toContain(r);
+      }
+    }
+  });
+
+  test('a target whose FPU passes a float in a register it does not call caller-saved is refused', () => {
+    const fpu = { ...PPC_MWCC.fpu!, callerSaved: PPC_MWCC.fpu!.callerSaved.filter((r) => r !== 'f2') };
+    expect(() => clobberedByCall({ ...PPC_MWCC, fpu })).toThrow(/passes arguments in f2/);
+  });
+
   // OFF THE REGISTRY, not off a hand-picked list. The guard exists so a target that spells a
   // register differently in its two lists cannot silently stop refusing, and a list someone has to
   // remember to extend is the weaker half of that: `MIPS_GCC` was the fourth description and was

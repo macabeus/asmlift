@@ -14,8 +14,16 @@ export type Ty = 'f' | 's' | 'u';
 export const tyOf = (t: IrType): Ty => (t.kind === 'float' ? 'f' : t.kind === 'int' && !t.signed ? 'u' : 's');
 export const asTy = (v: number, t: Ty): number => (t === 'f' ? f(v) : t === 'u' ? v >>> 0 : v | 0);
 
-/** Run `sfn` on `args`. Throws on any node it does not model, so a shape it cannot judge is loud. */
-export function run(sfn: SFn, args: number[]): number {
+/** A callee the run calls by name: what it returns, and the type it returns it as. */
+export interface HostCallee {
+  readonly ty: Ty;
+  readonly f: (...args: number[]) => number;
+}
+
+/** Run `sfn` on `args`, calling each named callee from `callees` with its arguments as their
+ *  expressions evaluate (a float as the float, an integer as its 32 bits). Throws on any node it does
+ *  not model, so a shape it cannot judge is loud. */
+export function run(sfn: SFn, args: number[], callees: Readonly<Record<string, HostCallee>> = {}): number {
   const types = new Map<string, Ty>([...sfn.params, ...sfn.locals].map((d) => [d.name, tyOf(d.type)]));
   const env = new Map<string, number>(sfn.params.map((p, i) => [p.name, asTy(args[i], tyOf(p.type))]));
   let steps = 0;
@@ -120,6 +128,13 @@ export function run(sfn: SFn, args: number[]): number {
             throw new Error(`unmodelled operator ${e.op}`);
         }
       }
+      case 'call': {
+        const callee = typeof e.fn === 'string' && Object.hasOwn(callees, e.fn) ? callees[e.fn] : undefined;
+        if (callee === undefined) {
+          throw new Error(`unmodelled call to ${typeof e.fn === 'string' ? e.fn : 'an address'}`);
+        }
+        return { v: asTy(callee.f(...e.args.map((a) => ev(a).v)), callee.ty), t: callee.ty };
+      }
       default:
         throw new Error(`unmodelled expression ${e.k}`);
     }
@@ -173,6 +188,9 @@ export function run(sfn: SFn, args: number[]): number {
             throw new Error('a float function returned nothing');
           }
           return { ret: asTy(ev(s.value).v, tyOf(sfn.retType)) };
+        case 'exprstmt':
+          ev(s.value);
+          break;
         case 'break':
           return 'break';
         case 'continue':

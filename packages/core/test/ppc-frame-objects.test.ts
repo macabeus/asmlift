@@ -330,12 +330,14 @@ describe('what the local area refuses', () => {
   });
 
   test('a floating parameter is no by-value copy, and keeps its own refusal', () => {
-    expect(() =>
-      lift('f', frame(['addi    r3,r1,8', 'bl fill', 'li      r3,1', 'bl fl', 'lwz     r3,8(r1)', ...tail]), {
-        ...PROTOS,
-        fl: { params: ['s32', 'f32'], returnsVoid: true },
-      }),
-    ).toThrow(/'fl' is declared to take f32 as its parameter 2, which travels in the FPU's registers/);
+    expect(
+      () =>
+        lift('f', frame(['addi    r3,r1,8', 'bl fill', 'li      r3,1', 'bl fl', 'lwz     r3,8(r1)', ...tail]), {
+          ...PROTOS,
+          fl: { params: ['s32', 'f32'], returnsVoid: true },
+        }),
+      // declared, its f32 travels in f1, which the earlier call to `fill` destroyed
+    ).toThrow(/f1 is read on a path where a call has destroyed it/);
   });
 
   test('a branch out of the function: a tail call takes the caller-owned words as its own arguments', () => {
