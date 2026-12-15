@@ -6,6 +6,7 @@ import { type IrType, type StructField, T } from './ir/types';
 import {
   type AggregateLayout,
   type AggregateMember,
+  type DeclaredArgRegister,
   type DeclaredArgs,
   type FloatWidth,
   type FnProto,
@@ -20,6 +21,7 @@ import {
   ownArgumentWords,
   ownLeadingWordParams,
   paramClassOf,
+  separateFileParams,
   wordsOf,
 } from './proto';
 import type { TargetDescription } from './target';
@@ -301,16 +303,33 @@ export function ownArgumentWordsOn(
   p: FnProto | undefined,
   target: TargetDescription,
 ): number | undefined {
-  const registerReturn = declaresAggregateReturn(p) && returnsInMemory(returnedAggregate(p!), target) === false;
-  return ownArgumentWords(name, p, target, registerReturn);
+  return ownArgumentWords(name, p, target, returnsAggregateInRegisters(p, target));
+}
+
+/** Whether `p` declares a struct or union return that `target`'s rule hands back in registers, so
+ *  that no hidden pointer takes an argument register ahead of its parameters. False where `p`
+ *  returns no aggregate, and where the rule puts it in memory or cannot say (`returnsInMemory`):
+ *  the one test every reader of "is there a hidden pointer" asks. */
+export function returnsAggregateInRegisters(p: FnProto | undefined, target: TargetDescription): boolean {
+  return declaresAggregateReturn(p) && returnsInMemory(returnedAggregate(p!), target) === false;
+}
+
+/** The register each parameter of the own declaration `p` takes where the two files count
+ *  independently (`proto.ts` `separateFileParams`), with the hidden pointer a struct return may put
+ *  ahead of them decided by this target's rule: mwcc's struct of 8 bytes or less comes back in r3
+ *  or r3:r4 and leaves r3 to the first integer parameter. */
+export function separateFileParamsOn(
+  p: FnProto | undefined,
+  target: TargetDescription,
+): DeclaredArgRegister[] | undefined {
+  return separateFileParams(p, returnsAggregateInRegisters(p, target));
 }
 
 /** The first argument registers that surely hold one of the function's own word parameters
  *  (`proto.ts` `ownLeadingWordParams`), with the hidden pointer decided by this target's rule as
  *  {@link ownArgumentWordsOn} decides it. */
 export function ownLeadingWordParamsOn(name: string, p: FnProto | undefined, target: TargetDescription): number {
-  const registerReturn = declaresAggregateReturn(p) && returnsInMemory(returnedAggregate(p!), target) === false;
-  return ownLeadingWordParams(name, p, target, registerReturn);
+  return ownLeadingWordParams(name, p, target, returnsAggregateInRegisters(p, target));
 }
 
 /** Whether a function declared to return `layout` by value hands it back through memory — so its

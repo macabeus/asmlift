@@ -40,6 +40,8 @@
 // names the parameters from its own spec, so it asks only for the locals' role names. The Pascal
 // backend applies none: its identifiers are case-insensitive, so the collision check over the
 // printed text would not hold.
+import type { IrType } from '../ir/types';
+import { declaredSigned, declaredWidth, isFloatingSpelling } from '../proto';
 import {
   type Expr,
   type Loop,
@@ -161,7 +163,7 @@ export interface NamePolicy {
 function proposed(fn: SFn, policy: NamePolicy): Proposal[] {
   const out: Proposal[] = [];
   const names = fn.paramNames;
-  if (names !== undefined && names.length === fn.params.length) {
+  if (names !== undefined && names.length === fn.params.length && pairsWithDeclaration(fn)) {
     fn.params.forEach((p, k) => {
       if (names[k] !== p.name) {
         out.push({ from: p.name, to: [names[k]] });
@@ -176,6 +178,66 @@ function proposed(fn: SFn, policy: NamePolicy): Proposal[] {
     out.push({ from: roles.result, to: ['result'] });
   }
   return out;
+}
+
+/** Whether the declaration's parameters (`SFn.paramTypes`) pair with the lifted ones one to one, in
+ *  order, FILE BY FILE: as many, and each lifted float a declared one and each other lifted
+ *  parameter no declared float. Under the EABI the lift takes the declaration's order only where
+ *  the registers agree with it (frontend/fpu.ts `fpuArgSlots`), and keeps the integers first
+ *  otherwise, so a mixed declaration the lift did not follow pairs a float with an integer here.
+ *  True where no types are carried: the names were then checked to be words only upstream
+ *  (proto-context.ts `withOwnParamNames`). */
+export function pairsWithDeclaration(fn: Pick<SFn, 'params' | 'paramTypes'>): boolean {
+  const types = fn.paramTypes;
+  return (
+    types === undefined ||
+    (types.length === fn.params.length &&
+      fn.params.every((p, k) => (p.type.kind === 'float') === isFloatingSpelling(types[k])))
+  );
+}
+
+/** C's own integer spellings, which every unit declares: the only declared types printed in place of
+ *  the lifted one, so the signature names nothing the candidate's preamble may not. */
+const KEYWORD_INTEGER = /^(?:(?:signed|unsigned|char|short|int|long)\s+)*(?:signed|unsigned|char|short|int|long)$/;
+
+/** THE DECLARED TYPE parameter `k` prints as, or undefined to print the lifted one. A unit that
+ *  declares the function refuses a definition whose parameter is another type, even of one width
+ *  and sign: mwcc reads `int` and `long` as two, so where the unit's `s32` is a `long`
+ *  (ac-decomp's), `float f(float x, s32 n)` against `float f(float, int);` is a redeclaration.
+ *  Spelled as declared only where it is the SAME TYPE TO THE BODY, so no expression over it
+ *  changes meaning:
+ *   - the declaration pairs file by file (`pairsWithDeclaration`);
+ *   - the lifted parameter is an integer, and the declared type a C keyword spelling
+ *     (`KEYWORD_INTEGER`, no qualifier) of the same width and signedness — a narrower or
+ *     other-signed declared type would make the body read another value, and keeps the lifted type,
+ *     which in that unit stays a loud redeclaration;
+ *   - the body takes no address of it: `int *` and `long *` are two pointer types. */
+export function declaredParamSpelling(fn: SFn, k: number): string | undefined {
+  const p = fn.params[k];
+  const t = p === undefined || !pairsWithDeclaration(fn) ? undefined : sameIntegerSpelling(fn.paramTypes?.[k], p.type);
+  return t === undefined || [...walkExprs(fn.body)].some((e) => e.k === 'addr' && e.name === p.name) ? undefined : t;
+}
+
+/** THE DECLARED TYPE THE RETURN prints as (`SFn.ownReturnType`), or undefined to print the lifted
+ *  one. The same redeclaration as a parameter's (mwcc refuses `long g(float x)` against
+ *  `int g(float x);`), closed under the same rule: a C keyword integer of the lifted width and
+ *  signedness, so `return e;` converts `e` to the same value. A return has no address and no
+ *  position to pair, so neither of the parameter's other two checks applies. */
+export function declaredReturnSpelling(fn: SFn): string | undefined {
+  return sameIntegerSpelling(fn.ownReturnType, fn.retType);
+}
+
+/** `declared`, normalised, where it is a C keyword integer (`KEYWORD_INTEGER`, no qualifier) of
+ *  `lifted`'s width and signedness, else undefined. */
+function sameIntegerSpelling(declared: string | undefined, lifted: IrType): string | undefined {
+  const t = declared?.trim().replace(/\s+/g, ' ');
+  return t === undefined ||
+    lifted.kind !== 'int' ||
+    !KEYWORD_INTEGER.test(t) ||
+    declaredWidth(t) !== lifted.width ||
+    declaredSigned(t) !== lifted.signed
+    ? undefined
+    : t;
 }
 
 /** `fn` with its parameters and locals printed under the names this module gives them, or `fn`

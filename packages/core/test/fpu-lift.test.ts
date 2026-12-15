@@ -8,6 +8,7 @@
 // positive case below would be that, or a decline, without the homes. Toolchain-free.
 import { describe, expect, test } from 'vitest';
 
+import { bindSpecParams } from '../src/backend/cpp';
 import { parseAsmData } from '../src/frontend/asmdata';
 import {
   type HomeTouch,
@@ -26,6 +27,7 @@ import { type Fn, type Op, type Value, mkOp, mkValue } from '../src/ir/core';
 import { parse } from '../src/ir/parse';
 import { T } from '../src/ir/types';
 import { verify } from '../src/ir/verify';
+import type { SFn } from '../src/l3/ast';
 import { decompile, raiseRecovered } from '../src/pipeline';
 import { globalsFromContext, ownContextEntry, prototypesFromContext } from '../src/proto-context';
 import { MIPS_GCC, MIPS_IDO, PPC_MWCC, TOOLCHAIN_TARGETS, type TargetDescription, targetFor } from '../src/target';
@@ -522,6 +524,155 @@ describe('an unread argument keeps its slot, in the file the ABI puts it in', ()
     const src = lift(sym, asm, target);
     expect(src).toContain(signature);
     expect(src).toContain(body);
+  });
+});
+
+// THE EABI ORDER BY THE OWN DECLARATION (frontend/fpu.ts `fpuArgSlots`). The two files count
+// independently, so the bytes leave the interleaving open; the function's own declaration closes
+// it where the registers agree with it. Compiled with mwcc_242_81 (`-O4,p -fp hardware`) from
+//   float fi(float x, int n) { return n ? x : -x; }
+//   float mixi(int a, float x, int b, float y) { return a > b ? x : y; }
+//   float sel3(float x, float y, int n) { return n ? x : y; }
+//   float fa(float x, int n) { return n ? x + x : x; }
+//   int gi(float x, float y, int n) { return x > y ? n : -n; }
+const MWCC_DECLARED = `00000000 <fi>:
+   0:\tcmpwi   r3,0
+   4:\tbnelr
+   8:\tfneg    f1,f1
+   c:\tblr
+
+00000010 <mixi>:
+  10:\tcmpw    r3,r4
+  14:\tbgtlr
+  18:\tfmr     f1,f2
+  1c:\tblr
+
+00000020 <sel3>:
+  20:\tcmpwi   r3,0
+  24:\tbnelr
+  28:\tfmr     f1,f2
+  2c:\tblr
+
+00000030 <fa>:
+  30:\tcmpwi   r3,0
+  34:\tbeqlr
+  38:\tfadds   f1,f1,f1
+  3c:\tblr
+
+00000040 <gi>:
+  40:\tfcmpo   cr0,f1,f2
+  44:\tbgtlr
+  48:\tneg     r3,r3
+  4c:\tblr
+`;
+
+describe("EABI: the parameters in their own declaration's order", () => {
+  const ppc = (sym: string, own?: string) =>
+    decompile(sym, MWCC_DECLARED, PPC_MWCC, {
+      ...(own ? { ownContextProto: ownContextEntry(prototypesFromContext(own, 'c', { names: true }), sym) } : {}),
+    }).source;
+
+  // …and, the order agreeing, the declaration's names and its `int` print too (mwcc reads `int`
+  // and `long` as two types, and a unit's `s32` may be either)
+  test.each([
+    ['a float before an int', 'fi', 'float fi(float x, int n);', 'float fi(float x, int n)'],
+    [
+      'interleaved',
+      'mixi',
+      'float mixi(int a, float x, int b, float y);',
+      'float mixi(int a, float x, int b, float y)',
+    ],
+    [
+      'a trailing float the body does not read',
+      'fi',
+      'float fi(float x, int n, float y);',
+      'float fi(float a0, s32 a1)',
+    ],
+    [
+      'an unread float hole before an int',
+      'sel3',
+      'float sel3(float x, float y, int n);',
+      'float sel3(float x, float y, int n)',
+    ],
+  ])('%s', (_label, sym, own, signature) => {
+    expect(ppc(sym, own)).toContain(signature);
+  });
+
+  // …and the declared return, under the same rule as an integer parameter (l3/names.ts
+  // `declaredReturnSpelling`): `long gi(...)` is the same redeclaration as a `long` parameter
+  test('an integer return as its declaration spells it', () => {
+    expect(ppc('gi', 'int gi(float x, float y, int n);')).toContain('int gi(float x, float y, int n)');
+    expect(ppc('gi', 'unsigned int gi(float x, float y, int n);')).toContain('s32 gi(float x, float y, int n)');
+  });
+
+  // A struct mwcc hands back in r3 (svr4: 8 bytes or less) puts no hidden pointer ahead of the
+  // parameters, so the declaration still lays them out (aggregate.ts `separateFileParamsOn`), as
+  // the printer pairs them (proto-context.ts `pairsByPosition`). Compiled from
+  //   typedef struct { int a; } S;
+  //   S hs(float x, float y, int n) { S s; s.a = x > y ? n : -n; return s; }
+  test('a struct returned in a register leaves the declared order to the parameters', () => {
+    const asm = `00000000 <hs>:
+   0:\tfcmpo   cr0,f1,f2
+   4:\tstwu    r1,-16(r1)
+   8:\tble     10 <hs+0x10>
+   c:\tb       14 <hs+0x14>
+  10:\tneg     r3,r3
+  14:\tstw     r3,8(r1)
+  18:\taddi    r1,r1,16
+  1c:\tblr
+`;
+    const own = 'typedef struct { int a; } S;\nS hs(float x, float y, int n);';
+    const src = decompile('hs', asm, PPC_MWCC, {
+      ownContextProto: ownContextEntry(prototypesFromContext(own, 'c', { names: true }), 'hs'),
+    }).source;
+    expect(src).toContain('S hs(float x, float y, int n)');
+  });
+
+  test('without a declaration the integers come first', () => {
+    expect(ppc('fi')).toContain('float fi(s32 a0, float a1)');
+    expect(ppc('mixi')).toContain('float mixi(s32 a0, s32 a1, float a2, float a3)');
+  });
+
+  test('a declaration the registers contradict keeps the integers first, and pairs no name', () => {
+    // a second integer the body reads (r4) that the declaration has no parameter for
+    expect(ppc('mixi', 'float mixi(float x, int a, float y);')).toContain(
+      'float mixi(s32 a0, s32 a1, float a2, float a3)',
+    );
+    // a double declared where the body computes in single precision
+    expect(ppc('fa', 'float fa(double x, int n);')).toContain('float fa(s32 a0, float a1)');
+    // …where an instruction of no stated precision is the double's too
+    expect(ppc('fi', 'double fi(double x, int n);')).toContain('double fi(double x, int n)');
+  });
+
+  // The C++ backend binds its spec by FILE, then by position within it (backend/cpp.ts
+  // `bindSpecParams`), so either interleaving the lift takes binds each spec parameter to the
+  // register it arrives in.
+  test('a C++ spec binds each parameter to its register in either order', () => {
+    const spec = {
+      params: [
+        { name: 'a', type: { base: 'int', ptr: 0 } },
+        { name: 'x', type: { base: 'float', ptr: 0 } },
+        { name: 'b', type: { base: 'int', ptr: 0 } },
+        { name: 'y', type: { base: 'float', ptr: 0 } },
+      ],
+    };
+    const sfn = (own?: string) =>
+      decompile('mixi', MWCC_DECLARED, PPC_MWCC, {
+        ...(own ? { ownContextProto: ownContextEntry(prototypesFromContext(own, 'c'), 'mixi') } : {}),
+      }).sfn;
+    const regOf = (fn: SFn) => (n: string | undefined) => fn.params.findIndex((p) => p.name === n);
+    const declared = sfn('float mixi(int a, float x, int b, float y);');
+    const intFirst = sfn();
+    // declared order: r3, f1, r4, f2 are a0..a3; int-first: r3, r4, f1, f2
+    expect(bindSpecParams(spec, declared, 'separate')!.map(regOf(declared))).toEqual([0, 1, 2, 3]);
+    expect(bindSpecParams(spec, intFirst, 'separate')!.map(regOf(intFirst))).toEqual([0, 2, 1, 3]);
+  });
+
+  test('a declared parameter of another width or sign keeps the lifted type', () => {
+    expect(ppc('fi', 'float fi(float x, unsigned int n);')).toContain('float fi(float x, s32 n)');
+    expect(ppc('fi', 'float fi(float x, short n);')).toContain('float fi(float x, s32 n)');
+    expect(ppc('fi', 'typedef long s32; float fi(float x, s32 n);')).toContain('float fi(float x, s32 n)');
+    expect(ppc('fi', 'float fi(float x, const int n);')).toContain('float fi(float x, s32 n)');
   });
 });
 

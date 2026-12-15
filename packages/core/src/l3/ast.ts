@@ -630,6 +630,17 @@ export interface SFn {
    *  under these names where they pair one to one with `params` and collide with nothing
    *  (l3/names.ts). Every pass keeps naming the parameters `aN` in the tree. */
   paramNames?: readonly string[];
+  /** The types the same declaration gives its parameters, in order (proto-context.ts
+   *  `ownParamTypes`), set by the structurer from `StructureOptions.paramTypes`. An emission policy:
+   *  the names print only where these pair with `params` file by file (l3/names.ts
+   *  `pairsWithDeclaration`), and the C printer spells an integer parameter by its declared type
+   *  where that is the same type to the body (`declaredParamSpelling`). */
+  paramTypes?: readonly string[];
+  /** The return type the same function's own declaration spells (proto-context.ts
+   *  `ownReturnType`), set by the structurer from `StructureOptions.ownReturnType`. An emission
+   *  policy: the C printer spells an integer return by it where that is the same type
+   *  (l3/names.ts `declaredReturnSpelling`). */
+  ownReturnType?: string;
   /** The function's own declaration — the caller's stated entry or the context's own — returns
    *  void, set by the structurer from `StructureOptions.declaredVoid`. The lift
    *  may still return a value (the context's own entry does not bound the lift's return), and

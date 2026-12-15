@@ -122,6 +122,66 @@ describe("the declaration's parameter names", () => {
   });
 });
 
+// The declaration's TYPES (`SFn.paramTypes`): the names pair only file by file, and an integer
+// parameter prints as declared only where that is the same type to the body.
+describe("the declaration's parameter types", () => {
+  const f32 = T.f32();
+  /** `float f(float a0, s32 a1)`, or in the order `params` gives, declared `types` */
+  const mixed = (types: readonly string[], params = [f32, s32], names = ['x', 'n']): SFn => ({
+    name: 'f',
+    params: params.map((type, k) => ({ name: `a${k}`, type })),
+    locals: [],
+    retType: f32,
+    body: [{ k: 'return', value: { k: 'var', name: params[0] === f32 ? 'a0' : 'a1' } }],
+    paramNames: names,
+    paramTypes: types,
+  });
+
+  test('an int over a lifted s32 prints as declared, with the names', () => {
+    expect(cBackend.emit(mixed(['float', 'int']))).toContain('float f(float x, int n)');
+    expect(cBackend.emit(mixed(['float', 'signed long int']))).toContain('float f(float x, signed long int n)');
+  });
+
+  test('a declared type of another width or sign, a qualifier or a typedef keeps the lifted type', () => {
+    for (const t of ['unsigned int', 'short', 'char', 'const int', 's32', 'BOOL']) {
+      expect(cBackend.emit(mixed(['float', t]))).toContain('float f(float x, s32 n)');
+    }
+  });
+
+  test('a parameter whose address the body takes keeps the lifted type', () => {
+    const fn = mixed(['float', 'int']);
+    const body: Stmt[] = [
+      { k: 'exprstmt', value: { k: 'call', fn: 'g', args: [{ k: 'addr', name: 'a1' }] } },
+      ...fn.body,
+    ];
+    expect(cBackend.emit({ ...fn, body })).toContain('float f(float x, s32 n)');
+  });
+
+  // The return under the same rule (`declaredReturnSpelling`): mwcc refuses `long g(...)` against
+  // `int g(...);` as it refuses the parameter
+  test('an integer return prints as declared where that is the same type', () => {
+    const returning = (ownReturnType: string): SFn => ({
+      ...mixed(['float', 'int']),
+      retType: s32,
+      body: [{ k: 'return', value: { k: 'var', name: 'a1' } }],
+      ownReturnType,
+    });
+    expect(cBackend.emit(returning('int'))).toContain('int f(float x, int n)');
+    expect(cBackend.emit(returning('long'))).toContain('long f(float x, int n)');
+    for (const t of ['unsigned int', 'unsigned char', 'const int', 's32', 'void', 'float']) {
+      expect(cBackend.emit(returning(t))).toContain('s32 f(float x, int n)');
+    }
+  });
+
+  test('a declaration that does not pair file by file names and types nothing', () => {
+    // the lift kept the integers first against a float-first declaration
+    expect(cBackend.emit(mixed(['float', 'int'], [s32, f32]))).toContain('float f(s32 a0, float a1)');
+    expect(cBackend.emit(mixed(['float', 'int', 'int'], [f32, s32], ['x', 'n']))).toContain(
+      'float f(float a0, s32 a1)',
+    );
+  });
+});
+
 // Role names: `i`/`j`/`k` for a loop's counter by how many counted loops enclose it, and `result`
 // for the one local every return returns.
 describe('role names', () => {

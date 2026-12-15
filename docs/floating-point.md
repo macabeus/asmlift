@@ -576,13 +576,19 @@ records it nonmatch 10/39 for a context reason, not a lift one. Its row is assem
 There mwcc reads the three literals through one pooled base (`lis`/`addi` of `...rodata.0`, then
 `lfs f1,0(r4)`, `4(r4)`, `8(r4)`). The target has one `lis r3,@N@ha; lfs f1,@N@l(r3)` per literal,
 because in the unit the two `static const double` locals of an inline `sqrtf` sit in `.rodata`
-ahead of them. The parameter order changes no instruction in either context. It is still wrong for
-the real unit: the lift orders its parameters by register file, every integer register before every
+ahead of them. The parameter order changes no instruction in either context. Without a
+declaration the lift orders its parameters by register file, every integer register before every
 float register (`(s32 a0, float a1..a4)`). The unit declares the function `(f32, f32, f32, f32, int)`,
-and with that prototype in place mwcc refuses the definition as a redeclaration. Two things differ,
-and each one alone is refused: the order (the `fpuArgSlots` known gap in `frontend/fpu.ts`), and the
-integer parameter's type, because the unit's `s32` is `long` and mwcc does not accept `long` for a
-declared `int`. A fix has to take both the order and each parameter's type from the declaration.
+and with that prototype in place mwcc refuses that definition as a redeclaration, for two reasons
+that each refuse alone: the order, and the integer parameter's type, because the unit's `s32` is
+`long` and mwcc does not accept `long` for a declared `int`. So both come from the function's own
+declaration. `fpuArgSlots` ranks the entry parameters in its order where every register the entry
+takes is the declaration's parameter of that file and index, and the printer spells an integer
+parameter by its declared type where that is a C keyword type of the same width and signedness
+(`l3/names.ts` `declaredParamSpelling`), and an integer return under the same rule
+(`declaredReturnSpelling`). The lift is `(float x, float min, float max, float
+scale, int shift_by_min)`, which compiles in the unit with its prototype kept. Rows: `fpdorder`,
+`fpdmix` and `fpdlong` on the three mwcc builds, each compiled in its own declaration.
 Still declined behind a pool
 literal: a float member of a struct-array element (marioparty4 `fn_1_5D3C`, `fn_1_67A4`), the
 magic-constant conversion, and `lfsx`.

@@ -370,6 +370,49 @@ export function paramClassOf(p: FnProto, params: readonly ParamType[], k: number
           : 'unsized';
 }
 
+/** Where one declared parameter arrives on an ABI whose integer and floating register files count
+ *  independently (`fpu.slots === 'separate'`, the PowerPC EABI): the `index`-th register of its
+ *  `file`, and a float's width. */
+export interface DeclaredArgRegister {
+  readonly file: 'int' | 'float';
+  readonly index: number;
+  readonly width?: 32 | 64;
+}
+
+/** THE REGISTER EACH PARAMETER OF THE OWN DECLARATION `p` TAKES under `'separate'`, in declared
+ *  order: the k-th one-word parameter (`paramClassOf`) is the k-th integer argument register, the
+ *  k-th `float` or `double` the k-th floating one. Undefined, so nothing is read off the order, where
+ *  the list does not say that: no typed list (unprototyped, a count, a variadic list), a 64-bit
+ *  parameter (a register pair, aligned), a struct passed by value, an UNSIZED spelling, a
+ *  `long double`, or a struct or union returned by value, whose hidden pointer takes the first
+ *  integer register unless `registerReturn` says the target hands it back in registers, as
+ *  {@link ownArgumentWords} reads it (aggregate.ts `separateFileParamsOn`). */
+export function separateFileParams(p: FnProto | undefined, registerReturn = false): DeclaredArgRegister[] | undefined {
+  const params = p?.params;
+  if (
+    p === undefined ||
+    !Array.isArray(params) ||
+    p.variadicParams !== undefined ||
+    (declaresAggregateReturn(p) && !registerReturn)
+  ) {
+    return undefined;
+  }
+  const counts = { int: 0, float: 0 };
+  const out: DeclaredArgRegister[] = [];
+  for (const [k, t] of params.entries()) {
+    const cls = paramClassOf(p, params, k);
+    const fl = floatingSpelling(t);
+    if (cls === 'word') {
+      out.push({ file: 'int', index: counts.int++ });
+    } else if (cls === 'float' && fl !== 'long double') {
+      out.push({ file: 'float', index: counts.float++, width: fl === 'double' ? 64 : 32 });
+    } else {
+      return undefined;
+    }
+  }
+  return out;
+}
+
 /** Why a call to the VARIADIC declaration `p` cannot be placed by the arity guess: its first fixed
  *  parameter (`FnProto.variadicParams`, an index into it) that is not one argument word, and the
  *  reason. Undefined where `p` is no variadic declaration, or where every fixed parameter is a word

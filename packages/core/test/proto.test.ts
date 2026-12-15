@@ -17,6 +17,7 @@ import {
   ownArgumentWords,
   ownFirstArgumentPassed,
   prototypesFromSymbols,
+  separateFileParams,
   spellableProto,
   spellableType,
   wordsOf,
@@ -126,10 +127,11 @@ describe('a void return, whichever key states it', () => {
   // …and the fact is a POSITIVE claim only: saying nothing, and saying the return is a word, both
   // leave the machine's own reading standing.
   test.each([
-    ['nothing declared', {}],
-    ['a non-void return', { f: { params: [], returns: 'int' } }],
-  ])('%s leaves the return value alone', (_label, prototypes) => {
-    expect(lift(prototypes)).toBe('s32 f(void) {\n    return 1;\n}\n');
+    ['nothing declared', {}, 's32'],
+    // spelled as declared (l3/names.ts `declaredReturnSpelling`)
+    ['a non-void return', { f: { params: [], returns: 'int' } }, 'int'],
+  ])('%s leaves the return value alone', (_label, prototypes, spelled) => {
+    expect(lift(prototypes)).toBe(`${spelled} f(void) {\n    return 1;\n}\n`);
   });
 
   test('a CALLEE stating a void return is one no hidden struct pointer is handed', () => {
@@ -480,6 +482,37 @@ describe('ownArgumentWords', () => {
     }
     // a typedef'd enum the context resolved to one word is a word
     expect(ownArgumentWords('f', { params: ['s32', 'Direction'], wordParams: [1], ...S32 }, ARMV4T_AGBCC)).toBe(2);
+  });
+});
+
+// Where each parameter of an own declaration arrives when the integer and floating files count
+// independently (the PowerPC EABI): the k-th word is integer register k, the k-th float or double
+// floating register k. Abstains on any list that does not lay every parameter out that way.
+describe('separateFileParams', () => {
+  const files = (p: FnProto) => separateFileParams(p)?.map((d) => `${d.file}${d.index}${d.width ?? ''}`);
+  test('numbers each file on its own, in declared order', () => {
+    expect(files({ params: ['float', 'int'] })).toEqual(['float032', 'int0']);
+    expect(files({ params: ['int', 'float', 's32 *', 'double'] })).toEqual(['int0', 'float032', 'int1', 'float164']);
+    expect(files({ params: ['f32', 'u8', 'f32'] })).toEqual(['float032', 'int0', 'float132']);
+    expect(files({ params: [] })).toEqual([]);
+  });
+  test('abstains where the list does not place every parameter', () => {
+    expect(separateFileParams(undefined)).toBeUndefined();
+    expect(separateFileParams({ returns: 'float' })).toBeUndefined();
+    expect(separateFileParams({ params: 2 })).toBeUndefined();
+    expect(separateFileParams({ variadicParams: ['int'] })).toBeUndefined();
+    expect(separateFileParams({ params: ['float', 'long long'] })).toBeUndefined();
+    expect(separateFileParams({ params: ['float', 'struct S'] })).toBeUndefined();
+    expect(separateFileParams({ params: ['float', 'Unknown'] })).toBeUndefined();
+    expect(separateFileParams({ params: ['long double', 'int'] })).toBeUndefined();
+    expect(separateFileParams({ params: ['float', 'int'], returns: 'struct S' })).toBeUndefined();
+  });
+  test('lays the list out past a struct return the caller says comes back in registers', () => {
+    const p: FnProto = { params: ['float', 'int'], returns: 'struct S' };
+    expect(separateFileParams(p, true)?.map((d) => `${d.file}${d.index}${d.width ?? ''}`)).toEqual([
+      'float032',
+      'int0',
+    ]);
   });
 });
 

@@ -1011,6 +1011,27 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'void fdcopy(double*,double*);',
     proto: { fdcopy: { returnsVoid: true } },
   },
+  // THE OWN DECLARATION ORDERS THE TWO FILES (core frontend/fpu.ts `fpuArgSlots`) AND TYPES ITS
+  // INTEGERS (l3/names.ts `declaredParamSpelling`). The EABI counts the integer and float files
+  // apart, so the bytes leave their interleaving open, but a unit that declares the function refuses
+  // any definition of another parameter list: `(s32 a0, float a1)` against `float (float, int)` is a
+  // redeclaration, and so is the prelude's `s32` (`int`) against a declared `long`. Each compiles in
+  // its declaration (`candidateContext`): a float before an int, an interleaved list, and a `long`.
+  ...(
+    [
+      ['fpdorder', 'float fpdorder(float x, int n)', '{ return n ? x : -x; }'],
+      ['fpdmix', 'float fpdmix(int a, float x, int b, float y)', '{ return a > b ? x * y : x - y; }'],
+      ['fpdlong', 'float fpdlong(long n, float x)', '{ return n > 0 ? x : -x; }'],
+    ] as const
+  ).map(([sym, decl, body]): SynthSpec => ({
+    sym,
+    src: `${decl}${body}`,
+    features: ['float', 'multi-arg'],
+    toolchains: ['mwcc_242_81', 'mwcc_233_163n', 'mwcc_247_107'],
+    cflags: MWCC_O4P,
+    ctx: `${decl};`,
+    candidateContext: `${decl};`,
+  })),
   {
     sym: 'storep',
     src: 'void storep(int *p,int v){ *p=v; }',

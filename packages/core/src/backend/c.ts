@@ -6,6 +6,7 @@
 // this backend owns only the C SIGNATURE line. The Pascal backend implements the same
 // LanguageBackend interface over the same L3 with its OWN spelling.
 import { LanguageBackend, SFn } from '../l3/ast';
+import { declaredParamSpelling, declaredReturnSpelling } from '../l3/names';
 import type { PrintPolish } from '../l3/polish';
 import { cComment, cDeclare, cType, emitCFamily } from './cfamily';
 
@@ -25,10 +26,19 @@ export const cBackend: LanguageBackend = {
 function emitC(fn: SFn, polish?: PrintPolish): string {
   // The SAME declarator placement the local list and the struct-field printer use, so one
   // function cannot spell the `*` on the type in its signature and on the declarator in its
-  // body. Spelled over the function as named (cfamily.ts `emitCFamily`, l3/names.ts).
+  // body. Spelled over the function as named (cfamily.ts `emitCFamily`, l3/names.ts), an integer
+  // return and parameter as its own declaration types it where that is the same type
+  // (`declaredReturnSpelling`, `declaredParamSpelling`).
   return emitCFamily(
     (named) =>
-      `${cType(named.retType)} ${named.name}(${named.params.map((p) => cDeclare(p.type, p.name)).join(', ') || 'void'})`,
+      `${declaredReturnSpelling(named) ?? cType(named.retType)} ${named.name}(${
+        named.params
+          .map((p, k) => {
+            const declared = declaredParamSpelling(named, k);
+            return declared === undefined ? cDeclare(p.type, p.name) : `${declared} ${p.name}`;
+          })
+          .join(', ') || 'void'
+      })`,
     fn,
     undefined,
     true,

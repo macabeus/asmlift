@@ -284,7 +284,7 @@ describe('an undeclared callee a float crosses', () => {
       '\tadd\tr1, r0, #0\n\tadd\tr0, r4, #0\n\tbl\tg\n\tpop\t{r4}\n\tpop\t{r1}\n\tbx\tr1\n';
     const { source, declared } = fit('fcallmix', body, { params: ['int', 'float', 'float'], returns: 'int' });
     expect(source).toBe(
-      's32 fcallmix(s32 a0, float a1, float a2) {\n    float v0;\n    v0 = a1 * a2;\n    return g(a0, v0);\n}\n',
+      'int fcallmix(s32 a0, float a1, float a2) {\n    float v0;\n    v0 = a1 * a2;\n    return g(a0, v0);\n}\n',
     );
     expect(declared).toEqual(new Set(['int g(int, float); /* fitted */']));
   });
@@ -347,14 +347,14 @@ describe('an undeclared callee a float crosses', () => {
       '\tpush\t{lr}\n\tbl\t__mulsf3\n\tbl\tg1\n\tldr\tr0, .L3\n\tldr\tr0, [r0]\n\tpop\t{r1}\n\tbx\tr1\n' +
         '\t.align\t2, 0\n.L3:\n\t.word\tg1\n',
       { params: ['float', 'float'], returns: 'int' },
-      's32 dr1(float a0, float a1) {\n    g1(a0 * a1);\n    return *(s32 *)&g1;\n}\n',
+      'int dr1(float a0, float a1) {\n    g1(a0 * a1);\n    return *(s32 *)&g1;\n}\n',
     ],
     [
       'dr3',
       '\tpush\t{lr}\n\tbl\tg1\n\tldr\tr0, .L3\n\tldr\tr0, [r0]\n\tpop\t{r1}\n\tbx\tr1\n' +
         '\t.align\t2, 0\n.L3:\n\t.word\tg1\n',
       { params: [], returns: 'int' },
-      's32 dr3(void) {\n    g1();\n    return *(s32 *)&g1;\n}\n',
+      'int dr3(void) {\n    g1();\n    return *(s32 *)&g1;\n}\n',
     ],
   ])('%s: a word read at a called name is read through its address', (name, body, own, want) => {
     expect(decompile(name, at(name, body), ARMV4T_AGBCC, { ownContextProto: own }).source).toBe(want);
