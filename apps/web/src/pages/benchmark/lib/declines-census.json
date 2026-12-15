@@ -1,7 +1,7 @@
 {
   "generatedBy": "pnpm regen:declines-census (scripts/regen-decline-census.ts) — do not hand-edit",
-  "distinctMessages": 375,
-  "residueTotal": 163,
+  "distinctMessages": 378,
+  "residueTotal": 166,
   "residueByFile": [
     {
       "file": "frontend/thumb.ts",
@@ -120,7 +120,7 @@
     },
     {
       "file": "frontend/ppc.ts",
-      "count": 19,
+      "count": 21,
       "messages": [
         "X X",
         "X at byte X, not the entry itself — a literal is read whole",
@@ -131,8 +131,10 @@
         "cannot lift 'X': 'X X' at 0xX is a X with update not modelled — X",
         "cannot lift 'X': X does not find one frame address ('addi X,r1,N') in X on every path",
         "cannot lift 'X': X is read after the restore at 0xX put the caller's X back — no C value names it",
+        "cannot lift 'X': X is saved only by a paired single's 'psq_st', which keeps the caller's double rounded to single — no double save of X beside it",
         "cannot lift 'X': X names no register save routine of the runtime",
         "cannot lift 'X': X saves X after this function wrote it, so 'X' holds a value, not the caller's Xcannot lift 'X': X saves X after this function read it — a value handed over in a register no argument is passed in, which a compiled prologue saves before any use",
+        "cannot lift 'X': X saves X over 'X', a word that already holds the caller's XX, so one of the two comes back with a word it never held",
         "cannot lift 'X': X saves below the frame address formed at 0xX, where the stack pointer's offset from its entry value is not known: X",
         "cannot lift 'X': conditional branch 'X' has no reaching compare (X): X",
         "cannot lift 'X': conditional branch 'X' tests X, but X",
@@ -145,7 +147,7 @@
     },
     {
       "file": "frontend/mips.ts",
-      "count": 15,
+      "count": 16,
       "messages": [
         "X has the non-numeric immediate 'X' where a number belongs — this frontend will not read it as one",
         "X moves sp X, which releases no frame this function pushed — no compiler emits it",
@@ -160,6 +162,7 @@
         "cannot lift 'X': operand 'X' written as a register — it names no O32 register",
         "cannot lift 'X': relocation 'X X' at 0xX carries an addend (0xX), but MIPS relocations are REL and hold the addend in the instruction fields — this object is not the assumed format",
         "cannot lift 'X': relocation 'X X' at 0xX falls inside the function (0xX..0xX) but on no instruction — the relocation table and this disassembly disagree about addressing",
+        "cannot lift 'X': the 'X' at 0xX saves X over 'X', a word that already holds the caller's XX, so one of the two comes back with a word it never held",
         "cannot lift 'X': the caller's X, which the 'lw' at 0xX restores, reaches a value this function computes with — no C value names it",
         "cannot lift 'X': two relocations on one instruction ('X' at 0xX): 'X X' and 'X X'"
       ]
