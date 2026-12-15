@@ -395,10 +395,14 @@ export function constantLiteral(
  *  declaration lays out every parameter (`declared`, proto.ts `separateFileParams`) and AGREES with
  *  the registers the entry takes (`spellingRank`), the parameters are spelled in its order: integer
  *  register k is the declaration's k-th integer parameter and float register k its k-th float, of the
- *  function's own precision (`floatType`, or either where no instruction states one). An entry register the declaration has no parameter for in
- *  that file, or a float of the other width, is a declaration the bytes contradict, and keeps
- *  int-first. Either way the order within each file is the slot order, so no argument moves. A key
- *  in neither file is no slot (null), and sorts after every argument.
+ *  function's own precision (`floatType`, or either where no instruction states one). An entry
+ *  register the declaration has no parameter for in that file, or a float of the other width, is a
+ *  declaration the bytes contradict, and keeps int-first. Either way the order within each file is
+ *  the slot order, so no argument moves. A key in neither file is no slot (null), and sorts after
+ *  every argument. KNOWN GAP, unreached while a float op beside a call refuses: a call to the
+ *  function itself must list its arguments in the order its definition prints, whichever that is,
+ *  or C converts an integer into a float parameter and back without a word (call-arity.ts
+ *  `sizeCallsToItself` matches only the count).
  *
  *  `holes` applies FOUR RULES to the keys the entry reads, each a refusal or a parameter the ABI
  *  proves:
