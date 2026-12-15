@@ -220,7 +220,7 @@
       "count": 2,
       "messages": [
         "cannot lift 'X': argument 1 of the call to X : 'a callee'} is a struct an earlier call handed back in X, and nothing here passes one on as an argument — not modelled",
-        "cannot lift 'X': its call to itself X passes its arguments in X, in the order its declaration lists them, where its definition takes its parameters in X — C hands each argument to the parameter at its position, and a definition spelled in its declared order is not modelled"
+        "cannot lift 'X': its call to itself X passes its arguments in X, in the order its declaration lists them, where its definition takes its parameters in X — C hands each argument to the parameter at its position, and a definition its declaration does not lay out by register file is spelled integers first"
       ]
     },
     {
