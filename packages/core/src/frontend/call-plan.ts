@@ -46,6 +46,7 @@ import {
   type DeclaredArgs,
   type FloatWidth,
   type FnProto,
+  type FpuArgHome,
   type ParamClass,
   type Prototypes,
   calleeDeclaration,
@@ -55,7 +56,7 @@ import {
   declaresParams,
   declaresVoidReturn,
   floatingSpelling,
-  isFloatingSpelling,
+  fpuCallArgs,
   ownDeclaresFloatingParam,
   paramClassOf,
   spellableProto,
@@ -71,7 +72,7 @@ import { type FrontendRefusal, FrontendUnsupportedError } from './errors';
 import { type OwnDeclaration, ownDeclarationOf } from './frontend';
 import type { HighHalves } from './high-half';
 import { unspellableReason } from './reloc-symbol';
-import { type SsaBuilder, clobberedByCall, fallbackArgc } from './ssa';
+import { type SsaBuilder, clobberedByCall, fallbackArgc, stackArgKey } from './ssa';
 
 /** What the frontend's own call lowering can carry out. */
 export interface CallLowering {
@@ -109,6 +110,12 @@ export interface DeclaredCall {
   readonly returned?: StructReturn | 'register';
   /** each struct passed by value, by its first word in `widths` (a hidden pointer counted) */
   readonly byValue?: readonly ByValueArg[];
+  /** each floating parameter the target's FPU passes, by its index among the call's operands (a
+   *  hidden pointer counted), which `widths` leaves out (proto.ts `fpuCallArgs`) */
+  readonly fpuArgs?: readonly FpuArgHome[];
+  /** the leading words of `widths` that floats in `fpuArgs` shadow: no general register of the call
+   *  fills them (o32's leading floats), so no operand is read from them */
+  readonly shadow?: number;
 }
 
 /** WHAT A DECLARED PARAMETER IS, as far as where the caller places it goes (`paramClassOf`,
@@ -130,6 +137,15 @@ export interface CallPlan {
   readonly floats: ReadonlyMap<number, FloatWidth>;
   /** the structs its declaration passes by value, by their words in `widths` */
   readonly byValue?: readonly ByValueArg[];
+  /** the floating parameters the target's FPU passes (`DeclaredCall.fpuArgs`) */
+  readonly fpuArgs?: readonly FpuArgHome[];
+  /** the leading words of `widths` no general register fills (`DeclaredCall.shadow`) */
+  readonly shadow?: number;
+  /** whether the declaration states every floating-point register the call reads: a typed parameter
+   *  list of an ordinary callee, not variadic. Where the target has an FPU and it does not, a float
+   *  this function holds in an argument register may be an argument the call takes (`lower`). Absent
+   *  where it does not. */
+  readonly fpuDecided?: true;
   readonly returns:
     | { readonly kind: 'word' }
     | { readonly kind: 'void' }
@@ -140,7 +156,9 @@ export interface CallPlan {
          *  (`registerStructLocal`); false, it holds nothing the caller may read */
         readonly image: boolean;
       }
-    | { readonly kind: 'memory-struct'; readonly type: IrType };
+    | { readonly kind: 'memory-struct'; readonly type: IrType }
+    /** a float in the FPU's return register, of the declared precision (`TargetDescription.fpu`) */
+    | { readonly kind: 'float'; readonly precision: 'float' | 'double' };
   /** what the call leaves holding nothing this function can name, for `SsaBuilder.noteCall` */
   readonly clobbers: readonly string[];
   /** the callee is declared void, whether or not this lowering writes no value for it (`returns`
@@ -190,6 +208,12 @@ export interface CallDeclarations {
    *  lowered. One the call does not pass is unused by the LIFT, not proved unused by the source: the
    *  dead-read pin refuses it (frontend/dead-reads.ts `held-at-undeclared-call`). */
   readonly heldAtUndeclaredCall: ReadonlySet<Value>;
+  /** each call to the function under lift a declaration lays out with a floating argument, and the
+   *  register (or incoming stack word, `stackArgKey`) each of its arguments travels in, in the order
+   *  the call lists them — the declaration's; `at` reads "at 0x…" or names the call. The definition
+   *  lists its parameters in the order the frontend ranks the registers they arrive in (`ArgSlots`),
+   *  and the two must agree register for register (call-arity.ts `refuseCallsToItselfOutOfOrder`). */
+  readonly callsToItself: readonly { readonly at: string; readonly keys: readonly string[] }[];
   /** THE #351 GAPLESS GUESS, NOT LET IN THROUGH A JUMP TABLE'S CASES. Once every call is lowered:
    *  where the function lifts only because of what an elided or kept dispatch left in its registers
    *  — a dispatch's marker or scaled index reaching some guessed call's argument registers
@@ -222,6 +246,17 @@ export interface CallSite {
   read(reg: string): Value;
   /** the call's result, written as this frontend writes a register */
   write(reg: string, v: Value): void;
+  /** THE FPU'S SIDE OF THE CALL, on a frontend whose target has one (`TargetDescription.fpu`): an FPU
+   *  register read and written as this frontend reads and writes one, the float the function computes
+   *  in (frontend/fpu.ts `fpPrecision`; null where it computes in both), and whether the function
+   *  names the FPU's file at all (`inUse`). A float argument is read from its declared home and a
+   *  float return written to the FPU's return register through it (`CallDeclarations.lower`). */
+  readonly fpu?: {
+    read(reg: string): Value;
+    write(reg: string, v: Value): void;
+    readonly type: IrType | null;
+    readonly inUse: boolean;
+  };
   /** argument word `k` past the registers, where this ABI places it (`CallLowering.stackArgs`) */
   stackWord?(k: number): Value;
   /** the stack words the frontend licensed for a call nothing declares, off its callee's body
@@ -366,6 +401,7 @@ export function callDeclarations(
   }
   const pairReturnClobbers = callClobbers.filter((r) => r !== target.argRegs[1]);
   const heldAtUndeclaredCall = new Set<Value>();
+  const callsToItself: { at: string; keys: string[] }[] = [];
   const isFloatHelperName = (callee: string): boolean => {
     const h = lookupHelper(target.runtimeHelpers, callee);
     return h !== undefined && isFloatHelper(h) && floatSidesOf(h).result;
@@ -566,9 +602,30 @@ export function callDeclarations(
     const own = known(prototypes, callee);
     const returned = declaresAggregateReturn(own) ? structReturnOf(name, target, callee, own!, fail) : undefined;
     const hidden = returned === undefined || returned === 'register' ? 0 : 1;
+    // A FLOAT THE TARGET'S FPU PASSES takes no general word, or only one its leading floats shadow
+    // (proto.ts `fpuCallArgs`), so the general words are laid out over the other parameters, and the
+    // floats are read from their own registers (`lower`). A runtime helper's floats are its table's,
+    // which states no FPU home: its call keeps the reading it had.
+    const declaration = declarationOf(callee);
+    const fpuSplit =
+      target.fpu !== undefined && !isRuntimeHelperName(callee) && Array.isArray(declaration?.params)
+        ? fpuCallArgs(declaration!, declaration!.params, target.fpu, hidden)
+        : undefined;
+    if (fpuSplit !== undefined && 'refused' in fpuSplit) {
+      fail(`cannot lift '${name}': \`${callee}\` is declared so that ${fpuSplit.refused}`);
+    }
+    const general = fpuSplit === undefined ? declaration : fpuSplit.gpr;
     const declared: (DeclaredArgs & { byValue?: readonly ByValueArg[] }) | undefined =
-      declaredCallArgs(declarationOf(callee), target) ?? byValueCallArgs(declarationOf(callee), target, hidden);
-    const params = declared?.widths;
+      declaredCallArgs(general, target) ?? byValueCallArgs(general, target, hidden);
+    if (fpuSplit !== undefined && declared === undefined) {
+      fail(
+        `cannot lift '${name}': \`${callee}\` is declared to take a float, and a parameter beside it is not ` +
+          'sized, so which general registers carry the rest of its arguments is not known',
+      );
+    }
+    const shadow = fpuSplit?.shadow ?? 0;
+    const params =
+      declared === undefined ? undefined : [...Array.from({ length: shadow }, () => 32), ...declared.widths];
     if (params === undefined) {
       refuseUnplacedByValue(callee, hidden);
       refuseUnplacedFloat(callee);
@@ -622,9 +679,11 @@ export function callDeclarations(
     return {
       widths,
       floats,
-      params: declared!.widths.length - byValue.reduce((n, b) => n + b.words - 1, 0),
+      params: declared!.widths.length - byValue.reduce((n, b) => n + b.words - 1, 0) + (fpuSplit?.homes.length ?? 0),
       ...(returned === undefined ? {} : { returned }),
       ...(byValue.length === 0 ? {} : { byValue }),
+      ...(fpuSplit === undefined ? {} : { fpuArgs: fpuSplit.homes.map((h) => ({ ...h, param: h.param + hidden })) }),
+      ...(shadow === 0 ? {} : { shadow }),
     };
   };
   // ONE CALL, IN THE ORDER ITS QUESTIONS REFUSE: a struct the lowering cannot receive and a float,
@@ -644,25 +703,27 @@ export function callDeclarations(
           'a struct returned through a hidden pointer, or one nothing here can size, is not modelled',
       );
     }
-    // A FLOAT CROSSES A CALL IN THE FPU'S REGISTERS where the target has one (`TargetDescription.fpu`),
-    // and a call here passes and reads general registers alone.
-    if (target.fpu !== undefined && own !== undefined) {
-      if (typeof own.returns === 'string' && isFloatingSpelling(own.returns)) {
-        fail(
-          `cannot lift '${name}': '${callee}' is declared to return ${own.returns}, which comes back in ` +
-            `${target.fpu.returnReg} — the floating-point registers a call passes and returns in are not modelled`,
-        );
-      }
-      const params = Array.isArray(own.params) ? own.params : [];
-      const at = params.findIndex(isFloatingSpelling);
-      if (at >= 0) {
-        fail(
-          `cannot lift '${name}': '${callee}' is declared to take ${params[at]} as its ` +
-            `parameter ${at + 1}, which travels in the FPU's registers — the floating-point registers a call ` +
-            'passes and returns in are not modelled',
-        );
-      }
+    // A FLOAT CROSSES A CALL IN THE FPU'S REGISTERS where the target has one (`TargetDescription.fpu`):
+    // each floating parameter in its declared home (`declaredCall`, proto.ts `fpuCallArgs`), and a
+    // floating return in `fpu.returnReg`, which the call then defines with the declared precision. A
+    // runtime helper's return is its table's. A `long double` has no home stated here.
+    const fpuReturn =
+      target.fpu === undefined || isRuntimeHelperName(callee)
+        ? undefined
+        : floatingSpelling((own ?? declarationOf(callee))?.returns ?? '');
+    if (fpuReturn === 'long double') {
+      fail(
+        `cannot lift '${name}': '${callee}' is declared to return long double, which has no floating-point ` +
+          'return home here',
+      );
     }
+    const declaration = declarationOf(callee);
+    // the declaration states every FPU register the call reads: a typed list, of no runtime helper
+    const fpuDecided =
+      target.fpu !== undefined &&
+      !isRuntimeHelperName(callee) &&
+      declaration !== undefined &&
+      Array.isArray(declaration.params);
     const helper = wideHelper(callee);
     // WITHOUT PAIRS A 64-BIT HELPER IS AN UNDECLARED CALL. Its table signature passes a pair, which
     // such a lowering cannot build; guessed, the call reaches `raise/widehelpers.ts`, which gaps it
@@ -728,28 +789,37 @@ export function callDeclarations(
       target.fpu === undefined && !isRuntimeHelperName(callee) && !voided && typeof returnSpelling === 'string'
         ? floatingSpelling(returnSpelling)
         : undefined;
+    const floatHome = fpuReturn !== undefined && !voided && !pair && returned === undefined;
     return {
       ...(floatReturn === undefined ? {} : { floatReturn }),
       widths: wide?.params ?? declared?.widths ?? null,
       floats: declared?.floats ?? new Map(),
       ...(declared?.byValue === undefined ? {} : { byValue: declared.byValue }),
+      ...(declared?.fpuArgs === undefined ? {} : { fpuArgs: declared.fpuArgs }),
+      ...(declared?.shadow === undefined ? {} : { shadow: declared.shadow }),
+      ...(fpuDecided ? { fpuDecided } : {}),
       returns: voided
         ? { kind: 'void' }
         : pair
           ? { kind: 'pair' }
-          : returned === undefined
-            ? { kind: 'word' }
-            : returned === 'register'
-              ? { kind: 'register-struct', image }
-              : { kind: 'memory-struct', type: returned.type },
+          : floatHome
+            ? { kind: 'float', precision: fpuReturn as 'float' | 'double' }
+            : returned === undefined
+              ? { kind: 'word' }
+              : returned === 'register'
+                ? { kind: 'register-struct', image }
+                : { kind: 'memory-struct', type: returned.type },
       // a struct leaves the return register holding nothing the caller may read as a value, save
       // the image of one a local can be read off, and a void callee leaves it holding whatever the
-      // callee did
+      // callee did. A float return is the callee's in the FPU's return register, and the general
+      // one holds whatever the callee left there.
       clobbers: pair
         ? pairReturnClobbers
-        : (returned === undefined && !voided) || image
-          ? callClobbers
-          : [...callClobbers, target.returnReg],
+        : floatHome
+          ? [...callClobbers.filter((r) => r !== target.fpu!.returnReg), target.returnReg]
+          : (returned === undefined && !voided) || image
+            ? callClobbers
+            : [...callClobbers, target.returnReg],
       declaredVoid,
     };
   };
@@ -998,6 +1068,48 @@ export function callDeclarations(
             clobbers: callClobbers,
             declaredVoid: false,
           };
+    // A CALL WHOSE DECLARATION DOES NOT STATE THE FLOATING-POINT REGISTERS IT READS (`fpuDecided`)
+    // refuses where a float may be its argument: a value this function or an earlier call put in an
+    // FPU argument register, or — in a function that names the FPU's file or whose own declaration
+    // declares a floating parameter — the one that arrived there, unless the function's own
+    // declaration proves it takes no float. A declared float the function passes on untouched names no
+    // FPU register at all (`void f(float x){ g(x); }` is `bl g`), so the declaration alone opens the
+    // question there; lifted, the call would drop the float (`g()`, or pikmin's
+    // `act__17TaiRotatingActionFR4Teki`, whose load into f1 ahead of the `bl` would be a discarded
+    // read). What such a call returns in the FPU is never read: its return register is destroyed with
+    // the rest (`clobberedByCall`), so a read of it after the call refuses rather than mint a parameter
+    // (`*p = gf(1)` stores f1 after `bl gf`).
+    //
+    // A value an earlier call left there is asked about on every target with an FPU, whatever the
+    // text names: on PowerPC f1 is both the float return and the first float argument, so a declared
+    // `float h(void)` whose result goes straight on to an undeclared `g` (`g(h())` is `bl h; bl g`)
+    // names no FPU register, and only the SSA shows f1 holding h's float. The entry half — an argument
+    // that arrived there — stays behind the text or the own declaration, since without either the
+    // function is read as taking none.
+    const fpu = target.fpu;
+    const ownForFpu = fpu !== undefined && p.fpuDecided !== true ? ownDeclaration() : undefined;
+    const ownFloats = ownForFpu === undefined ? undefined : ownDeclaresFloatingParam(name, ownForFpu.proto);
+    if (fpu !== undefined && p.fpuDecided !== true) {
+      const own = ownForFpu;
+      const asksEntry = site.fpu?.inUse === true || ownFloats === true;
+      const entryMayBeArgument = asksEntry && !(own?.proves === true && ownFloats === false);
+      const held = fpu.argRegs.find(
+        (r) =>
+          ssa.holdsValue(r, bi, (v) => !placeholders?.has(v)) ||
+          (entryMayBeArgument && !ssa.writtenOnEveryPath(r, bi, () => false)),
+      );
+      if (held !== undefined) {
+        const theCall =
+          indirect === undefined
+            ? `'${callee}', which ${isRuntimeHelperName(callee!) ? 'is a runtime helper whose table' : 'nothing'} declares with a typed parameter list,`
+            : `the call through ${indirect.reg}`;
+        fail(
+          `cannot lift '${name}': ${held} may hold a float argument of ${theCall} ` +
+            `at ${typeof guess.at === 'number' ? `0x${guess.at.toString(16)}` : guess.at} — which floating-point ` +
+            'registers a call reads is not known without its declaration',
+        );
+      }
+    }
     // ONE LIST OF PARAMETER WIDTHS, FROM WHICHEVER SOURCE STATES THEM — the compiler's own
     // runtime table or the project's headers. Both answer the same question, so the walk that
     // reads argument registers off the answer is written once; two walks would be two chances
@@ -1310,14 +1422,56 @@ export function callDeclarations(
       return placeholders ? placeholders.guardRead(name, r, v) : v;
     };
     const args: Value[] = [];
+    // where each argument travels, beside it: a call to the function itself is checked against the
+    // order its definition prints (`callsToItself`)
+    const keys: string[] = [];
     let k = 0;
-    for (const w of widths ?? Array.from({ length: argc }, () => 32)) {
+    // the leading words a declared call's floats shadow (o32), which no general register fills
+    const shadowed = widths !== null && widths === p.widths ? (p.shadow ?? 0) : 0;
+    for (const [j, w] of (widths ?? Array.from({ length: argc }, () => 32)).entries()) {
+      if (j < shadowed) {
+        k += 1;
+        continue;
+      }
       // A 64-BIT PARAMETER IS TWO ARGUMENT WORDS AND ONE VALUE, so the pair is built here
       // rather than recovered from two 32-bit arguments later — `contracts.ts` would fire on
       // the second reading anyway, since the structurer materialises an effectful call once
       // per result. Its words are wherever the frontend's ABI placed them.
       args.push(w > 32 ? pairs!.fuse(word(k), word(k + 1)) : widths === null && k >= floor ? guessed(k) : word(k));
+      keys.push(k < target.argRegs.length ? target.argRegs[k] : stackArgKey(k));
       k += w > 32 ? 2 : 1;
+    }
+    // EACH FLOATING ARGUMENT FROM ITS DECLARED HOME, at its place in the declared list: the homes come
+    // in that order, so each lands where the parameter is. Its value must be a float of the declared
+    // precision — no conversion between the precisions is modelled, and an integer word in the
+    // register is no float.
+    const fpuValue = (t: IrType, precision: 'float' | 'double', what: string): void => {
+      if (t.kind !== 'float') {
+        fail(
+          `cannot lift '${name}': ${what} of '${callee}' is declared ${precision}, and its register holds an integer word`,
+        );
+        return;
+      }
+      if (t.width !== (precision === 'double' ? 64 : 32) && !(t.width === null && precision === 'float')) {
+        fail(
+          `cannot lift '${name}': ${what} of '${callee}' is declared ${precision}, and this function computes in ` +
+            `${t.width === null ? 'no stated precision' : t.width === 64 ? 'double' : 'float'} — a conversion between the precisions is not modelled`,
+        );
+      }
+    };
+    for (const h of p.fpuArgs ?? []) {
+      if (site.fpu === undefined) {
+        throw new Error(`target '${target.id}': a call with a floating argument needs the frontend's FPU side`);
+      }
+      const v = site.fpu.read(h.reg);
+      fpuValue(v.type, h.precision, `argument ${h.param + 1}`);
+      args.splice(h.param, 0, v);
+      keys.splice(h.param, 0, h.reg);
+    }
+    // a call to itself with a floating argument lists its arguments in the declaration's order, which
+    // need not be the order the definition prints (call-arity.ts `refuseCallsToItselfOutOfOrder`)
+    if (callee === name && (p.fpuArgs?.length ?? 0) > 0) {
+      callsToItself.push({ at: typeof guess.at === 'number' ? `at 0x${guess.at.toString(16)}` : guess.at, keys });
     }
     // A 64-BIT VALUE MAY NOT LEAVE AS A WORD WHERE NOTHING SAYS HOW WIDE THE PARAMETER IS,
     // and this is the refusal — GUARDED ON `widths === null`, which is the whole of the
@@ -1377,7 +1531,23 @@ export function callDeclarations(
       }
     }
     const sret = returns.kind === 'memory-struct' ? returns.type : undefined;
-    const res = mkValue(sret ?? T.unk(returns.kind === 'pair' ? 64 : 32));
+    // a float return is of the declared precision, read as this function computes (`fpuValue`)
+    const floatResult = (): IrType => {
+      if (returns.kind !== 'float' || site.fpu === undefined) {
+        throw new Error(`target '${target.id}': a call returning a float needs the frontend's FPU side`);
+      }
+      const declared = returns.precision === 'double' ? T.f64() : T.f32();
+      const own = site.fpu.type;
+      if (own === null || own.kind !== 'float') {
+        fail(
+          `cannot lift '${name}': '${callee}' returns a ${returns.precision}, in a function that computes in both precisions`,
+        );
+        return declared;
+      }
+      fpuValue(own, returns.precision, 'the return');
+      return own.width === null ? own : declared;
+    };
+    const res = mkValue(sret ?? (returns.kind === 'float' ? floatResult() : T.unk(returns.kind === 'pair' ? 64 : 32)));
     if (
       callee !== undefined &&
       returns.kind === 'word' &&
@@ -1391,7 +1561,13 @@ export function callDeclarations(
     // that are floating as (operand, width) pairs (`FLOATS_ATTR`), and `raise/floathelpers.ts`
     // retypes each or refuses it. A declared `float` is one word that is no integer either, named
     // the same way at 32.
-    const floats = p.floats.size ? [...p.floats].flat() : undefined;
+    // On a target with an FPU, the floats it passes (`fpuArgs`) are named the same way: they are no
+    // bits in a word there, but verify admits a float operand of a call only where it is named.
+    const named = [
+      ...p.floats,
+      ...(p.fpuArgs ?? []).map((h) => [h.param, h.precision === 'double' ? 64 : 32] as const),
+    ];
+    const floats = named.length > 0 ? named.flat() : undefined;
     // A STRUCT PASSED BY VALUE IS ITS WORDS HERE, one operand each, and the call names them as
     // (first operand, words) pairs: `foldByValueArgs` folds them into the one object passed whole
     // once the function is lifted, or refuses.
@@ -1414,6 +1590,7 @@ export function callDeclarations(
         ...(returns.kind === 'register-struct' && returns.image ? { [REGISTER_STRUCT]: true } : {}),
         ...(floats === undefined ? {} : { [FLOATS_ATTR]: floats }),
         ...(p.floatReturn === undefined ? {} : { floatReturn: p.floatReturn }),
+        ...(returns.kind === 'float' ? { floatReturn: returns.precision } : {}),
         ...(byValue === undefined ? {} : { byValueWords: byValue }),
         ...(undeclared ? { [UNDECLARED_CALLEE]: true } : {}),
       },
@@ -1510,6 +1687,8 @@ export function callDeclarations(
       }
     } else if (returns.kind === 'word' || (returns.kind === 'register-struct' && returns.image)) {
       site.write(target.returnReg, res); // the callee defines the return register …
+    } else if (returns.kind === 'float') {
+      site.fpu!.write(target.fpu!.returnReg, res); // … or the FPU's, for a float
     }
     // … and the clobber is recorded after it, so that def is the CALLEE's; a struct, the memory at
     // argument 0 or the return register's bytes, leaves that register holding nothing the caller
@@ -1538,6 +1717,7 @@ export function callDeclarations(
     plan,
     lower,
     heldAtUndeclaredCall,
+    callsToItself,
     refuseDispatchUnlockedPassThrough: (caseStateRead) => {
       const open = parkedInArgs || caseStateRead ? passThrough.find((p) => !p.unread()) : undefined;
       if (open !== undefined) {

@@ -316,6 +316,105 @@ export function declaredCallArgs(
   return { widths, floats };
 }
 
+/** Where a declared call's FLOATING parameters travel on a target whose FPU passes them
+ *  (`TargetDescription.fpu`), and what is left for the general words: the declaration with its floating
+ *  parameters taken out (`gpr`, its `wordParams` re-indexed) and the leading argument words the
+ *  floats shadow (`shadow`), which no general register of the call fills. `homes` names each floating
+ *  parameter's register by its index into the declared list, and its precision.
+ *
+ *  THE TWO ABIs DIFFER IN KIND (`fpu.slots`), both measured by compiling:
+ *   - `'separate'` (PowerPC EABI): the k-th floating parameter is in `argRegs[k]`, whatever general
+ *     words come before or after it — mwcc 2.4.2 builds `h(a + b, i, a)` to a declared
+ *     `float h(float, int, float)` as f1, r3, f2 — and it takes no general word. A ninth one travels
+ *     on the stack, which is not modelled, and refuses.
+ *   - `'leading'` (o32): parameter k is in `argRegs[k]` only while parameters 0..k are ALL floating,
+ *     and each still takes its general words (a `float` one, a `double` an even pair), which the
+ *     integer parameters after them skip: `float f(float a, int b)` reads `$f12` and `a1`. A floating
+ *     parameter after an integer one, or after a hidden struct-return pointer, travels in general
+ *     words (IDO 7.1 and gcc 2.7.2 `mfc1 a2,$f14` ahead of the `jal`), which is not modelled here, and
+ *     refuses; so does a parameter wider than a word or passed by value after a leading float, whose
+ *     alignment past the shadowed words nothing here lays out.
+ *
+ *  Undefined where no parameter is floating. A `long double` and a struct passed by value beside a
+ *  float refuse: neither has a home stated here. */
+export type FpuCallArgs =
+  | {
+      readonly homes: readonly FpuArgHome[];
+      readonly gpr: FnProto & { readonly params: readonly ParamType[] };
+      readonly shadow: number;
+    }
+  | { readonly refused: string };
+
+/** One floating parameter's home in a call (`fpuCallArgs`): its index into the declared list, the
+ *  FPU register, and its precision. */
+export interface FpuArgHome {
+  readonly param: number;
+  readonly reg: string;
+  readonly precision: 'float' | 'double';
+}
+
+export function fpuCallArgs(
+  p: FnProto,
+  params: readonly ParamType[],
+  fpu: NonNullable<TargetDescription['fpu']>,
+  hidden: number,
+): FpuCallArgs | undefined {
+  const classes = params.map((_, k) => paramClassOf(p, params, k));
+  if (!classes.includes('float')) {
+    return undefined;
+  }
+  const homes: FpuArgHome[] = [];
+  let shadow = 0;
+  for (const [k, c] of classes.entries()) {
+    if (c !== 'float') {
+      continue;
+    }
+    const precision = floatingSpelling(params[k]);
+    if (precision !== 'float' && precision !== 'double') {
+      return { refused: `its parameter ${k + 1} is declared '${params[k]}', which has no floating-point home here` };
+    }
+    if (fpu.slots === 'separate') {
+      if (homes.length >= fpu.argRegs.length) {
+        return {
+          refused:
+            `its parameter ${k + 1} is floating argument ${homes.length + 1}, past the ${fpu.argRegs.length} ` +
+            'floating-point argument registers, and a float passed on the stack is not modelled',
+        };
+      }
+      homes.push({ param: k, reg: fpu.argRegs[homes.length], precision });
+      continue;
+    }
+    if (hidden > 0 || k >= fpu.argRegs.length || classes.slice(0, k).some((x) => x !== 'float')) {
+      return {
+        refused:
+          `its parameter ${k + 1} is '${params[k]}' after ${hidden > 0 && k === 0 ? 'the hidden struct-return pointer' : 'an argument that is not floating'}, ` +
+          'which this ABI passes in general argument words, and a float in a general register is not modelled',
+      };
+    }
+    homes.push({ param: k, reg: fpu.argRegs[k], precision });
+    shadow = precision === 'double' ? shadow + (shadow % 2) + 2 : shadow + 1;
+  }
+  if (classes.includes('by-value')) {
+    return { refused: 'it also takes a struct by value, which is not laid out beside a floating argument' };
+  }
+  if (shadow > 0 && classes.some((c) => c !== 'float' && c !== 'word')) {
+    return {
+      refused:
+        'a parameter after its leading floating ones is not one word, and where it lands past the words ' +
+        'they shadow is not laid out here',
+    };
+  }
+  const kept = classes.flatMap((c, k) => (c === 'float' ? [] : [k]));
+  const gpr = {
+    ...p,
+    params: kept.map((k) => params[k]),
+    ...(p.wordParams === undefined
+      ? {}
+      : { wordParams: p.wordParams.filter((k) => kept.includes(k)).map((k) => kept.indexOf(k)) }),
+  };
+  return { homes, gpr, shadow };
+}
+
 /** The width of a floating parameter, by index, where the target lays one out in general words. */
 export type FloatWidth = 32 | 64;
 
@@ -638,6 +737,29 @@ function leadingWordRun(decl: FnProto & { params: ParamType[] }): number {
  *  guess counts. */
 export function ownDeclaresFloatingParam(name: string, p: FnProto | undefined): boolean | undefined {
   return ownParamList(name, p)?.params.some((t) => isFloatingSpelling(t));
+}
+
+/** HOW MANY OF THE FPU'S ARGUMENT REGISTERS THE OWN DECLARATION CAN FILL (or the parameter list a
+ *  mangled symbol records), an upper bound, and `undefined` where it states no list or the target
+ *  has no FPU. `'separate'` (PowerPC EABI) counts every floating parameter; `'leading'` (o32) only the
+ *  leading run of them, as a float past an integer travels in general words. Its reader is the FPU
+ *  half of the live-in model (frontend/ssa.ts `registerLiveIns`): a def-less read of an FPU argument
+ *  register past it is an argument the declaration does not pass. A variadic declaration states no
+ *  list (`variadicParams`), and so bounds nothing: its `...` may take floats in those registers. */
+export function ownFpuArgumentRegisters(
+  name: string,
+  p: FnProto | undefined,
+  target: Pick<TargetDescription, 'fpu'>,
+): number | undefined {
+  const decl = ownParamList(name, p);
+  const fpu = target.fpu;
+  if (decl === undefined || fpu === undefined) {
+    return undefined;
+  }
+  const floats = decl.params.map((t) => isFloatingSpelling(t));
+  const lead = floats.indexOf(false);
+  const n = fpu.slots === 'separate' ? floats.filter((f) => f).length : lead < 0 ? floats.length : lead;
+  return Math.min(n, fpu.argRegs.length);
 }
 
 /** The widths `ownArgumentWords` lays out: one per declared parameter that takes general words. */
@@ -1013,6 +1135,7 @@ const NO_GENERAL_FLOATS: NonNullable<TargetDescription['fpu']> = {
   returnReg: '',
   slots: 'separate',
   calleeSaved: [],
+  callerSaved: [],
 };
 
 /** The C89 integer bases, which need no declaration anywhere. `signed`/`unsigned` is stripped

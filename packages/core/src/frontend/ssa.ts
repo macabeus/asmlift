@@ -424,6 +424,12 @@ export interface LiveInModel {
    *  registers the declaration left out: `int st2(int a,int b,int c,int d,int e){ return g(a)+e; }`
    *  declared with two parameters would lift `st2(a0, a1, a2)`, returning the fifth argument as `a2`. */
   ownArgWords?: number;
+  /** The FPU's argument registers past the ones the function's own declaration can fill
+   *  (`proto.ts` `ownFpuArgumentRegisters`), where it states them. A def-less read of one is an
+   *  argument the declaration does not pass, and refuses: minted as a parameter it puts a float in a
+   *  signature the declaration says takes none (`void h(void)` that hands f1 on to `gv(float)`
+   *  would lift `void h(float a0)`). */
+  fpuArgsPastOwn?: readonly string[];
 }
 
 /** The register partition's postcondition, checked at the point of USE. `uninitRegs` asserts "no
@@ -524,7 +530,15 @@ export function unifyRegisterSpellings(
  *  It needs no save: every argument register is one a callee may use unsaved (`clobberedByCall`
  *  checks they are caller-saved). KMC homes a local in `a2` past `uninit_spill(int k, int *p)`, which
  *  without the edge reads as a third parameter. Absent (no declaration, or one that bounds
- *  nothing), the ABI's whole list stays arguments. */
+ *  nothing), the ABI's whole list stays arguments.
+ *
+ *  THE FPU FILE'S CALLEE-SAVED HALF (`target.fpu.calleeSaved`) is in the unsaved side where
+ *  `savedRegs` does not hold it, and only there: a write to `f31` or `$f20` the prologue did not save
+ *  is handed back to the caller (`fmr f31,f1; bl g; fmuls f1,f31,f31` with no `stfd f31`), which no
+ *  compiler emits, and dropping it drops an effect. A def-less read of an FPR keeps its own refusal
+ *  (frontend/fpu.ts `fpuArgSlots`), so neither side of the FPU file joins `uninitRegs`. No target
+ *  declares a global register variable in an FPR, so none is `globalRegs`. `ownFpuArgs` moves the
+ *  FPU argument registers' edge as `ownWords` moves the general ones' (`fpuArgsPastOwn`). */
 export function registerLiveIns(
   target: {
     id: string;
@@ -533,10 +547,12 @@ export function registerLiveIns(
     scratchRegs?: readonly string[];
     hiddenInputRegs?: readonly string[];
     globalRegisterVariables?: { regs: Readonly<Record<string, string>> };
+    fpu?: { argRegs: readonly string[]; calleeSaved: readonly string[] };
   },
   savedRegs: ReadonlySet<string>,
   ownWords?: number,
   misSaved: ReadonlySet<string> = new Set(),
+  ownFpuArgs?: number,
 ): Pick<
   LiveInModel,
   | 'uninitRegs'
@@ -546,6 +562,7 @@ export function registerLiveIns(
   | 'unsavedCalleeSavedRegs'
   | 'misSavedRegs'
   | 'globalRegs'
+  | 'fpuArgsPastOwn'
 > {
   const scratchRegs = assertScratchRegsPartitioned(target);
   for (const r of target.hiddenInputRegs ?? []) {
@@ -566,12 +583,18 @@ export function registerLiveIns(
     ],
     argRegs: target.argRegs.slice(0, filled),
     hiddenInputRegs: target.hiddenInputRegs,
-    unsavedCalleeSavedRegs: unsaved.filter((r) => !Object.hasOwn(spelled, r) || misSaved.has(r)),
+    unsavedCalleeSavedRegs: [
+      ...unsaved.filter((r) => !Object.hasOwn(spelled, r) || misSaved.has(r)),
+      ...(target.fpu?.calleeSaved ?? []).filter((r) => !savedRegs.has(r)),
+    ],
     misSavedRegs: unsaved.filter((r) => misSaved.has(r)),
     globalRegs: new Map(
       unsaved.filter((r) => Object.hasOwn(spelled, r) && !misSaved.has(r)).map((r) => [r, spelled[r]]),
     ),
     ...(ownWords === undefined ? {} : { ownArgWords: ownWords }),
+    ...(ownFpuArgs === undefined || target.fpu === undefined
+      ? {}
+      : { fpuArgsPastOwn: target.fpu.argRegs.slice(ownFpuArgs) }),
   };
 }
 
@@ -673,26 +696,32 @@ interface StaleRead {
  *  `argRegs` must be a subset of `callerSaved`. A target spelling one of them differently in the two
  *  lists would silently stop refusing reads of it.
  *
- *  THE FPU'S ARGUMENT AND RETURN REGISTERS TOO (`TargetDescription.fpu`): every ABI here passes and
- *  returns a float in registers its callee may destroy, and no call names what it leaves in them —
- *  a callee declared to take or return a float refuses (call-plan.ts `plan`). Without them, a read
- *  of one past a call would resolve to its value before the call: `float g(float x){ return h(x); }`
- *  is `bl h; blr` on mwcc, and its declared float return would read f1 as `x`, `h(); return x;`. */
+ *  THE FPU'S CALLER-SAVED REGISTERS TOO (`TargetDescription.fpu.callerSaved`), its argument and
+ *  return registers among them, checked as the general ones are. The float return register is in
+ *  this set: a call to a callee declared to return a float writes it before the clobber is recorded,
+ *  and its plan leaves it out (call-plan.ts `plan`), as `lower` does the general return register.
+ *  Without them, a read of one past a call would resolve to its value before the call:
+ *  `float g(float x){ return h(x); }` is `bl h; blr` on mwcc, and its declared float return would
+ *  read f1 as `x`, `h(); return x;`; and a float a function keeps in `f0` or `f9`..`f13` (PowerPC),
+ *  `$f2`..`$f10`, `$f16` or `$f18` (o32) would be read past a call that destroyed it. */
 export function clobberedByCall(target: {
   callerSaved: readonly string[];
   argRegs: readonly string[];
   returnReg: string;
-  fpu?: { argRegs: readonly string[]; returnReg: string };
+  fpu?: { argRegs: readonly string[]; returnReg: string; callerSaved: readonly string[] };
 }): readonly string[] {
-  const missing = target.argRegs.filter((r) => !target.callerSaved.includes(r));
+  const fpu = target.fpu;
+  const missing = [
+    ...target.argRegs.filter((r) => !target.callerSaved.includes(r)),
+    ...(fpu === undefined ? [] : [...fpu.argRegs, fpu.returnReg].filter((r) => !fpu.callerSaved.includes(r))),
+  ];
   if (missing.length > 0) {
     throw new Error(
       `this target passes arguments in ${missing.join(', ')} but does not list ${missing.length > 1 ? 'them' : 'it'} ` +
         `as caller-saved, so a read of one past a call cannot be refused`,
     );
   }
-  const fpu = target.fpu === undefined ? [] : [...target.fpu.argRegs, target.fpu.returnReg];
-  return [...new Set([...target.callerSaved.filter((r) => r !== target.returnReg), ...fpu])];
+  return [...new Set([...target.callerSaved.filter((r) => r !== target.returnReg), ...(fpu?.callerSaved ?? [])])];
 }
 
 /** One asm block as {@link recordAsmLayout} reads it: its instructions without its control transfer,
@@ -2320,6 +2349,13 @@ export function makeSsaBuilder(
           throw new FrontendUnsupportedError(
             `cannot lift '${name}': it reads callee-saved ${key} before writing it, and ${unsavedWhy([key])} — ` +
               `a value no caller passes as an argument${globalNote([key])} — not modelled`,
+          );
+        }
+        // …NOR AN FPU ARGUMENT REGISTER PAST THE OWN DECLARATION'S (`LiveInModel.fpuArgsPastOwn`)
+        if (key !== undefined && model().fpuArgsPastOwn?.includes(key) === true) {
+          throw new FrontendUnsupportedError(
+            `cannot lift '${name}': it reads ${key} before writing it, a floating-point argument register its ` +
+              `own declaration passes nothing in — the declaration and the body disagree`,
           );
         }
       }

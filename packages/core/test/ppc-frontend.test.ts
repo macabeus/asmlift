@@ -483,9 +483,9 @@ describe('PPC-WIDEN frontend (calls, frame transparency, rlwinm extract, CTR loo
       const call = lines('stwu    r1,-32(r1)', bl('foo'), 'mflr    r0', 'stw     r0,36(r1)', ...EPI);
       expect(() => dis('oc', call)).toThrow(/the 'mflr' at 0x8 reads the link register the 'bl' at 0x4 overwrote/);
     });
-    test('the FPR routines are named and refused: no lift reaches them yet', () => {
+    test('the FPR routines save and restore 8-byte slots below their frame address, beside the GPR ones', () => {
       // mwcc 2.4.x -O4,s: `addi r11,r1,64; bl _savefpr_28` then `addi r11,r1,32; bl _savegpr_28`.
-      // Every compiled caller declines on its float code first, so the 8-byte slots stay unmodelled.
+      // f30 and f31 take the doubles at -16 and -8 below r11, in the one save model the GPRs use.
       const asm = lines(
         'stwu    r1,-48(r1)',
         'mflr    r0',
@@ -504,7 +504,11 @@ describe('PPC-WIDEN frontend (calls, frame transparency, rlwinm extract, CTR loo
         'addi    r1,r1,48',
         'blr',
       );
-      expect(() => dis('fg', asm)).toThrow(/'_savefpr_30' at 0x10 saves or restores floating-point registers/);
+      expect(dis('fg', asm)).toMatch(/return a0 \+ a1;/);
+      // …and a restore below a frame address 8 bytes off reloads f30 from f31's slot
+      expect(() =>
+        dis('fg', asm.replace(/addi    r11,r1,48(?![\s\S]*addi    r11,r1,48)/, 'addi    r11,r1,40')),
+      ).toThrow(/reload of '-16\(r11\)' into f30/);
     });
     test('`stmw`, a single `stw` and the routine keep one save rule and one restore rule', () => {
       // A restore puts the caller's register back, whichever instruction does it: reading it after

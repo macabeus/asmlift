@@ -412,12 +412,13 @@ describe('PowerPC EABI: the arithmetic through f1..f8', () => {
     );
   });
 
-  // Which FPRs a callee reads, returns in and destroys is unmodelled, so a float and a call in one
-  // function refuses — here `a * g2()` would otherwise read g2's return in f1 as the argument `a`.
-  test('a function that computes on floats and makes a call refuses', () => {
+  // Which FPRs an UNDECLARED callee reads and returns in is not known, so a float that may be its
+  // argument refuses (frontend/call-plan.ts `lower`) — here `a * g2()` would otherwise read g2's
+  // return in f1 as the argument `a`. A declared one lifts (`fpu-call.test.ts`).
+  test('a function that computes on floats and makes an undeclared call refuses', () => {
     const body =
       '   0:\tfmr     f31,f1\n   4:\tbl      4 <f+0x4>\n\t\t\t4: R_PPC_REL24\tg2\n   8:\tfmuls   f1,f31,f1\n   c:\tblr\n';
-    expect(() => ppc('f', body)).toThrow(/the floating-point registers a call reads, returns in and destroys/);
+    expect(() => ppc('f', body)).toThrow(/f1 may hold a float argument of 'g2', which nothing declares/);
   });
 
   test('a float register read before any write that is not an argument home refuses', () => {
@@ -1742,15 +1743,15 @@ describe('PowerPC: the float loads and stores', () => {
   });
 
   // A CALLEE-SAVED FPR SAVE is not a float local: mwcc -O0 `void cp(float *p, float *q) { float x =
-  // *p; *q = x; }` saves f31 (stfd + psq_st) before the body loads into it. It refuses under its own
-  // reason, so a census of floats in frame slots does not count the FPR save model among them; a
+  // *p; *q = x; }` saves f31 (stfd + psq_st) before the body loads into it, and restores it (psq_l +
+  // lfd) before it returns. It is read as that save (frontend/ppc.ts `saveInto`) and emits nothing; a
   // save of a register the body has already named is a spill and keeps the frame-slot reason.
-  test('a prologue save of a callee-saved FPR refuses as that save, not as a float in a frame slot', () => {
+  test('a prologue save of a callee-saved FPR is a save, not a float in a frame slot', () => {
     const save =
       '   0:\tstwu    r1,-32(r1)\n   4:\tstfd    f31,16(r1)\n   8:\tpsq_st  f31,24(r1),0,0\n' +
       '   c:\tlfs     f31,0(r3)\n  10:\tstfs    f31,0(r4)\n  14:\tpsq_l   f31,24(r1),0,0\n' +
       '  18:\tlfd     f31,16(r1)\n  1c:\taddi    r1,r1,32\n  20:\tblr\n';
-    expect(() => ppc('cp', save)).toThrow(/'stfd' at 0x4 saves the callee-saved f31 to the frame slot '16\(r1\)'/);
+    expect(ppc('cp', save, voidProto('cp'))).toBe('void cp(float *a0, float *a1) {\n    *a1 = *a0;\n}\n');
     const spill =
       '   0:\tstwu    r1,-16(r1)\n   4:\tfmr     f31,f1\n   8:\tstfs    f31,8(r1)\n   c:\tlfs     f1,8(r1)\n' +
       '  10:\taddi    r1,r1,16\n  14:\tblr\n';
@@ -1778,35 +1779,42 @@ describe('PowerPC: the float loads and stores', () => {
     );
   });
 
-  // A FLOAT LOAD OR STORE BESIDE A CALL refuses, as float arithmetic does: which FPRs a callee reads
-  // and returns in is unmodelled. pikmin's act__17TaiRotatingActionFR4Teki loads its float argument
-  // into f1 ahead of the `bl`; lifted, the load would be a discarded read and the call would lose
-  // the float (`g(a1, a1)`). `*p = gf(1)` stores gf's f1 after it; lifted, the store would read the
-  // caller's f1 as a minted float parameter.
-  test('a float loaded as a call argument, or stored from a call result, refuses', () => {
+  // A FLOAT LOAD OR STORE BESIDE AN UNDECLARED CALL refuses: which FPRs that callee reads and returns
+  // in is not known. pikmin's act__17TaiRotatingActionFR4Teki loads its float argument into f1 ahead
+  // of the `bl`; lifted, the load would be a discarded read and the call would lose the float
+  // (`g(a1, a1)`). `*p = gf(1)` stores gf's f1 after it; lifted, the store would read the caller's f1
+  // as a minted float parameter. Declared, both lift (`fpu-call.test.ts`).
+  test('a float loaded as a call argument, or stored from a call result, refuses where the callee is undeclared', () => {
     const arg =
       '   0:\tstwu    r1,-16(r1)\n   4:\tmflr    r0\n   8:\tstw     r0,20(r1)\n   c:\tlfs     f1,8(r3)\n' +
       '  10:\tmr      r3,r4\n  14:\tbl      14 <ar+0x14>\n\t\t\t14: R_PPC_REL24\tg\n  18:\tli      r3,0\n' +
       '  1c:\tlwz     r0,20(r1)\n  20:\tmtlr    r0\n  24:\taddi    r1,r1,16\n  28:\tblr\n';
-    expect(() => ppc('ar', arg)).toThrow(/'lfs' moves a float and 'bl' at 0x14 makes a call/);
+    expect(() => ppc('ar', arg)).toThrow(/f1 may hold a float argument of 'g', which nothing declares/);
     const ret =
       '   0:\tstwu    r1,-16(r1)\n   4:\tmflr    r0\n   8:\tstw     r0,20(r1)\n   c:\tstw     r31,12(r1)\n' +
       '  10:\tmr      r31,r3\n  14:\tli      r3,1\n  18:\tbl      18 <rs+0x18>\n\t\t\t18: R_PPC_REL24\tgf\n' +
       '  1c:\tstfs    f1,0(r31)\n  20:\tli      r3,0\n  24:\tlwz     r0,20(r1)\n  28:\tlwz     r31,12(r1)\n' +
       '  2c:\tmtlr    r0\n  30:\taddi    r1,r1,16\n  34:\tblr\n';
-    expect(() => ppc('rs', ret)).toThrow(/'stfs' moves a float and 'bl' at 0x18 makes a call/);
+    expect(() => ppc('rs', ret)).toThrow(/f1 may hold a float argument of 'gf'/);
+    // where its own declaration proves it takes no float, the store's read of the destroyed f1 refuses
+    const rsProto = { prototypes: { rs: { params: ['float *'], returnsVoid: true } } };
+    expect(() => ppc('rs', ret, rsProto)).toThrow(/f1 is read on a path where a call has destroyed it/);
   });
 
   // A FLOAT RETURN PAST A CALL with no FPU instruction at all: `float g(float x){ return h(x); }`
   // with h undeclared compiles on mwcc_233_163n to `bl h` and nothing else between frame setup and
   // `blr`. f1 at the return is h's result, and the call destroyed the x that arrived there; read as
-  // the value before the call, the declared float return would lift `h(); return a0;`.
+  // the value before the call, the declared float return would lift `h(); return a0;`. With h
+  // undeclared, the declared float x may be h's argument, and that refuses first; with h declared to
+  // take nothing and return an int, the read of f1 at the return refuses.
   test('a declared float return read past a call refuses: the call destroyed f1', () => {
     const body =
       '   0:\tmflr    r0\n   4:\tstw     r0,4(r1)\n   8:\tstwu    r1,-8(r1)\n' +
       '   c:\tbl      c <g+0xc>\n\t\t\tc: R_PPC_REL24\th\n  10:\tlwz     r0,12(r1)\n' +
       '  14:\taddi    r1,r1,8\n  18:\tmtlr    r0\n  1c:\tblr\n';
-    expect(() => ppc('g', body, { prototypes: { g: { returns: 'float', params: ['float'] } } })).toThrow(
+    const g = { returns: 'float', params: ['float'] };
+    expect(() => ppc('g', body, { prototypes: { g } })).toThrow(/f1 may hold a float argument of 'h'/);
+    expect(() => ppc('g', body, { prototypes: { g, h: { returns: 'int', params: [] } } })).toThrow(
       /f1 is read on a path where a call has destroyed it/,
     );
   });
@@ -1972,14 +1980,16 @@ describe('PowerPC: a float literal read out of the constant pool', () => {
     expect(ppc('p', mixed).source).toBe('double p(double a0) {\n    return (double)1.0f + a0;\n}\n');
   });
 
-  test('…and so does one beside a call, and one on a target not measured to round-trip a literal', () => {
+  test('…and so does one beside an undeclared call, and one on a target not measured to round-trip a literal', () => {
     const call =
       '   0:\tstwu    r1,-16(r1)\n   4:\tmflr    r0\n   8:\tstw     r0,20(r1)\n' +
       '   c:\tlfs     f1,0(0)\n\t\t\tc: R_PPC_EMB_SDA21\t@5\n  10:\tbl      10 <p+0x10>\n\t\t\t10: R_PPC_REL24\tg\n' +
       '  14:\tlwz     r0,20(r1)\n  18:\tmtlr    r0\n  1c:\taddi    r1,r1,16\n  20:\tblr\n';
-    expect(() => ppc('p', objdump('p', call))).toThrow(
-      /out of the constant pool \('@5'\), and 'bl' at 0x10 makes a call/,
-    );
+    // undeclared, the literal in f1 may be g's argument, which the call would drop
+    expect(() => ppc('p', objdump('p', call))).toThrow(/f1 may hold a float argument of 'g', which nothing declares/);
+    // declared, it is: `g(1.0f)`, the pool entry's bytes
+    const declared = { p: { params: [], returnsVoid: true }, g: { params: ['float'], returnsVoid: true } };
+    expect(ppc('p', objdump('p', call), { prototypes: declared }).source).toBe('void p(void) {\n    g(1.0f);\n}\n');
     const unmeasured = {
       ...PPC_MWCC,
       compilerBehaviors: { ...PPC_MWCC.compilerBehaviors, roundTripsFloatLiterals: undefined },
@@ -2250,28 +2260,32 @@ describe('MIPS: the float loads and stores', () => {
 
   // A CALLEE-SAVED FPR SAVE is not a float local, and states no precision: af's
   // Skin_Matrix_MulMatrix (IDO 7.1, single precision, no call) opens `sdc1 $f22,16(sp); sdc1
-  // $f20,8(sp)`. Counted as a double, it would put the function in both precisions.
-  test('a prologue save of a callee-saved FPR refuses as that save, not as both precisions', () => {
+  // $f20,8(sp)`. Counted as a double, it would read as "both precisions". It is read as that save,
+  // restored by its `ldc1` (frontend/mips.ts `emitFpMemory`), and emits nothing.
+  test('a prologue save of a callee-saved FPR is a save, not a float local nor a double', () => {
     const save =
       '   0:\taddiu\tsp,sp,-16\n   4:\tsdc1\t$f20,8(sp)\n   8:\tlwc1\t$f20,0(a0)\n   c:\tswc1\t$f20,0(a1)\n' +
       '  10:\tldc1\t$f20,8(sp)\n  14:\tjr\tra\n  18:\taddiu\tsp,sp,16\n';
-    const run = () => mipsAt('sv', save, MIPS_IDO, voidProto('sv'));
-    expect(run).toThrow(
-      /'sdc1' at 0x4 saves the callee-saved \$f20 to the frame slot '8\(sp\)' before the body names it/,
+    expect(mipsAt('sv', save, MIPS_IDO, voidProto('sv'))).toBe('void sv(float *a0, float *a1) {\n    *a1 = *a0;\n}\n');
+    // a save the body names first is no save: the spill keeps the frame-slot refusal
+    const named = save.replace(
+      '   4:\tsdc1\t$f20,8(sp)\n   8:\tlwc1\t$f20,0(a0)\n',
+      '   4:\tlwc1\t$f20,0(a0)\n   8:\tsdc1\t$f20,8(sp)\n',
     );
+    expect(() => mipsAt('sv', named, MIPS_IDO, voidProto('sv'))).toThrow(/a float in a frame slot is not modelled/);
   });
 
-  // A FLOAT LOAD OR STORE BESIDE A CALL refuses (`lowerJal`, which every function naming an FPU
-  // register reaches): IDO 7.1's `void ca(float *p){ g(*p); }` loads the argument in the `jal`'s
-  // delay slot, and `void cr(float *p){ *p = gf(); }` stores gf's `$f0` after it. Lifted, the first
-  // would drop the argument and the second would store a minted `$f0`.
-  test('a float loaded as a call argument, or stored from a call result, refuses', () => {
+  // A FLOAT LOAD OR STORE BESIDE AN UNDECLARED CALL refuses (frontend/call-plan.ts `lower`): IDO
+  // 7.1's `void ca(float *p){ g(*p); }` loads the argument in the `jal`'s delay slot, and `void
+  // cr(float *p){ *p = gf(); }` stores gf's `$f0` after it. Lifted, the first would drop the argument
+  // and the second would store a minted `$f0`. Declared, both lift (`fpu-call.test.ts`).
+  test('a float loaded as a call argument, or stored from a call result, refuses where the callee is undeclared', () => {
     const ca =
       '   0:\taddiu\tsp,sp,-24\n   4:\tsw\tra,20(sp)\n   8:\tjal\t0 <ca>\n   c:\tlwc1\t$f12,0(a0)\n' +
       '  10:\tlw\tra,20(sp)\n  14:\taddiu\tsp,sp,24\n  18:\tjr\tra\n  1c:\tnop\n';
     const caData = { asmData: relocData('ca', [[8, 'R_MIPS_26', 'g']]) };
     expect(() => mipsAt('ca', ca, MIPS_IDO, { ...voidProto('ca'), ...caData })).toThrow(
-      /'lwc1' at 0xc uses the FPU and 'jal' at 0x8 makes a call/,
+      /\$f12 may hold a float argument of 'g', which nothing declares/,
     );
     const cr =
       '   0:\taddiu\tsp,sp,-24\n   4:\tsw\ts0,16(sp)\n   8:\tsw\tra,20(sp)\n   c:\tjal\t0 <cr>\n' +
@@ -2279,7 +2293,7 @@ describe('MIPS: the float loads and stores', () => {
       '  20:\tjr\tra\n  24:\taddiu\tsp,sp,24\n';
     const crData = { asmData: relocData('cr', [[0xc, 'R_MIPS_26', 'gf']]) };
     expect(() => mipsAt('cr', cr, MIPS_GCC, { ...voidProto('cr'), ...crData })).toThrow(
-      /'swc1' at 0x14 uses the FPU and 'jal' at 0xc makes a call/,
+      /\$f12 may hold a float argument of 'gf'/,
     );
   });
 

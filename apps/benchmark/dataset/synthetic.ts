@@ -3222,6 +3222,44 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx,
     proto: { [sym]: { returnsVoid: true } },
   })),
+  // THE FLOATING-POINT REGISTERS A CALL READS, RETURNS IN AND KEEPS, for a declared callee (core
+  // frontend/call-plan.ts `lower`, proto.ts `fpuCallArgs`, frontend/ssa.ts `clobberedByCall`): a
+  // float argument loaded into its home (`f1`, `$f12`), a float return stored out of `f1`/`$f0`, and
+  // a float kept across the call in a callee-saved FPR the prologue saves (mwcc `stfd` + `psq_st`
+  // f31, o32 `sdc1` $f20; core frontend/ppc.ts `saveFpr`, frontend/mips.ts `emitFpMemory`).
+  // `fcund` calls a callee declared without a parameter list, which reads a float nothing states:
+  // a correct decline, pinned.
+  ...(
+    [
+      ['fcdarg', 'void fcdarg(float *p){ fcG(p[2]); }', 'void fcdarg(float *p);', 'void', ['load']],
+      ['fcdret', 'void fcdret(float *p){ *p = fcGf(1); }', 'void fcdret(float *p);', 'void', ['store']],
+      ['fckeep', 'float fckeep(float a){ return a * fcGf(3); }', 'float fckeep(float a);', 'float', ['arithmetic']],
+      ['fcund', 'void fcund(float *p){ fcU(p[2]); }', 'void fcund(float *p);', 'void', ['load']],
+    ] as const
+  ).flatMap(([sym, body, own, ownProto, features]): SynthSpec[] =>
+    (
+      [
+        [['ido7.1', 'gcc2.7.2', 'gcc2.7.2kmc'], undefined],
+        [['mwcc_242_81', 'mwcc_233_163n', 'mwcc_247_107'], MWCC_O4P],
+      ] as const
+    ).map(([toolchains, cflags]) => ({
+      sym,
+      src: `void fcG(float); float fcGf(int); void fcU();\n${body}`,
+      features: ['float', ...features],
+      toolchains: [...toolchains],
+      ...(cflags === undefined ? {} : { cflags }),
+      ctx: `void fcG(float); float fcGf(int); void fcU();\n${own}`,
+      // the callees as declared, so a candidate's call converts nothing (`float fcGf()` undeclared is
+      // an int, and an unprototyped `fcG` takes its float as a double)
+      candidateContext: 'void fcG(float); float fcGf(int); void fcU();',
+      proto: {
+        fcG: { params: ['float'], returnsVoid: true },
+        fcGf: { params: ['int'], returns: 'float' },
+        fcU: { returnsVoid: true },
+        [sym]: ownProto === 'float' ? { params: ['float'], returns: 'float' } : { returnsVoid: true },
+      },
+    })),
+  ),
   // agbcc's single-precision runtime (core runtime-helpers.ts AGBCC_RUNTIME_HELPERS): `__negsf2`
   // folds to a negation, `__fixsfsi` to the cast (`fconv`); and a helper whose result reaches only a
   // GUESSED call is that call's argument, agbcc from -O1 deleting a helper call nothing reads (core
