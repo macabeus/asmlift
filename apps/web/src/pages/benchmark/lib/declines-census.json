@@ -1,6 +1,6 @@
 {
   "generatedBy": "pnpm regen:declines-census (scripts/regen-decline-census.ts) — do not hand-edit",
-  "distinctMessages": 374,
+  "distinctMessages": 375,
   "residueTotal": 163,
   "residueByFile": [
     {

@@ -72,8 +72,9 @@ export function ownDeclarationOf(
 
 /** How many of the FPU's argument registers the function's own declaration can fill
  *  (`proto.ts` `ownFpuArgumentRegisters`), read only off a declaration that proves
- *  (`OwnDeclaration.proves`), or the parameter list a mangled name records where none is given; the
- *  FPU half of the live-in model's edge (frontend/ssa.ts `registerLiveIns`). */
+ *  (`OwnDeclaration.proves`); the FPU half of the live-in model's edge (frontend/ssa.ts
+ *  `registerLiveIns`). Not off a mangled name alone: a C symbol can read as a mangling
+ *  (`g__Fii` over a body that takes a float), and a false demangle would refuse a real float. */
 export function ownFpuArgumentBound(
   name: string,
   prototypes: Prototypes,
@@ -81,7 +82,7 @@ export function ownFpuArgumentBound(
   target: Pick<TargetDescription, 'fpu'>,
 ): number | undefined {
   const own = ownDeclarationOf(name, prototypes, context);
-  return own === undefined || own.proves ? ownFpuArgumentRegisters(name, own?.proto, target) : undefined;
+  return own?.proves === true && own.proto !== undefined ? ownFpuArgumentRegisters(name, own.proto, target) : undefined;
 }
 
 /** A question the asm leaves open that a frontend answers one way by default and, asked, the other
