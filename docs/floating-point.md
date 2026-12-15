@@ -743,7 +743,8 @@ an instruction does (`frontend/call-plan.ts` `fpuPrecisions`, `frontend/fpu.ts` 
 also destroys every caller-saved FPR at the call, and on MIPS after its delay slot). mwcc compiles
 `void s(float *p){ g(*p); }` under `void g(double)` to `lfs f1; bl g`, single and double: the
 argument lifts as the single widened (`g((double)*a0)`), and a return as the declared precision, so
-`*q = gd(*p)` is `(float)gd((double)*a0)` over the `frsp` after the call. The argument layout reads each FPU argument's own precision
+`*q = gd(*p)` is `(float)gd((double)*a0)` over the `frsp` after the call. Rows `fcwarg`, `fcwret` and `fcwtwo`
+on the six FPU toolchains. The argument layout reads each FPU argument's own precision
 (`fpuArgSlots`): o32 gives a double two integer slots and a single one, so `double g(double a, float b,
 int c)` reads `c` from `a3`, and PowerPC spells the parameters in the declared order where each float
 register's precision is the declaration's. Rows `frnd`, `dext`, `fdmul`, `fdsum`, `fdlt`, `fd2f`,
