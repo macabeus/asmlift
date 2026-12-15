@@ -35,14 +35,22 @@ const isFloat = (v: Value) => v.type.kind === 'float';
 
 /** The one float type a function's FPU registers hold: double where it decodes a double op, single
  *  where it decodes a single one, of no stated precision (`T.fUnstated`) where every op it decodes
- *  carries none, and null where it decodes both. `widthOf` is the frontend's reading of a mnemonic
- *  (null for one that carries no precision, undefined for one it does not decode). */
+ *  carries none, and null where it decodes both — or a conversion between the two (`'both'`:
+ *  PowerPC `frsp`, MIPS `cvt.s.d`/`cvt.d.s`). `widthOf` is the frontend's reading of a mnemonic
+ *  (null for one that carries no precision, undefined for one it does not decode). A null function
+ *  is typed value by value (`precisionsAtEntry`). */
 export function fpPrecision(
   instrs: readonly { mnemonic: string }[],
-  widthOf: (mnemonic: string) => 32 | 64 | null | undefined,
+  widthOf: (mnemonic: string) => 32 | 64 | 'both' | null | undefined,
 ): IrType | null {
   const widths = new Set(instrs.map((ins) => widthOf(ins.mnemonic)).filter((w) => w !== null && w !== undefined));
-  return widths.size > 1 ? null : widths.has(64) ? T.f64() : widths.has(32) ? T.f32() : T.fUnstated();
+  return widths.size > 1 || widths.has('both')
+    ? null
+    : widths.has(64)
+      ? T.f64()
+      : widths.has(32)
+        ? T.f32()
+        : T.fUnstated();
 }
 
 /** The precision a function's OWN DECLARATION states for the floats it computes on, where none of
@@ -68,14 +76,215 @@ export function declaredPrecision(lifted: IrType | null, own: OwnDeclaration | u
 }
 
 /** Refuse a function computing in both precisions, where the frontend DECODES a float instruction of
- *  it, so a refusal the stream reaches first keeps its own reason. The SSA builder types a register
- *  per key, not per value, and the rounding between the precisions (a conversion, PowerPC's `frsp`,
- *  or a single op over a double operand) is not modelled. It throws here, so its throw site is the
- *  one `declines.test.ts` harvests. */
+ *  it, so a refusal the stream reaches first keeps its own reason. Only where the function is not
+ *  typed value by value: a frontend that types each value by its own instruction
+ *  (`precisionsAtEntry`) refuses instead the one value whose precision it cannot decide. It throws
+ *  here, so its throw site is the one `declines.test.ts` harvests. */
 export function refuseBothPrecisions(name: string, mnemonic: string): never {
   throw new FrontendUnsupportedError(
     `cannot lift '${name}': '${mnemonic}' is in a function that computes in ` +
       'both single and double precision, and the rounding between them is not modelled',
+  );
+}
+
+/** WHAT ONE INSTRUCTION DOES TO THE PRECISION AN FPU REGISTER HOLDS, for `precisionsAtEntry`: it
+ *  `states` one (an op whose mnemonic names it: `fadds`, `lfd`, `frsp`, `add.d`, `cvt.s.d`), `keeps`
+ *  its source's (an op that has none: PowerPC `fmr`, `fneg`, `fabs`, which compute alike on a single
+ *  and a double an FPR holds), or `clears` it (an integer word, `fctiwz`, or an instruction no
+ *  decode reads, which leaves nothing a join may type). */
+export type FpPrecisionEffect =
+  | { readonly kind: 'states'; readonly key: string; readonly width: 32 | 64 }
+  | { readonly kind: 'keeps'; readonly key: string; readonly from: string }
+  | { readonly kind: 'clears'; readonly key: string };
+
+/** The precision an FPU register holds at a point: one, or `'both'` where paths bring each. */
+export type HeldPrecision = 32 | 64 | 'both';
+
+/** PER-VALUE PRECISION, for a function computing in both (`fpPrecision` null): the precision each FPU
+ *  register holds at the ENTRY of each block, a forward dataflow over `bodies` from the arguments'
+ *  precisions at the entry (`entry`). Each decoded value is typed by its own instruction, so this is
+ *  asked only of what the SSA builder mints before any instruction defines it: a parameter, and the
+ *  join (block parameter) of a register two paths bring. A register no path brings is absent.
+ *
+ *  A JOIN OF A SINGLE AND A DOUBLE is `'both'`, and the frontend refuses the join where it is read:
+ *  no instruction converts on the edge, so the two values are one variable only in a C that
+ *  converts one of them, which only PowerPC's untyped register allows (`double d = c ? f : g;` over
+ *  a `float f` is no instruction there) and which is not modelled. */
+export function precisionsAtEntry<I>(
+  bodies: readonly (readonly I[])[],
+  preds: readonly (readonly number[])[],
+  entry: ReadonlyMap<string, 32 | 64>,
+  effectsOf: (ins: I) => readonly FpPrecisionEffect[],
+): ReadonlyMap<string, HeldPrecision>[] {
+  const atEntry: Map<string, HeldPrecision>[] = bodies.map(() => new Map());
+  const atExit: (Map<string, HeldPrecision> | undefined)[] = bodies.map(() => undefined);
+  const join = (into: Map<string, HeldPrecision>, from: ReadonlyMap<string, HeldPrecision>) => {
+    for (const [k, w] of from) {
+      const had = into.get(k);
+      into.set(k, had === undefined || had === w ? w : 'both');
+    }
+  };
+  const work = bodies.map((_, b) => b);
+  const queued = new Set(work);
+  const succs: number[][] = bodies.map(() => []);
+  preds.forEach((ps, b) => new Set(ps).forEach((p) => succs[p].push(b)));
+  while (work.length > 0) {
+    const b = work.shift()!;
+    queued.delete(b);
+    const into = new Map<string, HeldPrecision>(b === 0 ? entry : []);
+    for (const p of preds[b]) {
+      join(into, atExit[p] ?? new Map());
+    }
+    atEntry[b] = into;
+    const out = new Map(into);
+    for (const ins of bodies[b]) {
+      for (const e of effectsOf(ins)) {
+        const w = e.kind === 'states' ? e.width : e.kind === 'keeps' ? out.get(e.from) : undefined;
+        if (w === undefined) {
+          out.delete(e.key);
+        } else {
+          out.set(e.key, w);
+        }
+      }
+    }
+    const prev = atExit[b];
+    if (prev === undefined || prev.size !== out.size || [...out].some(([k, w]) => prev.get(k) !== w)) {
+      atExit[b] = out;
+      for (const s of succs[b]) {
+        if (!queued.has(s)) {
+          queued.add(s);
+          work.push(s);
+        }
+      }
+    }
+  }
+  return atEntry;
+}
+
+/** How one instruction reads and writes FPU registers, for `argumentDemands`: each register it
+ *  reads with the precision its mnemonic reads it in (null for one that states none), each it writes,
+ *  and the register a precision-free op (`FpPrecisionEffect` `keeps`) copies the read value into. */
+export interface FpAccessOf {
+  readonly reads: readonly { readonly key: string; readonly width: 32 | 64 | null }[];
+  readonly writes: readonly string[];
+  readonly copies?: { readonly from: string; readonly to: string };
+}
+
+/** The precisions the instructions that read an ARGUMENT before anything overwrites it read it in,
+ *  following it through the precision-free ops that copy it (`FpAccessOf.copies`): `fadds` reads a
+ *  single, `frsp` and `fadd` a double, `fmr` neither. What a frontend reads off it is its own: a
+ *  MIPS instruction reads the precision its mnemonic names and no other, and on PowerPC a single
+ *  read wins, since a double op reads a single an FPR holds exactly and `frsp` leaves one as it is. */
+export function argumentDemands<I>(
+  bodies: readonly (readonly I[])[],
+  preds: readonly (readonly number[])[],
+  key: string,
+  accessOf: (ins: I) => FpAccessOf,
+): Set<32 | 64> {
+  const demands = new Set<32 | 64>();
+  const succs: number[][] = bodies.map(() => []);
+  preds.forEach((ps, b) => new Set(ps).forEach((p) => succs[p].push(b)));
+  const seen = new Set<string>();
+  const work: { b: number; holds: ReadonlySet<string> }[] = [{ b: 0, holds: new Set([key]) }];
+  while (work.length > 0) {
+    const { b, holds: arriving } = work.pop()!;
+    const memo = `${b}|${[...arriving].sort().join(',')}`;
+    if (seen.has(memo) || seen.size > 4096) {
+      continue;
+    }
+    seen.add(memo);
+    const holds = new Set(arriving);
+    for (const ins of bodies[b]) {
+      const a = accessOf(ins);
+      for (const r of a.reads) {
+        if (holds.has(r.key) && r.width !== null) {
+          demands.add(r.width);
+        }
+      }
+      const copied = a.copies !== undefined && holds.has(a.copies.from);
+      a.writes.forEach((w) => holds.delete(w));
+      if (copied) {
+        holds.add(a.copies!.to);
+      }
+      if (holds.size === 0) {
+        break;
+      }
+    }
+    if (holds.size > 0) {
+      succs[b].forEach((s) => work.push({ b: s, holds }));
+    }
+  }
+  return demands;
+}
+
+/** The precision the function's OWN DECLARATION gives each float argument register, where it may
+ *  prove (`OwnDeclaration.proves`) and lists its parameters: under `'separate'` (PowerPC EABI) the
+ *  k-th floating parameter is in `argRegs[k]`, under `'leading'` (MIPS o32) `argRegs[k]` holds
+ *  parameter k while parameters 0..k are all floating. A `long double` states nothing here. */
+export function declaredArgumentPrecisions(fpu: Fpu, own: OwnDeclaration | undefined): Map<string, 32 | 64> {
+  const out = new Map<string, 32 | 64>();
+  const params = own?.proves && Array.isArray(own.proto.params) ? own.proto.params : [];
+  let k = 0;
+  for (const p of params) {
+    const f = floatingSpelling(p);
+    if (f === undefined && fpu.slots === 'leading') {
+      break;
+    }
+    if (f === undefined) {
+      continue;
+    }
+    if (k >= fpu.argRegs.length) {
+      break;
+    }
+    if (f !== 'long double') {
+      out.set(fpu.argRegs[k], f === 'double' ? 64 : 32);
+    }
+    k++;
+  }
+  return out;
+}
+
+/** The precision the function's own declaration returns a float in, where it may prove: 32, 64, or
+ *  undefined where it states no `float` or `double` return. */
+export function declaredReturnPrecision(own: OwnDeclaration | undefined): 32 | 64 | undefined {
+  const r = own?.proves && own.proto.returns !== undefined ? floatingSpelling(own.proto.returns) : undefined;
+  return r === 'float' ? 32 : r === 'double' ? 64 : undefined;
+}
+
+/** THE PRECISION A FUNCTION TYPED VALUE BY VALUE RETURNS (`precisionsAtEntry`): its own
+ *  declaration's, else the double where some return hands back a double, else the single. A single
+ *  returned where that is a double converts to it (`fpext`) where the ISA converts with no
+ *  instruction (`widensFree`, PowerPC: `double e(float x){ return x; }` is a bare `blr`), and
+ *  refuses where it would have taken one (MIPS `cvt.d.s`); a double where that is a single refuses
+ *  everywhere, since rounding is an instruction. Asked once the return home is settled. */
+export function settleReturnPrecision(name: string, fn: Fn, declared: 32 | 64 | undefined, widensFree: boolean): void {
+  const rets = fn.blocks.flatMap((b) => b.ops.filter((o) => o.opcode === 'ret').map((op) => ({ b, op })));
+  const floats = rets.flatMap(({ op }) => op.operands.filter(isFloat));
+  const want = declared ?? (floats.some((v) => typeEquals(v.type, T.f64())) ? 64 : 32);
+  const wanted = want === 64 ? T.f64() : T.f32();
+  for (const { b, op } of rets) {
+    op.operands = op.operands.map((v) => {
+      if (!isFloat(v) || typeEquals(v.type, wanted)) {
+        return v;
+      }
+      if (want === 64 && widensFree && typeEquals(v.type, T.f32())) {
+        const wide = mkValue(T.f64());
+        b.ops.splice(b.ops.indexOf(op), 0, mkOp('fpext', { operands: [v], results: [wide] }));
+        return wide;
+      }
+      throw new FrontendUnsupportedError(
+        `cannot lift '${name}': it returns a ${typeToString(v.type)} where it returns a ${typeToString(wanted)} ` +
+          'elsewhere or by its declaration, with no instruction converting it — not modelled',
+      );
+    });
+  }
+}
+
+/** Refuse a join of a single and a double a value-by-value frontend reads (`precisionsAtEntry`). */
+export function refuseJoinedPrecisions(name: string, key: string): never {
+  throw new FrontendUnsupportedError(
+    `cannot lift '${name}': ${key} holds a single on one path into a join and a double on another, and a ` +
+      'variable converted on only some of its paths is not modelled',
   );
 }
 
@@ -974,8 +1183,11 @@ export function settleReturnHome(
  *  again over the finished function: a float op, a compare or a conversion out of a float over
  *  anything but a float, a conversion into one over a float, and an edge passing a word to a float
  *  parameter or the reverse. `float g(float a, float b, float c)` on O32 hands `c` over in `a2`,
- *  which `mtc1` moves in as a word: computing on it as a float is a bit cast this does not model. */
-export function refuseFpWordCrossings(name: string, fn: Fn): void {
+ *  which `mtc1` moves in as a word: computing on it as a float is a bit cast this does not model.
+ *  In a function typed value by value (`valueByValue`, `precisionsAtEntry`), an edge passing a float
+ *  to a float parameter of the other precision refuses too: the join's type and its operands' are
+ *  then two readings of one register. */
+export function refuseFpWordCrossings(name: string, fn: Fn, valueByValue = false): void {
   const fail = (what: string): never => {
     throw new FrontendUnsupportedError(
       `cannot lift '${name}': ${what} — an FPU register holds a float or an integer word, and this one meets the other`,
@@ -998,6 +1210,12 @@ export function refuseFpWordCrossings(name: string, fn: Fn): void {
         s.args.forEach((a, i) => {
           if (isFloat(a) !== (s.block.params[i]?.type.kind === 'float')) {
             fail('a block boundary passes one where the other arrives');
+          }
+          if (valueByValue && isFloat(a) && !typeEquals(a.type, s.block.params[i].type)) {
+            throw new FrontendUnsupportedError(
+              `cannot lift '${name}': a block boundary passes a ${typeToString(a.type)} where a ` +
+                `${typeToString(s.block.params[i].type)} arrives, and a variable converted on only some of its paths is not modelled`,
+            );
           }
         });
       }

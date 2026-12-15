@@ -54,7 +54,7 @@ import {
 } from '../ir/core';
 import { deletableWhenDead } from '../ir/discipline';
 import { FCMP_TRUTH, NEGATED_FCMP, type Opcode, fcmpOfTruth } from '../ir/opcodes';
-import { T } from '../ir/types';
+import { T, typeEquals, typeToString } from '../ir/types';
 import { implicitArgumentWords } from '../mangle';
 import {
   type FnProto,
@@ -80,23 +80,31 @@ import { finishLift } from './finish';
 import { inheritFlags } from './flags-edge';
 import { assertInputFormat } from './format';
 import {
+  type FpAccessOf,
+  type FpPrecisionEffect,
   type ReturnHomeRule,
   absoluteValueOp,
+  argumentDemands,
   carryFloatHome,
   constantLiteral,
+  declaredArgumentPrecisions,
   declaredPrecision,
+  declaredReturnPrecision,
   floatHomeAlone,
   floatHomeAt,
   fpMemoryOp,
   fpPrecision,
   fpuArgSlots,
+  precisionsAtEntry,
   readFloatHome,
   refuseBothPrecisions,
   refuseFloatFrameSlot,
   refuseFloatLiteralReads,
   refuseFpWordCrossings,
+  refuseJoinedPrecisions,
   returnHomeRule,
   settleReturnHome,
+  settleReturnPrecision,
 } from './fpu';
 import {
   type FrameObjectRelift,
@@ -241,6 +249,60 @@ const FP_MEMORY: Readonly<Record<string, { kind: 'load' | 'store'; bytes: 4 | 8;
  *  FPR cannot be one the other does not. */
 const PPC_FP_REG = /^f\d+$/;
 const isFpKey = (k: string) => PPC_FP_REG.test(k);
+
+/** What an instruction does to the precision an FPR holds (frontend/fpu.ts `FpPrecisionEffect`): an
+ *  arithmetic op and a load state their mnemonic's, `frsp` a single's, and the ops of no precision
+ *  keep their source's. Any other instruction naming an FPR first writes something no float decode
+ *  types, `fctiwz`'s integer word among them; a store, a compare and a branch write none. */
+function ppcFpEffects(ins: Instr): FpPrecisionEffect[] {
+  const [d, s] = ins.ops;
+  const m = ins.mnemonic;
+  if (!isFpKey(d ?? '') || FP_MEMORY[m]?.kind === 'store') {
+    return [];
+  }
+  const arith = FP_ARITH[m];
+  if (arith !== undefined && ins.ops.every(isFpKey)) {
+    return [arith.width === null ? { kind: 'keeps', key: d, from: s } : { kind: 'states', key: d, width: arith.width }];
+  }
+  if (m === 'frsp' && isFpKey(s ?? '')) {
+    return [{ kind: 'states', key: d, width: 32 }];
+  }
+  const load = FP_MEMORY[m];
+  if (load?.kind === 'load' && load.width !== null) {
+    return [{ kind: 'states', key: d, width: load.width }];
+  }
+  return [{ kind: 'clears', key: d }];
+}
+
+/** The FPRs an instruction reads, each in the precision its mnemonic reads it, and writes, for
+ *  frontend/fpu.ts `argumentDemands`: a single op and `stfs` read a single, a double op, `frsp` and
+ *  `stfd` a double, a compare, `fctiwz` and the ops of no precision neither. */
+function ppcFpAccess(ins: Instr): FpAccessOf {
+  const m = ins.mnemonic;
+  const fp = ins.ops.filter(isFpKey);
+  const arith = FP_ARITH[m];
+  if (arith !== undefined && fp.length === ins.ops.length && fp.length > 0) {
+    const [d, ...srcs] = fp;
+    return {
+      reads: srcs.map((key) => ({ key, width: arith.width })),
+      writes: [d],
+      ...(arith.width === null ? { copies: { from: srcs[0], to: d } } : {}),
+    };
+  }
+  const mem = FP_MEMORY[m];
+  if (mem !== undefined && isFpKey(ins.ops[0] ?? '')) {
+    return mem.kind === 'store'
+      ? { reads: [{ key: ins.ops[0], width: m === 'stfs' ? 32 : 64 }], writes: [] }
+      : { reads: [], writes: [ins.ops[0]] };
+  }
+  if (m === 'frsp' && fp.length === 2) {
+    return { reads: [{ key: fp[1], width: 64 }], writes: [fp[0]] };
+  }
+  if (!isFpKey(ins.ops[0] ?? '')) {
+    return { reads: fp.map((key) => ({ key, width: null })), writes: [] };
+  }
+  return { reads: fp.slice(1).map((key) => ({ key, width: null })), writes: [fp[0]] };
+}
 
 // Shared objdump scaffolding (frontend/disasm.ts). parseMem narrowed to `r\d+` bases — a
 // non-register base is an SDA/global placeholder assertOrdinaryMem declines.
@@ -1596,10 +1658,41 @@ function liftOnce(
     ? { home: 'integer', declared: false }
     : returnHomeRule(ownDeclared ? ownDeclarationOf(name, prototypes, contextOwnProto) : undefined);
   const floatReturn = homeRule.home === 'float';
+  const ownFp = ownDeclared ? ownDeclarationOf(name, prototypes, contextOwnProto) : undefined;
   const fpType = declaredPrecision(
-    fpPrecision(reached, (m) => FP_ARITH[m]?.width ?? FP_MEMORY[m]?.width ?? (FP_CROSSINGS.has(m) ? null : undefined)),
-    ownDeclared ? ownDeclarationOf(name, prototypes, contextOwnProto) : undefined,
+    fpPrecision(
+      reached,
+      (m) =>
+        FP_ARITH[m]?.width ?? FP_MEMORY[m]?.width ?? (m === 'frsp' ? 'both' : FP_CROSSINGS.has(m) ? null : undefined),
+    ),
+    ownFp,
   );
+  // A FUNCTION IN BOTH PRECISIONS IS TYPED VALUE BY VALUE: each float by the instruction that
+  // computes it, a register the SSA builder mints a parameter or a join for by what it holds there
+  // (frontend/fpu.ts `precisionsAtEntry`), an argument by the own declaration, else by what reads it
+  // first (`argumentDemands`: a single op reads a single; `frsp` and a double op a double, which
+  // also reads a single exactly), else C's `float`.
+  const heldAtEntry =
+    fpu === undefined || fpType !== null
+      ? undefined
+      : precisionsAtEntry(
+          blocks.map((b) => b.body),
+          preds,
+          new Map(
+            fpu.argRegs.map((k) => {
+              const declared = declaredArgumentPrecisions(fpu, ownFp).get(k);
+              const read = argumentDemands(
+                blocks.map((b) => b.body),
+                preds,
+                k,
+                ppcFpAccess,
+              );
+              return [k, declared ?? (read.has(32) ? 32 : read.has(64) ? 64 : 32)] as const;
+            }),
+          ),
+          ppcFpEffects,
+        );
+  const mixed = heldAtEntry !== undefined;
   const liveIns = registerLiveIns(
     target,
     savedRegs,
@@ -1610,7 +1703,16 @@ function liftOnce(
     blocks.length,
     preds,
     () => ({ ...liveIns, saveSite: 'store or save routine in its entry block' }),
-    (k) => (isFpKey(k) ? (fpType ?? T.f32()) : undefined),
+    (k, b) => {
+      if (!isFpKey(k)) {
+        return undefined;
+      }
+      const held = heldAtEntry?.[b].get(k);
+      if (held === 'both') {
+        return refuseJoinedPrecisions(name, k);
+      }
+      return held === 64 ? T.f64() : held === 32 ? T.f32() : (fpType ?? T.f32());
+    },
     liveIns.globalRegs,
   );
   const { irBlocks, readVar, writeVar, paramReg } = ssa;
@@ -2635,7 +2737,12 @@ function liftOnce(
       // precision, so the decline is the float ABI's and not the pool's
       refuseCrossingUnmodelled(ins, `reads a float literal out of the constant pool ('${entry.sym}'),`);
       const read = readConstantSymbol(asmData!, entry.sym, bytes);
-      const literal = constantLiteral(fpType, bytes, read, target.compilerBehaviors);
+      const literal = constantLiteral(
+        mixed ? (bytes === 8 ? T.f64() : T.f32()) : fpType,
+        bytes,
+        read,
+        target.compilerBehaviors,
+      );
       if ('refused' in literal) {
         return fail(`${at}, ${literal.refused}`);
       }
@@ -2772,15 +2879,29 @@ function liftOnce(
             `in and destroys are not modelled`,
         );
       }
-      if (m.kind === 'store') {
+      // Typed value by value, an access is of its own width: an `stfd` of a single stores the double
+      // it holds exactly (`asOperand`), and an `stfs` of a double refuses, since it stores the
+      // double's bits cut to a single's with no rounding, which no C conversion is. `stfd` states no
+      // precision (`FP_MEMORY`), so a function computing in single stores one too: `*p = *q` from a
+      // `float *` to a `double *` is `lfs; stfd`.
+      const held = m.kind === 'store' ? readFloat(ins, d) : undefined;
+      const widens = !mixed && m.bytes === 8 && held !== undefined && typeEquals(held.type, T.f32());
+      const accessType = mixed || widens ? (m.bytes === 8 ? T.f64() : T.f32()) : fpType;
+      if (held !== undefined) {
+        if (mixed && m.bytes === 4 && !typeEquals(held.type, T.f32())) {
+          throw new PpcUnsupportedError(
+            `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)} stores a ${typeToString(held.type)} ` +
+              'as a single, which cuts its bits without the rounding a C conversion does — not modelled',
+          );
+        }
         ops.push(
-          fpMemoryOp(name, fpType, {
+          fpMemoryOp(name, accessType, {
             kind: 'store',
             mnemonic: mnem,
             bytes: m.bytes,
             base,
             off,
-            value: readFloat(ins, d),
+            value: m.bytes === 8 && (mixed || widens) ? asOperand(ins, held, 64) : held,
           }),
         );
         return;
@@ -2789,7 +2910,7 @@ function liftOnce(
         site: `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)}`,
         address: base,
       });
-      const op = fpMemoryOp(name, fpType, { kind: 'load', mnemonic: mnem, bytes: m.bytes, base, off });
+      const op = fpMemoryOp(name, accessType, { kind: 'load', mnemonic: mnem, bytes: m.bytes, base, off });
       ops.push(op);
       writeVar(d, bi, op.results[0]);
     };
@@ -2814,9 +2935,45 @@ function liftOnce(
             `in and destroys are not modelled`,
         );
       }
-      if (fpType === null) {
+      if (fpType === null && !mixed) {
         refuseBothPrecisions(name, ins.mnemonic);
       }
+    };
+    /** IN A FUNCTION TYPED VALUE BY VALUE (`mixed`), `v` as an operand of an op computing in `width`:
+     *  a single read by a double op is the double it holds exactly, C's usual conversion (`fpext`),
+     *  which PowerPC computes with no instruction; a double read by a single op refuses, since the op
+     *  rounds the exact result once, and a C single op over the rounded operands twice. */
+    const asOperand = (ins: Instr, v: Value, width: 32 | 64): Value => {
+      if (typeEquals(v.type, width === 64 ? T.f64() : T.f32())) {
+        return v;
+      }
+      if (width === 64 && typeEquals(v.type, T.f32())) {
+        const wide = mkValue(T.f64());
+        ops.push(mkOp('fpext', { operands: [v], results: [wide] }));
+        return wide;
+      }
+      throw new PpcUnsupportedError(
+        `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)} computes in single precision on ` +
+          `a ${typeToString(v.type)}, which rounds once where C's conversion and single op round twice — not modelled`,
+      );
+    };
+    /** A SINGLE `frsp` ROUNDS AS IT IS: the double it holds exactly, rebuilt in double through the
+     *  ops of no precision that computed it in this block (`fneg`, `fabs`), so `fabs; frsp` over a
+     *  single reads as the double absolute value it is in the source, `(float)__fabs(x)`, and not as
+     *  an `__fabsf` and a cast no compiler emits `frsp` for. Exact either way: a negation and an
+     *  absolute value of a single are singles. */
+    const widened = (v: Value): Value => {
+      const def = ops.find((o) => o.results[0] === v);
+      if (def !== undefined && (def.opcode === 'fneg' || def.opcode === 'fabs')) {
+        const x = widened(def.operands[0]);
+        const op =
+          def.opcode === 'fabs'
+            ? absoluteValueOp(target, `cannot lift '${name}'`, x, (fn) => prototypes[fn]?.returns)
+            : mkOp('fneg', { operands: [x], results: [mkValue(x.type)] });
+        ops.push(op);
+        return op.results[0];
+      }
+      return asOperand(decoding!, v, 64);
     };
     // ONE BIT of an `mfcr` copy, as the 0/1 it is: bit `n` counts from the most significant, four to
     // a field (`lt`, `gt`, `eq`, `so`). `rlwinm rD,r0,K,31,31` rotates bit K-1 to the bottom and
@@ -3720,8 +3877,13 @@ function liftOnce(
             break;
           }
           refuseCrossingUnmodelled(ins);
-          const lhs = readFloat(ins, a);
-          const rhs = readFloat(ins, bReg);
+          let lhs = readFloat(ins, a);
+          let rhs = readFloat(ins, bReg);
+          // a compare of a single with a double is C's, over the single converted (`asOperand`)
+          if (mixed && !typeEquals(lhs.type, rhs.type)) {
+            lhs = asOperand(ins, lhs, 64);
+            rhs = asOperand(ins, rhs, 64);
+          }
           cmpDef.set(cr, {
             lhs,
             rhs,
@@ -3829,12 +3991,23 @@ function liftOnce(
                 `in and destroys are not modelled`,
             );
           }
-          if (fpType === null) {
+          if (fpType === null && !mixed) {
             refuseBothPrecisions(name, ins.mnemonic);
           }
           const [dst, ...srcs] = ins.ops;
           if (op === 'copy') {
             writeVar(dst, bi, readFloat(ins, srcs[0]));
+            break;
+          }
+          // typed value by value: the ops of no precision take their operand's, below; the rest
+          // compute in their mnemonic's, over operands converted to it (`asOperand`)
+          const width = FP_ARITH[mnem].width;
+          if (mixed && width !== null) {
+            const v = mkValue(width === 64 ? T.f64() : T.f32());
+            ops.push(
+              mkOp(op as Opcode, { operands: srcs.map((k) => asOperand(ins, readFloat(ins, k), width)), results: [v] }),
+            );
+            writeVar(dst, bi, v);
             break;
           }
           // `fnabs` is the negation of the absolute value, the one C spelling of it
@@ -3856,9 +4029,31 @@ function liftOnce(
             writeVar(dst, bi, (neg ?? abs).results[0]);
             break;
           }
-          const v = mkValue(fpType);
-          ops.push(mkOp(op, { operands: srcs.map((k) => readFloat(ins, k)), results: [v] }));
+          const operands = srcs.map((k) => readFloat(ins, k));
+          const v = mkValue(mixed ? operands[0].type : fpType!);
+          ops.push(mkOp(op, { operands, results: [v] }));
           writeVar(dst, bi, v);
+          break;
+        }
+        // `frsp fD,fS` rounds a double to the single nearest it: C's conversion to `float`
+        // (`fptrunc`), in a function typed value by value (`mixed`, which an `frsp` always is). A
+        // single rounds as it is (`widened`). A record form sets cr1 and keeps the refusal.
+        case 'frsp': {
+          if (rc || fpu === undefined || ins.ops.length !== 2 || !ins.ops.every(isFpKey) || !mixed) {
+            emitOpaqueDest(ins);
+            break;
+          }
+          if (callInsn) {
+            throw new PpcUnsupportedError(
+              `cannot lift '${name}': '${ins.mnemonic}' computes on a float and '${callInsn.mnemonic}' at ` +
+                `0x${callInsn.addr.toString(16)} makes a call — the floating-point registers a call reads, returns ` +
+                `in and destroys are not modelled`,
+            );
+          }
+          const x = readFloat(ins, s);
+          const v = mkValue(T.f32());
+          ops.push(mkOp('fptrunc', { operands: [widened(x)], results: [v] }));
+          writeVar(d, bi, v);
           break;
         }
         default:
@@ -4165,10 +4360,13 @@ function liftOnce(
       }
     }
   }
-  refuseFpWordCrossings(name, ssa.fn);
+  refuseFpWordCrossings(name, ssa.fn, mixed);
   // Asked once the lift is done, so a refusal the stream meets first keeps its own reason.
   if (fpu) {
     settleReturnHome(name, ssa.fn, homeRule, returns, homes, reading!, fpu, RET);
+  }
+  if (mixed) {
+    settleReturnPrecision(name, ssa.fn, declaredReturnPrecision(ownFp), true);
   }
   resolveJoinedCarryConsts(name, ssa.fn, joinedCarryConsts);
   if (droppedPairHalf) {

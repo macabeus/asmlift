@@ -24,7 +24,7 @@ import { ownArgumentWordsOn, ownLeadingWordParamsOn } from '../aggregate';
 import { constWord } from '../ir/bits';
 import { type Block, Fn, Op, Successor, Value, mkOp, mkValue } from '../ir/core';
 import { NEGATED_FCMP, NEGATED_ICMP, type Opcode } from '../ir/opcodes';
-import { type IrType, T, typeEquals } from '../ir/types';
+import { type IrType, T, typeEquals, typeToString } from '../ir/types';
 import { type Prototypes, declaresVoidReturn, ownReturnWidth, wordsOf } from '../proto';
 import type { ContextGlobals } from '../proto-context';
 import type { SymbolMap } from '../symbols';
@@ -46,23 +46,31 @@ import { type FrontendRefusal, FrontendUnsupportedError } from './errors';
 import { finishLift } from './finish';
 import { assertInputFormat } from './format';
 import {
+  type FpAccessOf,
+  type FpPrecisionEffect,
   type HomeTouch,
   type ReturnHomeRule,
   absoluteValueOp,
+  argumentDemands,
   carryFloatHome,
+  declaredArgumentPrecisions,
+  declaredReturnPrecision,
   deletableFloatWork,
   floatHomeAt,
   fpMemoryOp,
   fpPrecision,
   fpuArgSlots,
+  precisionsAtEntry,
   readFloatHome,
   refuseBothPrecisions,
   refuseFloatArgumentOutsideFpu,
   refuseFloatFrameSlot,
   refuseFloatLiteralReads,
   refuseFpWordCrossings,
+  refuseJoinedPrecisions,
   returnHomeRule,
   settleReturnHome,
+  settleReturnPrecision,
   singleLiteral,
 } from './fpu';
 import {
@@ -182,6 +190,14 @@ const FP_CONVERT: Readonly<Record<string, { op: Opcode; width: 32 | 64 }>> = {
   'cvt.s.w': { op: 'sitofp', width: 32 },
   'cvt.d.w': { op: 'sitofp', width: 64 },
 };
+/** The conversions between the precisions, onto C's (`fptrunc` rounds a double to the nearest
+ *  single, `fpext` widens a single exactly): the width each reads and the one it writes. A function
+ *  holding one is in both precisions, and is typed value by value (frontend/fpu.ts
+ *  `precisionsAtEntry`). */
+const FP_RESIZE: Readonly<Record<string, { op: 'fptrunc' | 'fpext'; from: 32 | 64; to: 32 | 64 }>> = {
+  'cvt.s.d': { op: 'fptrunc', from: 64, to: 32 },
+  'cvt.d.s': { op: 'fpext', from: 32, to: 64 },
+};
 /** The compares that set the condition code, onto the float compares. Only the ORDERED three are
  *  here, because only they are what IDO, KMC and GCC 2.7.2 emit for C's relations (compiled, every
  *  relation in both precisions): `a > b` is `c.lt.s b, a`, `a != b` is `c.eq.s` with the branch
@@ -281,6 +297,62 @@ function fpPairKey(tok: string): string | null {
   return MIPS_FP_REG.test(tok) ? mipsEvenFpKey(tok.replace(/f$/i, '')) : null;
 }
 
+/** What an instruction does to the precision an FPU register holds (frontend/fpu.ts
+ *  `FpPrecisionEffect`): each decoded one states the precision its mnemonic writes, an `mtc1` a
+ *  single (`movedInPrecision`), and an integer word (`trunc.w`, a word load of `wordMoves`) or an
+ *  instruction no decode reads clears it. */
+function mipsFpEffects(ins: Instr, words: ReadonlySet<Instr>): FpPrecisionEffect[] {
+  const m = ins.mnemonic;
+  const dst = m === 'mtc1' ? fpPairKey(ins.ops[1] ?? '') : fpPairKey(ins.ops[0] ?? '');
+  if (dst === null || FP_COMPARE[m] !== undefined || FP_MEMORY[m]?.kind === 'store' || m === 'mfc1') {
+    return [];
+  }
+  const width =
+    m === 'mtc1'
+      ? 32
+      : FP_MEMORY[m] !== undefined
+        ? words.has(ins)
+          ? undefined
+          : FP_MEMORY[m].width
+        : (FP_ARITH[m]?.width ??
+          FP_RESIZE[m]?.to ??
+          (FP_CONVERT[m]?.op === 'sitofp' ? FP_CONVERT[m].width : undefined));
+  return [width === undefined ? { kind: 'clears', key: dst } : { kind: 'states', key: dst, width }];
+}
+
+/** The FPU registers an instruction reads, each in the precision its mnemonic names (null for a
+ *  word: `mfc1`, `cvt.s.w`'s source, a word store), and writes, for frontend/fpu.ts
+ *  `argumentDemands`. */
+function mipsFpAccess(ins: Instr, words: ReadonlySet<Instr>): FpAccessOf {
+  const m = ins.mnemonic;
+  const keys = ins.ops.map((o) => fpPairKey(o));
+  const reads = (k: string | null, width: 32 | 64 | null) => (k === null ? [] : [{ key: k, width }]);
+  if (FP_COMPARE[m] !== undefined) {
+    return { reads: [...reads(keys[0], FP_COMPARE[m].width), ...reads(keys[1], FP_COMPARE[m].width)], writes: [] };
+  }
+  if (FP_MEMORY[m] !== undefined) {
+    const k = keys[0];
+    const width = words.has(ins) ? null : FP_MEMORY[m].width;
+    return FP_MEMORY[m].kind === 'store'
+      ? { reads: reads(k, width), writes: [] }
+      : { reads: [], writes: k === null ? [] : [k] };
+  }
+  if (m === 'mfc1') {
+    return { reads: reads(keys[1], null), writes: [] };
+  }
+  if (m === 'mtc1') {
+    return { reads: [], writes: keys[1] === null ? [] : [keys[1]] };
+  }
+  const from =
+    FP_ARITH[m]?.width ??
+    FP_RESIZE[m]?.from ??
+    (FP_CONVERT[m] === undefined ? null : FP_CONVERT[m].op === 'fptosi' ? FP_CONVERT[m].width : null);
+  return {
+    reads: keys.slice(1).flatMap((k) => reads(k, from)),
+    writes: keys[0] === null ? [] : [keys[0]],
+  };
+}
+
 /** Every touch of the float return register `home` (either half) by `list`, in order, for
  *  frontend/fpu.ts `homeWritesOnlyReturned`. A write is DELETABLE where the op it decodes to is float
  *  work (frontend/fpu.ts `deletableFloatWork`, the list `floatLeavesFile` reads too): the arithmetic
@@ -304,7 +376,10 @@ function homeTouchesOf(home: string, list: readonly Instr[], literals: ReadonlyS
     const m = ins.mnemonic;
     const reads = FP_COMPARE[m] !== undefined || m === 'mfc1' || /^s[wd]c1$/.test(m);
     const dst =
-      FP_ARITH[m] !== undefined || FP_CONVERT[m] !== undefined || FP_MEMORY[m]?.kind === 'load'
+      FP_ARITH[m] !== undefined ||
+      FP_CONVERT[m] !== undefined ||
+      FP_RESIZE[m] !== undefined ||
+      FP_MEMORY[m]?.kind === 'load'
         ? 0
         : m === 'mtc1'
           ? 1
@@ -313,7 +388,7 @@ function homeTouchesOf(home: string, list: readonly Instr[], literals: ReadonlyS
       touches.push({ kind: 'read' });
     }
     if (!reads && (dst === -1 || at.includes(dst))) {
-      const op = literals.has(ins) ? 'fconst' : (FP_ARITH[m] ?? FP_CONVERT[m])?.op;
+      const op = literals.has(ins) ? 'fconst' : (FP_ARITH[m] ?? FP_CONVERT[m] ?? FP_RESIZE[m])?.op;
       const deletable = dst !== -1 && op !== undefined && deletableFloatWork(op);
       touches.push({ kind: 'write', deletable });
     }
@@ -1798,10 +1873,44 @@ function liftOnce(
   const fpType = movedInPrecision(
     fpPrecision(
       instrs.filter((ins) => statesPrecision(ins, fpWords)),
-      (m) => FP_ARITH[m]?.width ?? FP_CONVERT[m]?.width ?? FP_COMPARE[m]?.width ?? FP_MEMORY[m]?.width,
+      (m) =>
+        FP_ARITH[m]?.width ??
+        FP_CONVERT[m]?.width ??
+        FP_COMPARE[m]?.width ??
+        FP_MEMORY[m]?.width ??
+        (FP_RESIZE[m] === undefined ? undefined : 'both'),
     ),
     instrs,
   );
+  // A FUNCTION IN BOTH PRECISIONS IS TYPED VALUE BY VALUE: every MIPS FPU instruction names the
+  // precision it reads and writes, so each float is typed by its own, an argument by the own
+  // declaration or else by what reads it first, and a register the SSA builder mints a join for by
+  // what it holds there (frontend/fpu.ts `precisionsAtEntry`). The ISA converts nothing implicitly:
+  // a value read in the other precision refuses (`ofWidth`).
+  const bodies = blocks.map((b) => [...b.body, ...(b.delay ? [b.delay] : [])]);
+  const ownFp = ownDeclarationOf(name, prototypes, options.contextOwnProto);
+  const argPrecisions = new Map<string, 32 | 64>();
+  if (target.fpu !== undefined && fpType === null) {
+    const declared = declaredArgumentPrecisions(target.fpu, ownFp);
+    for (const k of target.fpu.argRegs) {
+      const read = argumentDemands(bodies, preds, k, (ins) => mipsFpAccess(ins, fpWords));
+      if (read.size > 1) {
+        throw new FrontendUnsupportedError(
+          `cannot lift '${name}': the argument in ${k} is read as a single and as a double, which no compiled ` +
+            'function does — not modelled',
+        );
+      }
+      const w = declared.get(k) ?? [...read][0];
+      if (w !== undefined) {
+        argPrecisions.set(k, w);
+      }
+    }
+  }
+  const heldAtEntry =
+    target.fpu === undefined || fpType !== null
+      ? undefined
+      : precisionsAtEntry(bodies, preds, argPrecisions, (ins) => mipsFpEffects(ins, fpWords));
+  const mixed = heldAtEntry !== undefined;
   const savedRegs = prologueSavedRegs(
     [...blocks[0].body, ...(blocks[0].delay ? [blocks[0].delay] : [])],
     target,
@@ -1827,7 +1936,16 @@ function liftOnce(
         ...(owned === undefined ? {} : { ownedLocals: owned }),
       };
     },
-    (k) => (isFpKey(k) ? (fpType ?? T.f32()) : undefined),
+    (k, b) => {
+      if (!isFpKey(k)) {
+        return undefined;
+      }
+      const held = heldAtEntry?.[b].get(k);
+      if (held === 'both') {
+        return refuseJoinedPrecisions(name, k);
+      }
+      return held === 64 ? T.f64() : held === 32 ? T.f32() : (fpType ?? T.f32());
+    },
     liveIns.globalRegs,
   );
   const { irBlocks, readVar, writeVar } = ssa;
@@ -2825,6 +2943,14 @@ function liftOnce(
         case 'cvt.d.w':
           emitFpConvert(ins);
           break;
+        case 'cvt.s.d':
+        case 'cvt.d.s':
+          if (!mixed) {
+            emitOpaqueDest(ins);
+            break;
+          }
+          emitFpResize(ins);
+          break;
         case 'c.eq.s':
         case 'c.lt.s':
         case 'c.le.s':
@@ -2927,24 +3053,36 @@ function liftOnce(
         emitOpaqueDest(ins);
         return;
       }
-      if (fpType === null) {
+      if (fpType === null && !mixed) {
         refuseBothPrecisions(name, ins.mnemonic);
       }
       const [dst, ...srcs] = keys as string[];
-      const { op } = FP_ARITH[ins.mnemonic];
+      const { op, width } = FP_ARITH[ins.mnemonic];
       if (op === 'copy') {
-        write(dst, readFloat(ins, srcs[0]));
+        write(dst, ofWidth(ins, readFloat(ins, srcs[0]), width));
         return;
       }
       if (op === 'fabs') {
-        const abs = absoluteValueOp(target, site(ins), readFloat(ins, srcs[0]), (fn) => prototypes[fn]?.returns);
+        const x = ofWidth(ins, readFloat(ins, srcs[0]), width);
+        const abs = absoluteValueOp(target, site(ins), x, (fn) => prototypes[fn]?.returns);
         ops.push(abs);
         write(dst, abs.results[0]);
         return;
       }
-      const v = mkValue(fpType);
-      ops.push(mkOp(op, { operands: srcs.map((k) => readFloat(ins, k)), results: [v] }));
+      const v = mkValue(mixed ? widthType(width) : fpType!);
+      ops.push(mkOp(op, { operands: srcs.map((k) => ofWidth(ins, readFloat(ins, k), width)), results: [v] }));
       write(dst, v);
+    };
+    // A conversion between the precisions (`FP_RESIZE`), only in a function typed value by value.
+    const emitFpResize = (ins: Instr) => {
+      const keys = fpOperands(ins, [0, 1]);
+      if (keys === null) {
+        return;
+      }
+      const { op, from, to } = FP_RESIZE[ins.mnemonic];
+      const v = mkValue(widthType(to));
+      ops.push(mkOp(op, { operands: [ofWidth(ins, readFloat(ins, keys[1]), from)], results: [v] }));
+      write(keys[0], v);
     };
     // AN FPU REGISTER HOLDS A FLOAT OR AN INTEGER WORD, and which is a fact about the instruction
     // that last wrote it: `trunc.w` and `mtc1` leave a word, everything else a float. Each read says
@@ -2954,6 +3092,20 @@ function liftOnce(
       const v = read(key);
       if (v.type.kind !== 'float') {
         throw new FrontendUnsupportedError(`${site(ins)} reads ${key} as a float, and it holds an integer word`);
+      }
+      return v;
+    };
+    const widthType = (width: 32 | 64) => (width === 64 ? T.f64() : T.f32());
+    /** `v` as read by an instruction naming `width`: in a function typed value by value, a float of
+     *  the other precision refuses, since a MIPS FPU instruction converts nothing it reads — a
+     *  double's register read as a single is its low word's bits. A one-precision function's floats
+     *  are all of its precision. */
+    const ofWidth = (ins: Instr, v: Value, width: 32 | 64): Value => {
+      if (mixed && !typeEquals(v.type, widthType(width))) {
+        throw new FrontendUnsupportedError(
+          `${site(ins)} reads a ${typeToString(v.type)} as a ${typeToString(widthType(width))}, which no compiled ` +
+            'function does — not modelled',
+        );
       }
       return v;
     };
@@ -2975,7 +3127,7 @@ function liftOnce(
         emitOpaqueDest(ins);
         return null;
       }
-      if (fpType === null) {
+      if (fpType === null && !mixed) {
         refuseBothPrecisions(name, ins.mnemonic);
       }
       return keys as string[];
@@ -2993,7 +3145,7 @@ function liftOnce(
         write(ins.ops[0], readWord(ins, keys[0]));
       } else {
         const v = read(ins.ops[0]);
-        const literal = singleLiteral(fpType, constantWord(v), target.compilerBehaviors);
+        const literal = singleLiteral(mixed ? T.f32() : fpType, constantWord(v), target.compilerBehaviors);
         if ('op' in literal) {
           ops.push(literal.op);
           literalWords.set(literal.op.results[0], v);
@@ -3010,10 +3162,11 @@ function liftOnce(
       if (keys === null) {
         return;
       }
-      const { op } = FP_CONVERT[ins.mnemonic];
+      const { op, width } = FP_CONVERT[ins.mnemonic];
       const toInt = op === 'fptosi';
-      const v = mkValue(toInt ? T.unk(32) : fpType!);
-      ops.push(mkOp(op, { operands: [toInt ? readFloat(ins, keys[1]) : readWord(ins, keys[1])], results: [v] }));
+      const v = mkValue(toInt ? T.unk(32) : mixed ? widthType(width) : fpType!);
+      const x = toInt ? ofWidth(ins, readFloat(ins, keys[1]), width) : readWord(ins, keys[1]);
+      ops.push(mkOp(op, { operands: [x], results: [v] }));
       write(keys[0], v);
     };
     const emitFpCompare = (ins: Instr) => {
@@ -3021,8 +3174,8 @@ function liftOnce(
       if (keys === null) {
         return;
       }
-      const opcode = FP_COMPARE[ins.mnemonic].op;
-      const [lhs, rhs] = keys.map((k) => readFloat(ins, k));
+      const { op: opcode, width } = FP_COMPARE[ins.mnemonic];
+      const [lhs, rhs] = keys.map((k) => ofWidth(ins, readFloat(ins, k), width));
       const value = mkValue(T.unk(32));
       ops.push(mkOp(opcode, { operands: [lhs, rhs], results: [value] }));
       fcc = { opcode, lhs, rhs, value };
@@ -3101,11 +3254,13 @@ function liftOnce(
       }
       const { base, off } = fpAddress(ins, m.bytes, key);
       const access = { kind: m.kind, mnemonic: ins.mnemonic, bytes: m.bytes, base, off };
+      // typed value by value, an access is of its own precision, and a store of the other refuses
+      const accessType = mixed ? widthType(m.width) : fpType;
       if (m.kind === 'store') {
-        ops.push(fpMemoryOp(name, fpType, { ...access, value: read(key) }));
+        ops.push(fpMemoryOp(name, accessType, { ...access, value: read(key) }));
         return;
       }
-      const op = fpMemoryOp(name, fpType, access);
+      const op = fpMemoryOp(name, accessType, access);
       ops.push(op);
       write(key, op.results[0]);
     };
@@ -3803,10 +3958,12 @@ function liftOnce(
     fail,
     calls,
   );
-  const argSlots = o32ArgSlots(name, fpuArgSlots(name, fpu, ARG_REGS, isFpKey, fpType), ARG_REGS);
+  // typed value by value, a double argument takes two integer slots as in a one-precision function
+  const slotType = mixed ? ([...argPrecisions.values()].includes(64) ? T.f64() : T.f32()) : fpType;
+  const argSlots = o32ArgSlots(name, fpuArgSlots(name, fpu, ARG_REGS, isFpKey, slotType), ARG_REGS);
   mintArgSlotHoles(ssa, preds[0].length > 0, argSlots);
   ssa.finish();
-  refuseFpWordCrossings(name, ssa.fn);
+  refuseFpWordCrossings(name, ssa.fn, mixed);
   if (fpu) {
     refuseFloatArgumentOutsideFpu(
       name,
@@ -3818,6 +3975,9 @@ function liftOnce(
   // Asked once the lift is done, so a refusal the stream meets first keeps its own reason.
   if (fpu) {
     settleReturnHome(name, ssa.fn, homeRule, returns, homes, reading!, fpu, RET, movedIn);
+  }
+  if (mixed) {
+    settleReturnPrecision(name, ssa.fn, declaredReturnPrecision(ownFp), false);
   }
   highHalves.assertNoneEscaped(name, irBlocks);
   tableBases.assertNoneEscaped(name, irBlocks);

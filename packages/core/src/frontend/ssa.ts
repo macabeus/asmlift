@@ -772,15 +772,17 @@ export function makeSsaBuilder(
    *  no partition is claimed, so every slot refuses and every register is a parameter. */
   liveInOf: () => LiveInModel = () => ({}),
   /** The type of a value that stands for `key` before any instruction defines it — a parameter, a
-   *  phi. A register FILE, not a register: the FPU's keys are floats wherever they arrive, and every
-   *  other key is `unknown` for type recovery to settle. */
-  keyType: (key: string) => IrType | undefined = () => undefined,
+   *  phi — at the entry of `block`. A register FILE, not a register: the FPU's keys are floats
+   *  wherever they arrive, of the precision they hold there in a function typed value by value
+   *  (frontend/fpu.ts `precisionsAtEntry`), and every other key is `unknown` for type recovery to
+   *  settle. */
+  keyType: (key: string, block: number) => IrType | undefined = () => undefined,
   /** `LiveInModel.globalRegs`, which every read and write consults — so it is handed over when the
    *  builder is made, not when the model is first used. The frontend passes the same map in its
    *  model, where it is checked against the other lists. */
   globalRegs: ReadonlyMap<string, string> = new Map(),
 ): SsaBuilder {
-  const unset = (key: string): IrType => keyType(key) ?? T.unk(32);
+  const unset = (key: string, block: number): IrType => keyType(key, block) ?? T.unk(32);
   let modelMemo: LiveInModel | null = null;
   // Checked ONCE, where the model is materialised — every function with a parameter reads a
   // register def-lessly, so this runs on effectively every lift rather than only on the rare
@@ -1169,7 +1171,7 @@ export function makeSsaBuilder(
   };
 
   const newPhi = (reg: string, b: number): Value => {
-    const phi = mkValue(unset(reg));
+    const phi = mkValue(unset(reg, b));
     irBlocks[b].params.push(phi);
     phiBlock.set(phi, b);
     phiKey.set(phi, reg);
@@ -1241,7 +1243,7 @@ export function makeSsaBuilder(
         defs[b].set(reg, obliged);
         return obliged;
       }
-      const p = mkValue(unset(reg));
+      const p = mkValue(unset(reg, b));
       irBlocks[b].params.push(p);
       defs[b].set(reg, p);
       paramReg.set(p, reg);
@@ -1353,7 +1355,7 @@ export function makeSsaBuilder(
         return; // already a parameter, however it got there
       }
     }
-    const p = mkValue(unset(key));
+    const p = mkValue(unset(key, b));
     irBlocks[b].params.push(p);
     paramReg.set(p, key); // ranked by the ABI sort like any other parameter
     obligedParams[b].set(key, p);
