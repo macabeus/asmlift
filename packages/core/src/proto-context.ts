@@ -2454,6 +2454,11 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
   const walked = new Map<string, number>();
   for (const y of all) {
     const { scope, declaration: d } = y;
+    // a template's elaborated name may be its own parameter (`template <class Z> void k(class Z *)`
+    // declares no `Z`): it is left unread, so the scan below finds it
+    if (y.template === true) {
+      continue;
+    }
     const friend = d.specifiers.storage.includes('friend');
     const path = scope.map((s) => s.name);
     const home = path.slice(
@@ -2617,7 +2622,8 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
 
 /** Each elaborated `struct X`, `class X` or `union X` the tokens write outside any function body
  *  `all` reads, counted by its name, a template's type parameter (`template <class T>`) not one: a tag that a body (`{`), a base clause (`:`), template
- *  arguments (`<`) or a qualification (`::`) follows is not one, nor one `;` ends unless a friend's.
+ *  arguments (`<`) or a qualification (`::`) follows is not one, nor one `;` ends unless a friend's or
+ *  a typedef's (`typedef struct Z;` declares Z where it stands, on mwcc 2.3.3).
  *  An attribute after the tag's keyword (`struct __declspec(dllexport) X`) is passed over. A count
  *  above what the walk read of the name is a name it did not see. */
 function elaboratedNames(tokens: Tokens, all: readonly ScopedDeclaration[]): Map<string, number> {
@@ -2651,7 +2657,7 @@ function elaboratedNames(tokens: Tokens, all: readonly ScopedDeclaration[]): Map
       tokens.kind(x) !== 'identifier' ||
       !WORD.test(tokens.text(x)) ||
       ['{', ':', '::', '<'].includes(tokens.text(x + 1)) ||
-      (tokens.is(x + 1, ';') && !tokens.is(k - 1, 'friend'))
+      (tokens.is(x + 1, ';') && !tokens.is(k - 1, 'friend') && !tokens.is(k - 1, 'typedef'))
     ) {
       continue;
     }

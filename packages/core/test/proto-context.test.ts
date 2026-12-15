@@ -1693,6 +1693,14 @@ describe('a C++ function found by its mangled symbol', () => {
         'namespace q { namespace r { struct A { static struct Z *f(); }; struct Z *A::f() { return 0; } } } namespace q { namespace r { struct Z { int x; }; void g(Z *p); } }',
       ).filter((k) => k.startsWith('g__')),
     ).toEqual(['g__Q21q1rFPQ31q1r1Z']);
+    // a template's elaborated name may be its own parameter, and `typedef struct Z;` declares Z where
+    // it stands (`g__Q21q1rFPQ21q1Z` and `g__1qFPQ21q1Z` on mwcc 2.3.3)
+    for (const shape of [
+      'namespace q { namespace r { template<class Z> void k(class Z *); } } namespace q { struct Z { int x; }; namespace r { void g(Z *p); } }',
+      'namespace q { typedef struct Z; } struct Z { int x; }; namespace q { void g(Z *p); }',
+    ]) {
+      expect(keys(shape).filter((k) => k.startsWith('g__'))).toEqual([]);
+    }
     // where the unread name stands is not known, so a namespace's own Z2, before or after it, settles
     // nothing (each `g__1qFPQ21q2Z2` on mwcc 2.3.3)
     expect(
