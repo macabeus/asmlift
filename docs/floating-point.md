@@ -584,9 +584,19 @@ and each one alone is refused: the order (the `fpuArgSlots` known gap in `fronte
 integer parameter's type, because the unit's `s32` is `long` and mwcc does not accept `long` for a
 declared `int`. A fix has to take both the order and each parameter's type from the declaration.
 Still declined behind a pool
-literal: a float member of a struct-array element (marioparty4 `fn_1_5D3C`, `fn_1_67A4`), a C++
-member's own declaration for the return home (pikmin `RotAxisX`, `multiply__8Matrix4f`,
-`getSuckPos`), the magic-constant conversion, and `lfsx`.
+literal: a float member of a struct-array element (marioparty4 `fn_1_5D3C`, `fn_1_67A4`), the
+magic-constant conversion, and `lfsx`.
+
+**A C++ member's own declaration decides its return home too.** A C++ function is named by its
+mangled symbol, which no plain context table keys, so the context's own entry is found by that
+symbol: `proto-context.ts` `cppOwnPrototypes` spells the symbol mwcc gives every C++ function the
+context declares (`mangle.ts` `mangleCw`, measured identical on the three CodeWarrior builds), and the lifted symbol finds its declaration by exact equality, so an overload
+or a same-named member of another class is never the one read. The entry says whether `this`
+comes first (`FnProto.memberThis`), behind a struct return's hidden pointer: `getSuckPos` stores its
+`Vector3f` through r3 and reads `this` in r4. `RotAxisX` matches (0/15), `multiply` lifts (101/106),
+and `getSuckPos` lifts as the machine's pointer function with an `[own-return]` note, since nothing
+here lays a C++ class return out. Rows: `scaleInto__Q23zen3GenFRfRf`, `half__3MthFRfRf` (static),
+`put__3CvtFRfRf` and `put__3CvtFRiRf` (an overload pair) on the three mwcc builds.
 
 **A double on agbcc is the same type without the file.** agbcc has no FPU and emits every `double`
 operation as a libgcc call over the register pairs a long long uses (`optabs.c:4022`, `thumb.h:632`,

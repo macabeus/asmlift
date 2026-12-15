@@ -7,6 +7,7 @@ import { describe, expect, test } from 'vitest';
 import type { AsmData } from '../src/frontend/asmdata';
 import { PpcUnsupportedError, lift } from '../src/frontend/ppc';
 import { decompile } from '../src/pipeline';
+import { ownContextEntry, withCppOwnPrototypes } from '../src/proto-context';
 import { PPC_MWCC, PPC_MWCC_233, targetFor } from '../src/target';
 
 const dis = (sym: string, lines: string) => decompile(sym, `0 <${sym}>:\n${lines}`, PPC_MWCC).source;
@@ -822,6 +823,50 @@ describe('PPC-WIDEN frontend (calls, frame transparency, rlwinm extract, CTR loo
         prototypes: { pick__FiPi: pick },
       }).source,
     ).toMatch(/uninit_r5/);
+  });
+  // A declaration that says whether the function takes `this` (`FnProto.memberThis`, read off the
+  // context by the symbol: proto-context.ts `cppOwnPrototypes`) makes the "may" sure: a static
+  // `int Foo::pick(int k, int *p)` takes k in r3 and p in r4, so r5 is no parameter.
+  test('a static member takes no `this`, where its declaration says so (memberThis)', () => {
+    const body = '0 <pick__3FooFiPi>:\n0:\tlwz     r0,0(r4)\n4:\tadd     r0,r0,r3\n8:\tadd     r3,r0,r5\nc:\tblr\n';
+    const pick = { params: ['int', 'int *'], returns: 'int' };
+    expect(decompile('pick__3FooFiPi', body, PPC_MWCC, { prototypes: { pick__3FooFiPi: pick } }).source).not.toMatch(
+      /uninit/,
+    );
+    expect(
+      decompile('pick__3FooFiPi', body, PPC_MWCC, { prototypes: { pick__3FooFiPi: { ...pick, memberThis: false } } })
+        .source,
+    ).toMatch(/uninit_r5/);
+  });
+  // `void zen::K::copy(f32 &dst, f32 &src) { dst = src; }`: f1 is loaded and stored, so whether the
+  // function returns f1, r3 or nothing is the declaration's to say, and the context's own entry is
+  // found by the symbol alone
+  test("a member's own context entry, found by its symbol, decides its return home", () => {
+    const sym = 'copy__Q23zen1KFRfRf';
+    const asm = `0 <${sym}>:\n0:\tlfs     f1,0(r5)\n4:\tstfs    f1,0(r4)\n8:\tblr\n`;
+    expect(() => decompile(sym, asm, PPC_MWCC)).toThrow(/no declaration of its own says/);
+    const ctx = 'typedef float f32;\nnamespace zen { class K { public: void copy(f32 &, f32 &); }; }';
+    const own = ownContextEntry(withCppOwnPrototypes({}, ctx, 'c++'), sym);
+    expect(decompile(sym, asm, PPC_MWCC, { ownContextProto: own }).source).toBe(
+      `void ${sym}(s32 a0, float *a1, float *a2) {\n    *a1 = *a2;\n}\n`,
+    );
+  });
+  // A C++ function's own entry declares no callee, so its call to itself is guessed: here r4, set up
+  // past the one parameter `void f(int)` takes, would pass a second argument the printed definition
+  // does not take ("too many arguments"). The call is cut to the parameters it prints
+  // (call-arity.ts `sizeCallsToItself`), as where nothing declares the function at all.
+  test('a call to itself under its own context entry alone takes the parameters the definition prints', () => {
+    const sym = 'f__Fi';
+    const asm =
+      `0 <${sym}>:\n0:\tstwu    r1,-16(r1)\n4:\tmflr    r0\n8:\tstw     r0,20(r1)\nc:\tcmpwi   r3,0\n` +
+      `10:\tbeq-    20 <${sym}+0x20>\n14:\taddi    r3,r3,-1\n18:\tli      r4,5\n` +
+      `1c:\tbl      1c <${sym}+0x1c>\n\t\t\t1c: R_PPC_REL24\t${sym}\n` +
+      '20:\tlwz     r0,20(r1)\n24:\tmtlr    r0\n28:\taddi    r1,r1,16\n2c:\tblr\n';
+    const own = ownContextEntry(withCppOwnPrototypes({}, 'void f(int);', 'c++'), sym);
+    expect(own).toBeDefined();
+    const out = decompile(sym, asm, PPC_MWCC, { ownContextProto: own }).source;
+    expect(out).toContain(`${sym}(s32 a0) {`);
+    expect(out).toContain(`${sym}(a0 + -1);`);
   });
   test('a scratch register a leaf reads first is an uninitialised local, with no save (PPC_MWCC.scratchRegs)', () => {
     // mwcc 2.4.2 and 2.3.3 home a leaf's `int x; if (s) x = a*3; return x + a;` in r0, unsaved, and

@@ -54,6 +54,13 @@ describe('what a call clobbers', () => {
     expect(clobberedByCall(PPC_MWCC)).toContain('r4');
   });
 
+  // No call names what it leaves in the FPU's argument or return registers: a callee declared to
+  // take or return a float refuses, so the float return register is destroyed too.
+  test("the FPU's argument and return registers are in it", () => {
+    expect(clobberedByCall(PPC_MWCC)).toEqual(expect.arrayContaining(['f1', 'f2', 'f8']));
+    expect(clobberedByCall(ARMV4T_AGBCC).some((r) => r.startsWith('f'))).toBe(false);
+  });
+
   // OFF THE REGISTRY, not off a hand-picked list. The guard exists so a target that spells a
   // register differently in its two lists cannot silently stop refusing, and a list someone has to
   // remember to extend is the weaker half of that: `MIPS_GCC` was the fourth description and was

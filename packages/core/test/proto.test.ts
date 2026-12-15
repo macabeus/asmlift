@@ -320,6 +320,29 @@ describe('ownArgumentWords', () => {
     expect(ownArgumentWords('__dt__3FooFv', { params: [], returnsVoid: true }, PPC_MWCC)).toBeUndefined();
   });
 
+  // A declaration that says whether it takes `this` (`memberThis`) makes the "may" sure, and the
+  // struct return's hidden pointer still comes first: mwcc's `Vector3f GoalItem::getSuckPos()` stores
+  // its result through r3 and reads its members through r4.
+  test('a declaration that says whether it takes `this` is read as sure', () => {
+    const pick = { params: ['int', 'int *'], ...S32 };
+    expect(ownArgumentWords('pick__3FooFiPi', { ...pick, memberThis: true }, PPC_MWCC)).toBe(3);
+    expect(ownArgumentWords('pick__3FooFiPi', { ...pick, memberThis: false }, PPC_MWCC)).toBe(2);
+    const suck = { params: [], returns: 'Vector3f', returnLayout: { kind: 'struct' as const } };
+    expect(ownArgumentWords('getSuckPos__8GoalItemFv', { ...suck, memberThis: true }, PPC_MWCC)).toBe(2);
+    expect(ownArgumentWords('getSuckPos__8GoalItemFv', { ...suck, memberThis: false }, PPC_MWCC)).toBe(1);
+    // a static member of no parameters returning a word passes nothing in r3; a method passes `this`
+    expect(ownFirstArgumentPassed('count__3FooFv', { params: [], ...S32, memberThis: false }, PPC_MWCC)).toBe(false);
+    expect(ownFirstArgumentPassed('count__3FooFv', { params: [], ...S32 }, PPC_MWCC)).toBeUndefined();
+    expect(ownFirstArgumentPassed('count__3FooFv', { params: [], ...S32, memberThis: true }, PPC_MWCC)).toBe(true);
+    // a plain C name takes no `this`, whatever an entry says
+    expect(ownArgumentWords('foo', { params: ['int'], returnsVoid: true, memberThis: true }, PPC_MWCC)).toBe(1);
+    expect(ownArgumentWords('g__Fi', { params: ['int'], returnsVoid: true, memberThis: true }, PPC_MWCC)).toBe(1);
+    // a constructor's flag stays unbounded whatever the entry says
+    expect(
+      ownArgumentWords('__dt__3FooFv', { params: [], returnsVoid: true, memberThis: true }, PPC_MWCC),
+    ).toBeUndefined();
+  });
+
   // `uninitfirst(int, int *)` compiled as C++ is `uninitfirst__FiPi`: the compiler's own record
   // of the parameters, which mwcc 2.3.3 homes locals past in r5..r10.
   test('with no stated parameters, a mangled symbol states them', () => {

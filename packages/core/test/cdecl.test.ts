@@ -18,6 +18,7 @@ import {
   memberDeclarations,
   parseDeclarations,
   parseTypeName,
+  scopedDeclarations,
 } from '../src/cdecl/parse';
 import { asParameter, spellType } from '../src/cdecl/spell';
 
@@ -615,5 +616,66 @@ describe('a constant expression', () => {
   test('reads only its range', () => {
     const t = lex('u8 pad[0x8 - 0x3];');
     expect(constantValue(t, { from: 3, to: 6 })).toBe(5);
+  });
+});
+
+describe('scopedDeclarations', () => {
+  const read = (src: string) =>
+    scopedDeclarations(parseDeclarations(src, 'c++')).flatMap(({ scope, linkage, declaration: d }) =>
+      d.declarators.map((x) => {
+        const fn = x.derivations[0];
+        const quals = fn?.kind === 'function' && fn.qualifiers !== undefined ? ` ${fn.qualifiers.join(' ')}` : '';
+        return `${linkage} ${[...scope.map((s) => `${s.kind === 'namespace' ? 'ns' : 'cls'}:${s.name}`), x.name].join('/')}${quals}`;
+      }),
+    );
+
+  test('reads a namespace, a class and a nested class, each declaration under its scopes', () => {
+    expect(
+      read(`
+        typedef float f32;
+        namespace zen {
+          class particleGenerator : public zenList {
+          public:
+            void RotAxisX(f32 &, f32 &);
+            static int count(void);
+            int get() const;
+            struct In { void g(In *); };
+          private:
+            int mFlags;
+          };
+          namespace inner { void deep(int); }
+        }
+        extern "C" { void cfun(int); }
+        namespace { void hidden(int); }
+        void top(int);
+      `),
+    ).toEqual([
+      'c++ f32',
+      'c++ ns:zen/cls:particleGenerator/RotAxisX',
+      'c++ ns:zen/cls:particleGenerator/count',
+      'c++ ns:zen/cls:particleGenerator/get const',
+      'c++ ns:zen/cls:particleGenerator/cls:In/g',
+      'c++ ns:zen/cls:particleGenerator/mFlags',
+      'c++ ns:zen/ns:inner/deep',
+      'c cfun',
+      'c++ top',
+    ]);
+  });
+
+  test('reads nothing in C, and hands a template over marked, its body not entered', () => {
+    expect(scopedDeclarations(parseDeclarations('void f(int);', 'c'))).toEqual([]);
+    expect(read('template <class T> class V { void f(T); }; void g(int);')).toEqual(['c++ g']);
+    const scoped = scopedDeclarations(
+      parseDeclarations('template <class T> class V { void f(T); }; void g(int);', 'c++'),
+    );
+    expect(scoped.map((x) => x.template === true)).toEqual([true, false]);
+  });
+
+  test('is the walk the top level is read by, which keeps only the top level and extern "C"', () => {
+    const src =
+      'namespace zen { void f(int); } extern "C++" { class K { void put(float &); }; void h(int); } void g(int);';
+    const ctx = parseDeclarations(src, 'c++');
+    expect(ctx.declarations.flatMap((d) => d.declarators.map((x) => x.name))).toEqual(['g']);
+    expect(read(src)).toEqual(['c++ ns:zen/f', 'c++ cls:K/put', 'c++ h', 'c++ g']);
   });
 });

@@ -4,12 +4,14 @@ import { onlySelects } from '@asmlift/bench-schema';
 import type { CandidateCompiler } from '@asmlift/cli/compile-command';
 import { declarationsKeptWithHeaders, renderDeclarations, selfDeclaredContext } from '@asmlift/core/declare';
 import {
+  ownContextEntry,
   prototypesFromContext,
+  withCppOwnPrototypes,
   withOwnContextMark,
   withOwnDeclaredVoid,
   withOwnParamNames,
 } from '@asmlift/core/proto-context';
-import { canonicalFlagsOf } from '@asmlift/core/target';
+import { TOOLCHAIN_TARGETS, canonicalFlagsOf } from '@asmlift/core/target';
 
 import { SYNTHETIC, SYNTHETIC_CPP } from '../../dataset/synthetic';
 import { cachedBuildTarget } from '../cache';
@@ -122,9 +124,12 @@ export function syntheticCases(filter: SyntheticFilter = {}): Case[] {
       if (filter.toolchain && tcId !== filter.toolchain) {
         continue;
       }
-      if (spec.lang === 'c++' && tcId !== 'mwcc_242_81') {
+      if (spec.lang === 'c++' && TOOLCHAIN_TARGETS[tcId].family !== 'mwcc') {
         // only the mwcc adapter has a C++ build path; any other pairing would compile C++ as C
-        throw new Error(`${spec.sym}: c++ specs must target mwcc_242_81 only, got ${tcId}`);
+        throw new Error(`${spec.sym}: c++ specs must target a CodeWarrior build only, got ${tcId}`);
+      }
+      if (spec.cppContext !== undefined && spec.lang !== 'c++') {
+        throw new Error(`${spec.sym}: \`cppContext\` declares C++, so its row must be c++`);
       }
       // A synthetic row compiles at the toolchain's canonical flags unless it SPELLS its own, so a
       // toolchain with neither has no synthetic tier at all — the two CodeWarrior builds whose only
@@ -141,6 +146,17 @@ export function syntheticCases(filter: SyntheticFilter = {}): Case[] {
       }
       const tc = TOOLCHAINS[tcId];
       const codegen = codegenFor(tcId, cflags);
+      // a C++ row's own function, found in its `cppContext` by its symbol, for asmlift alone: m2c is
+      // handed no declaration of it, as on the real tier, where a C++ row's vendored context is
+      // never read for m2c's own function and m2c demangles the symbol itself (a `void *` for
+      // `this`, the one C spelling of it, is one m2c dereferences as the float it stores)
+      const cppOwn =
+        spec.cppContext === undefined
+          ? undefined
+          : ownContextEntry(withCppOwnPrototypes({}, spec.cppContext, 'c++'), spec.sym);
+      if (spec.cppContext !== undefined && cppOwn === undefined) {
+        throw new Error(`${spec.sym}: its \`cppContext\` declares no function this symbol names`);
+      }
       const ctx = spec.symbols ? withMapDeclarations(spec.ctx, spec.symbols) : spec.ctx;
       const contextGlobals = compiledContextGlobals(
         contextGlobalsOf(ctx, spec.lang ?? 'c'),
@@ -156,18 +172,20 @@ export function syntheticCases(filter: SyntheticFilter = {}): Case[] {
       const ctxProtos =
         spec.ctx === undefined ? undefined : prototypesFromContext(spec.ctx, spec.lang ?? 'c', { names: true });
       const proto =
-        ctxProtos === undefined
-          ? spec.proto
-          : withOwnDeclaredVoid(
-              withOwnParamNames(
-                withOwnContextMark(spec.proto, spec.sym, ctxProtos),
+        cppOwn !== undefined
+          ? withOwnContextMark(spec.proto, spec.sym, { [spec.sym]: cppOwn })
+          : ctxProtos === undefined
+            ? spec.proto
+            : withOwnDeclaredVoid(
+                withOwnParamNames(
+                  withOwnContextMark(spec.proto, spec.sym, ctxProtos),
+                  spec.sym,
+                  ctxProtos,
+                  codegen.target,
+                ),
                 spec.sym,
                 ctxProtos,
-                codegen.target,
-              ),
-              spec.sym,
-              ctxProtos,
-            );
+              );
       cases.push({
         id: `synthetic:${spec.sym}:${tcId}`,
         tier: 'synthetic',

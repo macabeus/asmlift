@@ -6,12 +6,14 @@ import { describe, expect, test } from 'vitest';
 import { decompile } from '../src/pipeline';
 import { declaredCallArgs, declaredWidth, validatePrototypes } from '../src/proto';
 import {
+  cppOwnPrototypes,
   globalsFromContext,
   ownContextEntry,
   ownParamNames,
   prototypesFromContext,
   splitOwnContext,
   withContextPrototypes,
+  withCppOwnPrototypes,
   withOwnContextMark,
   withOwnDeclaredVoid,
   withOwnParamNames,
@@ -1392,5 +1394,344 @@ describe("the declaration's parameter names", () => {
     ]) {
       expect(validatePrototypes({ f: bad }), JSON.stringify(bad)).toHaveLength(1);
     }
+  });
+});
+
+// A C++ function's own declaration, found by the symbol CodeWarrior gives it (`cppOwnPrototypes`):
+// the symbol spells the scopes, the name, a member's own qualifiers and every parameter type, so an
+// overload or a same-named member of another class is never the one found.
+describe('a C++ function found by its mangled symbol', () => {
+  const ZEN = `
+    typedef float f32;
+    typedef f32 Mtx[3][4];
+    typedef unsigned long u32;
+    class Graphics;
+    struct G { int x; };
+    namespace zen {
+      struct G { int y; };
+      class particleGenerator {
+      public:
+        void RotAxisX(Mtx &, f32 &, f32 &);
+        void forceFinish();
+        void forceFinish(int, G *);
+        void forceFinish(int, Graphics *);
+        static u32 count(const f32 &);
+        f32 getScale() const;
+        void take(G);
+        friend class Graphics;
+      };
+    }
+    class Matrix4f { public: void multiply(Matrix4f &); };
+    class Quat { public: void multiply(Quat &); };
+    void freeFn(int, Graphics &);
+    extern "C" { void cFn(int); }
+  `;
+  const table = cppOwnPrototypes(ZEN, 'c++');
+
+  test('a non-static member over typedef references takes `this`', () => {
+    expect(table['RotAxisX__Q23zen17particleGeneratorFRA3_A4_fRfRf']).toEqual({
+      returnsVoid: true,
+      params: ['Mtx &', 'f32 &', 'f32 &'],
+      wordParams: [0, 1, 2],
+      memberThis: true,
+    });
+  });
+
+  test('an overload pair: each list finds its own declaration, and only it', () => {
+    expect(table['forceFinish__Q23zen17particleGeneratorFv']).toEqual({
+      returnsVoid: true,
+      params: [],
+      memberThis: true,
+    });
+    expect(table['forceFinish__Q23zen17particleGeneratorFiP8Graphics']).toEqual({
+      returnsVoid: true,
+      params: ['int', 'Graphics *'],
+      memberThis: true,
+    });
+    // `G` inside zen is zen::G, which the top level the entry is read at names ::G: no key, rather
+    // than an entry its own key disproves, and never ::G's
+    expect(table['forceFinish__Q23zen17particleGeneratorFiPQ23zen1G']).toBeUndefined();
+    expect(table['forceFinish__Q23zen17particleGeneratorFiP1G']).toBeUndefined();
+    expect(table['forceFinish__Q23zen17particleGeneratorFi']).toBeUndefined();
+  });
+
+  test('the same name in two classes: each class keys its own', () => {
+    expect(table['multiply__8Matrix4fFR8Matrix4f']?.params).toEqual(['Matrix4f &']);
+    expect(table['multiply__4QuatFR4Quat']?.params).toEqual(['Quat &']);
+    expect(table['multiply__8Matrix4fFR4Quat']).toBeUndefined();
+  });
+
+  test('a static member takes no `this`, a const one keys its qualifier, a free function takes none', () => {
+    expect(table['count__Q23zen17particleGeneratorFRCf']).toEqual({
+      returns: 'u32',
+      params: ['const f32 &'],
+      wordParams: [0],
+      memberThis: false,
+    });
+    expect(table['getScale__Q23zen17particleGeneratorCFv']).toEqual({ returns: 'float', params: [], memberThis: true });
+    expect(table['getScale__Q23zen17particleGeneratorFv']).toBeUndefined();
+    expect(table['freeFn__FiR8Graphics']).toEqual({
+      returnsVoid: true,
+      params: ['int', 'Graphics &'],
+      wordParams: [1],
+      memberThis: false,
+    });
+  });
+
+  test('a C function, a friend and a by-value type the top level reads differently are left out', () => {
+    expect(Object.keys(table).some((k) => k.startsWith('cFn'))).toBe(false);
+    expect(Object.keys(table).some((k) => k.startsWith('take'))).toBe(false);
+  });
+
+  // C++ looks a name up in a class's bases before the scopes around the class, so a base's member
+  // type is never read as an outer one of the same name (`f__1BFi` here would be a guessed key).
+  test("a name a base class declares is the base's, never the outer scope's", () => {
+    const t = cppOwnPrototypes(
+      `typedef int T;
+       struct A { typedef float T; struct In { int x; }; };
+       struct B : public A { int k; void f(T x); T get(); void g(In *p); void h(int *p); };
+       template <class X> struct Cb { typedef X T; virtual void call(X); };
+       template <class X> struct Cb2 : public Cb<X> { };
+       template <class X> struct Plain { virtual void call(X); };
+       struct C : public Cb2<int> { void f(T x); void h(int *p); };
+       struct D : public Plain<int> { void f(T x); B *self(D *d); };`,
+      'c++',
+    );
+    expect(Object.keys(t).filter((k) => /^(f|get|g)__1B/.test(k))).toEqual(['g__1BFPQ21A2In']);
+    expect(t['h__1BFPi']?.params).toEqual(['int *']);
+    // a template base that declares the name, through its own template base too, stops the lookup
+    expect(Object.keys(t).filter((k) => k.startsWith('f__1C'))).toEqual([]);
+    expect(t['h__1CFPi']?.params).toEqual(['int *']);
+    // one that does not leaves the outer name and the class's own name found
+    expect(t['f__1DFi']?.params).toEqual(['int']);
+    expect(t['self__1DFP1D']).toMatchObject({ returns: 'B *', params: ['D *'] });
+  });
+
+  // measured on mwcc 2.3.3 -lang=c++: `e__1AF11_GXTexMapID`, `f__1AFP8_GXColor`
+  test('a typedef of a tag it defines names the tag, as the Dolphin SDK writes `typedef struct _X { … } X`', () => {
+    const t = cppOwnPrototypes(
+      `typedef enum _GXTexMapID { GX_TEXMAP0, GX_TEXMAP1 } GXTexMapID;
+       typedef struct _GXColor { unsigned char r, g, b, a; } GXColor;
+       class A { public: int k; void e(GXTexMapID id); void f(GXColor *c); };`,
+      'c++',
+    );
+    expect(t['e__1AF11_GXTexMapID']?.params).toEqual(['GXTexMapID']);
+    expect(t['f__1AFP8_GXColor']?.params).toEqual(['GXColor *']);
+  });
+
+  // measured on mwcc 2.3.3 -lang=c++: `ar__1AFPA4_i`, `car__1AFPA4_Ci`
+  test("a parameter's outer array is a pointer to its element, an unstated size included", () => {
+    const t = cppOwnPrototypes(
+      'class A { public: int k; void ar(int a[][4]); void car(const int a[][4]); void sz(int a[2][4]); };',
+      'c++',
+    );
+    expect(t['ar__1AFPA4_i']?.params).toEqual(['int (*)[4]']);
+    expect(t['car__1AFPA4_Ci']?.params).toEqual(['const int (*)[4]']);
+    expect(t['sz__1AFPA4_i']?.params).toEqual(['int (*)[4]']);
+  });
+
+  // the key is read in the declaration's scope, the entry at the top level: where the two read one
+  // name differently, behind a pointer too, the entry would state a type its own key disproves
+  test('a name the top level reads as another type leaves the function out, behind a pointer too', () => {
+    const t = cppOwnPrototypes(
+      `typedef float T; typedef int U; typedef int Real; struct S { int a; };
+       class K { public: typedef int T; typedef float U;
+         void put2(T *p, int v); float get2(U *p); void cp(T *d, U *s);
+         typedef int Own; void keep(int *p, Own *v); };
+       namespace zen { typedef float Real; struct S { float b; };
+         class K { public: void g(Real *a); S *h(); }; void f(Real *a); }`,
+      'c++',
+    );
+    expect(Object.keys(t).filter((k) => /^(put2|get2|cp)__1K|__3zen/.test(k))).toEqual([]);
+    // a name the top level does not read at all is one word either way
+    expect(Object.keys(t)).toEqual(['keep__1KFPiPi']);
+    expect(t['keep__1KFPiPi']?.params).toEqual(['int *', 'Own *']);
+  });
+
+  // measured on mwcc 2.3.3 -lang=c++: `f__5otherFPQ23zen3Foo`, where read without the `using` the
+  // key would be `f__5otherFP3Foo`, the symbol of `other::f(::Foo *)`. A free function has no class
+  // to meet a misread in, so one a skipped name may reach is left out; a member keeps its key.
+  test('a free function is keyed only where the walk skips no name around it: a using, an unnamed namespace', () => {
+    const t = cppOwnPrototypes(
+      `struct Foo { int a; }; namespace zen { struct Foo { float b; }; }
+       namespace other { using zen::Foo; float f(Foo *p); }
+       class K { public: int k; void m(int *p); };`,
+      'c++',
+    );
+    expect(Object.keys(t)).toEqual(['m__1KFPi']);
+    const anon = cppOwnPrototypes(
+      'typedef int T; namespace { typedef float T2; } namespace z { void f(T *p); }',
+      'c++',
+    );
+    expect(anon).toEqual({});
+    // one skipped elsewhere hides nothing here: ac-decomp's `namespace JGadget { namespace { … } }`
+    const elsewhere = cppOwnPrototypes(
+      'typedef int T; namespace J { namespace { typedef float T; } } namespace z { void f(T *p); }',
+      'c++',
+    );
+    expect(Object.keys(elsewhere)).toEqual(['f__1zFPi']);
+  });
+
+  // measured on mwcc 2.3.3 -lang=c++: `f__Q23zen2inFPi`. A name an inner scope declares after the
+  // function does not hide the one C++ binds where the function is declared, and a typedef's own
+  // names are looked up where the typedef is.
+  test('a name is looked up among the declarations ahead of the function', () => {
+    const t = cppOwnPrototypes(
+      `namespace zen { typedef int T; namespace in { float f(T *p); typedef float T; void g(T *p); } }
+       namespace y { typedef int U; namespace in { typedef U *P; typedef float U; void h(P *p); } }`,
+      'c++',
+    );
+    expect(Object.keys(t).filter((k) => k.startsWith('f__'))).toEqual(['f__Q23zen2inFPi']);
+    expect(t['g__Q23zen2inFPf']?.params).toEqual(['T *']);
+    expect(Object.keys(t).filter((k) => k.startsWith('h__'))).toEqual(['h__Q21y2inFPPi']);
+  });
+
+  // measured on mwcc 2.3.3 -lang=c++: `f__FP1S`, `g__1nFPQ21n1Q`. An elaborated `struct X` no
+  // declaration ahead of it names declares X in the nearest namespace around it, and a later `struct
+  // Q { … }` at the top level is another class than the `n::Q` it named.
+  test('an elaborated class named ahead of its definition is the one it declares there', () => {
+    const t = cppOwnPrototypes(
+      'typedef struct S S;\nvoid f(S *p);\nstruct S { int a; };\nnamespace n { void g(struct Q *p); }\nstruct Q { int b; };',
+      'c++',
+    );
+    expect(Object.keys(t)).toEqual(['f__FP1S', 'g__1nFPQ21n1Q']);
+  });
+
+  // measured on mwcc 2.3.3 -lang=c++: `g__1qFPQ21q2Z2` in each. The class an elaborated `struct X`
+  // declares is there for every later lookup, whether a member's parameter, a member, a class's
+  // typedef or a parameter's parameter names it; `g` never takes the `g__1qFP2Z2` of `q::g(::Z2 *)`.
+  test('an elaborated class declares its name for the declarations after it', () => {
+    const later = (s: string) => Object.keys(cppOwnPrototypes(s, 'c++')).filter((k) => k.startsWith('g__'));
+    expect(later('namespace q { struct A { void m(struct Z2 *p); }; } namespace q { void g(Z2 *p); }')).toEqual([
+      'g__1qFPQ21q2Z2',
+    ]);
+    expect(later('namespace q { struct A { struct Z2 *p; }; void g(Z2 *p); }')).toEqual(['g__1qFPQ21q2Z2']);
+    expect(later('namespace q { struct A { typedef struct Z2 W; }; void g(Z2 *p); }')).toEqual(['g__1qFPQ21q2Z2']);
+    expect(later('namespace q { void h(void (*f)(struct Z2 *)); void g(Z2 *p); }')).toEqual(['g__1qFPQ21q2Z2']);
+    // `::Z2` beside it: read at the top level the entry would be `::Z2`'s, so `g` is left out
+    expect(
+      later(
+        'namespace q { struct A { void m(struct Z2 *p); }; } struct Z2 { float z; }; namespace q { void g(Z2 *p); }',
+      ),
+    ).toEqual([]);
+    // a class whose base this cannot read may declare Z2, so whether q declares it is unknown
+    expect(later('namespace q { struct A : B { void m(struct Z2 *p); }; } namespace q { void g(Z2 *p); }')).toEqual([]);
+  });
+
+  // measured on mwcc 2.3.3 -lang=c++: a friend's elaborated class is declared in the namespace too,
+  // `g__1qFPQ21q2Z2` in each, never the `g__1qFP2Z2` of `q::g(::Z2 *)`
+  test("a friend's elaborated class declares its name for the declarations after it", () => {
+    const later = (s: string) => Object.keys(cppOwnPrototypes(s, 'c++')).filter((k) => k.startsWith('g__'));
+    for (const friend of ['friend void h(struct Z2 *p);', 'friend struct Z2 *h();', 'friend class Z2;']) {
+      expect(later(`namespace q { struct A { int y; ${friend} }; void g(Z2 *p); }`)).toEqual(['g__1qFPQ21q2Z2']);
+      // `::Z2` beside it: read at the top level the entry would be `::Z2`'s, so `g` is left out
+      expect(
+        later(`namespace q { struct A { int y; ${friend} }; } struct Z2 { float z; }; namespace q { void g(Z2 *p); }`),
+      ).toEqual([]);
+    }
+    // a friend binds a `::Z2` already visible, as any elaborated name does (`g__1qFP2Z2` on mwcc 2.3.3)
+    expect(later('struct Z2 { float z; }; namespace q { struct A { friend class Z2; }; void g(Z2 *p); }')).toEqual([
+      'g__1qFP2Z2',
+    ]);
+  });
+
+  // an elaborated class in a body the walk does not read may declare it in the namespace (each is
+  // `g__1qFPQ21q2Z2` on mwcc 2.3.3), so `g` is left out rather than keyed as `q::g(::Z2 *)`
+  test('an elaborated class the walk does not read leaves the later lookups unknown', () => {
+    const later = (s: string) => Object.keys(cppOwnPrototypes(s, 'c++')).filter((k) => k.startsWith('g__'));
+    for (const shape of [
+      'template<class T> struct TA { T t; void m(struct Z2 *p); };',
+      'typedef struct { struct Z2 *p; } T;',
+      'struct { struct Z2 *p; } gv;',
+      'struct A { int y; struct { struct Z2 *in; } anon; };',
+      'struct A { int y; union { struct Z2 *in; int k; }; };',
+      'struct A { int y; operator struct Z2 *(); };',
+    ]) {
+      expect(later(`namespace q { ${shape} } struct Z2 { float z; }; namespace q { void g(Z2 *p); }`)).toEqual([]);
+    }
+    // an unread name at the top level or in an outer namespace declares its class there, and a walked
+    // one after it then binds that class (`g__1qFP1Z` and `g__Q21q1rFPQ21q1Z` on mwcc 2.3.3); an
+    // attribute after the keyword hides nothing (`g__1qFPQ21q2Z2`)
+    const keys = (s: string) => Object.keys(cppOwnPrototypes(s, 'c++'));
+    expect(
+      keys(
+        'typedef struct { struct Z *p; } T; namespace q { struct A { struct Z *z; }; void g(Z *p); } struct Z { float z; };',
+      ),
+    ).toEqual([]);
+    expect(
+      keys(
+        'namespace q { typedef struct { struct Z *p; } T; } namespace q { namespace r { void m(struct Z *p); void g(Z *p); } }',
+      ),
+    ).toEqual([]);
+    expect(
+      later(
+        'namespace q { typedef struct { struct Z2 *p; } T; } struct Z2 { float z; }; namespace q { void h(struct __declspec(dllexport) Z2 *p); } namespace q { void g(Z2 *p); }',
+      ),
+    ).toEqual([]);
+    // a qualified declarator looks its names up in the scope it names (`g__Q21q1rFPQ21q1Z` on mwcc
+    // 2.3.3), and a template's parameter declares no class (`g__FP4Node`)
+    expect(
+      keys(
+        'namespace q { namespace r { struct A { struct Z { int x; }; void m(Z *p); }; void A::m(struct Z *p) { p->x = 1; } } } namespace q { struct Z { float z; }; namespace r { void g(Z *p); } }',
+      ).filter((k) => k.startsWith('g__')),
+    ).toEqual([]);
+    expect(keys('struct Node { int x; }; template<class Node> struct W { Node n; }; void g(Node *p);')).toEqual([
+      'g__FP4Node',
+    ]);
+    // a template's non-type parameter or default argument declares its class (`g__1qFPQ21q1Z` on mwcc
+    // 2.3.3), and a `<` in a default argument hides no later name; a qualified declarator's
+    // specifier is looked up where it stands (`g__Q21q1rFPQ31q1r1Z`)
+    for (const shape of [
+      'namespace q { template<struct Z *P> void t(); } struct Z { int x; }; namespace q { void g(Z *p); }',
+      'namespace q { template<class T = struct Z> struct D; } struct Z { int x; }; namespace q { void g(Z *p); }',
+      'namespace q { template<class T> struct W { void m(struct Z *p); }; } struct Z { int x; }; namespace q { void g(Z *p); } template<class T, bool B = sizeof(T) < 4> struct V; void f(struct Z *p);',
+    ]) {
+      expect(keys(shape).filter((k) => k.startsWith('g__'))).toEqual([]);
+    }
+    expect(
+      keys(
+        'namespace q { namespace r { struct A { static struct Z *f(); }; struct Z *A::f() { return 0; } } } namespace q { namespace r { struct Z { int x; }; void g(Z *p); } }',
+      ).filter((k) => k.startsWith('g__')),
+    ).toEqual(['g__Q21q1rFPQ31q1r1Z']);
+    // a template's elaborated name may be its own parameter, and `typedef struct Z;` declares Z where
+    // it stands (`g__Q21q1rFPQ21q1Z` and `g__1qFPQ21q1Z` on mwcc 2.3.3)
+    for (const shape of [
+      'namespace q { namespace r { template<class Z> void k(class Z *); } } namespace q { struct Z { int x; }; namespace r { void g(Z *p); } }',
+      'namespace q { typedef struct Z; } struct Z { int x; }; namespace q { void g(Z *p); }',
+      'namespace q { typedef const struct Z; } struct Z { int x; }; namespace q { void g(Z *p); }',
+    ]) {
+      expect(keys(shape).filter((k) => k.startsWith('g__'))).toEqual([]);
+    }
+    // where the unread name stands is not known, so a namespace's own Z2, before or after it, settles
+    // nothing (each `g__1qFPQ21q2Z2` on mwcc 2.3.3)
+    expect(
+      later(
+        'namespace q { typedef struct { struct Z2 *p; } T; } struct Z2 { float z; }; namespace q { void g(Z2 *p); struct Z2; }',
+      ),
+    ).toEqual([]);
+    expect(
+      later(
+        'namespace q { struct Z2 { int i; }; template<class T> struct TA { void m(struct Z2 *p); }; void g(Z2 *p); }',
+      ),
+    ).toEqual([]);
+  });
+
+  test('two declarations of one symbol that read differently drop it', () => {
+    const t = cppOwnPrototypes('class A { int f(int); };\nclass A { short f(int); };', 'c++');
+    expect(t['f__1AFi']).toBeUndefined();
+    expect(cppOwnPrototypes('void f(int);', 'c')).toEqual({});
+  });
+
+  test("the entry is the function's own only by its symbol, and only in the own table", () => {
+    const own = withCppOwnPrototypes(prototypesFromContext(ZEN, 'c++'), ZEN, 'c++');
+    expect(ownContextEntry(own, 'RotAxisX__Q23zen17particleGeneratorFRA3_A4_fRfRf')?.memberThis).toBe(true);
+    expect(ownContextEntry(own, 'Undeclared__Q23zen17particleGeneratorFRA3_A4_fRfRf')).toBeUndefined();
+    // a plain entry named as the symbol wins, and says nothing of `this`, so the lookup abstains
+    const clash = withCppOwnPrototypes({ multiply__4QuatFR4Quat: { params: ['int'] } }, ZEN, 'c++');
+    expect(ownContextEntry(clash, 'multiply__4QuatFR4Quat')).toBeUndefined();
+    // a constructor's or destructor's entry is never its own, whatever it says of `this`
+    expect(ownContextEntry({ __dt__3FooFv: { params: [], memberThis: false } }, '__dt__3FooFv')).toBeUndefined();
+    // a callee's table never holds it
+    expect(prototypesFromContext(ZEN, 'c++')['RotAxisX__Q23zen17particleGeneratorFRA3_A4_fRfRf']).toBeUndefined();
   });
 });

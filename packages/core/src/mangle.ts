@@ -10,7 +10,10 @@
 //   • free function      `f(int,int)`       → `f__Fii`
 //   • member function    `Vec::dot(Vec*)`   → `dot__3VecFP3Vec`   (`3Vec` = class, len-prefixed)
 //   • no-arg             `g()`              → `g__Fv`
-// The implicit `this` of a member is NOT in the arg list. Type codes are below (CODE ↔ spelling).
+// The implicit `this` of a member is NOT in the arg list. The builtins' codes are one table,
+// `CW_BUILTIN`, which `mangleCw` writes, `mangle` writes through it, and `demangle` reads backwards;
+// `demangle` reads no reference, array, qualifier or nested class (`R`, `A<n>_`, `C`, `V`, `Q`), which a
+// `CppType` cannot hold, and answers null for a symbol that spells one.
 
 /** A recovered C++ type: a base (builtin name or a class) with a pointer depth. */
 export interface CppType {
@@ -23,35 +26,31 @@ export interface CppSig {
   params: CppType[];
 }
 
-// Builtin type ↔ Metrowerks code. Unsigned builtins take a `U` prefix; a class type is length-
-// prefixed (`3Vec`), so builtins and classes are disambiguated by a leading digit.
-const BUILTIN_CODE: Record<string, string> = {
-  void: 'v',
-  char: 'c',
-  short: 's',
-  int: 'i',
-  long: 'l',
-  'long long': 'x',
-  float: 'f',
-  double: 'd',
-  bool: 'b',
-  'unsigned char': 'Uc',
-  'unsigned short': 'Us',
-  'unsigned int': 'Ui',
-  'unsigned long': 'Ul',
-};
-const CODE_BUILTIN: Record<string, string> = Object.fromEntries(Object.entries(BUILTIN_CODE).map(([k, v]) => [v, k]));
-
-function mangleType(t: CppType): string {
-  const base = BUILTIN_CODE[t.base] ?? `${t.base.length}${t.base}`; // builtin code OR `<len><name>`
-  return 'P'.repeat(t.ptr) + base;
+/** Mangle a recovered signature into its CodeWarrior symbol: {@link mangleCw}'s, each type a builtin
+ *  where {@link CW_BUILTIN} codes its name and a class otherwise, under its pointers. */
+export function mangle(sig: CppSig): string {
+  const sym = cwSymbol({
+    name: sig.name,
+    scopes: sig.cls ? [sig.cls] : [],
+    const: false,
+    volatile: false,
+    params: sig.params.map(cwOf),
+  });
+  if (sym === undefined) {
+    throw new Error(`mangle: CodeWarrior spells no symbol for ${sig.cls ? `${sig.cls}::` : ''}${sig.name}`);
+  }
+  return sym;
 }
 
-/** Mangle a recovered signature into its CodeWarrior symbol. */
-export function mangle(sig: CppSig): string {
-  const qual = sig.cls ? `${sig.cls.length}${sig.cls}` : '';
-  const args = sig.params.length ? sig.params.map(mangleType).join('') : 'v'; // () ⇒ `v`
-  return `${sig.name}__${qual}F${args}`;
+/** A recovered type as {@link mangleCw} reads one. */
+function cwOf(t: CppType): CwType {
+  let out: CwType = Object.hasOwn(CW_BUILTIN, t.base)
+    ? { kind: 'builtin', name: t.base }
+    : { kind: 'class', scopes: [t.base] };
+  for (let k = 0; k < t.ptr; k++) {
+    out = { kind: 'pointer', to: out };
+  }
+  return out;
 }
 
 /** Parse one argument type off the front of `s`, returning the type and the remaining string. */
@@ -73,15 +72,13 @@ function parseType(s: string): { t: CppType; rest: string } {
     }
     return { t: { base: name, ptr }, rest: s.slice(digits[1].length + len) };
   }
-  // a builtin: greedily match the longest code (the `U`-prefixed unsigned codes are 2 chars).
-  for (const code of ['Uc', 'Us', 'Ui', 'Ul']) {
-    if (s.startsWith(code)) {
-      return { t: { base: CODE_BUILTIN[code], ptr }, rest: s.slice(2) };
+  // a builtin, by the same table `mangleCw` codes them by: a two-letter code (`Uc`, `Sc`) before a
+  // one-letter one
+  for (const code of [s.slice(0, 2), s.slice(0, 1)]) {
+    const base = CW_CODE.get(code);
+    if (base !== undefined) {
+      return { t: { base, ptr }, rest: s.slice(code.length) };
     }
-  }
-  const one = s[0];
-  if (CODE_BUILTIN[one]) {
-    return { t: { base: CODE_BUILTIN[one], ptr }, rest: s.slice(1) };
   }
   throw new Error(`mangle: unrecognized type code at '${s}'`);
 }
@@ -146,7 +143,8 @@ const GCC2_CLASS = String.raw`(?:\d|Q(?:\d|_\d+_)|t\d)`;
  *  TEMPLATE class is spelled `t<n><name><args>` in the class's place (`get__t3Vec1Zii`, a
  *  constructor `__t3Vec1Zii`, `operator=` `__as__t3Vec1ZiRCt3Vec1Zi`). A free function (`f__Fii`)
  *  and a plain C name answer 0. A STATIC member mangles as a method does and takes no
- *  `this`, so 1 is "may", and a reader that needs the exact count must not take it as one.
+ *  `this`, so 1 is "may", and a reader that needs the exact count must not take it as one: the
+ *  declaration says (`FnProto.memberThis`, proto.ts `ownArguments`).
  *
  *  THE PATTERNS ERR TOWARDS A MEMBER, because the errors cost differently: a method read as free
  *  loses its `this` word, and the own-declaration bound (`proto.ts` `ownArgumentWords`) then turns
@@ -221,4 +219,114 @@ export function spellType(t: CppType): string {
  *  prefix in the parameter list and the declarator form in the body. */
 export function declareCpp(t: CppType, name: string): string {
   return t.ptr > 0 ? `${t.base} ${'*'.repeat(t.ptr)}${name}` : `${t.base} ${name}`;
+}
+
+/** A C++ type as CodeWarrior's mangling spells it, every typedef resolved: a builtin by its
+ *  canonical spelling (`unsigned int`, `signed char`), a class, struct, union or enum by the scopes
+ *  that name it (`['zen', 'particleGenerator']`), and the derivations built on them, a cv-qualified
+ *  type included. */
+export type CwType =
+  | { readonly kind: 'builtin'; readonly name: string }
+  | { readonly kind: 'class'; readonly scopes: readonly string[] }
+  | { readonly kind: 'pointer' | 'reference'; readonly to: CwType }
+  | { readonly kind: 'array'; readonly size: number; readonly of: CwType }
+  | { readonly kind: 'qualified'; readonly const: boolean; readonly volatile: boolean; readonly of: CwType };
+
+/** A C++ function as its declaration states it, for {@link mangleCw}: its name, the scopes it is
+ *  declared in (namespaces and classes, outermost first, none at the top level), the qualifiers a
+ *  member function writes after its list (`int get() const`), and its parameters, each with its
+ *  top-level qualifiers dropped and an array or function adjusted to a pointer, as a declaration's
+ *  type is. */
+export interface CwFunction {
+  readonly name: string;
+  readonly scopes: readonly string[];
+  readonly const: boolean;
+  readonly volatile: boolean;
+  readonly params: readonly CwType[];
+}
+
+/** The builtins CodeWarrior codes by letters, measured on mwcc 2.3.3 (`b__FScSccUcsUslUlxUx`,
+ *  `c__Ffdrbw`): plain `char` and `signed char` are two types with two codes. */
+const CW_BUILTIN: Readonly<Record<string, string>> = {
+  void: 'v',
+  bool: 'b',
+  char: 'c',
+  'signed char': 'Sc',
+  'unsigned char': 'Uc',
+  short: 's',
+  'unsigned short': 'Us',
+  int: 'i',
+  'unsigned int': 'Ui',
+  long: 'l',
+  'unsigned long': 'Ul',
+  'long long': 'x',
+  'unsigned long long': 'Ux',
+  float: 'f',
+  double: 'd',
+  'long double': 'r',
+  wchar_t: 'w',
+};
+
+/** {@link CW_BUILTIN} read backwards: the builtin each code names. */
+const CW_CODE: ReadonlyMap<string, string> = new Map(Object.entries(CW_BUILTIN).map(([name, code]) => [code, name]));
+
+/** A class's scopes as CodeWarrior qualifies a name: `3Vec`, and `Q23zen17particleGenerator` for a
+ *  nested one; undefined past the nine levels the one-digit count spells. */
+function cwQualifier(scopes: readonly string[]): string | undefined {
+  const parts = scopes.map((s) => `${s.length}${s}`).join('');
+  return scopes.length === 1
+    ? parts
+    : scopes.length > 1 && scopes.length <= 9
+      ? `Q${scopes.length}${parts}`
+      : undefined;
+}
+
+/** One type's code, measured on mwcc 2.3.3 (`a__Q23zen1KFRA3_A4_fRfRCf`, `d__Q23zen1KFPCcPcPCPCcPViPCVi`,
+ *  `h__Q23zen1KFPA4_iRA2_f`): `P` a pointer, `R` a reference, `A<n>_` an array, `C` and `V` (in that
+ *  order) the qualifiers of what follows them. Undefined for a qualified array, which this never
+ *  measured. */
+function cwType(t: CwType): string | undefined {
+  switch (t.kind) {
+    case 'builtin':
+      return CW_BUILTIN[t.name];
+    case 'class':
+      return cwQualifier(t.scopes);
+    case 'pointer':
+    case 'reference': {
+      const to = cwType(t.to);
+      return to === undefined ? undefined : `${t.kind === 'pointer' ? 'P' : 'R'}${to}`;
+    }
+    case 'array': {
+      const of = cwType(t.of);
+      return of === undefined || !Number.isInteger(t.size) || t.size <= 0 ? undefined : `A${t.size}_${of}`;
+    }
+    case 'qualified': {
+      const of = t.of.kind === 'array' || t.of.kind === 'qualified' ? undefined : cwType(t.of);
+      return of === undefined ? undefined : `${t.const ? 'C' : ''}${t.volatile ? 'V' : ''}${of}`;
+    }
+  }
+}
+
+/** THE SYMBOL CODEWARRIOR GIVES A FUNCTION ITS DECLARATION STATES (`RotAxisX__Q23zen17particleGeneratorFRA3_A4_fRfRf`
+ *  for `namespace zen { class particleGenerator { void RotAxisX(Mtx&, f32&, f32&); }; }`), or
+ *  undefined where it spells a type this does not code: a template, a function or member pointer,
+ *  an ellipsis (none reach here), a builtin outside {@link CW_BUILTIN}. The name, the scopes and every
+ *  parameter's type are in the symbol, and nothing else is: not the return, and not whether a
+ *  member is static. A member function's own qualifiers follow its class (`f__Q23zen1KCFv`, measured);
+ *  a free function in a namespace is qualified by it as a member is by its class
+ *  (`free2__3zenFPQ23zen1K`). */
+export function mangleCw(fn: CwFunction): string | undefined {
+  return /^[A-Za-z_]\w*$/.test(fn.name) ? cwSymbol(fn) : undefined;
+}
+
+/** {@link mangleCw}'s symbol, whatever the function's name: a recovered one ({@link mangle}) is
+ *  spelled as the target's symbol has it (`@128@4@inform`). */
+function cwSymbol(fn: CwFunction): string | undefined {
+  const qual = fn.scopes.length === 0 ? '' : cwQualifier(fn.scopes);
+  const params = fn.params.map(cwType);
+  if (qual === undefined || params.some((p) => p === undefined)) {
+    return undefined;
+  }
+  const marks = `${fn.const ? 'C' : ''}${fn.volatile ? 'V' : ''}`;
+  return `${fn.name}__${qual}${marks}F${params.length === 0 ? 'v' : params.join('')}`;
 }
