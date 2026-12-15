@@ -677,7 +677,12 @@ returned through memory or in a struct; a declared precision other than the func
 conversion between the precisions is modelled); a call to the function itself whose declared
 argument order is not the order its definition prints (PowerPC's `float rec(float x, int n)` prints
 `rec(s32 a0, float a1)`, so its call `rec(x, n)` would hand each argument to the other's parameter:
-`call-arity.ts` `refuseCallsToItselfOutOfOrder`); and
+`call-arity.ts` `refuseCallsToItselfOutOfOrder`); a write to a callee-saved FPR the prologue did not
+save, which the caller sees (`fmr f31,f1; bl g` with no `stfd f31`, hand asm: the FPU's callee-saved
+half is in the live-in model's unsaved side, `frontend/ssa.ts` `registerLiveIns`, and refuses as an
+unsaved GPR's write does); a read of an FPU argument register past the ones the function's own
+declaration can fill (`void h(void){ float x; gv(x); }` is `bl gv` with f1 untouched, which would
+lift `void h(float a0)`: `proto.ts` `ownFpuArgumentRegisters`, `LiveInModel.fpuArgsPastOwn`); and
 agbcc, whose floats travel in general registers and are §6's helper calls.
 
 **The crossings on an FPU.** The MIPS frontend decodes `trunc.w.{s,d}`, `cvt.{s,d}.w`, `mfc1`/`mtc1` of

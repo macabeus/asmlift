@@ -551,3 +551,114 @@ describe('PowerPC: a callee-saved FPR in the one save model', () => {
     );
   });
 });
+
+// A WRITE TO A CALLEE-SAVED FPR NOTHING SAVED is handed back to the caller, as a GPR's is: the FPU's
+// callee-saved half is in the live-in model's unsaved side unless the prologue saves it (`stfd`,
+// `psq_st`, `_savefpr_NN`, o32 `sdc1`). No compiler keeps a value in f31 or $f20 with no save, so
+// this is hand asm; lifted, `float f(float a){ g0(); return a * a; }` drops the write the caller sees.
+describe('a callee-saved FPR written with no save refuses, as a general register does', () => {
+  const OWN = { f: { params: ['float'], returns: 'float' } } as Record<string, FnProto>;
+  const G0 = { g0: { params: [], returnsVoid: true } } as Record<string, FnProto>;
+  test('PowerPC: kept across a call, and in a leaf', () => {
+    const kept = ppcBody('f', [
+      'stwu r1,-16(r1)',
+      'mflr r0',
+      'stw r0,20(r1)',
+      'fmr f31,f1',
+      'bl g0',
+      'fmuls f1,f31,f31',
+      'lwz r0,20(r1)',
+      'mtlr r0',
+      'addi r1,r1,16',
+      'blr',
+    ]);
+    expect(() => lift('f', kept, PPC_MWCC, { ...OWN, ...G0 })).toThrow(
+      /it writes callee-saved f31, and no store or save routine in its entry block saves f31/,
+    );
+    expect(() => lift('f', ppcBody('f', ['fmr f31,f1', 'fmuls f1,f31,f31', 'blr']), PPC_MWCC, OWN)).toThrow(
+      /it writes callee-saved f31/,
+    );
+    // saved and restored, the same body lifts
+    const saved = ppcBody('f', [
+      'stwu r1,-32(r1)',
+      'mflr r0',
+      'stw r0,36(r1)',
+      'stfd f31,24(r1)',
+      'fmr f31,f1',
+      'bl g0',
+      'fmuls f1,f31,f31',
+      'lwz r0,36(r1)',
+      'lfd f31,24(r1)',
+      'mtlr r0',
+      'addi r1,r1,32',
+      'blr',
+    ]);
+    expect(lift('f', saved, PPC_MWCC, { ...OWN, ...G0 })).toMatch(/g0\(\);\s*return a0 \* a0;/);
+  });
+
+  test('MIPS (gcc 2.7.2): kept across a call, and in a leaf', () => {
+    const kept = [
+      'addiu sp,sp,-24',
+      'sw ra,20(sp)',
+      'mov.s $f20,$f12',
+      'jal g0',
+      'nop',
+      'mul.s $f0,$f20,$f20',
+      'lw ra,20(sp)',
+      'jr ra',
+      'addiu sp,sp,24',
+    ];
+    expect(() => liftMips('f', kept, MIPS_GCC, { ...OWN, ...G0 })).toThrow(
+      /it writes callee-saved \$f20, and no store in its entry block saves \$f20/,
+    );
+    expect(() => liftMips('f', ['mov.s $f20,$f12', 'mul.s $f0,$f20,$f20', 'jr ra', 'nop'], MIPS_GCC, OWN)).toThrow(
+      /it writes callee-saved \$f20/,
+    );
+  });
+});
+
+// AN FPU ARGUMENT REGISTER PAST THE OWN DECLARATION'S is no argument: mwcc 2.4.2 compiles
+// `void gv(float); void h(void){ float x; gv(x); }` to `bl gv` alone, f1 untouched. Minted as a
+// parameter it lifts `void h(float a0)`, which the declaration contradicts; it refuses instead, as
+// an incoming stack word past the declared words does.
+describe('an FPU argument register the own declaration passes nothing in refuses', () => {
+  const H = ppcBody('h', [
+    'stwu r1,-16(r1)',
+    'mflr r0',
+    'stw r0,20(r1)',
+    'bl gv',
+    'lwz r0,20(r1)',
+    'mtlr r0',
+    'addi r1,r1,16',
+    'blr',
+  ]);
+  const GV = { gv: { params: ['float'], returnsVoid: true } } as Record<string, FnProto>;
+  test('PowerPC: own void(void) and void(int), handing f1 to a declared float parameter', () => {
+    for (const params of [[], ['int']]) {
+      expect(() => lift('h', H, PPC_MWCC, { ...GV, h: { params, returnsVoid: true } })).toThrow(
+        /it reads f1 before writing it, a floating-point argument register its own declaration passes nothing in/,
+      );
+    }
+    // declared with the float, it is the parameter
+    expect(lift('h', H, PPC_MWCC, { ...GV, h: { params: ['float'], returnsVoid: true } })).toMatch(
+      /void h\(float a0\) \{\s*gv\(a0\);/,
+    );
+  });
+
+  test('MIPS (IDO 7.1): own void(void)', () => {
+    const lines = [
+      'addiu sp,sp,-24',
+      'sw ra,20(sp)',
+      'jal gv',
+      'nop',
+      'lw ra,20(sp)',
+      'addiu sp,sp,24',
+      'jr ra',
+      'nop',
+    ];
+    expect(() => liftMips('h', lines, MIPS_IDO, { ...GV, h: { params: [], returnsVoid: true } })).toThrow(
+      /it reads \$f12 before writing it, a floating-point argument register its own declaration passes nothing in/,
+    );
+    expect(liftMips('h', lines, MIPS_IDO, { ...GV, h: { params: ['float'], returnsVoid: true } })).toMatch(/gv\(a0\)/);
+  });
+});

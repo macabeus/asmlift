@@ -739,6 +739,29 @@ export function ownDeclaresFloatingParam(name: string, p: FnProto | undefined): 
   return ownParamList(name, p)?.params.some((t) => isFloatingSpelling(t));
 }
 
+/** HOW MANY OF THE FPU'S ARGUMENT REGISTERS THE OWN DECLARATION CAN FILL (or the parameter list a
+ *  mangled symbol records), an upper bound, and `undefined` where it states no list or the target
+ *  has no FPU. `'separate'` (PowerPC EABI) counts every floating parameter; `'leading'` (o32) only the
+ *  leading run of them, as a float past an integer travels in general words. Its reader is the FPU
+ *  half of the live-in model (frontend/ssa.ts `registerLiveIns`): a def-less read of an FPU argument
+ *  register past it is an argument the declaration does not pass. A variadic declaration states no
+ *  list (`variadicParams`), and so bounds nothing: its `...` may take floats in those registers. */
+export function ownFpuArgumentRegisters(
+  name: string,
+  p: FnProto | undefined,
+  target: Pick<TargetDescription, 'fpu'>,
+): number | undefined {
+  const decl = ownParamList(name, p);
+  const fpu = target.fpu;
+  if (decl === undefined || fpu === undefined) {
+    return undefined;
+  }
+  const floats = decl.params.map((t) => isFloatingSpelling(t));
+  const lead = floats.indexOf(false);
+  const n = fpu.slots === 'separate' ? floats.filter((f) => f).length : lead < 0 ? floats.length : lead;
+  return Math.min(n, fpu.argRegs.length);
+}
+
 /** The widths `ownArgumentWords` lays out: one per declared parameter that takes general words. */
 function ownParamWidths(
   name: string,

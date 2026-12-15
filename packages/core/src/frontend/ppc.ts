@@ -104,7 +104,13 @@ import {
   landsOnArea,
   liftWithRelift,
 } from './frame-objects';
-import { type Frontend, type LiftOptions, type OwnDeclaration, ownDeclarationOf } from './frontend';
+import {
+  type Frontend,
+  type LiftOptions,
+  type OwnDeclaration,
+  ownDeclarationOf,
+  ownFpuArgumentBound,
+} from './frontend';
 import { gasIntLiteral } from './gas-int';
 import { type HighHalfInfo, makeHighHalves } from './high-half';
 import {
@@ -754,7 +760,12 @@ const namesUnsavedCalleeSaved = (
  *  local area from above (`measurePpcFrame`): each `stw` of a callee-saved register (`isCalleeSaved`)
  *  the same first-naming rule counts, each such word of a `stmw`, each word a save routine stores
  *  below its frame address (`addi r11,r1,N`), and each floating-point save (`stfd`, or the FPR
- *  routine), which this frontend refuses elsewhere but which still bounds where a local may lie.
+ *  routine), which also bounds where a local may lie.
+ *
+ *  A CALLEE-SAVED FPR (`fpu.calleeSaved`) a `stfd` or a `_savefpr_NN` routine stores under the same
+ *  first-naming rule is in `regs` too: the FPU's half of the unsaved partition (`registerLiveIns`),
+ *  which refuses a write to one nothing saved. A store this counts that the save model does not take
+ *  (`saveFpr`) reads the register first, and refuses there.
  *  Null where a save's offset cannot be named: r1's depth at it, or the routine's frame address, is
  *  unknown.
  *
@@ -806,8 +817,9 @@ function prologueSavedRegs(
       if (!routine.restore) {
         const bytes = routine.fpr ? 8 : 4;
         for (let k = routine.first; k <= 31; k++) {
-          if (!routine.fpr && !named.has(`r${k}`)) {
-            regs.add(`r${k}`);
+          const reg = `${routine.fpr ? 'f' : 'r'}${k}`;
+          if (!named.has(reg)) {
+            regs.add(reg);
           }
           word(frameAddress === null ? null : frameAddress - bytes * (32 - k));
         }
@@ -819,7 +831,7 @@ function prologueSavedRegs(
       const unanswered = ins.mnemonic === 'stw' && isCalleeSaved(target, d) && returns && !reloaded(d);
       for (let k = 0; k < (unanswered ? 0 : n); k++) {
         const reg = ins.mnemonic === 'stmw' ? `r${first + k}` : d;
-        if (ins.mnemonic !== 'stfd' && !named.has(reg)) {
+        if ((ins.mnemonic !== 'stfd' || target.fpu?.calleeSaved.includes(reg) === true) && !named.has(reg)) {
           regs.add(reg);
         }
         if (ins.mnemonic === 'stfd' || (isCalleeSaved(target, reg) && !named.has(reg))) {
@@ -829,7 +841,7 @@ function prologueSavedRegs(
     }
     for (const op of ins.ops) {
       const reg = op.includes('(') ? parseMem(op).base : op;
-      if (isReg(reg)) {
+      if (isReg(reg) || isFpKey(reg)) {
         named.add(reg);
       }
     }
@@ -1578,8 +1590,9 @@ function liftOnce(
   // THE LIVE-IN MODEL is the register half only (this frontend claims no frame partition): a
   // def-less read of a register the ABI passes no argument in, and that the prologue saved or the
   // ABI lets a callee use unsaved, is an uninitialised local. `registerLiveIns` (frontend/ssa.ts)
-  // composes it, as it does for Thumb. The FPU's callee-saved half is not measured, so f14..f31 keep
-  // the treatment a target claiming no partition gets. The function's own declaration bounds the
+  // composes it, as it does for Thumb. The FPU's callee-saved half is measured for its writes only
+  // (a write to f14..f31 the prologue did not save refuses), and a def-less read of an FPR keeps its
+  // own refusal (frontend/fpu.ts `fpuArgSlots`). The function's own declaration bounds the
   // general argument registers (`ownArgumentWordsOn`): mwcc 2.3.3 homes locals in r5..r10 past a
   // two-parameter one. The FPRs are not bounded here.
   //
@@ -1623,6 +1636,8 @@ function liftOnce(
     target,
     savedRegs,
     !ownDeclared ? undefined : (contextOwnWords ?? ownArgumentWordsOn(name, prototypes[name], target)),
+    undefined,
+    !ownDeclared ? undefined : ownFpuArgumentBound(name, prototypes, contextOwnProto, target),
   );
   const ssa = makeSsaBuilder(
     name,

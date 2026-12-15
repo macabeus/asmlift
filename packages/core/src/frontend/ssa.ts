@@ -424,6 +424,12 @@ export interface LiveInModel {
    *  registers the declaration left out: `int st2(int a,int b,int c,int d,int e){ return g(a)+e; }`
    *  declared with two parameters would lift `st2(a0, a1, a2)`, returning the fifth argument as `a2`. */
   ownArgWords?: number;
+  /** The FPU's argument registers past the ones the function's own declaration can fill
+   *  (`proto.ts` `ownFpuArgumentRegisters`), where it states them. A def-less read of one is an
+   *  argument the declaration does not pass, and refuses: minted as a parameter it puts a float in a
+   *  signature the declaration says takes none (`void h(void)` that hands f1 on to `gv(float)`
+   *  would lift `void h(float a0)`). */
+  fpuArgsPastOwn?: readonly string[];
 }
 
 /** The register partition's postcondition, checked at the point of USE. `uninitRegs` asserts "no
@@ -524,7 +530,15 @@ export function unifyRegisterSpellings(
  *  It needs no save: every argument register is one a callee may use unsaved (`clobberedByCall`
  *  checks they are caller-saved). KMC homes a local in `a2` past `uninit_spill(int k, int *p)`, which
  *  without the edge reads as a third parameter. Absent (no declaration, or one that bounds
- *  nothing), the ABI's whole list stays arguments. */
+ *  nothing), the ABI's whole list stays arguments.
+ *
+ *  THE FPU FILE'S CALLEE-SAVED HALF (`target.fpu.calleeSaved`) is in the unsaved side where
+ *  `savedRegs` does not hold it, and only there: a write to `f31` or `$f20` the prologue did not save
+ *  is handed back to the caller (`fmr f31,f1; bl g; fmuls f1,f31,f31` with no `stfd f31`), which no
+ *  compiler emits, and dropping it drops an effect. A def-less read of an FPR keeps its own refusal
+ *  (frontend/fpu.ts `fpuArgSlots`), so neither side of the FPU file joins `uninitRegs`. No target
+ *  declares a global register variable in an FPR, so none is `globalRegs`. `ownFpuArgs` moves the
+ *  FPU argument registers' edge as `ownWords` moves the general ones' (`fpuArgsPastOwn`). */
 export function registerLiveIns(
   target: {
     id: string;
@@ -533,10 +547,12 @@ export function registerLiveIns(
     scratchRegs?: readonly string[];
     hiddenInputRegs?: readonly string[];
     globalRegisterVariables?: { regs: Readonly<Record<string, string>> };
+    fpu?: { argRegs: readonly string[]; calleeSaved: readonly string[] };
   },
   savedRegs: ReadonlySet<string>,
   ownWords?: number,
   misSaved: ReadonlySet<string> = new Set(),
+  ownFpuArgs?: number,
 ): Pick<
   LiveInModel,
   | 'uninitRegs'
@@ -546,6 +562,7 @@ export function registerLiveIns(
   | 'unsavedCalleeSavedRegs'
   | 'misSavedRegs'
   | 'globalRegs'
+  | 'fpuArgsPastOwn'
 > {
   const scratchRegs = assertScratchRegsPartitioned(target);
   for (const r of target.hiddenInputRegs ?? []) {
@@ -566,12 +583,18 @@ export function registerLiveIns(
     ],
     argRegs: target.argRegs.slice(0, filled),
     hiddenInputRegs: target.hiddenInputRegs,
-    unsavedCalleeSavedRegs: unsaved.filter((r) => !Object.hasOwn(spelled, r) || misSaved.has(r)),
+    unsavedCalleeSavedRegs: [
+      ...unsaved.filter((r) => !Object.hasOwn(spelled, r) || misSaved.has(r)),
+      ...(target.fpu?.calleeSaved ?? []).filter((r) => !savedRegs.has(r)),
+    ],
     misSavedRegs: unsaved.filter((r) => misSaved.has(r)),
     globalRegs: new Map(
       unsaved.filter((r) => Object.hasOwn(spelled, r) && !misSaved.has(r)).map((r) => [r, spelled[r]]),
     ),
     ...(ownWords === undefined ? {} : { ownArgWords: ownWords }),
+    ...(ownFpuArgs === undefined || target.fpu === undefined
+      ? {}
+      : { fpuArgsPastOwn: target.fpu.argRegs.slice(ownFpuArgs) }),
   };
 }
 
@@ -2324,6 +2347,13 @@ export function makeSsaBuilder(
           throw new FrontendUnsupportedError(
             `cannot lift '${name}': it reads callee-saved ${key} before writing it, and ${unsavedWhy([key])} — ` +
               `a value no caller passes as an argument${globalNote([key])} — not modelled`,
+          );
+        }
+        // …NOR AN FPU ARGUMENT REGISTER PAST THE OWN DECLARATION'S (`LiveInModel.fpuArgsPastOwn`)
+        if (key !== undefined && model().fpuArgsPastOwn?.includes(key) === true) {
+          throw new FrontendUnsupportedError(
+            `cannot lift '${name}': it reads ${key} before writing it, a floating-point argument register its ` +
+              `own declaration passes nothing in — the declaration and the body disagree`,
           );
         }
       }

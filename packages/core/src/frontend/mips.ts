@@ -72,7 +72,7 @@ import {
   landsOnArea,
   liftWithRelift,
 } from './frame-objects';
-import { type Frontend, type LiftOptions, ownDeclarationOf } from './frontend';
+import { type Frontend, type LiftOptions, ownDeclarationOf, ownFpuArgumentBound } from './frontend';
 import { gasIntLiteral } from './gas-int';
 import { makeHighHalves } from './high-half';
 import {
@@ -1813,6 +1813,8 @@ function liftOnce(
     target,
     savedRegs,
     options.contextOwnWords ?? ownArgumentWordsOn(name, prototypes[name], target),
+    undefined,
+    ownFpuArgumentBound(name, prototypes, options.contextOwnProto, target),
   );
   const ssa = makeSsaBuilder(
     name,
@@ -4034,7 +4036,12 @@ function takesFrameAddress(ins: Instr): boolean {
  *  3, 4, g) + g;` is `sw s0,16(sp); jal k` and no reload of s0 — and counting it as a save would
  *  turn the read of `g` after the call into `uninit_s0` and drop the fifth argument. Any `lw` of the
  *  register from `sp` will do, whatever its word: which word a restore reads is judged where it is
- *  lowered. A function with no return keeps the entry-block reading: nothing reaches a caller. */
+ *  lowered. A function with no return keeps the entry-block reading: nothing reaches a caller.
+ *
+ *  A callee-saved FPR (`fpu.calleeSaved`) an `sdc1` through `sp` stores under the same first-naming
+ *  rule is saved too: the FPU's half of the unsaved partition (`registerLiveIns`), which refuses a
+ *  write to one nothing saved. A store this counts that the save model does not take reads the
+ *  register first, and refuses there. */
 function prologueSavedRegs(
   entry: readonly Instr[],
   target: TargetDescription,
@@ -4053,10 +4060,20 @@ function prologueSavedRegs(
         saved.add(src);
       }
     }
+    // a callee-saved FPR's double save (`sdc1 $f20,K(sp)`), as the save model takes it
+    const fpr =
+      ins.mnemonic === 'sdc1' && mem !== undefined && isStackPtr(parseMem(mem).base) ? mipsEvenFpKey(src ?? '') : null;
+    if (fpr !== null && target.fpu?.calleeSaved.includes(fpr) === true && !named.has(fpr)) {
+      saved.add(fpr);
+    }
     for (const op of ins.ops) {
       const reg = op.includes('(') ? parseMem(op).base : op;
       if (isMipsReg(reg)) {
         named.add(reg);
+      }
+      const key = mipsEvenFpKey(reg);
+      if (key !== null) {
+        named.add(key);
       }
     }
     const w = writtenReg(ins);
