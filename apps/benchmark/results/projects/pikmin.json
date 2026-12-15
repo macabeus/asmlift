@@ -1698,7 +1698,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.23,
+        "rankSeconds": 0.12,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "int countAKeys__8AnimInfoFv(s32 *a0) {\n    s32 *v0;\n    s32 result;\n    v0 = (s32 *)a0[17];\n    result = 0;\n    while (v0 != a0 + 14) {\n        v0 = (s32 *)v0[3];\n        result++;\n    }\n    return result;\n}\n",
@@ -2057,7 +2057,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'doCtrlCode__8P2DPrintFi' — lift: cannot lift 'doCtrlCode__8P2DPrintFi': 'lfs' is in a function that computes in both single and double precision, and the rounding between them is not modelled */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <doCtrlCode__8P2DPrintFi>: */\n/*      0:\taddi    r0,r4,-8 */\n/*      4:\tstwu    r1,-32(r1) */\n/*      8:\tcmplwi  r0,23 */\n/*      c:\tbgt-    16c <doCtrlCode__8P2DPrintFi+0x16c> */\n/*     10:\tlis     r4,0 */\n/*   \t\t\t12: R_PPC_ADDR16_HA\t@169 */\n/*     14:\taddi    r4,r4,0 */\n/*   \t\t\t16: R_PPC_ADDR16_LO\t@169 */\n/*     18:\tslwi    r0,r0,2 */\n/*     1c:\tlwzx    r0,r4,r0 */\n/*     20:\tmtctr   r0 */\n/*     24:\tbctr */\n/*     28:\tlfs     f1,24(r3) */\n/*     2c:\tlfs     f0,32(r3) */\n/*     30:\tfsubs   f0,f1,f0 */\n/*     34:\tstfs    f0,24(r3) */\n/*     38:\tlfs     f0,0(0) */\n/*   \t\t\t3a: R_PPC_EMB_SDA21\t@167 */\n/*     3c:\tstfs    f0,32(r3) */\n/*     40:\tb       16c <doCtrlCode__8P2DPrintFi+0x16c> */\n/*     44:\tlwz     r5,76(r3) */\n/*     48:\tcmpwi   r5,0 */\n/*     4c:\tble-    16c <doCtrlCode__8P2DPrintFi+0x16c> */\n/*     50:\tlfs     f2,24(r3) */\n/*     54:\tlis     r0,17200 */\n/*     58:\tlfd     f1,0(0) */\n/*   \t\t\t5a: R_PPC_EMB_SDA21\t@172 */\n/*     5c:\tfctiwz  f0,f2 */\n/*     60:\tstfd    f0,24(r1) */\n/*     64:\tlwz     r4,28(r1) */\n/*     68:\tdivw    r4,r4,r5 */\n/*     6c:\tmullw   r4,r5,r4 */\n/*     70:\tadd     r4,r5,r4 */\n/*     74:\txoris   r4,r4,32768 */\n/*     78:\tstw     r4,20(r1) */\n/*     7c:\tstw     r0,16(r1) */\n/*     80:\tlfd     f0,16(r1) */\n/*     84:\tfsubs   f0,f0,f1 */\n/*     88:\tstfs    f0,24(r3) */\n/*     8c:\tlfs     f0,24(r3) */\n/*     90:\tfsubs   f0,f0,f2 */\n/*     94:\tstfs    f0,32(r3) */\n/*     98:\tb       16c <doCtrlCode__8P2DPrintFi+0x16c> */\n/*     9c:\tlfs     f0,0(0) */\n/*   \t\t\t9e: R_PPC_EMB_SDA21\t@167 */\n/*     a0:\tlis     r4,17200 */\n/*     a4:\tstfs    f0,32(r3) */\n/*     a8:\tlwz     r0,16(r3) */\n/*     ac:\tlfd     f2,0(0) */\n/*   \t\t\tae: R_PPC_EMB_SDA21\t@172 */\n/*     b0:\txoris   r0,r0,32768 */\n/*     b4:\tstw     r0,20(r1) */\n/*     b8:\tstw     r4,16(r1) */\n/*     bc:\tlfd     f0,16(r1) */\n/*     c0:\tfsubs   f0,f0,f2 */\n/*     c4:\tstfs    f0,24(r3) */\n/*     c8:\tlwz     r0,68(r3) */\n/*     cc:\tlfs     f1,28(r3) */\n/*     d0:\txoris   r0,r0,32768 */\n/*     d4:\tstw     r0,28(r1) */\n/*     d8:\tstw     r4,24(r1) */\n/*     dc:\tlfd     f0,24(r1) */\n/*     e0:\tfsubs   f0,f0,f2 */\n/*     e4:\tfadds   f0,f1,f0 */\n/*     e8:\tstfs    f0,28(r3) */\n/*     ec:\tb       16c <doCtrlCode__8P2DPrintFi+0x16c> */\n/*     f0:\tlfs     f0,0(0) */\n/*   \t\t\tf2: R_PPC_EMB_SDA21\t@167 */\n/*     f4:\tlis     r0,17200 */\n/*     f8:\tstfs    f0,32(r3) */\n/*     fc:\tlwz     r4,16(r3) */\n/*    100:\tlfd     f1,0(0) */\n/*   \t\t\t102: R_PPC_EMB_SDA21\t@172 */\n/*    104:\txoris   r4,r4,32768 */\n/*    108:\tstw     r4,20(r1) */\n/*    10c:\tstw     r0,16(r1) */\n/*    110:\tlfd     f0,16(r1) */\n/*    114:\tfsubs   f0,f0,f1 */\n/*    118:\tstfs    f0,24(r3) */\n/*    11c:\tb       16c <doCtrlCode__8P2DPrintFi+0x16c> */\n/*    120:\tlfs     f1,24(r3) */\n/*    124:\tlfs     f0,0(0) */\n/*   \t\t\t126: R_PPC_EMB_SDA21\t@168 */\n/*    128:\tfadds   f0,f1,f0 */\n/*    12c:\tstfs    f0,24(r3) */\n/*    130:\tb       16c <doCtrlCode__8P2DPrintFi+0x16c> */\n/*    134:\tlfs     f1,24(r3) */\n/*    138:\tlfs     f0,0(0) */\n/*   \t\t\t13a: R_PPC_EMB_SDA21\t@168 */\n/*    13c:\tfsubs   f0,f1,f0 */\n/*    140:\tstfs    f0,24(r3) */\n/*    144:\tb       16c <doCtrlCode__8P2DPrintFi+0x16c> */\n/*    148:\tlfs     f1,28(r3) */\n/*    14c:\tlfs     f0,0(0) */\n/*   \t\t\t14e: R_PPC_EMB_SDA21\t@168 */\n/*    150:\tfsubs   f0,f1,f0 */\n/*    154:\tstfs    f0,28(r3) */\n/*    158:\tb       16c <doCtrlCode__8P2DPrintFi+0x16c> */\n/*    15c:\tlfs     f1,28(r3) */\n/*    160:\tlfs     f0,0(0) */\n/*   \t\t\t162: R_PPC_EMB_SDA21\t@168 */\n/*    164:\tfadds   f0,f1,f0 */\n/*    168:\tstfs    f0,28(r3) */\n/*    16c:\taddi    r1,r1,32 */\n/*    170:\tblr */\nvoid doCtrlCode__8P2DPrintFi(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'doCtrlCode__8P2DPrintFi': 'lfs' is in a function that computes in both single and double precision, and the rounding between them is not modelled\");\n}\n",
+        "source": "/* asmlift could not decompile 'doCtrlCode__8P2DPrintFi' — lift: cannot lift 'doCtrlCode__8P2DPrintFi': 'lfd' at 0x58 reads the anonymous constant pool entry '@172', as a double, and a double literal read out of read-only data is not built */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <doCtrlCode__8P2DPrintFi>: */\n/*      0:\taddi    r0,r4,-8 */\n/*      4:\tstwu    r1,-32(r1) */\n/*      8:\tcmplwi  r0,23 */\n/*      c:\tbgt-    16c <doCtrlCode__8P2DPrintFi+0x16c> */\n/*     10:\tlis     r4,0 */\n/*   \t\t\t12: R_PPC_ADDR16_HA\t@169 */\n/*     14:\taddi    r4,r4,0 */\n/*   \t\t\t16: R_PPC_ADDR16_LO\t@169 */\n/*     18:\tslwi    r0,r0,2 */\n/*     1c:\tlwzx    r0,r4,r0 */\n/*     20:\tmtctr   r0 */\n/*     24:\tbctr */\n/*     28:\tlfs     f1,24(r3) */\n/*     2c:\tlfs     f0,32(r3) */\n/*     30:\tfsubs   f0,f1,f0 */\n/*     34:\tstfs    f0,24(r3) */\n/*     38:\tlfs     f0,0(0) */\n/*   \t\t\t3a: R_PPC_EMB_SDA21\t@167 */\n/*     3c:\tstfs    f0,32(r3) */\n/*     40:\tb       16c <doCtrlCode__8P2DPrintFi+0x16c> */\n/*     44:\tlwz     r5,76(r3) */\n/*     48:\tcmpwi   r5,0 */\n/*     4c:\tble-    16c <doCtrlCode__8P2DPrintFi+0x16c> */\n/*     50:\tlfs     f2,24(r3) */\n/*     54:\tlis     r0,17200 */\n/*     58:\tlfd     f1,0(0) */\n/*   \t\t\t5a: R_PPC_EMB_SDA21\t@172 */\n/*     5c:\tfctiwz  f0,f2 */\n/*     60:\tstfd    f0,24(r1) */\n/*     64:\tlwz     r4,28(r1) */\n/*     68:\tdivw    r4,r4,r5 */\n/*     6c:\tmullw   r4,r5,r4 */\n/*     70:\tadd     r4,r5,r4 */\n/*     74:\txoris   r4,r4,32768 */\n/*     78:\tstw     r4,20(r1) */\n/*     7c:\tstw     r0,16(r1) */\n/*     80:\tlfd     f0,16(r1) */\n/*     84:\tfsubs   f0,f0,f1 */\n/*     88:\tstfs    f0,24(r3) */\n/*     8c:\tlfs     f0,24(r3) */\n/*     90:\tfsubs   f0,f0,f2 */\n/*     94:\tstfs    f0,32(r3) */\n/*     98:\tb       16c <doCtrlCode__8P2DPrintFi+0x16c> */\n/*     9c:\tlfs     f0,0(0) */\n/*   \t\t\t9e: R_PPC_EMB_SDA21\t@167 */\n/*     a0:\tlis     r4,17200 */\n/*     a4:\tstfs    f0,32(r3) */\n/*     a8:\tlwz     r0,16(r3) */\n/*     ac:\tlfd     f2,0(0) */\n/*   \t\t\tae: R_PPC_EMB_SDA21\t@172 */\n/*     b0:\txoris   r0,r0,32768 */\n/*     b4:\tstw     r0,20(r1) */\n/*     b8:\tstw     r4,16(r1) */\n/*     bc:\tlfd     f0,16(r1) */\n/*     c0:\tfsubs   f0,f0,f2 */\n/*     c4:\tstfs    f0,24(r3) */\n/*     c8:\tlwz     r0,68(r3) */\n/*     cc:\tlfs     f1,28(r3) */\n/*     d0:\txoris   r0,r0,32768 */\n/*     d4:\tstw     r0,28(r1) */\n/*     d8:\tstw     r4,24(r1) */\n/*     dc:\tlfd     f0,24(r1) */\n/*     e0:\tfsubs   f0,f0,f2 */\n/*     e4:\tfadds   f0,f1,f0 */\n/*     e8:\tstfs    f0,28(r3) */\n/*     ec:\tb       16c <doCtrlCode__8P2DPrintFi+0x16c> */\n/*     f0:\tlfs     f0,0(0) */\n/*   \t\t\tf2: R_PPC_EMB_SDA21\t@167 */\n/*     f4:\tlis     r0,17200 */\n/*     f8:\tstfs    f0,32(r3) */\n/*     fc:\tlwz     r4,16(r3) */\n/*    100:\tlfd     f1,0(0) */\n/*   \t\t\t102: R_PPC_EMB_SDA21\t@172 */\n/*    104:\txoris   r4,r4,32768 */\n/*    108:\tstw     r4,20(r1) */\n/*    10c:\tstw     r0,16(r1) */\n/*    110:\tlfd     f0,16(r1) */\n/*    114:\tfsubs   f0,f0,f1 */\n/*    118:\tstfs    f0,24(r3) */\n/*    11c:\tb       16c <doCtrlCode__8P2DPrintFi+0x16c> */\n/*    120:\tlfs     f1,24(r3) */\n/*    124:\tlfs     f0,0(0) */\n/*   \t\t\t126: R_PPC_EMB_SDA21\t@168 */\n/*    128:\tfadds   f0,f1,f0 */\n/*    12c:\tstfs    f0,24(r3) */\n/*    130:\tb       16c <doCtrlCode__8P2DPrintFi+0x16c> */\n/*    134:\tlfs     f1,24(r3) */\n/*    138:\tlfs     f0,0(0) */\n/*   \t\t\t13a: R_PPC_EMB_SDA21\t@168 */\n/*    13c:\tfsubs   f0,f1,f0 */\n/*    140:\tstfs    f0,24(r3) */\n/*    144:\tb       16c <doCtrlCode__8P2DPrintFi+0x16c> */\n/*    148:\tlfs     f1,28(r3) */\n/*    14c:\tlfs     f0,0(0) */\n/*   \t\t\t14e: R_PPC_EMB_SDA21\t@168 */\n/*    150:\tfsubs   f0,f1,f0 */\n/*    154:\tstfs    f0,28(r3) */\n/*    158:\tb       16c <doCtrlCode__8P2DPrintFi+0x16c> */\n/*    15c:\tlfs     f1,28(r3) */\n/*    160:\tlfs     f0,0(0) */\n/*   \t\t\t162: R_PPC_EMB_SDA21\t@168 */\n/*    164:\tfadds   f0,f1,f0 */\n/*    168:\tstfs    f0,28(r3) */\n/*    16c:\taddi    r1,r1,32 */\n/*    170:\tblr */\nvoid doCtrlCode__8P2DPrintFi(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'doCtrlCode__8P2DPrintFi': 'lfd' at 0x58 reads the anonymous constant pool entry '@172', as a double, and a double literal read out of read-only data is not built\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -2087,7 +2087,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'doCtrlCode__8P2DPrintFi': 'lfs' is in a function that computes in both single and double precision, and the rounding between them is not modelled"
+          "lift: cannot lift 'doCtrlCode__8P2DPrintFi': 'lfd' at 0x58 reads the anonymous constant pool entry '@172', as a double, and a double literal read out of read-only data is not built"
         ]
       },
       "m2c": {
@@ -2253,7 +2253,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 7.17,
+        "rankSeconds": 5.9,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 doDoAI__4PikiFv(void) {\n    switch (getState__4PikiFv()) {\n        case 0:\n        case 14:\n        case 18:\n        case 20:\n        case 21:\n            return 1;\n        case 1:\n        case 2:\n        case 3:\n        case 4:\n        case 5:\n        case 6:\n        case 7:\n        case 8:\n        case 9:\n        case 10:\n        case 11:\n        case 12:\n        case 13:\n        case 15:\n        case 16:\n        case 17:\n        case 19:\n            return 0;\n        default:\n            return 0;\n    }\n}\n",
@@ -3302,7 +3302,7 @@
             "withheld": 424
           }
         },
-        "rankSeconds": 12.22,
+        "rankSeconds": 8.58,
         "withheldCandidates": [
           {
             "variations": [
@@ -9119,7 +9119,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.11,
+        "rankSeconds": 0.1,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 getFlag__11ResultFlagsFi(s32 *a0, u32 a1) {\n    s32 v0;\n    v0 = ((s32 *)a0[18])[a1];\n    return *(u8 *)(a0[2] + (v0 >> 2)) >> (v0 - (v0 >> 2 << 2) << 1) & 3;\n}\n",
@@ -9315,7 +9315,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'getMainStickX__10ControllerFv' — lift: cannot lift 'getMainStickX__10ControllerFv': 'lfd' is in a function that computes in both single and double precision, and the rounding between them is not modelled */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <getMainStickX__10ControllerFv>: */\n/*      0:\tstwu    r1,-24(r1) */\n/*      4:\tlis     r0,17200 */\n/*      8:\tlbz     r3,69(r3) */\n/*      c:\tlfd     f2,0(0) */\n/*   \t\t\te: R_PPC_EMB_SDA21\t@132 */\n/*     10:\textsb   r3,r3 */\n/*     14:\tlfs     f0,0(0) */\n/*   \t\t\t16: R_PPC_EMB_SDA21\t@130 */\n/*     18:\txoris   r3,r3,32768 */\n/*     1c:\tstw     r3,20(r1) */\n/*     20:\tstw     r0,16(r1) */\n/*     24:\tlfd     f1,16(r1) */\n/*     28:\tfsubs   f1,f1,f2 */\n/*     2c:\tfdivs   f1,f1,f0 */\n/*     30:\taddi    r1,r1,24 */\n/*     34:\tblr */\nvoid getMainStickX__10ControllerFv(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'getMainStickX__10ControllerFv': 'lfd' is in a function that computes in both single and double precision, and the rounding between them is not modelled\");\n}\n",
+        "source": "/* asmlift could not decompile 'getMainStickX__10ControllerFv' — lift: cannot lift 'getMainStickX__10ControllerFv': 'lfd' at 0xc reads the anonymous constant pool entry '@132', as a double, and a double literal read out of read-only data is not built */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <getMainStickX__10ControllerFv>: */\n/*      0:\tstwu    r1,-24(r1) */\n/*      4:\tlis     r0,17200 */\n/*      8:\tlbz     r3,69(r3) */\n/*      c:\tlfd     f2,0(0) */\n/*   \t\t\te: R_PPC_EMB_SDA21\t@132 */\n/*     10:\textsb   r3,r3 */\n/*     14:\tlfs     f0,0(0) */\n/*   \t\t\t16: R_PPC_EMB_SDA21\t@130 */\n/*     18:\txoris   r3,r3,32768 */\n/*     1c:\tstw     r3,20(r1) */\n/*     20:\tstw     r0,16(r1) */\n/*     24:\tlfd     f1,16(r1) */\n/*     28:\tfsubs   f1,f1,f2 */\n/*     2c:\tfdivs   f1,f1,f0 */\n/*     30:\taddi    r1,r1,24 */\n/*     34:\tblr */\nvoid getMainStickX__10ControllerFv(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'getMainStickX__10ControllerFv': 'lfd' at 0xc reads the anonymous constant pool entry '@132', as a double, and a double literal read out of read-only data is not built\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -9345,7 +9345,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'getMainStickX__10ControllerFv': 'lfd' is in a function that computes in both single and double precision, and the rounding between them is not modelled"
+          "lift: cannot lift 'getMainStickX__10ControllerFv': 'lfd' at 0xc reads the anonymous constant pool entry '@132', as a double, and a double literal read out of read-only data is not built"
         ]
       },
       "m2c": {
@@ -9684,7 +9684,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.17,
+        "rankSeconds": 0.1,
         "symbolsUsed": [
           {
             "name": "gameflow"
@@ -10827,7 +10827,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.15,
+        "rankSeconds": 0.09,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 inside__5KRectFR8Vector3f(float *a0, float *a1) {\n    if (a1[0] >= a0[0] && a1[0] <= a0[0] + a0[3] + a0[6] && a1[2] >= a0[2] && a1[2] <= a0[2] + a0[5] + a0[8]) {\n        return 1;\n    } else {\n        return 0;\n    }\n}\n",
@@ -11236,7 +11236,7 @@
             "candidates": 32
           }
         },
-        "rankSeconds": 1.65,
+        "rankSeconds": 1.33,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 * multiply__8Matrix4fFR8Matrix4f(s32 *a0, u32 a1) {\n    float v4;\n    float v5;\n    float v6;\n    float v7;\n    float v8;\n    float v9;\n    float v10;\n    float v11;\n    s32 v12;\n    s32 v13;\n    s32 v14;\n    s32 v15;\n    s32 v16;\n    s32 v17;\n    s32 v18;\n    s32 v19;\n    s32 v1;\n    float *v0;\n    s32 i;\n    float *v2;\n    s32 v3;\n    s32 j;\n    u8 sp8[88];\n    s32 *p0;\n    p0 = (s32 *)sp8;\n    v0 = (float *)a0;\n    i = 0;\n    v1 = (u32)sp8 + 20;\n    do {\n        j = 2;\n        v2 = (float *)v1;\n        v3 = 0;\n        do {\n            v2[0] = 0.0f;\n            v4 = v0[0] * *(float *)(a1 + v3);\n            v2[0] = v2[0] + v4;\n            v5 = v0[1] * ((float *)(a1 + v3))[4];\n            v2[0] = v2[0] + v5;\n            v6 = v0[2] * ((float *)(a1 + v3))[8];\n            v2[0] = v2[0] + v6;\n            v7 = v0[3] * ((float *)(a1 + v3))[12];\n            v2[0] = v2[0] + v7;\n            v2[1] = 0.0f;\n            v8 = v0[0] * *(float *)(a1 + (v3 + 4));\n            v2[1] = v2[1] + v8;\n            v9 = v0[1] * ((float *)(a1 + (v3 + 4)))[4];\n            v2[1] = v2[1] + v9;\n            v10 = v0[2] * ((float *)(a1 + (v3 + 4)))[8];\n            v2[1] = v2[1] + v10;\n            v11 = v0[3] * ((float *)(a1 + (v3 + 4)))[12];\n            v2[1] = v2[1] + v11;\n            v3 = v3 + 4 + 4;\n            v2 += 2;\n            j--;\n        } while (j != 0);\n        i++;\n        v1 += 16;\n        v0 += 4;\n    } while (i < 4);\n    v12 = p0[6];\n    a0[0] = p0[5];\n    a0[1] = v12;\n    v13 = p0[8];\n    a0[2] = p0[7];\n    a0[3] = v13;\n    v14 = p0[10];\n    a0[4] = p0[9];\n    a0[5] = v14;\n    v15 = p0[12];\n    a0[6] = p0[11];\n    a0[7] = v15;\n    v16 = p0[14];\n    a0[8] = p0[13];\n    a0[9] = v16;\n    v17 = p0[16];\n    a0[10] = p0[15];\n    a0[11] = v17;\n    v18 = p0[18];\n    a0[12] = p0[17];\n    a0[13] = v18;\n    v19 = p0[20];\n    a0[14] = p0[19];\n    a0[15] = v19;\n    return a0;\n}\n",
@@ -11994,7 +11994,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.09,
+        "rankSeconds": 0.07,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void RotAxisX__Q23zen17particleGeneratorFRA3_A4_fRfRf(s32 a0, float *a1, float *a2, float *a3) {\n    float v0;\n    float v1;\n    v0 = *a3;\n    a1[10] = v0;\n    a1[5] = v0;\n    v1 = *a2;\n    a1[9] = v1;\n    a1[6] = -v1;\n    a1[8] = 0.0f;\n    a1[2] = 0.0f;\n    a1[4] = 0.0f;\n    a1[1] = 0.0f;\n    a1[0] = 1.0f;\n}\n",
@@ -12198,7 +12198,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.27,
+        "rankSeconds": 0.23,
         "symbolsUsed": [
           {
             "name": "kanji_convert_table"
@@ -12886,7 +12886,7 @@
         },
         "fanNotCompiled": 492,
         "fanNotCompiledDigest": "8e1733a16d2f8685",
-        "rankSeconds": 9.03,
+        "rankSeconds": 5.77,
         "source": "u8 * setMatMatrices__11DGXGraphicsFP8Materiali(s32 *a0, s32 *a1, s32 a2) {\n    s32 v5;\n    s32 v7;\n    u8 *v10;\n    u8 *v8;\n    u32 i;\n    s32 v2;\n    s32 v4;\n    s32 v3;\n    u8 *v1;\n    s32 v0;\n    s32 v6;\n    s32 v9;\n    if (a1[32] != 0) {\n        v0 = 1;\n    } else {\n        v0 = 0;\n    }\n    a0[201] = v0 & 0xff;\n    v1 = GXSetNumTexGens(a1[30] & 0xff);\n    v2 = 0;\n    v3 = 0;\n    v4 = 30;\n    for (i = 0; i < a1[30]; i++) {\n        v5 = a1[34];\n        if (((u8 *)(v5 + v2))[3] != 10) {\n            v6 = v4;\n        } else {\n            v6 = 60;\n        }\n        GXSetTexCoordGen2(*(u8 *)(v5 + v2), ((u8 *)(v5 + v2))[1], ((u8 *)(v5 + v2))[2], v6, 0, 125);\n        if (*(u8 *)(a1[34] + (v2 + 1)) == 1) {\n            v7 = a1[33];\n            v8 = (u8 *)(v7 + v3);\n            switch (((u8 *)(v7 + v3))[20]) {\n                case 10:\n                    v9 = 60;\n                    v10 = GXLoadTexMtxImm(v7 + v3 + 92, v9, 1);\n                    if (a0[201] != 0) {\n                        v8 = (u8 *)a1[34];\n                        if (*(v8 + (v2 + 2)) == 1) {\n                            a0[247] = v4;\n                            v4 = v4 + a1[32] * a2 * 3;\n                        } else {\n                            v10 = v8;\n                            v8 = v10;\n                            v4 += 3;\n                        }\n                    } else {\n                        v8 = v10;\n                        v4 += 3;\n                    }\n                    break;\n                case 255:\n                    break;\n                default:\n                    v9 = v4;\n                    v10 = GXLoadTexMtxImm(v7 + v3 + 92, v9, 1);\n                    if (a0[201] != 0) {\n                        v8 = (u8 *)a1[34];\n                        if (*(v8 + (v2 + 2)) == 1) {\n                            a0[247] = v4;\n                            v4 = v4 + a1[32] * a2 * 3;\n                        } else {\n                            v10 = v8;\n                            v8 = v10;\n                            v4 += 3;\n                        }\n                    } else {\n                        v8 = v10;\n                        v4 += 3;\n                    }\n            }\n            v3 += 156;\n        } else {\n            v8 = (u8 *)a1[34];\n        }\n        v1 = v8;\n        v2 += 4;\n    }\n    return v1;\n}\n",
         "score": null,
         "maxScore": null,
@@ -13079,7 +13079,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.12,
+        "rankSeconds": 0.15,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 stringDup__9StdSystemFPc(u32 a0) {\n    s32 v0;\n    s32 result;\n    v0 = strlen((const char *)a0);\n    result = alloc__6SystemFUl(v0 + 1);\n    memcpy((void *)result, (const void *)a0, v0 + 1);\n    return result;\n}\n",
@@ -13284,7 +13284,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.07,
+        "rankSeconds": 0.08,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "u8 * updateID__4ID32Fv(u8 *a0) {\n    a0[0] = a0[4];\n    a0[1] = a0[5];\n    a0[2] = a0[6];\n    a0[3] = a0[7];\n    return a0;\n}\n",
@@ -13669,7 +13669,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.11,
+        "rankSeconds": 0.12,
         "symbolsUsed": [
           {
             "name": "CARDGetResultCode",
