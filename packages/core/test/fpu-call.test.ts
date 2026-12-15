@@ -810,3 +810,51 @@ describe('PowerPC: a paired single saves the register only beside its double, re
     });
   }
 });
+
+// A DECLARED FLOAT RETURN HANDED STRAIGHT ON names no FPU register on PowerPC, where f1 is both the
+// float return and the first float argument: mwcc 2.4.2 `-O4,p` compiles
+// `extern float h(void); extern void g(float); void f(void){ g(h()); }` to `bl h; bl g` and nothing
+// else. With g undeclared the lift was `h(); g();`, the float dropped; the SSA shows f1 holding h's
+// float, and the call refuses. o32 returns in $f0 and passes in $f12, so there the same two calls
+// lift: g is read as taking nothing.
+describe("a declared callee's float return reaching an undeclared call refuses", () => {
+  test('PowerPC (mwcc 2.4.2): the compiled `g(h())`', () => {
+    const F = ppcBody('f', [
+      'stwu r1,-16(r1)',
+      'mflr r0',
+      'stw r0,20(r1)',
+      'bl h',
+      'bl g',
+      'lwz r0,20(r1)',
+      'mtlr r0',
+      'addi r1,r1,16',
+      'blr',
+    ]);
+    const protos = {
+      h: { params: [], returns: 'float' },
+      f: { params: [], returnsVoid: true },
+    } as Record<string, FnProto>;
+    expect(() => lift('f', F, PPC_MWCC, protos)).toThrow(/f1 may hold a float argument of 'g'/);
+    // declared, g takes the float
+    expect(lift('f', F, PPC_MWCC, { ...protos, g: { params: ['float'], returnsVoid: true } })).toMatch(/g\(h\(\)\);/);
+  });
+  test('MIPS (IDO 7.1): $f0 is no argument register', () => {
+    const lines = [
+      'addiu sp,sp,-24',
+      'sw ra,20(sp)',
+      'jal h',
+      'nop',
+      'jal g',
+      'nop',
+      'lw ra,20(sp)',
+      'addiu sp,sp,24',
+      'jr ra',
+      'nop',
+    ];
+    const protos = {
+      h: { params: [], returns: 'float' },
+      f: { params: [], returnsVoid: true },
+    } as Record<string, FnProto>;
+    expect(liftMips('f', lines, MIPS_IDO, protos)).toMatch(/h\(\);\s*g\(\);/);
+  });
+});
