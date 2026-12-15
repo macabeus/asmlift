@@ -3476,7 +3476,7 @@ export const SYNTHETIC: SynthSpec[] = [
       features: ['float', ...(sym === 'fabsd' ? ['double'] : []), ...(abs.startsWith('(float)') ? ['cast'] : [])],
       toolchains: [...toolchains],
       ...(cflags === undefined ? {} : { cflags }),
-      ctx: decl === undefined ? ctx : `float fabsf(float); double fabs(double); ${ctx}`,
+      ctx: decl === undefined ? ctx : `${decl}\n${ctx}`,
       ...(decl === undefined
         ? {}
         : {
@@ -3508,7 +3508,7 @@ export const SYNTHETIC: SynthSpec[] = [
         ['fd2f', 'void fd2f(float *p,double *q){ *p=*q; }', ['float *', 'double *'], 'void'],
         ['ff2d', 'void ff2d(double *p,float *q){ *p=*q; }', ['double *', 'float *'], 'void'],
         ['fabsr', 'float fabsr(float x){ return (float)__fabs(x); }', ['float'], 'float'],
-        ['fnabsd', 'double fnabsd(double x){ return __fnabs(x); }', ['double'], 'double'],
+        ['fnabsd', 'double fnabsd(double x,double y){ return __fnabs(x) * y; }', ['double', 'double'], 'double'],
       ] as const
     ).flatMap(([sym, src, params, returns]): SynthSpec[] => {
       const on = sym === 'fabsr' || sym === 'fnabsd' ? toolchains.filter((t) => t.startsWith('mwcc')) : [...toolchains];
@@ -3518,7 +3518,11 @@ export const SYNTHETIC: SynthSpec[] = [
             {
               sym,
               src,
-              features: ['float', 'double', ...(src.includes('(float)') || src.includes('(double)') ? ['cast'] : [])],
+              features: [
+                'float',
+                ...(/\bdouble\b/.test(src) ? ['double'] : []),
+                ...(src.includes('(float)') || src.includes('(double)') ? ['cast'] : []),
+              ],
               toolchains: on,
               ...(cflags === undefined ? {} : { cflags }),
               ctx: `${returns} ${sym}(${params.join(',')});`,
