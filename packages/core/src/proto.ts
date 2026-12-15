@@ -148,6 +148,16 @@ export interface FnProto {
    *  such a function, `SFn.declaredVoid`): it is not `returnsVoid`, and no lift, bound or call reads
    *  it, so an entry carrying it lifts exactly as one without it. */
   declaredVoid?: true;
+  /** WHETHER A C++ FUNCTION TAKES `this`: `true` for a non-static member, handed `this` ahead of
+   *  its declared parameters but behind a struct return's hidden pointer (mwcc's `Vector3f
+   *  GoalItem::getSuckPos()` stores its result through r3 and reads its members through r4), `false`
+   *  for a static member or a free function. Only an entry found by the function's mangled symbol
+   *  carries it (proto-context.ts `cppOwnPrototypes`), and it is what lets `ownContextEntry` read
+   *  that entry as the function's own; without it a mangled symbol only MAY name a method
+   *  (`mangle.ts` `implicitArgumentWords`). Read only on a symbol that may name a member, never on a
+   *  callee's entry. A table from outside carries it only beside `fromContext`
+   *  (`validatePrototypes`), and is trusted as that mark is. */
+  memberThis?: boolean;
 }
 
 /** A struct or union a declaration spells: what it is, and its members as the header lists them.
@@ -411,7 +421,8 @@ export function variadicRefusal(p: FnProto | undefined): { refused: string; para
  *     declaration does not show is a scalar or `void` may be a struct handed back through a
  *     pointer in argument 0, and a symbol that may name a C++ member function is handed `this`
  *     there (`mangle.ts` `implicitArgumentWords`). Both are "may": a static member or a struct
- *     returned in registers leaves one register a parameter.
+ *     returned in registers leaves one register a parameter. A declaration that says whether it
+ *     takes `this` (`FnProto.memberThis`) makes the second sure, either way.
  *
  *  THE PARAMETERS ARE THE STATED ONES, or where the declaration states none, the ones a mangled
  *  symbol records (`demangle`: `uninitfirst__FiPi` is `(int, int *)`), which is the compiler's own
@@ -472,7 +483,7 @@ export function ownFirstArgumentPassed(
  *  hidden words that may come ahead of them (`undefined` where they cannot be bounded: a
  *  constructor's or destructor's flag), and whether `this` is surely passed (`true` for a
  *  constructor or destructor, `false` for a free function, `undefined` for a symbol that only may
- *  be a method).
+ *  be a method — and where the declaration says, `FnProto.memberThis`, what it says).
  *
  *  A bare count is no declaration this can lay out, so it reads as none. */
 function ownArguments(
@@ -487,7 +498,12 @@ function ownArguments(
   if (typeof p?.params === 'number') {
     return undefined;
   }
-  const implicit = implicitArgumentWords(name);
+  // a declaration that says whether it takes `this` (`FnProto.memberThis`) makes the "may" sure; a
+  // constructor's or destructor's flag stays unbounded
+  // (only where the symbol may name a member: a plain C name takes no `this` whatever an entry says)
+  const mangled = implicitArgumentWords(name);
+  const stated = mangled === 1 ? p?.memberThis : undefined;
+  const implicit = stated === undefined ? mangled : stated ? 1 : 0;
   const widths = ownParamWidths(name, p ?? undefined, target);
   if (widths === undefined) {
     return undefined;
@@ -495,7 +511,7 @@ function ownArguments(
   return {
     widths,
     hidden: implicit === undefined ? undefined : (registerReturn || showsScalarReturn(p) ? 0 : 1) + implicit,
-    passesThis: implicit === undefined ? true : implicit === 0 ? false : undefined,
+    passesThis: implicit === undefined ? true : stated !== undefined ? stated : implicit === 0 ? false : undefined,
   };
 }
 
@@ -1167,11 +1183,26 @@ export function validatePrototypes(value: unknown): string[] {
         key !== 'variadicParams' &&
         key !== 'fromContext' &&
         key !== 'paramNames' &&
-        key !== 'declaredVoid'
+        key !== 'declaredVoid' &&
+        key !== 'memberThis'
       ) {
         problems.push(
           `${sym}: unknown key "${key}" (expected "params", "returnsVoid", "returns", "returnLayout", "wordParams", ` +
-            '"byValueParams", "byValueLayouts", "variadicParams", "fromContext", "paramNames" or "declaredVoid")',
+            '"byValueParams", "byValueLayouts", "variadicParams", "fromContext", "paramNames", "declaredVoid" or ' +
+            '"memberThis")',
+        );
+      }
+    }
+    if ('memberThis' in proto) {
+      const member = (proto as { memberThis?: unknown }).memberThis;
+      const words = implicitArgumentWords(sym);
+      if (typeof member !== 'boolean') {
+        problems.push(`${sym}: "memberThis" must be a boolean`);
+      } else if ((proto as { fromContext?: unknown }).fromContext !== true) {
+        problems.push(`${sym}: "memberThis" is carried only on the context's own entry, under "fromContext": true`);
+      } else if (words === undefined || (member && words !== 1)) {
+        problems.push(
+          `${sym}: "memberThis" says ${member} of a symbol that cannot name ${member ? 'a' : 'that'} member`,
         );
       }
     }

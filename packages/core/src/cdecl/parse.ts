@@ -60,13 +60,16 @@ export type TypeSpecifier =
   /** `unsigned int`, `Vec`, `A::B`, `TVec3<f32>`; none for a constructor, a destructor or a
    *  conversion operator */
   | { readonly kind: 'words'; readonly words: string[] }
-  /** `base`: a C++ base clause or an enum's underlying type ahead of the body */
+  /** `base`: a C++ base clause or an enum's underlying type ahead of the body; `bases`: a class's
+   *  base clause, each base by its name as written, its access and `virtual` dropped (`Node`,
+   *  `zen::Node`, `TList<int>`) */
   | {
       readonly kind: 'tag';
       readonly keyword: TagKeyword;
       readonly tag?: string;
       readonly body?: Range;
       readonly base: boolean;
+      readonly bases?: readonly string[];
     };
 
 export interface Specifiers {
@@ -90,12 +93,14 @@ export type Derivation =
   | { readonly kind: 'reference' }
   | { readonly kind: 'array'; readonly size?: Range }
   /** `list`: the tokens between the parentheses. `params` is absent where they could not be read;
-   *  `()` is an empty list */
+   *  `()` is an empty list. `qualifiers`: a C++ member function's own, after the list
+   *  (`int get() const`), absent where none is written */
   | {
       readonly kind: 'function';
       readonly list: Range;
       readonly params?: Parameter[];
       readonly variadic: boolean;
+      readonly qualifiers?: Qualifier[];
     };
 
 export interface Declarator {
@@ -158,7 +163,12 @@ export function parseDeclarations(src: string, language: Language): ParsedContex
   const typeNames = new Set<string>();
   const parser = new Parser(tokens, language, typeNames);
   const declarations: Declaration[] = [];
-  parser.topLevel(0, tokens.count, declarations, typeNames);
+  parser.walk(0, tokens.count, false, [], 'c++', (d, { template }) => {
+    if (!template) {
+      declarations.push(d);
+      declaresTypes(d, parser.cxx, typeNames);
+    }
+  });
   return { declarations, unread: parser.unread, unreadLists: parser.unreadLists, tokens, language, typeNames };
 }
 
@@ -186,31 +196,73 @@ export function parseTypeName(src: string): TypeName | undefined {
 export function memberDeclarations(ctx: ParsedContext, body: Range): Declaration[] | undefined {
   const p = new Parser(ctx.tokens, ctx.language, ctx.typeNames);
   const out: Declaration[] = [];
-  p.i = body.from;
-  while (p.i < body.to) {
-    const k = p.i;
-    if (p.t.char(k) === SEMICOLON) {
-      p.i++;
-    } else if (p.cxx && ACCESS.has(p.t.text(k)) && p.t.char(k + 1) === COLON && !p.t.is(k + 1, '::')) {
-      p.i += 2;
-    } else if (p.cxx && p.t.is(k, 'using')) {
-      p.skipStatement(body.to);
-    } else if (p.cxx && p.t.is(k, 'template')) {
-      if (!p.template(body.to, 'member')) {
-        return undefined;
-      }
-    } else {
-      const d = p.declaration(body.to, 'member');
-      if (d === null) {
-        return undefined;
-      }
+  return p.members(body, false, [], 'c++', (d, { template }) => {
+    if (!template) {
       out.push(d);
     }
+  })
+    ? out
+    : undefined;
+}
+
+/** One scope a C++ declaration sits in: a named namespace, or a class, struct or union by its tag. */
+export interface Scope {
+  readonly name: string;
+  readonly kind: 'namespace' | 'class';
+}
+
+/** A C++ declaration with the scopes it is declared in, outermost first, and its linkage: `c` inside
+ *  an `extern "C"` block, where a function is called by its own name, `c++` everywhere else. */
+export interface ScopedDeclaration {
+  readonly scope: readonly Scope[];
+  readonly linkage: 'c' | 'c++';
+  readonly declaration: Declaration;
+  /** a template's declaration, `template <…>` ahead of it */
+  readonly template?: true;
+}
+
+/** Where a walk ({@link Parser.walk}) found a declaration: its scopes, outermost first, its linkage,
+ *  and whether it is a template's. */
+interface Found {
+  readonly scope: readonly Scope[];
+  readonly linkage: 'c' | 'c++';
+  readonly template: boolean;
+}
+
+type Visit = (d: Declaration, at: Found) => void;
+
+/** EVERY DECLARATION OF A C++ CONTEXT WITH ITS SCOPE, which `parseDeclarations` does not read: the
+ *  top level's, an `extern "C++"` block's, a named namespace's at every depth, and each class, struct
+ *  or union body's member declarations, its nested ones included. A C++ function is called by its
+ *  MANGLED symbol, which spells the scope and the parameter types, so a reader that matches a symbol
+ *  to its declaration needs both (proto-context.ts `cppOwnPrototypes`). An anonymous namespace (whose
+ *  names the compiler makes unique to the unit), a `using`, and a statement this cannot read are
+ *  skipped; a `template` is read, and handed over marked as one, its body not entered. A C context
+ *  declares nothing here. It is the same walk as `parseDeclarations`' (`Parser.walk`), which keeps
+ *  only the top level and `extern "C"` blocks. */
+export function scopedDeclarations(ctx: ParsedContext): ScopedDeclaration[] {
+  if (ctx.language !== 'c++') {
+    return [];
   }
+  const types = new Set(ctx.typeNames);
+  const p = new Parser(ctx.tokens, ctx.language, types);
+  const out: ScopedDeclaration[] = [];
+  p.walk(0, ctx.tokens.count, true, [], 'c++', (declaration, { scope, linkage, template }) => {
+    out.push({ scope, linkage, declaration, ...(template ? { template } : {}) });
+    if (!template) {
+      declaresTypes(declaration, true, types);
+    }
+  });
   return out;
 }
 
+/** an identifier */
+const WORD = /^[A-Za-z_$][\w$]*$/;
+
 type Context = 'top' | 'member' | 'parameter';
+
+/** what a base clause writes ahead of a base's name */
+const BASE_SPECIFIERS = new Set(['public', 'protected', 'private', 'virtual']);
 
 const SEMICOLON = 59;
 const COLON = 58;
@@ -294,9 +346,13 @@ class Parser {
     this.types = types;
   }
 
-  /** The declarations from `from` to `to`, into `out`, and the names they declare as types, into
-   *  `types`. */
-  topLevel(from: number, to: number, out: Declaration[], types: Set<string>): void {
+  /** THE ONE WALK OVER A CONTEXT'S DECLARATIONS, from `from` to `to`: each declaration read is handed
+   *  to `visit` with where it was found, the declaration a `template <…>` opens included (marked).
+   *  The top level and an `extern "C"` block are walked always; `nested` walks a C++ context's other
+   *  scopes too — an `extern "C++"` block, a named namespace, and a class, struct or union body
+   *  ({@link members}) — where without it they are skipped whole, as a C reader needs
+   *  (`parseDeclarations`). A statement this cannot read is counted in `unread` and skipped. */
+  walk(from: number, to: number, nested: boolean, scope: readonly Scope[], linkage: 'c' | 'c++', visit: Visit): void {
     this.i = from;
     while (this.i < to) {
       const k = this.i;
@@ -308,8 +364,9 @@ class Parser {
         this.i++;
       } else if (this.t.is(k, 'extern') && this.t.kind(k + 1) === 'string' && this.t.char(k + 2) === OPEN_BRACE) {
         const close = this.closing(k + 2, to);
-        if (this.t.is(k + 1, '"C"')) {
-          this.topLevel(k + 3, close, out, types);
+        const inner = this.t.is(k + 1, '"C"') ? 'c' : nested && this.t.is(k + 1, '"C++"') ? 'c++' : undefined;
+        if (inner !== undefined) {
+          this.walk(k + 3, close, nested, scope, inner, visit);
         }
         this.i = Math.min(close + 1, to);
       } else if (this.cxx && this.t.is(k, 'namespace')) {
@@ -317,14 +374,21 @@ class Parser {
         while (j < to && this.t.char(j) !== OPEN_BRACE && this.t.char(j) !== SEMICOLON) {
           j++;
         }
-        this.i = this.t.char(j) === OPEN_BRACE ? Math.min(this.closing(j, to) + 1, to) : j + 1;
+        const close = this.t.char(j) === OPEN_BRACE ? this.closing(j, to) : j;
+        if (nested && this.t.kind(k + 1) === 'identifier' && j === k + 2 && close > j) {
+          this.walk(j + 1, close, nested, [...scope, { name: this.t.text(k + 1), kind: 'namespace' }], linkage, visit);
+        }
+        this.i = Math.min(close + 1, to);
       } else if (
         (this.cxx && this.t.is(k, 'using')) ||
         (ASM.has(this.t.text(k)) && this.t.char(k + 1) === OPEN_PAREN)
       ) {
         this.skipStatement(to);
       } else if (this.cxx && this.t.is(k, 'template')) {
-        this.template(to, 'top');
+        const d = this.template(to, 'top');
+        if (d !== null) {
+          visit(d, { scope, linkage, template: true });
+        }
       } else {
         const d = this.declaration(to, 'top');
         if (d === null) {
@@ -337,16 +401,69 @@ class Parser {
             this.skipStatement(to);
           }
         } else {
-          out.push(d);
-          declaresTypes(d, this.cxx, types);
+          this.found(d, nested, scope, linkage, visit);
         }
       }
     }
   }
 
-  /** A `template <…>` declaration, read and discarded: what it declares is never called by a C
-   *  name. One that cannot be read is counted. */
-  template(to: number, context: Context): boolean {
+  /** A class, struct or union body's member declarations, each handed to `visit`, as {@link walk}
+   *  hands a scope's. An access label is not a member, and a `using` declares no storage. A member
+   *  this cannot read ends the walk, which answers false, unless `nested`, where it is skipped. */
+  members(body: Range, nested: boolean, scope: readonly Scope[], linkage: 'c' | 'c++', visit: Visit): boolean {
+    this.i = body.from;
+    while (this.i < body.to) {
+      const k = this.i;
+      if (this.t.char(k) === SEMICOLON) {
+        this.i++;
+      } else if (this.cxx && ACCESS.has(this.t.text(k)) && this.t.char(k + 1) === COLON && !this.t.is(k + 1, '::')) {
+        this.i += 2;
+      } else if (this.cxx && this.t.is(k, 'using')) {
+        this.skipStatement(body.to);
+      } else if (this.cxx && this.t.is(k, 'template')) {
+        const d = this.template(body.to, 'member');
+        if (d !== null) {
+          visit(d, { scope, linkage, template: true });
+        } else if (!nested) {
+          return false;
+        }
+      } else {
+        const d = this.declaration(body.to, 'member');
+        if (d !== null) {
+          this.found(d, nested, scope, linkage, visit);
+        } else if (nested) {
+          this.i = k;
+          this.skipStatement(body.to);
+        } else {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** A declaration {@link walk} read, handed to `visit`; under `nested`, a class, struct or union it
+   *  defines is walked into next, and the walk goes on past the declaration. */
+  found(d: Declaration, nested: boolean, scope: readonly Scope[], linkage: 'c' | 'c++', visit: Visit): void {
+    visit(d, { scope, linkage, template: false });
+    const t = d.specifiers.type;
+    if (
+      nested &&
+      t.kind === 'tag' &&
+      t.keyword !== 'enum' &&
+      t.tag !== undefined &&
+      t.body !== undefined &&
+      WORD.test(t.tag)
+    ) {
+      const end = this.i;
+      this.members(t.body, nested, [...scope, { name: t.tag, kind: 'class' }], linkage, visit);
+      this.i = end;
+    }
+  }
+
+  /** A `template <…>` declaration: the declaration it opens, which a C reader discards, since what it
+   *  declares is never called by a C name. One that cannot be read is counted, and is null. */
+  template(to: number, context: Context): Declaration | null {
     const k = this.i;
     while (this.t.is(this.i, 'template')) {
       this.i++;
@@ -354,13 +471,14 @@ class Parser {
         break;
       }
     }
-    if (!this.t.is(this.i, 'template') && this.declaration(to, context) !== null) {
-      return true;
+    const d = this.t.is(this.i, 'template') ? null : this.declaration(to, context);
+    if (d !== null) {
+      return d;
     }
     this.unread.push(k);
     this.i = k;
     this.skipStatement(to);
-    return false;
+    return null;
   }
 
   /** Past the statement at `i`: its `;`, or the end of a block that ends it. */
@@ -663,6 +781,7 @@ class Parser {
     const tag = this.t.kind(this.i) === 'identifier' && !this.isAttribute(this.i) ? this.typeName(to) : undefined;
     this.beforeBody(s);
     let base = false;
+    let bases: string[] | undefined;
     if (this.t.char(this.i) === COLON && !this.t.is(this.i, '::') && context !== 'parameter') {
       // a base clause or an enum base runs to the body; a `:` with no body after it is a bit width
       let j = this.i;
@@ -677,6 +796,7 @@ class Parser {
       }
       if (this.t.char(j) === OPEN_BRACE) {
         base = true;
+        bases = keyword === 'enum' ? undefined : this.baseNames(this.i + 1, j);
         this.i = j;
       }
     }
@@ -686,7 +806,36 @@ class Parser {
       body = { from: this.i + 1, to: close };
       this.i = close + 1;
     }
-    return { kind: 'tag', keyword, ...(tag !== undefined ? { tag } : {}), ...(body ? { body } : {}), base };
+    return {
+      kind: 'tag',
+      keyword,
+      ...(tag !== undefined ? { tag } : {}),
+      ...(body ? { body } : {}),
+      base,
+      ...(bases !== undefined ? { bases } : {}),
+    };
+  }
+
+  /** A base clause's bases, from `from` to `to` (the `{`): each by its tokens as written, joined, with
+   *  its access and `virtual` dropped; a comma inside a template's `<…>` does not end a base. */
+  baseNames(from: number, to: number): string[] {
+    const out: string[] = [];
+    let words: string[] = [];
+    let depth = 0;
+    for (let k = from; k <= to; k++) {
+      const c = this.t.char(k);
+      if (k === to || (c === COMMA && depth === 0)) {
+        out.push(words.join(''));
+        words = [];
+        continue;
+      }
+      depth += c === LESS ? 1 : c === GREATER ? -1 : 0;
+      const w = this.t.text(k);
+      if (depth > 0 || !BASE_SPECIFIERS.has(w)) {
+        words.push(w);
+      }
+    }
+    return out;
   }
 
   beforeBody(s: Specifiers): void {
@@ -855,14 +1004,16 @@ class Parser {
         if (read === undefined) {
           this.unreadLists.push(this.i);
         }
+        const open = this.i;
+        this.i = close + 1;
+        const qualifiers = this.functionSuffixes(attributes);
         suffixes.push({
           kind: 'function',
-          list: { from: this.i + 1, to: close },
+          list: { from: open + 1, to: close },
           ...(read ? { params: read.params } : {}),
           variadic: read?.variadic ?? false,
+          ...(qualifiers.length > 0 ? { qualifiers } : {}),
         });
-        this.i = close + 1;
-        this.functionSuffixes(attributes);
       } else {
         break;
       }
@@ -1012,18 +1163,24 @@ class Parser {
     return written(this.t, { from, to: this.i });
   }
 
-  /** What may follow a function declarator's `)`: `const`, `throw(…)`, `noexcept`, attributes. */
-  functionSuffixes(attributes: Attribute[]): void {
+  /** What may follow a function declarator's `)`: `const`, `throw(…)`, `noexcept`, attributes. The
+   *  qualifiers among them are returned: a member function's own (`int get() const`). */
+  functionSuffixes(attributes: Attribute[]): Qualifier[] {
+    const qualifiers: Qualifier[] = [];
     for (;;) {
       if (this.isAttribute(this.i)) {
         attributes.push(this.attribute('declarator'));
       } else if (this.t.kind(this.i) === 'identifier' && FUNCTION_SUFFIXES.has(this.t.text(this.i))) {
+        const q = QUALIFIERS.get(this.t.text(this.i));
+        if (q !== undefined) {
+          qualifiers.push(q);
+        }
         this.i++;
         if (this.t.char(this.i) === OPEN_PAREN && this.t.match(this.i) > this.i) {
           this.i = this.t.match(this.i) + 1;
         }
       } else {
-        return;
+        return qualifiers;
       }
     }
   }

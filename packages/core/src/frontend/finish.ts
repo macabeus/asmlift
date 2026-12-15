@@ -56,7 +56,7 @@ export interface LiftFinish {
   own: FnProto | undefined;
   calls: Pick<
     CallDeclarations,
-    'declaredCall' | 'returnsWithoutHiddenPointer' | 'heldAtUndeclaredCall' | 'undeclaredItself'
+    'declaredCall' | 'returnsWithoutHiddenPointer' | 'heldAtUndeclaredCall' | 'guessesCallsToItself'
   >;
   symbols: SymbolMap | undefined;
   context: ContextGlobals | undefined;
@@ -93,9 +93,9 @@ export interface LiftFinish {
 export function finishLift(f: LiftFinish): Fn | FrameObjectRelift {
   const { name, target, ssa, calls, symbols, context, oneObject } = f;
   const { fn, irBlocks } = ssa;
-  // A call to itself that nothing declares passes the parameters the definition prints
+  // A call to itself no callee entry declares passes the parameters the definition prints
   // (call-arity.ts `sizeCallsToItself`), which the audit's answer about it reads.
-  if (calls.undeclaredItself) {
+  if (calls.guessesCallsToItself) {
     sizeCallsToItself(name, irBlocks);
   }
   // A struct passed by value becomes the one object its words hold (call-plan.ts `foldByValueArgs`)

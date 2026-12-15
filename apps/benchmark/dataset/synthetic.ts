@@ -85,6 +85,13 @@ export interface SynthSpec {
    *  tier is unchanged by this field existing. A row sets it when a comment is the only thing that
    *  states a fact the bytes leave to proof — agbcc's `@far jump` on a relay (`farjump_*_bare`). */
   disassembled?: true;
+  /** THE C++ DECLARATIONS A ROW'S OWN FUNCTION IS FOUND IN BY ITS MANGLED SYMBOL (core proto-context.ts
+   *  `cppOwnPrototypes`), as a real C++ row's is found in its vendored context: its class, its
+   *  namespace, its overloads. asmlift reads its own entry from it, carried in `proto` under the
+   *  context mark. m2c is handed none of it, as on the real tier, where m2c demangles the symbol
+   *  itself. A `c++` row only. Absent on every other row, so the tier is unchanged by this field
+   *  existing. */
+  cppContext?: string;
 }
 
 const ALL: ToolchainId[] = ['agbcc', 'ido7.1', 'gcc2.7.2kmc', 'mwcc_242_81'];
@@ -26129,8 +26136,11 @@ export const SYNTHETIC: SynthSpec[] = [
 // ── C++ (mwcc `.cp` frontend, PPC only) ───────────────────────────────────────────────────
 // The measured symbol is an `extern "C"` wrapper: the method inlines into it at -O4, so the row
 // measures C++ codegen (this-pointer member access) under a symbol name BOTH decompilers can
-// spell — candidates stay plain C and score through the normal C path. A mangled-method row
-// (scoring `len2__3VecFv` itself, asmlift's cpp backend vs m2c's demangler) is future dataset work.
+// spell — candidates stay plain C and score through the normal C path. The member rows after them
+// score the MANGLED symbol itself (`cppContext`), the candidate still plain C named by it.
+// an overload pair in one class, and the same name with the same list in another
+const CVT_CLASS = 'class Cvt { public: int mBias; float put(float &dst, float &src); int put(int &dst, float &src); };';
+const CVT_CONTEXT = `${CVT_CLASS}\nclass Other { public: void put(float &dst, float &src); };`;
 export const SYNTHETIC_CPP: SynthSpec[] = [
   {
     sym: 'Vec__len2',
@@ -26150,4 +26160,53 @@ export const SYNTHETIC_CPP: SynthSpec[] = [
     ctx: 'struct Counter; void Counter__inc(struct Counter*);',
     proto: { Counter__inc: { returnsVoid: true } },
   },
+  // A MEMBER FUNCTION SCORED BY ITS MANGLED SYMBOL, its own declaration found in its class by that
+  // symbol (`cppContext`; core proto-context.ts `cppOwnPrototypes`). Each stores a float it loads,
+  // so whether it returns f1, r3 or nothing is the declaration's to say: undeclared, each declines.
+  // The candidate is C named by the symbol, as on the real tier.
+  ...[
+    // non-static, in a namespace: `this` in r3, the references in r4 and r5; a same-named member of
+    // a top-level class takes another list
+    {
+      sym: 'scaleInto__Q23zen3GenFRfRf',
+      src:
+        'namespace zen { class Gen { public: float mScale; void scaleInto(float &dst, float &src); }; }\n' +
+        'void zen::Gen::scaleInto(float &dst, float &src) { dst = src * mScale; }',
+      cppContext:
+        'namespace zen { class Gen { public: float mScale; void scaleInto(float &dst, float &src); }; }\n' +
+        'class Gen { public: void scaleInto(float &dst, float &src, float k); };',
+      note: 'C++ member found by its mangled symbol: non-static, namespaced',
+    },
+    // static: no `this`, the references in r3 and r4
+    {
+      sym: 'half__3MthFRfRf',
+      src:
+        'class Mth { public: static void half(float &dst, float &src); };\n' +
+        'void Mth::half(float &dst, float &src) { dst = src * src; }',
+      cppContext: 'class Mth { public: static void half(float &dst, float &src); };',
+      note: 'C++ member found by its mangled symbol: static, no this',
+    },
+    // an overload pair, and the same name with the same list in another class: each symbol finds
+    // its own declaration. The pair return in f1 and in r3, and Other::put nothing, so an entry
+    // found for the wrong overload or class scores differently from the right one's (measured on
+    // mwcc_233_163n: 2/4 and 2/10 where the right one matches)
+    {
+      sym: 'put__3CvtFRfRf',
+      src: `${CVT_CLASS}\nfloat Cvt::put(float &dst, float &src) { float v = src + src; dst = v; return v; }`,
+      cppContext: CVT_CONTEXT,
+      note: 'C++ overload found by its mangled symbol: the float one',
+    },
+    {
+      sym: 'put__3CvtFRiRf',
+      src: `${CVT_CLASS}\nint Cvt::put(int &dst, float &src) { int v = mBias + (int)src; dst = v; return v; }`,
+      cppContext: CVT_CONTEXT,
+      note: 'C++ overload found by its mangled symbol: the int one',
+    },
+  ].map((row): SynthSpec => ({
+    ...row,
+    lang: 'c++',
+    features: ['method', 'float', 'reference'],
+    toolchains: ['mwcc_242_81', 'mwcc_233_163n', 'mwcc_247_107'],
+    cflags: MWCC_O4P,
+  })),
 ];

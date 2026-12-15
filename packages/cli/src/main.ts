@@ -27,6 +27,7 @@ import {
   ownContextEntry,
   prototypesFromContext,
   withContextPrototypes,
+  withCppOwnPrototypes,
   withOwnDeclaredVoid,
   withOwnParamNames,
   withOwnReturnLayout,
@@ -778,7 +779,9 @@ export async function runCli(
     }
     const fromContext = prototypesFromContext(text, unitTarget.dialect ?? 'c', { names: true });
     ownContextProto =
-      prototypes !== undefined && Object.hasOwn(prototypes, name) ? undefined : ownContextEntry(fromContext, name);
+      prototypes !== undefined && Object.hasOwn(prototypes, name)
+        ? undefined
+        : ownContextEntry(withCppOwnPrototypes(fromContext, text, unitTarget.dialect ?? 'c'), name);
     // …the names the header gives the function's parameters, and the void it declares, riding on a
     // stated entry too, where `--proto` restates its types (`withOwnParamNames`,
     // `withOwnDeclaredVoid`): only the printed names read them

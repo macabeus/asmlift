@@ -7,11 +7,13 @@ import { describe, expect, test } from 'vitest';
 
 import {
   type CppSig,
+  type CwType,
   declareCpp,
   demangle,
   demangledName,
   implicitArgumentWords,
   mangle,
+  mangleCw,
   spellType,
 } from '../src/mangle';
 
@@ -71,6 +73,22 @@ const CASES: { sym: string; sig: CppSig; note: string }[] = [
     sym: 'at__3ArrFPi',
     sig: { name: 'at', cls: 'Arr', params: [{ base: 'int', ptr: 1 }] },
     note: 'member with a pointer-to-builtin arg (Pi)',
+  },
+  {
+    // one code table both directions and both manglers read (`mangleCw`'s): `b__FScSccUcsUslUlxUx`,
+    // `c__Ffdrbw`, measured on mwcc 2.3.3
+    sym: 'put__1KFScPUxrw',
+    sig: {
+      name: 'put',
+      cls: 'K',
+      params: [
+        { base: 'signed char', ptr: 0 },
+        { base: 'unsigned long long', ptr: 1 },
+        { base: 'long double', ptr: 0 },
+        { base: 'wchar_t', ptr: 0 },
+      ],
+    },
+    note: 'the builtins only the measured table codes (Sc, Ux, r, w)',
   },
 ];
 
@@ -183,5 +201,90 @@ describe('implicitArgumentWords', () => {
     ]) {
       expect(implicitArgumentWords(sym)).toBe(0);
     }
+  });
+});
+
+describe('mangleCw', () => {
+  const b = (name: string): CwType => ({ kind: 'builtin', name });
+  const cls = (...scopes: string[]): CwType => ({ kind: 'class', scopes });
+  const ptr = (to: CwType): CwType => ({ kind: 'pointer', to });
+  const ref = (to: CwType): CwType => ({ kind: 'reference', to });
+  const arr = (size: number, of: CwType): CwType => ({ kind: 'array', size, of });
+  const q = (of: CwType, c: boolean, v = false): CwType => ({ kind: 'qualified', const: c, volatile: v, of });
+  const fn = (name: string, scopes: string[], params: CwType[], marks: { const?: boolean; volatile?: boolean } = {}) =>
+    mangleCw({ name, scopes, params, const: marks.const ?? false, volatile: marks.volatile ?? false });
+
+  // every symbol below is mwcc's own, identical on 2.3.3, 2.4.2 and 2.4.7 (`-lang=c++`, objdump -t)
+  test('a nested class member over references to arrays and floats (pikmin RotAxisX)', () => {
+    const f32 = b('float');
+    expect(fn('RotAxisX', ['zen', 'particleGenerator'], [ref(arr(3, arr(4, f32))), ref(f32), ref(f32)])).toBe(
+      'RotAxisX__Q23zen17particleGeneratorFRA3_A4_fRfRf',
+    );
+    expect(fn('a', ['zen', 'K'], [ref(arr(3, arr(4, f32))), ref(f32), ref(q(f32, true))])).toBe(
+      'a__Q23zen1KFRA3_A4_fRfRCf',
+    );
+    // a const array's qualifier is its element's
+    expect(fn('a', ['K'], [ref(arr(3, arr(4, q(f32, true))))])).toBe('a__1KFRA3_A4_Cf');
+  });
+
+  test('every builtin code, plain char apart from signed char', () => {
+    expect(
+      fn(
+        'b',
+        ['zen', 'K'],
+        ['signed char', 'signed char', 'char', 'unsigned char', 'short', 'unsigned short', 'long', 'unsigned long']
+          .concat(['long long', 'unsigned long long'])
+          .map(b),
+      ),
+    ).toBe('b__Q23zen1KFScSccUcsUslUlxUx');
+    expect(fn('c', ['zen', 'K'], ['float', 'double', 'long double', 'bool', 'wchar_t'].map(b))).toBe(
+      'c__Q23zen1KFfdrbw',
+    );
+  });
+
+  test('qualifiers: C before V, on what follows them', () => {
+    const c = b('char');
+    expect(
+      fn(
+        'd',
+        ['zen', 'K'],
+        [
+          ptr(q(c, true)),
+          ptr(c),
+          ptr(q(ptr(q(c, true)), true)),
+          ptr(q(b('int'), false, true)),
+          ptr(q(b('int'), true, true)),
+        ],
+      ),
+    ).toBe('d__Q23zen1KFPCcPcPCPCcPViPCVi');
+    expect(fn('ch', ['K'], [c, ptr(q(c, true, true))])).toBe('ch__1KFcPCVc');
+  });
+
+  test("a member's own qualifiers follow its class", () => {
+    expect(fn('f', ['zen', 'K'], [], { const: true })).toBe('f__Q23zen1KCFv');
+    expect(fn('v', ['K'], [], { volatile: true })).toBe('v__1KVFv');
+    expect(fn('cv', ['K'], [], { const: true, volatile: true })).toBe('cv__1KCVFv');
+  });
+
+  test('classes by their scopes, a nested class and a free function in a namespace', () => {
+    expect(
+      fn(
+        'e',
+        ['zen', 'K'],
+        [ptr(cls('Anon')), ptr(cls('Tagged_s')), cls('Col'), ptr(b('float')), ptr(arr(4, b('float')))],
+      ),
+    ).toBe('e__Q23zen1KFP4AnonP8Tagged_s3ColPfPA4_f');
+    expect(fn('g', ['zen', 'K', 'In'], [ptr(cls('zen', 'K', 'In'))])).toBe('g__Q33zen1K2InFPQ33zen1K2In');
+    expect(fn('s', ['zen', 'K'], [ref(cls('zen', 'G')), ptr(cls('G'))])).toBe('s__Q23zen1KFRQ23zen1GP1G');
+    expect(fn('h', ['zen', 'K'], [ptr(arr(4, b('int'))), ref(arr(2, b('float')))])).toBe('h__Q23zen1KFPA4_iRA2_f');
+    expect(fn('free1', [], [b('int'), ref(cls('zen', 'K'))])).toBe('free1__FiRQ23zen1K');
+    expect(fn('free2', ['zen'], [ptr(cls('zen', 'K'))])).toBe('free2__3zenFPQ23zen1K');
+  });
+
+  test('a type it does not code spells no symbol', () => {
+    expect(fn('x', ['K'], [b('__int128')])).toBeUndefined();
+    expect(fn('x', ['K'], [arr(0, b('int'))])).toBeUndefined();
+    expect(fn('x', ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'], [])).toBeUndefined();
+    expect(fn('operator==', ['K'], [])).toBeUndefined();
   });
 });

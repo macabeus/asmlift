@@ -32,7 +32,13 @@ import {
 } from './candcache';
 import { type BenchCommand, benchCommandRefusal } from './candcache-bench';
 import { candidateReadsRefusal } from './candcache-reads';
-import { declarationsKeptWithHeaders, renderDeclarations, selfDeclaredContext } from './declare';
+import {
+  declarationsKeptWithHeaders,
+  definedTags,
+  renderDeclarations,
+  selfDeclaredContext,
+  withoutDefinitions,
+} from './declare';
 import { loadedCodeDigest, loadedPackageDigest } from './loaded-code';
 import { disposeAtExit } from './scratch';
 import { stripShellComments } from './shell-text';
@@ -1165,6 +1171,29 @@ export function compilersFromCommand(command: string, opts: CompileCommandOption
       using bare = await execute(PROBE, symbol, 'c');
       return !verdict(bare).ok;
     })());
+  // A TAG THE COMMAND'S OWN CONTEXT ALREADY DEFINES, in the self-declared world. The world probe
+  // cannot see one: its block defines a tag no context does, and a C++ context, where an identical
+  // typedef may be repeated, accepts the prelude beside it. A candidate's block that defines the
+  // same tag again (the struct its own declaration returns, read from that context) is an error in
+  // C and C++ alike, so the definition drops and the context's stands. Probed once per head, by a
+  // definition of it no context could share.
+  const definedByCommand = new Map<string, Promise<boolean>>();
+  const commandDefines = (head: string, symbol: string): Promise<boolean> => {
+    let probe = definedByCommand.get(head);
+    if (probe === undefined) {
+      probe = (async () => {
+        using defined = await execute(`${head} { int asmlift_tag_probe; };\n${PROBE}`, symbol, 'c');
+        return !verdict(defined).ok;
+      })();
+      definedByCommand.set(head, probe);
+    }
+    return probe;
+  };
+  const selfDeclaredBlock = async (declarations: string | undefined, symbol: string) => {
+    const heads = definedTags(declarations);
+    const defined = await Promise.all(heads.map((h) => commandDefines(h, symbol)));
+    return withoutDefinitions(declarations, new Set(heads.filter((_, i) => defined[i])));
+  };
 
   return {
     selfDeclared: () => preludeOk,
@@ -1182,7 +1211,7 @@ export function compilersFromCommand(command: string, opts: CompileCommandOption
         let prelude = '';
         if (backendId !== 'pascal') {
           preludeOk ??= await probeWorld(symbol);
-          prelude = preludeFor(preludeOk, declarations);
+          prelude = preludeFor(preludeOk, preludeOk ? await selfDeclaredBlock(declarations, symbol) : declarations);
         }
         await warmCache();
         return unwrap(await executeCached(compile, prelude + source, symbol, backendId === 'pascal' ? 'p' : 'c'));
