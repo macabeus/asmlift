@@ -2942,10 +2942,27 @@ function liftOnce(
     /** IN A FUNCTION TYPED VALUE BY VALUE (`mixed`), `v` as an operand of an op computing in `width`:
      *  a single read by a double op is the double it holds exactly, C's usual conversion (`fpext`),
      *  which PowerPC computes with no instruction; a double read by a single op refuses, since the op
-     *  rounds the exact result once, and a C single op over the rounded operands twice. */
+     *  rounds the exact result once, and a C single op over the rounded operands twice.
+     *
+     *  A single this block took the absolute value of by an intrinsic that returns a double (mwcc's
+     *  `__fnabs`, spelled `(float)__fnabs(x)` over a single) widens to that double itself, the
+     *  intrinsic over the widened operand: exact either way, and mwcc 2.3.3 compiles
+     *  `(float)(double)(float)__fnabs(x)` to `fnabs; frsp; frsp` where `(float)__fnabs((double)x)` is
+     *  `fnabs; frsp`. An intrinsic returning a single needs none: `(float)(double)__fabsf(x)` is
+     *  `fabs; frsp` on every mwcc build, as `(float)(double)-x` is `fneg; frsp`. */
     const asOperand = (ins: Instr, v: Value, width: 32 | 64): Value => {
       if (typeEquals(v.type, width === 64 ? T.f64() : T.f32())) {
         return v;
+      }
+      const def = width === 64 ? ops.find((o) => o.results[0] === v) : undefined;
+      if ((def?.opcode === 'fabs' || def?.opcode === 'fnabs') && def.attrs.returns === 64) {
+        const wide = mkOp(def.opcode, {
+          operands: [asOperand(ins, def.operands[0], 64)],
+          results: [mkValue(T.f64())],
+          attrs: { ...def.attrs },
+        });
+        ops.push(wide);
+        return wide.results[0];
       }
       if (width === 64 && typeEquals(v.type, T.f32())) {
         const wide = mkValue(T.f64());
@@ -2956,30 +2973,6 @@ function liftOnce(
         `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)} computes in single precision on ` +
           `a ${typeToString(v.type)}, which rounds once where C's conversion and single op round twice — not modelled`,
       );
-    };
-    /** A SINGLE `frsp` ROUNDS AS IT IS: the double it holds exactly, rebuilt in double through the
-     *  ops of no precision that computed it in this block (`fneg`, `fabs`, `fnabs`), so `fabs; frsp` over a
-     *  single reads as the double absolute value it is in the source, `(float)__fabs(x)`, and not as
-     *  an `__fabsf` and a cast no compiler emits `frsp` for. Exact either way: a negation and an
-     *  absolute value of a single are singles. */
-    const widened = (v: Value): Value => {
-      const def = ops.find((o) => o.results[0] === v);
-      if (def !== undefined && (def.opcode === 'fneg' || def.opcode === 'fabs' || def.opcode === 'fnabs')) {
-        const x = widened(def.operands[0]);
-        const op =
-          def.opcode === 'fneg'
-            ? mkOp('fneg', { operands: [x], results: [mkValue(x.type)] })
-            : absoluteValueOp(
-                target,
-                `cannot lift '${name}'`,
-                x,
-                (fn) => prototypes[fn]?.returns,
-                def.opcode === 'fnabs',
-              );
-        ops.push(op);
-        return op.results[0];
-      }
-      return asOperand(decoding!, v, 64);
     };
     // ONE BIT of an `mfcr` copy, as the 0/1 it is: bit `n` counts from the most significant, four to
     // a field (`lt`, `gt`, `eq`, `so`). `rlwinm rD,r0,K,31,31` rotates bit K-1 to the bottom and
@@ -4046,22 +4039,16 @@ function liftOnce(
         }
         // `frsp fD,fS` rounds a double to the single nearest it: C's conversion to `float`
         // (`fptrunc`), in a function typed value by value (`mixed`, which an `frsp` always is). A
-        // single rounds as it is (`widened`). A record form sets cr1 and keeps the refusal.
+        // single rounds as the double it is (`asOperand`): mwcc compiles `(float)(double)y` of a
+        // single `y` to `frsp` too. A record form sets cr1 and keeps the refusal.
         case 'frsp': {
           if (rc || fpu === undefined || ins.ops.length !== 2 || !ins.ops.every(isFpKey) || !mixed) {
             emitOpaqueDest(ins);
             break;
           }
-          if (callInsn) {
-            throw new PpcUnsupportedError(
-              `cannot lift '${name}': '${ins.mnemonic}' computes on a float and '${callInsn.mnemonic}' at ` +
-                `0x${callInsn.addr.toString(16)} makes a call — the floating-point registers a call reads, returns ` +
-                `in and destroys are not modelled`,
-            );
-          }
-          const x = readFloat(ins, s);
+          refuseCrossingUnmodelled(ins);
           const v = mkValue(T.f32());
-          ops.push(mkOp('fptrunc', { operands: [widened(x)], results: [v] }));
+          ops.push(mkOp('fptrunc', { operands: [asOperand(ins, readFloat(ins, s), 64)], results: [v] }));
           writeVar(d, bi, v);
           break;
         }

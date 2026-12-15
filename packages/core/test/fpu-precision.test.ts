@@ -31,15 +31,26 @@ describe('PowerPC: frsp rounds a double to a single', () => {
       }),
     ).toBe('float a(float a0, float a1) {\n    return (float)((double)a0 * (double)a1);\n}\n');
   });
-  // ac-decomp's `fabsf`: `(float)fabs((double)x)`, mwcc's `fabs; frsp`. A single rounds as it is, so
-  // the absolute value is read in double, where the source took it.
-  test('frsp of an absolute value of a single is the double absolute value, rounded', () => {
+  // ac-decomp's `fabsf`: `(float)fabs((double)x)`, mwcc's `fabs; frsp`. A single rounds as the
+  // double it is, and `(float)(double)__fabsf(x)` is `fabs; frsp` on every mwcc build. `__fnabs`
+  // returns a double, so its single is widened by taking it over the widened operand: mwcc 2.3.3
+  // compiles `(float)(double)(float)__fnabs(x)` to `fnabs; frsp; frsp`.
+  test('frsp of an absolute value of a single rounds the single, or the double __fnabs returns', () => {
     expect(
       lift(PPC_MWCC, '   0:\tfabs    f1,f1\n   4:\tfrsp    f1,f1\n   8:\tblr\n', { a: fn(['float'], 'float') }),
-    ).toBe('float a(float a0) {\n    return (float)__fabs((double)a0);\n}\n');
+    ).toBe('float a(float a0) {\n    return (float)(double)__fabsf(a0);\n}\n');
     expect(
       lift(PPC_MWCC, '   0:\tfnabs   f1,f1\n   4:\tfrsp    f1,f1\n   8:\tblr\n', { a: fn(['float'], 'float') }),
     ).toBe('float a(float a0) {\n    return (float)__fnabs((double)a0);\n}\n');
+    // across a block boundary the single is a variable, and widens as any single does
+    expect(
+      lift(
+        PPC_MWCC,
+        '   0:\tlwz     r0,0(r3)\n   4:\tfabs    f0,f1\n   8:\tcmpwi   r0,0\n   c:\tbeq-    18 <a+0x18>\n' +
+          '  10:\tli      r0,0\n  14:\tstw     r0,0(r3)\n  18:\tfrsp    f1,f0\n  1c:\tblr\n',
+        { a: fn(['float', 'int *'], 'float') },
+      ),
+    ).toContain('return (float)(double)__fabsf(');
   });
   test('the store of a rounded double, and a single stored as a double', () => {
     const fd2f = '   0:\tlfd     f0,0(r4)\n   4:\tfrsp    f0,f0\n   8:\tstfs    f0,0(r3)\n   c:\tblr\n';
