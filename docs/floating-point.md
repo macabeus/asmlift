@@ -116,8 +116,8 @@ table, whose biggest is 171. (The denominators are not the same and must not be 
 `glabel`-delimited functions in the three MIPS `asm/` trees. The comparison is of magnitudes.)
 
 But **87% of the 7,371 also contain a `jal` or `jalr`**, and the MIPS frontend refuses a call in a
-function that names an FPU register — `grep -n "the floating-point registers a call"
-packages/core/src/frontend/mips.ts` — so an FP model _alone_ reaches **950 = 39 per 1,000**. For
+function that names an FPU register (a refusal since replaced by the declared call contract below)
+— so an FP model _alone_ reaches **950 = 39 per 1,000**. For
 scale, the 64-bit gap a round built in September is 1.8 per 1,000 of the same remaining work.
 
 **So: a float across a MIPS call gates floating point.** Board 004 put calls first from the other
