@@ -727,7 +727,7 @@ describe("on Thumb (agbcc), a dispatch's marker in an argument register caps the
     expect(src).not.toMatch(/cb\([^)]/);
   });
   test('…and in one a leading float may leave empty, it caps nothing, so the marker is read and refuses', () => {
-    const fpu = { argRegs: ['f0'], returnReg: 'f0', slots: 'leading' as const, calleeSaved: [] };
+    const fpu = { argRegs: ['f0'], returnReg: 'f0', slots: 'leading' as const, calleeSaved: [], callerSaved: ['f0'] };
     expect(() => decompile('jt_mark', jtMark, { ...ARMV4T_AGBCC, fpu }, { prototypes })).toThrow(
       /a case of the elided jump table reads r0/,
     );
@@ -738,7 +738,7 @@ describe("on Thumb (agbcc), a dispatch's marker in an argument register caps the
   const set3 = jtMark.replace('.L14:\n\tbl\tcb\n', '.L14:\n\tmov\tr0, #3\n\tbl\tcb\n');
   test('…a register a leading double shadows past the first word caps nothing either', () => {
     expect(decompile('jt_mark', set3, ARMV4T_AGBCC, { prototypes }).source).toContain('cb(3)');
-    const fpu = { argRegs: ['f0'], returnReg: 'f0', slots: 'leading' as const, calleeSaved: [] };
+    const fpu = { argRegs: ['f0'], returnReg: 'f0', slots: 'leading' as const, calleeSaved: [], callerSaved: ['f0'] };
     expect(() => decompile('jt_mark', set3, { ...ARMV4T_AGBCC, fpu }, { prototypes })).toThrow(
       /a case of the elided jump table reads r1/,
     );

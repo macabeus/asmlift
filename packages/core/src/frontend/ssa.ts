@@ -673,26 +673,32 @@ interface StaleRead {
  *  `argRegs` must be a subset of `callerSaved`. A target spelling one of them differently in the two
  *  lists would silently stop refusing reads of it.
  *
- *  THE FPU'S ARGUMENT AND RETURN REGISTERS TOO (`TargetDescription.fpu`): every ABI here passes and
- *  returns a float in registers its callee may destroy, and no call names what it leaves in them —
- *  a callee declared to take or return a float refuses (call-plan.ts `plan`). Without them, a read
- *  of one past a call would resolve to its value before the call: `float g(float x){ return h(x); }`
- *  is `bl h; blr` on mwcc, and its declared float return would read f1 as `x`, `h(); return x;`. */
+ *  THE FPU'S CALLER-SAVED REGISTERS TOO (`TargetDescription.fpu.callerSaved`), its argument and
+ *  return registers among them, checked as the general ones are. The float return register is in
+ *  this set: a call to a callee declared to return a float writes it before the clobber is recorded,
+ *  and its plan leaves it out (call-plan.ts `plan`), as `lower` does the general return register.
+ *  Without them, a read of one past a call would resolve to its value before the call:
+ *  `float g(float x){ return h(x); }` is `bl h; blr` on mwcc, and its declared float return would
+ *  read f1 as `x`, `h(); return x;`; and a float a function keeps in `f0` or `f9`..`f13` (PowerPC),
+ *  `$f2`..`$f10`, `$f16` or `$f18` (o32) would be read past a call that destroyed it. */
 export function clobberedByCall(target: {
   callerSaved: readonly string[];
   argRegs: readonly string[];
   returnReg: string;
-  fpu?: { argRegs: readonly string[]; returnReg: string };
+  fpu?: { argRegs: readonly string[]; returnReg: string; callerSaved: readonly string[] };
 }): readonly string[] {
-  const missing = target.argRegs.filter((r) => !target.callerSaved.includes(r));
+  const fpu = target.fpu;
+  const missing = [
+    ...target.argRegs.filter((r) => !target.callerSaved.includes(r)),
+    ...(fpu === undefined ? [] : [...fpu.argRegs, fpu.returnReg].filter((r) => !fpu.callerSaved.includes(r))),
+  ];
   if (missing.length > 0) {
     throw new Error(
       `this target passes arguments in ${missing.join(', ')} but does not list ${missing.length > 1 ? 'them' : 'it'} ` +
         `as caller-saved, so a read of one past a call cannot be refused`,
     );
   }
-  const fpu = target.fpu === undefined ? [] : [...target.fpu.argRegs, target.fpu.returnReg];
-  return [...new Set([...target.callerSaved.filter((r) => r !== target.returnReg), ...fpu])];
+  return [...new Set([...target.callerSaved.filter((r) => r !== target.returnReg), ...(fpu?.callerSaved ?? [])])];
 }
 
 /** One asm block as {@link recordAsmLayout} reads it: its instructions without its control transfer,

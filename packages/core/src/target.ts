@@ -258,12 +258,20 @@ export interface TargetDescription {
    *  `argRegs` (an even register for an o32 pair): its prologue saves one to a frame slot before the
    *  body names it, which `refuseFloatFrameSlot` (frontend/fpu.ts) tells from a float local. o32:
    *  `$f20`..`$f30`, the even halves (IDO 7.1 and gcc 2.7.2 `sdc1 $f20,K(sp)`); PowerPC EABI:
-   *  `f14`..`f31` (mwcc `stfd f31,K(r1)` beside `psq_st`). */
+   *  `f14`..`f31` (mwcc `stfd f31,K(r1)` beside `psq_st`).
+   *
+   *  `callerSaved` are the float registers a callee may destroy: every one of the file that is not
+   *  `calleeSaved`, the argument and return registers among them (`frontend/ssa.ts`
+   *  `clobberedByCall` checks that they are). A call leaves each holding nothing the caller can name,
+   *  save the return register where the callee's declaration says it returns a float there
+   *  (`frontend/call-plan.ts` `plan`). Keyed as `calleeSaved` is: PowerPC EABI `f0`..`f13`; o32 the
+   *  even keys `$f0`..`$f18`, each standing for its pair, so the odd half goes with it. */
   fpu?: {
     argRegs: readonly string[];
     returnReg: string;
     slots: 'leading' | 'separate';
     calleeSaved: readonly string[];
+    callerSaved: readonly string[];
   };
   /** A `double` crosses a call in GENERAL argument words: the two a 64-bit argument takes wherever
    *  this target's call placement puts them, HIGH word first, so the sign and exponent are in the
@@ -2069,6 +2077,7 @@ const O32_FPU: TargetDescription['fpu'] = {
   returnReg: '$f0',
   slots: 'leading',
   calleeSaved: ['$f20', '$f22', '$f24', '$f26', '$f28', '$f30'],
+  callerSaved: Array.from({ length: 10 }, (_, i) => `$f${2 * i}`),
 };
 
 /** O32's register partition, shared by every compiler that targets it (`nonArgRegs` and
@@ -2479,6 +2488,7 @@ export const PPC_MWCC: TargetDescription = {
     returnReg: 'f1',
     slots: 'separate',
     calleeSaved: Array.from({ length: 18 }, (_, i) => `f${14 + i}`),
+    callerSaved: Array.from({ length: 14 }, (_, i) => `f${i}`),
   },
   capabilities: { endianness: 'big', hwDivide: true, hwFloat: true, flags: true },
   // CodeWarrior's structuring compiler behaviors are UNKNOWN until fixtures reveal them — safe universal

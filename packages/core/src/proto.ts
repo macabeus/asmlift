@@ -1013,6 +1013,7 @@ const NO_GENERAL_FLOATS: NonNullable<TargetDescription['fpu']> = {
   returnReg: '',
   slots: 'separate',
   calleeSaved: [],
+  callerSaved: [],
 };
 
 /** The C89 integer bases, which need no declaration anywhere. `signed`/`unsigned` is stripped
