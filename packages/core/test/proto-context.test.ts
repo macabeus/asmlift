@@ -1322,6 +1322,27 @@ describe("the declaration's parameter names", () => {
     expect(withOwnParamNames(undefined, 'f', ctx, ARMV4T_AGBCC)).toBeUndefined();
   });
 
+  test('ride on a stated list only where every position is in the same register file as the declaration', () => {
+    const ctx = named('float fi(float x, int n);\nfloat gi(int b, float x, int a);');
+    // the stated list interleaves the files otherwise: `x` would label r3 and `n` f1
+    const swapped = { fi: { params: ['s32', 'float'], returns: 'float' } };
+    expect(withOwnParamNames(swapped, 'fi', ctx, PPC_MWCC)).toBe(swapped);
+    const three = { gi: { params: ['s32', 's32', 'float'], returns: 'float' } };
+    expect(withOwnParamNames(three, 'gi', ctx, PPC_MWCC)).toBe(three);
+    // the declared interleaving, restated in other integer spellings, takes the names
+    expect(withOwnParamNames({ fi: { params: ['float', 's32'] } }, 'fi', ctx, PPC_MWCC)).toEqual({
+      fi: { params: ['float', 's32'], paramNames: ['x', 'n'] },
+    });
+  });
+
+  test('a stated list that interleaves the files otherwise prints no header name on the wrong register', () => {
+    const ctx = named('float fi(float x, int n);');
+    const asm = '00000000 <fi>:\n   0:\tcmpwi   r3,0\n   4:\tbnelr\n   8:\tfneg    f1,f1\n   c:\tblr\n';
+    const stated = withOwnParamNames({ fi: { params: ['s32', 'float'], returns: 'float' } }, 'fi', ctx, PPC_MWCC);
+    const { source } = decompile('fi', asm, PPC_MWCC, { prototypes: stated });
+    expect(source).toContain('float fi(s32 a0, float a1)');
+  });
+
   // kleod's EepromTimerIntr, declared `void EepromTimerIntr(void);` and restated by `--proto '{"EepromTimerIntr":{}}'`
   test("the context's void rides on a stated own entry that does not say so itself", () => {
     const ctx = named('void f(void);\nint g(void);');

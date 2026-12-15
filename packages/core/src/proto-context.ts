@@ -2024,7 +2024,7 @@ export function withOwnContextMark(
 /** `prototypes` with the parameter names the context's declaration of `own` gives
  *  (`FnProto.paramNames`) carried on the table's own entry, where the table has one — stated, or
  *  carried under the mark — that names none, and that either states a typed list of as many
- *  parameters or STATES NOTHING OF ITS PARAMETERS (`{ "returnsVoid": true }`: no list, count, word
+ *  parameters, each floating where the declaration's is and nowhere else, or STATES NOTHING OF ITS PARAMETERS (`{ "returnsVoid": true }`: no list, count, word
  *  or by-value key). In the second case the names pair with the lifted parameters by position, so
  *  they are carried only where the declaration itself would hand them over ({@link ownParamNames}
  *  on the context's entry, on `target`: every parameter one word, no variadic list, no struct
@@ -2046,12 +2046,18 @@ export function withOwnParamNames(
   if (p === undefined || p === null || p.paramNames !== undefined || names === undefined) {
     return prototypes;
   }
+  const declared = heard!.params;
   const pairs = Array.isArray(p.params)
-    ? p.params.length === names.length
+    ? p.params.length === names.length &&
+      // the same file at every position: the printer checks the lift against the STATED list, so
+      // names read off a list that interleaves the integer and float files otherwise would label
+      // the wrong registers (stated `(s32, float)` under `float fi(float x, int n)`)
+      Array.isArray(declared) &&
+      p.params.every((t, k) => isFloatingSpelling(t) === isFloatingSpelling(declared[k]!))
     : statesNoParams(p) &&
       ownParamNames({ [own]: heard! }, own, target) !== undefined &&
       // by position with no list to check the files against: words only
-      !(Array.isArray(heard!.params) && heard!.params.some(isFloatingSpelling));
+      !(Array.isArray(declared) && declared.some(isFloatingSpelling));
   return pairs ? { ...prototypes, [own]: { ...p, paramNames: names } } : prototypes;
 }
 
