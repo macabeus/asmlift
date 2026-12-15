@@ -58,7 +58,7 @@ describe('PowerPC: frsp rounds a double to a single', () => {
     );
     const sel = '   0:\tcmpwi   r3,0\n   4:\tbnelr-\n   8:\tfmr     f1,f2\n   c:\tblr\n';
     expect(lift(PPC_MWCC, sel, { a: fn(['int', 'float', 'double'], 'double') })).toBe(
-      'double a(s32 a0, float a1, double a2) {\n    if (a0 == 0) {\n        return a2;\n    } else {\n        return (double)a1;\n    }\n}\n',
+      'double a(int a0, float a1, double a2) {\n    if (a0 == 0) {\n        return a2;\n    } else {\n        return (double)a1;\n    }\n}\n',
     );
   });
   test('a join both paths bring a single to is a single', () => {
@@ -66,7 +66,7 @@ describe('PowerPC: frsp rounds a double to a single', () => {
       '   0:\tcmpwi   r3,0\n   4:\tbeq-    10 <a+0x10>\n   8:\tfmr     f1,f2\n   c:\tb       14 <a+0x14>\n' +
       '  10:\tfrsp    f1,f1\n  14:\tfmuls   f1,f1,f1\n  18:\tblr\n';
     expect(lift(PPC_MWCC, body, { a: fn(['int', 'double', 'float'], 'float') })).toBe(
-      'float a(s32 a0, double a1, float a2) {\n    if (a0 == 0) a2 = (float)a1;\n    return a2 * a2;\n}\n',
+      'float a(int a0, double a1, float a2) {\n    if (a0 == 0) a2 = (float)a1;\n    return a2 * a2;\n}\n',
     );
   });
 });
