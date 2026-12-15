@@ -2282,7 +2282,12 @@ function liftOnce(
         );
       }
       if (reg !== 'r1') {
-        restoredBy.set(ins, new Set([...(restoredBy.get(ins) ?? []), reg]));
+        // A paired single's reload is no restore of the register: it brings back ps0 as a single,
+        // rounding the caller's double, so it counts as a write and only the double's reload after it
+        // restores (`refuseSavedRegisterLeaks`) — mwcc's `psq_l fN,K+8(r1),0,0; lfd fN,K(r1)`.
+        if (form !== 'paired') {
+          restoredBy.set(ins, new Set([...(restoredBy.get(ins) ?? []), reg]));
+        }
         const caller = mkValue(T.unk(32));
         nonValues.set(caller, { kind: 'restored', reg, addr: ins.addr });
         writeVar(reg, bi, caller);
@@ -4118,6 +4123,17 @@ function liftOnce(
     (sym) => asmData?.symbols.get(sym)?.section,
     (sym) => classifyRelocSymbol(sym) === 'local-static',
   );
+  // A PAIRED SINGLE'S SAVE IS ONLY THE COMPANION OF ITS DOUBLE'S: `psq_st fN,K,0,0` stores ps0 as a
+  // single, which holds no caller's double, so a register saved that way alone is not saved at all.
+  // mwcc 2.4.2 always pairs it with an `stfd` (or a `_savefpr_NN`) of the same register.
+  for (const { reg, form } of saveSlots.values()) {
+    if (form === 'paired' && ![...saveSlots.values()].some((x) => x.reg === reg && x.form === 'double')) {
+      throw new PpcUnsupportedError(
+        `cannot lift '${name}': ${reg} is saved only by a paired single's 'psq_st', which keeps the caller's ` +
+          `double rounded to single — no double save of ${reg} beside it`,
+      );
+    }
+  }
   refuseSavedRegisterLeaks(
     name,
     blocks.map((b) => ({

@@ -761,3 +761,52 @@ describe('a save over a word another save already holds refuses', () => {
     }
   });
 });
+
+// A PAIRED SINGLE'S SAVE IS NO SAVE OF THE DOUBLE: `psq_st fN,K,0,0` keeps ps0 as a single, so the
+// caller's double comes back rounded. mwcc 2.4.2 compiles `float fk(float a){ g0(); return a*a; }`
+// with `stfd f31,16(r1); psq_st f31,24(r1),0,0` and restores `psq_l f31,24(r1),0,0; lfd f31,16(r1)`:
+// the double's reload last. A paired save alone, or a paired reload last, refuses.
+describe('PowerPC: a paired single saves the register only beside its double, restored last', () => {
+  const OWN = { f: { params: ['float'], returns: 'float' } } as Record<string, FnProto>;
+  const G0 = { g0: { params: [], returnsVoid: true } } as Record<string, FnProto>;
+  const wrap = (save: string[], restore: string[], call: string[]) =>
+    ppcBody('f', [
+      'stwu r1,-32(r1)',
+      'mflr r0',
+      'stw r0,36(r1)',
+      ...save,
+      'fmr f31,f1',
+      ...call,
+      'fmuls f1,f31,f31',
+      ...restore,
+      'lwz r0,36(r1)',
+      'mtlr r0',
+      'addi r1,r1,32',
+      'blr',
+    ]);
+  for (const call of [['bl g0'], []]) {
+    const at = call.length ? 'across a call' : 'in a leaf';
+    test(`a paired save alone refuses, ${at}`, () => {
+      expect(() =>
+        lift('f', wrap(['psq_st f31,16(r1),0,0'], ['psq_l f31,16(r1),0,0'], call), PPC_MWCC, { ...OWN, ...G0 }),
+      ).toThrow(/f31 is saved only by a paired single's 'psq_st'/);
+    });
+    test(`a double save restored by the paired reload alone refuses, ${at}`, () => {
+      expect(() =>
+        lift('f', wrap(['stfd f31,24(r1)', 'psq_st f31,16(r1),0,0'], ['psq_l f31,16(r1),0,0'], call), PPC_MWCC, {
+          ...OWN,
+          ...G0,
+        }),
+      ).toThrow(/the write to saved f31 at 0x[0-9a-f]+ reaches a return with no restore of f31/);
+    });
+    test(`the paired reload after the double's refuses, and mwcc's order lifts, ${at}`, () => {
+      const save = ['stfd f31,16(r1)', 'psq_st f31,8(r1),0,0'];
+      expect(() =>
+        lift('f', wrap(save, ['lfd f31,16(r1)', 'psq_l f31,8(r1),0,0'], call), PPC_MWCC, { ...OWN, ...G0 }),
+      ).toThrow(/the write to saved f31 at 0x[0-9a-f]+ reaches a return with no restore of f31/);
+      expect(
+        lift('f', wrap(save, ['psq_l f31,8(r1),0,0', 'lfd f31,16(r1)'], call), PPC_MWCC, { ...OWN, ...G0 }),
+      ).toMatch(call.length ? /g0\(\);\s*return a0 \* a0;/ : /return a0 \* a0;/);
+    });
+  }
+});
