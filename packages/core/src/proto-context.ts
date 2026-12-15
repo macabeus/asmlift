@@ -2622,8 +2622,9 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
 
 /** Each elaborated `struct X`, `class X` or `union X` the tokens write outside any function body
  *  `all` reads, counted by its name, a template's type parameter (`template <class T>`) not one: a tag that a body (`{`), a base clause (`:`), template
- *  arguments (`<`) or a qualification (`::`) follows is not one, nor one `;` ends unless a friend's or
- *  a typedef's (`typedef struct Z;` declares Z where it stands, on mwcc 2.3.3).
+ *  arguments (`<`) or a qualification (`::`) follows is not one, nor a `struct X;` that is a whole
+ *  statement or a template's (`template <class T> class X;`); one `;` ends after any other word is (`friend class Z;`, and `typedef struct Z;` or
+ *  `typedef const struct Z;`, which declare Z where they stand on mwcc 2.3.3).
  *  An attribute after the tag's keyword (`struct __declspec(dllexport) X`) is passed over. A count
  *  above what the walk read of the name is a name it did not see. */
 function elaboratedNames(tokens: Tokens, all: readonly ScopedDeclaration[]): Map<string, number> {
@@ -2657,7 +2658,7 @@ function elaboratedNames(tokens: Tokens, all: readonly ScopedDeclaration[]): Map
       tokens.kind(x) !== 'identifier' ||
       !WORD.test(tokens.text(x)) ||
       ['{', ':', '::', '<'].includes(tokens.text(x + 1)) ||
-      (tokens.is(x + 1, ';') && !tokens.is(k - 1, 'friend') && !tokens.is(k - 1, 'typedef'))
+      (tokens.is(x + 1, ';') && (k === 0 || [';', '{', '}', ':', '>'].includes(tokens.text(k - 1))))
     ) {
       continue;
     }

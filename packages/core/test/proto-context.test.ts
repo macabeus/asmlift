@@ -1698,6 +1698,7 @@ describe('a C++ function found by its mangled symbol', () => {
     for (const shape of [
       'namespace q { namespace r { template<class Z> void k(class Z *); } } namespace q { struct Z { int x; }; namespace r { void g(Z *p); } }',
       'namespace q { typedef struct Z; } struct Z { int x; }; namespace q { void g(Z *p); }',
+      'namespace q { typedef const struct Z; } struct Z { int x; }; namespace q { void g(Z *p); }',
     ]) {
       expect(keys(shape).filter((k) => k.startsWith('g__'))).toEqual([]);
     }
