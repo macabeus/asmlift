@@ -1618,6 +1618,43 @@ describe('a C++ function found by its mangled symbol', () => {
     expect(later('namespace q { struct A : B { void m(struct Z2 *p); }; } namespace q { void g(Z2 *p); }')).toEqual([]);
   });
 
+  // measured on mwcc 2.3.3 -lang=c++: a friend's elaborated class is declared in the namespace too,
+  // `g__1qFPQ21q2Z2` in each, never the `g__1qFP2Z2` of `q::g(::Z2 *)`
+  test("a friend's elaborated class declares its name for the declarations after it", () => {
+    const later = (s: string) => Object.keys(cppOwnPrototypes(s, 'c++')).filter((k) => k.startsWith('g__'));
+    for (const friend of ['friend void h(struct Z2 *p);', 'friend struct Z2 *h();', 'friend class Z2;']) {
+      expect(later(`namespace q { struct A { int y; ${friend} }; void g(Z2 *p); }`)).toEqual(['g__1qFPQ21q2Z2']);
+      // `::Z2` beside it: read at the top level the entry would be `::Z2`'s, so `g` is left out
+      expect(
+        later(`namespace q { struct A { int y; ${friend} }; } struct Z2 { float z; }; namespace q { void g(Z2 *p); }`),
+      ).toEqual([]);
+    }
+    // `friend class Z2;` looks no further than its namespace: the `::Z2` it would find is not the one
+    expect(later('struct Z2 { float z; }; namespace q { struct A { friend class Z2; }; void g(Z2 *p); }')).toEqual([]);
+  });
+
+  // an elaborated class in a body the walk does not read may declare it in the namespace (each is
+  // `g__1qFPQ21q2Z2` on mwcc 2.3.3), so `g` is left out rather than keyed as `q::g(::Z2 *)`
+  test('an elaborated class the walk does not read leaves the later lookups unknown', () => {
+    const later = (s: string) => Object.keys(cppOwnPrototypes(s, 'c++')).filter((k) => k.startsWith('g__'));
+    for (const shape of [
+      'template<class T> struct TA { T t; void m(struct Z2 *p); };',
+      'typedef struct { struct Z2 *p; } T;',
+      'struct { struct Z2 *p; } gv;',
+      'struct A { int y; struct { struct Z2 *in; } anon; };',
+      'struct A { int y; union { struct Z2 *in; int k; }; };',
+      'struct A { int y; operator struct Z2 *(); };',
+    ]) {
+      expect(later(`namespace q { ${shape} } struct Z2 { float z; }; namespace q { void g(Z2 *p); }`)).toEqual([]);
+    }
+    // a class the namespace declares itself is the one an unread elaborated name meant
+    expect(
+      later(
+        'namespace q { struct Z2 { int i; }; template<class T> struct TA { void m(struct Z2 *p); }; void g(Z2 *p); }',
+      ),
+    ).toEqual(['g__1qFPQ21q2Z2']);
+  });
+
   test('two declarations of one symbol that read differently drop it', () => {
     const t = cppOwnPrototypes('class A { int f(int); };\nclass A { short f(int); };', 'c++');
     expect(t['f__1AFi']).toBeUndefined();
