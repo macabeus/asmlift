@@ -1975,7 +1975,12 @@ function liftOnce(
   // register refuses. Every other word store is a VALUE slot, and a slot is one kind for the whole
   // function. Keyed by the raw `sp` offset, as every slot here is, so a prologue save matches an
   // epilogue restore in any block.
-  const saveSlots = new Map<number, string>();
+  //
+  // A CALLEE-SAVED FPR (`fpu.calleeSaved`) IS SAVED THE SAME WAY, as a double: IDO 7.1, gcc 2.7.2 and
+  // KMC store `$f20` with `sdc1 $f20,K(sp)` and reload it with `ldc1` (`emitFpMemory`). Its slot
+  // takes the word after it too (`bytes: 8` at K, a `tail` at K+4), so no word lands inside it unseen,
+  // and a restore must reload it at the width that saved it (`saveInto`, `restoreFrom`).
+  const saveSlots = new Map<number, { reg: string; bytes: 4 | 8 | 'tail' }>();
   const valueSlots = new Set<number>();
   // WHETHER EACH OUTGOING-AREA WORD IS PENDING, per block, as lowered so far: a store to it
   // (`emitStore`) makes it pending, and a call that took it as a stack argument (`lowerJal`'s
@@ -2035,14 +2040,9 @@ function liftOnce(
     );
   };
   const restores = new Map<Value, { reg: string; addr: number }>();
-  // Each `lw` that restores a save, and the register it restores: a save holds only while every path
-  // restores it after its last write (`refuseSavedRegisterLeaks`).
+  // Each `lw` or `ldc1` that restores a save, and the register it restores: a save holds only while
+  // every path restores it after its last write (`refuseSavedRegisterLeaks`).
   const restoredBy = new Map<Instr, ReadonlySet<string>>();
-  // THE CALLEE-SAVED FPRs THE PROLOGUE SAVES (`fpu.calleeSaved`), by the slot's offset: IDO 7.1, gcc
-  // 2.7.2 and KMC save `$f20` with `sdc1 $f20,K(sp)` and reload it with `ldc1` (`emitFpMemory`), and
-  // each reload is a restore, for the leak check as `restoredBy` is.
-  const fprSaveSlots = new Map<number, string>();
-  const fprRestoredBy = new Map<Instr, ReadonlySet<string>>();
   // Every load into the register the compiler discards an unused read into at a level that keeps a
   // plain one (`compilerBehaviors.discardsUnusedReadsInto`, frontend/dead-reads.ts `discarded`):
   // IDO's `lw zero`, which `write` drops, so the load's value is recorded here or nowhere.
@@ -2059,6 +2059,40 @@ function liftOnce(
           `is a word this function both saves a register in and stores a value to`,
       );
     }
+  };
+  /** Save `reg`'s entry value into the slot at `sp` offset `off`: a word for a GPR, a double for an
+   *  FPR, whose second word is the slot's too. */
+  const saveInto = (ins: Instr, reg: string, off: number, mem: string, bytes: 4 | 8) => {
+    refuseMixedSlot(ins, mem, off, 'save');
+    saveSlots.set(off, { reg, bytes });
+    if (bytes === 8) {
+      refuseMixedSlot(ins, mem, off + 4, 'save');
+      saveSlots.set(off + 4, { reg, bytes: 'tail' });
+    }
+  };
+  /** Restore `reg` from the save slot at `off`, read `bytes` wide: it must be the slot `reg` was
+   *  saved into, at that width, and `reg` then holds the caller's value, which no C value names. */
+  const restoreFrom = (
+    ins: Instr,
+    reg: string,
+    off: number,
+    mem: string,
+    bytes: 4 | 8,
+    write: (r: string, v: Value) => void,
+  ) => {
+    const saved = saveSlots.get(off)!;
+    if (saved.reg !== reg || saved.bytes !== bytes) {
+      throw new FrontendUnsupportedError(
+        `cannot lift '${name}': reload of '${mem}' into ${reg}, ` +
+          (saved.reg !== reg
+            ? `a slot ${saved.reg} was saved into — the word holds the caller's ${saved.reg}, which no C value names`
+            : `the slot ${saved.reg} was saved into, ${saved.bytes === 'tail' ? 'from inside it' : `${bytes} bytes of a ${saved.bytes}-byte save`}`),
+      );
+    }
+    const caller = mkValue(T.unk(32));
+    restores.set(caller, { reg, addr: ins.addr });
+    restoredBy.set(ins, new Set([reg]));
+    write(reg, caller);
   };
 
   const code = blocks.flatMap((b) => [...b.body, ...(b.delay ? [b.delay] : [])]);
@@ -3083,33 +3117,27 @@ function liftOnce(
         emitOpaqueDest(ins);
         return;
       }
-      // A CALLEE-SAVED FPR'S SAVE AND RESTORE: an `sdc1` of one through `sp`, outside the local area,
-      // that nothing before it in this function defined is the prologue saving the caller's value
-      // (gcc 2.7.2 `float fckeep(float a){ return a * gf(3); }` keeps `a` in `$f20` across the call:
-      // `sdc1 $f20,24(sp); mov.s $f20,$f12; jal gf; … ldc1 $f20,24(sp)`). It emits nothing, and a
-      // call preserves the register (`clobberedByCall` does not list it). An `ldc1` of the same slot
-      // into the same register restores the caller's value, which no C value names: a read of it
-      // refuses (`restores`), and every path must restore it after its last write
-      // (`refuseSavedRegisterLeaks`). Any other access to such a slot keeps the frame-slot refusal.
+      // A CALLEE-SAVED FPR'S SAVE AND RESTORE, through the one save model (`saveInto`/`restoreFrom`):
+      // an `sdc1` of one through `sp`, outside the local area, while it still holds the caller's
+      // value is the prologue saving it (gcc 2.7.2 `float fckeep(float a){ return a * gf(3); }` keeps
+      // `a` in `$f20` across the call: `sdc1 $f20,24(sp); mov.s $f20,$f12; jal gf; … ldc1 $f20,24(sp)`).
+      // It emits nothing, and a call preserves the register (`clobberedByCall` does not list it). A
+      // reload of a save slot into an FPR is its restore, under `restoreFrom`'s rules. A store of a
+      // register this function already wrote is no save, as for a word (`emitStore`), and any other
+      // access through such an offset keeps the frame-slot refusal.
       const mem = parseMem(ins.ops[1] ?? '');
       if (
         /^[sl]dc1$/.test(ins.mnemonic) &&
-        fpu.calleeSaved.includes(key) &&
         isStackPtr(mem.base) &&
         ins.reloc === undefined &&
         !inLocalArea(ins, mem.off, 8)
       ) {
-        if (ins.mnemonic === 'sdc1' && !ssa.hasReachingDef(key, bi) && !fprSaveSlots.has(mem.off)) {
-          refuseMixedSlot(ins, ins.ops[1] ?? '', mem.off, 'save');
-          refuseMixedSlot(ins, ins.ops[1] ?? '', mem.off + 4, 'save');
-          fprSaveSlots.set(mem.off, key);
+        if (ins.mnemonic === 'sdc1' && fpu.calleeSaved.includes(key) && ssa.holdsEntryValue(key, bi)) {
+          saveInto(ins, key, mem.off, ins.ops[1] ?? '', 8);
           return;
         }
-        if (ins.mnemonic === 'ldc1' && fprSaveSlots.get(mem.off) === key) {
-          const caller = mkValue(T.unk(32));
-          restores.set(caller, { reg: key, addr: ins.addr });
-          fprRestoredBy.set(ins, new Set([key]));
-          write(key, caller);
+        if (ins.mnemonic === 'ldc1' && saveSlots.has(mem.off)) {
+          restoreFrom(ins, key, mem.off, ins.ops[1] ?? '', 8, write);
           return;
         }
       }
@@ -3247,18 +3275,8 @@ function liftOnce(
       // spurious pointer parameter). Compiler spills/reloads are always word-width; sub-word `sp`
       // access is not spill output, so it stays on the memory path.
       if (spSlotSafe && isStackPtr(base) && width === 4) {
-        const saved = saveSlots.get(off);
-        if (saved !== undefined) {
-          if (saved !== d) {
-            throw new FrontendUnsupportedError(
-              `cannot lift '${name}': reload of '${mem}' into ${d}, a slot ${saved} was saved into — the ` +
-                `word holds the caller's ${saved}, which no C value names`,
-            );
-          }
-          const caller = mkValue(T.unk(32));
-          restores.set(caller, { reg: d, addr: ins.addr });
-          restoredBy.set(ins, new Set([d]));
-          write(d, caller);
+        if (saveSlots.has(off)) {
+          restoreFrom(ins, d, off, mem, 4, write);
           return;
         }
         // SOUNDNESS GUARD (mirrors PPC frameLoad): only route through the slot SSA var if that slot was
@@ -3317,8 +3335,7 @@ function liftOnce(
         // records no definition for one (its writes are stores to the global), so "still holds the
         // entry value" is no evidence of a save there.
         if (savedByCallee(srcReg) && !liveIns.globalRegs?.has(srcReg) && ssa.holdsEntryValue(srcReg, bi)) {
-          refuseMixedSlot(ins, mem, off, 'save');
-          saveSlots.set(off, srcReg);
+          saveInto(ins, srcReg, off, mem, 4);
           return;
         }
         refuseMixedSlot(ins, mem, off, 'value');
@@ -3795,24 +3812,16 @@ function liftOnce(
       returns: b.branch !== null && isReturn(b.branch) && b.branch.ops[0] === 'ra',
     })),
     preds,
-    new Set([...saveSlots.values()].filter((r) => r !== 'ra')),
-    (ins, r) => writtenReg(ins) === r,
-    restoredBy,
-  );
-  // …and every callee-saved FPR the prologue saved (`fprSaveSlots`), which a call preserves too
-  refuseSavedRegisterLeaks(
-    name,
-    blocks.map((b) => ({
-      instrs: [...b.body, ...(b.delay ? [b.delay] : [])],
-      returns: b.branch !== null && isReturn(b.branch) && b.branch.ops[0] === 'ra',
-    })),
-    preds,
-    new Set(fprSaveSlots.values()),
+    new Set([...saveSlots.values()].map((x) => x.reg).filter((r) => r !== 'ra')),
+    // a GPR by the instruction's written register; an FPR by the FPU instruction that writes it, a call
+    // preserving it
     (ins, r) =>
-      !isCallInstr(ins) &&
-      !/^(s[wd]c1|mfc1|cfc1|ctc1|c\..*|bc1\w*)$/.test(ins.mnemonic) &&
-      fpPairKey(ins.ops[ins.mnemonic === 'mtc1' ? 1 : 0] ?? '') === r,
-    fprRestoredBy,
+      fpu?.calleeSaved.includes(r) === true
+        ? !isCallInstr(ins) &&
+          !/^(s[wd]c1|mfc1|cfc1|ctc1|c\..*|bc1\w*)$/.test(ins.mnemonic) &&
+          fpPairKey(ins.ops[ins.mnemonic === 'mtc1' ? 1 : 0] ?? '') === r
+        : writtenReg(ins) === r,
+    restoredBy,
   );
   // What the float home holds at each return, and, where `readFloatHome` says the home is read at
   // each return, that float — read now, before the SSA is finished.

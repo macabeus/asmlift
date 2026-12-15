@@ -652,11 +652,14 @@ parameter before it is floating, and it shadows the general words it takes. A fl
 `f1`/`$f0` and leaves the integer return register destroyed. The call op names its float operands and
 result (`FLOATS_ATTR`, `floatReturn`), which `ir/verify.ts` rule 4 admits only where declared. A
 float kept across a call lives in a callee-saved FPR, which the prologue saves and the epilogue
-restores: mwcc `stfd f31,K(r1)` + `psq_st f31,K+8(r1),0,0` (restored by `psq_l` + `lfd`), IDO and
-gcc `sdc1 $f20,K(sp)` (restored by `ldc1`). Each is read as that save (`frontend/ppc.ts` `saveFpr`,
-`frontend/mips.ts` `emitFpMemory`) where it stores a callee-saved FPR no instruction has written
-before it, through the stack pointer, and emits nothing; a restored value is never read, and a write
-to a saved FPR that reaches a return with no restore after it refuses (`refuseSavedRegisterLeaks`).
+restores: mwcc `stfd f31,K(r1)` + `psq_st f31,K+8(r1),0,0` (restored by `psq_l` + `lfd`) or a
+`_savefpr_NN`/`_restfpr_NN` routine call, IDO and gcc `sdc1 $f20,K(sp)` (restored by `ldc1`). Each is
+read as a save by the one save model the general registers use (`frontend/ppc.ts` and
+`frontend/mips.ts` `saveInto`/`restoreFrom`), its slot 8 bytes wide and keyed by the form that filled
+it, where it stores a callee-saved FPR still holding the caller's value through the stack pointer;
+it emits nothing. A restore must reload the slot its register was saved into, in that form; a
+restored value is never read, and a write to a saved register, general or FPU, that reaches a return
+with no restore after it refuses (`refuseSavedRegisterLeaks`).
 The restore's `lfd`/`ldc1` states no precision. Rows: `fcdarg`, `fcdret`, `fckeep` and `fcund` on
 mwcc_242_81, mwcc_233_163n, mwcc_247_107, ido7.1, gcc2.7.2 and gcc2.7.2kmc; `test/fpu-call.test.ts`
 pins each shape and its NaN-aware host differential.

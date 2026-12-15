@@ -85,10 +85,12 @@ export function refuseBothPrecisions(name: string, mnemonic: string): never {
  *  register keyed as `fpu.calleeSaved` keys it, and `namedBefore` whether an instruction before
  *  this one names it.
  *
- *  A STORE OF A CALLEE-SAVED REGISTER NOTHING BEFORE IT NAMES IS THE PROLOGUE SAVING THE CALLER'S
- *  VALUE (IDO 7.1 and gcc 2.7.2 `sdc1 $f20,8(sp)`, mwcc `stfd f31,K(r1)` beside `psq_st`), not a
- *  float local: it refuses under its own reason, so a census of "a float in a frame slot" does not
- *  size slot SSA for what is the FPR save model. */
+ *  A STORE OF A CALLEE-SAVED REGISTER NOTHING BEFORE IT NAMES IS A SAVE OF THE CALLER'S VALUE, not a
+ *  float local. The frontend's save model (PowerPC and MIPS `saveInto`) takes every such save it can
+ *  pair — `stfd`, `psq_st …,0,0`, `sdc1`, where the register still holds the caller's value — so one
+ *  reaching here is a save in a form or at a point the model does not take (a 4-byte `swc1`/`stfs`
+ *  of it, or a block the model cannot show the caller's value reaches). It refuses under its own
+ *  reason, so a census of "a float in a frame slot" does not count it. */
 export function refuseFloatFrameSlot(
   fpu: Fpu,
   at: string,
@@ -97,8 +99,8 @@ export function refuseFloatFrameSlot(
 ): never {
   if (access.kind === 'store' && fpu.calleeSaved.includes(access.reg) && !access.namedBefore) {
     throw new FrontendUnsupportedError(
-      `${at} saves the callee-saved ${access.reg} to the frame slot '${slot}' before the body names it, and ` +
-        'saving and restoring a callee-saved floating-point register is not modelled',
+      `${at} saves the callee-saved ${access.reg} to the frame slot '${slot}' before the body names it, in a ` +
+        "form or at a point the save model does not take: it pairs an 8-byte save of the caller's value only",
     );
   }
   throw new FrontendUnsupportedError(

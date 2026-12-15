@@ -1743,7 +1743,7 @@ describe('PowerPC: the float loads and stores', () => {
 
   // A CALLEE-SAVED FPR SAVE is not a float local: mwcc -O0 `void cp(float *p, float *q) { float x =
   // *p; *q = x; }` saves f31 (stfd + psq_st) before the body loads into it, and restores it (psq_l +
-  // lfd) before it returns. It is read as that save (frontend/ppc.ts `saveFpr`) and emits nothing; a
+  // lfd) before it returns. It is read as that save (frontend/ppc.ts `saveInto`) and emits nothing; a
   // save of a register the body has already named is a spill and keeps the frame-slot reason.
   test('a prologue save of a callee-saved FPR is a save, not a float in a frame slot', () => {
     const save =

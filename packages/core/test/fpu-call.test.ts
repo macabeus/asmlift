@@ -2,7 +2,7 @@
 // declaration states them (frontend/call-plan.ts `lower`, proto.ts `fpuCallArgs`): a float argument
 // in its declared home, a float return defining the FPU's return register, every caller-saved FPR
 // destroyed (`clobberedByCall`), and a callee-saved FPR kept across the call, its prologue save read
-// as a save (frontend/ppc.ts `saveFpr`, frontend/mips.ts `emitFpMemory`). And the shapes that must
+// as a save by the save model the general registers use (frontend/ppc.ts and frontend/mips.ts `saveInto`). And the shapes that must
 // still refuse: a call whose declaration does not state its FPRs, with a float that may be its
 // argument (pikmin's `act__17TaiRotatingActionFR4Teki` loaded one into f1 and would have lifted
 // `g(a1, a1)`), and a read of the FPU's return register past such a call (`*p = gf(1)` would have
@@ -462,6 +462,92 @@ describe('an own declared float handed on untouched to an undeclared call refuse
     const lines = ['addiu sp,sp,-24', 'sw ra,20(sp)', 'jal u', 'nop', 'lw ra,20(sp)', 'addiu sp,sp,24', 'jr ra', 'nop'];
     expect(() => liftMips('up1', lines, MIPS_IDO, { up1: { params: ['float'], returnsVoid: true } })).toThrow(
       /\$f12 may hold a float argument of 'u'/,
+    );
+  });
+});
+
+// The callee-saved FPRs are saved by the same model as the general registers (`saveInto`,
+// `restoreFrom`), in 8-byte slots keyed by the form that filled them.
+describe('PowerPC: a callee-saved FPR in the one save model', () => {
+  // mwcc 2.4.2 `double sv(double a, …, double i){ double x = g(a); double y = g(b); return x*a + y*b
+  // + c*d*e + f*h*i + x*y*c*d*e*f*h*i; }` saves f23..f31 through the runtime's routine, 8 bytes each
+  // below the frame address in r11, and restores them through `_restfpr_23`.
+  test('a _savefpr_NN / _restfpr_NN pair saves and restores, and the kept doubles are read back', () => {
+    const body = ppcBody('sv', [
+      'stwu r1,-80(r1)',
+      'mflr r0',
+      'stw r0,84(r1)',
+      'addi r11,r1,80',
+      'bl _savefpr_23',
+      'fmr f23,f1',
+      'fmr f24,f2',
+      'fmr f25,f3',
+      'fmr f26,f4',
+      'fmr f27,f5',
+      'fmr f28,f6',
+      'fmr f29,f7',
+      'fmr f30,f8',
+      'bl g',
+      'fmr f31,f1',
+      'fmr f1,f24',
+      'bl g',
+      'fmul f0,f31,f1',
+      'fmul f3,f25,f26',
+      'fmul f0,f25,f0',
+      'fmul f4,f28,f29',
+      'fmul f0,f26,f0',
+      'fmul f2,f31,f23',
+      'fmul f5,f27,f0',
+      'fmul f0,f1,f24',
+      'fmul f5,f28,f5',
+      'fmul f1,f27,f3',
+      'fadd f0,f2,f0',
+      'fmul f3,f29,f5',
+      'fmul f2,f30,f4',
+      'fadd f0,f1,f0',
+      'fmul f1,f30,f3',
+      'fadd f0,f2,f0',
+      'fadd f1,f1,f0',
+      'addi r11,r1,80',
+      'bl _restfpr_23',
+      'lwz r0,84(r1)',
+      'mtlr r0',
+      'addi r1,r1,80',
+      'blr',
+    ]);
+    const d = Array.from({ length: 8 }, () => 'double');
+    const out = lift('sv', body, PPC_MWCC, {
+      g: { params: ['double'], returns: 'double' },
+      sv: { params: d, returns: 'double' },
+    });
+    expect(out).toContain('v0 = g(a0);\n    v1 = g(a1);');
+    expect(out).toContain('return v6 + (v5 + (v4 + (v2 + v3)));');
+    // …and a restore routine one register short leaves f23 saved and written with no restore, and one
+    // below a frame address 8 bytes low reloads f23 from the back chain the frame push saved
+    const protos = { g: { params: ['double'], returns: 'double' }, sv: { params: d, returns: 'double' } };
+    expect(() => lift('sv', body.replace('_restfpr_23', '_restfpr_24'), PPC_MWCC, protos)).toThrow(
+      /the write to saved f23 at 0x14 reaches a return with no restore of f23 after it/,
+    );
+    const low = body.split('addi    r11,r1,80');
+    expect(() => lift('sv', `${low[0]}addi    r11,r1,80${low[1]}addi    r11,r1,72${low[2]}`, PPC_MWCC, protos)).toThrow(
+      /reload of '-72\(r11\)' into f23, a slot r1 was saved into/,
+    );
+  });
+
+  test("a second save into a saved FPR's slot refuses at the restore, under the save model's reason", () => {
+    const resaved = FCKEEP.replace('psq_st  f31,24(r1),0,0', 'stfd    f30,16(r1)').replace(
+      'psq_l   f31,24(r1),0,0',
+      'nop',
+    );
+    expect(() => lift('fckeep', resaved, PPC_MWCC, PROTOS)).toThrow(
+      /reload of '16\(r1\)' into f31, a slot f30 was saved into/,
+    );
+  });
+
+  test('a word reload from inside an FPR save slot refuses', () => {
+    const inside = FCKEEP.replace('lwz     r0,36(r1)', 'lwz     r0,20(r1)');
+    expect(() => lift('fckeep', inside, PPC_MWCC, PROTOS)).toThrow(
+      /reload of '20\(r1\)' into r0, a slot f31 was saved into/,
     );
   });
 });
