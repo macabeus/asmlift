@@ -386,3 +386,52 @@ describe('the lifted calls compute what the source computes', () => {
     }
   });
 });
+
+// mwcc 2.4.2 at the synthetic flags with `-inline off`, so the call to itself stays a call:
+//   float rec(float x, int n){ if (n <= 0) return x; return rec(x * x, n - 1); }
+//   float rk(int n, float x){ if (n <= 0) return x; return rk(n - 1, x * x); }
+//   void rn(float x, int n){ if (n > 0) rn(x, n - 1); }
+// PowerPC's two files count apart, so `rec` takes x in f1 and n in r3, and its definition prints the
+// registers int-first: `rec(s32 a0, float a1)`. Its call built in the declared order would hand each
+// argument to the other's parameter (`rec(a1 * a1, a0 - 1)`), which C converts without a word.
+describe('PowerPC: a call to itself takes its arguments in the order the definition prints', () => {
+  const selfCall = (sym: string, op: string[]) =>
+    ppcBody(sym, [
+      'stwu r1,-16(r1)',
+      'mflr r0',
+      'cmpwi r3,0',
+      'stw r0,20(r1)',
+      ...op,
+      `bl ${sym}`,
+      'lwz r0,20(r1)',
+      'mtlr r0',
+      'addi r1,r1,16',
+      'blr',
+    ]);
+  const REC_OPS = ['bgt- 18 <rec+0x18>', 'b 24 <rec+0x24>', 'fmuls f1,f1,f1', 'addi r3,r3,-1'];
+
+  test('a float declared ahead of an int refuses, compared by register', () => {
+    expect(() =>
+      lift('rec', selfCall('rec', REC_OPS), PPC_MWCC, { rec: { params: ['float', 'int'], returns: 'float' } }),
+    ).toThrow(
+      /its call to itself at 0x20 passes its arguments in f1, r3, .* its definition takes its parameters in r3, f1/,
+    );
+  });
+
+  test('…with no FPU instruction at all, the declaration alone placing the float', () => {
+    const rn = selfCall('rn', ['ble- 1c <rn+0x1c>', 'addi r3,r3,-1']);
+    expect(() => lift('rn', rn, PPC_MWCC, { rn: { params: ['float', 'int'], returnsVoid: true } })).toThrow(
+      /its call to itself at 0x18 passes its arguments in f1, r3/,
+    );
+  });
+
+  test('the int declared first lifts, its call in the definition order', () => {
+    const rk = selfCall(
+      'rk',
+      REC_OPS.map((l) => l.replace(/rec/g, 'rk')),
+    );
+    expect(lift('rk', rk, PPC_MWCC, { rk: { params: ['int', 'float'], returns: 'float' } })).toBe(
+      'float rk(s32 a0, float a1) {\n    if (a0 > 0) a1 = rk(a0 + -1, a1 * a1);\n    return a1;\n}\n',
+    );
+  });
+});

@@ -669,7 +669,10 @@ entry's (`f1 may hold a float argument of 'g', which nothing declares …`) — 
 it would drop it; a float the declaration places in general words (o32's float after an integer,
 after the hidden struct-return pointer, or beside a by-value struct), a `long double`, and a float
 returned through memory or in a struct; a declared precision other than the function's (no
-conversion between the precisions is modelled); a save routine (`_savefpr_N`, `_restfpr_N`); and
+conversion between the precisions is modelled); a call to the function itself whose declared
+argument order is not the order its definition prints (PowerPC's `float rec(float x, int n)` prints
+`rec(s32 a0, float a1)`, so its call `rec(x, n)` would hand each argument to the other's parameter:
+`call-arity.ts` `refuseCallsToItselfOutOfOrder`); and
 agbcc, whose floats travel in general registers and are §6's helper calls.
 
 **The crossings on an FPU.** The MIPS frontend decodes `trunc.w.{s,d}`, `cvt.{s,d}.w`, `mfc1`/`mtc1` of

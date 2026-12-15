@@ -72,7 +72,7 @@ import { type FrontendRefusal, FrontendUnsupportedError } from './errors';
 import { type OwnDeclaration, ownDeclarationOf } from './frontend';
 import type { HighHalves } from './high-half';
 import { unspellableReason } from './reloc-symbol';
-import { type SsaBuilder, clobberedByCall, fallbackArgc } from './ssa';
+import { type SsaBuilder, clobberedByCall, fallbackArgc, stackArgKey } from './ssa';
 
 /** What the frontend's own call lowering can carry out. */
 export interface CallLowering {
@@ -208,6 +208,12 @@ export interface CallDeclarations {
    *  lowered. One the call does not pass is unused by the LIFT, not proved unused by the source: the
    *  dead-read pin refuses it (frontend/dead-reads.ts `held-at-undeclared-call`). */
   readonly heldAtUndeclaredCall: ReadonlySet<Value>;
+  /** each call to the function under lift a declaration lays out with a floating argument, and the
+   *  register (or incoming stack word, `stackArgKey`) each of its arguments travels in, in the order
+   *  the call lists them — the declaration's; `at` reads "at 0x…" or names the call. The definition lists its parameters in the order the
+   *  frontend ranks the registers they arrive in (`ArgSlots`), and the two must agree register for
+   *  register (finish.ts `refuseCallsToItselfOutOfOrder`). */
+  readonly callsToItself: readonly { readonly at: string; readonly keys: readonly string[] }[];
   /** THE #351 GAPLESS GUESS, NOT LET IN THROUGH A JUMP TABLE'S CASES. Once every call is lowered:
    *  where the function lifts only because of what an elided or kept dispatch left in its registers
    *  — a dispatch's marker or scaled index reaching some guessed call's argument registers
@@ -395,6 +401,7 @@ export function callDeclarations(
   }
   const pairReturnClobbers = callClobbers.filter((r) => r !== target.argRegs[1]);
   const heldAtUndeclaredCall = new Set<Value>();
+  const callsToItself: { at: string; keys: string[] }[] = [];
   const isFloatHelperName = (callee: string): boolean => {
     const h = lookupHelper(target.runtimeHelpers, callee);
     return h !== undefined && isFloatHelper(h) && floatSidesOf(h).result;
@@ -1403,6 +1410,9 @@ export function callDeclarations(
       return placeholders ? placeholders.guardRead(name, r, v) : v;
     };
     const args: Value[] = [];
+    // where each argument travels, beside it: a call to the function itself is checked against the
+    // order its definition prints (`callsToItself`)
+    const keys: string[] = [];
     let k = 0;
     // the leading words a declared call's floats shadow (o32), which no general register fills
     const shadowed = widths !== null && widths === p.widths ? (p.shadow ?? 0) : 0;
@@ -1416,6 +1426,7 @@ export function callDeclarations(
       // the second reading anyway, since the structurer materialises an effectful call once
       // per result. Its words are wherever the frontend's ABI placed them.
       args.push(w > 32 ? pairs!.fuse(word(k), word(k + 1)) : widths === null && k >= floor ? guessed(k) : word(k));
+      keys.push(k < target.argRegs.length ? target.argRegs[k] : stackArgKey(k));
       k += w > 32 ? 2 : 1;
     }
     // EACH FLOATING ARGUMENT FROM ITS DECLARED HOME, at its place in the declared list: the homes come
@@ -1443,6 +1454,16 @@ export function callDeclarations(
       const v = site.fpu.read(h.reg);
       fpuValue(v.type, h.precision, `argument ${h.param + 1}`);
       args.splice(h.param, 0, v);
+      keys.splice(h.param, 0, h.reg);
+    }
+    // A CALL TO ITSELF WITH A FLOATING ARGUMENT lists its arguments in the declaration's order, which
+    // under the PowerPC EABI need not be the definition's: the two files count independently, so
+    // `float rec(float x, int n)` takes x in f1 and n in r3, and the definition prints the registers
+    // in the order the frontend ranks them. Where the orders differ, C converts each argument into
+    // the other's parameter (`rec(0.5f * a1, a0 - 1)` against `rec(s32 a0, float a1)`), so the call
+    // is compared with the definition register for register once the entry is sorted.
+    if (callee === name && (p.fpuArgs?.length ?? 0) > 0) {
+      callsToItself.push({ at: typeof guess.at === 'number' ? `at 0x${guess.at.toString(16)}` : guess.at, keys });
     }
     // A 64-BIT VALUE MAY NOT LEAVE AS A WORD WHERE NOTHING SAYS HOW WIDE THE PARAMETER IS,
     // and this is the refusal — GUARDED ON `widths === null`, which is the whole of the
@@ -1688,6 +1709,7 @@ export function callDeclarations(
     plan,
     lower,
     heldAtUndeclaredCall,
+    callsToItself,
     refuseDispatchUnlockedPassThrough: (caseStateRead) => {
       const open = parkedInArgs || caseStateRead ? passThrough.find((p) => !p.unread()) : undefined;
       if (open !== undefined) {

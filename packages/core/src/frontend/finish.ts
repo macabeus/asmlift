@@ -19,7 +19,7 @@ import type { FnProto } from '../proto';
 import type { ContextGlobals } from '../proto-context';
 import type { SymbolMap } from '../symbols';
 import type { TargetDescription } from '../target';
-import { sizeCallsToItself } from './call-arity';
+import { refuseCallsToItselfOutOfOrder, sizeCallsToItself } from './call-arity';
 import { type CallDeclarations, foldByValueArgs } from './call-plan';
 import { type DeadReadFacts, pinDeadReads } from './dead-reads';
 import { pinDeviceAccesses, pinOverwrittenStores } from './device-pins';
@@ -56,7 +56,7 @@ export interface LiftFinish {
   own: FnProto | undefined;
   calls: Pick<
     CallDeclarations,
-    'declaredCall' | 'returnsWithoutHiddenPointer' | 'heldAtUndeclaredCall' | 'guessesCallsToItself'
+    'declaredCall' | 'returnsWithoutHiddenPointer' | 'heldAtUndeclaredCall' | 'guessesCallsToItself' | 'callsToItself'
   >;
   symbols: SymbolMap | undefined;
   context: ContextGlobals | undefined;
@@ -149,6 +149,13 @@ export function finishLift(f: LiftFinish): Fn | FrameObjectRelift {
 
   f.refuseLast?.();
   abiSortEntryParams(irBlocks[0], f.entryHasPreds, ssa.paramReg, f.argSlots);
+  // A call to itself a declaration lays out with a float lists the arguments in the declaration's
+  // order, which must be the order the sorted entry prints (call-arity.ts `refuseCallsToItselfOutOfOrder`).
+  refuseCallsToItselfOutOfOrder(
+    name,
+    calls.callsToItself,
+    irBlocks[0].params.map((v) => ssa.paramReg.get(v)),
+  );
   if (f.statics !== undefined) {
     fn.localObjects = f.statics.finish();
   }
