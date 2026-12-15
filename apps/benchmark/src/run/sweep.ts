@@ -162,6 +162,122 @@ export function unmeasuredCounts(records: readonly SweepRecord[]): { total: numb
   return { total: toolchain + build, toolchain, build };
 }
 
+/** The population a record belongs to, for the per-set counts: a dataset row's project, or the raw
+ *  population (`asm`, `dtk`) it was read from — one `--asm-dir` or `--dtk` root per sweep. */
+export const setOf = (id: string): string => id.slice(0, Math.max(0, id.indexOf(':'))) || id;
+
+/** One population's denominator, off the records of ONE map mode (a function lifts once per map mode
+ *  and is counted once). */
+export interface SetCounts {
+  set: string;
+  /** records of this map mode: one per function (or row) the sweep found */
+  functions: number;
+  lifted: number;
+  byClass: Partial<Record<RecordClass | 'unclassed', number>>;
+}
+
+export function setCounts(records: readonly SweepRecord[], mapMode: string): SetCounts[] {
+  const sets = new Map<string, SetCounts>();
+  for (const r of records) {
+    if (r.mapMode !== mapMode) {
+      continue;
+    }
+    const set = setOf(r.id);
+    let c = sets.get(set);
+    if (c === undefined) {
+      c = { set, functions: 0, lifted: 0, byClass: {} };
+      sets.set(set, c);
+    }
+    c.functions++;
+    const cls = r.cls ?? (unmeasured(r) ? 'unmeasured' : 'unclassed');
+    if (cls === 'lifted') {
+      c.lifted++;
+    }
+    c.byClass[cls] = (c.byClass[cls] ?? 0) + 1;
+  }
+  return [...sets.values()].sort((a, b) => a.set.localeCompare(b.set));
+}
+
+/** One line per population: what was found, what lifted on each tree, and what did not and why —
+ *  the DENOMINATOR a "0 moved" is read against. Without it three PowerPC held-out sweeps reported
+ *  "0 moved" over populations in which not one function had reached a decompiler. */
+export function setCountLines(
+  head: readonly SweepRecord[],
+  base: readonly SweepRecord[] | undefined,
+  mapMode: string,
+): string[] {
+  const baseBySet = new Map((base === undefined ? [] : setCounts(base, mapMode)).map((c) => [c.set, c]));
+  return setCounts(head, mapMode).map((c) => {
+    const notLifted = Object.entries(c.byClass)
+      .filter(([k]) => k !== 'lifted')
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, n]) => `${k} ${n}`)
+      .join(', ');
+    const b = baseBySet.get(c.set);
+    const lifted = base === undefined ? `${c.lifted} lifted` : `lifted ${b?.lifted ?? 0} on the base, ${c.lifted} here`;
+    return `asmlift: [sweep] set ${c.set} (${mapMode}): ${c.functions} function(s), ${lifted}${notLifted ? `; not lifted here: ${notLifted}` : ''}`;
+  });
+}
+
+/** The classes that say the SWEEP failed to hand the decompiler the function — its input's shape, a
+ *  compiler asmlift has no target for, an object it could not cut — as opposed to the decompiler
+ *  declining it. A population made of these measures no decompiler, whatever it compares. */
+export const STRUCTURAL_CLASSES: readonly RecordClass[] = ['input-shape', 'unit-compiler-unknown', 'unsplit'];
+
+/** At or above this share of one structural class, a population is vacuous. Not 1: a population of
+ *  GNU-as files still holds the odd file the format check calls `unknown` and lets through. */
+export const VACUOUS_SHARE = 0.95;
+
+/** Why ONE tree's records measured nothing, or undefined when they measured something.
+ *
+ *  Over the MEASURED records of one map mode: a record nothing lifted (`unmeasured`) is the refusal
+ *  above's to report (`unmeasuredRefusal`), and `--allow-unmeasured` keeps its meaning. Vacuous is:
+ *
+ *  - one structural class (`STRUCTURAL_CLASSES`) holding `VACUOUS_SHARE` of them, or
+ *  - not one lifted, over a selection of more than one function. ONE function is a question about
+ *    that function, and a declined row's reason is its answer (`--only <declined row>` is how a round
+ *    watches its target's decline text move); a population that lifts nothing at all is not.
+ *
+ *  Records written before `cls` existed (an old `--json` side) carry none, and say nothing here. */
+export function vacuity(records: readonly SweepRecord[], mapMode: string): string | undefined {
+  const measured = records.filter((r) => r.mapMode === mapMode && !unmeasured(r) && r.cls !== 'unmeasured');
+  if (measured.length === 0 || measured.some((r) => r.cls === undefined)) {
+    return undefined;
+  }
+  for (const cls of STRUCTURAL_CLASSES) {
+    const hit = measured.filter((r) => r.cls === cls);
+    if (hit.length >= VACUOUS_SHARE * measured.length) {
+      return `${hit.length} of ${measured.length} function(s) were refused as ${cls}, so no decompiler read them${
+        hit[0].reason ? ` (e.g. ${hit[0].id}: ${hit[0].reason})` : ''
+      }`;
+    }
+  }
+  if (measured.length > 1 && !measured.some((r) => r.cls === 'lifted')) {
+    return `0 of ${measured.length} function(s) lifted`;
+  }
+  return undefined;
+}
+
+/** Exit 2 when every tree the sweep lifted was vacuous (`vacuity`), naming the cause per tree; a
+ *  comparison where only ONE side lifted nothing is an answer — its moves say so — and is left to
+ *  them. */
+function vacuityRefusal(
+  trees: readonly { name: string; records: readonly SweepRecord[] }[],
+  mapMode: string,
+): number | undefined {
+  const causes = trees.map((t) => ({ name: t.name, cause: vacuity(t.records, mapMode) }));
+  if (causes.some((c) => c.cause === undefined)) {
+    return undefined;
+  }
+  for (const c of causes) {
+    note(`asmlift: [sweep] VACUOUS on ${c.name}: ${c.cause}.`);
+  }
+  note(
+    'asmlift: [sweep] this sweep measured no decompiler, so its comparison is not an answer — exit 2. A dtk project is swept with --dtk <project root>, which reads its unit objects; see docs/measurement-discipline.md.',
+  );
+  return 2;
+}
+
 export interface RecordMove {
   id: string;
   mapMode: string;
@@ -1035,7 +1151,7 @@ export async function sweep(o: SweepOptions): Promise<number> {
       );
       return 2;
     }
-    return reportDiff(compareSweeps(sides[0], sides[1]), `${o.compare[0]} -> ${o.compare[1]}`, o);
+    return reportDiff(compareSweeps(sides[0], sides[1]), `${o.compare[0]} -> ${o.compare[1]}`, o, sides[0], sides[1]);
   }
 
   const { over, unreadable } = overLimitRows(o);
@@ -1155,12 +1271,24 @@ export async function sweep(o: SweepOptions): Promise<number> {
     console.log(
       `asmlift: [sweep] determinism: ${head.length} record(s) × ${o.repeat} run(s) (alternating direction), ${disagreed} disagreement(s)`,
     );
-    return unmeasuredRefusal(un.total, o) ?? (disagreed === 0 ? 0 : 1);
+    const mode = head[0].mapMode;
+    for (const line of setCountLines(head, undefined, mode)) {
+      console.log(line);
+    }
+    return (
+      unmeasuredRefusal(un.total, o) ??
+      vacuityRefusal([{ name: 'this tree', records: head }], mode) ??
+      (disagreed === 0 ? 0 : 1)
+    );
   }
 
   if (baseTree === undefined) {
+    const mode = head[0].mapMode;
+    for (const line of setCountLines(head, undefined, mode)) {
+      console.log(line);
+    }
     console.log(`asmlift: [sweep] ${head.length} record(s); no base given, so nothing was compared`);
-    return unmeasuredRefusal(un.total, o) ?? 0;
+    return unmeasuredRefusal(un.total, o) ?? vacuityRefusal([{ name: 'this tree', records: head }], mode) ?? 0;
   }
 
   const dir = baseTree;
@@ -1171,7 +1299,7 @@ export async function sweep(o: SweepOptions): Promise<number> {
     return 2;
   }
   note(`asmlift: [sweep] base tree: ${base.records.length} record(s) — ${secs(t1)} s`);
-  return reportDiff(compareSweeps(base.records, head), `${dir} -> this tree`, o);
+  return reportDiff(compareSweeps(base.records, head), `${dir} -> this tree`, o, base.records, head);
 }
 
 /** A sweep that could not lift part of its own selection did not answer the question, and exits 2
@@ -1205,7 +1333,13 @@ function unmeasuredRefusal(total: number, o: SweepOptions, moved = 0): number | 
 
 /** Print the comparison. Exit 1 when anything moved, matching `bench diff`'s contract: a
  *  comparison gate that exits 0 whatever it found is a gate nobody can put in a script. */
-function reportDiff(d: SweepDiff, what: string, o: SweepOptions): number {
+function reportDiff(
+  d: SweepDiff,
+  what: string,
+  o: SweepOptions,
+  base: readonly SweepRecord[],
+  head: readonly SweepRecord[],
+): number {
   for (const line of renderDiff(d)) {
     console.log(line);
   }
@@ -1221,5 +1355,19 @@ function reportDiff(d: SweepDiff, what: string, o: SweepOptions): number {
       d.notMeasured > 0 ? `, ${d.notMeasured} NOT MEASURED on either side` : ''
     }`,
   );
-  return unmeasuredRefusal(d.notMeasured, o, moved) ?? (moved === 0 ? 0 : 1);
+  const mode = head[0]?.mapMode ?? base[0]?.mapMode ?? '';
+  for (const line of setCountLines(head, base, mode)) {
+    console.log(line);
+  }
+  return (
+    unmeasuredRefusal(d.notMeasured, o, moved) ??
+    vacuityRefusal(
+      [
+        { name: 'the base tree', records: base },
+        { name: 'this tree', records: head },
+      ],
+      mode,
+    ) ??
+    (moved === 0 ? 0 : 1)
+  );
 }

@@ -1049,3 +1049,109 @@ describe('each record says what kind of answer it is', () => {
     expect(d.moved[0].fields).toEqual([{ field: 'reason', from: 'a', to: 'b' }]);
   });
 });
+
+describe('a sweep that measured no decompiler is refused, and says what it found', () => {
+  const GNU_AS = (f: string) =>
+    ['.section .text, "ax"', `.fn ${f}, global`, '/* 00 */ blr', `.endfn ${f}`, ''].join('\n');
+  const OBJDUMP = (f: string) =>
+    [
+      '',
+      `${f}.o:     file format elf32-powerpc`,
+      '',
+      '',
+      'Disassembly of section .text:',
+      '',
+      `00000000 <${f}>:`,
+      '   0:\tblr',
+      '',
+    ].join('\n');
+  const tree = (files: Record<string, string>): string => {
+    const root = processScratchDir('sweep-vacuous-');
+    for (const [name, text] of Object.entries(files)) {
+      writeFileSync(join(root, name), text);
+    }
+    return root;
+  };
+  const ppc = (asmDir: string): SweepOptions => ({ tiers: [], mapModes: ['nomap'], asmDir, toolchain: 'mwcc_242_81' });
+
+  it('exits 2 over a tree of dtk GNU-as text, which no PowerPC frontend reads', async () => {
+    // THE MEASURED SHAPE: `bench sweep --asm-dir <dtk project>/build/<ver>/asm` printed "0 moved" at
+    // exit 0 over three GameCube projects, every record an input-shape stub on both trees.
+    const { sweep } = await import('../src/run/sweep');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await sweep(ppc(tree({ 'a.s': GNU_AS('a'), 'b.s': GNU_AS('b'), 'c.s': GNU_AS('c') })))).toBe(2);
+      expect(err.mock.calls.flat().join('\n')).toMatch(
+        /VACUOUS on this tree: 3 of 3 function\(s\) were refused as input-shape/,
+      );
+      expect(out.mock.calls.flat().join('\n')).toMatch(
+        /set asm \(nomap\): 3 function\(s\), 0 lifted; not lifted here: input-shape 3/,
+      );
+    } finally {
+      err.mockRestore();
+      out.mockRestore();
+    }
+  });
+
+  it('passes a mixed tree, where the decompiler read most of what it was handed', async () => {
+    const { sweep } = await import('../src/run/sweep');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const mixed = tree({ 'a.s': GNU_AS('a'), 'b.s': OBJDUMP('b'), 'c.s': OBJDUMP('c') });
+      expect(await sweep(ppc(mixed))).toBe(0);
+      expect(out.mock.calls.flat().join('\n')).toMatch(/3 function\(s\), 2 lifted; not lifted here: input-shape 1/);
+    } finally {
+      err.mockRestore();
+      out.mockRestore();
+    }
+  });
+
+  it('reads one tree at a time, over the measured records of one map mode', async () => {
+    const { vacuity } = await import('../src/run/sweep');
+    const r = (id: string, cls: SweepRecord['cls'], mapMode = 'nomap'): SweepRecord => ({ id, mapMode, cls });
+    // nothing lifted, over a population
+    expect(vacuity([r('asm:a', 'decline'), r('asm:b', 'threw')], 'nomap')).toBe('0 of 2 function(s) lifted');
+    // ONE declined function is a question about that function, and its reason is the answer
+    expect(vacuity([r('kleod:f:agbcc', 'decline')], 'nomap')).toBeUndefined();
+    // a record nothing lifted is the unmeasured refusal's, so --allow-unmeasured keeps its meaning
+    expect(
+      vacuity([{ id: 'x:a:agbcc', mapMode: 'nomap', skipped: 'toolchain', cls: 'unmeasured' }], 'nomap'),
+    ).toBeUndefined();
+    // a refused compiler counts as structural, like a refused input
+    const refused = Array.from({ length: 20 }, (_, i) => r(`dtk:u:f${i}`, 'unit-compiler-unknown'));
+    expect(vacuity(refused, 'nomap')).toMatch(/^20 of 20 function\(s\) were refused as unit-compiler-unknown/);
+    expect(vacuity([...refused.slice(1), r('dtk:u:g', 'lifted')], 'nomap')).toMatch(/19 of 20/);
+    expect(vacuity([...refused.slice(2), r('dtk:u:g', 'lifted'), r('dtk:u:h', 'lifted')], 'nomap')).toBeUndefined();
+    // the other map mode's records are not this one's
+    expect(
+      vacuity([r('asm:a', 'decline'), r('asm:b', 'decline'), r('asm:a', 'lifted', 'harness')], 'harness'),
+    ).toBeUndefined();
+    // an old --json side carries no class and says nothing
+    expect(
+      vacuity(
+        [
+          { id: 'asm:a', mapMode: 'nomap', diag: 1 },
+          { id: 'asm:b', mapMode: 'nomap', diag: 1 },
+        ],
+        'nomap',
+      ),
+    ).toBeUndefined();
+  });
+
+  it('counts per population, and names the base beside this tree', async () => {
+    const { setCountLines } = await import('../src/run/sweep');
+    const head: SweepRecord[] = [
+      { id: 'kleod:f:agbcc', mapMode: 'harness', cls: 'lifted' },
+      { id: 'kleod:g:agbcc', mapMode: 'harness', cls: 'decline' },
+      { id: 'kleod:g:agbcc', mapMode: 'nomap', cls: 'decline' },
+      { id: 'sa3:h:agbcc', mapMode: 'harness', cls: 'lifted' },
+    ];
+    const base: SweepRecord[] = [{ id: 'kleod:f:agbcc', mapMode: 'harness', cls: 'decline' }];
+    expect(setCountLines(head, base, 'harness')).toEqual([
+      'asmlift: [sweep] set kleod (harness): 2 function(s), lifted 0 on the base, 1 here; not lifted here: decline 1',
+      'asmlift: [sweep] set sa3 (harness): 1 function(s), lifted 0 on the base, 1 here',
+    ]);
+  });
+});
