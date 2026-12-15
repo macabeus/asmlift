@@ -39,7 +39,7 @@
 // conditional-CTR forms (`bdz`/`bdnzt`/…), an unrecovered `bctr`, and a `bdnz` with no reaching
 // `mtctr`. NOTE mwcc at -O4 aggressively UNROLLS loops into a `bdnz` main loop + a remainder
 // loop; an unrolled loop recovers as the unrolled form (sound, rarely a match).
-import { ownArgumentWordsOn } from '../aggregate';
+import { ownArgumentWordsOn, separateFileParamsOn } from '../aggregate';
 import {
   Block,
   Fn,
@@ -63,7 +63,6 @@ import {
   declaresVoidReturn,
   isFloatingSpelling,
   ownFirstArgumentPassed,
-  separateFileParams,
   wordsOf,
 } from '../proto';
 import type { ContextGlobals } from '../proto-context';
@@ -4109,7 +4108,8 @@ function liftOnce(
   // The order the own declaration spells the two files in (`fpuArgSlots`), where it may prove and
   // no receiver it does not list takes r3.
   const own = ownDeclared ? ownDeclarationOf(name, prototypes, contextOwnProto) : undefined;
-  const declaredFiles = own?.proves && implicitArgumentWords(name) === 0 ? separateFileParams(own.proto) : undefined;
+  const declaredFiles =
+    own?.proves && implicitArgumentWords(name) === 0 ? separateFileParamsOn(own.proto, target) : undefined;
   const argSlots = ppcArgSlots(
     name,
     fpuArgSlots(name, fpu, ARG_REGS, isFpKey, fpType, declaredFiles),

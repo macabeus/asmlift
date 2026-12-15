@@ -11,6 +11,7 @@ import {
   byValueRefusal,
   returnsInMemory,
   returnsWithoutHiddenPointer,
+  separateFileParamsOn,
 } from '../src/aggregate';
 import { T } from '../src/ir/types';
 import { type AggregateLayout, type AggregateMember, spellableProto } from '../src/proto';
@@ -105,6 +106,17 @@ describe('mwcc (8 bytes or less in r3/r3:r4)', () => {
   test('an enum or a bitfield member leaves it unsized', () => {
     expect(returnsInMemory(struct(m('k', 'enum E')), PPC_MWCC)).toBeUndefined();
     expect(returnsInMemory(struct(m('a', 'u32', { bits: 8 })), PPC_MWCC)).toBeUndefined();
+  });
+
+  // the hidden pointer is r3 only past 8 bytes; a struct the rule cannot size keeps it
+  test('a struct return leaves the files to the declared parameters only where it comes back in r3', () => {
+    const files = (returnLayout: AggregateLayout) =>
+      separateFileParamsOn({ params: ['float', 'int'], returns: 'S', returnLayout }, PPC_MWCC)?.map(
+        (d) => `${d.file}${d.index}`,
+      );
+    expect(files(struct(m('a', 'int')))).toEqual(['float0', 'int0']);
+    expect(files(struct(m('a', 'u32'), m('b', 'u32'), m('c', 'u32')))).toBeUndefined();
+    expect(files({ kind: 'struct' })).toBeUndefined();
   });
 
   test('a long long aligns to 8', () => {

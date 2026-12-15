@@ -605,6 +605,29 @@ describe("EABI: the parameters in their own declaration's order", () => {
     expect(ppc('gi', 'unsigned int gi(float x, float y, int n);')).toContain('s32 gi(float x, float y, int n)');
   });
 
+  // A struct mwcc hands back in r3 (svr4: 8 bytes or less) puts no hidden pointer ahead of the
+  // parameters, so the declaration still lays them out (aggregate.ts `separateFileParamsOn`), as
+  // the printer pairs them (proto-context.ts `pairsByPosition`). Compiled from
+  //   typedef struct { int a; } S;
+  //   S hs(float x, float y, int n) { S s; s.a = x > y ? n : -n; return s; }
+  test('a struct returned in a register leaves the declared order to the parameters', () => {
+    const asm = `00000000 <hs>:
+   0:\tfcmpo   cr0,f1,f2
+   4:\tstwu    r1,-16(r1)
+   8:\tble     10 <hs+0x10>
+   c:\tb       14 <hs+0x14>
+  10:\tneg     r3,r3
+  14:\tstw     r3,8(r1)
+  18:\taddi    r1,r1,16
+  1c:\tblr
+`;
+    const own = 'typedef struct { int a; } S;\nS hs(float x, float y, int n);';
+    const src = decompile('hs', asm, PPC_MWCC, {
+      ownContextProto: ownContextEntry(prototypesFromContext(own, 'c', { names: true }), 'hs'),
+    }).source;
+    expect(src).toContain('S hs(float x, float y, int n)');
+  });
+
   test('without a declaration the integers come first', () => {
     expect(ppc('fi')).toContain('float fi(s32 a0, float a1)');
     expect(ppc('mixi')).toContain('float mixi(s32 a0, s32 a1, float a2, float a3)');

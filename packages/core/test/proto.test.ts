@@ -507,6 +507,13 @@ describe('separateFileParams', () => {
     expect(separateFileParams({ params: ['long double', 'int'] })).toBeUndefined();
     expect(separateFileParams({ params: ['float', 'int'], returns: 'struct S' })).toBeUndefined();
   });
+  test('lays the list out past a struct return the caller says comes back in registers', () => {
+    const p: FnProto = { params: ['float', 'int'], returns: 'struct S' };
+    expect(separateFileParams(p, true)?.map((d) => `${d.file}${d.index}${d.width ?? ''}`)).toEqual([
+      'float032',
+      'int0',
+    ]);
+  });
 });
 
 describe('declaredWidth', () => {

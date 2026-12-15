@@ -1,4 +1,4 @@
-import { returnedAggregate, returnsInMemory } from './aggregate';
+import { returnsAggregateInRegisters } from './aggregate';
 import { constantValue, integerLiteral } from './cdecl/constant';
 import type { Tokens } from './cdecl/lex';
 import {
@@ -2181,7 +2181,7 @@ export function ownReturnType(
 function pairsByPosition(p: FnProto, own: string, target: TargetDescription): boolean {
   return (
     p.variadicParams === undefined &&
-    !(declaresAggregateReturn(p) && returnsInMemory(returnedAggregate(p), target) !== false) &&
+    !(declaresAggregateReturn(p) && !returnsAggregateInRegisters(p, target)) &&
     demangledName(own) === null &&
     implicitArgumentWords(own) === 0
   );
