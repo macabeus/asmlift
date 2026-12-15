@@ -1649,6 +1649,25 @@ describe('a C++ function found by its mangled symbol', () => {
     ]) {
       expect(later(`namespace q { ${shape} } struct Z2 { float z; }; namespace q { void g(Z2 *p); }`)).toEqual([]);
     }
+    // an unread name at the top level or in an outer namespace declares its class there, and a walked
+    // one after it then binds that class (`g__1qFP1Z` and `g__Q21q1rFPQ21q1Z` on mwcc 2.3.3); an
+    // attribute after the keyword hides nothing (`g__1qFPQ21q2Z2`)
+    const keys = (s: string) => Object.keys(cppOwnPrototypes(s, 'c++'));
+    expect(
+      keys(
+        'typedef struct { struct Z *p; } T; namespace q { struct A { struct Z *z; }; void g(Z *p); } struct Z { float z; };',
+      ),
+    ).toEqual([]);
+    expect(
+      keys(
+        'namespace q { typedef struct { struct Z *p; } T; } namespace q { namespace r { void m(struct Z *p); void g(Z *p); } }',
+      ),
+    ).toEqual([]);
+    expect(
+      later(
+        'namespace q { typedef struct { struct Z2 *p; } T; } struct Z2 { float z; }; namespace q { void h(struct __declspec(dllexport) Z2 *p); } namespace q { void g(Z2 *p); }',
+      ),
+    ).toEqual([]);
     // where the unread name stands is not known, so a namespace's own Z2, before or after it, settles
     // nothing (each `g__1qFPQ21q2Z2` on mwcc 2.3.3)
     expect(

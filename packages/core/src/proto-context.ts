@@ -2430,7 +2430,17 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
       }
     }
   }
-  const names: CppNames = { types, typesAt, scopes, bases, tokens: ctx.tokens, before: Infinity, blind: false };
+  const unread = new Set<string>();
+  const names: CppNames = {
+    types,
+    typesAt,
+    scopes,
+    bases,
+    tokens: ctx.tokens,
+    before: Infinity,
+    blind: false,
+    unread,
+  };
   // an elaborated `struct X` no declaration ahead of it names declares X where it is, in the nearest
   // namespace around it, for every later lookup: a typedef's (`typedef struct Bank_ Bank_;` ahead of
   // `struct Bank_ { … }`), a parameter's at any depth and a member's (`namespace q { struct A { void
@@ -2439,8 +2449,8 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
   // lookup here sees only those ahead of it. One whose lookup cannot say (a base this cannot read)
   // may declare X there or not, so X is unknown there. A friend's declares it too (`friend void
   // h(struct Z *);` and `friend class Z;` in `q::A` are `q::Z`, measured on mwcc 2.3.3, and bind a
-  // `Z` already visible as any other does). `walked` counts the elaborated names this reads, by the
-  // key each would declare, for the scan below.
+  // `Z` already visible as any other does). `walked` counts the elaborated names this reads, by
+  // name, for the scan below.
   const walked = new Map<string, number>();
   for (const y of all) {
     const { scope, declaration: d } = y;
@@ -2463,7 +2473,7 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
       }
       const found = lookupKey(t.tag, path, { ...names, before: i });
       const key = [...home, t.tag].join('::');
-      walked.set(key, (walked.get(key) ?? 0) + 1);
+      walked.set(t.tag, (walked.get(t.tag) ?? 0) + 1);
       if (found === null) {
         declare(key, { kind: 'class', scopes: [...home, t.tag] }, i);
       } else if (found === undefined) {
@@ -2491,14 +2501,13 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
   }
   // an elaborated name this walk does not read (a class template's member, an anonymous struct's
   // or union's member, a conversion operator, a statement it cannot read) may declare its class in
-  // its namespace as well: each `struct X` in a named namespace the walk read fewer of makes X
-  // unknown there, even where the namespace declares its own X, as where the unread name stands in
-  // the context's order is not known (`namespace q { typedef struct { struct Z *p; } T; } struct Z
-  // { … }; namespace q { void g(Z *); struct Z; }` is `g__1qFPQ21q1Z` on mwcc 2.3.3)
-  for (const [key, n] of elaboratedInNamespaces(ctx.tokens, all)) {
-    if (n > (walked.get(key) ?? 0)) {
-      types.set(key, null);
-      typesAt.set(key, -1);
+  // its namespace as well, and where it stands in the context's order, and so which X every later
+  // `X` binds, is not known (`namespace q { typedef struct { struct Z *p; } T; } struct Z { … };
+  // namespace q { void g(Z *); }` is `g__1qFPQ21q1Z` on mwcc 2.3.3): each name the tokens write as
+  // `struct X` more often than the walk read is looked up nowhere
+  for (const [name, n] of elaboratedNames(ctx.tokens, all)) {
+    if (n > (walked.get(name) ?? 0)) {
+      unread.add(name);
     }
   }
   const skipped = namespacesSkippingNames(ctx.tokens);
@@ -2599,54 +2608,42 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
   return Object.fromEntries([...found].filter((e): e is [string, FnProto] => e[1] !== null));
 }
 
-/** Each elaborated `struct X`, `class X` or `union X` the tokens write inside a named namespace,
- *  outside any function body `all` reads, counted by the key of the class it would declare there
- *  (`q::X`): a tag that a body (`{`), a base clause (`:`), template arguments (`<`) or a
- *  qualification (`::`) follows is not one, nor one `;` ends unless a friend's. A count above what
- *  the walk read of the key is a name it did not see. One inside an unnamed namespace is not
- *  counted: a free function there looks no name up (`namespacesSkippingNames`). */
-function elaboratedInNamespaces(tokens: Tokens, all: readonly ScopedDeclaration[]): Map<string, number> {
-  const bodies = all.flatMap(({ declaration: d }) => (d.body === undefined ? [] : [d.body]));
+/** Each elaborated `struct X`, `class X` or `union X` the tokens write outside any function body
+ *  `all` reads, counted by its name: a tag that a body (`{`), a base clause (`:`), template
+ *  arguments (`<`) or a qualification (`::`) follows is not one, nor one `;` ends unless a friend's.
+ *  An attribute after the tag's keyword (`struct __declspec(dllexport) X`) is passed over. A count
+ *  above what the walk read of the name is a name it did not see. */
+function elaboratedNames(tokens: Tokens, all: readonly ScopedDeclaration[]): Map<string, number> {
   const inBody = new Uint8Array(tokens.count + 1);
-  for (const b of bodies) {
-    inBody.fill(1, b.from, b.to);
+  for (const { declaration: d } of all) {
+    if (d.body !== undefined) {
+      inBody.fill(1, d.body.from, d.body.to);
+    }
   }
-  const open: Array<string | null> = [];
   const counts = new Map<string, number>();
   for (let k = 0; k < tokens.count; k++) {
     const t = tokens.text(k);
-    if (t === '{') {
-      open.push(
-        tokens.is(k - 2, 'namespace') && tokens.kind(k - 1) === 'identifier'
-          ? tokens.text(k - 1)
-          : tokens.is(k - 1, 'namespace')
-            ? ''
-            : null,
-      );
+    if (inBody[k] === 1 || !(t === 'struct' || t === 'class' || t === 'union') || tokens.is(k - 1, 'enum')) {
       continue;
     }
-    if (t === '}') {
-      open.pop();
-      continue;
+    let x = k + 1;
+    while (['__declspec', '__attribute__', '__attribute'].includes(tokens.text(x)) && tokens.is(x + 1, '(')) {
+      const close = tokens.match(x + 1);
+      if (close < 0) {
+        break;
+      }
+      x = close + 1;
     }
     if (
-      inBody[k] === 1 ||
-      !(t === 'struct' || t === 'class' || t === 'union') ||
-      tokens.is(k - 1, 'enum') ||
       tokens.is(k - 1, '::') ||
-      tokens.kind(k + 1) !== 'identifier' ||
-      !WORD.test(tokens.text(k + 1)) ||
-      ['{', ':', '::', '<'].includes(tokens.text(k + 2)) ||
-      (tokens.is(k + 2, ';') && !tokens.is(k - 1, 'friend'))
+      tokens.kind(x) !== 'identifier' ||
+      !WORD.test(tokens.text(x)) ||
+      ['{', ':', '::', '<'].includes(tokens.text(x + 1)) ||
+      (tokens.is(x + 1, ';') && !tokens.is(k - 1, 'friend'))
     ) {
       continue;
     }
-    const home = open.filter((o): o is string => o !== null);
-    if (home.length === 0 || home.includes('')) {
-      continue;
-    }
-    const key = [...home, tokens.text(k + 1)].join('::');
-    counts.set(key, (counts.get(key) ?? 0) + 1);
+    counts.set(tokens.text(x), (counts.get(tokens.text(x)) ?? 0) + 1);
   }
   return counts;
 }
@@ -2831,6 +2828,8 @@ interface CppNames {
   readonly home?: readonly string[];
   /** a name the walk skipped may be visible (`namespacesSkippingNames`), so no name is looked up */
   readonly blind: boolean;
+  /** names an elaborated `struct X` the walk does not read may declare anywhere: never looked up */
+  readonly unread: ReadonlySet<string>;
 }
 
 /** The type `name` names in `scope`, as C++ looks it up: the innermost enclosing scope that declares
@@ -2854,6 +2853,9 @@ function lookupKey(name: string, scope: readonly string[], names: CppNames, dept
   }
   const absolute = name.startsWith('::');
   const [first, ...rest] = (absolute ? name.slice(2) : name).split('::');
+  if (names.unread.has(first) || rest.some((part) => names.unread.has(part))) {
+    return undefined;
+  }
   for (let i = absolute ? 0 : scope.length; i >= 0; i--) {
     const at = declaredIn(scope.slice(0, i), first, names, depth);
     if (at === null) {
