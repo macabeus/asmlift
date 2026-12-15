@@ -324,10 +324,7 @@ function mipsFpAccess(ins: Instr, words: ReadonlySet<Instr>): FpAccessOf {
     FP_ARITH[m]?.width ??
     FP_RESIZE[m]?.from ??
     (FP_CONVERT[m] === undefined ? null : FP_CONVERT[m].op === 'fptosi' ? FP_CONVERT[m].width : null);
-  const to =
-    FP_ARITH[m]?.width ??
-    FP_RESIZE[m]?.to ??
-    (FP_CONVERT[m]?.op === 'sitofp' ? FP_CONVERT[m].width : null);
+  const to = FP_ARITH[m]?.width ?? FP_RESIZE[m]?.to ?? (FP_CONVERT[m]?.op === 'sitofp' ? FP_CONVERT[m].width : null);
   return { reads: keys.slice(1).flatMap((k) => at(k, from)), writes: at(keys[0], to) };
 }
 

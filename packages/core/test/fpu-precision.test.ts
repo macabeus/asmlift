@@ -103,9 +103,9 @@ describe('the own declaration of the other precision than the instructions state
   });
   // gcc 2.7.2's `float w7(double x, float a){ return a + a; }`: the double takes two integer slots
   test('MIPS: an unread declared double beside a single', () => {
-    expect(lift(MIPS_GCC, '   0:\tjr\tra\n   4:\tadd.s\t$f0,$f14,$f14\n', { a: fn(['double', 'float'], 'float') })).toBe(
-      'float a(double a0, float a1) {\n    return a1 + a1;\n}\n',
-    );
+    expect(
+      lift(MIPS_GCC, '   0:\tjr\tra\n   4:\tadd.s\t$f0,$f14,$f14\n', { a: fn(['double', 'float'], 'float') }),
+    ).toBe('float a(double a0, float a1) {\n    return a1 + a1;\n}\n');
   });
 });
 
