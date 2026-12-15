@@ -3249,6 +3249,9 @@ export const SYNTHETIC: SynthSpec[] = [
       toolchains: [...toolchains],
       ...(cflags === undefined ? {} : { cflags }),
       ctx: `void fcG(float); float fcGf(int); void fcU();\n${own}`,
+      // the callees as declared, so a candidate's call converts nothing (`float fcGf()` undeclared is
+      // an int, and an unprototyped `fcG` takes its float as a double)
+      candidateContext: 'void fcG(float); float fcGf(int); void fcU();',
       proto: {
         fcG: { params: ['float'], returnsVoid: true },
         fcGf: { params: ['int'], returns: 'float' },
