@@ -14,7 +14,13 @@ import { singleBits, spellsAsFloatLiteral } from '../ir/float-bits';
 import { FLOAT_OPS, FLOAT_RESIZE, FLOAT_TO_INT, INT_TO_FLOAT, NEGATED_FCMP } from '../ir/opcodes';
 import { pruneDeadParams } from '../ir/simplify';
 import { type IrType, T, typeEquals, typeToString } from '../ir/types';
-import { declaresAggregateReturn, declaresVoidReturn, floatingSpelling, isFloatingSpelling } from '../proto';
+import {
+  type DeclaredArgRegister,
+  declaresAggregateReturn,
+  declaresVoidReturn,
+  floatingSpelling,
+  isFloatingSpelling,
+} from '../proto';
 import type { CompilerBehaviors, TargetDescription } from '../target';
 import { type ConstantBits, dataSectionKind } from './asmdata';
 import { computedOnlyToReturn } from './dead-reads';
@@ -383,12 +389,16 @@ export function constantLiteral(
  *  integer one. THAT ORDER IS A SPELLING, NOT A READING. Under the PowerPC EABI the two files count
  *  independently, so `float g(int *p, float b)` and `float g(float b, int *p)` compile to one object
  *  and nothing in it says which the source wrote. Either spelling reproduces the bytes in a unit
- *  that does not declare the function; this one is fixed so the output is deterministic. KNOWN GAP:
- *  a unit that does declare it — a project context — decides the order, and only the C++ backend
- *  reads that declaration (`bindSpecParams`). In C the int-first spelling of
- *  `float mix(float a, int n);` is a redeclaration mwcc refuses: a noncompile, not a wrong program.
- *  Ranking by the function's own declared parameters here would close it, once `proto.ts` can
- *  size a float. A key in neither file is no slot (null), and sorts after every argument.
+ *  that does not declare the function, and int-first is fixed so the output is deterministic. A
+ *  unit that does declare it decides the order: in C the int-first spelling of
+ *  `float mix(float a, int n);` is a redeclaration mwcc refuses. So where the function's own
+ *  declaration lays out every parameter (`declared`, proto.ts `separateFileParams`) and AGREES with
+ *  the registers the entry takes (`spellingRank`), the parameters are spelled in its order: integer
+ *  register k is the declaration's k-th integer parameter and float register k its k-th float, of the
+ *  function's own precision (`floatType`, or either where no instruction states one). An entry register the declaration has no parameter for in
+ *  that file, or a float of the other width, is a declaration the bytes contradict, and keeps
+ *  int-first. Either way the order within each file is the slot order, so no argument moves. A key
+ *  in neither file is no slot (null), and sorts after every argument.
  *
  *  `holes` applies FOUR RULES to the keys the entry reads, each a refusal or a parameter the ABI
  *  proves:
@@ -416,6 +426,7 @@ export function fpuArgSlots(
   argRegs: readonly string[],
   isFpKey: (key: string) => boolean,
   floatType: IrType | null = T.f32(),
+  declared?: readonly DeclaredArgRegister[],
 ): ArgSlots {
   // How many integer slots a float argument takes under `'leading'`: IDO reads the integer after a
   // double two slots on (`double di(double a, int b)` reads b from a2).
@@ -428,10 +439,31 @@ export function fpuArgSlots(
     const fp = fpu?.argRegs.indexOf(key) ?? -1;
     return fp >= 0 ? { slot: fpu?.slots === 'leading' ? fp * words : fp, float: true } : null;
   };
+  // a lift of no stated precision (`T.fUnstated`) is either; one in both (null) is neither
+  const fits = (width: 32 | 64 | undefined) =>
+    floatType?.kind === 'float' && (floatType.width === null || floatType.width === width);
   return {
     slotOf: (key) => {
       const s = slotOf(key);
       return s === null ? null : s.float && fpu?.slots === 'separate' ? argRegs.length + s.slot : s.slot;
+    },
+    spellingRank: (keys) => {
+      if (fpu?.slots !== 'separate' || declared === undefined) {
+        return undefined;
+      }
+      const at = new Map<string, number>();
+      for (const key of keys) {
+        const s = slotOf(key);
+        if (s === null) {
+          continue;
+        }
+        const k = declared.findIndex((d) => d.file === (s.float ? 'float' : 'int') && d.index === s.slot);
+        if (k < 0 || (s.float && !fits(declared[k].width))) {
+          return undefined;
+        }
+        at.set(key, k);
+      }
+      return (key) => at.get(key) ?? Number.MAX_SAFE_INTEGER;
     },
     holes: (readKeys) => {
       for (const k of readKeys.filter(isFpKey)) {

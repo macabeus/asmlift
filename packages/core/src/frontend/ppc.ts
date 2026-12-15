@@ -55,6 +55,7 @@ import {
 import { deletableWhenDead } from '../ir/discipline';
 import { FCMP_TRUTH, NEGATED_FCMP, type Opcode, fcmpOfTruth } from '../ir/opcodes';
 import { T } from '../ir/types';
+import { implicitArgumentWords } from '../mangle';
 import {
   type FnProto,
   type Prototypes,
@@ -62,6 +63,7 @@ import {
   declaresVoidReturn,
   isFloatingSpelling,
   ownFirstArgumentPassed,
+  separateFileParams,
   wordsOf,
 } from '../proto';
 import type { ContextGlobals } from '../proto-context';
@@ -4104,7 +4106,16 @@ function liftOnce(
       );
     }
   }
-  const argSlots = ppcArgSlots(name, fpuArgSlots(name, fpu, ARG_REGS, isFpKey, fpType), ARG_REGS, prototypes[name]);
+  // The order the own declaration spells the two files in (`fpuArgSlots`), where it may prove and
+  // no receiver it does not list takes r3.
+  const own = ownDeclared ? ownDeclarationOf(name, prototypes, contextOwnProto) : undefined;
+  const declaredFiles = own?.proves && implicitArgumentWords(name) === 0 ? separateFileParams(own.proto) : undefined;
+  const argSlots = ppcArgSlots(
+    name,
+    fpuArgSlots(name, fpu, ARG_REGS, isFpKey, fpType, declaredFiles),
+    ARG_REGS,
+    prototypes[name],
+  );
   mintArgSlotHoles(ssa, preds[0].length > 0, argSlots);
   // Where f1 alone is the result (frontend/fpu.ts `floatHomeAlone`), r3 and r4 are both scratch.
   const droppedPairHalf =

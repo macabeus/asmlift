@@ -2399,6 +2399,11 @@ export const stackArgIndex = (key: string): number | null => {
 export interface ArgSlots {
   slotOf(key: string): number | null;
   holes(readKeys: readonly string[]): string[];
+  /** The order the source SPELLS the entry parameters `keys` in, where the convention leaves it
+   *  open and something proves it (frontend/fpu.ts `fpuArgSlots`, the EABI's two files): a rank
+   *  per key, read by {@link abiSortEntryParams} for the order only. Absent, or undefined for
+   *  these keys, keeps the slot order. {@link entryArgRank} stays the slot either way. */
+  spellingRank?(keys: readonly string[]): ((key: string) => number) | undefined;
 }
 
 /** The slots of a convention that passes arguments in `argRegs` only: every register below the
@@ -2420,6 +2425,8 @@ export const stackArgSlots = (
   besideStackWords?: (readKeys: readonly string[], top: number) => void,
 ): ArgSlots => ({
   slotOf: (key) => stackArgIndex(key) ?? regs.slotOf(key),
+  // the registers' spelling order, where no stack word is a parameter beside them
+  spellingRank: (keys) => (keys.some((k) => stackArgIndex(k) !== null) ? undefined : regs.spellingRank?.(keys)),
   holes: (readKeys) => {
     const top = Math.max(-1, ...readKeys.map((k) => stackArgIndex(k) ?? -1));
     if (top < 0) {
@@ -2456,7 +2463,8 @@ export function mintArgSlotHoles(
 /** Order the entry block's parameters by ABI argument slot, so downstream naming (`a0`, `a1`, …)
  *  matches the calling convention, not first-read order (a callee-saved copy can read a later
  *  argument register first). A live-in that is no slot goes after every one that is: ranked
- *  first, it takes `a0` and binds every real argument one slot high. */
+ *  first, it takes `a0` and binds every real argument one slot high. Where the convention leaves
+ *  the order open and `slots` proves the source's (`ArgSlots.spellingRank`), that order instead. */
 export function abiSortEntryParams(
   entry: { params: Value[] },
   entryHasPreds: boolean,
@@ -2465,7 +2473,9 @@ export function abiSortEntryParams(
 ): void {
   assertTrueEntry(entryHasPreds);
   const rank = (v: Value): number => slots.slotOf(paramReg.get(v) ?? '') ?? NOT_AN_ARGUMENT;
-  entry.params.sort((x, y) => rank(x) - rank(y));
+  const spelled = slots.spellingRank?.(entry.params.map((v) => paramReg.get(v) ?? ''));
+  const order = spelled === undefined ? rank : (v: Value) => spelled(paramReg.get(v) ?? '');
+  entry.params.sort((x, y) => order(x) - order(y));
   for (const v of entry.params) {
     const r = rank(v);
     if (r !== NOT_AN_ARGUMENT) {

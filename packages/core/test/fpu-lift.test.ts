@@ -525,6 +525,85 @@ describe('an unread argument keeps its slot, in the file the ABI puts it in', ()
   });
 });
 
+// THE EABI ORDER BY THE OWN DECLARATION (frontend/fpu.ts `fpuArgSlots`). The two files count
+// independently, so the bytes leave the interleaving open; the function's own declaration closes
+// it where the registers agree with it. Compiled with mwcc_242_81 (`-O4,p -fp hardware`) from
+//   float fi(float x, int n) { return n ? x : -x; }
+//   float mixi(int a, float x, int b, float y) { return a > b ? x : y; }
+//   float sel3(float x, float y, int n) { return n ? x : y; }
+//   float fa(float x, int n) { return n ? x + x : x; }
+const MWCC_DECLARED = `00000000 <fi>:
+   0:\tcmpwi   r3,0
+   4:\tbnelr
+   8:\tfneg    f1,f1
+   c:\tblr
+
+00000010 <mixi>:
+  10:\tcmpw    r3,r4
+  14:\tbgtlr
+  18:\tfmr     f1,f2
+  1c:\tblr
+
+00000020 <sel3>:
+  20:\tcmpwi   r3,0
+  24:\tbnelr
+  28:\tfmr     f1,f2
+  2c:\tblr
+
+00000030 <fa>:
+  30:\tcmpwi   r3,0
+  34:\tbeqlr
+  38:\tfadds   f1,f1,f1
+  3c:\tblr
+`;
+
+describe("EABI: the parameters in their own declaration's order", () => {
+  const ppc = (sym: string, own?: string) =>
+    decompile(sym, MWCC_DECLARED, PPC_MWCC, {
+      ...(own ? { ownContextProto: ownContextEntry(prototypesFromContext(own, 'c'), sym) } : {}),
+    }).source;
+
+  test.each([
+    ['a float before an int', 'fi', 'float fi(float x, int n);', 'float fi(float a0, s32 a1)'],
+    [
+      'interleaved',
+      'mixi',
+      'float mixi(int a, float x, int b, float y);',
+      'float mixi(s32 a0, float a1, s32 a2, float a3)',
+    ],
+    [
+      'a trailing float the body does not read',
+      'fi',
+      'float fi(float x, int n, float y);',
+      'float fi(float a0, s32 a1)',
+    ],
+    [
+      'an unread float hole before an int',
+      'sel3',
+      'float sel3(float x, float y, int n);',
+      'float sel3(float a0, float a1, s32 a2)',
+    ],
+  ])('%s', (_label, sym, own, signature) => {
+    expect(ppc(sym, own)).toContain(signature);
+  });
+
+  test('without a declaration the integers come first', () => {
+    expect(ppc('fi')).toContain('float fi(s32 a0, float a1)');
+    expect(ppc('mixi')).toContain('float mixi(s32 a0, s32 a1, float a2, float a3)');
+  });
+
+  test('a declaration the registers contradict keeps the integers first', () => {
+    // a second integer the body reads (r4) that the declaration has no parameter for
+    expect(ppc('mixi', 'float mixi(float x, int a, float y);')).toContain(
+      'float mixi(s32 a0, s32 a1, float a2, float a3)',
+    );
+    // a double declared where the body computes in single precision
+    expect(ppc('fa', 'float fa(double x, int n);')).toContain('float fa(s32 a0, float a1)');
+    // …where an instruction of no stated precision is the double's too
+    expect(ppc('fi', 'double fi(double x, int n);')).toContain('double fi(double a0, s32 a1)');
+  });
+});
+
 // WHICH FILE A HOLE COMES FROM DEPENDS ON WHAT IS READ, not on the slot alone (frontend/fpu.ts
 // `fpuArgSlots`, rule 3). Compiled with GCC_KMC_TOOLCHAIN's flags from
 //   float fb(float a, float b){ return b; }
