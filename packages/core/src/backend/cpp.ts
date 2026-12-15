@@ -42,9 +42,11 @@ export function cppSymbol(spec: CppFnSpec): string {
  *  `this` (SFn.params[0]). How depends on the target's float slot model (`TargetDescription.fpu`),
  *  because the lifted order is the ABI sort's (frontend/fpu.ts `fpuArgSlots`):
  *   - `'separate'` (PowerPC EABI): by register FILE, then by position within it. The files count
- *     independently and every float argument sorts after the integers, so `float g(float x, int n)`
- *     lifts as `(s32 a0, float a1)`. A float the body never reads leaves no hole, so the spec may
- *     have MORE floats than the lift (`int m(int n, float x)` lifts as `(s32 a0)`), never fewer.
+ *     independently, and the lift interleaves them in the order its own declaration gives where
+ *     one does and the registers agree, int-first otherwise (`float g(float x, int n)` lifts as
+ *     `(s32 a0, float a1)` with no declaration), so only the order within each file is fixed. A
+ *     float the body never reads leaves no hole, so the spec may have MORE floats than the lift
+ *     (`int m(int n, float x)` lifts as `(s32 a0)`), never fewer.
  *   - `'leading'` (MIPS o32), and a target with no float file: by POSITION. The lifted order is the
  *     slot order, which is the source order, and an unread leading float is minted as an integer
  *     hole — so binding by file would hand `int k(float x, int n)`'s `n` the hole `a0`.

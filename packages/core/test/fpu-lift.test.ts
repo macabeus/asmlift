@@ -8,6 +8,7 @@
 // positive case below would be that, or a decline, without the homes. Toolchain-free.
 import { describe, expect, test } from 'vitest';
 
+import { bindSpecParams } from '../src/backend/cpp';
 import { parseAsmData } from '../src/frontend/asmdata';
 import {
   type HomeTouch,
@@ -26,6 +27,7 @@ import { type Fn, type Op, type Value, mkOp, mkValue } from '../src/ir/core';
 import { parse } from '../src/ir/parse';
 import { T } from '../src/ir/types';
 import { verify } from '../src/ir/verify';
+import type { SFn } from '../src/l3/ast';
 import { decompile, raiseRecovered } from '../src/pipeline';
 import { globalsFromContext, ownContextEntry, prototypesFromContext } from '../src/proto-context';
 import { MIPS_GCC, MIPS_IDO, PPC_MWCC, TOOLCHAIN_TARGETS, type TargetDescription, targetFor } from '../src/target';
@@ -603,6 +605,30 @@ describe("EABI: the parameters in their own declaration's order", () => {
     expect(ppc('fa', 'float fa(double x, int n);')).toContain('float fa(s32 a0, float a1)');
     // …where an instruction of no stated precision is the double's too
     expect(ppc('fi', 'double fi(double x, int n);')).toContain('double fi(double x, int n)');
+  });
+
+  // The C++ backend binds its spec by FILE, then by position within it (backend/cpp.ts
+  // `bindSpecParams`), so either interleaving the lift takes binds each spec parameter to the
+  // register it arrives in.
+  test('a C++ spec binds each parameter to its register in either order', () => {
+    const spec = {
+      params: [
+        { name: 'a', type: { base: 'int', ptr: 0 } },
+        { name: 'x', type: { base: 'float', ptr: 0 } },
+        { name: 'b', type: { base: 'int', ptr: 0 } },
+        { name: 'y', type: { base: 'float', ptr: 0 } },
+      ],
+    };
+    const sfn = (own?: string) =>
+      decompile('mixi', MWCC_DECLARED, PPC_MWCC, {
+        ...(own ? { ownContextProto: ownContextEntry(prototypesFromContext(own, 'c'), 'mixi') } : {}),
+      }).sfn;
+    const regOf = (fn: SFn) => (n: string | undefined) => fn.params.findIndex((p) => p.name === n);
+    const declared = sfn('float mixi(int a, float x, int b, float y);');
+    const intFirst = sfn();
+    // declared order: r3, f1, r4, f2 are a0..a3; int-first: r3, r4, f1, f2
+    expect(bindSpecParams(spec, declared, 'separate')!.map(regOf(declared))).toEqual([0, 1, 2, 3]);
+    expect(bindSpecParams(spec, intFirst, 'separate')!.map(regOf(intFirst))).toEqual([0, 2, 1, 3]);
   });
 
   test('a declared parameter of another width or sign keeps the lifted type', () => {
