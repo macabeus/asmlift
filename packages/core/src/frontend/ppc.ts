@@ -2958,18 +2958,24 @@ function liftOnce(
       );
     };
     /** A SINGLE `frsp` ROUNDS AS IT IS: the double it holds exactly, rebuilt in double through the
-     *  ops of no precision that computed it in this block (`fneg`, `fabs`), so `fabs; frsp` over a
+     *  ops of no precision that computed it in this block (`fneg`, `fabs`, `fnabs`), so `fabs; frsp` over a
      *  single reads as the double absolute value it is in the source, `(float)__fabs(x)`, and not as
      *  an `__fabsf` and a cast no compiler emits `frsp` for. Exact either way: a negation and an
      *  absolute value of a single are singles. */
     const widened = (v: Value): Value => {
       const def = ops.find((o) => o.results[0] === v);
-      if (def !== undefined && (def.opcode === 'fneg' || def.opcode === 'fabs')) {
+      if (def !== undefined && (def.opcode === 'fneg' || def.opcode === 'fabs' || def.opcode === 'fnabs')) {
         const x = widened(def.operands[0]);
         const op =
-          def.opcode === 'fabs'
-            ? absoluteValueOp(target, `cannot lift '${name}'`, x, (fn) => prototypes[fn]?.returns)
-            : mkOp('fneg', { operands: [x], results: [mkValue(x.type)] });
+          def.opcode === 'fneg'
+            ? mkOp('fneg', { operands: [x], results: [mkValue(x.type)] })
+            : absoluteValueOp(
+                target,
+                `cannot lift '${name}'`,
+                x,
+                (fn) => prototypes[fn]?.returns,
+                def.opcode === 'fnabs',
+              );
         ops.push(op);
         return op.results[0];
       }
@@ -4010,17 +4016,20 @@ function liftOnce(
             writeVar(dst, bi, v);
             break;
           }
-          // `fnabs` is the negation of the absolute value, the one C spelling of it
+          // `fnabs` is the target's own intrinsic for it (mwcc `__fnabs`), or else the negation of the
+          // absolute value
           if (op === 'fabs' || op === 'fnabs') {
+            const own = op === 'fnabs' && target.absoluteValue?.negated !== undefined;
             const abs = absoluteValueOp(
               target,
               `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)}`,
               readFloat(ins, srcs[0]),
               (fn) => prototypes[fn]?.returns,
+              own,
             );
             ops.push(abs);
             const neg =
-              op === 'fnabs'
+              op === 'fnabs' && !own
                 ? mkOp('fneg', { operands: abs.results, results: [mkValue(abs.results[0].type)] })
                 : undefined;
             if (neg) {

@@ -373,6 +373,10 @@ export interface TargetDescription {
   absoluteValue?: {
     readonly f32: AbsoluteValueSpelling;
     readonly f64: AbsoluteValueSpelling;
+    /** The NEGATED absolute value's own intrinsic, of either precision (PowerPC `fnabs`): mwcc's
+     *  `__fnabs`, a double, where `-__fabs(x)` compiles to `fabs; fneg`. Absent, the frontend negates
+     *  the absolute value. */
+    readonly negated?: AbsoluteValueSpelling;
   };
   /** Registers a CALL destroys: after one, they hold whatever the callee left there, and no value
    *  this function computed. The frontends hand this to the SSA builder so a read of one past a
@@ -2514,7 +2518,11 @@ export const PPC_MWCC: TargetDescription = {
     slots: 'separate',
     calleeSaved: Array.from({ length: 18 }, (_, i) => `f${14 + i}`),
   },
-  absoluteValue: { f32: { fn: '__fabsf', returns: 32 }, f64: { fn: '__fabs', returns: 64 } },
+  absoluteValue: {
+    f32: { fn: '__fabsf', returns: 32 },
+    f64: { fn: '__fabs', returns: 64 },
+    negated: { fn: '__fnabs', returns: 64 },
+  },
   capabilities: { endianness: 'big', hwDivide: true, hwFloat: true, flags: true },
   // CodeWarrior's structuring compiler behaviors are UNKNOWN until fixtures reveal them — safe universal
   // defaults; coalesceLoopInit false until a CW loop fixture says otherwise — the second of the

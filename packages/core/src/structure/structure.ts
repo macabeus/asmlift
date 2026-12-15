@@ -4258,7 +4258,7 @@ function structureRanked(
     }
     // The intrinsic the frontend named, cast back where it returns the wider precision: gcc's
     // `(float)__builtin_fabs(x)` of a float is its `abs.s`.
-    if (d.opcode === 'fabs') {
+    if (d.opcode === 'fabs' || d.opcode === 'fnabs') {
       const returns = d.attrs.returns === 64 ? 64 : 32;
       const call: Expr = { k: 'un', op: 'fabs', fn: d.attrs.fn as string, returns, e: e(d.operands[0]) };
       const own = d.results[0].type;

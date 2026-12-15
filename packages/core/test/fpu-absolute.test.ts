@@ -25,8 +25,14 @@ describe('PowerPC: fabs and fnabs, of no precision, as mwcc spells each', () => 
       'double a(double a0) {\n    return __fabs(a0);\n}\n',
     );
   });
-  test('fnabs is the negation of the absolute value', () => {
-    expect(lift(PPC_MWCC, '   0:\tfnabs   f1,f1\n   4:\tblr\n', { a: fn(['double'], 'double') })).toBe(
+  // `-__fabs(x)` compiles to `fabs; fneg`: the negated absolute value has an intrinsic of its own
+  test('fnabs is __fnabs, and the negation of the absolute value where a target names none', () => {
+    const FNABS = '   0:\tfnabs   f1,f1\n   4:\tblr\n';
+    expect(lift(PPC_MWCC, FNABS, { a: fn(['double'], 'double') })).toBe(
+      'double a(double a0) {\n    return __fnabs(a0);\n}\n',
+    );
+    const unnamed = { ...PPC_MWCC, absoluteValue: { ...PPC_MWCC.absoluteValue!, negated: undefined } };
+    expect(lift(unnamed, FNABS, { a: fn(['double'], 'double') })).toBe(
       'double a(double a0) {\n    return -__fabs(a0);\n}\n',
     );
   });

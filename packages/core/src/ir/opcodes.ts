@@ -164,6 +164,10 @@ export const OPCODES = {
   // `absoluteValue`): `x < 0 ? -x : x` is no spelling of it, wrong on a negative zero and a NaN, and
   // compiled to a compare and a negation by every compiler here.
   fabs: { operands: 1, results: 1, requiredAttrs: ['fn', 'returns'] },
+  // The NEGATED absolute value, `-|x|`: the sign bit set (PowerPC `fnabs`), spelled as `fabs` is,
+  // by the intrinsic that compiles to it alone (`TargetDescription.absoluteValue.negated`, mwcc's
+  // `__fnabs`), where `-__fabs(x)` compiles to `fabs` and `fneg`.
+  fnabs: { operands: 1, results: 1, requiredAttrs: ['fn', 'returns'] },
   // A double LITERAL: `bits` is its IEEE pattern as sixteen hex digits (ir/float-bits.ts). Its own
   // opcode rather than a `const` over a float type for the reason the arithmetic above has its own:
   // every pass that matches `const` is an integer fold.
@@ -336,7 +340,16 @@ export const CAST_WIDTHS: ReadonlySet<number> = new Set([8, 16]);
 /** The float opcodes: the only ops a `{kind:'float'}` value may be an operand or a result of,
  *  besides `ret` (ir/verify.ts). Authored beside the registry because no signature field says what
  *  an op computes ON. */
-export const FLOAT_OPS: ReadonlySet<string> = new Set(['fadd', 'fsub', 'fmul', 'fdiv', 'fneg', 'fabs', 'fconst']);
+export const FLOAT_OPS: ReadonlySet<string> = new Set([
+  'fadd',
+  'fsub',
+  'fmul',
+  'fdiv',
+  'fneg',
+  'fabs',
+  'fnabs',
+  'fconst',
+]);
 
 /** The conversions out of a float into an integer, and into a float out of an integer. */
 export const FLOAT_TO_INT: ReadonlySet<string> = new Set(['fptosi', 'fptoui']);

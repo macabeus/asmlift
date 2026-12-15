@@ -37,6 +37,9 @@ describe('PowerPC: frsp rounds a double to a single', () => {
     expect(
       lift(PPC_MWCC, '   0:\tfabs    f1,f1\n   4:\tfrsp    f1,f1\n   8:\tblr\n', { a: fn(['float'], 'float') }),
     ).toBe('float a(float a0) {\n    return (float)__fabs((double)a0);\n}\n');
+    expect(
+      lift(PPC_MWCC, '   0:\tfnabs   f1,f1\n   4:\tfrsp    f1,f1\n   8:\tblr\n', { a: fn(['float'], 'float') }),
+    ).toBe('float a(float a0) {\n    return (float)__fnabs((double)a0);\n}\n');
   });
   test('the store of a rounded double, and a single stored as a double', () => {
     const fd2f = '   0:\tlfd     f0,0(r4)\n   4:\tfrsp    f0,f0\n   8:\tstfs    f0,0(r3)\n   c:\tblr\n';

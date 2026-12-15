@@ -295,15 +295,21 @@ export function refuseJoinedPrecisions(name: string, key: string): never {
  *  and where its spelling is a library function (`declared`) the function's context does not
  *  declare returning that precision (`declares`): an undeclared `fabsf` is C's implicit `int`
  *  function, and the C would convert the float's bits. `at` is the frontend's `cannot lift 'f':
- *  'mnemonic' at 0x…`. */
+ *  'mnemonic' at 0x…`. `negated` asks for `fnabs` by the target's own spelling of it, which the
+ *  caller has checked exists. */
 export function absoluteValueOp(
   target: Pick<TargetDescription, 'absoluteValue'>,
   at: string,
   x: Value,
   declares: (fn: string) => ParamType | undefined,
+  negated = false,
 ): Op {
   const double = typeEquals(x.type, T.f64());
-  const spelling = double ? target.absoluteValue?.f64 : target.absoluteValue?.f32;
+  const spelling = negated
+    ? target.absoluteValue?.negated
+    : double
+      ? target.absoluteValue?.f64
+      : target.absoluteValue?.f32;
   if (spelling === undefined) {
     throw new FrontendUnsupportedError(`${at} takes an absolute value, which this compiler has no C spelling of`);
   }
@@ -313,7 +319,7 @@ export function absoluteValueOp(
         `does not declare '${spelling.fn}' to return a ${double ? 'double' : 'float'}`,
     );
   }
-  return mkOp('fabs', {
+  return mkOp(negated ? 'fnabs' : 'fabs', {
     operands: [x],
     results: [mkValue(x.type)],
     attrs: { fn: spelling.fn, returns: spelling.returns },
