@@ -48,6 +48,7 @@ import { assertInputFormat } from './format';
 import {
   type HomeTouch,
   type ReturnHomeRule,
+  absoluteValueOp,
   carryFloatHome,
   deletableFloatWork,
   floatHomeAt,
@@ -160,12 +161,14 @@ const FP_ARITH: Readonly<Record<string, { op: Opcode | 'copy'; width: 32 | 64 }>
   'mul.s': { op: 'fmul', width: 32 },
   'div.s': { op: 'fdiv', width: 32 },
   'neg.s': { op: 'fneg', width: 32 },
+  'abs.s': { op: 'fabs', width: 32 },
   'mov.s': { op: 'copy', width: 32 },
   'add.d': { op: 'fadd', width: 64 },
   'sub.d': { op: 'fsub', width: 64 },
   'mul.d': { op: 'fmul', width: 64 },
   'div.d': { op: 'fdiv', width: 64 },
   'neg.d': { op: 'fneg', width: 64 },
+  'abs.d': { op: 'fabs', width: 64 },
   'mov.d': { op: 'copy', width: 64 },
 };
 /** The moves between the FPU's file and the integer file's VALUES, onto the conversions: `trunc.w`
@@ -2801,12 +2804,14 @@ function liftOnce(
         case 'mul.s':
         case 'div.s':
         case 'neg.s':
+        case 'abs.s':
         case 'mov.s':
         case 'add.d':
         case 'sub.d':
         case 'mul.d':
         case 'div.d':
         case 'neg.d':
+        case 'abs.d':
         case 'mov.d':
           emitFpArith(ins);
           break;
@@ -2929,6 +2934,12 @@ function liftOnce(
       const { op } = FP_ARITH[ins.mnemonic];
       if (op === 'copy') {
         write(dst, readFloat(ins, srcs[0]));
+        return;
+      }
+      if (op === 'fabs') {
+        const abs = absoluteValueOp(target, site(ins), readFloat(ins, srcs[0]), (fn) => prototypes[fn]?.returns);
+        ops.push(abs);
+        write(dst, abs.results[0]);
         return;
       }
       const v = mkValue(fpType);

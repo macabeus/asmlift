@@ -16,6 +16,7 @@ import { pruneDeadParams } from '../ir/simplify';
 import { type IrType, T, typeEquals, typeToString } from '../ir/types';
 import {
   type DeclaredArgRegister,
+  type ParamType,
   declaresAggregateReturn,
   declaresVoidReturn,
   floatingSpelling,
@@ -76,6 +77,38 @@ export function refuseBothPrecisions(name: string, mnemonic: string): never {
     `cannot lift '${name}': '${mnemonic}' is in a function that computes in ` +
       'both single and double precision, and the rounding between them is not modelled',
   );
+}
+
+/** A FLOAT'S ABSOLUTE VALUE, the `fabs` of `x` at its own precision (PowerPC `fabs`, MIPS `abs.s` and
+ *  `abs.d`), spelled as the target's compiler spells it in that precision
+ *  (`TargetDescription.absoluteValue`, stamped on the op as `fn` and `returns`). A value of no stated
+ *  precision is C's `float`, so it takes the single spelling. Refused where the compiler has none,
+ *  and where its spelling is a library function (`declared`) the function's context does not
+ *  declare returning that precision (`declares`): an undeclared `fabsf` is C's implicit `int`
+ *  function, and the C would convert the float's bits. `at` is the frontend's `cannot lift 'f':
+ *  'mnemonic' at 0x…`. */
+export function absoluteValueOp(
+  target: Pick<TargetDescription, 'absoluteValue'>,
+  at: string,
+  x: Value,
+  declares: (fn: string) => ParamType | undefined,
+): Op {
+  const double = typeEquals(x.type, T.f64());
+  const spelling = double ? target.absoluteValue?.f64 : target.absoluteValue?.f32;
+  if (spelling === undefined) {
+    throw new FrontendUnsupportedError(`${at} takes an absolute value, which this compiler has no C spelling of`);
+  }
+  if (spelling.declared === true && floatingSpelling(declares(spelling.fn) ?? '') !== (double ? 'double' : 'float')) {
+    throw new FrontendUnsupportedError(
+      `${at} takes an absolute value, which this compiler spells '${spelling.fn}', and the function's context ` +
+        `does not declare '${spelling.fn}' to return a ${double ? 'double' : 'float'}`,
+    );
+  }
+  return mkOp('fabs', {
+    operands: [x],
+    results: [mkValue(x.type)],
+    attrs: { fn: spelling.fn, returns: spelling.returns },
+  });
 }
 
 /** A FLOAT THROUGH A FRAME SLOT OUTSIDE THE LOCAL AREA, which each FPU frontend refuses before it

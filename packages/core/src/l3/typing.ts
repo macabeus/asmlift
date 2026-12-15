@@ -307,7 +307,7 @@ export function renderedIntSignedness(e: Expr, varType: VarTypes): boolean | und
     // `-x` / `~x` carry the PROMOTED type of the operand; `!x` is `int`. A float has no integer
     // signedness at all.
     case 'un':
-      return e.op === 'f-' ? undefined : e.op === '!' ? true : rec(e.e);
+      return e.op === 'f-' || e.op === 'fabs' ? undefined : e.op === '!' ? true : rec(e.e);
     case 'bin': {
       if (FLOAT_BINOPS.has(e.op)) {
         return undefined;
@@ -468,9 +468,9 @@ export function exprCType(e: Expr, varType: (name: string) => IrType | undefined
     case 'cast':
       return e.to;
     // `-`/`~` yield the promoted integer; `!` yields int. None yields a pointer. A float negation
-    // yields the float it negates.
+    // yields the float it negates, and an absolute value the precision its intrinsic returns.
     case 'un':
-      return e.op === 'f-' ? rec(e.e) : T.s(32);
+      return e.op === 'fabs' ? (e.returns === 64 ? T.f64() : T.f32()) : e.op === 'f-' ? rec(e.e) : T.s(32);
     case 'bin': {
       // Both operands are one float type (ir/verify.ts holds the IR op to that), so the left names it.
       if (FLOAT_BINOPS.has(e.op)) {

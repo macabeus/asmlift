@@ -30,6 +30,12 @@ export type Expr =
   // `if (!c) B else A` asks. Ignored by `exprEquals` and by the printer, like `unsignedCmp`.
   | { k: 'bin'; op: BinOp; l: Expr; r: Expr; unsignedCmp?: true; helperRel?: BinOp }
   | { k: 'un'; op: '-' | '~' | '!' | 'f-'; e: Expr }
+  // A float's ABSOLUTE VALUE, spelled as a call of the compiler's intrinsic `fn` (the IR's `fabs`,
+  // ir/opcodes.ts), which computes in and returns the precision `returns`: an argument of the other
+  // precision converts to it as any C call's does, and the frontend that decoded the op chose `fn`
+  // from target data. A `un` rather than a `call` because it is pure and declares nothing: no pass
+  // may treat it as a call's effect, and no declarations block prints a prototype for it.
+  | { k: 'un'; op: 'fabs'; e: Expr; fn: string; returns: 32 | 64 }
   // A post-increment `name++` (`by` 1) or post-decrement `name--` (`by` -1): the value the local
   // held BEFORE the update, with the update as a side effect. The only expression form here that
   // WRITES anything, so `exprHasEffect` answers for it alongside `call` and `marker` — that is what
@@ -851,7 +857,11 @@ export function exprEquals(a: Expr, b: Expr): boolean {
     }
     case 'un': {
       const bb = b as typeof a;
-      return a.op === bb.op && exprEquals(a.e, bb.e);
+      return (
+        a.op === bb.op &&
+        (a.op !== 'fabs' || (bb.op === 'fabs' && a.fn === bb.fn && a.returns === bb.returns)) &&
+        exprEquals(a.e, bb.e)
+      );
     }
     case 'postincr': {
       const bb = b as typeof a;

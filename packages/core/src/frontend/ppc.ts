@@ -81,6 +81,7 @@ import { inheritFlags } from './flags-edge';
 import { assertInputFormat } from './format';
 import {
   type ReturnHomeRule,
+  absoluteValueOp,
   carryFloatHome,
   constantLiteral,
   declaredPrecision,
@@ -204,7 +205,7 @@ const PPC_REG_NAME = /^(?:[rf](?:[0-9]|[12][0-9]|3[01])|cr[0-7]|lr|ctr|xer)$/;
  *  gives it: `frsp`, the update and indexed loads and stores (`lfsu`, `lfsx`, `stfdu` …), the other
  *  conversions, the fused multiply-adds, paired singles — and a record form (`fadds.`), which sets
  *  `cr1`. The displacement loads and stores (`FP_MEMORY`) are decoded in their own case. */
-const FP_ARITH: Readonly<Record<string, { op: Opcode | 'copy'; width: 32 | 64 | null }>> = {
+const FP_ARITH: Readonly<Record<string, { op: Opcode | 'copy' | 'fnabs'; width: 32 | 64 | null }>> = {
   fadds: { op: 'fadd', width: 32 },
   fsubs: { op: 'fsub', width: 32 },
   fmuls: { op: 'fmul', width: 32 },
@@ -214,6 +215,8 @@ const FP_ARITH: Readonly<Record<string, { op: Opcode | 'copy'; width: 32 | 64 | 
   fmul: { op: 'fmul', width: 64 },
   fdiv: { op: 'fdiv', width: 64 },
   fneg: { op: 'fneg', width: null },
+  fabs: { op: 'fabs', width: null },
+  fnabs: { op: 'fnabs', width: null },
   fmr: { op: 'copy', width: null },
 };
 /** The FPU instructions that move a float's information into the integer file, none of which states
@@ -3811,6 +3814,8 @@ function liftOnce(
         case 'fmul':
         case 'fdiv':
         case 'fneg':
+        case 'fabs':
+        case 'fnabs':
         case 'fmr': {
           const { op } = FP_ARITH[mnem];
           if (rc || fpu === undefined || ins.ops.length === 0 || !ins.ops.every(isFpKey)) {
@@ -3830,6 +3835,25 @@ function liftOnce(
           const [dst, ...srcs] = ins.ops;
           if (op === 'copy') {
             writeVar(dst, bi, readFloat(ins, srcs[0]));
+            break;
+          }
+          // `fnabs` is the negation of the absolute value, the one C spelling of it
+          if (op === 'fabs' || op === 'fnabs') {
+            const abs = absoluteValueOp(
+              target,
+              `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)}`,
+              readFloat(ins, srcs[0]),
+              (fn) => prototypes[fn]?.returns,
+            );
+            ops.push(abs);
+            const neg =
+              op === 'fnabs'
+                ? mkOp('fneg', { operands: abs.results, results: [mkValue(abs.results[0].type)] })
+                : undefined;
+            if (neg) {
+              ops.push(neg);
+            }
+            writeVar(dst, bi, (neg ?? abs).results[0]);
             break;
           }
           const v = mkValue(fpType);

@@ -46,9 +46,9 @@ const liftPpc = (insn: string) => () => decompile('f', ppc(insn), PPC_MWCC);
 
 describe('an instruction that touches the FPU is refused by the FILE it needs', () => {
   test.each([
-    // `abs.s` is single-precision arithmetic the decode does not lift (`fpu-lift.test.ts` has the
+    // `sqrt.s` is single-precision arithmetic the decode does not lift (`fpu-lift.test.ts` has the
     // ones it does).
-    ['MIPS single-precision arithmetic', 'abs.s\t$f0,$f12', '\\$f0, \\$f12', liftMips],
+    ['MIPS single-precision arithmetic', 'sqrt.s\t$f0,$f12', '\\$f0, \\$f12', liftMips],
     ['MIPS double-precision square root', 'sqrt.d\t$f0,$f12', '\\$f0, \\$f12', liftMips],
     ['a MIPS conversion between the precisions', 'cvt.d.s\t$f6,$f4', '\\$f6, \\$f4', liftMips],
     // `ops[0]` is an FP register a destination-only test would also have caught — but the operand
@@ -62,7 +62,7 @@ describe('an instruction that touches the FPU is refused by the FILE it needs', 
     ['a PowerPC fused multiply-add', 'fmadd   f1,f1,f2,f1', 'f1, f2', liftPpc],
     // an INDEXED load: the displacement forms are decoded (frontend/fpu.ts `fpMemoryOp`)
     ['a PowerPC FPU load', 'lfsx    f1,r3,r4', 'f1', liftPpc],
-    ['a PowerPC float absolute value', 'fabs    f0,f2', 'f0, f2', liftPpc],
+    ['a PowerPC reciprocal square root estimate', 'frsqrte f0,f2', 'f0, f2', liftPpc],
   ])('%s', (_label, insn, regs, lift) => {
     const run = lift(insn);
     expect(run).toThrow(/unmodelled floating-point instruction/);

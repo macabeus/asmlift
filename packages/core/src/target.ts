@@ -227,6 +227,15 @@ export function blockTransferRead(call: BlockTransferCall, control: number): Sou
   return { unit, walk: 'increment', bytes: Math.ceil(count / call.countGranule) * call.countGranule * unit };
 }
 
+/** One precision's spelling of a float's absolute value (`TargetDescription.absoluteValue`). */
+export interface AbsoluteValueSpelling {
+  readonly fn: string;
+  readonly returns: 32 | 64;
+  /** a library function the translation unit must declare, so the lift names it only where its
+   *  context does */
+  readonly declared?: true;
+}
+
 export interface TargetDescription {
   id: string; // the ISA — 'armv4t' / 'mips' / 'ppc'. Selects the frontend (registry.ts).
   // The COMPILER is a first-class field distinct from the ISA (matching = deoptimize to a specific
@@ -345,6 +354,26 @@ export interface TargetDescription {
    *  them in: declaring one declares every register before it. ABSENT ⇒ the compiler has no
    *  spelling for one, and such a read or write refuses (`unsavedCalleeSavedRegs`). */
   globalRegisterVariables?: { regs: Readonly<Record<string, string>>; contiguous?: readonly string[] };
+  /** How this compiler's C spells a float's ABSOLUTE VALUE (the IR's `fabs`) in each precision: the
+   *  intrinsic it compiles to its FPU's absolute-value instruction with no call. C has no operator
+   *  for it, and `x < 0 ? -x : x` is none (a negative zero and a NaN keep their sign, and every
+   *  compiler here compiles it to a compare and a negation), so ABSENT ⇒ the instruction refuses
+   *  where a frontend decodes it. Compiled, each at its canonical flags:
+   *   - mwcc: `__fabsf(x)` is `fabs` alone and `__fabs(x)` returns a double, so `(float)__fabs(x)` is
+   *     `fabs; frsp`.
+   *   - gcc 2.7.2 and KMC: `__builtin_fabs` returns a double, and `(float)__builtin_fabs(x)` of a
+   *     float is `abs.s` alone, which `-fno-builtin` (KMC) does not turn off; a bare `fabs` is a
+   *     call there.
+   *   - IDO 7.1: no builtin (`__builtin_fabs` is an undeclared call); `fabsf` and `fabs` are
+   *     `abs.s`/`abs.d` only under math.h's `#pragma intrinsic`, so each is spelled only where the
+   *     function's context DECLARES it (`declared`), and compiles to the library call where the
+   *     pragma is missing, the same value.
+   *  `returns` is the precision the intrinsic computes in and returns; one wider than the value is
+   *  cast back (l3: `(float)__builtin_fabs(x)`). */
+  absoluteValue?: {
+    readonly f32: AbsoluteValueSpelling;
+    readonly f64: AbsoluteValueSpelling;
+  };
   /** Registers a CALL destroys: after one, they hold whatever the callee left there, and no value
    *  this function computed. The frontends hand this to the SSA builder so a read of one past a
    *  call refuses instead of resolving to the pre-call definition (frontend/ssa.ts).
@@ -2168,6 +2197,10 @@ export const MIPS_IDO: TargetDescription = {
   // MEASURED with this toolchain's own flags: `float f(float a, float b){ return a + b; }` is
   // `jr ra; add.s $f0,$f12,$f14`, and the `'leading'` rule's two halves are the pair in `fpu`'s note.
   fpu: O32_FPU,
+  absoluteValue: {
+    f32: { fn: 'fabsf', returns: 32, declared: true },
+    f64: { fn: 'fabs', returns: 64, declared: true },
+  },
   capabilities: { endianness: 'big', hwDivide: true, hwFloat: true, flags: false },
   // `switchAllowsNeqCase: false` — IDO's switch dispatch uses `==`/`<`, never `!=` cases;
   // leaving it permissive mis-recognises `!=`-rooted if-else chains as switches.
@@ -2316,6 +2349,7 @@ export const MIPS_GCC: TargetDescription = {
   // The same o32 convention, measured on GCC_KMC_TOOLCHAIN at -O2: the fadd pair compiles to the
   // same two instructions IDO's does, and `float f(int a, float b)` moves `b` over with `mtc1 a1`.
   fpu: O32_FPU,
+  absoluteValue: { f32: { fn: '__builtin_fabs', returns: 64 }, f64: { fn: '__builtin_fabs', returns: 64 } },
   capabilities: { endianness: 'big', hwDivide: true, hwFloat: true, flags: false },
   compilerBehaviors: {
     // a plain store of an invariant value in a poll loop is written once ahead of it (the field),
@@ -2480,6 +2514,7 @@ export const PPC_MWCC: TargetDescription = {
     slots: 'separate',
     calleeSaved: Array.from({ length: 18 }, (_, i) => `f${14 + i}`),
   },
+  absoluteValue: { f32: { fn: '__fabsf', returns: 32 }, f64: { fn: '__fabs', returns: 64 } },
   capabilities: { endianness: 'big', hwDivide: true, hwFloat: true, flags: true },
   // CodeWarrior's structuring compiler behaviors are UNKNOWN until fixtures reveal them — safe universal
   // defaults; coalesceLoopInit false until a CW loop fixture says otherwise — the second of the

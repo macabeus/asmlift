@@ -471,6 +471,10 @@ function printExpr(e: Expr, parentPrec: number, vt: PrintEnv, leaf?: LeafHook): 
       return `${rec(e.base, 1)}->${e.name}`;
     }
     case 'un': {
+      // an absolute value is a call of its intrinsic, postfix-shaped like any call
+      if (e.op === 'fabs') {
+        return `${e.fn}(${rec(e.e, 99)})`;
+      }
       // A prefix operator: parenthesize under a POSTFIX parent (`(-a)[1]`), and parenthesize a
       // same-op nested `-` (`-(-a)`, never `--a` — C lexes that as predecrement).
       const inner = rec(e.e, 2);

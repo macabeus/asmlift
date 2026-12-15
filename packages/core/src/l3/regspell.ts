@@ -538,7 +538,7 @@ const overParams = (e: Expr, params: ReadonlySet<string>): boolean => {
     case 'const':
       return true;
     case 'un':
-      return e.op !== 'f-' && overParams(e.e, params);
+      return e.op !== 'f-' && e.op !== 'fabs' && overParams(e.e, params);
     case 'cast':
       return overParams(e.e, params);
     case 'bin':
