@@ -136,6 +136,16 @@ candidate's** alignment, so a different candidate is scored against a different 
   `asmlift.score: 290/404 → 171/387` plus a separate `asmlift.maxScore: 404 → 387` line **whenever**
   the denominator moves, alone or beside a moving score — so a `maxScore` line is never evidence
   that the score held still.
+- **A score also carries the world it was compiled in.** Score a candidate in the context its target
+  was built in, and treat a poorer one as a fallback for text that context refuses, never as a
+  cheaper copy of it. Without the unit's prototypes every callee is implicitly `int`, and mwcc
+  addresses float literals by the read-only data before them, so the same source compiles to other
+  code: `ac-decomp:check_percent_abs`'s winner scored 10/39 under bare typedefs and is
+  instruction-identical in its own context, and `ac-decomp:mPr_SetPossessionItem`'s scored a
+  flattering 5/57 that its context makes 13/59. `compile/real.ts` `scoringLadder` is where the
+  benchmark keeps this rule. A compile that did not run to completion (a killed or timed-out
+  compiler) refused nothing, so the ladder stops at it and the candidate is undecided: falling
+  through to a poorer rung would publish a host's bad minute as a score.
 
 ## 6. Never explain a discrepancy — re-run it
 

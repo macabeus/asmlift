@@ -5,47 +5,39 @@
 // throw is a `CompilerRejection`. The ranked driver (cli rank.ts) must compile the default and the
 // probes with every attempt, or the stillborn rule reads a different rejection.
 //
+// The one rung that cannot accept a candidate is a C++ row's context in the row's C fallback: C refuses
+// that text before the candidate's first token. A rung of the row's own dialect always runs.
+//
 // On the real compilers, behind an observer that records every translation unit the ladder hands
-// them. Candidate preprocessing runs `-nostdinc` with no project `-I`, so a prelude that includes a
-// project header fails on it exactly as the corpus's manifest rungs do.
+// them.
 import { decompileRankedParallel, enumerateRanked } from '@asmlift/cli/rank';
-import { processScratchDir } from '@asmlift/cli/scratch';
 import { CompilerRejection, attemptsOf } from '@asmlift/core/compiler-diagnostics';
 import { NoScorableCandidateError } from '@asmlift/core/rank';
 import { probeIndices } from '@asmlift/core/stillborn';
 import { ARMV4T_AGBCC, TOOLCHAIN_TARGETS } from '@asmlift/core/target';
-import {
-  agbccAvailable,
-  assembleTarget,
-  compileTargetAsm,
-  idoAvailable,
-  ppcDockerAvailable,
-} from '@asmlift/toolchains';
-import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { agbccAvailable, assembleTarget, compileTargetAsm, ppcDockerAvailable } from '@asmlift/toolchains';
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 
-import { failsOnOwnInclude, ladderCompile, realCompilerFor } from '../src/compile/real';
+import { ladderCompile, realCompilerFor } from '../src/compile/real';
 import type { RealCompile } from '../src/compile/types';
 import { canonicalCodegen } from '../src/toolchains';
 
-const CTX = 'struct S { s32 x; };\n';
-/** compiles in the vendored context only: the bare rung has no `struct S` */
-const SOURCE = 'void f(struct S *s) { s->x = 1; }\n';
+/** a vendored context C refuses on its own: the shape of a C++ unit's context */
+const CPP_CTX = 'class K { int k; };\nstruct S { int x; };\n';
 /** refused by every rung */
 const REFUSED = 'void f(struct S *s) { s->x = ; }\n';
 const MISSING = '#include "global.h"\n';
 
-/** `rc`, recording the translation units it is handed. */
-function observed(rc: RealCompile): { rc: RealCompile; compiled: string[] } {
-  const compiled: string[] = [];
+/** `rc`, recording the translation units it is handed and the dialect of each. */
+function observed(rc: RealCompile): { rc: RealCompile; compiled: { tu: string; language: 'c' | 'c++' }[] } {
+  const compiled: { tu: string; language: 'c' | 'c++' }[] = [];
   return {
     compiled,
     rc: {
       ...rc,
       compileCandidate(tu, sym, cflags, language) {
-        compiled.push(tu);
+        compiled.push({ tu, language });
         return rc.compileCandidate(tu, sym, cflags, language);
       },
     },
@@ -68,210 +60,116 @@ async function outcome(compile: ReturnType<typeof ladderCompile>, source: string
   }
 }
 
-/** A header file outside the compile's directory, named by its absolute path so `-nostdinc` finds it. */
-function header(text: string): string {
-  const path = join(processScratchDir('ladder-unread-'), 'found.h');
-  writeFileSync(path, text);
-  return path;
-}
+/** `o` without the attempt `label`: what a compile that skipped that rung publishes. */
+const withoutAttempt = (o: Outcome, label: string): Outcome =>
+  'labels' in o ? { ...o, labels: o.labels.filter((l) => l !== label) } : o;
 
 const COMPILE_BUDGET = 60_000;
 
-describe.skipIf(!agbccAvailable())('an agbcc ladder whose attempts are unread', () => {
+/** agbcc standing in for a C AND C++ front end: a `c++` compile drops the C++ context's class and the
+ *  candidate's linkage block (`candidateLinkage`) and compiles the rest as C, and a `c` compile is
+ *  agbcc's own, which refuses the class. */
+function agbccAsCpp(): RealCompile {
   const agbcc = realCompilerFor('agbcc');
-  const cflags = canonicalCodegen('agbcc').cflags;
-  const ladder = (prependC: string, ctxI = CTX) => {
-    const o = observed(agbcc);
-    return { ...o, compile: ladderCompile(o.rc, cflags, 'assembled', prependC, ctxI, 'c') };
+  return {
+    ...agbcc,
+    compileCandidate(tu, sym, cflags, language) {
+      const text =
+        language === 'c++'
+          ? tu
+              .replace('class K { int k; };\n', '')
+              .replace('extern "C" {\n', '')
+              .replace(/\n}\n$/, '\n')
+          : tu;
+      return agbcc.compileCandidate(text, sym, cflags, 'c');
+    },
   };
-  const inManifestRung = (compiled: string[], marker: string) =>
-    compiled.filter((tu) => tu.includes(marker) && tu.includes('void f(')).length;
+}
+
+describe.skipIf(!agbccAvailable())('an agbcc ladder whose attempts are unread', () => {
+  const cflags = canonicalCodegen('agbcc').cflags;
 
   test(
-    'skips a manifest rung that fails on its own missing include, probing that prelude once',
+    "never skips a rung of the row's own dialect, even one that fails on a missing include",
     async () => {
-      const unread = ladder(MISSING);
-      const first = await outcome(unread.compile, SOURCE, true);
-      await outcome(unread.compile, SOURCE.replace('= 1', '= 2'), true);
-      expect(unread.compiled.filter((tu) => tu.includes(MISSING) && !tu.includes('void f('))).toHaveLength(1);
-      expect(inManifestRung(unread.compiled, MISSING)).toBe(0);
-      expect(unread.compiled).toHaveLength(5);
-
-      const read = ladder(MISSING);
-      expect(first).toEqual(await outcome(read.compile, SOURCE, false));
-      expect(inManifestRung(read.compiled, MISSING)).toBe(1);
-      expect(read.compiled).toHaveLength(3);
-    },
-    COMPILE_BUDGET,
-  );
-
-  test(
-    "throws the richest rung's message and class whether the dead rung ran or not",
-    async () => {
-      const skipped = await outcome(ladder(MISSING).compile, REFUSED, true);
-      const ran = await outcome(ladder(MISSING).compile, REFUSED, false);
-      expect(ran).toMatchObject({
-        rejection: true,
-        message: expect.stringMatching(/^agbcc failed: c\.c:\d+: syntax error/),
-      });
-      expect(skipped).toEqual({
-        ...ran,
-        labels: (ran as { labels: string[] }).labels.filter((l) => l !== '+ manifest prependC (c)'),
-      });
-    },
-    COMPILE_BUDGET,
-  );
-
-  test(
-    'compiles a manifest rung whose prelude holds no include, even one that repeats the bare rung',
-    async () => {
-      const unread = ladder('');
-      const skipped = await outcome(unread.compile, REFUSED, true);
-      expect(unread.compiled).toHaveLength(3);
-      expect(skipped).toEqual(await outcome(ladder('').compile, REFUSED, false));
-    },
-    COMPILE_BUDGET,
-  );
-
-  test(
-    'compiles a manifest rung whose include is found, and scores the candidate there',
-    async () => {
-      const found = `#include "${header(CTX)}"\n`;
-      const unread = ladder(found);
-      const compiled = await outcome(unread.compile, SOURCE, true);
-      expect(inManifestRung(unread.compiled, found)).toBe(1);
-      expect(compiled).toEqual(await outcome(ladder(found).compile, SOURCE, false));
-    },
-    COMPILE_BUDGET,
-  );
-
-  test(
-    'compiles a manifest rung whose prelude fails on anything but its own missing include',
-    async () => {
-      const broken = `#include "${header(CTX)}"\nint oops(;\n`;
-      const unread = ladder(broken);
-      await outcome(unread.compile, SOURCE, true);
-      expect(inManifestRung(unread.compiled, broken)).toBe(1);
-    },
-    COMPILE_BUDGET,
-  );
-
-  test(
-    'never skips the richest rung',
-    async () => {
-      const unread = ladder(MISSING, '');
-      await outcome(unread.compile, SOURCE, true);
-      expect(inManifestRung(unread.compiled, MISSING)).toBe(1);
-    },
-    COMPILE_BUDGET,
-  );
-
-  test(
-    'reads a missing include only at the line of an include naming it',
-    () => {
-      const prelude = `#define NULL ((void *)0)\n${MISSING}`;
-      let diagnostic = '';
-      try {
-        agbcc.compileCandidate(prelude, 'asmlift_probe', cflags, 'c');
-      } catch (e) {
-        diagnostic = `${(e as Error).message}\n${(e as CompilerRejection).diagnostic}`;
-      }
-      expect(diagnostic).toMatch(/c\.c:2:\d+: fatal error: global\.h: No such file or directory/);
-      expect(failsOnOwnInclude(prelude, diagnostic)).toBe(true);
-      // the same failure, read against a prelude that includes the header on another line or not at all
-      expect(failsOnOwnInclude(`\n${prelude}`, diagnostic)).toBe(false);
-      expect(failsOnOwnInclude(prelude.replace('global.h', 'other.h'), diagnostic)).toBe(false);
-    },
-    COMPILE_BUDGET,
-  );
-
-  test('reads no include in a missing-file error that names no line', () => {
-    // cpp whose own input is gone: the shape a compile that lost its scratch file prints
-    const gone = join(processScratchDir('ladder-unread-'), 'c.i');
-    const cpp = spawnSync('arm-none-eabi-cpp', ['-nostdinc', gone], { encoding: 'utf8' });
-    expect(cpp.stderr).toContain(`fatal error: ${gone}: No such file or directory`);
-    expect(failsOnOwnInclude(`#include "${gone}"\n`, cpp.stderr)).toBe(false);
-  });
-});
-
-describe.runIf(ppcDockerAvailable('mwcc_242_81'))('a CodeWarrior ladder whose attempts are unread', () => {
-  test('skips a manifest rung that fails on its own missing include', async () => {
-    const cflags = canonicalCodegen('mwcc_242_81').cflags;
-    const prependC = '#include "dolphin.h"\n';
-    const runs: Outcome[] = [];
-    const counts: number[] = [];
-    for (const unread of [true, false]) {
-      const o = observed(realCompilerFor('mwcc_242_81'));
-      const compile = ladderCompile(o.rc, cflags, 'assembled', prependC, CTX, 'c');
-      runs.push(await outcome(compile, SOURCE, unread));
-      counts.push(o.compiled.filter((tu) => tu.includes(prependC) && tu.includes('void f(')).length);
-    }
-    expect(counts).toEqual([0, 1]);
-    expect(runs[0]).toEqual(runs[1]);
-  }, 120_000);
-
-  test("skips a rung only in the dialect it is dead in: a C++ row's C fallback compiles it", async () => {
-    // the include is dead in C++ and absent in C, where the prelude compiles
-    const cflags = canonicalCodegen('mwcc_242_81').cflags;
-    const prependC = `#ifdef __cplusplus\n${MISSING}#endif\n`;
-    const runs: Outcome[] = [];
-    const counts: { 'c++': number; c: number }[] = [];
-    for (const unread of [true, false]) {
-      const o = observed(realCompilerFor('mwcc_242_81'));
-      runs.push(await outcome(ladderCompile(o.rc, cflags, 'assembled', prependC, CTX, 'c++'), REFUSED, unread));
-      const inManifestRung = o.compiled.filter((tu) => tu.includes(prependC) && tu.includes('void f('));
-      const asCpp = inManifestRung.filter((tu) => tu.includes('extern "C"')).length;
-      counts.push({ 'c++': asCpp, c: inManifestRung.length - asCpp });
-    }
-    expect(counts).toEqual([
-      { 'c++': 0, c: 1 },
-      { 'c++': 1, c: 1 },
-    ]);
-    expect(runs[1]).toMatchObject({ rejection: true });
-    expect(runs[0]).toEqual({
-      ...runs[1],
-      labels: (runs[1] as { labels: string[] }).labels.filter((l) => l !== '+ manifest prependC (c++)'),
-    });
-  }, 120_000);
-});
-
-// IDO's lane preprocesses with the host's cpp, which throws a plain Error, so a dead rung there is a
-// transient by class and the ladder's throw has to stay one when the rung is skipped.
-describe.skipIf(!idoAvailable())('an IDO ladder whose attempts are unread', () => {
-  test(
-    'throws the same plain Error whether its dead rung ran or not',
-    async () => {
-      const cflags = canonicalCodegen('ido7.1').cflags;
       const runs: Outcome[] = [];
       const counts: number[] = [];
       for (const unread of [true, false]) {
-        const o = observed(realCompilerFor('ido7.1'));
-        runs.push(await outcome(ladderCompile(o.rc, cflags, 'assembled', MISSING, CTX, 'c'), REFUSED, unread));
-        counts.push(o.compiled.filter((tu) => tu.includes(MISSING) && tu.includes('void f(')).length);
+        const o = observed(realCompilerFor('agbcc'));
+        runs.push(await outcome(ladderCompile(o.rc, cflags, 'assembled', MISSING, 'c'), REFUSED, unread));
+        counts.push(o.compiled.filter(({ tu }) => tu.includes(MISSING) && tu.includes('void f(')).length);
       }
-      expect(counts).toEqual([0, 1]);
-      expect(runs[1]).toMatchObject({ rejection: false, message: expect.stringMatching(/^ido cc failed: /) });
+      expect(counts).toEqual([1, 1]);
       expect(runs[0]).toEqual(runs[1]);
     },
     COMPILE_BUDGET,
   );
+
+  test(
+    "skips a C++ row's context in its C fallback, probing it once, and throws what the full ladder throws",
+    async () => {
+      const runs: Outcome[] = [];
+      const inCtxAsC: number[] = [];
+      const probes: number[] = [];
+      for (const unread of [true, false]) {
+        const o = observed(agbccAsCpp());
+        const compile = ladderCompile(o.rc, cflags, 'assembled', CPP_CTX, 'c++');
+        runs.push(await outcome(compile, REFUSED, unread));
+        await outcome(compile, REFUSED.replace('s->x', 's->x '), unread);
+        const asC = o.compiled.filter(({ tu, language }) => language === 'c' && tu.includes(CPP_CTX));
+        inCtxAsC.push(asC.filter(({ tu }) => tu.includes('void f(')).length);
+        probes.push(asC.filter(({ tu }) => !tu.includes('void f(')).length);
+      }
+      expect(inCtxAsC).toEqual([0, 2]);
+      expect(probes).toEqual([1, 0]);
+      expect(runs[1]).toMatchObject({ rejection: true });
+      expect(runs[0]).toEqual(withoutAttempt(runs[1], 'vendored ctx (c)'));
+    },
+    COMPILE_BUDGET,
+  );
 });
 
-// The ranked driver over a ladder whose manifest rung is dead: the default and the probes reach that
-// rung, so the stillborn rule reads the same attempts in each of them, and every other candidate
-// skips it.
+describe.runIf(ppcDockerAvailable('mwcc_242_81'))('a CodeWarrior ladder whose attempts are unread', () => {
+  test("skips a C++ row's context in its C fallback, and only there", async () => {
+    const cflags = canonicalCodegen('mwcc_242_81').cflags;
+    const runs: Outcome[] = [];
+    const counts: { 'c++': number; c: number }[] = [];
+    for (const unread of [true, false]) {
+      const o = observed(realCompilerFor('mwcc_242_81'));
+      runs.push(await outcome(ladderCompile(o.rc, cflags, 'assembled', CPP_CTX, 'c++'), REFUSED, unread));
+      const inCtx = o.compiled.filter(({ tu }) => tu.includes(CPP_CTX) && tu.includes('void f('));
+      counts.push({
+        'c++': inCtx.filter(({ language }) => language === 'c++').length,
+        c: inCtx.filter(({ language }) => language === 'c').length,
+      });
+    }
+    expect(counts).toEqual([
+      { 'c++': 1, c: 0 },
+      { 'c++': 1, c: 1 },
+    ]);
+    expect(runs[1]).toMatchObject({ rejection: true });
+    expect(runs[0]).toEqual(withoutAttempt(runs[1], 'vendored ctx (c)'));
+  }, 120_000);
+});
+
+// The ranked driver over a ladder with a dead rung, a C++ row's context in its C fallback: the default
+// and the probes reach that rung, so the stillborn rule reads the same attempts in each of them, and
+// every other candidate skips it.
 describe.skipIf(!agbccAvailable())('the ranked driver over a ladder with a dead rung', () => {
-  const rank = async (src: string, ctxI: string) => {
+  const rank = async (src: string, ctx: string) => {
     const asm = compileTargetAsm(src, TOOLCHAIN_TARGETS.agbcc.canonicalFlags);
-    const o = observed(realCompilerFor('agbcc'));
-    const compile = ladderCompile(o.rc, canonicalCodegen('agbcc').cflags, 'assembled', MISSING, ctxI, 'c');
+    const o = observed(agbccAsCpp());
+    const ctxI = `class K { int k; };\n${ctx}`;
+    const compile = ladderCompile(o.rc, canonicalCodegen('agbcc').cflags, 'assembled', ctxI, 'c++');
     const ranked = await decompileRankedParallel('f', asm, ARMV4T_AGBCC, assembleTarget(asm), {
       jobs: 1,
       worker: () => compile,
     }).catch((e: unknown) => e);
     const candidates = enumerateRanked('f', asm, ARMV4T_AGBCC, {});
     const reachedDeadRung = candidates.flatMap((c, i) =>
-      o.compiled.some((tu) => tu.includes(MISSING) && tu.endsWith(`${c.source}\n`)) ? [i] : [],
+      o.compiled.some(({ tu, language }) => language === 'c' && tu.includes(ctxI) && tu.endsWith(`${c.source}\n`))
+        ? [i]
+        : [],
     );
     return { ranked, candidates, reachedDeadRung };
   };
@@ -302,8 +200,12 @@ describe.skipIf(!agbccAvailable())('the ranked driver over a ladder with a dead 
       expect(ranked).not.toBeInstanceOf(Error);
       const { candidates: scored, dropped, withheld } = ranked as Awaited<ReturnType<typeof decompileRankedParallel>>;
       expect(scored.length + dropped.length + withheld.length).toBe(candidates.length);
-      expect(reachedDeadRung).toEqual([0, ...probeIndices(candidates)]);
-      expect(reachedDeadRung.length).toBeLessThan(candidates.length);
+      // The dead rung comes after the whole C++ ladder, so only a candidate both C++ rungs refused
+      // reaches it: of those, the default and the probes compile it, and every other one skips it.
+      const refused = new Set(dropped.map((d) => d.variations.join('\0')));
+      const refusedAt = (i: number) => refused.has(candidates[i].variations.join('\0'));
+      expect(reachedDeadRung).toEqual([0, ...probeIndices(candidates)].filter(refusedAt));
+      expect(candidates.some((_, i) => refusedAt(i) && !reachedDeadRung.includes(i))).toBe(true);
     },
     COMPILE_BUDGET,
   );

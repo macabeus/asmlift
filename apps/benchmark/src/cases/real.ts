@@ -1,8 +1,9 @@
 // Real-project (Tier B) case provider: manifests + their VENDORED preprocessed TUs → Case[].
 // Targets compile from the frozen `.i` blobs (no project checkouts at run time) at their unit's flags, and a
-// target that is not the function the ROM holds is refused; m2c candidates score with progressively richer
-// context up to the function's own vendored context (makeRealScorer), so an output referencing project
-// globals/structs is never noncompile merely for missing context.
+// target that is not the function the ROM holds is refused; m2c candidates score in the function's own
+// vendored context first and in a context-free rung only when that context refuses them (makeRealScorer,
+// compile/real.ts scoringLadder), so an output referencing project globals/structs is never noncompile
+// merely for missing context, and an output that compiles in the context is scored where the target was built.
 //
 // PROVISIONING: both tools read the project's declarations out of the same vendored freeze —
 // asmlift the vendored symbol map (`symbols`) and its context's callee declarations (`proto`), m2c
@@ -59,7 +60,7 @@ export function realCases(filter: RealFilter = {}): Case[] {
         const ctxProto = m2cI === null ? null : m2cOwnPrototype(f.sym, f.proto, m2cI);
         // what the row's scorer and compile are built from, in one place, so the m2c cache key's
         // digest of them (`scoringContext`) cannot name a different set than the closures close over
-        const scoring = [unit.toolchain, codegen.cflags, man.tu, f.prependC ?? '', vendored.ctxI, language] as const;
+        const scoring = [unit.toolchain, codegen.cflags, man.tu, vendored.ctxI, language] as const;
         return {
           // m2cCtx rows get the vendored project context VERBATIM, plus at most the void-ness
           // `proto` already gives asmlift (m2cOwnPrototype). The row references the vendored blob
@@ -78,7 +79,14 @@ export function realCases(filter: RealFilter = {}): Case[] {
           symbols: symbols && asIfUndecompiled(symbols, f.sym),
           scorer: makeRealScorer(...scoring),
           compile: makeRealCompile(...scoring),
-          scoringContext: createHash('sha256').update(JSON.stringify(scoring)).digest('hex'),
+          // `ladder` is the closures' CODE, by hand: they score a candidate in the first rung of
+          // compile/real.ts `scoringLadder` that compiles it, so a change to what the ladder holds or
+          // the order it tries it in moves a score with every argument above unchanged, and an m2c
+          // entry keyed without it replays the old ladder's number. Bump it with such a change. It
+          // re-keys the real rows only.
+          scoringContext: createHash('sha256')
+            .update(JSON.stringify([...scoring, { ladder: 3 }]))
+            .digest('hex'),
         };
       };
       let cell: ReturnType<typeof read> | undefined;

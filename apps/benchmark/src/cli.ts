@@ -214,7 +214,7 @@ if (opts.tier !== 'both' && opts.tier !== 'synthetic' && opts.tier !== 'real') {
 
 /** The published WINNING source for one real row — but only when asmlift's outcome was actually
  *  SCORED (a declined/noncompile/failed row's stored text compiles nowhere, so it pins nothing).
- *  `bench target` replays the scoring escalation over it to recover the context rung the harness
+ *  `bench target` replays the scoring ladder over it to recover the context rung the harness
  *  used.
  *
  *  The committed artifact first, because that is what every checkout has — a user running a
@@ -612,12 +612,13 @@ switch (command) {
         }
       }
     }
-    // REAL rows are scored inside an ESCALATING context (compile/real.ts) — materialize the rung
-    // the harness actually stopped at for this row, so the generated compile command grades the
-    // candidate in the same world the benchmark did. Not always the richest: a project context
-    // can reject what bare typedefs accept (its prototype vs. an implicitly-declared call), and
-    // the row's published source is the evidence of where escalation stopped — so replay the
-    // ladder against it. (Synthetic rows have no context: they are scored bare, config stays bare.)
+    // REAL rows are scored down a LADDER of contexts (compile/real.ts) — materialize the rung the
+    // harness actually scored this row's source in, so the generated compile command grades the
+    // candidate in the same world the benchmark did. Usually the first, richest rung, but not
+    // always: a project context can reject what bare typedefs accept (its prototype vs. an
+    // implicitly-declared call), and the row's published source is the evidence of which rung
+    // compiled it — so replay the ladder against it. (Synthetic rows have no context: they are
+    // scored bare, config stays bare.)
     let ctxFile: string | undefined;
     let ctxRung = '';
     // The dialect the row's CANDIDATE was scored in, which is not the dialect its TARGET was built
@@ -632,30 +633,19 @@ switch (command) {
       const man = loadManifests().find((m) => m.project === c.project);
       if (man) {
         const { ctxI } = man.vendored(c.sym);
-        const prependC = man.functions.find((f) => f.sym === c.sym)?.prependC ?? '';
         const source = publishedAsmliftSource(rowId);
-        const ladder = scoringLadder(man.tu, prependC, ctxI, c.sym);
+        const ladder = scoringLadder(man.tu, ctxI, c.sym);
         // Address-cast macro defines the published source NAMES. Every rung needs them (the
         // scoring compile prepends them too), and the reproduction context must carry them or
         // the published script cannot build the source the benchmark published.
         const symbols = man.symbolsFor(moduleOf(c.addr));
         const macros = source && symbols ? macroDefinesUsedBy(symbols, source) : '';
         // Only a SCORED row's source pins a rung. declined/noncompile/failed rows have no source
-        // that compiles anywhere (a marker stub, an error string), so replaying would just burn
-        // three compiles to land on the richest rung — take it directly.
+        // that compiles anywhere (a marker stub, an error string), so replaying would just burn a
+        // compile per rung (and per dialect) to land on the richest rung — take it directly.
         const picked = source
-          ? resolveScoringPrelude(
-              c.toolchain.id,
-              c.codegen.cflags,
-              man.tu,
-              prependC,
-              ctxI,
-              c.sym,
-              source,
-              c.language,
-              macros,
-            )
-          : { rung: richestRung(man.tu, ladder), language: c.language };
+          ? resolveScoringPrelude(c.toolchain.id, c.codegen.cflags, man.tu, ctxI, c.sym, source, c.language, macros)
+          : { rung: richestRung(ladder), language: c.language };
         ctxRung = picked.rung.name;
         ctxLanguage = picked.language;
         // a C++ unit's candidate that only compiled as C: the command keeps the unit's `-lang=c++`
@@ -679,7 +669,7 @@ switch (command) {
         c.tier === 'real' ? `, the flags of ${c.unit}` : ''
       }${elf ? ' + symbol-map ELF' : ''}${
         symbolsFile ? ' + authored symbol map' : ''
-      }${ctxFile ? ` + scoring context (escalation rung: ${ctxRung})` : ''})`,
+      }${ctxFile ? ` + scoring context (ladder rung: ${ctxRung})` : ''})`,
     );
     break;
   }

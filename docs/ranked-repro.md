@@ -47,8 +47,9 @@ The harness never reads the project's `.s` and never runs the project's `decomp.
   committed. Same function, different text: `.L3` labels against a branch back to the symbol,
   `.gcc2_compiled.`/`.size` against `thumb_func_start`, and in the split file the inter-function pad
   spelled as an instruction.
-- **The compile path differs.** Real rows are compiled inside `compile/real.ts`'s vendored-context
-  escalation ladder — bare typedefs, then the manifest's `prependC`, then the vendored `ctx.i` —
+- **The compile path differs.** Real rows are compiled inside `compile/real.ts`'s scoring
+  ladder — on an assembled row the vendored `ctx.i` where the row has one, then bare
+  typedefs; on a unit row the unit's own context first —
   at THE ROW'S OWN codegen flags, the ones its project's build compiles that unit with. That file
   says so in its own header: _"The target and every candidate compile at the row's codegen flags
   (`Case.codegen`)."_ The project's
@@ -180,7 +181,7 @@ number away from the row. What CI re-runs for every function is the script, not 
 
 Into `<dir>` it writes `target.o` (the harness's own target object, content-cached), a `decomp.yaml`
 whose compile command **is the benchmark's toolchain invocation**, and ONE frozen scoring context —
-the escalation rung the row's published source stops at, or, on an unscored row, the richest rung
+the ladder rung the row's published source compiles in, or, on an unscored row, the richest rung
 (see "What this vehicle does NOT reproduce", below). Its last stdout line names the rung it picked;
 there is no `[score]` on any of them. It does not write the input `.s`, because that is the row's
 `targetAsm` — so take it from the row (or just run `bench repro`, above). A symbol-fed row also gets
@@ -344,8 +345,8 @@ prices the run it is refusing from the row's own count AND ITS OWN TIER. Scoring
 and the two tiers do not compile the same thing: `synthetic:sizebound:agbcc`'s 800 take **48 s
 cold** (10 s warm, 60 ms each), while `kleod:CountCollectedGems:agbcc`'s 5,952 took **518 s and
 483 s** on two cold runs (85 ms each, both reproducing the published `171/387`) — a real candidate
-escalates through up to three preludes in `compile/real.ts`, a synthetic one through a single small
-prelude; one rate for both under-prices the real tier by ~35%, on the row the refusal's own example
+climbed a ladder of up to three preludes in `compile/real.ts` when this was measured, a synthetic one
+a single small prelude; one rate for both under-prices the real tier by ~35%, on the row the refusal's own example
 is. So the limit is ~2 minutes of synthetic scoring, `CountCollectedGems` is ~8 minutes — a
 `--force` worth typing, not an hour — and `LoadBGTilemapData`'s 225,792 is a five-hour run;
 `--enumerate` is the answer at THAT size, and note the guard is checked after the pre-count
@@ -376,16 +377,26 @@ this. When you need to quote a number a reader can re-derive from a published ar
 ### What this vehicle does NOT reproduce: your CHANGED asmlift
 
 The materialized context is pinned to **the published winner**, not to the ladder. The harness runs
-the escalation ladder **per candidate** (`compile/real.ts`, `makeRealCompile` — first rung that
+the scoring ladder **per candidate** (`compile/real.ts`, `makeRealCompile` — first rung that
 compiles wins, for every candidate in the fan); `bench target` replays that ladder once, against the
 row's published source, and freezes the single rung it lands on (`compile/real.ts`'s
-`resolveScoringPrelude`, called from `cli.ts`).
-`kleod:StrCpy:agbcc` freezes rung 1 — a **161-byte** `ctx.i` of six typedefs — while the row's
-vendored context is 28 KB of project types.
+`resolveScoringPrelude`, called from `cli.ts`). A rung whose compile did not run to completion (a
+killed or timed-out compiler) makes `bench target` fail and say so rather than freeze the rung after
+it, as the harness's own ladder stops there instead of scoring the candidate in a poorer world.
+An assembled row's ladder opens on its vendored context, so a published source that compiles there
+freezes the whole vendored context — the world the target was built in — and the reproduction then
+grades every candidate in it, as the harness grades a candidate that compiles there.
 
-So a candidate your change makes asmlift emit that names a project type or global (`bool8`,
-`gEntityArray`, a `struct`) **noncompiles here and would have been scored by the harness**: the fan
-size, and therefore the `[ranked]` line, can differ from the harness's at the same commit. The
+So on such a row — almost every one — the drift is a candidate your change makes asmlift emit that the
+vendored context REFUSES (it defines a type the context already defines, or declares a callee
+against the context's prototype): it **noncompiles there and would have been scored by the harness** in a
+context-free rung, which the harness falls back to for that candidate alone. The rarer row is the
+other way round: a published source the vendored context refused was scored in a context-free rung
+and freezes that rung — bare typedefs, a fraction of the context's size —
+so there a candidate that names a project type or global (`bool8`, `gEntityArray`, a `struct`)
+noncompiles and would have been scored by the harness in the vendored context, which it tries first
+for every candidate. Either way the fan size, and therefore the `[ranked]` line, can differ from the
+harness's at the same commit. The
 vehicle is faithful to the row as published, and drifts from the harness exactly as your change
 starts working. Confirm a moved row with `pnpm bench run --tier real --only <sym>`, whose cost is
 the ROW's own and spans three orders of magnitude across this tier — ask `pnpm bench baseline <sym>`
@@ -395,10 +406,11 @@ command is wrong by more than an order of magnitude at both ends of the tier.
 And on an **unscored** row it is not "the rung this row stopped at" at all: only `match`/`nonmatch`
 rows have a source that pins a rung, so for anything `declined`/`noncompile`/`failed` the caller
 falls back to the **richest** rung unconditionally (`cli.ts`, `publishedAsmliftSource` → `undefined`
-→ `ladder[ladder.length - 1]`) — **123 of the 421 real rows (29%)**, and the archetypal
-`/attribute-function` target. `real.ts`'s own comment says that fallback "is wrong whenever
-escalation stopped earlier, because a richer context can REJECT what a poorer one accepts". The
-stdout line names the rung either way and never says which case you are in.
+→ `richestRung`, the vendored or unit context) — **123 of the 421 real rows (29%)**, and the archetypal
+`/attribute-function` target. That is the rung the harness tries first, but `real.ts`'s own comment
+says the fallback is wrong for a candidate the context refuses, "because a richer context can REJECT
+what a poorer one accepts". The stdout line names the rung either way and never says which case you
+are in.
 
 Everything below — the checkout, the variation set, the loader, the cache, the flags — is part of both
 numbers. Pick the vehicle first, then read the rest.

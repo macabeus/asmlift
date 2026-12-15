@@ -87,8 +87,9 @@ a rule spelled twice is a rule with two chances to be lost:
 3. Read the asm and the current asmlift output side by side. Get the target `.o` and a working dir
    with `pnpm bench target <row-id> --out <dir>` so you can iterate without the full harness — but
    that is step 1 of the row's generated script, not the reproduction: no `[score]`, no input `.s`,
-   and ONE frozen context rung where the harness escalates per candidate, so a candidate your
-   change emits that names a project type can noncompile here and still be scored by the harness.
+   and ONE frozen context rung where the harness walks its scoring ladder per candidate, so a
+   candidate your change emits that the frozen vendored context refuses can noncompile here and
+   still be scored by the harness in a context-free rung.
    Reproduce with the row's own script (`pnpm bench repro <sym|id> --run`) and confirm a moved row
    with `pnpm bench run --tier real --only <sym>`; see "The VEHICLE is part of the number" in
    [`docs/ranked-repro.md`](../../docs/ranked-repro.md).
@@ -175,8 +176,9 @@ symbol map), so it is comparable with the published row rather than with a check
 
 A fan over 2,000 candidates is refused rather than scored (`--force` overrides): that is a compile
 each, and the refusal quotes the row's own price at its own TIER'S measured per-candidate rate,
-which is higher on a real row than a synthetic one because a real candidate escalates through up to
-three preludes where a synthetic one is a single small prelude. Both rates are rows of
+which was measured higher on a real row than a synthetic one when a real candidate could pay up to
+three compiles (the assembled ladder then opened on bare typedefs; it now opens on the vendored
+context, so the real rate is a likely overstatement, `run/price.ts`). Both rates are rows of
 `docs/bench-cost.md` §1. **Ask `pnpm bench baseline <sym>` for the fan before you type `--force`**:
 it prints `fan=N rank=Ns` off the artifact in seconds, and those fans move fast —
 `kleod:CountCollectedGems:agbcc` was 5,952 when this paragraph was written and had grown to 9,192
