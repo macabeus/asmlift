@@ -465,13 +465,24 @@ describe('what this lowering cannot carry out refuses', () => {
     );
   });
 
-  // `float g(int); float f(int a) { return g(a + 1); }` and `void g(float); void f(float x) { g(x); }`:
-  // the float stays in $f0 or $f12 across the call, and the caller names no FPU register.
+  // A callee's declared float travels in $f0 or $f12 (frontend/call-plan.ts `lower`), and this
+  // fixture's integer reads around the call contradict each declaration: the v0 it adds 1 to is
+  // destroyed by a call returning in $f0, a double return reaches a function computing in no stated
+  // precision, the $f12 the call reads is argument 1 beside the a0 this function also reads, and a
+  // double after an integer travels in general words, which o32 lowering does not model.
   test.each([
-    ['return a float', { params: ['s32'], returns: 'float' }, /'g' is declared to return float/],
-    ['return a double', { params: ['s32'], returns: 'const double' }, /'g' is declared to return const double/],
-    ['take a float', { params: ['float'], returnsVoid: true }, /'g' is declared to take float as its parameter 1/],
-    ['take a double second', { params: ['s32', 'double'] }, /'g' is declared to take double as its parameter 2/],
+    ['return a float', { params: ['s32'], returns: 'float' }, /v0 is read on a path where a call has destroyed it/],
+    [
+      'return a double',
+      { params: ['s32'], returns: 'const double' },
+      /the return of 'g' is declared double, and this function computes in no stated precision/,
+    ],
+    ['take a float', { params: ['float'], returnsVoid: true }, /a0 and \$f12 both carry argument slot 0/],
+    [
+      'take a double second',
+      { params: ['s32', 'double'] },
+      /its parameter 2 is 'double' after an argument that is not floating, which this ABI passes in general argument words/,
+    ],
   ])('a callee declared to %s', (_what, g, message) => {
     expect(lift(DELAY_ARG, [[8, 'R_MIPS_26', 'g']], { g }, MIPS_IDO)).toThrow(message);
     expect(lift(DELAY_ARG, [[8, 'R_MIPS_26', 'g']], { g }, MIPS_GCC)).toThrow(message);
@@ -491,7 +502,7 @@ describe('what this lowering cannot carry out refuses', () => {
     ).toThrow(/v0 is read on a path where a call has destroyed it/);
   });
 
-  test('a call in a function that uses the FPU', () => {
+  test('an undeclared call in a function that uses the FPU', () => {
     const body = [
       '0:\taddiu\tsp,sp,-24',
       '4:\tsw\tra,16(sp)',
@@ -503,7 +514,7 @@ describe('what this lowering cannot carry out refuses', () => {
       '1c:\taddiu\tsp,sp,24',
     ];
     expect(lift(body, [[0xc, 'R_MIPS_26', 'g']], {}, MIPS_IDO)).toThrow(
-      /'add\.s' at 0x8 uses the FPU and 'jal' at 0xc makes a call — the floating-point registers a call reads/,
+      /\$f12 may hold a float argument of 'g', which nothing declares with a typed parameter list, at 0xc/,
     );
   });
 

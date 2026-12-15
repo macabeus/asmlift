@@ -21,17 +21,23 @@ export class VerifyError extends Error {}
 
 /** A call hands a float only to a parameter its callee is declared to take a `double` or a `float`
  *  in — the operands the frontend names in `FLOATS_ATTR`, at that width — and returns one only where
- *  its callee is declared to return a `float` (`floatReturn`), as that single. */
+ *  its callee is declared to return a floating type (`floatReturn`), as that float. A float of no
+ *  stated precision (`T.fUnstated`), which C spells `float`, crosses as a `float` does: an FPU
+ *  frontend reads one where the function's own instructions state no precision
+ *  (frontend/call-plan.ts `lower`). */
 function floatsDeclared(op: Op): boolean {
   const at = floatOperands(op);
+  const is = (t: IrType, width: number) =>
+    typeEquals(t, width === 64 ? T.f64() : T.f32()) || (width === 32 && typeEquals(t, T.fUnstated()));
   return (
     op.opcode === 'call' &&
     op.results.every(
-      (r) => r.type.kind !== 'float' || (op.attrs.floatReturn === 'float' && typeEquals(r.type, T.f32())),
+      (r) =>
+        r.type.kind !== 'float' ||
+        (op.attrs.floatReturn === 'float' && is(r.type, 32)) ||
+        (op.attrs.floatReturn === 'double' && is(r.type, 64)),
     ) &&
-    op.operands.every(
-      (o, i) => o.type.kind !== 'float' || (at.has(i) && typeEquals(o.type, at.get(i) === 64 ? T.f64() : T.f32())),
-    )
+    op.operands.every((o, i) => o.type.kind !== 'float' || (at.has(i) && is(o.type, at.get(i)!)))
   );
 }
 

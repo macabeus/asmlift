@@ -256,7 +256,9 @@ export interface TargetDescription {
    *
    *  `calleeSaved` are the float registers a function must hand back as it found them, keyed as
    *  `argRegs` (an even register for an o32 pair): its prologue saves one to a frame slot before the
-   *  body names it, which `refuseFloatFrameSlot` (frontend/fpu.ts) tells from a float local. o32:
+   *  body names it and restores it before it returns, which the frontends read as that save
+   *  (frontend/ppc.ts `saveFpr`, frontend/mips.ts `emitFpMemory`) and `refuseFloatFrameSlot`
+   *  (frontend/fpu.ts) tells from a float local. A float kept across a call lives in one. o32:
    *  `$f20`..`$f30`, the even halves (IDO 7.1 and gcc 2.7.2 `sdc1 $f20,K(sp)`); PowerPC EABI:
    *  `f14`..`f31` (mwcc `stfd f31,K(r1)` beside `psq_st`).
    *

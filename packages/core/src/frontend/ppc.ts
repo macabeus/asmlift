@@ -1562,14 +1562,13 @@ function liftOnce(
   });
 
   const fpu = target.fpu;
-  // A CALL IN A FUNCTION THAT COMPUTES ON FLOATS refuses — at the float instruction, so a refusal
-  // the stream reaches first keeps its own reason: which FPRs a callee destroys, which it reads as
-  // float arguments and which it returns in are all unmodelled, so a float live across a call — or
-  // handed to one in f1 — would resolve to a value the callee overwrote or be dropped. Both scans
-  // read the blocks the entry reaches: a `bl` on no path makes no call.
+  // A CALL IN A FUNCTION THAT NAMES THE FPU'S FILE asks its callee's declaration which FPRs it reads
+  // and returns in (frontend/call-plan.ts `lower`): a float argument is read from its declared home,
+  // a float return defines f1, every caller-saved FPR is destroyed (`clobberedByCall`), and a call
+  // whose declaration does not state its FPRs refuses where a float may be its argument. The scan
+  // reads the blocks the entry reaches: an instruction on no path names nothing.
   const reached = blocks.flatMap((b) => b.body);
-  // A register save routine is no call: it moves only the registers it saves (`saveRoutine`).
-  const callInsn = reached.find((ins) => ins.mnemonic === 'bl' && !saveRoutineOf(target, ins));
+  const namesFpu = reached.some((ins) => ins.ops.some(isFpKey));
 
   // THE LIVE-IN MODEL is the register half only (this frontend claims no frame partition): a
   // def-less read of a register the ABI passes no argument in, and that the prologue saved or the
@@ -1593,8 +1592,24 @@ function liftOnce(
     ? { home: 'integer', declared: false }
     : returnHomeRule(ownDeclared ? ownDeclarationOf(name, prototypes, contextOwnProto) : undefined);
   const floatReturn = homeRule.home === 'float';
+  // A callee-saved FPR's reload from the slot an `stfd` of it filled through r1 is its restore, which
+  // states no precision the function computes in (`restoreFpr`): mwcc saves and restores f31 with
+  // `stfd`/`lfd` in a function computing in single. One the decode does not take as a restore falls to
+  // the float load, which then refuses a precision the function does not state (`fpMemoryOp`).
+  const fprSaveForms = new Set(
+    reached.flatMap((ins) =>
+      ins.mnemonic === 'stfd' && fpu?.calleeSaved.includes(ins.ops[0] ?? '') && parseMem(ins.ops[1] ?? '').base === 'r1'
+        ? [ins.ops[0]]
+        : [],
+    ),
+  );
+  const restoresFpr = (ins: Instr) =>
+    ins.mnemonic === 'lfd' && fprSaveForms.has(ins.ops[0] ?? '') && parseMem(ins.ops[1] ?? '').base === 'r1';
   const fpType = declaredPrecision(
-    fpPrecision(reached, (m) => FP_ARITH[m]?.width ?? FP_MEMORY[m]?.width ?? (FP_CROSSINGS.has(m) ? null : undefined)),
+    fpPrecision(
+      reached.filter((ins) => !restoresFpr(ins)),
+      (m) => FP_ARITH[m]?.width ?? FP_MEMORY[m]?.width ?? (FP_CROSSINGS.has(m) ? null : undefined),
+    ),
     ownDeclared ? ownDeclarationOf(name, prototypes, contextOwnProto) : undefined,
   );
   const liveIns = registerLiveIns(
@@ -1883,6 +1898,12 @@ function liftOnce(
   // Each reload (`lwz`, `lmw`, restore routine) that restores a save, and the registers it restores:
   // a save holds only while every path restores it after its last write (`refuseSavedRegisterLeaks`).
   const restoredBy = new Map<Instr, ReadonlySet<string>>();
+  // THE CALLEE-SAVED FPRs THE PROLOGUE SAVES (`fpu.calleeSaved`), by the entry offset of each slot,
+  // with the form that saved it: mwcc stores the double with `stfd fN,K(r1)` and, on gekko, the
+  // paired single's second half with `psq_st fN,K+8(r1),0,0` (`saveFpr`). Each reload of one
+  // (`restoreFpr`) is a restore, recorded with the GPRs' in `fprRestoredBy` for the leak check.
+  const fprSaves = new Map<number, { reg: string; form: 'stfd' | 'psq' }>();
+  const fprRestoredBy = new Map<Instr, ReadonlySet<string>>();
   // AN INCOMING STACK WORD HAS ONE NAME, `@sarg<k>`, for its loads and its stores: the EABI passes
   // integer argument word k >= 8 at entry r1 + 8 + 4(k - 8), in the caller's parameter area past
   // its back chain and link-register save word (`corpus/probe-mwcc-frame.c`, `in9`/`in10`). A read
@@ -2628,9 +2649,9 @@ function liftOnce(
       if (asmData === undefined) {
         fail(`${at}, whose bytes are in the object's data, which this lift was not given`);
       }
-      // worded apart from the naming policy's sentence: what refuses here is the call or the
-      // precision, so the decline is the float ABI's and not the pool's
-      refuseCrossingUnmodelled(ins, `reads a float literal out of the constant pool ('${entry.sym}'),`);
+      // worded apart from the naming policy's sentence: what refuses here is the precision, so the
+      // decline is the float ABI's and not the pool's
+      refuseCrossingUnmodelled(ins);
       const read = readConstantSymbol(asmData!, entry.sym, bytes);
       const literal = constantLiteral(fpType, bytes, read, target.compilerBehaviors);
       if ('refused' in literal) {
@@ -2739,10 +2760,10 @@ function liftOnce(
     // its `laddr`. A frame SLOT outside that area is not memory here — the integer word there is a
     // slot value (`frameStore`) — and a float in one declines rather than be read through the stack
     // pointer (frontend/fpu.ts `refuseFloatFrameSlot`, which tells a callee-saved FPR's save apart).
-    // An access the address refuses keeps that reason; one it admits refuses beside a call
-    // (`callInsn`), as an arithmetic op does: a float loaded into f1 is the callee's argument, a float
-    // stored from f1 after it is the callee's return, and neither is modelled — the load would be
-    // dropped and the store would read the caller's f1.
+    // An access the address refuses keeps that reason. Beside a call, a float loaded into f1 is the
+    // callee's argument where its declaration says so, and one stored from f1 after it is the callee's
+    // return where it says so (frontend/call-plan.ts `lower`); otherwise the load refuses at the call,
+    // and the store's read of the destroyed f1 refuses at the end of the lift.
     const fpMemory = (ins: Instr, mnem: string, d: string, s: string): void => {
       const m = FP_MEMORY[mnem];
       if (fpu === undefined || !isFpKey(d)) {
@@ -2762,13 +2783,6 @@ function liftOnce(
         return;
       }
       const { base, off } = memOperand(ins, s, m.bytes);
-      if (callInsn) {
-        throw new PpcUnsupportedError(
-          `cannot lift '${name}': '${ins.mnemonic}' moves a float and '${callInsn.mnemonic}' at ` +
-            `0x${callInsn.addr.toString(16)} makes a call — the floating-point registers a call reads, returns ` +
-            `in and destroys are not modelled`,
-        );
-      }
       if (m.kind === 'store') {
         ops.push(
           fpMemoryOp(name, fpType, {
@@ -2800,20 +2814,51 @@ function liftOnce(
       }
       return v;
     };
-    // A compare, a conversion and a pool literal (`poolLiteral`) refuse beside a call (`callInsn`),
-    // and in a function its own declaration puts in both precisions (`declaredPrecision`): none
-    // states a precision itself. `does` is what the instruction does, for the sentence.
-    const refuseCrossingUnmodelled = (ins: Instr, does = 'computes on a float') => {
-      if (callInsn) {
-        throw new PpcUnsupportedError(
-          `cannot lift '${name}': '${ins.mnemonic}' ${does} and '${callInsn.mnemonic}' at ` +
-            `0x${callInsn.addr.toString(16)} makes a call — the floating-point registers a call reads, returns ` +
-            `in and destroys are not modelled`,
-        );
-      }
+    // A compare, a conversion and a pool literal (`poolLiteral`) refuse in a function its own
+    // declaration puts in both precisions (`declaredPrecision`): none states a precision itself.
+    const refuseCrossingUnmodelled = (ins: Instr) => {
       if (fpType === null) {
         refuseBothPrecisions(name, ins.mnemonic);
       }
+    };
+    // A CALLEE-SAVED FPR'S SAVE AND RESTORE (`fprSaves`). A store of a callee-saved FPR outside the
+    // local area that nothing before it in this function defined is the prologue saving the caller's
+    // value: `stfd f31,16(r1)` and, on gekko, `psq_st f31,24(r1),0,0` (mwcc 2.4.2, `float fckeep(float
+    // a){ return a * gf(3); }`, which keeps `a` in f31 across the call). It emits nothing; the
+    // register is then the function's own, and a call preserves it (`clobberedByCall` does not list
+    // it). A reload of the same slot into the same register in the same form restores the caller's
+    // value, which no C value names: a read of it refuses (`restored`), and every path must restore it
+    // after its last write (`refuseSavedRegisterLeaks`). Only the unquantized form (`,0,0`, GQR0) of
+    // the paired single is read as one: another quantizes the half it moves. Anything else through
+    // such a slot keeps the frame-slot refusal (frontend/fpu.ts `refuseFloatFrameSlot`).
+    const fprSaveSlot = (ins: Instr, reg: string, mem: string): number | undefined =>
+      fpu !== undefined &&
+      fpu.calleeSaved.includes(reg) &&
+      parseMem(mem).base === 'r1' &&
+      inLocalArea(ins, mem, 8) === undefined
+        ? entryOffset(ins, mem)
+        : undefined;
+    const saveFpr = (ins: Instr, reg: string, mem: string, form: 'stfd' | 'psq'): boolean => {
+      const off = fprSaveSlot(ins, reg, mem);
+      if (off === undefined || ssa.hasReachingDef(reg, bi) || fprSaves.has(off)) {
+        return false;
+      }
+      refuseMixedSlot(ins, mem, off, 'save');
+      refuseMixedSlot(ins, mem, off + 4, 'save');
+      fprSaves.set(off, { reg, form });
+      return true;
+    };
+    const restoreFpr = (ins: Instr, reg: string, mem: string, form: 'stfd' | 'psq'): boolean => {
+      const off = fprSaveSlot(ins, reg, mem);
+      const saved = off === undefined ? undefined : fprSaves.get(off);
+      if (saved === undefined || saved.reg !== reg || saved.form !== form) {
+        return false;
+      }
+      fprRestoredBy.set(ins, new Set([reg]));
+      const caller = mkValue(T.unk(32));
+      nonValues.set(caller, { kind: 'restored', reg, addr: ins.addr });
+      writeVar(reg, bi, caller);
+      return true;
     };
     // ONE BIT of an `mfcr` copy, as the 0/1 it is: bit `n` counts from the most significant, four to
     // a field (`lt`, `gt`, `eq`, `so`). `rlwinm rD,r0,K,31,31` rotates bit K-1 to the bottom and
@@ -2991,6 +3036,16 @@ function liftOnce(
             bi,
             read,
             write,
+            ...(fpu === undefined
+              ? {}
+              : {
+                  fpu: {
+                    read: (r: string) => readReg(r, bi),
+                    write: (r: string, v: Value) => writeVar(r, bi, v),
+                    type: fpType,
+                    inUse: namesFpu,
+                  },
+                }),
             // a pending `@ha` half and a table base are no argument
             placeholders,
             parked,
@@ -3776,9 +3831,27 @@ function liftOnce(
         case 'lfs':
         case 'lfd':
         case 'stfs':
+          if (mnem === 'lfd' && restoreFpr(ins, d, s, 'stfd')) {
+            break;
+          }
           fpMemory(ins, mnem, d, s);
           break;
+        case 'psq_st':
+        case 'psq_l':
+          if (
+            ins.ops.length === 4 &&
+            ins.ops[2] === '0' &&
+            ins.ops[3] === '0' &&
+            (mnem === 'psq_st' ? saveFpr(ins, d, s, 'psq') : restoreFpr(ins, d, s, 'psq'))
+          ) {
+            break;
+          }
+          emitOpaqueDest(ins);
+          break;
         case 'stfd': {
+          if (isFpKey(d) && saveFpr(ins, d, s, 'stfd')) {
+            break;
+          }
           const held = isFpKey(d) && fpu !== undefined ? readReg(d, bi) : undefined;
           // a FLOAT the FPR holds is a double stored (`fpMemory`); an integer word is fctiwz's
           if (held?.type.kind === 'float') {
@@ -3816,13 +3889,6 @@ function liftOnce(
           if (rc || fpu === undefined || ins.ops.length === 0 || !ins.ops.every(isFpKey)) {
             emitOpaqueDest(ins);
             break;
-          }
-          if (callInsn) {
-            throw new PpcUnsupportedError(
-              `cannot lift '${name}': '${ins.mnemonic}' computes on a float and '${callInsn.mnemonic}' at ` +
-                `0x${callInsn.addr.toString(16)} makes a call — the floating-point registers a call reads, returns ` +
-                `in and destroys are not modelled`,
-            );
           }
           if (fpType === null) {
             refuseBothPrecisions(name, ins.mnemonic);
@@ -4014,6 +4080,19 @@ function liftOnce(
     // a call preserves every callee-saved register, and a restore routine is a restore
     (ins, r) => !ins.mnemonic.startsWith('b') && mayWriteGpr(ins, r),
     restoredBy,
+  );
+  // …and every callee-saved FPR the prologue saved (`fprSaves`), which a call preserves too; a paired
+  // single's store moves no register
+  refuseSavedRegisterLeaks(
+    name,
+    blocks.map((b) => ({
+      instrs: [...b.body, ...(b.branch ? [b.branch] : [])],
+      returns: b.synthReturn === true || (b.branch !== null && (isReturn(b.branch) || isCondReturn(b.branch))),
+    })),
+    preds,
+    new Set([...fprSaves.values()].map((x) => x.reg)),
+    (ins, r) => !ins.mnemonic.startsWith('b') && !ins.mnemonic.startsWith('psq_st') && mayWriteGpr(ins, r),
+    fprRestoredBy,
   );
   returnUntouchedArg();
   // What f1 holds at each return, and, where `readFloatHome` says f1 is read at each return, that

@@ -1,0 +1,388 @@
+// The floating-point registers a call reads, returns in, destroys and preserves, for a callee whose
+// declaration states them (frontend/call-plan.ts `lower`, proto.ts `fpuCallArgs`): a float argument
+// in its declared home, a float return defining the FPU's return register, every caller-saved FPR
+// destroyed (`clobberedByCall`), and a callee-saved FPR kept across the call, its prologue save read
+// as a save (frontend/ppc.ts `saveFpr`, frontend/mips.ts `emitFpMemory`). And the shapes that must
+// still refuse: a call whose declaration does not state its FPRs, with a float that may be its
+// argument (pikmin's `act__17TaiRotatingActionFR4Teki` loaded one into f1 and would have lifted
+// `g(a1, a1)`), and a read of the FPU's return register past such a call (`*p = gf(1)` would have
+// stored a minted float parameter). Every listing is the compiler's own, at the synthetic tier's
+// flags, renumbered from 0. Toolchain-free.
+import { describe, expect, test } from 'vitest';
+
+import { parseAsmData } from '../src/frontend/asmdata';
+import { decompile } from '../src/pipeline';
+import type { FnProto } from '../src/proto';
+import { MIPS_GCC, MIPS_IDO, PPC_MWCC, type TargetDescription } from '../src/target';
+import { run } from './float-interp';
+
+/** A PowerPC listing from its instructions: a `bl SYM` gets its `R_PPC_REL24`. */
+const ppcBody = (sym: string, lines: string[]) =>
+  lines
+    .map((l, i) => {
+      const at = (i * 4).toString(16);
+      const call = /^bl (\w+)$/.exec(l);
+      return call
+        ? `${at.padStart(4)}:\tbl      ${at} <${sym}+0x${at}>\n\t\t\t${at}: R_PPC_REL24\t${call[1]}\n`
+        : `${at.padStart(4)}:\t${l.replace(/^(\S+) /, (_m, mn: string) => mn.padEnd(8))}\n`;
+    })
+    .join('');
+const objdump = (sym: string, body: string) => `00000000 <${sym}>:\n${body}`;
+/** A MIPS listing from its instructions, and the object data relocating each `jal SYM`. */
+const mipsBody = (sym: string, lines: string[]) => {
+  const relocs: string[] = [];
+  const text = lines
+    .map((l, i) => {
+      const at = i * 4;
+      const call = /^jal (\w+)$/.exec(l);
+      if (call) {
+        relocs.push(`${at.toString(16).padStart(8, '0')} ${'R_MIPS_26'.padEnd(18)}${call[1]}`);
+        return `${at.toString(16).padStart(4)}:\tjal\t0 <${sym}>\n`;
+      }
+      return `${at.toString(16).padStart(4)}:\t${l.replace(' ', '\t')}\n`;
+    })
+    .join('');
+  const callees = [...new Set(lines.flatMap((l) => /^jal (\w+)$/.exec(l)?.[1] ?? []))];
+  const asmData = parseAsmData(
+    '',
+    ['RELOCATION RECORDS FOR [.text]:', 'OFFSET   TYPE              VALUE', ...relocs].join('\n'),
+    [
+      'SYMBOL TABLE:',
+      '00000000 l    d  .text\t00000040 .text',
+      `00000000 g     F .text\t00000040 ${sym}`,
+      ...callees.map((r) => `00000000       O *UND*\t00000004 ${r}`),
+    ].join('\n'),
+    true,
+  );
+  return { text, asmData };
+};
+const lift = (sym: string, body: string, target: TargetDescription, prototypes: Record<string, FnProto>) =>
+  decompile(sym, objdump(sym, body), target, { prototypes }).source;
+const liftMips = (sym: string, lines: string[], target: TargetDescription, prototypes: Record<string, FnProto>) => {
+  const { text, asmData } = mipsBody(sym, lines);
+  return decompile(sym, objdump(sym, text), target, { prototypes, asmData }).source;
+};
+
+// mwcc 2.4.2, `-O4,p -fp hard`:
+//   void g(float); float gf(int); float h(float, int, float);
+//   void fcdarg(float *p){ g(p[2]); }
+//   void fcdret(float *p){ *p = gf(1); }
+//   float fckeep(float a){ return a * gf(3); }
+//   float fcmix(int i, float a, float b){ return h(a + b, i, a); }
+const FCDARG = ppcBody('fcdarg', [
+  'stwu r1,-16(r1)',
+  'mflr r0',
+  'stw r0,20(r1)',
+  'lfs f1,8(r3)',
+  'bl g',
+  'lwz r0,20(r1)',
+  'mtlr r0',
+  'addi r1,r1,16',
+  'blr',
+]);
+const FCDRET = ppcBody('fcdret', [
+  'stwu r1,-16(r1)',
+  'mflr r0',
+  'stw r0,20(r1)',
+  'stw r31,12(r1)',
+  'mr r31,r3',
+  'li r3,1',
+  'bl gf',
+  'stfs f1,0(r31)',
+  'lwz r0,20(r1)',
+  'lwz r31,12(r1)',
+  'mtlr r0',
+  'addi r1,r1,16',
+  'blr',
+]);
+const FCKEEP = ppcBody('fckeep', [
+  'stwu r1,-32(r1)',
+  'mflr r0',
+  'stw r0,36(r1)',
+  'stfd f31,16(r1)',
+  'psq_st f31,24(r1),0,0',
+  'fmr f31,f1',
+  'li r3,3',
+  'bl gf',
+  'fmuls f1,f31,f1',
+  'psq_l f31,24(r1),0,0',
+  'lwz r0,36(r1)',
+  'lfd f31,16(r1)',
+  'mtlr r0',
+  'addi r1,r1,32',
+  'blr',
+]);
+const FCMIX = ppcBody('fcmix', [
+  'stwu r1,-16(r1)',
+  'mflr r0',
+  'fmr f0,f1',
+  'stw r0,20(r1)',
+  'fadds f1,f0,f2',
+  'fmr f2,f0',
+  'bl h',
+  'lwz r0,20(r1)',
+  'mtlr r0',
+  'addi r1,r1,16',
+  'blr',
+]);
+// each function's own declaration too, as a context states it: without one, PowerPC's return home is
+// undecided and its r3, which the float-returning call destroyed, is read and refuses
+const PROTOS: Record<string, FnProto> = {
+  g: { params: ['float'], returnsVoid: true },
+  gf: { params: ['int'], returns: 'float' },
+  h: { params: ['float', 'int', 'float'], returns: 'float' },
+  fckeep: { params: ['float'], returns: 'float' },
+  fcmix: { params: ['int', 'float', 'float'], returns: 'float' },
+};
+const own = (sym: string, p: FnProto) => ({ ...PROTOS, [sym]: p });
+
+describe('PowerPC: a declared callee states the FPRs its call reads and returns in', () => {
+  test('a float argument is read from its declared home', () => {
+    expect(lift('fcdarg', FCDARG, PPC_MWCC, own('fcdarg', { params: ['float *'], returnsVoid: true }))).toBe(
+      'void fcdarg(float *a0) {\n    g(a0[2]);\n}\n',
+    );
+  });
+
+  test('a float return defines f1, and a store of it is the call', () => {
+    expect(lift('fcdret', FCDRET, PPC_MWCC, own('fcdret', { params: ['float *'], returnsVoid: true }))).toBe(
+      'void fcdret(float *a0) {\n    *a0 = gf(1);\n}\n',
+    );
+  });
+
+  // f1 and f2 by float index, r3 by integer index: the EABI counts them apart
+  test('floats and words interleave in the declared order', () => {
+    expect(lift('fcmix', FCMIX, PPC_MWCC, PROTOS)).toBe(
+      'float fcmix(s32 a0, float a1, float a2) {\n    return h(a1 + a2, a0, a1);\n}\n',
+    );
+  });
+
+  test('a value kept in callee-saved f31 is read back across the call', () => {
+    expect(lift('fckeep', FCKEEP, PPC_MWCC, PROTOS)).toBe('float fckeep(float a0) {\n    return a0 * gf(3);\n}\n');
+  });
+
+  test('a double return into a function computing in single refuses: no conversion is modelled', () => {
+    expect(() => lift('fckeep', FCKEEP, PPC_MWCC, { ...PROTOS, gf: { params: ['int'], returns: 'double' } })).toThrow(
+      /the return of 'gf' is declared double, and this function computes in float/,
+    );
+  });
+
+  test('a long double parameter has no home and refuses', () => {
+    expect(() =>
+      lift('fcdarg', FCDARG, PPC_MWCC, { ...PROTOS, g: { params: ['long double'], returnsVoid: true } }),
+    ).toThrow(/declared 'long double', which has no floating-point home here/);
+  });
+});
+
+describe('PowerPC: what a declaration does not state still refuses', () => {
+  // FPUL3's first silent wrong: undeclared, the load into f1 would be a discarded read and the call
+  // would lose its argument.
+  test('a float loaded into f1 ahead of an undeclared call refuses', () => {
+    expect(() => lift('fcdarg', FCDARG, PPC_MWCC, { fcdarg: { params: ['float *'], returnsVoid: true } })).toThrow(
+      /f1 may hold a float argument of 'g', which nothing declares with a typed parameter list, at 0x10/,
+    );
+  });
+
+  // FPUL3's second: undeclared, the store would read f1 as a minted float parameter.
+  test('a store of f1 past an undeclared call refuses, and mints no parameter', () => {
+    const protos = { fcdret: { params: ['float *'], returnsVoid: true } } as Record<string, FnProto>;
+    expect(() => lift('fcdret', FCDRET, PPC_MWCC, protos)).toThrow(
+      /f1 is read on a path where a call has destroyed it/,
+    );
+    // …and without the function's own declaration, f1 at the call may be its own float argument
+    expect(() => lift('fcdret', FCDRET, PPC_MWCC, {})).toThrow(/f1 may hold a float argument of 'gf'/);
+  });
+
+  test('a count states no FPR, and a variadic declaration states none past its fixed words', () => {
+    expect(() =>
+      lift('fcdarg', FCDARG, PPC_MWCC, {
+        ...own('fcdarg', { params: ['float *'], returnsVoid: true }),
+        g: { params: 1 },
+      }),
+    ).toThrow(/f1 may hold a float argument of 'g'/);
+    expect(() =>
+      lift('fcdarg', FCDARG, PPC_MWCC, {
+        ...own('fcdarg', { params: ['float *'], returnsVoid: true }),
+        g: { variadicParams: [], returnsVoid: true },
+      }),
+    ).toThrow(/f1 may hold a float argument of 'g'/);
+  });
+
+  // `float fk0(float a){ float t = a * a; g0(); return t + a; }` kept in f0, which the callee may
+  // destroy: compiled code keeps it in f31, so this is hand asm, and the read refuses.
+  test('a float kept in caller-saved f0 across a call refuses', () => {
+    const body = ppcBody('fk0', [
+      'stwu r1,-16(r1)',
+      'mflr r0',
+      'stw r0,20(r1)',
+      'fmuls f0,f1,f1',
+      'bl g0',
+      'fadds f1,f0,f1',
+      'lwz r0,20(r1)',
+      'mtlr r0',
+      'addi r1,r1,16',
+      'blr',
+    ]);
+    expect(() =>
+      lift('fk0', body, PPC_MWCC, {
+        g0: { params: [], returnsVoid: true },
+        fk0: { params: ['float'], returns: 'float' },
+      }),
+    ).toThrow(/f0 is read on a path where a call has destroyed it/);
+  });
+
+  test('a callee-saved FPR saved and never restored refuses', () => {
+    const noRestore = ppcBody('fckeep', [
+      'stwu r1,-32(r1)',
+      'mflr r0',
+      'stw r0,36(r1)',
+      'stfd f31,16(r1)',
+      'psq_st f31,24(r1),0,0',
+      'fmr f31,f1',
+      'li r3,3',
+      'bl gf',
+      'fmuls f1,f31,f1',
+      'lwz r0,36(r1)',
+      'mtlr r0',
+      'addi r1,r1,32',
+      'blr',
+    ]);
+    expect(() => lift('fckeep', noRestore, PPC_MWCC, PROTOS)).toThrow(
+      /the write to saved f31 at 0x14 reaches a return with no restore of f31 after it/,
+    );
+  });
+
+  test('a quantized paired-single store is no save', () => {
+    const quantized = FCKEEP.replace('psq_st  f31,24(r1),0,0', 'psq_st  f31,24(r1),0,1');
+    expect(() => lift('fckeep', quantized, PPC_MWCC, PROTOS)).toThrow(/psq_st/);
+  });
+});
+
+// The same five functions on IDO 7.1 (`-O2 -mips2 -32`) and gcc 2.7.2 (`-O2 -mips2 -G0`).
+describe('MIPS o32: a declared callee states $f12/$f14 and $f0', () => {
+  const FCDARG_O32 = [
+    'addiu sp,sp,-24',
+    'sw ra,20(sp)',
+    'jal g',
+    'lwc1 $f12,8(a0)',
+    'lw ra,20(sp)',
+    'addiu sp,sp,24',
+    'jr ra',
+    'nop',
+  ];
+  const FCDRET_GCC = [
+    'addiu sp,sp,-24',
+    'sw ra,20(sp)',
+    'sw s0,16(sp)',
+    'move s0,a0',
+    'jal gf',
+    'li a0,1',
+    'swc1 $f0,0(s0)',
+    'lw ra,20(sp)',
+    'lw s0,16(sp)',
+    'jr ra',
+    'addiu sp,sp,24',
+  ];
+  const FCKEEP_GCC = [
+    'addiu sp,sp,-32',
+    'sw ra,16(sp)',
+    'sdc1 $f20,24(sp)',
+    'mov.s $f20,$f12',
+    'jal gf',
+    'li a0,3',
+    'mul.s $f0,$f20,$f0',
+    'lw ra,16(sp)',
+    'ldc1 $f20,24(sp)',
+    'jr ra',
+    'addiu sp,sp,32',
+  ];
+
+  test('a float argument is read from $f12, in the jal delay slot', () => {
+    expect(liftMips('fcdarg', FCDARG_O32, MIPS_IDO, own('fcdarg', { params: ['float *'], returnsVoid: true }))).toBe(
+      'void fcdarg(float *a0) {\n    g(a0[2]);\n}\n',
+    );
+  });
+
+  test('a float return defines $f0', () => {
+    expect(liftMips('fcdret', FCDRET_GCC, MIPS_GCC, own('fcdret', { params: ['float *'], returnsVoid: true }))).toBe(
+      'void fcdret(float *a0) {\n    *a0 = gf(1);\n}\n',
+    );
+  });
+
+  test('a value kept in callee-saved $f20 is read back across the call', () => {
+    expect(liftMips('fckeep', FCKEEP_GCC, MIPS_GCC, PROTOS)).toBe(
+      'float fckeep(float a0) {\n    return a0 * gf(3);\n}\n',
+    );
+  });
+
+  test('undeclared, the argument load and the result store refuse', () => {
+    expect(() =>
+      liftMips('fcdarg', FCDARG_O32, MIPS_IDO, { fcdarg: { params: ['float *'], returnsVoid: true } }),
+    ).toThrow(/\$f12 may hold a float argument of 'g'/);
+    expect(
+      () => liftMips('fcdret', FCDRET_GCC, MIPS_GCC, { fcdret: { params: ['float *'], returnsVoid: true } }),
+      // the destroyed $f0 resolves to the entry's, which no argument fills: refused before `finish`
+      // would name the call
+    ).toThrow(/\$f0 is read before this function writes it, and no floating-point argument arrives there/);
+  });
+
+  // o32 passes a float that follows an integer in general words, which is not modelled
+  test('a float after an integer argument refuses: o32 passes it in a general register', () => {
+    expect(() =>
+      liftMips('fcdarg', FCDARG_O32, MIPS_IDO, {
+        ...own('fcdarg', { params: ['float *'], returnsVoid: true }),
+        g: { params: ['int', 'float'], returnsVoid: true },
+      }),
+    ).toThrow(/is '?float'? after an argument that is not floating, which this ABI passes in general argument words/);
+  });
+
+  test('$f20 saved and never restored refuses', () => {
+    const noRestore = FCKEEP_GCC.map((l) => (l === 'ldc1 $f20,24(sp)' ? 'nop' : l));
+    expect(() => liftMips('fckeep', noRestore, MIPS_GCC, PROTOS)).toThrow(
+      /the write to saved \$f20 at 0xc reaches a return with no restore of \$f20 after it/,
+    );
+  });
+});
+
+// A NaN-AWARE HOST DIFFERENTIAL of each new shape: the lifted tree run against the source it came
+// from, the callee modelled as a host function, over values that include NaN, the infinities and a
+// negative zero. A float argument dropped, a return minted or a kept value read stale would each
+// change an answer here, where no byte score sees it.
+describe('the lifted calls compute what the source computes', () => {
+  const VALUES = [0, -0, 1, -1.5, 3.25e7, 1e-38, Infinity, -Infinity, NaN].map(Math.fround);
+  const same = (a: number, b: number) => Object.is(Math.fround(a), Math.fround(b));
+  const sfnOf = (sym: string, body: string, target: TargetDescription, prototypes: Record<string, FnProto>) =>
+    decompile(sym, objdump(sym, body), target, { prototypes }).sfn;
+
+  test('fckeep: a * gf(3), the kept a read after the call', () => {
+    const sfn = sfnOf('fckeep', FCKEEP, PPC_MWCC, PROTOS);
+    for (const r of VALUES) {
+      for (const a of VALUES) {
+        const got = run(sfn, [a], { gf: { ty: 'f', f: () => r } });
+        expect(same(got, Math.fround(a * r)), `fckeep(${a}) with gf = ${r}`).toBe(true);
+      }
+    }
+  });
+
+  test('fcmix: h(a + b, i, a), each argument in its declared place', () => {
+    const sfn = sfnOf('fcmix', FCMIX, PPC_MWCC, PROTOS);
+    for (const a of VALUES) {
+      for (const b of VALUES) {
+        const seen: number[][] = [];
+        run(sfn, [7, a, b], {
+          h: {
+            ty: 'f',
+            f: (...args: number[]) => {
+              seen.push(args);
+              return 0;
+            },
+          },
+        });
+        expect(seen.length).toBe(1);
+        expect(
+          same(seen[0][0], Math.fround(a + b)) && seen[0][1] === 7 && same(seen[0][2], a),
+          `fcmix(7, ${a}, ${b})`,
+        ).toBe(true);
+      }
+    }
+  });
+});

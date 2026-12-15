@@ -439,7 +439,11 @@ describe('callDeclarations.plan for a callee declared void', () => {
 });
 
 describe('callDeclarations.plan for a callee declared with a float', () => {
-  test('refuses one where the target passes floats in its FPU', () => {
+  // its float travels in the FPU's homes (proto.ts `fpuCallArgs`): a float return is `f1` or `$f0`,
+  // which the call writes and no longer destroys, and the general word it would have filled is
+  // destroyed like any other; a float parameter is no general word on PowerPC, and on o32 it shadows
+  // the words it takes
+  test('plans one where the target passes floats in its FPU, each in its home', () => {
     const NONE: CallLowering = {
       pairs: false,
       memoryReturn: false,
@@ -454,17 +458,18 @@ describe('callDeclarations.plan for a callee declared with a float', () => {
       NONE,
       fail,
     );
-    expect(() => calls.plan('r')).toThrow(
-      "cannot lift 'f': 'r' is declared to return float, which comes back in f1 — the floating-point registers a " +
-        'call passes and returns in are not modelled',
-    );
-    expect(() => calls.plan('p')).toThrow(
-      "cannot lift 'f': 'p' is declared to take volatile double as its parameter 2, which travels in the FPU's " +
-        'registers — the floating-point registers a call passes and returns in are not modelled',
-    );
+    const r = calls.plan('r');
+    expect(r.returns).toEqual({ kind: 'float', precision: 'float' });
+    expect(r.widths).toEqual([32]);
+    expect(r.clobbers).toContain('r3');
+    expect(r.clobbers).not.toContain('f1');
+    const p = calls.plan('p');
+    expect(p.widths).toEqual([32]);
+    expect(p.fpuArgs).toEqual([{ param: 1, reg: 'f1', precision: 'double' }]);
+    expect(p.fpuDecided).toBe(true);
   });
 
-  test('refuses one declared through the floating typedefs every project declares', () => {
+  test('plans one declared through the floating typedefs every project declares', () => {
     const O32: CallLowering = {
       pairs: false,
       memoryReturn: false,
@@ -479,12 +484,12 @@ describe('callDeclarations.plan for a callee declared with a float', () => {
       O32,
       fail,
     );
-    expect(() => calls.plan('r')).toThrow(
-      /^cannot lift 'f': 'r' is declared to return f32, which comes back in \$f0 — /,
-    );
-    expect(() => calls.plan('p')).toThrow(
-      /^cannot lift 'f': 'p' is declared to take const f64 as its parameter 1, which travels in the FPU's registers — /,
-    );
+    expect(calls.plan('r').returns).toEqual({ kind: 'float', precision: 'float' });
+    const p = calls.plan('p');
+    expect(p.fpuArgs).toEqual([{ param: 0, reg: '$f12', precision: 'double' }]);
+    // the double in $f12 shadows a0:a1, which the call reads nothing from
+    expect(p.shadow).toBe(2);
+    expect(p.widths).toEqual([32, 32]);
   });
 
   test('plans one where the target passes floats in general registers', () => {

@@ -87,6 +87,9 @@ export function recognizeFloatHelpers(fn: Fn, target: TargetDescription, self?: 
   const use = (v: Value, by: Op | null) => users.set(v, [...(users.get(v) ?? []), by]);
   const helperOf = (op: Op) => (op.opcode === 'call' ? lookupHelper(table, String(op.attrs.target)) : undefined);
   const sidesOf = (op: Op) => floatSidesOf(helperOf(op)!);
+  // An ordinary call's floats are bits in integer words only where the target has no FPU: one with an
+  // FPU passes and returns them in its own registers, already floats (frontend/call-plan.ts `lower`).
+  const softFloat = target.fpu === undefined;
   for (const block of fn.blocks) {
     for (const op of block.ops) {
       op.results.forEach((r) => def.set(r, op));
@@ -103,10 +106,10 @@ export function recognizeFloatHelpers(fn: Fn, target: TargetDescription, self?: 
         )
       ) {
         sites.push(op);
-      } else if (!helper && op.opcode === 'call' && floatOperands(op).size > 0) {
+      } else if (!helper && op.opcode === 'call' && softFloat && floatOperands(op).size > 0) {
         consumers.set(op, floatOperands(op));
       }
-      if (!helper && op.opcode === 'call' && typeof op.attrs.floatReturn === 'string') {
+      if (!helper && op.opcode === 'call' && softFloat && typeof op.attrs.floatReturn === 'string') {
         returners.set(op, op.attrs.floatReturn);
       }
       if (op.opcode === 'call' && op.attrs[UNDECLARED_CALLEE] === true && typeof op.attrs.target === 'string') {
