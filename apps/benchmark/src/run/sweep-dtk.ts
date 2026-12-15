@@ -166,6 +166,77 @@ export function dtkObjdump(root: string, env: NodeJS.ProcessEnv = process.env): 
   return existsSync(own) ? own : undefined;
 }
 
+/** How one object is read, one code section at a time.
+ *
+ *  A CodeWarrior unit gets one `.text` per part, every one named `.text` and starting at address 0
+ *  (Animal Crossing: 197 objects, 11,378 of its 20,271 functions), so the whole object's disassembly
+ *  labels several functions at one address and a name-keyed cut can read another part's bytes. Each
+ *  section is therefore read from a copy of the object holding that section alone
+ *  (`sectionScopedObject`, the CLI's own seam) — which finds the section by a function NAME, so each
+ *  section is scoped through a function whose name no other code section of the object defines.
+ *
+ *  A name two sections define (a `static` in two parts) is kept apart by its section in the id. A
+ *  section with no name of its own to scope by, or a name defined twice in ONE section, cannot be
+ *  cut soundly: those functions are listed in `unscopable` with why, and recorded as `unsplit`. A
+ *  single-code-section object is read whole, as the real tier reads a row's (`scopeBy` undefined). */
+export interface SectionRead {
+  section: number;
+  /** the function name `sectionScopedObject` scopes this section by; undefined: read the object whole */
+  scopeBy?: string;
+  functions: { fn: ObjFunction; id: string }[];
+}
+
+export function sectionPlan(
+  unit: string,
+  codeSections: readonly number[],
+  functions: readonly ObjFunction[],
+): { reads: SectionRead[]; unscopable: { fn: ObjFunction; id: string; reason: string }[] } {
+  const sectionsOf = new Map<string, Set<number>>();
+  const timesIn = new Map<string, number>();
+  for (const f of functions) {
+    sectionsOf.set(f.name, (sectionsOf.get(f.name) ?? new Set()).add(f.section));
+    timesIn.set(`${f.section}\0${f.name}`, (timesIn.get(`${f.section}\0${f.name}`) ?? 0) + 1);
+  }
+  // unique per record, since a comparison keys on the id: the section when two sections define the
+  // name, and the offset too when one section defines it twice
+  const idOf = (f: ObjFunction): string =>
+    timesIn.get(`${f.section}\0${f.name}`)! > 1
+      ? dtkId(unit, `${f.name}@${f.section}+0x${f.value.toString(16)}`)
+      : sectionsOf.get(f.name)!.size > 1
+        ? dtkId(unit, `${f.name}@${f.section}`)
+        : dtkId(unit, f.name);
+  const reads: SectionRead[] = [];
+  const unscopable: { fn: ObjFunction; id: string; reason: string }[] = [];
+  const multi = codeSections.length > 1;
+  for (const section of codeSections) {
+    const here = functions.filter((f) => f.section === section);
+    if (here.length === 0) {
+      continue;
+    }
+    const scopeBy = multi ? here.find((f) => sectionsOf.get(f.name)!.size === 1)?.name : undefined;
+    if (multi && scopeBy === undefined) {
+      for (const fn of here) {
+        unscopable.push({
+          fn,
+          id: idOf(fn),
+          reason: `code section ${section} defines no function name that another code section does not, so no copy of it can be scoped by name`,
+        });
+      }
+      continue;
+    }
+    const read: SectionRead = { section, ...(scopeBy !== undefined ? { scopeBy } : {}), functions: [] };
+    for (const fn of here) {
+      if (timesIn.get(`${section}\0${fn.name}`)! > 1) {
+        unscopable.push({ fn, id: idOf(fn), reason: `code section ${section} defines ${fn.name} twice` });
+      } else {
+        read.functions.push({ fn, id: idOf(fn) });
+      }
+    }
+    reads.push(read);
+  }
+  return { reads, unscopable };
+}
+
 /** A sweep id for one function of one unit. The unit is in it because REL modules repeat names
  *  (every Mario Party 4 minigame has its own `REL/executor`). */
 export const dtkId = (unit: string, sym: string): string => `dtk:${unit}:${sym}`;

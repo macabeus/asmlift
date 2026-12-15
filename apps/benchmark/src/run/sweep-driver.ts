@@ -24,15 +24,19 @@
 // complete base tree for this purpose.
 //
 // THE HAZARD THIS SHAPE HAS, said out loud: the base tree's modules are loaded into a process whose
-// entry came from the head tree. Nothing static crosses at runtime (see the imports below — `node:`
-// only; the rest are `import type`, which is erased), so there is no shared module instance to
-// contaminate; what CAN cross is an environment variable, and
+// entry came from the head tree. Nothing static crosses at runtime (see the imports below — `node:`,
+// `sweep-dtk.ts`, and the cli package's ELF section reader and scratch directories, all of which
+// import only `node:` themselves and are the METHOD `--dtk` reads a project's objects by, the same
+// on both sides; the rest are `import type`, which is erased), so there is no shared module instance
+// to contaminate; what CAN cross is an environment variable, and
 // both sides inherit the same one deliberately, because a toolchain that resolves on one side and
 // not the other is a difference this command must NOT attribute to the code.
+import { sectionScopedObject } from '@asmlift/cli/elf-section';
+import { withScratchDir } from '@asmlift/cli/scratch';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative } from 'node:path';
 
 import type { VendoredManifest } from '../cases/manifests';
 import type { SweepRecord } from './sweep';
@@ -45,6 +49,7 @@ import {
   emptyDtkCensus,
   objectFunctions,
   readDtkUnits,
+  sectionPlan,
   unitFlags,
   withinSymbol,
 } from './sweep-dtk';
@@ -674,32 +679,51 @@ async function collectDtk(
     if (listing.codeSections.length > 1) {
       census.multiSection++;
       census.multiSectionFunctions += fns.length;
-      for (const f of fns) {
-        unlifted(dtkId(u.name, f.name), {
-          cls: 'unsplit',
-          reason: `${u.targetPath} holds ${listing.codeSections.length} code sections`,
-        });
-      }
-      continue;
     }
-    const obj = join(project, u.targetPath);
-    const text = execFileSync(objdump, [...DTK_DISASM_FLAGS, obj], { encoding: 'utf8', maxBuffer: 1 << 28 });
-    for (const f of fns) {
-      const id = dtkId(u.name, f.name);
-      let asm: string;
-      try {
-        const cut = withinSymbol(scope.functionDisassembly(text, f.name), f.value + f.size, f.value);
-        census.cutAtSize += cut.dropped > 0 ? 1 : 0;
-        asm = m.scrub.scrubObjectHeader(cut.text);
-      } catch (e) {
-        unlifted(id, { cls: 'unsplit', reason: firstLine(e) });
-        continue;
-      }
-      const runs = mapModesFor(sel.mapModes, false, () =>
-        m.evalAsmlift.rankOptionsFor(tc, codegen, obj, f.name, undefined, undefined, undefined, undefined, undefined),
-      );
-      record(id, runs, f.name, asm, codegen.target, sel.fan === true);
+    const plan = sectionPlan(u.name, listing.codeSections, fns);
+    for (const { id, reason } of plan.unscopable) {
+      unlifted(id, { cls: 'unsplit', reason });
     }
+    const whole = join(project, u.targetPath);
+    // A section is read from a copy holding it alone, written to a scratch directory the read
+    // releases: never beside the project's object, which is the checkout's build.
+    withScratchDir('asmlift-sweep-dtk-', (dir) => {
+      for (const read of plan.reads) {
+        let obj = whole;
+        if (read.scopeBy !== undefined) {
+          obj = join(dir, `s${read.section}`, basename(whole));
+          mkdirSync(dirname(obj), { recursive: true });
+          writeFileSync(obj, sectionScopedObject(bytes, read.scopeBy)!);
+        }
+        const text = execFileSync(objdump, [...DTK_DISASM_FLAGS, obj], { encoding: 'utf8', maxBuffer: 1 << 28 });
+        for (const { fn: f, id } of read.functions) {
+          let asm: string;
+          try {
+            const cut = withinSymbol(scope.functionDisassembly(text, f.name), f.value + f.size, f.value);
+            census.cutAtSize += cut.dropped > 0 ? 1 : 0;
+            asm = m.scrub.scrubObjectHeader(cut.text);
+          } catch (e) {
+            unlifted(id, { cls: 'unsplit', reason: firstLine(e) });
+            continue;
+          }
+          const scoped = obj;
+          const runs = mapModesFor(sel.mapModes, false, () =>
+            m.evalAsmlift.rankOptionsFor(
+              tc,
+              codegen,
+              scoped,
+              f.name,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+            ),
+          );
+          record(id, runs, f.name, asm, codegen.target, sel.fan === true);
+        }
+      }
+    });
   }
   console.error(dtkCensusLine(project, objdump, census));
 }
