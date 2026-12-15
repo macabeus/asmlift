@@ -983,3 +983,69 @@ describe('artifactRowIds reads the row ids without parsing the artifact', () => 
     expect(artifactRowIds('/no/such/dir')).toBeUndefined();
   });
 });
+
+describe('each record says what kind of answer it is', () => {
+  // MEASURED DEFECT. A dtk project's `asm/*.s` is GNU-as text, and the PowerPC frontend reads objdump
+  // output, so every such file came back as an annotated stub: `diag` 1, `marks` 1, no reason —
+  // indistinguishable in the record from a function the decompiler read and declined. Three
+  // PowerPC held-out sweeps compared "0 moved" over records like that and measured no decompiler.
+  const GNU_AS = [
+    '.include "macros.inc"',
+    '.section .text, "ax"',
+    '',
+    '.fn f, global',
+    '/* 00 */ blr',
+    '.endfn f',
+    '',
+  ].join('\n');
+  const OBJDUMP = [
+    '',
+    'f.o:     file format elf32-powerpc',
+    '',
+    '',
+    'Disassembly of section .text:',
+    '',
+    '00000000 <f>:',
+    '   0:\tblr',
+    '',
+  ].join('\n');
+
+  it('classes a GNU-as .s handed to an objdump frontend as input-shape, and an objdump listing as lifted', async () => {
+    const { collect } = await import('../src/run/sweep-driver');
+    const { REPO_ROOT } = await import('../src/config');
+    const root = processScratchDir('sweep-cls-');
+    writeFileSync(join(root, 'f.s'), GNU_AS);
+    const shape = await collect(REPO_ROOT, { tiers: [], mapModes: ['nomap'], asmDir: root, toolchain: 'mwcc_242_81' });
+    expect(shape).toHaveLength(1);
+    expect(shape[0]).toMatchObject({ cls: 'input-shape', diag: 1 });
+    expect(shape[0].reason).toMatch(/^cannot lift: input looks like GNU-as assembly text/);
+
+    rmSync(join(root, 'f.s'));
+    writeFileSync(join(root, 'f.s'), OBJDUMP);
+    const lifted = await collect(REPO_ROOT, { tiers: [], mapModes: ['nomap'], asmDir: root, toolchain: 'mwcc_242_81' });
+    expect(lifted[0]).toMatchObject({ cls: 'lifted', diag: 0, marks: 0 });
+    expect(lifted[0].reason).toBeUndefined();
+  });
+
+  it('tells a frontend that never saw the function from a decompiler that declined it', async () => {
+    const { liftClass } = await import('../src/run/sweep-driver');
+    expect(liftClass([], 0)).toBe('lifted');
+    expect(liftClass([{ reason: "symbol 'g' not found in the disassembly (symbols present: f)" }], 1)).toBe(
+      'input-shape',
+    );
+    expect(liftClass([{ reason: 'cannot lift: input looks like GNU-as assembly text (…)' }], 1)).toBe('input-shape');
+    expect(liftClass([{ reason: 'unsupported instruction: psq_l' }], 1)).toBe('decline');
+    // a marker with no diagnostic is still not a clean lift
+    expect(liftClass([], 1)).toBe('decline');
+  });
+
+  it('compares the class and the reason, so a decline whose text moved is named', () => {
+    expect(FIELDS).toContain('cls');
+    expect(FIELDS).toContain('reason');
+    const d = compareSweeps(
+      [rec({ id: 'x', mapMode: 'nomap', cls: 'decline', reason: 'a' })],
+      [rec({ id: 'x', mapMode: 'nomap', cls: 'decline', reason: 'b' })],
+    );
+    expect(d.moved[0].fields).toEqual([{ field: 'reason', from: 'a', to: 'b' }]);
+  });
+});

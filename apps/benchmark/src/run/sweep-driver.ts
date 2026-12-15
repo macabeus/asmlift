@@ -66,6 +66,40 @@ export interface SweepSelection {
   reverse?: boolean;
 }
 
+/** What kind of answer one record is — `SweepRecord.cls`.
+ *
+ *  - `lifted`: no diagnostic and no `ASMLIFT_ERROR` marker.
+ *  - `input-shape`: the text never reached a decompiler: the frontend refused its FORMAT (GNU-as text
+ *    handed to an objdump reader), or the symbol is not in it. This is a fact about how the sweep fed
+ *    the function, not about the decompiler, so a population made of these measures nothing.
+ *  - `decline`: the decompiler read the function and declined some or all of it.
+ *  - `threw`: the lift threw past annotate mode.
+ *  - `unit-compiler-unknown`: a dtk unit compiled by a compiler asmlift has no target for. Counted,
+ *    never lifted, and never mapped onto a neighbouring build.
+ *  - `unsplit`: a dtk object the sweep could not cut into this function's own text (`reason` says
+ *    why: a code section it cannot scope, or a symbol objdump prints no label for).
+ *  - `unmeasured`: nothing was lifted here; `skipped` says why (toolchain, build). */
+export type RecordClass =
+  'lifted' | 'input-shape' | 'decline' | 'threw' | 'unit-compiler-unknown' | 'unsplit' | 'unmeasured';
+
+/** The refusals that say the INPUT was the wrong shape for the frontend, rather than that the
+ *  decompiler declined it: core `frontend/format.ts` `assertInputFormat` and `frontend/disasm.ts`
+ *  `sliceSymbol`. Matched on the message because the driver imports nothing from the tree it drives
+ *  (see the header), and both sides of a comparison are classified by this one table. */
+export const INPUT_SHAPE_REFUSALS: readonly RegExp[] = [
+  /^cannot lift: input looks like /,
+  /^symbol '[^']*' not found in the disassembly/,
+];
+
+/** The class of a lift that returned (`threw` is decided by the caller, which saw the throw). */
+export function liftClass(diagnostics: readonly { reason: string }[], marks: number): RecordClass {
+  if (diagnostics.length === 0 && marks === 0) {
+    return 'lifted';
+  }
+  const first = diagnostics[0]?.reason ?? '';
+  return INPUT_SHAPE_REFUSALS.some((r) => r.test(first)) ? 'input-shape' : 'decline';
+}
+
 const sha = (s: string): string => createHash('sha1').update(s).digest('hex').slice(0, 12);
 const firstLine = (e: unknown): string =>
   String(e instanceof Error ? e.message : e)
@@ -397,9 +431,15 @@ export async function collect(root: string, sel: SweepSelection): Promise<SweepR
         rec.src = sha(d.source);
         rec.len = d.source.length;
         rec.diag = d.diagnostics.length;
-        rec.marks = (d.source.match(/ASMLIFT_ERROR/g) ?? []).length;
+        const marks = (d.source.match(/ASMLIFT_ERROR/g) ?? []).length;
+        rec.marks = marks;
+        rec.cls = liftClass(d.diagnostics, marks);
+        if (rec.cls !== 'lifted' && d.diagnostics.length > 0) {
+          rec.reason = firstLine(d.diagnostics[0].reason);
+        }
       } catch (e) {
         rec.threw = firstLine(e);
+        rec.cls = 'threw';
       }
       if (sel.fan) {
         if (!fanAllowed) {
@@ -461,7 +501,7 @@ export async function collect(root: string, sel: SweepSelection): Promise<SweepR
   for (const c of sel.reverse === true ? [...cases].reverse() : cases) {
     if (!c.toolchain.available()) {
       for (const mapMode of sel.mapModes) {
-        out.push({ id: c.id, mapMode, skipped: 'toolchain' });
+        out.push({ id: c.id, mapMode, skipped: 'toolchain', cls: 'unmeasured' });
       }
       continue;
     }
@@ -473,7 +513,7 @@ export async function collect(root: string, sel: SweepSelection): Promise<SweepR
       // over a truncated prefix must not look complete, and one unbuildable row must not end a
       // 1,062-row sweep.
       for (const mapMode of sel.mapModes) {
-        out.push({ id: c.id, mapMode, skipped: 'build' });
+        out.push({ id: c.id, mapMode, skipped: 'build', cls: 'unmeasured' });
       }
       continue;
     }

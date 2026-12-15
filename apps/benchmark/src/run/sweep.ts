@@ -68,7 +68,7 @@ import { readWorktreeArtifact, rekeyToCurrent } from '../report/committed';
 import { TOOLCHAINS } from '../toolchains';
 import { type AdmissionRequest, PEAK_BYTES } from './admission';
 import { estimatedScoreTime, recordedRankRates, secondsPerCandidate } from './price';
-import { MAP_MODES, type SweepSelection, TREE_MODULES } from './sweep-driver';
+import { MAP_MODES, type RecordClass, type SweepSelection, TREE_MODULES } from './sweep-driver';
 
 /** One row, one map mode, in one tree. Every field is a fact a hand rig recorded, and the set is
  *  closed on purpose: a sweep whose payload each round extends is a rig with a stable filename,
@@ -98,6 +98,14 @@ export interface SweepRecord {
   marks?: number;
   /** the first line of what the lift threw, when it did */
   threw?: string;
+  /** WHAT KIND OF ANSWER this record is (`RecordClass`): lifted, refused for the SHAPE of its input,
+   *  declined by the decompiler, threw, or never lifted and why. The counts above cannot say it: a
+   *  GNU-as `.s` handed to an objdump frontend comes back as an annotated stub, `diag` 1 and `marks`
+   *  1, exactly like a function the decompiler read and declined — and a sweep of nothing but such
+   *  stubs compared "0 moved" over three PowerPC projects while measuring no decompiler at all. */
+  cls?: RecordClass;
+  /** the first diagnostic's reason (or the refusal's), first line, when the record is not `lifted` */
+  reason?: string;
   /** `--fan` only: how many candidates enumeration produced (`enumerateRanked`) */
   fan?: number;
   /** `--fan` only: sha1/12 over (variations, source) pairs IN ENUMERATION ORDER, each name `/`-joined. Ordered and not
@@ -132,6 +140,8 @@ export const FIELDS = [
   'diag',
   'marks',
   'threw',
+  'cls',
+  'reason',
   'fan',
   'fanHash',
   'fanSourceHash',
