@@ -657,19 +657,24 @@ restores: mwcc `stfd f31,K(r1)` + `psq_st f31,K+8(r1),0,0` (restored by `psq_l` 
 read as a save by the one save model the general registers use (`frontend/ppc.ts` and
 `frontend/mips.ts` `saveInto`/`restoreFrom`), its slot 8 bytes wide and keyed by the form that filled
 it, where it stores a callee-saved FPR still holding the caller's value through the stack pointer;
-it emits nothing. A restore must reload the slot its register was saved into, in that form; a
-restored value is never read, and a write to a saved register, general or FPU, that reaches a return
-with no restore after it refuses (`refuseSavedRegisterLeaks`).
+it emits nothing. A save over a word another save already holds (a `stw` over the second half of an
+`stfd` save) refuses at that save. A restore must reload the slot its register was saved into, in that
+form; a restored value is never read, and a write to a saved register, general or FPU, that reaches a
+return with no restore after it refuses (`refuseSavedRegisterLeaks`). The paired single holds only ps0,
+as a single: its save counts only beside a double save of the same register, and its `psq_l` is a
+write, so the double's reload must come after it.
 The restore's `lfd`/`ldc1` states no precision. Rows: `fcdarg`, `fcdret`, `fckeep` and `fcund` on
 mwcc_242_81, mwcc_233_163n, mwcc_247_107, ido7.1, gcc2.7.2 and gcc2.7.2kmc; `test/fpu-call.test.ts`
 pins each shape and its NaN-aware host differential.
 
 What still refuses, each under its own reason: a float that may be the argument of a call nothing
 declares with a typed parameter list (an undeclared callee, a count, a variadic one, an indirect
-call), wherever an FPU argument register holds a value the function wrote or may still hold the
-entry's (`f1 may hold a float argument of 'g', which nothing declares …`), asked in every function
-that names an FPU register or whose own declaration declares a floating parameter (`void f(float x){
-g(x); }` is `bl g` alone, and names none) — pikmin's
+call), wherever an FPU argument register holds a value the function or an earlier call wrote, asked
+on every target with an FPU (PowerPC `g(h())` with `float h(void)` declared is `bl h; bl g`, f1
+holding h's float and named nowhere), or may still hold the entry's, asked in every function that
+names an FPU register or whose own declaration declares a floating parameter (`void f(float x){
+g(x); }` is `bl g` alone, and names none) — all refusing as `f1 may hold a float argument of 'g',
+which nothing declares …`; pikmin's
 `act__17TaiRotatingActionFR4Teki` loads its float into `f1` ahead of the `bl`, and lifted undeclared
 it would drop it; a float the declaration places in general words (o32's float after an integer,
 after the hidden struct-return pointer, or beside a by-value struct), a `long double`, and a float
