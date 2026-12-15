@@ -594,6 +594,24 @@ describe('a callee-saved FPR written with no save refuses, as a general register
       'blr',
     ]);
     expect(lift('f', saved, PPC_MWCC, { ...OWN, ...G0 })).toMatch(/g0\(\);\s*return a0 \* a0;/);
+    // …and saved by gekko's unquantized paired single ahead of its double, too
+    const pairedFirst = ppcBody('f', [
+      'stwu r1,-32(r1)',
+      'mflr r0',
+      'stw r0,36(r1)',
+      'psq_st f31,24(r1),0,0',
+      'stfd f31,16(r1)',
+      'fmr f31,f1',
+      'bl g0',
+      'fmuls f1,f31,f31',
+      'psq_l f31,24(r1),0,0',
+      'lfd f31,16(r1)',
+      'lwz r0,36(r1)',
+      'mtlr r0',
+      'addi r1,r1,32',
+      'blr',
+    ]);
+    expect(lift('f', pairedFirst, PPC_MWCC, { ...OWN, ...G0 })).toMatch(/g0\(\);\s*return a0 \* a0;/);
   });
 
   test('MIPS (gcc 2.7.2): kept across a call, and in a leaf', () => {

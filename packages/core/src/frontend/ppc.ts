@@ -762,10 +762,10 @@ const namesUnsavedCalleeSaved = (
  *  below its frame address (`addi r11,r1,N`), and each floating-point save (`stfd`, or the FPR
  *  routine), which also bounds where a local may lie.
  *
- *  A CALLEE-SAVED FPR (`fpu.calleeSaved`) a `stfd` or a `_savefpr_NN` routine stores under the same
- *  first-naming rule is in `regs` too: the FPU's half of the unsaved partition (`registerLiveIns`),
- *  which refuses a write to one nothing saved. A store this counts that the save model does not take
- *  (`saveFpr`) reads the register first, and refuses there.
+ *  A CALLEE-SAVED FPR (`fpu.calleeSaved`) a `stfd`, an unquantized `psq_st` or a `_savefpr_NN`
+ *  routine stores under the same first-naming rule is in `regs` too: the FPU's half of the unsaved
+ *  partition (`registerLiveIns`), which refuses a write to one nothing saved. A store this counts
+ *  that the save model does not take (`saveFpr`) reads the register first, and refuses there.
  *  Null where a save's offset cannot be named: r1's depth at it, or the routine's frame address, is
  *  unknown.
  *
@@ -823,6 +823,17 @@ function prologueSavedRegs(
           }
           word(frameAddress === null ? null : frameAddress - bytes * (32 - k));
         }
+      }
+    } else if (
+      ins.mnemonic === 'psq_st' &&
+      ins.ops[2] === '0' &&
+      ins.ops[3] === '0' &&
+      s?.includes('(') &&
+      parseMem(s).base === 'r1'
+    ) {
+      // gekko's unquantized paired-single save of a callee-saved FPR, which `saveFpr` takes as one
+      if (target.fpu?.calleeSaved.includes(d) === true && !named.has(d)) {
+        regs.add(d);
       }
     } else if (/^(stw|stmw|stfd)$/.test(ins.mnemonic) && s?.includes('(') && parseMem(s).base === 'r1') {
       const first = ins.mnemonic === 'stmw' ? Number(d.slice(1)) : 0;
