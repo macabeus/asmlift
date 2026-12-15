@@ -51,6 +51,7 @@ import {
   type ReturnHomeRule,
   absoluteValueOp,
   argumentDemands,
+  callFpAccess,
   carryFloatHome,
   declaredArgumentPrecisions,
   declaredPrecision,
@@ -1828,6 +1829,26 @@ function liftOnce(
     }
   });
 
+  /** This frontend's refusal, for the shared code that refuses on its behalf. */
+  const fail: FrontendRefusal = (message) => {
+    throw new FrontendUnsupportedError(message);
+  };
+  // O32 passes the words past a0..a3 on the stack, returns a word in v0, and returns every struct
+  // and union through a hidden pointer in a0 (`aggregateReturn: 'memory'`). This lowering builds no
+  // register pair, so the plan refuses one. A call through an argument register bounds no arity
+  // here: a leading float leaves a0 free.
+  const calls = callDeclarations(
+    name,
+    target,
+    prototypes,
+    { pairs: false, memoryReturn: true, stackArgs: true, voidReturn: true, argRegisterBoundsArity: false },
+    fail,
+    () => ownDeclarationOf(name, prototypes, options.contextOwnProto),
+    options.calleeBody,
+    options.entryReadCalls,
+    options.stackSized,
+  );
+
   // THE SLOT MODEL CLAIMS ONE PARTITION, `ownedLocals` (`ownedFrame`, below): a def-less read of a
   // word this function provably owns is an uninitialised local, and any other def-less slot read
   // refuses (frontend/ssa.ts, LiveInModel) unless `emitLoad` places it. It declares no
@@ -1852,6 +1873,17 @@ function liftOnce(
   // only single precision, and a function-wide single would type the declared double `float`. A
   // function stating none keeps its own reading (`movedInPrecision`).
   const ownFp = ownDeclarationOf(name, prototypes, options.contextOwnProto);
+  // EACH CALL STATES THE PRECISIONS ITS CALLEE'S DECLARATION GIVES ITS FLOATS (frontend/call-plan.ts
+  // `fpuPrecisions`), and destroys the caller-saved FPRs (`callFpAccess`).
+  const callPrecisions = new Map(
+    instrs.flatMap((ins) =>
+      target.fpu !== undefined && isCallInstr(ins)
+        ? [[ins, ins.mnemonic === 'jal' ? calls.fpuPrecisions(jalCallee(ins, splat) ?? '') : undefined] as const]
+        : [],
+    ),
+  );
+  const fpAccess = (ins: Instr): FpAccessOf =>
+    callPrecisions.has(ins) ? callFpAccess(target.fpu!, callPrecisions.get(ins)) : mipsFpAccess(ins, fpWords);
   const stated = movedInPrecision(
     fpPrecision(
       instrs.filter((ins) => statesPrecision(ins, fpWords)),
@@ -1861,6 +1893,10 @@ function liftOnce(
         FP_COMPARE[m]?.width ??
         FP_MEMORY[m]?.width ??
         (FP_RESIZE[m] === undefined ? undefined : 'both'),
+      [...callPrecisions.values()].flatMap((c) => [
+        ...(c?.args ?? []).map((a) => a.width),
+        ...(c?.returns === undefined ? [] : [c.returns]),
+      ]),
     ),
     instrs,
   );
@@ -1870,12 +1906,21 @@ function liftOnce(
   // declaration or else by what reads it first, and a register the SSA builder mints a join for by
   // what it holds there (frontend/fpu.ts `precisionsAtEntry`). The ISA converts nothing implicitly:
   // a value read in the other precision refuses (`ofWidth`).
-  const bodies = blocks.map((b) => [...b.body, ...(b.delay ? [b.delay] : [])]);
+  // a call's delay slot runs before the call does
+  const bodies = blocks.map((b) =>
+    [...b.body, ...(b.delay ? [b.delay] : [])].map((ins, i, list) =>
+      isCallInstr(ins) && list[i + 1]?.addr === ins.addr + 4
+        ? list[i + 1]
+        : i > 0 && isCallInstr(list[i - 1]) && ins.addr === list[i - 1].addr + 4
+          ? list[i - 1]
+          : ins,
+    ),
+  );
   const argPrecisions = new Map<string, 32 | 64>();
   if (target.fpu !== undefined && fpType === null) {
     const declared = declaredArgumentPrecisions(target.fpu, ownFp);
     for (const k of target.fpu.argRegs) {
-      const read = argumentDemands(bodies, preds, k, (ins) => mipsFpAccess(ins, fpWords));
+      const read = argumentDemands(bodies, preds, k, fpAccess);
       if (read.size > 1) {
         throw new FrontendUnsupportedError(
           `cannot lift '${name}': the argument in ${k} is read as a single and as a double, which no compiled ` +
@@ -1889,9 +1934,7 @@ function liftOnce(
     }
   }
   const heldAtEntry =
-    target.fpu === undefined || fpType !== null
-      ? undefined
-      : precisionsAtEntry(bodies, preds, argPrecisions, (ins) => mipsFpAccess(ins, fpWords));
+    target.fpu === undefined || fpType !== null ? undefined : precisionsAtEntry(bodies, preds, argPrecisions, fpAccess);
   const mixed = heldAtEntry !== undefined;
   const savedRegs = prologueSavedRegs(
     [...blocks[0].body, ...(blocks[0].delay ? [blocks[0].delay] : [])],
@@ -1965,10 +2008,6 @@ function liftOnce(
   // the question; frontend/ppc.ts folds the same one). FUNCTION-scoped, because a value is: a pair
   // split across blocks folds when SSA says the half reaches, and refuses when what arrives is the
   // block parameter standing for a merge.
-  /** This frontend's refusal, for the shared code that refuses on its behalf. */
-  const fail: FrontendRefusal = (message) => {
-    throw new FrontendUnsupportedError(message);
-  };
   const highHalves = makeHighHalves({ hi: '%hi', hiArticle: 'a', lo: '%lo', fail });
   /** The jump-table bases a recovered dispatch reads from outside its own block — the `%lo` that
    *  completes one defines no value but the base (frontend/jump-table.ts). */
@@ -2015,21 +2054,6 @@ function liftOnce(
   const parked = parkedIn(staleIdiom);
   const marker = markerIn(staleIdiom);
   const scaledIndex = scaledIndexIn(staleIdiom);
-  // O32 passes the words past a0..a3 on the stack, returns a word in v0, and returns every struct
-  // and union through a hidden pointer in a0 (`aggregateReturn: 'memory'`). This lowering builds no
-  // register pair, so the plan refuses one. A call through an argument register bounds no arity
-  // here: a leading float leaves a0 free.
-  const calls = callDeclarations(
-    name,
-    target,
-    prototypes,
-    { pairs: false, memoryReturn: true, stackArgs: true, voidReturn: true, argRegisterBoundsArity: false },
-    fail,
-    () => ownDeclarationOf(name, prototypes, options.contextOwnProto),
-    options.calleeBody,
-    options.entryReadCalls,
-    options.stackSized,
-  );
   // The first instruction naming the FPU's file, a data register or the control register. A call
   // in a function that has one asks its callee's declaration which FPRs it reads and returns in
   // (frontend/call-plan.ts `lower`), and refuses where that is not stated and a float may be its

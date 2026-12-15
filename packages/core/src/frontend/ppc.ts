@@ -84,6 +84,7 @@ import {
   type ReturnHomeRule,
   absoluteValueOp,
   argumentDemands,
+  callFpAccess,
   carryFloatHome,
   constantLiteral,
   declaredArgumentPrecisions,
@@ -1678,11 +1679,26 @@ function liftOnce(
     ),
   );
   const restoresFpr = (ins: Instr) => ins.mnemonic === 'lfd' && fprSaveOperands.has(`${ins.ops[0]} ${ins.ops[1]}`);
+  // EACH CALL STATES THE PRECISIONS ITS CALLEE'S DECLARATION GIVES ITS FLOATS (frontend/call-plan.ts
+  // `fpuPrecisions`), and destroys the caller-saved FPRs (`callFpAccess`). A save routine is no call.
+  const callPrecisions = new Map(
+    reached.flatMap((ins) =>
+      fpu !== undefined && ins.mnemonic === 'bl' && ins.reloc?.type === 'R_PPC_REL24' && !saveRoutineOf(target, ins)
+        ? [[ins, calls.fpuPrecisions(ins.reloc.sym)] as const]
+        : [],
+    ),
+  );
+  const fpAccess = (ins: Instr): FpAccessOf =>
+    callPrecisions.has(ins) ? callFpAccess(fpu!, callPrecisions.get(ins)) : ppcFpAccess(ins);
   const fpType = declaredPrecision(
     fpPrecision(
       reached.filter((ins) => !restoresFpr(ins)),
       (m) =>
         FP_ARITH[m]?.width ?? FP_MEMORY[m]?.width ?? (m === 'frsp' ? 'both' : FP_CROSSINGS.has(m) ? null : undefined),
+      [...callPrecisions.values()].flatMap((c) => [
+        ...(c?.args ?? []).map((a) => a.width),
+        ...(c?.returns === undefined ? [] : [c.returns]),
+      ]),
     ),
     ownFp,
   );
@@ -1698,11 +1714,11 @@ function liftOnce(
       : new Map(
           fpu.argRegs.map((k) => {
             const declared = declaredArgumentPrecisions(fpu, ownFp).get(k);
-            const read = argumentDemands(bodies, preds, k, ppcFpAccess);
+            const read = argumentDemands(bodies, preds, k, fpAccess);
             return [k, declared ?? (read.has(32) ? 32 : read.has(64) ? 64 : 32)] as const;
           }),
         );
-  const heldAtEntry = argWidths && precisionsAtEntry(bodies, preds, argWidths, ppcFpAccess);
+  const heldAtEntry = argWidths && precisionsAtEntry(bodies, preds, argWidths, fpAccess);
   const mixed = heldAtEntry !== undefined;
   const liveIns = registerLiveIns(
     target,
@@ -3212,6 +3228,7 @@ function liftOnce(
                     write: (r: string, v: Value) => writeVar(r, bi, v),
                     type: fpType,
                     inUse: namesFpu,
+                    widen: (v: Value) => asOperand(ins, v, 64),
                   },
                 }),
             // a pending `@ha` half and a table base are no argument

@@ -24,6 +24,7 @@ import {
 } from '../proto';
 import type { CompilerBehaviors, TargetDescription } from '../target';
 import { type ConstantBits, dataSectionKind } from './asmdata';
+import type { FpuCallPrecisions } from './call-plan';
 import { computedOnlyToReturn } from './dead-reads';
 import { FrontendUnsupportedError } from './errors';
 import type { OwnDeclaration } from './frontend';
@@ -37,13 +38,20 @@ const isFloat = (v: Value) => v.type.kind === 'float';
  *  where it decodes a single one, of no stated precision (`T.fUnstated`) where every op it decodes
  *  carries none, and null where it decodes both — or a conversion between the two (`'both'`:
  *  PowerPC `frsp`, MIPS `cvt.s.d`/`cvt.d.s`). `widthOf` is the frontend's reading of a mnemonic
- *  (null for one that carries no precision, undefined for one it does not decode). A null function
- *  is typed value by value (`precisionsAtEntry`). */
+ *  (null for one that carries no precision, undefined for one it does not decode). A declared call
+ *  states the precisions its callee's declaration reads its float arguments and returns its float in
+ *  (`calls`, frontend/call-plan.ts `fpuPrecisions`), as an instruction does: `void s(float *p){ g(*p);
+ *  }` under `void g(double)` is `lfs; bl g`, single and double. A null function is typed value by
+ *  value (`precisionsAtEntry`). */
 export function fpPrecision(
   instrs: readonly { mnemonic: string }[],
   widthOf: (mnemonic: string) => 32 | 64 | 'both' | null | undefined,
+  calls: readonly (32 | 64)[] = [],
 ): IrType | null {
-  const widths = new Set(instrs.map((ins) => widthOf(ins.mnemonic)).filter((w) => w !== null && w !== undefined));
+  const widths = new Set([
+    ...instrs.map((ins) => widthOf(ins.mnemonic)).filter((w) => w !== null && w !== undefined),
+    ...calls,
+  ]);
   return widths.size > 1 || widths.has('both')
     ? null
     : widths.has(64)
@@ -163,6 +171,20 @@ export interface FpAccessOf {
   readonly reads: readonly { readonly key: string; readonly width: 32 | 64 | null }[];
   readonly writes: readonly { readonly key: string; readonly width: 32 | 64 | null }[];
   readonly copies?: { readonly from: string; readonly to: string };
+}
+
+/** What a CALL does to the FPU registers (`FpAccessOf`): it reads each float argument its callee's
+ *  declaration lays out at the declared width (frontend/call-plan.ts `fpuPrecisions`), leaves its
+ *  float return in `fpu.returnReg` at the declared width, and destroys every other caller-saved FPR,
+ *  which then holds nothing a join may type. A call no declaration lays out reads none. */
+export function callFpAccess(fpu: Fpu, declared: FpuCallPrecisions | undefined): FpAccessOf {
+  return {
+    reads: (declared?.args ?? []).map((a) => ({ key: a.reg, width: a.width })),
+    writes: [...new Set([fpu.returnReg, ...fpu.callerSaved])].map((key) => ({
+      key,
+      width: key === fpu.returnReg ? (declared?.returns ?? null) : null,
+    })),
+  };
 }
 
 /** The precisions the instructions that read an ARGUMENT before anything overwrites it read it in,

@@ -467,15 +467,14 @@ describe('what this lowering cannot carry out refuses', () => {
 
   // A callee's declared float travels in $f0 or $f12 (frontend/call-plan.ts `lower`), and this
   // fixture's integer reads around the call contradict each declaration: the v0 it adds 1 to is
-  // destroyed by a call returning in $f0, a double return reaches a function computing in no stated
-  // precision, the $f12 the call reads is argument 1 beside the a0 this function also reads, and a
+  // destroyed by a call returning in $f0, whatever its precision, the $f12 the call reads is argument 1 beside the a0 this function also reads, and a
   // double after an integer travels in general words, which o32 lowering does not model.
   test.each([
     ['return a float', { params: ['s32'], returns: 'float' }, /v0 is read on a path where a call has destroyed it/],
     [
       'return a double',
       { params: ['s32'], returns: 'const double' },
-      /the return of 'g' is declared double, and this function computes in no stated precision/,
+      /v0 is read on a path where a call has destroyed it/,
     ],
     ['take a float', { params: ['float'], returnsVoid: true }, /a0 and \$f12 both carry argument slot 0/],
     [

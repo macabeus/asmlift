@@ -679,8 +679,8 @@ which nothing declares …`; pikmin's
 `act__17TaiRotatingActionFR4Teki` loads its float into `f1` ahead of the `bl`, and lifted undeclared
 it would drop it; a float the declaration places in general words (o32's float after an integer,
 after the hidden struct-return pointer, or beside a by-value struct), a `long double`, and a float
-returned through memory or in a struct; a declared precision other than the function's (no
-conversion between the precisions is modelled); a call to the function itself whose declared
+returned through memory or in a struct; a single passed to a `double` parameter with no instruction
+converting it on MIPS, and a double passed to a `float` parameter anywhere (below); a call to the function itself whose declared
 argument order is not the order its definition prints (PowerPC's `float rec(float x, int n)` prints
 in its declared order where the declaration decides it, `frontend/fpu.ts` `spellingRank`; printed
 `rec(s32 a0, float a1)`, its call `rec(x, n)` would hand each argument to the other's parameter:
@@ -737,7 +737,13 @@ single, since mwcc 2.3.3 compiles `(float)(double)(float)__fnabs(x)` with a seco
 A function whose instructions state one precision while its own declaration spells a float of the
 other (`frontend/fpu.ts` `declaredPrecision`) is in both too: `double h(double x, float *q){ *q = *q *
 *q; return __fabs(x); }` states only single precision, and is typed value by value so `x` and the
-return keep the declared double. The argument layout reads each FPU argument's own precision
+return keep the declared double. So is a function calling a callee declared in the other precision:
+the call states the precisions its declaration reads its float arguments and returns its float in, as
+an instruction does (`frontend/call-plan.ts` `fpuPrecisions`, `frontend/fpu.ts` `callFpAccess`, which
+also destroys every caller-saved FPR at the call, and on MIPS after its delay slot). mwcc compiles
+`void s(float *p){ g(*p); }` under `void g(double)` to `lfs f1; bl g`, single and double: the
+argument lifts as the single widened (`g((double)*a0)`), and a return as the declared precision, so
+`*q = gd(*p)` is `(float)gd((double)*a0)` over the `frsp` after the call. The argument layout reads each FPU argument's own precision
 (`fpuArgSlots`): o32 gives a double two integer slots and a single one, so `double g(double a, float b,
 int c)` reads `c` from `a3`, and PowerPC spells the parameters in the declared order where each float
 register's precision is the declaration's. Rows `frnd`, `dext`, `fdmul`, `fdsum`, `fdlt`, `fd2f`,

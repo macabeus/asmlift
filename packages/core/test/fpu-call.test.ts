@@ -161,9 +161,11 @@ describe('PowerPC: a declared callee states the FPRs its call reads and returns 
     expect(lift('fckeep', FCKEEP, PPC_MWCC, PROTOS)).toBe('float fckeep(float a0) {\n    return a0 * gf(3);\n}\n');
   });
 
-  test('a double return into a function computing in single refuses: no conversion is modelled', () => {
+  // the double return puts the function in both precisions, and `fmuls` over it is a single op on a
+  // double, which rounds once where C rounds twice (hand asm: mwcc rounds it with `frsp` first)
+  test('a double return a single op reads refuses', () => {
     expect(() => lift('fckeep', FCKEEP, PPC_MWCC, { ...PROTOS, gf: { params: ['int'], returns: 'double' } })).toThrow(
-      /the return of 'gf' is declared double, and this function computes in float/,
+      /'fmuls' at 0x20 computes in single precision on a f64/,
     );
   });
 
@@ -171,6 +173,118 @@ describe('PowerPC: a declared callee states the FPRs its call reads and returns 
     expect(() =>
       lift('fcdarg', FCDARG, PPC_MWCC, { ...PROTOS, g: { params: ['long double'], returnsVoid: true } }),
     ).toThrow(/declared 'long double', which has no floating-point home here/);
+  });
+});
+
+// A CALLEE OF THE OTHER PRECISION PUTS A FUNCTION IN BOTH (frontend/call-plan.ts `fpuPrecisions`,
+// frontend/fpu.ts `callFpAccess`): its declaration states the precisions the call reads its float
+// arguments and returns its float in, as an instruction does. mwcc 2.4.2 and gcc 2.7.2, under
+// `void g(double); double gd(double); float gf(float); float gf2(void); double gd2(void);`:
+//   void s1(float *p){ g(*p); }
+//   void s5(float *p, float *q){ *q = gd(*p); }
+//   void s6(double *p){ *p = gf(*p); }
+//   void s17(float *p, double *q){ *p = gf2(); *q = gd2(); }
+describe('a declared callee of the other precision types the function value by value', () => {
+  const CALLEES: Record<string, FnProto> = {
+    g: { params: ['double'], returnsVoid: true },
+    gd: { params: ['double'], returns: 'double' },
+    gf: { params: ['float'], returns: 'float' },
+    gf2: { params: [], returns: 'float' },
+    gd2: { params: [], returns: 'double' },
+    s1: { params: ['float *'], returnsVoid: true },
+    s5: { params: ['float *', 'float *'], returnsVoid: true },
+    s6: { params: ['double *'], returnsVoid: true },
+    s17: { params: ['float *', 'double *'], returnsVoid: true },
+  };
+  const frame = (body: string[], saves = 0) => [
+    'stwu r1,-16(r1)',
+    'mflr r0',
+    'stw r0,20(r1)',
+    ...body,
+    'lwz r0,20(r1)',
+    ...(saves > 0 ? ['lwz r31,12(r1)'] : []),
+    ...(saves > 1 ? ['lwz r30,8(r1)'] : []),
+    'mtlr r0',
+    'addi r1,r1,16',
+    'blr',
+  ];
+
+  // a single passed to a `double` is the double the FPR holds: no instruction converts it
+  test('PowerPC: a single passed to a double parameter', () => {
+    expect(lift('s1', ppcBody('s1', frame(['lfs f1,0(r3)', 'bl g'])), PPC_MWCC, CALLEES)).toBe(
+      'void s1(float *a0) {\n    g((double)*a0);\n}\n',
+    );
+  });
+
+  test('PowerPC: a double return rounded, and a single return widened', () => {
+    const s5 = frame(['stw r31,12(r1)', 'mr r31,r4', 'lfs f1,0(r3)', 'bl gd', 'frsp f0,f1', 'stfs f0,0(r31)'], 1);
+    expect(lift('s5', ppcBody('s5', s5), PPC_MWCC, CALLEES)).toBe(
+      'void s5(float *a0, float *a1) {\n    *a1 = (float)gd((double)*a0);\n}\n',
+    );
+    const s6 = frame(['stw r31,12(r1)', 'mr r31,r3', 'lfd f1,0(r3)', 'frsp f1,f1', 'bl gf', 'stfd f1,0(r31)'], 1);
+    expect(lift('s6', ppcBody('s6', s6), PPC_MWCC, CALLEES)).toBe(
+      'void s6(double *a0) {\n    *a0 = (double)gf((float)*a0);\n}\n',
+    );
+  });
+
+  test('PowerPC: two calls returning each precision', () => {
+    const s17 = frame(
+      [
+        'stw r31,12(r1)',
+        'mr r31,r4',
+        'stw r30,8(r1)',
+        'mr r30,r3',
+        'bl gf2',
+        'stfs f1,0(r30)',
+        'bl gd2',
+        'stfd f1,0(r31)',
+      ],
+      2,
+    );
+    expect(lift('s17', ppcBody('s17', s17), PPC_MWCC, CALLEES)).toBe(
+      'void s17(float *a0, double *a1) {\n    *a0 = gf2();\n    *a1 = gd2();\n}\n',
+    );
+  });
+
+  // gcc 2.7.2 stores gf2's single from $f0 in gd2's delay slot, before gd2 writes its double there
+  test('MIPS: a delay slot reads the return register before the call writes it', () => {
+    const s17 = [
+      'addiu sp,sp,-32',
+      'sw ra,24(sp)',
+      'sw s1,20(sp)',
+      'sw s0,16(sp)',
+      'move s0,a0',
+      'jal gf2',
+      'move s1,a1',
+      'jal gd2',
+      'swc1 $f0,0(s0)',
+      'sdc1 $f0,0(s1)',
+      'lw ra,24(sp)',
+      'lw s1,20(sp)',
+      'lw s0,16(sp)',
+      'jr ra',
+      'addiu sp,sp,32',
+    ];
+    expect(liftMips('s17', s17, MIPS_GCC, CALLEES)).toBe(
+      'void s17(float *a0, double *a1) {\n    *a0 = gf2();\n    *a1 = gd2();\n}\n',
+    );
+  });
+
+  // a single passed to a `double` with no `cvt.d.s`: the register's bits are no double (hand asm)
+  test('MIPS: a single passed to a double parameter with no conversion refuses', () => {
+    const s1 = [
+      'addiu sp,sp,-24',
+      'sw ra,16(sp)',
+      'lwc1 $f12,0(a0)',
+      'jal g',
+      'nop',
+      'lw ra,16(sp)',
+      'jr ra',
+      'addiu sp,sp,24',
+    ];
+    expect(() => liftMips('s1', s1, MIPS_GCC, CALLEES)).toThrow(
+      /argument 1 of 'g' is declared double, and its register holds a single no instruction converted/,
+    );
   });
 });
 
