@@ -15,7 +15,7 @@ import { aggregateTag, declaredElementType } from './aggregate';
 import type { IrType } from './ir/types';
 import type { LanguageBackend } from './l3/ast';
 import { type FnProto, type Prototypes, declaresVoidReturn } from './proto';
-import { type ContextGlobals, ownParamNames, ownParamTypes } from './proto-context';
+import { type ContextGlobals, ownParamNames, ownParamTypes, ownReturnType } from './proto-context';
 import type { StructureOptions } from './structure/structure-options';
 import type { SymbolInfo } from './symbols';
 import { type TargetDescription, structureOptionsFor } from './target';
@@ -64,6 +64,7 @@ export function structuringOptions(inputs: StructuringInputs): StructureOptions 
   const { target, returnsVoid, prototypes, backend, name, ownContextProto } = inputs;
   const paramNames = ownParamNames(prototypes, name, target, ownContextProto);
   const paramTypes = ownParamTypes(prototypes, name, target, ownContextProto);
+  const returnType = ownReturnType(prototypes, name, ownContextProto);
   const stated = Object.hasOwn(prototypes, name) ? prototypes[name] : undefined;
   return {
     ...structureOptionsFor(target, returnsVoid, prototypes),
@@ -80,6 +81,7 @@ export function structuringOptions(inputs: StructuringInputs): StructureOptions 
     ...(inputs.orderLicensedGlobals?.size ? { orderLicensedGlobals: inputs.orderLicensedGlobals } : {}),
     ...(paramNames?.length ? { paramNames } : {}),
     ...(paramTypes?.length ? { paramTypes } : {}),
+    ...(returnType !== undefined ? { ownReturnType: returnType } : {}),
     // read by the role names alone: the context's own entry does not bound the lift's return, so a
     // function it declares void may still be lifted returning a value
     ...(declaresVoidReturn(stated) || stated?.declaredVoid === true || declaresVoidReturn(ownContextProto)

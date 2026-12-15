@@ -11,6 +11,7 @@ import {
   ownContextEntry,
   ownParamNames,
   ownParamTypes,
+  ownReturnType,
   prototypesFromContext,
   splitOwnContext,
   withContextPrototypes,
@@ -1355,6 +1356,15 @@ describe("the declaration's parameter names", () => {
     const words = { f: { returnsVoid: true, wordParams: [0] } };
     expect(withOwnParamNames(words, 'f', ctx, ARMV4T_AGBCC)).toBe(words);
     expect(validatePrototypes({ f: { returnsVoid: true, paramNames: ['ctx', 'n'] } })).toEqual([]);
+  });
+
+  // the return the printer spells as declared (l3/names.ts `declaredReturnSpelling`): the stated
+  // entry's, else the context's own, as the frontend picks the entry
+  test("the own declaration's return type", () => {
+    expect(ownReturnType({}, 'f', { returns: 'int', params: ['float'] })).toBe('int');
+    expect(ownReturnType({ f: { returns: 'long' } }, 'f', { returns: 'int' })).toBe('long');
+    expect(ownReturnType({ f: { params: 1 } }, 'f', { returns: 'int' })).toBe('int');
+    expect(ownReturnType({}, 'f')).toBeUndefined();
   });
 
   test('are handed to the printer only where each parameter is one argument word', () => {

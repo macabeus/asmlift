@@ -40,6 +40,7 @@
 // names the parameters from its own spec, so it asks only for the locals' role names. The Pascal
 // backend applies none: its identifiers are case-insensitive, so the collision check over the
 // printed text would not hold.
+import type { IrType } from '../ir/types';
 import { declaredSigned, declaredWidth, isFloatingSpelling } from '../proto';
 import {
   type Expr,
@@ -211,21 +212,31 @@ const KEYWORD_INTEGER = /^(?:(?:signed|unsigned|char|short|int|long)\s+)*(?:sign
  *     which in that unit stays a loud redeclaration;
  *   - the body takes no address of it: `int *` and `long *` are two pointer types. */
 export function declaredParamSpelling(fn: SFn, k: number): string | undefined {
-  const t = fn.paramTypes?.[k]?.trim().replace(/\s+/g, ' ');
   const p = fn.params[k];
-  if (
-    t === undefined ||
-    p === undefined ||
-    p.type.kind !== 'int' ||
+  const t = p === undefined || !pairsWithDeclaration(fn) ? undefined : sameIntegerSpelling(fn.paramTypes?.[k], p.type);
+  return t === undefined || [...walkExprs(fn.body)].some((e) => e.k === 'addr' && e.name === p.name) ? undefined : t;
+}
+
+/** THE DECLARED TYPE THE RETURN prints as (`SFn.ownReturnType`), or undefined to print the lifted
+ *  one. The same redeclaration as a parameter's (mwcc refuses `long g(float x)` against
+ *  `int g(float x);`), closed under the same rule: a C keyword integer of the lifted width and
+ *  signedness, so `return e;` converts `e` to the same value. A return has no address and no
+ *  position to pair, so neither of the parameter's other two checks applies. */
+export function declaredReturnSpelling(fn: SFn): string | undefined {
+  return sameIntegerSpelling(fn.ownReturnType, fn.retType);
+}
+
+/** `declared`, normalised, where it is a C keyword integer (`KEYWORD_INTEGER`, no qualifier) of
+ *  `lifted`'s width and signedness, else undefined. */
+function sameIntegerSpelling(declared: string | undefined, lifted: IrType): string | undefined {
+  const t = declared?.trim().replace(/\s+/g, ' ');
+  return t === undefined ||
+    lifted.kind !== 'int' ||
     !KEYWORD_INTEGER.test(t) ||
-    !pairsWithDeclaration(fn)
-  ) {
-    return undefined;
-  }
-  if (declaredWidth(t) !== p.type.width || declaredSigned(t) !== p.type.signed) {
-    return undefined;
-  }
-  return [...walkExprs(fn.body)].some((e) => e.k === 'addr' && e.name === p.name) ? undefined : t;
+    declaredWidth(t) !== lifted.width ||
+    declaredSigned(t) !== lifted.signed
+    ? undefined
+    : t;
 }
 
 /** `fn` with its parameters and locals printed under the names this module gives them, or `fn`

@@ -2157,6 +2157,19 @@ export function ownParamTypes(
   return params.every((_, k) => pairedParam(p, params, k, target)) ? params : undefined;
 }
 
+/** The RETURN TYPE the function `own`'s declaration spells (`SFn.ownReturnType`): the stated
+ *  entry's, else the context's own, as `ownDeclarationOf` (frontend/frontend.ts) picks the entry.
+ *  The C printer reads it to spell an integer return as declared (l3/names.ts
+ *  `declaredReturnSpelling`). */
+export function ownReturnType(
+  prototypes: Prototypes | undefined,
+  own: string,
+  ownContextProto?: FnProto,
+): string | undefined {
+  const stated = prototypes !== undefined && Object.hasOwn(prototypes, own) ? prototypes[own] : undefined;
+  return [stated, ownContextProto].find((e) => e?.returns !== undefined)?.returns;
+}
+
 /** Whether the declared parameters of `p` can pair by position with the lifted ones at all: no
  *  variadic list, no hidden struct pointer ahead of them, no receiver they do not list. */
 function pairsByPosition(p: FnProto, own: string, target: TargetDescription): boolean {

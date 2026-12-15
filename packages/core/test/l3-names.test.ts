@@ -157,6 +157,22 @@ describe("the declaration's parameter types", () => {
     expect(cBackend.emit({ ...fn, body })).toContain('float f(float x, s32 n)');
   });
 
+  // The return under the same rule (`declaredReturnSpelling`): mwcc refuses `long g(...)` against
+  // `int g(...);` as it refuses the parameter
+  test('an integer return prints as declared where that is the same type', () => {
+    const returning = (ownReturnType: string): SFn => ({
+      ...mixed(['float', 'int']),
+      retType: s32,
+      body: [{ k: 'return', value: { k: 'var', name: 'a1' } }],
+      ownReturnType,
+    });
+    expect(cBackend.emit(returning('int'))).toContain('int f(float x, int n)');
+    expect(cBackend.emit(returning('long'))).toContain('long f(float x, int n)');
+    for (const t of ['unsigned int', 'unsigned char', 'const int', 's32', 'void', 'float']) {
+      expect(cBackend.emit(returning(t))).toContain('s32 f(float x, int n)');
+    }
+  });
+
   test('a declaration that does not pair file by file names and types nothing', () => {
     // the lift kept the integers first against a float-first declaration
     expect(cBackend.emit(mixed(['float', 'int'], [s32, f32]))).toContain('float f(s32 a0, float a1)');

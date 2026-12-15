@@ -179,6 +179,9 @@ export interface StructureOptions extends ArithCompilerFacts {
   // The types the same declaration gives its parameters, carried on `SFn.paramTypes` (see there).
   // Built by `structuringOptions` from proto-context.ts `ownParamTypes`.
   paramTypes?: readonly string[];
+  // The return type the same declaration spells, carried on `SFn.ownReturnType` (see there).
+  // Built by `structuringOptions` from proto-context.ts `ownReturnType`.
+  ownReturnType?: string;
   // The function's own declaration, stated or the context's, returns void (`SFn.declaredVoid`).
   // Built by `structuringOptions`; the role names (l3/names.ts) are its one reader.
   declaredVoid?: boolean;

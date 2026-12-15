@@ -636,6 +636,11 @@ export interface SFn {
    *  `pairsWithDeclaration`), and the C printer spells an integer parameter by its declared type
    *  where that is the same type to the body (`declaredParamSpelling`). */
   paramTypes?: readonly string[];
+  /** The return type the same function's own declaration spells (proto-context.ts
+   *  `ownReturnType`), set by the structurer from `StructureOptions.ownReturnType`. An emission
+   *  policy: the C printer spells an integer return by it where that is the same type
+   *  (l3/names.ts `declaredReturnSpelling`). */
+  ownReturnType?: string;
   /** The function's own declaration — the caller's stated entry or the context's own — returns
    *  void, set by the structurer from `StructureOptions.declaredVoid`. The lift
    *  may still return a value (the context's own entry does not bound the lift's return), and

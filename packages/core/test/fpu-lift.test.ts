@@ -534,6 +534,7 @@ describe('an unread argument keeps its slot, in the file the ABI puts it in', ()
 //   float mixi(int a, float x, int b, float y) { return a > b ? x : y; }
 //   float sel3(float x, float y, int n) { return n ? x : y; }
 //   float fa(float x, int n) { return n ? x + x : x; }
+//   int gi(float x, float y, int n) { return x > y ? n : -n; }
 const MWCC_DECLARED = `00000000 <fi>:
    0:\tcmpwi   r3,0
    4:\tbnelr
@@ -557,6 +558,12 @@ const MWCC_DECLARED = `00000000 <fi>:
   34:\tbeqlr
   38:\tfadds   f1,f1,f1
   3c:\tblr
+
+00000040 <gi>:
+  40:\tfcmpo   cr0,f1,f2
+  44:\tbgtlr
+  48:\tneg     r3,r3
+  4c:\tblr
 `;
 
 describe("EABI: the parameters in their own declaration's order", () => {
@@ -589,6 +596,13 @@ describe("EABI: the parameters in their own declaration's order", () => {
     ],
   ])('%s', (_label, sym, own, signature) => {
     expect(ppc(sym, own)).toContain(signature);
+  });
+
+  // …and the declared return, under the same rule as an integer parameter (l3/names.ts
+  // `declaredReturnSpelling`): `long gi(...)` is the same redeclaration as a `long` parameter
+  test('an integer return as its declaration spells it', () => {
+    expect(ppc('gi', 'int gi(float x, float y, int n);')).toContain('int gi(float x, float y, int n)');
+    expect(ppc('gi', 'unsigned int gi(float x, float y, int n);')).toContain('s32 gi(float x, float y, int n)');
   });
 
   test('without a declaration the integers come first', () => {
