@@ -572,8 +572,8 @@ describe("EABI: the parameters in their own declaration's order", () => {
       ...(own ? { ownContextProto: ownContextEntry(prototypesFromContext(own, 'c', { names: true }), sym) } : {}),
     }).source;
 
-  // …and, the order agreeing, the declaration's names and its `int` (where the prelude's `s32`
-  // is a `long`, which mwcc reads as another type) print too
+  // …and, the order agreeing, the declaration's names and its `int` print too (mwcc reads `int`
+  // and `long` as two types, and a unit's `s32` may be either)
   test.each([
     ['a float before an int', 'fi', 'float fi(float x, int n);', 'float fi(float x, int n)'],
     [

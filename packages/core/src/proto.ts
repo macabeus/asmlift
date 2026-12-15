@@ -384,9 +384,9 @@ export interface DeclaredArgRegister {
  *  k-th `float` or `double` the k-th floating one. Undefined, so nothing is read off the order, where
  *  the list does not say that: no typed list (unprototyped, a count, a variadic list), a 64-bit
  *  parameter (a register pair, aligned), a struct passed by value, an UNSIZED spelling, a
- *  `long double`, or a struct or union returned by value whose hidden pointer takes the first
- *  integer register — every one but where `registerReturn` says the target hands it back in
- *  registers, as {@link ownArgumentWords} reads it (aggregate.ts `separateFileParamsOn`). */
+ *  `long double`, or a struct or union returned by value, whose hidden pointer takes the first
+ *  integer register unless `registerReturn` says the target hands it back in registers, as
+ *  {@link ownArgumentWords} reads it (aggregate.ts `separateFileParamsOn`). */
 export function separateFileParams(p: FnProto | undefined, registerReturn = false): DeclaredArgRegister[] | undefined {
   const params = p?.params;
   if (

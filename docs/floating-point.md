@@ -586,7 +586,7 @@ declaration. `fpuArgSlots` ranks the entry parameters in its order where every r
 takes is the declaration's parameter of that file and index, and the printer spells an integer
 parameter by its declared type where that is a C keyword type of the same width and signedness
 (`l3/names.ts` `declaredParamSpelling`), and an integer return under the same rule
-(`declaredReturnSpelling`). The lift is now `(float x, float min, float max, float
+(`declaredReturnSpelling`). The lift is `(float x, float min, float max, float
 scale, int shift_by_min)`, which compiles in the unit with its prototype kept. Rows: `fpdorder`,
 `fpdmix` and `fpdlong` on the three mwcc builds, each compiled in its own declaration.
 Still declined behind a pool

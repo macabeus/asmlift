@@ -202,9 +202,10 @@ const KEYWORD_INTEGER = /^(?:(?:signed|unsigned|char|short|int|long)\s+)*(?:sign
 
 /** THE DECLARED TYPE parameter `k` prints as, or undefined to print the lifted one. A unit that
  *  declares the function refuses a definition whose parameter is another type, even of one width
- *  and sign: mwcc reads `int` and the prelude's `s32` (`long`) as two, and `float f(float x, s32
- *  n)` against `float f(float, int);` is a redeclaration. Spelled as declared only where it is
- *  the SAME TYPE TO THE BODY, so no expression over it changes meaning:
+ *  and sign: mwcc reads `int` and `long` as two, so where the unit's `s32` is a `long`
+ *  (ac-decomp's), `float f(float x, s32 n)` against `float f(float, int);` is a redeclaration.
+ *  Spelled as declared only where it is the SAME TYPE TO THE BODY, so no expression over it
+ *  changes meaning:
  *   - the declaration pairs file by file (`pairsWithDeclaration`);
  *   - the lifted parameter is an integer, and the declared type a C keyword spelling
  *     (`KEYWORD_INTEGER`, no qualifier) of the same width and signedness — a narrower or

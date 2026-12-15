@@ -2024,8 +2024,8 @@ export function withOwnContextMark(
 /** `prototypes` with the parameter names the context's declaration of `own` gives
  *  (`FnProto.paramNames`) carried on the table's own entry, where the table has one — stated, or
  *  carried under the mark — that names none, and that either states a typed list of as many
- *  parameters, each floating where the declaration's is and nowhere else, or STATES NOTHING OF ITS PARAMETERS (`{ "returnsVoid": true }`: no list, count, word
- *  or by-value key). In the second case the names pair with the lifted parameters by position, so
+ *  parameters, each floating where the declaration's is and nowhere else, or STATES NOTHING OF ITS
+ *  PARAMETERS (`{ "returnsVoid": true }`: no list, count, word or by-value key). In the second case the names pair with the lifted parameters by position, so
  *  they are carried only where the declaration itself would hand them over ({@link ownParamNames}
  *  on the context's entry, on `target`: every parameter one word, no variadic list, no struct
  *  returned through memory).
@@ -2107,8 +2107,8 @@ function statesNoParams(p: FnProto): boolean {
  *     floating one travels in the FPU's own registers on IDO, and a struct passed by value fills
  *     any number of words (kleod's `sub_0800BEF0`) — each moves every later parameter off its
  *     position. Except a float where the two files count independently (mwcc), which the lift
- *     places in this declaration's order where the registers agree, and which the printer pairs
- *     only where it did (`pairedParam`);
+ *     places in this declaration's order where the registers agree (`pairedParam`); the printer
+ *     checks that it did (l3/names.ts `pairsWithDeclaration`);
  *   - a struct or union returned by value through memory, or where `target`'s rule cannot say
  *     (aggregate.ts `returnsInMemory`), whose hidden pointer takes argument 0 — one it hands back in
  *     registers takes no argument word (agbcc's one-word struct in r0), as
