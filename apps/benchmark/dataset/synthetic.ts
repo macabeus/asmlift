@@ -3260,6 +3260,49 @@ export const SYNTHETIC: SynthSpec[] = [
       },
     })),
   ),
+  // A CALLEE DECLARED IN THE OTHER PRECISION puts the caller in both, typed value by value (core
+  // frontend/call-plan.ts `fpuPrecisions`, frontend/fpu.ts `callFpAccess`): `fcwarg` passes a single
+  // to a `double` (mwcc `lfs f1; bl`, with no instruction widening it; o32 `cvt.d.s`), `fcwret`
+  // rounds a double return into a single, and `fcwtwo` stores a single and a double return (gcc
+  // 2.7.2 stores the first from `$f0` in the second call's delay slot). Declined on every toolchain
+  // before: a declared precision other than the function's refused at the call.
+  ...(
+    [
+      ['fcwarg', 'void fcwarg(float *p){ fcWd(p[2]); }', 'void fcwarg(float *p);', ['load', 'cast']],
+      ['fcwret', 'void fcwret(float *p, float *q){ *q = fcWdd(*p); }', 'void fcwret(float *p, float *q);', ['cast']],
+      [
+        'fcwtwo',
+        'void fcwtwo(float *p, double *q){ *p = fcWf(); *q = fcWdv(); }',
+        'void fcwtwo(float *p, double *q);',
+        ['store'],
+      ],
+    ] as const
+  ).flatMap(([sym, body, own, features]): SynthSpec[] =>
+    (
+      [
+        [['ido7.1', 'gcc2.7.2', 'gcc2.7.2kmc'], undefined],
+        [['mwcc_242_81', 'mwcc_233_163n', 'mwcc_247_107'], MWCC_O4P],
+      ] as const
+    ).map(([toolchains, cflags]) => ({
+      sym,
+      src: `void fcWd(double); double fcWdd(double); float fcWf(void); double fcWdv(void);\n${body}`,
+      features: ['float', 'double', ...features],
+      toolchains: [...toolchains],
+      ...(cflags === undefined ? {} : { cflags }),
+      ctx: `void fcWd(double); double fcWdd(double); float fcWf(void); double fcWdv(void);\n${own}`,
+      candidateContext: 'void fcWd(double); double fcWdd(double); float fcWf(void); double fcWdv(void);',
+      proto: {
+        fcWd: { params: ['double'], returnsVoid: true },
+        fcWdd: { params: ['double'], returns: 'double' },
+        fcWf: { params: [], returns: 'float' },
+        fcWdv: { params: [], returns: 'double' },
+        [sym]: {
+          params: sym === 'fcwtwo' ? ['float *', 'double *'] : sym === 'fcwret' ? ['float *', 'float *'] : ['float *'],
+          returnsVoid: true,
+        },
+      },
+    })),
+  ),
   // agbcc's single-precision runtime (core runtime-helpers.ts AGBCC_RUNTIME_HELPERS): `__negsf2`
   // folds to a negation, `__fixsfsi` to the cast (`fconv`); and a helper whose result reaches only a
   // GUESSED call is that call's argument, agbcc from -O1 deleting a helper call nothing reads (core
