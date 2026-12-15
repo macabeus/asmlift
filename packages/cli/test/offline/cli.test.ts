@@ -183,7 +183,7 @@ test("--context: the function's own entry keeps a register the body reads past i
   };
   const read = await f('--context', ctx('int f(int);'));
   expect(read.code).toBe(0);
-  expect(read.stdout).toMatch(/^s32 f\(s32 a0, s32 a1, s32 a2\) \{/m);
+  expect(read.stdout).toMatch(/^int f\(s32 a0, s32 a1, s32 a2\) \{/m);
   expect(read.stderr).toContain(
     'asmlift: [own-arity] f: its context declaration `int f(int)` fills 1 argument word, and the body reads r2 past ' +
       'it — kept as a parameter, which the header contradicts',

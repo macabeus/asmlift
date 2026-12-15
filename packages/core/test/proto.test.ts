@@ -127,10 +127,11 @@ describe('a void return, whichever key states it', () => {
   // …and the fact is a POSITIVE claim only: saying nothing, and saying the return is a word, both
   // leave the machine's own reading standing.
   test.each([
-    ['nothing declared', {}],
-    ['a non-void return', { f: { params: [], returns: 'int' } }],
-  ])('%s leaves the return value alone', (_label, prototypes) => {
-    expect(lift(prototypes)).toBe('s32 f(void) {\n    return 1;\n}\n');
+    ['nothing declared', {}, 's32'],
+    // spelled as declared (l3/names.ts `declaredReturnSpelling`)
+    ['a non-void return', { f: { params: [], returns: 'int' } }, 'int'],
+  ])('%s leaves the return value alone', (_label, prototypes, spelled) => {
+    expect(lift(prototypes)).toBe(`${spelled} f(void) {\n    return 1;\n}\n`);
   });
 
   test('a CALLEE stating a void return is one no hidden struct pointer is handed', () => {

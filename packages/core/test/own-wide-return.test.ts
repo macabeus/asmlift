@@ -100,6 +100,6 @@ describe('a lift that returns the pair passes', () => {
     const source = decompile('m64', M64, TOOLCHAIN_TARGETS.agbcc.description, {
       prototypes: { m64: { params: ['int', 'int'], returns: 'long long' } },
     }).source;
-    expect(source).toMatch(/^s64 m64\(/m);
+    expect(source).toMatch(/^long long m64\(/m);
   });
 });

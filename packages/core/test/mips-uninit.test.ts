@@ -159,7 +159,7 @@ describe("the context's own entry", () => {
     expect(plain.source).toMatch(/^s32 f\(s32 a0, s32 a1, s32 a2, s32 a3\) \{/m);
     const r = decompile('f', obj(OC_PH), target, { asmData, prototypes: k4, ownContextProto: own });
     // the declared `int` prints as declared; the `short` is no lifted s32, and keeps it
-    expect(r.source).toMatch(/^s32 f\(s32 a0, int a1\) \{/m);
+    expect(r.source).toMatch(/^int f\(s32 a0, int a1\) \{/m);
     expect(r.source).not.toMatch(/uninit_/);
     expect(r.ownArityNotes).toEqual([]);
     expect(r.source).toBe(decompile('f', obj(OC_PH), target, { asmData, prototypes: { ...k4, f: own } }).source);
@@ -186,8 +186,9 @@ describe("the context's own entry", () => {
   ])('keeps two registers past it read through one join, with a note (%s)', (_c, target) => {
     const T2 = ['0:\tbeqz\ta0,c <f+0xc>', '4:\tmove\tv0,a2', '8:\tmove\tv0,a1', 'c:\tjr\tra', '10:\tnop'];
     const r = decompile('f', obj(T2), target, { ownContextProto: { params: ['int'], returns: 'int' } });
-    expect(r.source).toBe(src(T2, target));
-    expect(r.source).toMatch(/^s32 f\(s32 a0, s32 a1, s32 a2\) \{/m);
+    // the one difference: the declared `int` return
+    expect(r.source).toBe(src(T2, target).replace(/^s32 f\(/, 'int f('));
+    expect(r.source).toMatch(/^int f\(s32 a0, s32 a1, s32 a2\) \{/m);
     expect(r.ownArityNotes).toEqual([
       'f: its context declaration `int f(int)` fills 1 argument word, and the body reads a1, a2 past it — ' +
         'kept as parameters, which the header contradicts',

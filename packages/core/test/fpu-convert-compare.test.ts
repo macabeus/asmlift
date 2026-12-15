@@ -295,8 +295,8 @@ describe('PowerPC: a float compare in a condition-register field', () => {
       '  10:\taddi    r1,r1,16\n  14:\tblr\n';
     const lifted = (params: string[]) =>
       decompile('d2i', objdump('d2i', f2i), PPC_MWCC, { prototypes: { d2i: { params, returns: 'int' } } }).source;
-    expect(lifted(['double'])).toBe('s32 d2i(double a0) {\n    return (s32)a0;\n}\n');
-    expect(lifted(['float'])).toBe('s32 d2i(float a0) {\n    return (s32)a0;\n}\n');
+    expect(lifted(['double'])).toBe('int d2i(double a0) {\n    return (s32)a0;\n}\n');
+    expect(lifted(['float'])).toBe('int d2i(float a0) {\n    return (s32)a0;\n}\n');
     const fcmp = '   0:\tfcmpo   cr0,f1,f2\n   4:\tmfcr    r0\n   8:\tsrwi    r3,r0,31\n   c:\tblr\n';
     expect(() =>
       decompile('mixd', objdump('mixd', fcmp), PPC_MWCC, {
