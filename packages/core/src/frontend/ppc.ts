@@ -2014,9 +2014,9 @@ function liftOnce(
   // NOR r3 WHERE A CALL DESTROYED IT ON EVERY PATH (`holdsValue`, as mips.ts `returnsWord` asks): what
   // it holds there is the callee's leftover, no value this function named, and reading it refuses
   // (ssa.ts `refuseStaleCallerSavedReads`). A callee declared to return a float leaves r3 destroyed,
-  // so `void f(float *p) { g(p); }` under a context-only `void` would refuse where a word-returning
-  // callee lifts. A path that brings a value and one that brings the leftover still reads, and
-  // refuses.
+  // so `void f(float *p) { g(p); }` under a context-only `void` returns nothing here, as it does past
+  // a word-returning callee. A path that brings a value and one that brings the leftover still
+  // reads, and refuses.
   const returnsVoid = declaresVoidReturn(prototypes[name]);
   const returnOperands = (bi: number): Value[] =>
     floatReturn
