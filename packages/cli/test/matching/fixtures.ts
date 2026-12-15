@@ -446,7 +446,7 @@ export const FIXTURES: DecompFixture[] = [
     referenceC: 'int tou8(int x){ return (unsigned char)x; }',
     expectPatternHits: 1,
     prototypes: { tou8: { params: ['int'] } },
-    expectSource: 's32 tou8(s32 a0) {\n    return (u8)a0;\n}\n',
+    expectSource: 's32 tou8(int a0) {\n    return (u8)a0;\n}\n',
     note: 'cast idiom — zext byte (u8)',
   },
   {
@@ -454,7 +454,7 @@ export const FIXTURES: DecompFixture[] = [
     referenceC: 'int tos8(int x){ return (signed char)x; }',
     expectPatternHits: 1,
     prototypes: { tos8: { params: ['int'] } },
-    expectSource: 's32 tos8(s32 a0) {\n    return (s8)a0;\n}\n',
+    expectSource: 's32 tos8(int a0) {\n    return (s8)a0;\n}\n',
     note: 'cast idiom — sext byte (s8)',
   },
   {
@@ -462,7 +462,7 @@ export const FIXTURES: DecompFixture[] = [
     referenceC: 'int tou16(int x){ return (unsigned short)x; }',
     expectPatternHits: 1,
     prototypes: { tou16: { params: ['int'] } },
-    expectSource: 's32 tou16(s32 a0) {\n    return (u16)a0;\n}\n',
+    expectSource: 's32 tou16(int a0) {\n    return (u16)a0;\n}\n',
     note: 'cast idiom — zext half (u16)',
   },
   {
@@ -470,7 +470,7 @@ export const FIXTURES: DecompFixture[] = [
     referenceC: 'int tos16(int x){ return (short)x; }',
     expectPatternHits: 1,
     prototypes: { tos16: { params: ['int'] } },
-    expectSource: 's32 tos16(s32 a0) {\n    return (s16)a0;\n}\n',
+    expectSource: 's32 tos16(int a0) {\n    return (s16)a0;\n}\n',
     note: 'cast idiom — sext half (s16)',
   },
 
