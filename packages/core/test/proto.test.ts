@@ -17,6 +17,7 @@ import {
   ownArgumentWords,
   ownFirstArgumentPassed,
   prototypesFromSymbols,
+  separateFileParams,
   spellableProto,
   spellableType,
   wordsOf,
@@ -480,6 +481,30 @@ describe('ownArgumentWords', () => {
     }
     // a typedef'd enum the context resolved to one word is a word
     expect(ownArgumentWords('f', { params: ['s32', 'Direction'], wordParams: [1], ...S32 }, ARMV4T_AGBCC)).toBe(2);
+  });
+});
+
+// Where each parameter of an own declaration arrives when the integer and floating files count
+// independently (the PowerPC EABI): the k-th word is integer register k, the k-th float or double
+// floating register k. Abstains on any list that does not lay every parameter out that way.
+describe('separateFileParams', () => {
+  const files = (p: FnProto) => separateFileParams(p)?.map((d) => `${d.file}${d.index}${d.width ?? ''}`);
+  test('numbers each file on its own, in declared order', () => {
+    expect(files({ params: ['float', 'int'] })).toEqual(['float032', 'int0']);
+    expect(files({ params: ['int', 'float', 's32 *', 'double'] })).toEqual(['int0', 'float032', 'int1', 'float164']);
+    expect(files({ params: ['f32', 'u8', 'f32'] })).toEqual(['float032', 'int0', 'float132']);
+    expect(files({ params: [] })).toEqual([]);
+  });
+  test('abstains where the list does not place every parameter', () => {
+    expect(separateFileParams(undefined)).toBeUndefined();
+    expect(separateFileParams({ returns: 'float' })).toBeUndefined();
+    expect(separateFileParams({ params: 2 })).toBeUndefined();
+    expect(separateFileParams({ variadicParams: ['int'] })).toBeUndefined();
+    expect(separateFileParams({ params: ['float', 'long long'] })).toBeUndefined();
+    expect(separateFileParams({ params: ['float', 'struct S'] })).toBeUndefined();
+    expect(separateFileParams({ params: ['float', 'Unknown'] })).toBeUndefined();
+    expect(separateFileParams({ params: ['long double', 'int'] })).toBeUndefined();
+    expect(separateFileParams({ params: ['float', 'int'], returns: 'struct S' })).toBeUndefined();
   });
 });
 
