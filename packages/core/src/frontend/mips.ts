@@ -47,7 +47,6 @@ import { finishLift } from './finish';
 import { assertInputFormat } from './format';
 import {
   type FpAccessOf,
-  type FpPrecisionEffect,
   type HomeTouch,
   type ReturnHomeRule,
   absoluteValueOp,
@@ -298,60 +297,38 @@ function fpPairKey(tok: string): string | null {
   return MIPS_FP_REG.test(tok) ? mipsEvenFpKey(tok.replace(/f$/i, '')) : null;
 }
 
-/** What an instruction does to the precision an FPU register holds (frontend/fpu.ts
- *  `FpPrecisionEffect`): each decoded one states the precision its mnemonic writes, an `mtc1` a
- *  single (`movedInPrecision`), and an integer word (`trunc.w`, a word load of `wordMoves`) or an
- *  instruction no decode reads clears it. */
-function mipsFpEffects(ins: Instr, words: ReadonlySet<Instr>): FpPrecisionEffect[] {
-  const m = ins.mnemonic;
-  const dst = m === 'mtc1' ? fpPairKey(ins.ops[1] ?? '') : fpPairKey(ins.ops[0] ?? '');
-  if (dst === null || FP_COMPARE[m] !== undefined || FP_MEMORY[m]?.kind === 'store' || m === 'mfc1') {
-    return [];
-  }
-  const width =
-    m === 'mtc1'
-      ? 32
-      : FP_MEMORY[m] !== undefined
-        ? words.has(ins)
-          ? undefined
-          : FP_MEMORY[m].width
-        : (FP_ARITH[m]?.width ??
-          FP_RESIZE[m]?.to ??
-          (FP_CONVERT[m]?.op === 'sitofp' ? FP_CONVERT[m].width : undefined));
-  return [width === undefined ? { kind: 'clears', key: dst } : { kind: 'states', key: dst, width }];
-}
-
-/** The FPU registers an instruction reads, each in the precision its mnemonic names (null for a
- *  word: `mfc1`, `cvt.s.w`'s source, a word store), and writes, for frontend/fpu.ts
- *  `argumentDemands`. */
+/** The FPU registers an instruction reads and writes, each in the precision its mnemonic names
+ *  (frontend/fpu.ts `FpAccessOf`): a word in none (`mfc1`, `cvt.s.w`'s source, a word load or store
+ *  of `wordMoves`), an `mtc1` writes a single (`movedInPrecision`), `trunc.w` an integer word, and
+ *  an instruction no decode reads writes something no float decode types. */
 function mipsFpAccess(ins: Instr, words: ReadonlySet<Instr>): FpAccessOf {
   const m = ins.mnemonic;
   const keys = ins.ops.map((o) => fpPairKey(o));
-  const reads = (k: string | null, width: 32 | 64 | null) => (k === null ? [] : [{ key: k, width }]);
+  const at = (k: string | null, width: 32 | 64 | null) => (k === null ? [] : [{ key: k, width }]);
   if (FP_COMPARE[m] !== undefined) {
-    return { reads: [...reads(keys[0], FP_COMPARE[m].width), ...reads(keys[1], FP_COMPARE[m].width)], writes: [] };
+    return { reads: [...at(keys[0], FP_COMPARE[m].width), ...at(keys[1], FP_COMPARE[m].width)], writes: [] };
   }
   if (FP_MEMORY[m] !== undefined) {
-    const k = keys[0];
     const width = words.has(ins) ? null : FP_MEMORY[m].width;
     return FP_MEMORY[m].kind === 'store'
-      ? { reads: reads(k, width), writes: [] }
-      : { reads: [], writes: k === null ? [] : [k] };
+      ? { reads: at(keys[0], width), writes: [] }
+      : { reads: [], writes: at(keys[0], width) };
   }
   if (m === 'mfc1') {
-    return { reads: reads(keys[1], null), writes: [] };
+    return { reads: at(keys[1], null), writes: [] };
   }
   if (m === 'mtc1') {
-    return { reads: [], writes: keys[1] === null ? [] : [keys[1]] };
+    return { reads: [], writes: at(keys[1], 32) };
   }
   const from =
     FP_ARITH[m]?.width ??
     FP_RESIZE[m]?.from ??
     (FP_CONVERT[m] === undefined ? null : FP_CONVERT[m].op === 'fptosi' ? FP_CONVERT[m].width : null);
-  return {
-    reads: keys.slice(1).flatMap((k) => reads(k, from)),
-    writes: keys[0] === null ? [] : [keys[0]],
-  };
+  const to =
+    FP_ARITH[m]?.width ??
+    FP_RESIZE[m]?.to ??
+    (FP_CONVERT[m]?.op === 'sitofp' ? FP_CONVERT[m].width : null);
+  return { reads: keys.slice(1).flatMap((k) => at(k, from)), writes: at(keys[0], to) };
 }
 
 /** Every touch of the float return register `home` (either half) by `list`, in order, for
@@ -1915,7 +1892,7 @@ function liftOnce(
   const heldAtEntry =
     target.fpu === undefined || fpType !== null
       ? undefined
-      : precisionsAtEntry(bodies, preds, argPrecisions, (ins) => mipsFpEffects(ins, fpWords));
+      : precisionsAtEntry(bodies, preds, argPrecisions, (ins) => mipsFpAccess(ins, fpWords));
   const mixed = heldAtEntry !== undefined;
   const savedRegs = prologueSavedRegs(
     [...blocks[0].body, ...(blocks[0].delay ? [blocks[0].delay] : [])],

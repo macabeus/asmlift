@@ -187,13 +187,13 @@ describe('MIPS: cvt.s.d and cvt.d.s', () => {
 });
 
 describe('the dataflow', () => {
+  // a write of a width states it, a copy keeps its source's (`FpAccessOf`)
   type I = { d?: string; s?: string; w?: 32 | 64 };
-  const effects = (i: I) =>
-    i.d === undefined
-      ? []
-      : i.w !== undefined
-        ? [{ kind: 'states' as const, key: i.d, width: i.w }]
-        : [{ kind: 'keeps' as const, key: i.d, from: i.s! }];
+  const effects = (i: I) => ({
+    reads: [],
+    writes: i.d === undefined ? [] : [{ key: i.d, width: i.w ?? null }],
+    ...(i.d !== undefined && i.w === undefined ? { copies: { from: i.s!, to: i.d } } : {}),
+  });
   test('a join of one precision keeps it, of two is both, and a copy carries its source', () => {
     // 0 -> 1, 0 -> 2, 1 -> 3, 2 -> 3
     const bodies: I[][] = [
@@ -211,6 +211,11 @@ describe('the dataflow', () => {
     expect(at[3].get('f2')).toBe(64);
     expect(at[1].get('f1')).toBeUndefined();
   });
+  test('a write of no precision leaves nothing a join may type', () => {
+    const clears = (i: I) => ({ reads: [], writes: i.d === undefined ? [] : [{ key: i.d, width: i.w ?? null }] });
+    const at = precisionsAtEntry([[{ d: 'f1' }], []], [[], [0]], new Map([['f1', 64]]), clears);
+    expect(at[1].has('f1')).toBe(false);
+  });
   test('a loop carries what its body writes back to its header', () => {
     const bodies: I[][] = [[], [{ d: 'f1', s: 'f1' }], [{ d: 'f1', w: 32 }]];
     const at = precisionsAtEntry(bodies, [[], [0, 2], [1]], new Map([['f1', 64]]), effects);
@@ -220,7 +225,7 @@ describe('the dataflow', () => {
     type A = { r?: [string, 32 | 64 | null]; w?: string; c?: [string, string] };
     const access = (i: A) => ({
       reads: i.r ? [{ key: i.r[0], width: i.r[1] }] : [],
-      writes: i.w ? [i.w] : i.c ? [i.c[1]] : [],
+      writes: i.w ? [{ key: i.w, width: null }] : i.c ? [{ key: i.c[1], width: null }] : [],
       ...(i.c ? { copies: { from: i.c[0], to: i.c[1] } } : {}),
     });
     const bodies: A[][] = [[{ r: ['f1', null], c: ['f1', 'f0'] }, { r: ['f0', 64] }, { w: 'f1' }, { r: ['f1', 32] }]];

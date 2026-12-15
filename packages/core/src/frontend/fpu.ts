@@ -98,16 +98,6 @@ export function refuseBothPrecisions(name: string, mnemonic: string): never {
   );
 }
 
-/** WHAT ONE INSTRUCTION DOES TO THE PRECISION AN FPU REGISTER HOLDS, for `precisionsAtEntry`: it
- *  `states` one (an op whose mnemonic names it: `fadds`, `lfd`, `frsp`, `add.d`, `cvt.s.d`), `keeps`
- *  its source's (an op that has none: PowerPC `fmr`, `fneg`, `fabs`, which compute alike on a single
- *  and a double an FPR holds), or `clears` it (an integer word, `fctiwz`, or an instruction no
- *  decode reads, which leaves nothing a join may type). */
-export type FpPrecisionEffect =
-  | { readonly kind: 'states'; readonly key: string; readonly width: 32 | 64 }
-  | { readonly kind: 'keeps'; readonly key: string; readonly from: string }
-  | { readonly kind: 'clears'; readonly key: string };
-
 /** The precision an FPU register holds at a point: one, or `'both'` where paths bring each. */
 export type HeldPrecision = 32 | 64 | 'both';
 
@@ -125,7 +115,7 @@ export function precisionsAtEntry<I>(
   bodies: readonly (readonly I[])[],
   preds: readonly (readonly number[])[],
   entry: ReadonlyMap<string, 32 | 64>,
-  effectsOf: (ins: I) => readonly FpPrecisionEffect[],
+  accessOf: (ins: I) => FpAccessOf,
 ): ReadonlyMap<string, HeldPrecision>[] {
   const atEntry: Map<string, HeldPrecision>[] = bodies.map(() => new Map());
   const atExit: (Map<string, HeldPrecision> | undefined)[] = bodies.map(() => undefined);
@@ -149,12 +139,13 @@ export function precisionsAtEntry<I>(
     atEntry[b] = into;
     const out = new Map(into);
     for (const ins of bodies[b]) {
-      for (const e of effectsOf(ins)) {
-        const w = e.kind === 'states' ? e.width : e.kind === 'keeps' ? out.get(e.from) : undefined;
+      const { writes, copies } = accessOf(ins);
+      for (const { key, width } of writes) {
+        const w = copies?.to === key ? out.get(copies.from) : (width ?? undefined);
         if (w === undefined) {
-          out.delete(e.key);
+          out.delete(key);
         } else {
-          out.set(e.key, w);
+          out.set(key, w);
         }
       }
     }
@@ -172,12 +163,17 @@ export function precisionsAtEntry<I>(
   return atEntry;
 }
 
-/** How one instruction reads and writes FPU registers, for `argumentDemands`: each register it
- *  reads with the precision its mnemonic reads it in (null for one that states none), each it writes,
- *  and the register a precision-free op (`FpPrecisionEffect` `keeps`) copies the read value into. */
+/** HOW ONE INSTRUCTION READS AND WRITES FPU REGISTERS, the one description of it `precisionsAtEntry`
+ *  and `argumentDemands` both read, so the two cannot disagree: each register it reads with the
+ *  precision its mnemonic reads it in, and each it writes with the precision it leaves there. A
+ *  write's width is null where the instruction leaves nothing a join may type (an integer word,
+ *  `fctiwz`, or an instruction no decode reads), and a precision-free op (PowerPC `fmr`, `fneg`,
+ *  `fabs`, which compute alike on a single and a double an FPR holds) names the register it `copies`
+ *  the read value from, whose precision its write keeps. A null read width is a read in no stated
+ *  precision. */
 export interface FpAccessOf {
   readonly reads: readonly { readonly key: string; readonly width: 32 | 64 | null }[];
-  readonly writes: readonly string[];
+  readonly writes: readonly { readonly key: string; readonly width: 32 | 64 | null }[];
   readonly copies?: { readonly from: string; readonly to: string };
 }
 
@@ -213,7 +209,7 @@ export function argumentDemands<I>(
         }
       }
       const copied = a.copies !== undefined && holds.has(a.copies.from);
-      a.writes.forEach((w) => holds.delete(w));
+      a.writes.forEach((w) => holds.delete(w.key));
       if (copied) {
         holds.add(a.copies!.to);
       }

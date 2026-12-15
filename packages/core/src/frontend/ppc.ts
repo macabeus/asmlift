@@ -81,7 +81,6 @@ import { inheritFlags } from './flags-edge';
 import { assertInputFormat } from './format';
 import {
   type FpAccessOf,
-  type FpPrecisionEffect,
   type ReturnHomeRule,
   absoluteValueOp,
   argumentDemands,
@@ -250,33 +249,11 @@ const FP_MEMORY: Readonly<Record<string, { kind: 'load' | 'store'; bytes: 4 | 8;
 const PPC_FP_REG = /^f\d+$/;
 const isFpKey = (k: string) => PPC_FP_REG.test(k);
 
-/** What an instruction does to the precision an FPR holds (frontend/fpu.ts `FpPrecisionEffect`): an
- *  arithmetic op and a load state their mnemonic's, `frsp` a single's, and the ops of no precision
- *  keep their source's. Any other instruction naming an FPR first writes something no float decode
- *  types, `fctiwz`'s integer word among them; a store, a compare and a branch write none. */
-function ppcFpEffects(ins: Instr): FpPrecisionEffect[] {
-  const [d, s] = ins.ops;
-  const m = ins.mnemonic;
-  if (!isFpKey(d ?? '') || FP_MEMORY[m]?.kind === 'store') {
-    return [];
-  }
-  const arith = FP_ARITH[m];
-  if (arith !== undefined && ins.ops.every(isFpKey)) {
-    return [arith.width === null ? { kind: 'keeps', key: d, from: s } : { kind: 'states', key: d, width: arith.width }];
-  }
-  if (m === 'frsp' && isFpKey(s ?? '')) {
-    return [{ kind: 'states', key: d, width: 32 }];
-  }
-  const load = FP_MEMORY[m];
-  if (load?.kind === 'load' && load.width !== null) {
-    return [{ kind: 'states', key: d, width: load.width }];
-  }
-  return [{ kind: 'clears', key: d }];
-}
-
-/** The FPRs an instruction reads, each in the precision its mnemonic reads it, and writes, for
- *  frontend/fpu.ts `argumentDemands`: a single op and `stfs` read a single, a double op, `frsp` and
- *  `stfd` a double, a compare, `fctiwz` and the ops of no precision neither. */
+/** The FPRs an instruction reads and writes, each in the precision its mnemonic names (frontend/fpu.ts
+ *  `FpAccessOf`): a single op, `lfs` and `stfs` a single, a double op, `lfd` and `stfd`'s read a
+ *  double, `frsp` reads a double and writes a single, and the ops of no precision (`fmr`, `fneg`,
+ *  `fabs`, `fnabs`) copy theirs. A compare and `fctiwz` read in none, and any other instruction
+ *  naming an FPR first writes something no float decode types, `fctiwz`'s integer word among them. */
 function ppcFpAccess(ins: Instr): FpAccessOf {
   const m = ins.mnemonic;
   const fp = ins.ops.filter(isFpKey);
@@ -285,7 +262,7 @@ function ppcFpAccess(ins: Instr): FpAccessOf {
     const [d, ...srcs] = fp;
     return {
       reads: srcs.map((key) => ({ key, width: arith.width })),
-      writes: [d],
+      writes: [{ key: d, width: arith.width }],
       ...(arith.width === null ? { copies: { from: srcs[0], to: d } } : {}),
     };
   }
@@ -293,15 +270,15 @@ function ppcFpAccess(ins: Instr): FpAccessOf {
   if (mem !== undefined && isFpKey(ins.ops[0] ?? '')) {
     return mem.kind === 'store'
       ? { reads: [{ key: ins.ops[0], width: m === 'stfs' ? 32 : 64 }], writes: [] }
-      : { reads: [], writes: [ins.ops[0]] };
+      : { reads: [], writes: [{ key: ins.ops[0], width: mem.width }] };
   }
   if (m === 'frsp' && fp.length === 2) {
-    return { reads: [{ key: fp[1], width: 64 }], writes: [fp[0]] };
+    return { reads: [{ key: fp[1], width: 64 }], writes: [{ key: fp[0], width: 32 }] };
   }
   if (!isFpKey(ins.ops[0] ?? '')) {
     return { reads: fp.map((key) => ({ key, width: null })), writes: [] };
   }
-  return { reads: fp.slice(1).map((key) => ({ key, width: null })), writes: [fp[0]] };
+  return { reads: fp.slice(1).map((key) => ({ key, width: null })), writes: [{ key: fp[0], width: null }] };
 }
 
 // Shared objdump scaffolding (frontend/disasm.ts). parseMem narrowed to `r\d+` bases — a
@@ -1683,7 +1660,7 @@ function liftOnce(
             return [k, declared ?? (read.has(32) ? 32 : read.has(64) ? 64 : 32)] as const;
           }),
         );
-  const heldAtEntry = argWidths && precisionsAtEntry(bodies, preds, argWidths, ppcFpEffects);
+  const heldAtEntry = argWidths && precisionsAtEntry(bodies, preds, argWidths, ppcFpAccess);
   const mixed = heldAtEntry !== undefined;
   const liveIns = registerLiveIns(
     target,
