@@ -3978,26 +3978,18 @@ function liftOnce(
             writeVar(dst, bi, v);
             break;
           }
-          // `fnabs` is the target's own intrinsic for it (mwcc `__fnabs`), or else the negation of the
-          // absolute value
+          // `fnabs` is the target's own intrinsic for it (mwcc `__fnabs`)
           if (op === 'fabs' || op === 'fnabs') {
-            const own = op === 'fnabs' && target.absoluteValue?.negated !== undefined;
             const abs = absoluteValueOp(
               target,
               `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)}`,
               readFloat(ins, srcs[0]),
               (fn) => prototypes[fn]?.returns,
-              own,
+              name,
+              op === 'fnabs',
             );
             ops.push(abs);
-            const neg =
-              op === 'fnabs' && !own
-                ? mkOp('fneg', { operands: abs.results, results: [mkValue(abs.results[0].type)] })
-                : undefined;
-            if (neg) {
-              ops.push(neg);
-            }
-            writeVar(dst, bi, (neg ?? abs).results[0]);
+            writeVar(dst, bi, abs.results[0]);
             break;
           }
           const operands = srcs.map((k) => readFloat(ins, k));

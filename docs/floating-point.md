@@ -663,8 +663,10 @@ the IR's `fabs`, which carries the C function the target spells it with
 `__fabs`, gcc 2.7.2's and KMC's `__builtin_fabs` (a double, cast back for a single, which gcc narrows
 to `abs.s`), and IDO's `fabsf` and `fabs`. IDO compiles those to `abs.s`/`abs.d` only under math.h's
 `#pragma intrinsic`, and undeclared each is C's implicit `int` function, so the IDO lift names one only
-where the context declares it to return that float, and refuses otherwise. `fnabs` is mwcc's `__fnabs`
-(the IR's `fnabs`), since `-__fabs(x)` compiles to `fabs; fneg`. Rows `fabss`, `fabsd`, `fabsm` on the six FPU toolchains.
+where the context declares it to return that float, and refuses otherwise. It refuses too in the
+function the spelling names: IDO's `float fabsf(float x){ return fabsf(x); }` is `abs.s` under the
+pragma, and is a call to itself without it. `fnabs` is mwcc's `__fnabs` (the IR's `fnabs`), since
+`-__fabs(x)` compiles to `fabs; fneg`, and refuses on a target that names no such intrinsic. Rows `fabss`, `fabsd`, `fabsm` on the six FPU toolchains.
 
 **A function in both precisions is typed value by value.** The frontends typed every float of a
 function at the one precision its instructions state, and refused a function that stated two. Such a

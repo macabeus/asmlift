@@ -3045,7 +3045,7 @@ function liftOnce(
       }
       if (op === 'fabs') {
         const x = ofWidth(ins, readFloat(ins, srcs[0]), width);
-        const abs = absoluteValueOp(target, site(ins), x, (fn) => prototypes[fn]?.returns);
+        const abs = absoluteValueOp(target, site(ins), x, (fn) => prototypes[fn]?.returns, name);
         ops.push(abs);
         write(dst, abs.results[0]);
         return;

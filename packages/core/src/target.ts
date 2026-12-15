@@ -374,8 +374,7 @@ export interface TargetDescription {
     readonly f32: AbsoluteValueSpelling;
     readonly f64: AbsoluteValueSpelling;
     /** The NEGATED absolute value's own intrinsic, of either precision (PowerPC `fnabs`): mwcc's
-     *  `__fnabs`, a double, where `-__fabs(x)` compiles to `fabs; fneg`. Absent, the frontend negates
-     *  the absolute value. */
+     *  `__fnabs`, a double, where `-__fabs(x)` compiles to `fabs; fneg`. Absent, `fnabs` refuses. */
     readonly negated?: AbsoluteValueSpelling;
   };
   /** Registers a CALL destroys: after one, they hold whatever the callee left there, and no value

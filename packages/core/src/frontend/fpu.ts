@@ -301,14 +301,18 @@ export function refuseJoinedPrecisions(name: string, key: string): never {
  *  precision is C's `float`, so it takes the single spelling. Refused where the compiler has none,
  *  and where its spelling is a library function (`declared`) the function's context does not
  *  declare returning that precision (`declares`): an undeclared `fabsf` is C's implicit `int`
- *  function, and the C would convert the float's bits. `at` is the frontend's `cannot lift 'f':
- *  'mnemonic' at 0x…`. `negated` asks for `fnabs` by the target's own spelling of it, which the
- *  caller has checked exists. */
+ *  function, and the C would convert the float's bits. Refused too where the spelling names the
+ *  function being lifted (`self`): IDO's `float fabsf(float x){ return fabsf(x); }` is `abs.s` under
+ *  math.h's pragma, and its own declaration declares `fabsf`, but the C calls itself wherever the
+ *  pragma is missing. `at` is the frontend's `cannot lift 'f': 'mnemonic' at 0x…`. `negated` asks
+ *  for `fnabs` by the target's own spelling of it (`absoluteValue.negated`), and refuses where there
+ *  is none: the negation of the absolute value compiles to two instructions, not to `fnabs`. */
 export function absoluteValueOp(
   target: Pick<TargetDescription, 'absoluteValue'>,
   at: string,
   x: Value,
   declares: (fn: string) => ParamType | undefined,
+  self: string,
   negated = false,
 ): Op {
   const double = typeEquals(x.type, T.f64());
@@ -317,8 +321,15 @@ export function absoluteValueOp(
     : double
       ? target.absoluteValue?.f64
       : target.absoluteValue?.f32;
+  const what = negated ? 'a negated absolute value' : 'an absolute value';
   if (spelling === undefined) {
-    throw new FrontendUnsupportedError(`${at} takes an absolute value, which this compiler has no C spelling of`);
+    throw new FrontendUnsupportedError(`${at} takes ${what}, which this compiler has no C spelling of`);
+  }
+  if (spelling.fn === self) {
+    throw new FrontendUnsupportedError(
+      `${at} takes ${what}, which this compiler spells '${self}', and that is the function being lifted: the C ` +
+        'would call itself',
+    );
   }
   if (spelling.declared === true && floatingSpelling(declares(spelling.fn) ?? '') !== (double ? 'double' : 'float')) {
     throw new FrontendUnsupportedError(

@@ -26,14 +26,15 @@ describe('PowerPC: fabs and fnabs, of no precision, as mwcc spells each', () => 
     );
   });
   // `-__fabs(x)` compiles to `fabs; fneg`: the negated absolute value has an intrinsic of its own
-  test('fnabs is __fnabs, and the negation of the absolute value where a target names none', () => {
+  // which is why a target that names none refuses rather than spelling `-__fabs(x)`
+  test('fnabs is __fnabs, and refuses where a target names none', () => {
     const FNABS = '   0:\tfnabs   f1,f1\n   4:\tblr\n';
     expect(lift(PPC_MWCC, FNABS, { a: fn(['double'], 'double') })).toBe(
       'double a(double a0) {\n    return __fnabs(a0);\n}\n',
     );
     const unnamed = { ...PPC_MWCC, absoluteValue: { ...PPC_MWCC.absoluteValue!, negated: undefined } };
-    expect(lift(unnamed, FNABS, { a: fn(['double'], 'double') })).toBe(
-      'double a(double a0) {\n    return -__fabs(a0);\n}\n',
+    expect(() => lift(unnamed, FNABS, { a: fn(['double'], 'double') })).toThrow(
+      "'fnabs' at 0x0 takes a negated absolute value, which this compiler has no C spelling of",
     );
   });
   test('it is a call-shaped operand inside an expression', () => {
@@ -61,6 +62,17 @@ describe('MIPS: abs.s and abs.d', () => {
     expect(lift(MIPS_IDO, ABS_D, { fabs: fn(['double'], 'double') })).toBe(
       'double a(double a0) {\n    return fabs(a0);\n}\n',
     );
+  });
+  // `float fabsf(float x){ return fabsf(x); }` under the pragma is `abs.s` alone, and its own
+  // declaration declares `fabsf`; without the pragma the lift's C is a call to itself.
+  test('IDO: the function the spelling names refuses, though its own declaration declares it', () => {
+    const own = (sym: string, body: string, proto: object) =>
+      decompile(sym, objdump(sym, body), MIPS_IDO, { prototypes: { [sym]: proto } }).source;
+    expect(() => own('fabsf', ABS_S, fn(['float'], 'float'))).toThrow(
+      "'abs.s' at 0x4 takes an absolute value, which this compiler spells 'fabsf', and that is the function " +
+        'being lifted: the C would call itself',
+    );
+    expect(() => own('fabs', ABS_D, fn(['double'], 'double'))).toThrow(/spells 'fabs', and that is the function/);
   });
   test('IDO: undeclared, or declared returning another type, refuses', () => {
     expect(() => lift(MIPS_IDO, ABS_S)).toThrow(
