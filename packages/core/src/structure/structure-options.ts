@@ -173,8 +173,12 @@ export interface StructureOptions extends ArithCompilerFacts {
   dialect?: 'c++';
   // The names the function's own declaration gives its parameters, carried to the backend on
   // `SFn.paramNames` (see there). Built by `structuringOptions` from proto-context.ts
-  // `ownParamNames`, which hands them over only where each declared parameter is one argument word.
+  // `ownParamNames`, which hands them over only where each declared parameter is one argument word,
+  // or a float in the FPU's own file where the two files count independently.
   paramNames?: readonly string[];
+  // The types the same declaration gives its parameters, carried on `SFn.paramTypes` (see there).
+  // Built by `structuringOptions` from proto-context.ts `ownParamTypes`.
+  paramTypes?: readonly string[];
   // The function's own declaration, stated or the context's, returns void (`SFn.declaredVoid`).
   // Built by `structuringOptions`; the role names (l3/names.ts) are its one reader.
   declaredVoid?: boolean;

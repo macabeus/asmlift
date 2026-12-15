@@ -158,7 +158,8 @@ describe("the context's own entry", () => {
     const plain = decompile('f', obj(OC_PH), target, { asmData, prototypes: k4 });
     expect(plain.source).toMatch(/^s32 f\(s32 a0, s32 a1, s32 a2, s32 a3\) \{/m);
     const r = decompile('f', obj(OC_PH), target, { asmData, prototypes: k4, ownContextProto: own });
-    expect(r.source).toMatch(/^s32 f\(s32 a0, s32 a1\) \{/m);
+    // the declared `int` prints as declared; the `short` is no lifted s32, and keeps it
+    expect(r.source).toMatch(/^s32 f\(s32 a0, int a1\) \{/m);
     expect(r.source).not.toMatch(/uninit_/);
     expect(r.ownArityNotes).toEqual([]);
     expect(r.source).toBe(decompile('f', obj(OC_PH), target, { asmData, prototypes: { ...k4, f: own } }).source);

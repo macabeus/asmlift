@@ -1011,6 +1011,7 @@ function structureRanked(
     declaredArgs,
     declaredReturns,
     paramNames: declaredParamNames,
+    paramTypes: declaredParamTypes,
     declaredVoid = false,
     dialect,
     designatedInitializers = false,
@@ -9901,6 +9902,7 @@ function structureRanked(
     // at this boundary — `structureOptionsFor` dropped the target's `'unknown'` already.
     ...(spillSlotOrder !== undefined ? { slotOrder: spillSlotOrder } : {}),
     ...(declaredParamNames !== undefined ? { paramNames: declaredParamNames } : {}),
+    ...(declaredParamTypes !== undefined ? { paramTypes: declaredParamTypes } : {}),
     ...(declaredVoid ? { declaredVoid: true as const } : {}),
     ...calledOnly({ declaredArgs, declaredReturns }, body),
     ...(dialect !== undefined ? { dialect } : {}),

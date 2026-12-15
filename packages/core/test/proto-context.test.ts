@@ -10,6 +10,7 @@ import {
   globalsFromContext,
   ownContextEntry,
   ownParamNames,
+  ownParamTypes,
   prototypesFromContext,
   splitOwnContext,
   withContextPrototypes,
@@ -1362,6 +1363,11 @@ describe("the declaration's parameter names", () => {
     // a register pair, an FPU register and a by-value struct each move every later parameter
     expect(names('void f(long long w, int n);')).toBeUndefined();
     expect(names('void f(float x, int n);')).toBeUndefined();
+    // …save a float where the files count independently, which the lift orders by this declaration
+    expect(names('void f(float x, int n);', 'f', PPC_MWCC)).toEqual(['x', 'n']);
+    expect(ownParamTypes(named('void f(float x, int n);'), 'f', PPC_MWCC)).toEqual(['float', 'int']);
+    expect(ownParamTypes(named('void f(float x, int n);'), 'f', ARMV4T_AGBCC)).toBeUndefined();
+    expect(ownParamTypes(named('void f(long long w, float x);'), 'f', PPC_MWCC)).toBeUndefined();
     expect(names('void f(struct S s, int n);')).toBeUndefined();
     expect(names('void f(Unknown u, int n);')).toBeUndefined();
     // a struct returned through memory takes argument 0 for its hidden pointer, and one whose size

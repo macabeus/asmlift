@@ -2048,7 +2048,10 @@ export function withOwnParamNames(
   }
   const pairs = Array.isArray(p.params)
     ? p.params.length === names.length
-    : statesNoParams(p) && ownParamNames({ [own]: heard! }, own, target) !== undefined;
+    : statesNoParams(p) &&
+      ownParamNames({ [own]: heard! }, own, target) !== undefined &&
+      // by position with no list to check the files against: words only
+      !(Array.isArray(heard!.params) && heard!.params.some(isFloatingSpelling));
   return pairs ? { ...prototypes, [own]: { ...p, paramNames: names } } : prototypes;
 }
 
@@ -2095,9 +2098,11 @@ function statesNoParams(p: FnProto): boolean {
  *     states nothing of its parameters keeps the names `withOwnParamNames` checked against the
  *     declaration's own list before carrying them there;
  *   - a parameter that is not ONE WORD (`paramClassOf`): a 64-bit one takes a register pair, a
- *     floating one travels in the FPU's own registers on mwcc and IDO, and a struct passed by value
- *     fills any number of words (kleod's `sub_0800BEF0`) — each moves every later parameter off
- *     its position;
+ *     floating one travels in the FPU's own registers on IDO, and a struct passed by value fills
+ *     any number of words (kleod's `sub_0800BEF0`) — each moves every later parameter off its
+ *     position. Except a float where the two files count independently (mwcc), which the lift
+ *     places in this declaration's order where the registers agree, and which the printer pairs
+ *     only where it did (`pairedParam`);
  *   - a struct or union returned by value through memory, or where `target`'s rule cannot say
  *     (aggregate.ts `returnsInMemory`), whose hidden pointer takes argument 0 — one it hands back in
  *     registers takes no argument word (agbcc's one-word struct in r0), as
@@ -2117,15 +2122,7 @@ export function ownParamNames(
   // beside the context's own entry; each entry's names pair with its own list, checked below
   const p = [stated, ownContextProto].find((e) => e?.paramNames !== undefined);
   const names = p?.paramNames;
-  if (
-    p === undefined ||
-    p === null ||
-    names === undefined ||
-    p.variadicParams !== undefined ||
-    (declaresAggregateReturn(p) && returnsInMemory(returnedAggregate(p), target) !== false) ||
-    demangledName(own) !== null ||
-    implicitArgumentWords(own) !== 0
-  ) {
+  if (p === undefined || p === null || names === undefined || !pairsByPosition(p, own, target)) {
     return undefined;
   }
   if (!Array.isArray(p.params)) {
@@ -2137,7 +2134,47 @@ export function ownParamNames(
   if (params.length !== names.length) {
     return undefined;
   }
-  return params.every((_, k) => paramClassOf(p, params, k) === 'word') ? names : undefined;
+  return params.every((_, k) => pairedParam(p, params, k, target)) ? names : undefined;
+}
+
+/** The TYPES the function `own`'s declaration gives its parameters (`SFn.paramTypes`), from the
+ *  entry {@link ownParamNames} reads, else the first of the stated and the context's own entry
+ *  that states a typed list, under the same refusals. The printer reads them to pair the names
+ *  file by file and to spell an integer parameter as declared (l3/names.ts). */
+export function ownParamTypes(
+  prototypes: Prototypes | undefined,
+  own: string,
+  target: TargetDescription,
+  ownContextProto?: FnProto,
+): readonly string[] | undefined {
+  const stated = prototypes !== undefined && Object.hasOwn(prototypes, own) ? prototypes[own] : undefined;
+  const entries = [stated, ownContextProto];
+  const p = entries.find((e) => e?.paramNames !== undefined) ?? entries.find((e) => Array.isArray(e?.params));
+  const params = p?.params;
+  if (p === undefined || p === null || !Array.isArray(params) || !pairsByPosition(p, own, target)) {
+    return undefined;
+  }
+  return params.every((_, k) => pairedParam(p, params, k, target)) ? params : undefined;
+}
+
+/** Whether the declared parameters of `p` can pair by position with the lifted ones at all: no
+ *  variadic list, no hidden struct pointer ahead of them, no receiver they do not list. */
+function pairsByPosition(p: FnProto, own: string, target: TargetDescription): boolean {
+  return (
+    p.variadicParams === undefined &&
+    !(declaresAggregateReturn(p) && returnsInMemory(returnedAggregate(p), target) !== false) &&
+    demangledName(own) === null &&
+    implicitArgumentWords(own) === 0
+  );
+}
+
+/** Whether declared parameter `k` keeps its position among the lifted ones: one argument word, or
+ *  a float where the two files count independently, whose order the lift takes from this same
+ *  declaration (frontend/fpu.ts `fpuArgSlots`) — and which the printer checks it did, file by file
+ *  (l3/names.ts `pairsWithDeclaration`). */
+function pairedParam(p: FnProto, params: readonly string[], k: number, target: TargetDescription): boolean {
+  const cls = paramClassOf(p, params, k);
+  return cls === 'word' || (cls === 'float' && target.fpu?.slots === 'separate');
 }
 
 /** The caller's stated entry for `own`, with the struct or union its stated `returns` names laid out

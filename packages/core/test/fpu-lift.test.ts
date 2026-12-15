@@ -560,16 +560,18 @@ const MWCC_DECLARED = `00000000 <fi>:
 describe("EABI: the parameters in their own declaration's order", () => {
   const ppc = (sym: string, own?: string) =>
     decompile(sym, MWCC_DECLARED, PPC_MWCC, {
-      ...(own ? { ownContextProto: ownContextEntry(prototypesFromContext(own, 'c'), sym) } : {}),
+      ...(own ? { ownContextProto: ownContextEntry(prototypesFromContext(own, 'c', { names: true }), sym) } : {}),
     }).source;
 
+  // …and, the order agreeing, the declaration's names and its `int` (where the prelude's `s32`
+  // is a `long`, which mwcc reads as another type) print too
   test.each([
-    ['a float before an int', 'fi', 'float fi(float x, int n);', 'float fi(float a0, s32 a1)'],
+    ['a float before an int', 'fi', 'float fi(float x, int n);', 'float fi(float x, int n)'],
     [
       'interleaved',
       'mixi',
       'float mixi(int a, float x, int b, float y);',
-      'float mixi(s32 a0, float a1, s32 a2, float a3)',
+      'float mixi(int a, float x, int b, float y)',
     ],
     [
       'a trailing float the body does not read',
@@ -581,7 +583,7 @@ describe("EABI: the parameters in their own declaration's order", () => {
       'an unread float hole before an int',
       'sel3',
       'float sel3(float x, float y, int n);',
-      'float sel3(float a0, float a1, s32 a2)',
+      'float sel3(float x, float y, int n)',
     ],
   ])('%s', (_label, sym, own, signature) => {
     expect(ppc(sym, own)).toContain(signature);
@@ -592,7 +594,7 @@ describe("EABI: the parameters in their own declaration's order", () => {
     expect(ppc('mixi')).toContain('float mixi(s32 a0, s32 a1, float a2, float a3)');
   });
 
-  test('a declaration the registers contradict keeps the integers first', () => {
+  test('a declaration the registers contradict keeps the integers first, and pairs no name', () => {
     // a second integer the body reads (r4) that the declaration has no parameter for
     expect(ppc('mixi', 'float mixi(float x, int a, float y);')).toContain(
       'float mixi(s32 a0, s32 a1, float a2, float a3)',
@@ -600,7 +602,14 @@ describe("EABI: the parameters in their own declaration's order", () => {
     // a double declared where the body computes in single precision
     expect(ppc('fa', 'float fa(double x, int n);')).toContain('float fa(s32 a0, float a1)');
     // …where an instruction of no stated precision is the double's too
-    expect(ppc('fi', 'double fi(double x, int n);')).toContain('double fi(double a0, s32 a1)');
+    expect(ppc('fi', 'double fi(double x, int n);')).toContain('double fi(double x, int n)');
+  });
+
+  test('a declared parameter of another width or sign keeps the lifted type', () => {
+    expect(ppc('fi', 'float fi(float x, unsigned int n);')).toContain('float fi(float x, s32 n)');
+    expect(ppc('fi', 'float fi(float x, short n);')).toContain('float fi(float x, s32 n)');
+    expect(ppc('fi', 'typedef long s32; float fi(float x, s32 n);')).toContain('float fi(float x, s32 n)');
+    expect(ppc('fi', 'float fi(float x, const int n);')).toContain('float fi(float x, s32 n)');
   });
 });
 

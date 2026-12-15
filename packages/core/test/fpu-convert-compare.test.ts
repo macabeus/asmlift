@@ -221,8 +221,9 @@ describe('which home a function returns in, once a float reaches the integer fil
     const src = decompile('mx', objdump('mx', mx), PPC_MWCC, {
       prototypes: { mx: { params: ['float', 'float', 'int *'], returns: 'float' } },
     }).source;
-    expect(src).toMatch(/^float mx\(/);
-    expect(src).toMatch(/return a1;/);
+    // in the declaration's order: the floats first, so `a` is a0
+    expect(src).toMatch(/^float mx\(float a0, float a1, s32 \*a2\)/);
+    expect(src).toMatch(/return a0;/);
   });
 });
 

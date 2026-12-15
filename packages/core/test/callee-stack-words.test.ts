@@ -263,7 +263,7 @@ describe('O32: the same licence, past a0..a3 at 16(sp)', () => {
     test('a register left at its incoming value is passed on where the own declaration says it is a parameter', () => {
       const own = { callign: { params: ['int'], returns: 'int' } };
       if (passesUnread) {
-        expect(lift('callign', own)).toBe('s32 callign(s32 a0) {\n    return ign5(a0, gI, gZ, 3, 1);\n}\n');
+        expect(lift('callign', own)).toBe('s32 callign(int a0) {\n    return ign5(a0, gI, gZ, 3, 1);\n}\n');
       } else {
         // the word at 16(sp) is no argument the guess can count, so a0's gap refuses it
         expect(lift('callign', own)).toMatch(/^cannot lift 'callign': the call at 0x[0-9a-f]+ has no prototype/);

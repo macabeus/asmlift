@@ -772,7 +772,7 @@ describe('PPC-WIDEN frontend (calls, frame transparency, rlwinm extract, CTR loo
       /^s32 oc_ph\(s32 a0, s32 a1, s32 a2, s32 a3\) \{/m,
     );
     const r = decompile('oc_ph', OC_PH, PPC_MWCC, { prototypes: k4, ownContextProto: own });
-    expect(r.source).toMatch(/^s32 oc_ph\(s32 a0, s32 a1\) \{/m);
+    expect(r.source).toMatch(/^s32 oc_ph\(s32 a0, int a1\) \{/m);
     expect(r.source).not.toMatch(/uninit_/);
     expect(r.ownArityNotes).toEqual([]);
     expect(r.source).toBe(decompile('oc_ph', OC_PH, PPC_MWCC, { prototypes: { ...k4, oc_ph: own } }).source);
@@ -1518,7 +1518,7 @@ describe('a bare return under a stated word return', () => {
   const r1 = '00000000 <r1>:\n0:\tblr\n';
   test('hands back the argument r3 holds', () => {
     const prototypes = { r1: { params: ['int'], returns: 'int' } };
-    expect(decompile('r1', r1, PPC_MWCC, { prototypes }).source).toMatch(/s32 r1\(s32 a0\) \{\n\s+return a0;\n\}/);
+    expect(decompile('r1', r1, PPC_MWCC, { prototypes }).source).toMatch(/s32 r1\(int a0\) \{\n\s+return a0;\n\}/);
   });
 
   test('stays bare with nothing stated, a context entry, a void return or no argument', () => {

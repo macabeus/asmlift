@@ -188,9 +188,10 @@ test("--context: the function's own entry keeps a register the body reads past i
     'asmlift: [own-arity] f: its context declaration `int f(int)` fills 1 argument word, and the body reads r2 past ' +
       'it — kept as a parameter, which the header contradicts',
   );
-  // a three-parameter header covers r2, and the bound drops nothing the body reads
+  // a three-parameter header covers r2, and the bound drops nothing the body reads; its `int`s now
+  // pair with the lifted words, and print as declared
   const covered = await f('--context', ctx('int f(int, int, int);'));
-  expect(covered.stdout).toBe(read.stdout);
+  expect(covered.stdout).toBe(read.stdout.replace('f(s32 a0, s32 a1, s32 a2)', 'f(int a0, int a1, int a2)'));
   expect(covered.stderr).not.toContain('[own-arity]');
   // stated, the same entry is the caller's word, and r2 is an uninitialised local
   const stated = await f(

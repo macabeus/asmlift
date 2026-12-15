@@ -296,7 +296,7 @@ describe('an element of an array the context declares of pointers', () => {
     // `bge`: signed. The bare `gArr[a0] < a1` compares a pointer with an integer, unsigned.
     expect(lift('q_scmp', Q_SCMP)).toContain('if ((s32)gArr[a0] < a1) H(1);');
     // `bcs`: unsigned, which the unsigned parameter states
-    expect(lift('q_cmp', Q_CMP)).toMatch(/void q_cmp\(s32 a0, u32 a1\) \{\n {4}if \(\(s32\)gArr\[a0\] < a1\) H\(1\);/);
+    expect(lift('q_cmp', Q_CMP)).toMatch(/void q_cmp\(int a0, u32 a1\) \{\n {4}if \(\(s32\)gArr\[a0\] < a1\) H\(1\);/);
     expect(lift('q_null', Q_NULL)).toContain('if ((s32)gArr[a0] == 0) H(1);');
   });
 

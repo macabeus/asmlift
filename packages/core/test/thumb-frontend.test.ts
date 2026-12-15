@@ -220,7 +220,7 @@ describe('incoming stack arguments (AAPCS args 5+)', () => {
     test('an argument register past it that nothing reads is no parameter', () => {
       expect(ocPh().source).toMatch(/^s32 oc_ph\(u16 a0, s32 a1, s32 a2, s32 a3\) \{/m);
       const r = ocPh({ params: ['short', 'int'], returns: 'int' });
-      expect(r.source).toMatch(/^s32 oc_ph\(u16 a0, s32 a1\) \{/m);
+      expect(r.source).toMatch(/^s32 oc_ph\(u16 a0, int a1\) \{/m);
       expect(r.source).not.toMatch(/uninit_/);
       expect(r.ownArityNotes).toEqual([]);
       // the body is the stated entry's, byte for byte
