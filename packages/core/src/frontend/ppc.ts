@@ -1672,26 +1672,18 @@ function liftOnce(
   // (frontend/fpu.ts `precisionsAtEntry`), an argument by the own declaration, else by what reads it
   // first (`argumentDemands`: a single op reads a single; `frsp` and a double op a double, which
   // also reads a single exactly), else C's `float`.
-  const heldAtEntry =
+  const bodies = blocks.map((b) => b.body);
+  const argWidths =
     fpu === undefined || fpType !== null
       ? undefined
-      : precisionsAtEntry(
-          blocks.map((b) => b.body),
-          preds,
-          new Map(
-            fpu.argRegs.map((k) => {
-              const declared = declaredArgumentPrecisions(fpu, ownFp).get(k);
-              const read = argumentDemands(
-                blocks.map((b) => b.body),
-                preds,
-                k,
-                ppcFpAccess,
-              );
-              return [k, declared ?? (read.has(32) ? 32 : read.has(64) ? 64 : 32)] as const;
-            }),
-          ),
-          ppcFpEffects,
+      : new Map(
+          fpu.argRegs.map((k) => {
+            const declared = declaredArgumentPrecisions(fpu, ownFp).get(k);
+            const read = argumentDemands(bodies, preds, k, ppcFpAccess);
+            return [k, declared ?? (read.has(32) ? 32 : read.has(64) ? 64 : 32)] as const;
+          }),
         );
+  const heldAtEntry = argWidths && precisionsAtEntry(bodies, preds, argWidths, ppcFpEffects);
   const mixed = heldAtEntry !== undefined;
   const liveIns = registerLiveIns(
     target,
@@ -4327,7 +4319,14 @@ function liftOnce(
     own?.proves && implicitArgumentWords(name) === 0 ? separateFileParamsOn(own.proto, target) : undefined;
   const argSlots = ppcArgSlots(
     name,
-    fpuArgSlots(name, fpu, ARG_REGS, isFpKey, fpType, declaredFiles),
+    fpuArgSlots(
+      name,
+      fpu,
+      ARG_REGS,
+      isFpKey,
+      (k) => (argWidths === undefined ? fpType : argWidths.get(k) === 64 ? T.f64() : T.f32()),
+      declaredFiles,
+    ),
     ARG_REGS,
     prototypes[name],
   );

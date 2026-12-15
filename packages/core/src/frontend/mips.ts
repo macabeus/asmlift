@@ -3964,8 +3964,13 @@ function liftOnce(
     fail,
     calls,
   );
-  // typed value by value, a double argument takes two integer slots as in a one-precision function
-  const slotType = mixed ? ([...argPrecisions.values()].includes(64) ? T.f64() : T.f32()) : fpType;
+  // Typed value by value, each float argument takes the integer slots of the precision it arrives
+  // in; one nothing reads or declares, those of a double where another argument is one.
+  const unread = [...argPrecisions.values()].includes(64) ? T.f64() : T.f32();
+  const slotType = (k: string) => {
+    const w = argPrecisions.get(k);
+    return !mixed ? fpType : w === undefined ? unread : w === 64 ? T.f64() : T.f32();
+  };
   const argSlots = o32ArgSlots(name, fpuArgSlots(name, fpu, ARG_REGS, isFpKey, slotType), ARG_REGS);
   mintArgSlotHoles(ssa, preds[0].length > 0, argSlots);
   ssa.finish();

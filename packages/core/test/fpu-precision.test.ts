@@ -98,13 +98,39 @@ describe('the own declaration of the other precision than the instructions state
     const body =
       '   0:\tlfs     f0,0(r3)\n   4:\tfabs    f1,f1\n   8:\tfmuls   f0,f0,f0\n   c:\tstfs    f0,0(r3)\n  10:\tblr\n';
     expect(lift(PPC_MWCC, body, { a: fn(['double', 'float *'], 'double') })).toBe(
-      'double a(float *a0, double a1) {\n    *a0 = *a0 * *a0;\n    return __fabs(a1);\n}\n',
+      'double a(double a0, float *a1) {\n    *a1 = *a1 * *a1;\n    return __fabs(a0);\n}\n',
     );
   });
   // gcc 2.7.2's `float w7(double x, float a){ return a + a; }`: the double takes two integer slots
   test('MIPS: an unread declared double beside a single', () => {
     expect(lift(MIPS_GCC, '   0:\tjr\tra\n   4:\tadd.s\t$f0,$f14,$f14\n', { a: fn(['double', 'float'], 'float') })).toBe(
       'float a(double a0, float a1) {\n    return a1 + a1;\n}\n',
+    );
+  });
+});
+
+// The argument layout reads each FPU argument's own precision (frontend/fpu.ts `fpuArgSlots`
+// `floatTypeOf`): PowerPC spells the parameters in the declared order only where each float
+// register's precision is the declaration's, and o32 gives a double two integer slots and a single one.
+describe('the argument slots of a function in both precisions', () => {
+  // `float h1(double d, int *p){ *p = 1; return d; }`: mwcc refuses the int-first spelling under it
+  test('PowerPC: the declared order, a double before an integer', () => {
+    const body = '   0:\tli      r0,1\n   4:\tfrsp    f1,f1\n   8:\tstw     r0,0(r3)\n   c:\tblr\n';
+    expect(lift(PPC_MWCC, body, { a: fn(['double', 'int *'], 'float') })).toBe(
+      'float a(double a0, s32 *a1) {\n    *a1 = 1;\n    return (float)a0;\n}\n',
+    );
+  });
+  // `double g1(double a, float b, int c){ return a + b + c; }`: b is slot 2, c is a3
+  test('MIPS: a single after a double takes one slot', () => {
+    const ido =
+      '   0:\tmtc1\ta3,$f8\n   4:\tcvt.d.s\t$f4,$f14\n   8:\tcvt.d.w\t$f10,$f8\n   c:\tadd.d\t$f6,$f4,$f12\n' +
+      '  10:\tjr\tra\n  14:\tadd.d\t$f0,$f6,$f10\n';
+    expect(lift(MIPS_IDO, ido)).toBe(
+      'double a(double a0, float a1, s32 a2) {\n    return (double)a1 + a0 + (double)a2;\n}\n',
+    );
+    // `float g3(float a, double b){ return a + (float)b; }`: a double after a single starts at slot 2
+    expect(lift(MIPS_GCC, '   0:\tcvt.s.d\t$f0,$f14\n   4:\tjr\tra\n   8:\tadd.s\t$f0,$f12,$f0\n')).toBe(
+      'float a(float a0, double a1) {\n    return a0 + (float)a1;\n}\n',
     );
   });
 });

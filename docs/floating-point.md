@@ -680,8 +680,16 @@ single as the double it is exactly, so the widenings take no instruction: a doub
 (`double dext(float x){ return x; }` is a bare `blr`, so only the declaration tells it from `float`).
 Two things stay refused on PowerPC because no C spells them: a single op reading a double (`fadds`
 rounds the exact result once, C's `(float)d + f` twice) and `stfs` of a double (it cuts the fraction
-without rounding). `frsp` of a single is a rounding that changes nothing, so the `fneg`/`fabs` it reads
-is rebuilt in double, where the source took it: ac-decomp's inline `fabsf` is `(float)__fabs((double)x)`,
-mwcc's `fabs; frsp`. Rows `frnd`, `dext`, `fdmul`, `fdsum`, `fdlt`, `fd2f`, `ff2d` on the six FPU
-toolchains, and `fabsr` on mwcc. Still declined beside them: MIPS's `(double a, float b, int c)`
-argument slots, and every shape that needs mwcc's double pool literal or its `(float)i`.
+without rounding). `frsp` of a single rounds the double it is: ac-decomp's inline `fabsf`,
+`(float)__fabs((double)x)`, is mwcc's `fabs; frsp`, and so is the lift's `(float)(double)__fabsf(x)` on
+every mwcc build. Only `__fnabs`, which returns a double, is widened by taking it over the widened
+single, since mwcc 2.3.3 compiles `(float)(double)(float)__fnabs(x)` with a second `frsp`.
+A function whose instructions state one precision while its own declaration spells a float of the
+other (`frontend/fpu.ts` `declaredPrecision`) is in both too: `double h(double x, float *q){ *q = *q *
+*q; return __fabs(x); }` states only single precision, and is typed value by value so `x` and the
+return keep the declared double. The argument layout reads each FPU argument's own precision
+(`fpuArgSlots`): o32 gives a double two integer slots and a single one, so `double g(double a, float b,
+int c)` reads `c` from `a3`, and PowerPC spells the parameters in the declared order where each float
+register's precision is the declaration's. Rows `frnd`, `dext`, `fdmul`, `fdsum`, `fdlt`, `fd2f`,
+`ff2d` on the six FPU toolchains, and `fabsr` on mwcc. Still declined beside them: every shape that
+needs mwcc's double pool literal or its `(float)i`.

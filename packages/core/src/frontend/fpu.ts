@@ -654,7 +654,7 @@ export function constantLiteral(
  *  declaration lays out every parameter (`declared`, proto.ts `separateFileParams`) and AGREES with
  *  the registers the entry takes (`spellingRank`), the parameters are spelled in its order: integer
  *  register k is the declaration's k-th integer parameter and float register k its k-th float, of the
- *  function's own precision (`floatType`, or either where no instruction states one). An entry
+ *  precision that register arrives in (`floatTypeOf`, either where no instruction states one). An entry
  *  register the declaration has no parameter for in that file, or a float of the other width, is a
  *  declaration the bytes contradict, and keeps int-first. Either way the order within each file is
  *  the slot order, so no argument moves. A key in neither file is no slot (null), and sorts after
@@ -681,30 +681,46 @@ export function constantLiteral(
  *      set rather than for the key of a slot: `int ib(int a, int b){ return b; }` reads only `a1`,
  *      and its first argument is `a0`, not `$f12`.
  *   4. Under `'leading'` a float argument still takes the INTEGER slots it shadows — one for a
- *      single, two for a double (`floatType`) — so an integer argument register read in one of those
- *      slots is a contradiction the ABI does not produce, and is refused rather than ranked. */
+ *      single, two for a double, aligned to an even slot (`floatTypeOf` of its register: `double
+ *      g(double a, float b, int c)` puts `b` in slot 2 and `c` in `a3`) — so an integer argument
+ *      register read in one of those slots is a contradiction the ABI does not produce, and is
+ *      refused rather than ranked.
+ *
+ *  `floatTypeOf` is the float type of each FPU argument register: the function's one type, or in a
+ *  function typed value by value (`precisionsAtEntry`) the precision that argument arrives in. */
 export function fpuArgSlots(
   name: string,
   fpu: Fpu | undefined,
   argRegs: readonly string[],
   isFpKey: (key: string) => boolean,
-  floatType: IrType | null = T.f32(),
+  floatTypeOf: (key: string) => IrType | null = () => T.f32(),
   declared?: readonly DeclaredArgRegister[],
 ): ArgSlots {
-  // How many integer slots a float argument takes under `'leading'`: IDO reads the integer after a
-  // double two slots on (`double di(double a, int b)` reads b from a2).
-  const words = floatType?.kind === 'float' && floatType.width === 64 ? 2 : 1;
-  const slotOf = (key: string): { slot: number; float: boolean } | null => {
+  const fpRegs = fpu?.argRegs ?? [];
+  // How many integer slots a float argument takes under `'leading'`, and the first it takes: IDO
+  // reads the integer after a double two slots on (`double di(double a, int b)` reads b from a2), and
+  // a double starts on an even slot (`float a, double b` puts b in a2:a3).
+  const wordsAt = (i: number) => {
+    const t = floatTypeOf(fpRegs[i]);
+    return t?.kind === 'float' && t.width === 64 ? 2 : 1;
+  };
+  const leadingSlot = (i: number): number => {
+    const after = i === 0 ? 0 : leadingSlot(i - 1) + wordsAt(i - 1);
+    return wordsAt(i) === 2 ? after + (after % 2) : after;
+  };
+  const slotOf = (key: string): { slot: number; float: boolean; index: number } | null => {
     const gpr = argRegs.indexOf(key);
     if (gpr >= 0) {
-      return { slot: gpr, float: false };
+      return { slot: gpr, float: false, index: gpr };
     }
-    const fp = fpu?.argRegs.indexOf(key) ?? -1;
-    return fp >= 0 ? { slot: fpu?.slots === 'leading' ? fp * words : fp, float: true } : null;
+    const fp = fpRegs.indexOf(key);
+    return fp >= 0 ? { slot: fpu?.slots === 'leading' ? leadingSlot(fp) : fp, float: true, index: fp } : null;
   };
-  // a lift of no stated precision (`T.fUnstated`) is either; one in both (null) is neither
-  const fits = (width: 32 | 64 | undefined) =>
-    floatType?.kind === 'float' && (floatType.width === null || floatType.width === width);
+  // a register of no stated precision (`T.fUnstated`) is either; one in both (null) is neither
+  const fits = (key: string, width: 32 | 64 | undefined) => {
+    const t = floatTypeOf(key);
+    return t?.kind === 'float' && (t.width === null || t.width === width);
+  };
   return {
     slotOf: (key) => {
       const s = slotOf(key);
@@ -721,7 +737,7 @@ export function fpuArgSlots(
           continue;
         }
         const k = declared.findIndex((d) => d.file === (s.float ? 'float' : 'int') && d.index === s.slot);
-        if (k < 0 || (s.float && !fits(declared[k].width))) {
+        if (k < 0 || (s.float && !fits(key, declared[k].width))) {
           return undefined;
         }
         at.set(key, k);
@@ -738,27 +754,28 @@ export function fpuArgSlots(
         }
       }
       const read = readKeys.map(slotOf).filter((s) => s !== null);
-      const top = (float: boolean) => Math.max(-1, ...read.filter((s) => s.float === float).map((s) => s.slot));
+      const top = (float: boolean) => Math.max(-1, ...read.filter((s) => s.float === float).map((s) => s.index));
       const floatTop = top(true);
       const intTop = top(false);
       if (fpu?.slots === 'leading') {
         // The last integer slot the floats read shadow; a double shadows two.
-        const floatEnd = floatTop < 0 ? -1 : floatTop + words - 1;
+        const floatEnd = floatTop < 0 ? -1 : leadingSlot(floatTop) + wordsAt(floatTop) - 1;
         const shadowed = read.find((s) => !s.float && s.slot <= floatEnd);
         if (shadowed) {
           const k = shadowed.slot;
+          const by = fpu.argRegs.findIndex((_, i) => i <= floatTop && k < leadingSlot(i) + wordsAt(i));
           throw new FrontendUnsupportedError(
-            `cannot lift '${name}': ${argRegs[k]} and ${fpu.argRegs[Math.floor(k / words)]} both carry argument ` +
+            `cannot lift '${name}': ${argRegs[k]} and ${fpu.argRegs[by]} both carry argument ` +
               `slot ${k} — a floating-point argument takes the integer slots it shadows, so the ABI does not ` +
               'produce this — not modelled',
           );
         }
         return [
-          ...fpu.argRegs.slice(0, Math.max(0, floatTop / words)),
+          ...fpu.argRegs.slice(0, Math.max(0, floatTop)),
           ...argRegs.slice(floatEnd + 1, Math.max(floatEnd + 1, intTop)),
         ];
       }
-      return [...(fpu?.argRegs.slice(0, Math.max(0, floatTop)) ?? []), ...argRegs.slice(0, Math.max(0, intTop))];
+      return [...fpRegs.slice(0, Math.max(0, floatTop)), ...argRegs.slice(0, Math.max(0, intTop))];
     },
   };
 }
