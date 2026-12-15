@@ -2489,6 +2489,12 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
         }
       }
     };
+    // a qualified declarator (`void A::m(struct Z *p)`, `void s::f(struct Z *)`) looks its names up
+    // in the scope it names, which this does not: its elaborated names are left unread, so the scan
+    // below finds them
+    if (d.declarators.some((x) => x.name?.includes('::') === true)) {
+      continue;
+    }
     // `struct X;` alone declares X in its own scope, as the class pass above reads it; a friend's
     // declares it in the namespace
     const alone = friend && d.declarators.length === 0;
@@ -2609,7 +2615,7 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
 }
 
 /** Each elaborated `struct X`, `class X` or `union X` the tokens write outside any function body
- *  `all` reads, counted by its name: a tag that a body (`{`), a base clause (`:`), template
+ *  `all` reads and any template parameter list, counted by its name: a tag that a body (`{`), a base clause (`:`), template
  *  arguments (`<`) or a qualification (`::`) follows is not one, nor one `;` ends unless a friend's.
  *  An attribute after the tag's keyword (`struct __declspec(dllexport) X`) is passed over. A count
  *  above what the walk read of the name is a name it did not see. */
@@ -2619,6 +2625,22 @@ function elaboratedNames(tokens: Tokens, all: readonly ScopedDeclaration[]): Map
     if (d.body !== undefined) {
       inBody.fill(1, d.body.from, d.body.to);
     }
+  }
+  // a template's parameter list (`template <class T>`), which declares no class
+  for (let k = 0; k < tokens.count; k++) {
+    if (!tokens.is(k, 'template') || !tokens.is(k + 1, '<')) {
+      continue;
+    }
+    let depth = 0;
+    let j = k + 1;
+    for (; j < tokens.count; j++) {
+      const t = tokens.text(j);
+      depth += t === '<' ? 1 : t === '>' ? -1 : t === '>>' ? -2 : 0;
+      if (depth <= 0) {
+        break;
+      }
+    }
+    inBody.fill(1, k, j + 1);
   }
   const counts = new Map<string, number>();
   for (let k = 0; k < tokens.count; k++) {

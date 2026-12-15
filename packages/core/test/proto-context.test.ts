@@ -1668,6 +1668,16 @@ describe('a C++ function found by its mangled symbol', () => {
         'namespace q { typedef struct { struct Z2 *p; } T; } struct Z2 { float z; }; namespace q { void h(struct __declspec(dllexport) Z2 *p); } namespace q { void g(Z2 *p); }',
       ),
     ).toEqual([]);
+    // a qualified declarator looks its names up in the scope it names (`g__Q21q1rFPQ21q1Z` on mwcc
+    // 2.3.3), and a template's parameter declares no class (`g__FP4Node`)
+    expect(
+      keys(
+        'namespace q { namespace r { struct A { struct Z { int x; }; void m(Z *p); }; void A::m(struct Z *p) { p->x = 1; } } } namespace q { struct Z { float z; }; namespace r { void g(Z *p); } }',
+      ).filter((k) => k.startsWith('g__')),
+    ).toEqual([]);
+    expect(keys('struct Node { int x; }; template<class Node> struct W { Node n; }; void g(Node *p);')).toEqual([
+      'g__FP4Node',
+    ]);
     // where the unread name stands is not known, so a namespace's own Z2, before or after it, settles
     // nothing (each `g__1qFPQ21q2Z2` on mwcc 2.3.3)
     expect(
