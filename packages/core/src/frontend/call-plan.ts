@@ -210,9 +210,9 @@ export interface CallDeclarations {
   readonly heldAtUndeclaredCall: ReadonlySet<Value>;
   /** each call to the function under lift a declaration lays out with a floating argument, and the
    *  register (or incoming stack word, `stackArgKey`) each of its arguments travels in, in the order
-   *  the call lists them — the declaration's; `at` reads "at 0x…" or names the call. The definition lists its parameters in the order the
-   *  frontend ranks the registers they arrive in (`ArgSlots`), and the two must agree register for
-   *  register (finish.ts `refuseCallsToItselfOutOfOrder`). */
+   *  the call lists them — the declaration's; `at` reads "at 0x…" or names the call. The definition
+   *  lists its parameters in the order the frontend ranks the registers they arrive in (`ArgSlots`),
+   *  and the two must agree register for register (call-arity.ts `refuseCallsToItselfOutOfOrder`). */
   readonly callsToItself: readonly { readonly at: string; readonly keys: readonly string[] }[];
   /** THE #351 GAPLESS GUESS, NOT LET IN THROUGH A JUMP TABLE'S CASES. Once every call is lowered:
    *  where the function lifts only because of what an elided or kept dispatch left in its registers
@@ -1072,13 +1072,13 @@ export function callDeclarations(
     // refuses where a float may be its argument: a value this function or an earlier call put in an
     // FPU argument register, or — in a function that names the FPU's file or whose own declaration
     // declares a floating parameter — the one that arrived there, unless the function's own
-    // declaration proves it takes no float. A declared float the function passes on untouched names no FPU register at all
-    // (`void f(float x){ g(x); }` is `bl g`), so the declaration alone opens the question there, and
-    // without it the call is lifted `g()` and the parameter dropped. The call would drop it: pikmin's
-    // `act__17TaiRotatingActionFR4Teki` loads its argument into f1 ahead of the `bl`, which lifts
-    // `g(a1, a1)` with the load a discarded read. What such a call returns in the FPU is never read: its
-    // return register is destroyed with the rest (`clobberedByCall`), so a read of it after the call
-    // refuses rather than mint a parameter (`*p = gf(1)` stores f1 after `bl gf`).
+    // declaration proves it takes no float. A declared float the function passes on untouched names no
+    // FPU register at all (`void f(float x){ g(x); }` is `bl g`), so the declaration alone opens the
+    // question there; lifted, the call would drop the float (`g()`, or pikmin's
+    // `act__17TaiRotatingActionFR4Teki`, whose load into f1 ahead of the `bl` would be a discarded
+    // read). What such a call returns in the FPU is never read: its return register is destroyed with
+    // the rest (`clobberedByCall`), so a read of it after the call refuses rather than mint a parameter
+    // (`*p = gf(1)` stores f1 after `bl gf`).
     //
     // A value an earlier call left there is asked about on every target with an FPU, whatever the
     // text names: on PowerPC f1 is both the float return and the first float argument, so a declared
@@ -1468,12 +1468,8 @@ export function callDeclarations(
       args.splice(h.param, 0, v);
       keys.splice(h.param, 0, h.reg);
     }
-    // A CALL TO ITSELF WITH A FLOATING ARGUMENT lists its arguments in the declaration's order, which
-    // under the PowerPC EABI need not be the definition's: the two files count independently, so
-    // `float rec(float x, int n)` takes x in f1 and n in r3, and the definition prints the registers
-    // in the order the frontend ranks them. Where the orders differ, C converts each argument into
-    // the other's parameter (`rec(0.5f * a1, a0 - 1)` against `rec(s32 a0, float a1)`), so the call
-    // is compared with the definition register for register once the entry is sorted.
+    // a call to itself with a floating argument lists its arguments in the declaration's order, which
+    // need not be the order the definition prints (call-arity.ts `refuseCallsToItselfOutOfOrder`)
     if (callee === name && (p.fpuArgs?.length ?? 0) > 0) {
       callsToItself.push({ at: typeof guess.at === 'number' ? `at 0x${guess.at.toString(16)}` : guess.at, keys });
     }

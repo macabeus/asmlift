@@ -677,13 +677,14 @@ export function sizeCallsToItself(name: string, irBlocks: readonly Block[]): voi
 /** A CALL TO THE FUNCTION ITSELF THAT A DECLARATION LAYS OUT WITH A FLOATING ARGUMENT passes its
  *  arguments in the declaration's order (call-plan.ts `callsToItself`), and the definition prints its
  *  parameters in the order the frontend ranks the registers they arrive in (`abiSortEntryParams`).
- *  Under the PowerPC EABI the integer and floating files count independently, so the two orders
- *  differ wherever the declaration puts a float ahead of an integer: `float rec(float x, int n)` is
- *  printed `rec(s32 a0, float a1)`, and its call `rec(0.5f * a1, a0 - 1)` hands each argument to the
- *  other's parameter, which C converts without a word. So each call is compared with the sorted entry
- *  register for register (`entryKeys`, the register each entry parameter arrived in) and refuses
- *  where any position differs, or where it passes a different count, which no declaration of the
- *  printed definition would compile. Run after the entry is sorted (frontend/finish.ts). */
+ *  Under the PowerPC EABI the integer and floating files count independently, and the entry is
+ *  spelled in the declaration's order only where the declaration decides it (frontend/fpu.ts
+ *  `spellingRank`); elsewhere it keeps int-first. A call to `float rec(float x, int n)` against a
+ *  definition printed `rec(s32 a0, float a1)` would hand each argument to the other's parameter,
+ *  which C converts without a word. So each call is compared with the sorted entry register for
+ *  register (`entryKeys`, the register each entry parameter arrived in) and refuses where any
+ *  position differs, or where it passes a different count, which no declaration of the printed
+ *  definition would compile. Run after the entry is sorted (frontend/finish.ts). */
 export function refuseCallsToItselfOutOfOrder(
   name: string,
   calls: readonly { readonly at: string; readonly keys: readonly string[] }[],
@@ -694,8 +695,8 @@ export function refuseCallsToItselfOutOfOrder(
       throw new FrontendUnsupportedError(
         `cannot lift '${name}': its call to itself ${c.at} passes its arguments in ${c.keys.join(', ')}, in the order ` +
           `its declaration lists them, where its definition takes its parameters in ${entryKeys.map((k) => k ?? '?').join(', ')} — ` +
-          'C hands each argument to the parameter at its position, and a definition spelled in its declared ' +
-          'order is not modelled',
+          'C hands each argument to the parameter at its position, and a definition its declaration does not ' +
+          'lay out by register file is spelled integers first',
       );
     }
   }

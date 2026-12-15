@@ -2,15 +2,16 @@
 // declaration states them (frontend/call-plan.ts `lower`, proto.ts `fpuCallArgs`): a float argument
 // in its declared home, a float return defining the FPU's return register, every caller-saved FPR
 // destroyed (`clobberedByCall`), and a callee-saved FPR kept across the call, its prologue save read
-// as a save by the save model the general registers use (frontend/ppc.ts and frontend/mips.ts `saveInto`). And the shapes that must
-// still refuse: a call whose declaration does not state its FPRs, with a float that may be its
-// argument (pikmin's `act__17TaiRotatingActionFR4Teki` loaded one into f1 and would have lifted
-// `g(a1, a1)`), and a read of the FPU's return register past such a call (`*p = gf(1)` would have
-// stored a minted float parameter). Every listing is the compiler's own, at the synthetic tier's
-// flags, renumbered from 0. Toolchain-free.
+// as a save by the save model the general registers use (frontend/ppc.ts and frontend/mips.ts
+// `saveInto`). And the shapes that must still refuse: a call whose declaration does not state its
+// FPRs, with a float that may be its argument (lifted, pikmin's `act__17TaiRotatingActionFR4Teki`
+// drops the float it loads into f1), and a read of the FPU's return register past such a call
+// (lifted, `*p = gf(1)` stores a minted float parameter). Every listing is the compiler's own, at the
+// synthetic tier's flags, renumbered from 0, save those marked hand asm. Toolchain-free.
 import { describe, expect, test } from 'vitest';
 
 import { parseAsmData } from '../src/frontend/asmdata';
+import { refuseCallsToItselfOutOfOrder } from '../src/frontend/call-arity';
 import { decompile } from '../src/pipeline';
 import type { FnProto } from '../src/proto';
 import { MIPS_GCC, MIPS_IDO, PPC_MWCC, type TargetDescription } from '../src/target';
@@ -152,7 +153,7 @@ describe('PowerPC: a declared callee states the FPRs its call reads and returns 
   // f1 and f2 by float index, r3 by integer index: the EABI counts them apart
   test('floats and words interleave in the declared order', () => {
     expect(lift('fcmix', FCMIX, PPC_MWCC, PROTOS)).toBe(
-      'float fcmix(s32 a0, float a1, float a2) {\n    return h(a1 + a2, a0, a1);\n}\n',
+      'float fcmix(int a0, float a1, float a2) {\n    return h(a1 + a2, a0, a1);\n}\n',
     );
   });
 
@@ -174,15 +175,14 @@ describe('PowerPC: a declared callee states the FPRs its call reads and returns 
 });
 
 describe('PowerPC: what a declaration does not state still refuses', () => {
-  // FPUL3's first silent wrong: undeclared, the load into f1 would be a discarded read and the call
-  // would lose its argument.
+  // undeclared, the load into f1 would be a discarded read and the call would lose its argument
   test('a float loaded into f1 ahead of an undeclared call refuses', () => {
     expect(() => lift('fcdarg', FCDARG, PPC_MWCC, { fcdarg: { params: ['float *'], returnsVoid: true } })).toThrow(
       /f1 may hold a float argument of 'g', which nothing declares with a typed parameter list, at 0x10/,
     );
   });
 
-  // FPUL3's second: undeclared, the store would read f1 as a minted float parameter.
+  // undeclared, the store would read f1 as a minted float parameter
   test('a store of f1 past an undeclared call refuses, and mints no parameter', () => {
     const protos = { fcdret: { params: ['float *'], returnsVoid: true } } as Record<string, FnProto>;
     expect(() => lift('fcdret', FCDRET, PPC_MWCC, protos)).toThrow(
@@ -391,9 +391,9 @@ describe('the lifted calls compute what the source computes', () => {
 //   float rec(float x, int n){ if (n <= 0) return x; return rec(x * x, n - 1); }
 //   float rk(int n, float x){ if (n <= 0) return x; return rk(n - 1, x * x); }
 //   void rn(float x, int n){ if (n > 0) rn(x, n - 1); }
-// PowerPC's two files count apart, so `rec` takes x in f1 and n in r3, and its definition prints the
-// registers int-first: `rec(s32 a0, float a1)`. Its call built in the declared order would hand each
-// argument to the other's parameter (`rec(a1 * a1, a0 - 1)`), which C converts without a word.
+// PowerPC's two files count apart, so `rec` takes x in f1 and n in r3. Its call lists them in the
+// declared order, and the definition must print them in that order too: against `rec(s32 a0, float
+// a1)` the call would hand each argument to the other's parameter, which C converts without a word.
 describe('PowerPC: a call to itself takes its arguments in the order the definition prints', () => {
   const selfCall = (sym: string, op: string[]) =>
     ppcBody(sym, [
@@ -410,19 +410,29 @@ describe('PowerPC: a call to itself takes its arguments in the order the definit
     ]);
   const REC_OPS = ['bgt- 18 <rec+0x18>', 'b 24 <rec+0x24>', 'fmuls f1,f1,f1', 'addi r3,r3,-1'];
 
-  test('a float declared ahead of an int refuses, compared by register', () => {
-    expect(() =>
+  test('a float declared ahead of an int lifts, the definition and its call in the declared order', () => {
+    expect(
       lift('rec', selfCall('rec', REC_OPS), PPC_MWCC, { rec: { params: ['float', 'int'], returns: 'float' } }),
-    ).toThrow(
-      /its call to itself at 0x20 passes its arguments in f1, r3, .* its definition takes its parameters in r3, f1/,
-    );
+    ).toBe('float rec(float a0, int a1) {\n    if (a1 > 0) a0 = rec(a0 * a0, a1 + -1);\n    return a0;\n}\n');
   });
 
   test('…with no FPU instruction at all, the declaration alone placing the float', () => {
     const rn = selfCall('rn', ['ble- 1c <rn+0x1c>', 'addi r3,r3,-1']);
-    expect(() => lift('rn', rn, PPC_MWCC, { rn: { params: ['float', 'int'], returnsVoid: true } })).toThrow(
-      /its call to itself at 0x18 passes its arguments in f1, r3/,
+    expect(lift('rn', rn, PPC_MWCC, { rn: { params: ['float', 'int'], returnsVoid: true } })).toBe(
+      'void rn(float a0, int a1) {\n    if (a1 > 0) rn(a0, a1 + -1);\n}\n',
     );
+  });
+
+  test('a definition printed int-first refuses a call that lists a float first, compared by register', () => {
+    expect(() => refuseCallsToItselfOutOfOrder('rec', [{ at: 'at 0x20', keys: ['f1', 'r3'] }], ['r3', 'f1'])).toThrow(
+      /its call to itself at 0x20 passes its arguments in f1, r3, .* its definition takes its parameters in r3, f1/,
+    );
+    expect(() =>
+      refuseCallsToItselfOutOfOrder('ri', [{ at: 'at 0x20', keys: ['r3', 'r4', 'f1'] }], ['r3', 'f1']),
+    ).toThrow(/passes its arguments in r3, r4, f1/);
+    expect(() =>
+      refuseCallsToItselfOutOfOrder('rk', [{ at: 'at 0x20', keys: ['r3', 'f1'] }], ['r3', 'f1']),
+    ).not.toThrow();
   });
 
   test('the int declared first lifts, its call in the definition order', () => {
@@ -431,7 +441,7 @@ describe('PowerPC: a call to itself takes its arguments in the order the definit
       REC_OPS.map((l) => l.replace(/rec/g, 'rk')),
     );
     expect(lift('rk', rk, PPC_MWCC, { rk: { params: ['int', 'float'], returns: 'float' } })).toBe(
-      'float rk(s32 a0, float a1) {\n    if (a0 > 0) a1 = rk(a0 + -1, a1 * a1);\n    return a1;\n}\n',
+      'float rk(int a0, float a1) {\n    if (a0 > 0) a1 = rk(a0 + -1, a1 * a1);\n    return a1;\n}\n',
     );
   });
 });
@@ -683,8 +693,8 @@ describe('an FPU argument register the own declaration passes nothing in refuses
 
 // A CALL THAT DESTROYED r3 ON EVERY PATH leaves no value of this function there: mwcc 2.4.2 compiles
 // `float g(float *); void f(float *p){ g(p); }` to `bl g` alone, and with the own `void` given only
-// through the context (the CLI `--context` path, `ownContextProto`) r3 at `blr` was read and refused
-// as the callee's leftover, where a word-returning callee lifts.
+// through the context (the CLI `--context` path, `ownContextProto`) it returns nothing, as with a
+// word-returning callee, rather than read r3 at `blr` as the callee's leftover.
 describe('PowerPC: r3 destroyed by a float-returning call on every path is no return value', () => {
   const F = ppcBody('f', [
     'stwu r1,-16(r1)',
@@ -814,8 +824,8 @@ describe('PowerPC: a paired single saves the register only beside its double, re
 // A DECLARED FLOAT RETURN HANDED STRAIGHT ON names no FPU register on PowerPC, where f1 is both the
 // float return and the first float argument: mwcc 2.4.2 `-O4,p` compiles
 // `extern float h(void); extern void g(float); void f(void){ g(h()); }` to `bl h; bl g` and nothing
-// else. With g undeclared the lift was `h(); g();`, the float dropped; the SSA shows f1 holding h's
-// float, and the call refuses. o32 returns in $f0 and passes in $f12, so there the same two calls
+// else. With g undeclared the SSA shows f1 holding h's float, and the call refuses rather than lift
+// `h(); g();`, the float dropped. o32 returns in $f0 and passes in $f12, so there the same two calls
 // lift: g is read as taking nothing.
 describe("a declared callee's float return reaching an undeclared call refuses", () => {
   test('PowerPC (mwcc 2.4.2): the compiled `g(h())`', () => {

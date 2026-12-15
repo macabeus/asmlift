@@ -401,10 +401,9 @@ export function constantLiteral(
  *  register the declaration has no parameter for in that file, or a float of the other width, is a
  *  declaration the bytes contradict, and keeps int-first. Either way the order within each file is
  *  the slot order, so no argument moves. A key in neither file is no slot (null), and sorts after
- *  every argument. KNOWN GAP, unreached while a float op beside a call refuses: a call to the
- *  function itself must list its arguments in the order its definition prints, whichever that is,
- *  or C converts an integer into a float parameter and back without a word (call-arity.ts
- *  `sizeCallsToItself` matches only the count).
+ *  every argument. A call to the function itself must list its arguments in the order its definition
+ *  prints, whichever that is, or C converts an integer into a float parameter and back without a
+ *  word: call-arity.ts `refuseCallsToItselfOutOfOrder` refuses one that does not.
  *
  *  `holes` applies FOUR RULES to the keys the entry reads, each a refusal or a parameter the ABI
  *  proves:
