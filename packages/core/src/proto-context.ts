@@ -2438,11 +2438,10 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
   // mwcc 2.3.3, not the `g__1qFP1Z` of `q::g(::Z *)`). Each is declared in the context's order, so a
   // lookup here sees only those ahead of it. One whose lookup cannot say (a base this cannot read)
   // may declare X there or not, so X is unknown there. A friend's declares it too (`friend void
-  // h(struct Z *);` and `friend class Z;` in `q::A` are `q::Z`, measured on mwcc 2.3.3); `friend
-  // class Z;` alone looks no further than its namespace, so one it finds outside that is unknown.
-  // `walked` counts the elaborated names this reads, by the key each declares, for the scan below.
+  // h(struct Z *);` and `friend class Z;` in `q::A` are `q::Z`, measured on mwcc 2.3.3, and bind a
+  // `Z` already visible as any other does). `walked` counts the elaborated names this reads, by the
+  // key each would declare, for the scan below.
   const walked = new Map<string, number>();
-  const elaborated = new Set<string>();
   for (const y of all) {
     const { scope, declaration: d } = y;
     const friend = d.specifiers.storage.includes('friend');
@@ -2466,11 +2465,8 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
       const key = [...home, t.tag].join('::');
       walked.set(key, (walked.get(key) ?? 0) + 1);
       if (found === null) {
-        if (!types.has(key)) {
-          elaborated.add(key);
-        }
         declare(key, { kind: 'class', scopes: [...home, t.tag] }, i);
-      } else if (found === undefined || (alone && home.length > 0 && !found.startsWith(`${home.join('::')}::`))) {
+      } else if (found === undefined) {
         types.set(key, null);
         typesAt.set(key, Math.min(typesAt.get(key) ?? i, i));
       }
@@ -2496,10 +2492,11 @@ export function cppOwnPrototypes(src: string, language: Language): Prototypes {
   // an elaborated name this walk does not read (a class template's member, an anonymous struct's
   // or union's member, a conversion operator, a statement it cannot read) may declare its class in
   // its namespace as well: each `struct X` in a named namespace the walk read fewer of makes X
-  // unknown there, unless a class or typedef the context declares there is X (`elaborated` holds
-  // those only an elaborated name declares)
+  // unknown there, even where the namespace declares its own X, as where the unread name stands in
+  // the context's order is not known (`namespace q { typedef struct { struct Z *p; } T; } struct Z
+  // { … }; namespace q { void g(Z *); struct Z; }` is `g__1qFPQ21q1Z` on mwcc 2.3.3)
   for (const [key, n] of elaboratedInNamespaces(ctx.tokens, all)) {
-    if (n > (walked.get(key) ?? 0) && (!types.has(key) || elaborated.has(key))) {
+    if (n > (walked.get(key) ?? 0)) {
       types.set(key, null);
       typesAt.set(key, -1);
     }

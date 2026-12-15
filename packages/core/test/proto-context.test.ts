@@ -1629,8 +1629,10 @@ describe('a C++ function found by its mangled symbol', () => {
         later(`namespace q { struct A { int y; ${friend} }; } struct Z2 { float z; }; namespace q { void g(Z2 *p); }`),
       ).toEqual([]);
     }
-    // `friend class Z2;` looks no further than its namespace: the `::Z2` it would find is not the one
-    expect(later('struct Z2 { float z; }; namespace q { struct A { friend class Z2; }; void g(Z2 *p); }')).toEqual([]);
+    // a friend binds a `::Z2` already visible, as any elaborated name does (`g__1qFP2Z2` on mwcc 2.3.3)
+    expect(later('struct Z2 { float z; }; namespace q { struct A { friend class Z2; }; void g(Z2 *p); }')).toEqual([
+      'g__1qFP2Z2',
+    ]);
   });
 
   // an elaborated class in a body the walk does not read may declare it in the namespace (each is
@@ -1647,12 +1649,18 @@ describe('a C++ function found by its mangled symbol', () => {
     ]) {
       expect(later(`namespace q { ${shape} } struct Z2 { float z; }; namespace q { void g(Z2 *p); }`)).toEqual([]);
     }
-    // a class the namespace declares itself is the one an unread elaborated name meant
+    // where the unread name stands is not known, so a namespace's own Z2, before or after it, settles
+    // nothing (each `g__1qFPQ21q2Z2` on mwcc 2.3.3)
+    expect(
+      later(
+        'namespace q { typedef struct { struct Z2 *p; } T; } struct Z2 { float z; }; namespace q { void g(Z2 *p); struct Z2; }',
+      ),
+    ).toEqual([]);
     expect(
       later(
         'namespace q { struct Z2 { int i; }; template<class T> struct TA { void m(struct Z2 *p); }; void g(Z2 *p); }',
       ),
-    ).toEqual(['g__1qFPQ21q2Z2']);
+    ).toEqual([]);
   });
 
   test('two declarations of one symbol that read differently drop it', () => {
