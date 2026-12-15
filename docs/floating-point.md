@@ -2,9 +2,11 @@
 
 asmlift lifts the ARITHMETIC of the FPU's register file on MIPS o32 and the PowerPC EABI, in either
 precision — `add.s`/`sub.s`/`mul.s`/`div.s`/`neg.s`/`mov.s` and their `.d` twins, and
-`fadds`/`fsubs`/`fmuls`/`fdivs`, `fadd`/`fsub`/`fmul`/`fdiv`, `fneg`/`fmr` — through each ABI's float
-argument and return homes, and the signed conversions and the compares between that file and the
-integer one (§6); a function computing in both precisions refuses. `fneg` and `fmr` state no precision, nor do PowerPC's compares and `fctiwz`, so a function made only of them lifts a float of none
+`fadds`/`fsubs`/`fmuls`/`fdivs`, `fadd`/`fsub`/`fmul`/`fdiv`, `fneg`/`fmr`, the absolute values
+`abs.s`/`abs.d` and `fabs`/`fnabs` — through each ABI's float argument and return homes, the signed
+conversions and the compares between that file and the integer one, and the conversions between the
+precisions, `cvt.s.d`/`cvt.d.s` and `frsp` (§6). A function computing in both precisions is typed value
+by value. `fneg` and `fmr` state no precision, nor do PowerPC's compares and `fctiwz`, so a function made only of them lifts a float of none
 (`T.fUnstated`): C spells it `float`, a C++ declaration binds it at either width, and an own declaration that may prove and spells every float `double` makes it a double (`declaredPrecision`). So does an
 argument slot the body never reads (`float f1(double a, float b){ return b + b; }` is `fadds f1,f2,f2`):
 no instruction states its width, whatever the function's precision typed it. On MIPS o32 that holds
@@ -388,8 +390,7 @@ float is never a value computed only to be returned. Forwarding the reload does 
 store still reads the product. Folding the access into slot SSA while telling `readFloatHome` that a
 float reached the frame would lift it. The decode lane measures that where a compiler keeps a float
 local in the frame (IDO -O1; the bench's -O1 units are GCC 2.7.2, which keeps `cx2` in registers,
-and its -O0 units are mwcc). After it: `frsp` and the conversions between the precisions, which are
-what a function computing in both precisions needs.
+and its -O0 units are mwcc).
 
 **A single literal on MIPS, and the return it proves.** IDO 7.1 builds `1.0f` as `lui at,0x3f80; mtc1
 at,$fN` (any single whose low half is zero) and `0.0f` as `mtc1 zero,$fN`, and loads every other
@@ -650,7 +651,37 @@ an integer word and `c.{eq,lt,le}.{s,d}` with `bc1t`/`bc1f`; PowerPC decodes `fc
 branches, `cror` and `mfcr` extracts that read their field, and `fctiwz` through its frame round trip.
 Every relation, its negation and both conversion directions are rows on all seven toolchains
 (`fcmplt` … `i2d`). Still declined: the unsigned conversions (IDO's `cfc1`/`ctc1` rounding-mode
-sequence, GCC's compare against 2^31, mwcc's `__cvt_fp2unsigned` call), the conversions between the
-precisions on an FPU, a float literal other than MIPS's constant word (above), mwcc's `(float)i` (an `lfd` of an SDA21 anonymous constant)
+sequence, GCC's compare against 2^31, mwcc's `__cvt_fp2unsigned` call), a float literal other than MIPS's constant word (above), mwcc's `(float)i` (an `lfd` of an SDA21 anonymous constant)
 and a float in a general register moved into the file. IDO's value form of a compare lifts as correct
 C that recompiles to another schedule than the bare `return a > b;`, which no candidate spells.
+
+**A float's absolute value is an op of its own, spelled as each compiler's intrinsic.** C has no
+operator for it, and `x < 0 ? -x : x` is no spelling of it: it is wrong on a negative zero and a NaN,
+and every compiler here compiles it to a compare and a negation. `abs.s`/`abs.d` and `fabs` lift to
+the IR's `fabs`, which carries the C function the target spells it with
+(`TargetDescription.absoluteValue`, `frontend/fpu.ts` `absoluteValueOp`): mwcc's `__fabsf` and
+`__fabs`, gcc 2.7.2's and KMC's `__builtin_fabs` (a double, cast back for a single, which gcc narrows
+to `abs.s`), and IDO's `fabsf` and `fabs`. IDO compiles those to `abs.s`/`abs.d` only under math.h's
+`#pragma intrinsic`, and undeclared each is C's implicit `int` function, so the IDO lift names one only
+where the context declares it to return that float, and refuses otherwise. `fnabs` is mwcc's `__fnabs`
+(the IR's `fnabs`), since `-__fabs(x)` compiles to `fabs; fneg`. Rows `fabss`, `fabsd`, `fabsm` on the six FPU toolchains.
+
+**A function in both precisions is typed value by value.** The frontends typed every float of a
+function at the one precision its instructions state, and refused a function that stated two. Such a
+function now types each float by the instruction that computes it, an argument by its own declaration
+or else by the precision of what reads it first (`argumentDemands`, through copies), and a join by
+what its paths bring (`precisionsAtEntry`, a forward dataflow the SSA builder's `keyType` reads per
+block). A join of a single and a double refuses, as does an edge that passes one where the other
+arrives: a variable converted on only some of its paths is not modelled. MIPS `cvt.s.d` lifts to
+`fptrunc` and `cvt.d.s` to `fpext`, and a MIPS instruction converts nothing else: reading a value in
+the other precision, or an argument in both, refuses. PowerPC `frsp` is `fptrunc`, and an FPR holds a
+single as the double it is exactly, so the widenings take no instruction: a double op reading a single,
+`stfd` of a single and a single returned where the declaration says double all lift with an `fpext`
+(`double dext(float x){ return x; }` is a bare `blr`, so only the declaration tells it from `float`).
+Two things stay refused on PowerPC because no C spells them: a single op reading a double (`fadds`
+rounds the exact result once, C's `(float)d + f` twice) and `stfs` of a double (it cuts the fraction
+without rounding). `frsp` of a single is a rounding that changes nothing, so the `fneg`/`fabs` it reads
+is rebuilt in double, where the source took it: ac-decomp's inline `fabsf` is `(float)__fabs((double)x)`,
+mwcc's `fabs; frsp`. Rows `frnd`, `dext`, `fdmul`, `fdsum`, `fdlt`, `fd2f`, `ff2d` on the six FPU
+toolchains, and `fabsr` on mwcc. Still declined beside them: MIPS's `(double a, float b, int c)`
+argument slots, and every shape that needs mwcc's double pool literal or its `(float)i`.

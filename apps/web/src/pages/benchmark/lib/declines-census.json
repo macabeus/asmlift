@@ -1,7 +1,7 @@
 {
   "generatedBy": "pnpm regen:declines-census (scripts/regen-decline-census.ts) — do not hand-edit",
-  "distinctMessages": 373,
-  "residueTotal": 163,
+  "distinctMessages": 382,
+  "residueTotal": 172,
   "residueByFile": [
     {
       "file": "frontend/thumb.ts",
@@ -120,7 +120,7 @@
     },
     {
       "file": "frontend/ppc.ts",
-      "count": 20,
+      "count": 22,
       "messages": [
         "X X",
         "X at byte X, not the entry itself — a literal is read whole",
@@ -129,6 +129,8 @@
         "X, X",
         "X, whose bytes are in the object's data, which this lift was not given",
         "cannot lift 'X': 'X X' at 0xX is a X with update not modelled — X",
+        "cannot lift 'X': 'X' at 0xX computes in single precision on a X, which rounds once where C's conversion and single op round twice — not modelled",
+        "cannot lift 'X': 'X' at 0xX stores a X as a single, which cuts its bits without the rounding a C conversion does — not modelled",
         "cannot lift 'X': X does not find one frame address ('addi X,r1,N') in X on every path",
         "cannot lift 'X': X is read after the restore at 0xX put the caller's X back — no C value names it",
         "cannot lift 'X': X names no register save routine of the runtime",
@@ -146,10 +148,11 @@
     },
     {
       "file": "frontend/mips.ts",
-      "count": 15,
+      "count": 17,
       "messages": [
         "X has the non-numeric immediate 'X' where a number belongs — this frontend will not read it as one",
         "X moves sp X, which releases no frame this function pushed — no compiler emits it",
+        "X reads a X as a X, which no compiled function does — not modelled",
         "X sits in the delay slot of a transfer",
         "X — its delay slot at 0xX is not the next instruction of its block (a branch target, a control transfer, or missing), so it does not run before this call alone",
         "cannot lift 'X': 'X' at X — the disassembly has no instruction at X for the not-taken edge to land on",
@@ -161,6 +164,7 @@
         "cannot lift 'X': operand 'X' written as a register — it names no O32 register",
         "cannot lift 'X': relocation 'X X' at 0xX carries an addend (0xX), but MIPS relocations are REL and hold the addend in the instruction fields — this object is not the assumed format",
         "cannot lift 'X': relocation 'X X' at 0xX falls inside the function (0xX..0xX) but on no instruction — the relocation table and this disassembly disagree about addressing",
+        "cannot lift 'X': the argument in X is read as a single and as a double, which no compiled function does — not modelled",
         "cannot lift 'X': the caller's X, which the 'lw' at 0xX restores, reaches a value this function computes with — no C value names it",
         "cannot lift 'X': two relocations on one instruction ('X' at 0xX): 'X X' and 'X X'"
       ]
@@ -202,6 +206,17 @@
         "cannot lift 'X': \\`X\\` is declared to return both a struct or union and a 64-bit value",
         "cannot lift 'X': \\`X\\` returns X through a hidden pointer in X, and its parameters are not all sized, so which registers carry its arguments is not known",
         "cannot lift 'X': \\`X\\` takes 'X'X as its parameter X, and X — a variadic call is lifted only where each fixed parameter is one argument word"
+      ]
+    },
+    {
+      "file": "frontend/fpu.ts",
+      "count": 5,
+      "messages": [
+        "X takes an absolute value, which this compiler has no C spelling of",
+        "X takes an absolute value, which this compiler spells 'X', and the function's context does not declare 'X' to return a X",
+        "cannot lift 'X': X holds a single on one path into a join and a double on another, and a variable converted on only some of its paths is not modelled",
+        "cannot lift 'X': a block boundary passes a X where a X arrives, and a variable converted on only some of its paths is not modelled",
+        "cannot lift 'X': it returns a X where it returns a X elsewhere or by its declaration, with no instruction converting it — not modelled"
       ]
     },
     {

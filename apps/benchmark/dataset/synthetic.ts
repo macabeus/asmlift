@@ -3444,6 +3444,92 @@ export const SYNTHETIC: SynthSpec[] = [
     features: ['float', 'double', 'arithmetic'],
     toolchains: ALL,
   },
+  // A FLOAT'S ABSOLUTE VALUE ON THE FPU (core `TargetDescription.absoluteValue`): no C operator spells
+  // it, so each compiler's intrinsic does — mwcc's `__fabsf`/`__fabs`, gcc 2.7.2's and KMC's
+  // `__builtin_fabs` (a double, cast back for a single: gcc narrows it to `abs.s`), and IDO's
+  // `fabsf`/`fabs`, which are `abs.s`/`abs.d` only under math.h's `#pragma intrinsic`, so its rows
+  // state the declaration and the pragma their candidates compile against. Declined on every one of
+  // them before the decode (`fabs`, `abs.s`, `abs.d` unmodelled).
+  ...(
+    [
+      [['mwcc_242_81'], undefined, '__fabsf(%)', '__fabs(%)', undefined],
+      [['mwcc_233_163n', 'mwcc_247_107'], MWCC_O4P, '__fabsf(%)', '__fabs(%)', undefined],
+      [['gcc2.7.2kmc', 'gcc2.7.2'], undefined, '(float)__builtin_fabs(%)', '__builtin_fabs(%)', undefined],
+      [
+        ['ido7.1'],
+        undefined,
+        'fabsf(%)',
+        'fabs(%)',
+        'float fabsf(float);\n#pragma intrinsic (fabsf)\ndouble fabs(double);\n#pragma intrinsic (fabs)',
+      ],
+    ] as const
+  ).flatMap(([toolchains, cflags, single, double, decl]): SynthSpec[] =>
+    (
+      [
+        ['fabss', 'float fabss(float x){ return %s; }', single, 'x', 'float fabss(float);'],
+        ['fabsd', 'double fabsd(double x){ return %s; }', double, 'x', 'double fabsd(double);'],
+        ['fabsm', 'float fabsm(float a,float b){ return %s * b; }', single, 'a', 'float fabsm(float,float);'],
+      ] as const
+    ).map(([sym, shape, abs, arg, ctx]) => ({
+      sym,
+      src: `${decl === undefined ? '' : `${decl}\n`}${shape.replace('%s', abs.replace('%', arg))}`,
+      features: ['float', ...(sym === 'fabsd' ? ['double'] : []), ...(abs.startsWith('(float)') ? ['cast'] : [])],
+      toolchains: [...toolchains],
+      ...(cflags === undefined ? {} : { cflags }),
+      ctx: decl === undefined ? ctx : `float fabsf(float); double fabs(double); ${ctx}`,
+      ...(decl === undefined
+        ? {}
+        : {
+            candidateContext: decl,
+            proto: { fabsf: { params: ['float'], returns: 'float' }, fabs: { params: ['double'], returns: 'double' } },
+          }),
+    })),
+  ),
+  // A FUNCTION IN BOTH PRECISIONS, typed value by value (core frontend/fpu.ts `precisionsAtEntry`),
+  // and the conversions between them: PowerPC's `frsp` and the widening it does with no instruction
+  // (`double dext(float x){ return x; }` is a bare `blr`), MIPS's `cvt.s.d`/`cvt.d.s`. Each declares
+  // its own types, which on PowerPC alone tell a single argument a double op reads from a double one.
+  // `fabsr` is ac-decomp's inline `fabsf`, `(float)fabs((double)x)`: mwcc's `fabs; frsp`; `fnabsd`
+  // is mwcc's `__fnabs`, its `fnabs` alone (`-__fabs(x)` is `fabs; fneg`). Declined
+  // on every one of them before (`frsp`, `cvt.s.d`, `cvt.d.s` unmodelled, or both precisions).
+  ...(
+    [
+      [['ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'], undefined],
+      [['mwcc_233_163n', 'mwcc_247_107'], MWCC_O4P],
+    ] as const
+  ).flatMap(([toolchains, cflags]): SynthSpec[] =>
+    (
+      [
+        ['frnd', 'float frnd(double x){ return x; }', ['double'], 'float'],
+        ['dext', 'double dext(float x){ return x; }', ['float'], 'double'],
+        ['fdmul', 'float fdmul(float a,float b){ return (double)a*b; }', ['float', 'float'], 'float'],
+        ['fdsum', 'float fdsum(double a,double b){ return a+b; }', ['double', 'double'], 'float'],
+        ['fdlt', 'int fdlt(float a,double b){ return a<b; }', ['float', 'double'], 'int'],
+        ['fd2f', 'void fd2f(float *p,double *q){ *p=*q; }', ['float *', 'double *'], 'void'],
+        ['ff2d', 'void ff2d(double *p,float *q){ *p=*q; }', ['double *', 'float *'], 'void'],
+        ['fabsr', 'float fabsr(float x){ return (float)__fabs(x); }', ['float'], 'float'],
+        ['fnabsd', 'double fnabsd(double x){ return __fnabs(x); }', ['double'], 'double'],
+      ] as const
+    ).flatMap(([sym, src, params, returns]): SynthSpec[] => {
+      const on = sym === 'fabsr' || sym === 'fnabsd' ? toolchains.filter((t) => t.startsWith('mwcc')) : [...toolchains];
+      return on.length === 0
+        ? []
+        : [
+            {
+              sym,
+              src,
+              features: ['float', 'double', ...(src.includes('(float)') || src.includes('(double)') ? ['cast'] : [])],
+              toolchains: on,
+              ...(cflags === undefined ? {} : { cflags }),
+              ctx: `${returns} ${sym}(${params.join(',')});`,
+              proto: {
+                [sym]:
+                  returns === 'void' ? { params: [...params], returnsVoid: true } : { params: [...params], returns },
+              },
+            },
+          ];
+    }),
+  ),
 
   // ── 64-bit (long long — soft 64-bit ops) ────────────────────────────────────────────────────
   {

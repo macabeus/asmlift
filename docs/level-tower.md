@@ -1205,7 +1205,12 @@ instruction of the function states one: PowerPC's `fneg` and `fmr` are one instr
 a function of only those compiles to one object whichever the source declared. On MIPS every FPU
 instruction but the moves states one, and a function whose `mtc1` moves a word in is single
 (`frontend/mips.ts` `movedInPrecision`): a double's high word would need an odd register. The three widths are
-three types, so a float op mixing them fails verify. The arithmetic is `fadd`/`fsub`/`fmul`/`fdiv`/`fneg`, and a
+three types, so a float op mixing them fails verify — a function in both precisions types each value by
+the instruction that computes it and converts between them with `fpext`/`fptrunc`
+([`floating-point.md`](floating-point.md) §6). The arithmetic is `fadd`/`fsub`/`fmul`/`fdiv`/`fneg`, and
+`fabs`, which carries the C function each compiler spells it with (`attrs.fn`, and `attrs.returns`
+for the precision that function returns: gcc's `__builtin_fabs` of a single is cast back), so it lowers
+to L3 as that call and no rewrite reads it as one. A
 literal is `fconst` (its IEEE bit pattern: sixteen hex digits into an `f64`, eight into an `f32`,
 which C prints with an `f` suffix so no conversion narrows a double), for the
 same reason `concat` is its own opcode: every pass that matches `add` or `const` is an integer rewrite. `ir/verify.ts` holds both directions — a
