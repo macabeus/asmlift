@@ -1999,11 +1999,18 @@ function liftOnce(
   // the epilogue, and reading r3 there would hand that pending half to the `ret` through the
   // post-loop join, which `assertNoneEscaped` refuses. The context's own `void` alone is not read
   // here, as pipeline.ts `dropVoidReturnOperands` drops a `ret` operand only for a stated entry.
+  //
+  // NOR r3 WHERE A CALL DESTROYED IT ON EVERY PATH (`holdsValue`, as mips.ts `returnsWord` asks): what
+  // it holds there is the callee's leftover, no value this function named, and reading it refuses
+  // (ssa.ts `refuseStaleCallerSavedReads`). A callee declared to return a float leaves r3 destroyed,
+  // so `void f(float *p) { g(p); }` under a context-only `void` would refuse where a word-returning
+  // callee lifts. A path that brings a value and one that brings the leftover still reads, and
+  // refuses.
   const returnsVoid = declaresVoidReturn(prototypes[name]);
   const returnOperands = (bi: number): Value[] =>
     floatReturn
       ? [readReg(fpu!.returnReg, bi)]
-      : !returnsVoid && ssa.hasReachingDef(RET, bi, (v) => !placeholders.has(v) && !parked(v, RET))
+      : !returnsVoid && ssa.holdsValue(RET, bi, (v) => !placeholders.has(v) && !parked(v, RET))
         ? [readReg(RET, bi)]
         : [];
   // A RETURN NOTHING WROTE r3 FOR STILL RETURNS r3 — the caller's value, which on PowerPC is the

@@ -662,3 +662,32 @@ describe('an FPU argument register the own declaration passes nothing in refuses
     expect(liftMips('h', lines, MIPS_IDO, { ...GV, h: { params: ['float'], returnsVoid: true } })).toMatch(/gv\(a0\)/);
   });
 });
+
+// A CALL THAT DESTROYED r3 ON EVERY PATH leaves no value of this function there: mwcc 2.4.2 compiles
+// `float g(float *); void f(float *p){ g(p); }` to `bl g` alone, and with the own `void` given only
+// through the context (the CLI `--context` path, `ownContextProto`) r3 at `blr` was read and refused
+// as the callee's leftover, where a word-returning callee lifts.
+describe('PowerPC: r3 destroyed by a float-returning call on every path is no return value', () => {
+  const F = ppcBody('f', [
+    'stwu r1,-16(r1)',
+    'mflr r0',
+    'stw r0,20(r1)',
+    'bl g',
+    'lwz r0,20(r1)',
+    'mtlr r0',
+    'addi r1,r1,16',
+    'blr',
+  ]);
+  const G = { g: { params: ['float *'], returns: 'float' } } as Record<string, FnProto>;
+  test('the own void through the context alone', () => {
+    const out = decompile('f', objdump('f', F), PPC_MWCC, {
+      prototypes: G,
+      ownContextProto: { params: ['float *'], returnsVoid: true },
+    }).source;
+    expect(out).toMatch(/void f\(.*\) \{\s*g\(/);
+    expect(out).not.toMatch(/return/);
+  });
+  test('stated, as before', () => {
+    expect(lift('f', F, PPC_MWCC, { ...G, f: { params: ['float *'], returnsVoid: true } })).toMatch(/void f\(/);
+  });
+});

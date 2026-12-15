@@ -683,7 +683,9 @@ half is in the live-in model's unsaved side, `frontend/ssa.ts` `registerLiveIns`
 unsaved GPR's write does); a read of an FPU argument register past the ones the function's own
 declaration can fill (`void h(void){ float x; gv(x); }` is `bl gv` with f1 untouched, which would
 lift `void h(float a0)`: `proto.ts` `ownFpuArgumentRegisters`, `LiveInModel.fpuArgsPastOwn`); and
-agbcc, whose floats travel in general registers and are §6's helper calls.
+agbcc, whose floats travel in general registers and are §6's helper calls. A PowerPC return reads r3
+only where a value this function named may reach it (`holdsValue`, as MIPS asks of `v0`): a
+float-returning call destroys r3, and past it on every path the function returns nothing.
 
 **The crossings on an FPU.** The MIPS frontend decodes `trunc.w.{s,d}`, `cvt.{s,d}.w`, `mfc1`/`mtc1` of
 an integer word and `c.{eq,lt,le}.{s,d}` with `bc1t`/`bc1f`; PowerPC decodes `fcmpo`/`fcmpu` with the
