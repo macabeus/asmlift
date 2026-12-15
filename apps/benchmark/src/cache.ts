@@ -334,10 +334,10 @@ export async function cachedM2cResult(
   // (only the ac-decomp row does), then the callee declarations asmlift's lift read that it does not
   // already declare (eval/evaluate.ts `m2cDeclarations`) — none on the ac-decomp row, and some on
   // all 42 of pikmin's. Off the key, an edit to the context or to the typedef spelling the bare
-  // rung takes from it (compile/util.ts `bareTypedefs`) replays the old score. The digest covers the closure's ARGUMENTS, not its code: a change to the
-  // ladder itself (compile/real.ts `scoringLadder`, what a rung holds or the order the rungs are
-  // tried in) owes a bump of the `ladder` literal the digest carries (cases/real.ts), which re-keys
-  // the real rows alone.
+  // rung takes from it (compile/util.ts `bareTypedefs`) replays the old score. The digest covers the
+  // closure's ARGUMENTS, not its code: a change to the ladder itself (compile/real.ts
+  // `scoringLadder`, what a rung holds or the order the rungs are tried in) owes a bump of the
+  // `ladder` literal the digest carries (cases/real.ts), which re-keys the real rows alone.
   const key = sha(
     JSON.stringify({
       v: 20,

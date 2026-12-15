@@ -285,11 +285,11 @@ describe('real-row scoring context (ctx.i + wrapped compile command)', () => {
     inDir((dir) => {
       // the rung is not always the richest: a project prototype can reject what bare typedefs
       // accept, and materializing the vendored ctx for such a row leaves NO scorable candidate
-      const rung1 = scoringLadder('assembled', 'u32 thunk(void);\n', 'f').find(
+      const bare = scoringLadder('assembled', 'u32 thunk(void);\n', 'f').find(
         (r) => r.name === 'bare typedefs',
       )!.prelude;
-      expect(materializeScoringContext(rung1, dir)).toBe('ctx.i');
-      expect(readFileSync(join(dir, 'ctx.i'), 'utf8')).toBe(rung1);
+      expect(materializeScoringContext(bare, dir)).toBe('ctx.i');
+      expect(readFileSync(join(dir, 'ctx.i'), 'utf8')).toBe(bare);
       expect(readFileSync(join(dir, 'ctx.i'), 'utf8')).not.toContain('u32 thunk(void);');
     });
   });

@@ -82,9 +82,8 @@ export function realCases(filter: RealFilter = {}): Case[] {
           // `ladder` is the closures' CODE, by hand: they score a candidate in the first rung of
           // compile/real.ts `scoringLadder` that compiles it, so a change to what the ladder holds or
           // the order it tries it in moves a score with every argument above unchanged, and an m2c
-          // entry keyed without it replays the old ladder's number. Bump it with such a change; 3 is
-          // the assembled ladder opening on the vendored context with no prependC rung after the bare
-          // one. It re-keys the real rows only.
+          // entry keyed without it replays the old ladder's number. Bump it with such a change. It
+          // re-keys the real rows only.
           scoringContext: createHash('sha256')
             .update(JSON.stringify([...scoring, { ladder: 3 }]))
             .digest('hex'),

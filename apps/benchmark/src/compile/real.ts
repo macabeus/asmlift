@@ -164,12 +164,11 @@ export function redeclare(ctxI: string, sym: string, declarator: string): string
  *  a source is no statement about the real unit, either way. A row with no vendored context (none of the
  *  421 today) keeps the bare rung alone.
  *
- *  There is no rung of the manifest's `prependC`. The vendored context IS the row's headers and its
- *  prependC, preprocessed (cases/vendor.ts), so such a rung would be a poorer copy of the first. It was
- *  the third rung until it was measured: over the fans of every assembled row, no candidate compiled
- *  first in it. On the 197 rows whose prependC includes a project header it cannot compile anything (a
- *  candidate compile has no project `-I`). On the 60 with an empty prependC it repeats the bare rung.
- *  On the other 122 it refused every candidate the two rungs before it refused.
+ *  There is no rung of the manifest's `prependC`: the vendored context IS the row's headers and its
+ *  prependC, preprocessed (cases/vendor.ts), so such a rung is a poorer copy of the first. Measured over
+ *  the fans of every assembled row, no candidate compiles first in it: where the prependC includes a
+ *  project header it compiles nothing (a candidate compile has no project `-I`), where it is empty it
+ *  repeats the bare rung, and elsewhere it refuses every candidate both rungs refuse.
  *
  *  UNIT — the unit first, because the unit is where the game's function was compiled and a poorer world
  *  compiles the same source to other code. Measured on Mario Party 4: `BoardRandMod`'s own source
@@ -292,10 +291,10 @@ export function ladderCompile(
    *  accept any candidate there. That is a rung of the FALLBACK dialect (C, for a C++ row) that the
    *  compiler refuses with nothing after it: its prelude is text written for the other language, the
    *  C++ row's preprocessed context, and its first error comes before the candidate's first token,
-   *  which cannot cure it. Measured on the corpus's 43 C++ rows: their vendored context is refused
-   *  alone as C on all 43, so a C-shaped candidate paid a compile of the context that was certain to
-   *  fail (about 1.6 s each on pikmin) before it reached the bare rung; the probe pays it once per
-   *  row instead. A rung of the row's own dialect always runs. */
+   *  which cannot cure it. C refuses the vendored context alone on all 43 of the corpus's C++
+   *  rows, so without the probe a C-shaped candidate pays a compile certain to fail (about 1.6 s on
+   *  pikmin) before it reaches the bare rung; the probe pays it once per row. A rung of the row's own
+   *  dialect always runs. */
   const deadRung = (rung: ScoringRung, dialect: 'c' | 'c++'): boolean => {
     if (dialect === language) {
       return false;
@@ -313,9 +312,8 @@ export function ladderCompile(
     options?: CandidateCompileOptions,
   ): Promise<string> => {
     // The candidate's ADDRESS-CAST MACRO defines ride every rung. Every rung here is a headers
-    // world — the bare rung is asmlift's own prelude, the vendored one the project's
-    // PREPROCESSED context —
-    // and none of them can contain a macro, so a macro-named candidate is `undeclared identifier`
+    // world — the bare rung is asmlift's own prelude, the vendored one the project's PREPROCESSED
+    // context — and none of them can contain a macro, so a macro-named candidate is `undeclared identifier`
     // without this. So do its global register variables, whose names the lift made up and no context
     // declares, and its FITTED callee declarations (`float g1(float); /* fitted */`), for a callee
     // the context does not declare. The rest of the synthesized block stays dropped: the context
@@ -353,14 +351,12 @@ export function ladderCompile(
         } catch (e) {
           // A rung that did not run to completion leaves the candidate UNDECIDED, whatever the
           // other rungs said: the thrown error is then no `CompilerRejection`, and the ranking
-          // driver's stillborn rule treats it as the transient it is. The climb STOPS there. A
+          // driver's stillborn rule treats it as the transient it is. The climb STOPS there: a
           // poorer rung that compiled the candidate would publish its score in a world the row's
-          // target was not built in, and only because this host had a bad minute: on the ac-decomp
-          // row check_percent_abs, a transient in the vendored context turned a match into the bare
-          // rung's 10/39. Measured over every real row's published sources, no error of this class
-          // comes before the rung that compiles them. Nor can a missing header, which the host cpp of
-          // the IDO and gcc 2.7.2 lanes reports as a plain Error, stop it: no rung of either ladder
-          // holds an `#include`, the vendored context being preprocessed.
+          // target was not built in (check_percent_abs: a match in the vendored context, 10/39 in the
+          // bare rung), only because this host had a bad minute. No rung of either ladder holds an
+          // `#include`, so a missing header, which the host cpp of the IDO and gcc 2.7.2 lanes reports
+          // as a plain Error, cannot stop it.
           transient ||= !(e instanceof CompilerRejection);
           if (e instanceof CompilerRejection) {
             rejections.push({ label: `${rung.name} (${dialect})`, diagnostic: e.diagnostic });
@@ -404,9 +400,8 @@ function refusedAlone(rc: RealCompile, prelude: string, cflags: readonly string[
  *  reproduction script grades where the benchmark graded: materializing the richest rung
  *  unconditionally is wrong whenever the source fell past it, because a richer context can
  *  REJECT what a poorer one accepts (a project prototype vs. the candidate's implicitly-declared
- *  call). Costs a candidate compile per rung it tries. Falls back to the richest rung when every rung REJECTS
- *  the source — the same context today's unconditional materialization would have used — and
- *  throws when one did not run to completion, as the scoring ladder stops there (ladderCompile):
+ *  call). Costs a candidate compile per rung it tries. Falls back to the richest rung when every
+ *  rung REJECTS the source, and throws when one did not run to completion, as the scoring ladder stops there (ladderCompile):
  *  the rung after it is not where the harness scored the source. */
 export function resolveScoringPrelude(
   toolchain: ToolchainId,

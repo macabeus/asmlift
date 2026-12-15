@@ -392,7 +392,7 @@ vendored context REFUSES (it defines a type the context already defines, or decl
 against the context's prototype): it **noncompiles there and would have been scored by the harness** in a
 context-free rung, which the harness falls back to for that candidate alone. The rarer row is the
 other way round: a published source the vendored context refused was scored in a context-free rung
-and freezes that rung — a few typedefs and the manifest's prelude, a fraction of the context's size —
+and freezes that rung — bare typedefs, a fraction of the context's size —
 so there a candidate that names a project type or global (`bool8`, `gEntityArray`, a `struct`)
 noncompiles and would have been scored by the harness in the vendored context, which it tries first
 for every candidate. Either way the fan size, and therefore the `[ranked]` line, can differ from the

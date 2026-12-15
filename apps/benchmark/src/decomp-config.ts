@@ -377,9 +377,8 @@ export function writeScoreConfig(
   }
   if (ctxFile) {
     // REAL rows are scored INSIDE the rung of compile/real.ts's scoring ladder that compiled this
-    // row's source (usually the project's vendored context, the ladder's first rung) — the same world m2c is scored in. Wrap the
-    // toolchain's own command so every
-    // candidate is concatenated after that context: the reproduction grades where the
+    // row's source (usually the project's vendored context, the ladder's first rung) — the same
+    // world m2c is scored in. Wrap the toolchain's own command so every candidate is concatenated after that context: the reproduction grades where the
     // benchmark graded. The CLI's prelude probe sees a context-injecting template and drops
     // its typedefs + synthesized declarations on its own, so no flag says any of this.
     //

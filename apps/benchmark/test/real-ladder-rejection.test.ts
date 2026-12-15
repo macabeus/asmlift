@@ -235,7 +235,7 @@ test('a candidate the vendored ctx refuses falls back to the bare rung', async (
 
 // A rung that did not run to completion ENDS the climb: the candidate is undecided there, and a poorer
 // rung that compiles it would publish a score from a world the target was not built in, only because
-// the host had a bad minute. On check_percent_abs that was a match turned into the bare rung's 10/39.
+// the host had a bad minute.
 test('a transient in the vendored ctx is thrown, not answered by the bare rung', async () => {
   const compiled: string[] = [];
   const rc: RealCompile = {
