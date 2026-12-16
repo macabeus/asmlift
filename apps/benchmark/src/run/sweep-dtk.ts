@@ -2,16 +2,16 @@
 // objects its build wrote, one record per function.
 //
 // WHY OBJECTS AND NOT THE PROJECT'S `.s`. dtk writes one GNU-as `.s` per unit, holding every `.fn` of
-// it, and the PowerPC frontend reads objdump output: `--asm-dir build/<ver>/asm` lifted ONE symbol per
-// FILE, named after the file, and every one of them came back as an input-shape stub — on both trees,
-// so three GameCube held-out sweeps compared "0 moved" while measuring no decompiler. The unit's
+// it, and the PowerPC frontend reads objdump output: `--asm-dir build/<ver>/asm` lifts ONE symbol per
+// FILE, named after the file, and every one comes back as an input-shape stub on both trees, which
+// compares "0 moved" while measuring no decompiler. The unit's
 // object (`target_path` in `objdiff.json`) is what the real tier reads for a row of the same project:
 // disassembled whole, cut per function (`functionDisassembly`), lifted by name at the UNIT's compiler
 // and flags, with the tree's own `rankOptionsFor` over the same object.
 //
 // WHAT LIVES HERE is the half that is the METHOD, the same on both sides of a comparison: which units,
 // which functions, which section each is read from, which objdump. It is node-only — plus two
-// node-only helpers of the cli package, the ELF section reader and the scratch directories — because
+// node-only helpers of the cli package, the `objdiff.json` reader and the ELF section reader — because
 // `sweep-driver.ts` loads the tree under test by path and must share no module instance with it. What
 // the tree under test decides (its flags parser, its function cut, its options, its decompiler) is
 // loaded from that tree by the driver.
@@ -213,8 +213,8 @@ export function extentReason(extent: Exclude<ListingExtent, 'whole'>, size: numb
  *
  *  NOT `ASMLIFT_PPC_OBJDUMP`. The toolchains package reads that name too, for the asmData dump every
  *  lift reads, and runs it INSIDE the asmlift-ppc image: a host path there fails, and the lift reads
- *  no relocations or jump tables without a word. A sweep that honoured it for its listing invited the
- *  setting that silently degrades every lift it makes.
+ *  no relocations or jump tables without a word. Honouring it for the listing would invite the setting
+ *  that silently degrades every lift the sweep makes.
  *
  *  NOT THE IMAGE'S objdump (2.40), which the real tier lists a row with and the asmData dump runs.
  *  Measured on 32 unit objects across the three projects, the two versions' `-s -r -t` dumps (what

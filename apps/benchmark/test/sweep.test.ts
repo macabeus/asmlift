@@ -517,8 +517,8 @@ describe('the sweep refusals', () => {
   });
 
   it('refuses --asm-dir under a build with no canonical flags before any lift, instead of a parseFlags TypeError', async () => {
-    // MEASURED: `--asm-dir <dir> --toolchain mwcc_233_163n` died in parseFlags(undefined) <- targetFor
-    // <- canonicalCodegen, exit 1 — this command's "rows moved" code.
+    // lifting these at canonical flags throws in parseFlags(undefined) <- targetFor <- canonicalCodegen,
+    // exit 1 — this command's "rows moved" code.
     for (const toolchain of ['mwcc_233_163n', 'mwcc_247_107']) {
       const r = sweepRefusal({ ...ok, asmDir: '/tmp', toolchain });
       expect(r).toContain(`--toolchain ${toolchain} has no canonical flags`);
@@ -1140,8 +1140,8 @@ describe('a sweep that measured no decompiler is refused, and says what it found
   const ppc = (asmDir: string): SweepOptions => ({ tiers: [], mapModes: ['nomap'], asmDir, toolchain: 'mwcc_242_81' });
 
   it('exits 2 over a tree of dtk GNU-as text, which no PowerPC frontend reads', async () => {
-    // THE MEASURED SHAPE: `bench sweep --asm-dir <dtk project>/build/<ver>/asm` printed "0 moved" at
-    // exit 0 over three GameCube projects, every record an input-shape stub on both trees.
+    // the shape of `bench sweep --asm-dir <dtk project>/build/<ver>/asm`: every record an input-shape
+    // stub on both trees, "0 moved", and nothing measured
     const { sweep } = await import('../src/run/sweep');
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     const out = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -1205,9 +1205,8 @@ describe('a sweep that measured no decompiler is refused, and says what it found
   const mips = (asmDir: string): SweepOptions => ({ tiers: [], mapModes: ['nomap'], asmDir, toolchain: 'gcc2.7.2' });
 
   it('exits 2 over a tree of Splat data files, which hold no function, and decides it from structure', async () => {
-    // THE MEASURED SHAPE: `--asm-dir marioparty3/asm/data` (276 files, no function) printed "276
-    // function(s) … decline 141, input-shape 135" at exit 0 — the MIPS frontend's refusals of a data
-    // file read as decompiler declines.
+    // the shape of `--asm-dir marioparty3/asm/data` (276 files, no function), whose MIPS frontend
+    // refusals read like decompiler declines
     const { sweep } = await import('../src/run/sweep');
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     const out = vi.spyOn(console, 'log').mockImplementation(() => {});

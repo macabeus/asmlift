@@ -25,7 +25,7 @@
 //
 // THE HAZARD THIS SHAPE HAS, said out loud: the base tree's modules are loaded into a process whose
 // entry came from the head tree. Nothing static crosses at runtime (see the imports below — `node:`,
-// `sweep-dtk.ts`, and the cli package's ELF section reader and scratch directories, all of which
+// `sweep-dtk.ts`, and the cli package's objdiff reader, ELF section reader and scratch directories, all of which
 // import only `node:` themselves and are the METHOD `--dtk` reads a project's objects by, the same
 // on both sides; the rest are `import type`, which is erased), so there is no shared module instance
 // to contaminate; what CAN cross is an environment variable, and
@@ -430,10 +430,8 @@ export function asmFilesUnder(dir: string): string[] {
  *
  *  WHY STRUCTURE. A splat tree's `asm/data/*.s` and the rodata-only `D_*.s` under `nonmatchings`
  *  hold no function, and the MIPS frontend refuses them with messages of its own ("unrecognised
- *  line in the Splat disassembly", "'.word …' is assembled into another section"), which a table
- *  written from the PowerPC refusals classed as decompiler declines — so `--asm-dir asm/data` (276
- *  files, no function) passed the vacuous-sweep check, and mp3's denominator counted 2,211
- *  non-functions. Measured on af, mp3, sbk2 and kl2dct: not one file this answers false for lifted. */
+ *  line in the Splat disassembly", "'.word …' is assembled into another section") that read like
+ *  decompiler declines, so classing by decline text would count them as functions. Measured on af, mp3, sbk2 and kl2dct: not one file this answers false for lifted. */
 export function definesFunction(text: string, sym: string): boolean {
   const name = sym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(

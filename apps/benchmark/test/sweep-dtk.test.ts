@@ -221,7 +221,7 @@ describe('how a dtk project is disassembled', () => {
 
   it('with the binutils dtk put in the project’s build, and never ASMLIFT_PPC_OBJDUMP', () => {
     // that name is also what the asmData dump runs INSIDE the image, where a host path fails and the
-    // lift silently reads no relocations; and a set-but-missing one crashed the sweep at exit 1
+    // lift silently reads no relocations; and a set-but-missing one would crash the sweep at exit 1
     const root = processScratchDir('sweep-dtk-od-');
     const before = process.env.ASMLIFT_PPC_OBJDUMP;
     process.env.ASMLIFT_PPC_OBJDUMP = '/nonexistent/powerpc-eabi-objdump';
@@ -246,8 +246,8 @@ describe('how a dtk project is disassembled', () => {
 
 describe('which dtk functions the sweep lifts by name', () => {
   it('exactly the names the CLI takes for --name, so a template instance is not counted lifted', async () => {
-    // MEASURED: pikmin `animMgr` holds `size__7Parm<f>Fv`; the sweep recorded it lifted, as
-    // `s32 size__7Parm<f>Fv(void)`, which is not C, while `asmlift animMgr.o --name …` exits 64
+    // pikmin `animMgr` holds `size__7Parm<f>Fv`: lifted, it reads `s32 size__7Parm<f>Fv(void)`,
+    // which is not C, and `asmlift animMgr.o --name …` exits 64
     const { runCli } = await import('@asmlift/cli/main');
     const names = [
       'size__7Parm<f>Fv',

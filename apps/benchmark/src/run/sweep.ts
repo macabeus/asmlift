@@ -104,8 +104,8 @@ export interface SweepRecord {
   /** WHAT KIND OF ANSWER this record is (`RecordClass`): lifted, refused for the SHAPE of its input,
    *  declined by the decompiler, threw, or never lifted and why. The counts above cannot say it: a
    *  GNU-as `.s` handed to an objdump frontend comes back as an annotated stub, `diag` 1 and `marks`
-   *  1, exactly like a function the decompiler read and declined — and a sweep of nothing but such
-   *  stubs compared "0 moved" over three PowerPC projects while measuring no decompiler at all. */
+   *  1, exactly like a function the decompiler read and declined, so a sweep of nothing but such stubs
+   *  compares "0 moved" while measuring no decompiler at all. */
   cls?: RecordClass;
   /** the first diagnostic's reason (or the refusal's), first line, when the record is not `lifted` */
   reason?: string;
@@ -155,8 +155,8 @@ export const FIELDS = [
 
 /** The fields a record carries only since sweeps classify their records (`cls`). Compared only
  *  between two records that both carry `cls`: `--compare` of a JSON an older tree wrote against one
- *  this tree wrote otherwise moved every record (`cls - -> lifted`) — 6,786 of 6,786 over 60
- *  Animal Crossing units — and nothing in the decompiler had moved. */
+ *  this tree wrote would otherwise move every record (`cls - -> lifted`) while nothing in the
+ *  decompiler moved. */
 const CLASS_FIELDS: ReadonlySet<string> = new Set(['cls', 'reason']);
 
 /** Whether a record set says what kind of answer each of its records is: false for one an older
@@ -221,8 +221,8 @@ export function setCounts(records: readonly SweepRecord[], mapMode: string): Set
 }
 
 /** One line per population: what was found, what lifted on each tree, and what did not and why —
- *  the DENOMINATOR a "0 moved" is read against. Without it three PowerPC held-out sweeps reported
- *  "0 moved" over populations in which not one function had reached a decompiler. */
+ *  the DENOMINATOR a "0 moved" is read against: "0 moved" over a population in which no function
+ *  reached a decompiler says nothing. */
 export function setCountLines(
   head: readonly SweepRecord[],
   base: readonly SweepRecord[] | undefined,
@@ -1050,9 +1050,8 @@ export function sweepRefusal(o: SweepOptions): string | undefined {
     canonicalFlagsOf(o.toolchain) === undefined
   ) {
     // REFUSED BEFORE ANY LIFT. A `.s` file names no flags, so `--asm-dir` lifts every file at the
-    // toolchain's canonical ones — and a real-tier-only build has none (core target.ts): the driver
-    // died on a TypeError out of `parseFlags(undefined)`, exit 1, which is this command's "rows moved"
-    // code. These builds compile dtk projects, whose units each name their own flags.
+    // toolchain's canonical ones — and a real-tier-only build has none (core target.ts): lifting there
+    // throws out of `parseFlags(undefined)` and lands on exit 1, this command's "rows moved" code. These builds compile dtk projects, whose units each name their own flags.
     return `--toolchain ${o.toolchain} has no canonical flags (it is a real-tier-only build), so a raw .s file gives nothing to lift it at. A dtk project is swept with --dtk <project root>, which reads each unit's own compiler and flags from objdiff.json.`;
   }
   if (o.asmDir !== undefined && !existsSync(o.asmDir)) {
