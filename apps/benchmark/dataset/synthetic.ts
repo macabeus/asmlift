@@ -3131,7 +3131,7 @@ export const SYNTHETIC: SynthSpec[] = [
         'floopk',
         'float floopk(float *p, int n){ float s = 0.0f; while (n-- > 0) s = s * 0.7f + *p++; return s; }',
         'float floopk(float *, int);',
-        ['pointer', 'loop'],
+        ['pointer'],
       ],
       [
         'fretcmp',
