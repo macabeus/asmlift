@@ -244,3 +244,17 @@ test("PowerPC: 'xoris' is the exclusive or of the immediate's high half", () => 
     's32 fx(s32 a0) {\n    return a0 ^ 305397760;\n}\n',
   );
 });
+
+// `double pun6(unsigned lo){ union { double d; short s[4]; } u; u.s[0] = 0x4330; u.s[1] = 0;
+// u.s[2] = lo; u.s[3] = lo >> 16; return u.d - 4503599627370496.0; }` (mwcc_242_81): the double is
+// read back from halfword stores, an 8-byte access no view of a frame union names
+test('PowerPC: a double read back from halfword stores refuses as a union no view spells', () => {
+  const body =
+    '   0:\tstwu    r1,-16(r1)\n   4:\tsrwi    r0,r3,16\n   8:\tli      r5,17200\n   c:\tli      r4,0\n' +
+    '  10:\tsth     r5,8(r1)\n  14:\tlfd     f0,0(0)\n\t\t\t14: R_PPC_EMB_SDA21\t@5\n  18:\tsth     r4,10(r1)\n' +
+    '  1c:\tsth     r3,12(r1)\n  20:\tsth     r0,14(r1)\n  24:\tlfd     f1,8(r1)\n  28:\tfsub    f1,f1,f0\n' +
+    '  2c:\taddi    r1,r1,16\n  30:\tblr\n';
+  expect(() => lift('pun6', body, [['@5', UNSIGNED]])).toThrow(
+    /the 8-byte access at \[sp,#8\) is wider than a word, and no view of a union is spelled for one/,
+  );
+});

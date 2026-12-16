@@ -3886,7 +3886,9 @@ function provenParts(
  *  subscript of the byte view, `sp0.byte[i + 4]` (structure.ts `frameUnionAccess`), where the
  *  index is a byte's: an index wider than a byte would have to be divided back into elements of
  *  its view, which nothing here builds, so it keeps the refusal. So does a qualifier on the
- *  accesses (`publishedToWriter`), which a member access of an unqualified union cannot carry. */
+ *  accesses (`publishedToWriter`), which a member access of an unqualified union cannot carry, and
+ *  an access wider than a word (mwcc's `lfd` of a double built from halfword stores): a view is a
+ *  byte, halfword or word element (`laddr`'s `views`, ir/verify.ts). */
 function unionRefusal({ from, to, uses }: { from: number; to: number; uses: FrameUses }): string | null {
   if ([...uses.indexed.values()].flat().some((x) => x.width !== 1)) {
     return 'a runtime index wider than a byte reaches them too, which no view of a union is spelled for';
@@ -3895,6 +3897,9 @@ function unionRefusal({ from, to, uses }: { from: number; to: number; uses: Fram
     return 'the address is stored where a writer may hold it, and a view of a union carries no per-access qualifier';
   }
   for (const m of uses.members) {
+    if (m.width > 4) {
+      return `the ${m.width}-byte access at [sp,#${m.at}) is wider than a word, and no view of a union is spelled for one`;
+    }
     if ((m.at - from) % m.width !== 0) {
       return `the ${m.width}-byte access at [sp,#${m.at}) is not aligned to its width, so no view of a union names it`;
     }
