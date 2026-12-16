@@ -325,7 +325,7 @@
             "candidates": 16
           }
         },
-        "rankSeconds": 3.28,
+        "rankSeconds": 0.73,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 add_calc_short_angle3(s16 *pValue, u32 target, float fraction, u32 maxStep, u32 minStep) {\n    s32 v0;\n    s32 v1;\n    float v2;\n    v0 = *pValue;\n    if ((s16)target != v0) {\n        v1 = target & 0xffff;\n        if ((v0 & 0xffff) > v1) v1 += 65536;\n        if (fraction * (float)(v1 - (v0 & 0xffff)) > (float)(s16)maxStep) {\n            v2 = (float)(s16)maxStep;\n        } else {\n            if (fraction * (float)(v1 - (v0 & 0xffff)) < (float)(s16)minStep) {\n                v2 = (float)(s16)minStep;\n            } else {\n                v2 = fraction * (float)(v1 - (v0 & 0xffff));\n            }\n        }\n        if ((v0 & 0xffff) + (s32)v2 <= v1) v1 = (v0 & 0xffff) + (s32)v2;\n        *(u16 *)pValue = v1;\n    }\n    return (s16)(target - *pValue);\n}\n",
@@ -544,7 +544,7 @@
         },
         "fanNotCompiled": 2,
         "fanNotCompiledDigest": "b75bb954b4c8f588",
-        "rankSeconds": 0.28,
+        "rankSeconds": 0.4,
         "source": "void aINS_destruct(s32 *a0, s32 a1) {\n    switch (a0[116]) {\n        case 40:\n            if (mPlib_Get_item_net_catch_label() != a0) aINS_regist_set_block_table((void *)a0);\n        case 27:\n            if (a0[160] != 0) {\n                Global_light_list_delete((void *)(a1 + 7568), (void *)a0[159]);\n                a0[160] = 0;\n            }\n            break;\n    }\n    a0[115] = 0;\n    ClObjPipe_dt((void *)a1, (void *)(a0 + 125));\n}\n",
         "score": null,
         "maxScore": null,
@@ -718,7 +718,7 @@
             "candidates": 14
           }
         },
-        "rankSeconds": 0.56,
+        "rankSeconds": 0.52,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "float aINS_get_catch_range_sub(s16 *a0) {\n    s32 v0;\n    s32 v1;\n    s32 v2;\n    v0 = a0[91];\n    v1 = a0[27];\n    if ((s16)(v1 - v0) >= 0) {\n        v2 = (s16)(v1 - v0);\n    } else {\n        v2 = -(s16)(v1 - v0);\n    }\n    if ((s16)v2 > 16384) {\n        return 0.0f;\n    } else {\n        return 24.0f;\n    }\n}\n",
@@ -1076,7 +1076,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.11,
+        "rankSeconds": 0.12,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 aNRG2_setup_j11_cont(void) {\n    return 33;\n}\n",
@@ -1233,7 +1233,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.12,
+        "rankSeconds": 0.13,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 aPMAN_set_move_idx(u8 *a0) {\n    static u8 move_idx[28] = {\n        0, 0, 4, 4, 0, 1, 4, 1,\n        1, 5, 5, 1, 1, 5, 4, 5,\n        2, 2, 2, 2, 2, 4, 5, 3,\n        3, 3, 3, 3,\n    };\n    return move_idx[(s8)a0[2459] * 7 + (s8)a0[2461]];\n}\n",
@@ -1785,7 +1785,7 @@
             "candidates": 24
           }
         },
-        "rankSeconds": 5.23,
+        "rankSeconds": 1.75,
         "symbolsUsed": [
           {
             "name": "game_GameFrame_2F"
@@ -1988,7 +1988,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.21,
+        "rankSeconds": 0.28,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "float check_percent_abs(float x, float min, float max, float scale, int shift_by_min) {\n    if (-min <= x && x <= min) {\n        return 0.0f;\n    } else {\n        if (x >= max) {\n            return 1.0f;\n        } else {\n            if (x <= -max) {\n                return -1.0f;\n            } else {\n                if (shift_by_min != 0) {\n                    if (x > 0.0f) {\n                        return scale * (x - min);\n                    } else {\n                        return scale * (x + min);\n                    }\n                } else {\n                    return x * scale;\n                }\n            }\n        }\n    }\n}\n",
@@ -2641,7 +2641,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'eNight15Moon_GetNowMoonPos' — lift: cannot lift 'eNight15Moon_GetNowMoonPos': 'fsubs' at 0x84 computes in single precision on a f64, which rounds once where C's conversion and single op round twice — not modelled */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <eNight15Moon_GetNowMoonPos>: */\n/*      0:\tlis     r5,0 */\n/*   \t\t\t2: R_PPC_ADDR16_HA\tcommon_data */\n/*      4:\tstwu    r1,-64(r1) */\n/*      8:\taddi    r5,r5,0 */\n/*   \t\t\ta: R_PPC_ADDR16_LO\tcommon_data */\n/*      c:\tlis     r6,0 */\n/*   \t\t\te: R_PPC_ADDR16_HA\t@326 */\n/*     10:\taddis   r5,r5,2 */\n/*     14:\tlfs     f1,0(r4) */\n/*     18:\tlwz     r0,24864(r5) */\n/*     1c:\tlfs     f0,0(r6) */\n/*   \t\t\t1e: R_PPC_ADDR16_LO\t@326 */\n/*     20:\tstw     r0,8(r1) */\n/*     24:\tlwz     r0,24868(r5) */\n/*     28:\tfadds   f5,f0,f1 */\n/*     2c:\tlbz     r6,10(r1) */\n/*     30:\tstw     r0,12(r1) */\n/*     34:\tcmplwi  r6,18 */\n/*     38:\tblt-    d8 <eNight15Moon_GetNowMoonPos+0xd8> */\n/*     3c:\tcmplwi  r6,21 */\n/*     40:\tbge-    d8 <eNight15Moon_GetNowMoonPos+0xd8> */\n/*     44:\tlbz     r0,9(r1) */\n/*     48:\tlis     r7,17200 */\n/*     4c:\tlis     r5,0 */\n/*   \t\t\t4e: R_PPC_ADDR16_HA\t@334 */\n/*     50:\taddi    r6,r6,-18 */\n/*     54:\tstw     r0,44(r1) */\n/*     58:\txoris   r8,r6,32768 */\n/*     5c:\tlbz     r0,8(r1) */\n/*     60:\tlis     r9,0 */\n/*   \t\t\t62: R_PPC_ADDR16_HA\t@332 */\n/*     64:\tstw     r7,40(r1) */\n/*     68:\tlis     r6,0 */\n/*   \t\t\t6a: R_PPC_ADDR16_HA\t@329 */\n/*     6c:\tlfd     f2,0(r5) */\n/*   \t\t\t6e: R_PPC_ADDR16_LO\t@334 */\n/*     70:\taddi    r5,r6,0 */\n/*   \t\t\t72: R_PPC_ADDR16_LO\t@329 */\n/*     74:\tlfd     f0,40(r1) */\n/*     78:\tlis     r6,0 */\n/*   \t\t\t7a: R_PPC_ADDR16_HA\t@327 */\n/*     7c:\tlfs     f1,0(r5) */\n/*     80:\tlis     r5,0 */\n/*   \t\t\t82: R_PPC_ADDR16_HA\t@328 */\n/*     84:\tfsubs   f0,f0,f2 */\n/*     88:\tstw     r8,36(r1) */\n/*     8c:\tlfd     f4,0(r9) */\n/*   \t\t\t8e: R_PPC_ADDR16_LO\t@332 */\n/*     90:\tstw     r7,32(r1) */\n/*     94:\tfmuls   f1,f1,f0 */\n/*     98:\tlfd     f3,32(r1) */\n/*     9c:\tstw     r0,52(r1) */\n/*     a0:\tfsubs   f3,f3,f4 */\n/*     a4:\tlfs     f4,0(r6) */\n/*   \t\t\ta6: R_PPC_ADDR16_LO\t@327 */\n/*     a8:\tstw     r7,48(r1) */\n/*     ac:\tlfd     f0,48(r1) */\n/*     b0:\tfmuls   f3,f4,f3 */\n/*     b4:\tfsubs   f0,f0,f2 */\n/*     b8:\tlfs     f2,0(r5) */\n/*   \t\t\tba: R_PPC_ADDR16_LO\t@328 */\n/*     bc:\tfadds   f0,f1,f0 */\n/*     c0:\tfsubs   f1,f5,f3 */\n/*     c4:\tfmuls   f0,f2,f0 */\n/*     c8:\tstfs    f1,16(r1) */\n/*     cc:\tfsubs   f0,f1,f0 */\n/*     d0:\tstfs    f0,16(r1) */\n/*     d4:\tb       f8 <eNight15Moon_GetNowMoonPos+0xf8> */\n/*     d8:\tcmplwi  r6,18 */\n/*     dc:\tbge-    e8 <eNight15Moon_GetNowMoonPos+0xe8> */\n/*     e0:\tstfs    f5,16(r1) */\n/*     e4:\tb       f8 <eNight15Moon_GetNowMoonPos+0xf8> */\n/*     e8:\tlis     r5,0 */\n/*   \t\t\tea: R_PPC_ADDR16_HA\t@326 */\n/*     ec:\tlfs     f0,0(r5) */\n/*   \t\t\tee: R_PPC_ADDR16_LO\t@326 */\n/*     f0:\tfsubs   f0,f1,f0 */\n/*     f4:\tstfs    f0,16(r1) */\n/*     f8:\tlfs     f0,4(r4) */\n/*     fc:\tlfs     f1,8(r4) */\n/*    100:\tstfs    f0,20(r1) */\n/*    104:\tlwz     r0,16(r1) */\n/*    108:\tstfs    f1,24(r1) */\n/*    10c:\tlwz     r4,20(r1) */\n/*    110:\tstw     r0,0(r3) */\n/*    114:\tlwz     r0,24(r1) */\n/*    118:\tstw     r4,4(r3) */\n/*    11c:\tstw     r0,8(r3) */\n/*    120:\taddi    r1,r1,64 */\n/*    124:\tblr */\nvoid eNight15Moon_GetNowMoonPos(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'eNight15Moon_GetNowMoonPos': 'fsubs' at 0x84 computes in single precision on a f64, which rounds once where C's conversion and single op round twice — not modelled\");\n}\n",
+        "source": "/* asmlift could not decompile 'eNight15Moon_GetNowMoonPos' — lift: cannot lift 'eNight15Moon_GetNowMoonPos': a float reaches the integer file or memory (a compare, a conversion or a store), or one enters it as no float op's result (a load, a call), and then whether it returns f1, r3 or nothing is not decided by the bytes — neither holds a value computed only to be returned, and no declaration of its own says */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <eNight15Moon_GetNowMoonPos>: */\n/*      0:\tlis     r5,0 */\n/*   \t\t\t2: R_PPC_ADDR16_HA\tcommon_data */\n/*      4:\tstwu    r1,-64(r1) */\n/*      8:\taddi    r5,r5,0 */\n/*   \t\t\ta: R_PPC_ADDR16_LO\tcommon_data */\n/*      c:\tlis     r6,0 */\n/*   \t\t\te: R_PPC_ADDR16_HA\t@326 */\n/*     10:\taddis   r5,r5,2 */\n/*     14:\tlfs     f1,0(r4) */\n/*     18:\tlwz     r0,24864(r5) */\n/*     1c:\tlfs     f0,0(r6) */\n/*   \t\t\t1e: R_PPC_ADDR16_LO\t@326 */\n/*     20:\tstw     r0,8(r1) */\n/*     24:\tlwz     r0,24868(r5) */\n/*     28:\tfadds   f5,f0,f1 */\n/*     2c:\tlbz     r6,10(r1) */\n/*     30:\tstw     r0,12(r1) */\n/*     34:\tcmplwi  r6,18 */\n/*     38:\tblt-    d8 <eNight15Moon_GetNowMoonPos+0xd8> */\n/*     3c:\tcmplwi  r6,21 */\n/*     40:\tbge-    d8 <eNight15Moon_GetNowMoonPos+0xd8> */\n/*     44:\tlbz     r0,9(r1) */\n/*     48:\tlis     r7,17200 */\n/*     4c:\tlis     r5,0 */\n/*   \t\t\t4e: R_PPC_ADDR16_HA\t@334 */\n/*     50:\taddi    r6,r6,-18 */\n/*     54:\tstw     r0,44(r1) */\n/*     58:\txoris   r8,r6,32768 */\n/*     5c:\tlbz     r0,8(r1) */\n/*     60:\tlis     r9,0 */\n/*   \t\t\t62: R_PPC_ADDR16_HA\t@332 */\n/*     64:\tstw     r7,40(r1) */\n/*     68:\tlis     r6,0 */\n/*   \t\t\t6a: R_PPC_ADDR16_HA\t@329 */\n/*     6c:\tlfd     f2,0(r5) */\n/*   \t\t\t6e: R_PPC_ADDR16_LO\t@334 */\n/*     70:\taddi    r5,r6,0 */\n/*   \t\t\t72: R_PPC_ADDR16_LO\t@329 */\n/*     74:\tlfd     f0,40(r1) */\n/*     78:\tlis     r6,0 */\n/*   \t\t\t7a: R_PPC_ADDR16_HA\t@327 */\n/*     7c:\tlfs     f1,0(r5) */\n/*     80:\tlis     r5,0 */\n/*   \t\t\t82: R_PPC_ADDR16_HA\t@328 */\n/*     84:\tfsubs   f0,f0,f2 */\n/*     88:\tstw     r8,36(r1) */\n/*     8c:\tlfd     f4,0(r9) */\n/*   \t\t\t8e: R_PPC_ADDR16_LO\t@332 */\n/*     90:\tstw     r7,32(r1) */\n/*     94:\tfmuls   f1,f1,f0 */\n/*     98:\tlfd     f3,32(r1) */\n/*     9c:\tstw     r0,52(r1) */\n/*     a0:\tfsubs   f3,f3,f4 */\n/*     a4:\tlfs     f4,0(r6) */\n/*   \t\t\ta6: R_PPC_ADDR16_LO\t@327 */\n/*     a8:\tstw     r7,48(r1) */\n/*     ac:\tlfd     f0,48(r1) */\n/*     b0:\tfmuls   f3,f4,f3 */\n/*     b4:\tfsubs   f0,f0,f2 */\n/*     b8:\tlfs     f2,0(r5) */\n/*   \t\t\tba: R_PPC_ADDR16_LO\t@328 */\n/*     bc:\tfadds   f0,f1,f0 */\n/*     c0:\tfsubs   f1,f5,f3 */\n/*     c4:\tfmuls   f0,f2,f0 */\n/*     c8:\tstfs    f1,16(r1) */\n/*     cc:\tfsubs   f0,f1,f0 */\n/*     d0:\tstfs    f0,16(r1) */\n/*     d4:\tb       f8 <eNight15Moon_GetNowMoonPos+0xf8> */\n/*     d8:\tcmplwi  r6,18 */\n/*     dc:\tbge-    e8 <eNight15Moon_GetNowMoonPos+0xe8> */\n/*     e0:\tstfs    f5,16(r1) */\n/*     e4:\tb       f8 <eNight15Moon_GetNowMoonPos+0xf8> */\n/*     e8:\tlis     r5,0 */\n/*   \t\t\tea: R_PPC_ADDR16_HA\t@326 */\n/*     ec:\tlfs     f0,0(r5) */\n/*   \t\t\tee: R_PPC_ADDR16_LO\t@326 */\n/*     f0:\tfsubs   f0,f1,f0 */\n/*     f4:\tstfs    f0,16(r1) */\n/*     f8:\tlfs     f0,4(r4) */\n/*     fc:\tlfs     f1,8(r4) */\n/*    100:\tstfs    f0,20(r1) */\n/*    104:\tlwz     r0,16(r1) */\n/*    108:\tstfs    f1,24(r1) */\n/*    10c:\tlwz     r4,20(r1) */\n/*    110:\tstw     r0,0(r3) */\n/*    114:\tlwz     r0,24(r1) */\n/*    118:\tstw     r4,4(r3) */\n/*    11c:\tstw     r0,8(r3) */\n/*    120:\taddi    r1,r1,64 */\n/*    124:\tblr */\nvoid eNight15Moon_GetNowMoonPos(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'eNight15Moon_GetNowMoonPos': a float reaches the integer file or memory (a compare, a conversion or a store), or one enters it as no float op's result (a load, a call), and then whether it returns f1, r3 or nothing is not decided by the bytes — neither holds a value computed only to be returned, and no declaration of its own says\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -2671,7 +2671,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'eNight15Moon_GetNowMoonPos': 'fsubs' at 0x84 computes in single precision on a f64, which rounds once where C's conversion and single op round twice — not modelled"
+          "lift: cannot lift 'eNight15Moon_GetNowMoonPos': a float reaches the integer file or memory (a compare, a conversion or a store), or one enters it as no float op's result (a load, a call), and then whether i"
         ]
       },
       "m2c": {
@@ -2816,7 +2816,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.19,
+        "rankSeconds": 0.2,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "struct Struct0 { u16 field_0; s32 field_4; s32 field_8; };\nvoid evw_anime_colreg_manual(s32 *a0, u32 a1, struct Struct0 *a2) {\n    u32 v0;\n    u32 v1;\n    v0 = a0[2084];\n    v1 = a2->field_0;\n    evw_color_set((void *)a0, a1, (void *)(a2->field_4 + v0 % v1 * 5), (void *)(a2->field_8 + (v0 % v1 << 2)));\n}\n",
@@ -3684,7 +3684,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.27,
+        "rankSeconds": 0.14,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "float Math3DLengthPlaneAndPos(float nox, float noy, float noz, float odist, u32 pl) {\n    return (float)(double)__fabsf(Math3DSignedLengthPlaneAndPos(nox, noy, noz, odist, (void *)pl));\n}\n",
@@ -4016,7 +4016,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.2,
+        "rankSeconds": 0.21,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "u32 mBGM_check_ignore_collect_insects_volume(u32 a0) {\n    return (a0 & 0xff) == 40;\n}\n",
@@ -4220,7 +4220,7 @@
             "candidates": 6
           }
         },
-        "rankSeconds": 1.06,
+        "rankSeconds": 1.07,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void mCD_set_number_str(u8 *a0, u32 a1) {\n    s32 v3;\n    s32 v2;\n    s32 j;\n    s32 v0;\n    s32 v1;\n    s32 i;\n    u8 sp8[28];\n    bzero((void *)sp8, 12);\n    v0 = a1 & 0xff;\n    v1 = 0;\n    for (i = 3; i != 0; i--) {\n        *(s32 *)((u32)sp8 + v1) = v0 % 10;\n        v0 = v0 / 10;\n        v1 += 4;\n    }\n    v2 = 0;\n    v3 = 8;\n    for (j = 2; j != 0; j--) {\n        if (*(s32 *)((u32)sp8 + v3) > 0 || v2 == 1) {\n            *a0 = *(s32 *)((u32)sp8 + v3) + 48;\n            v2 = 1;\n            a0++;\n        }\n        v3 += -4;\n    }\n    *a0 = *(s32 *)sp8 + 48;\n}\n",
@@ -4800,7 +4800,7 @@
             "candidates": 576
           }
         },
-        "rankSeconds": 33.1,
+        "rankSeconds": 37.59,
         "symbolsUsed": [
           {
             "name": "debug_mode"
@@ -5000,7 +5000,7 @@
             "candidates": 3
           }
         },
-        "rankSeconds": 0.92,
+        "rankSeconds": 0.53,
         "symbolsUsed": [
           {
             "name": "l_mEnv_electric_light"
@@ -5195,7 +5195,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.3,
+        "rankSeconds": 0.24,
         "symbolsUsed": [
           {
             "name": "event_today"
@@ -5366,7 +5366,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.14,
+        "rankSeconds": 0.13,
         "symbolsUsed": [
           {
             "name": "g_fdinfo"
@@ -5585,7 +5585,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.67,
+        "rankSeconds": 0.61,
         "symbolsUsed": [
           {
             "name": "GBAGetStatus",
@@ -5784,7 +5784,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.15,
+        "rankSeconds": 0.16,
         "symbolsUsed": [
           {
             "name": "mISL_ReturnCheckSum",
@@ -6142,7 +6142,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.35,
+        "rankSeconds": 0.4,
         "symbolsUsed": [
           {
             "name": "mMck_cmp_sep",
@@ -6339,7 +6339,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.83,
+        "rankSeconds": 0.87,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 mMck_strlen(u32 a0, u32 a1) {\n    u8 *v1;\n    s32 v0;\n    s32 v2;\n    if (a1 != 0) {\n        v0 = a1;\n        v1 = (u8 *)(a0 + a1);\n        v2 = a1;\n        while (*v1 == 32) {\n            v0--;\n            v1--;\n            v2--;\n            if (v2 == 0) {\n                a1 = v0;\n                v0 = a1 + -1;\n                return v0 + 1;\n            }\n        }\n        v0--;\n    } else {\n        v0 = a1 + -1;\n    }\n    return v0 + 1;\n}\n",
@@ -6848,7 +6848,7 @@
             "candidates": 8
           }
         },
-        "rankSeconds": 0.67,
+        "rankSeconds": 0.69,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void mPr_SetPossessionItem(s32 *priv, u32 idx, u32 item, u32 cond) {\n    switch (item & 0xffff) {\n        case 9500:\n            item = mPr_DummyPresentToTruePresent(priv, idx, item);\n            cond = 1;\n            break;\n        case 9503:\n            item = 8761;\n            cond = 1;\n            break;\n        case 9504:\n            item = 8762;\n            cond = 1;\n            break;\n        case 9505:\n            item = 8763;\n            cond = 1;\n            break;\n        case 9506:\n            item = 8764;\n            cond = 1;\n            break;\n    }\n    ((u16 *)(s32 *)((u8 *)priv + (idx << 1)))[52] = item;\n    priv[34] = priv[34] & ~(3 << (idx << 1)) | cond << (idx << 1);\n    if (cond == 0) mPr_SetItemCollectBit(item);\n}\n",
@@ -7175,7 +7175,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.12,
+        "rankSeconds": 0.11,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void setScissorView(s32 *view, s32 *screen) {\n    s32 v0;\n    s32 v1;\n    v0 = screen[1];\n    view[1] = screen[0];\n    view[2] = v0;\n    v1 = screen[3];\n    view[3] = screen[2];\n    view[4] = v1;\n    view[70] = view[70] | 2;\n}\n",
@@ -7352,7 +7352,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.18,
+        "rankSeconds": 0.19,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void Skin_Matrix_MulMatrix(float *mfA, float *mfB, float *dest) {\n    float v0;\n    float v1;\n    float v2;\n    float v3;\n    float v4;\n    float v5;\n    float v6;\n    float v7;\n    float v8;\n    float v9;\n    float v10;\n    float v11;\n    float v12;\n    float v13;\n    float v14;\n    float v15;\n    float v16;\n    float v17;\n    float v18;\n    float v19;\n    float v20;\n    float v21;\n    float v22;\n    float v23;\n    float v24;\n    float v25;\n    float v26;\n    float v27;\n    float v28;\n    float v29;\n    float v30;\n    float v31;\n    float v32;\n    float v33;\n    float v34;\n    float v35;\n    float v36;\n    float v37;\n    float v38;\n    float v39;\n    float v40;\n    float v41;\n    float v42;\n    float v43;\n    float v44;\n    float v45;\n    float v46;\n    float v47;\n    float v48;\n    float v49;\n    float v50;\n    float v51;\n    float v52;\n    float v53;\n    float v54;\n    float v55;\n    float v56;\n    float v57;\n    float v58;\n    float v59;\n    float v60;\n    float v61;\n    float v62;\n    float v63;\n    float v64;\n    float v65;\n    float v66;\n    float v67;\n    float v68;\n    float v69;\n    float v70;\n    float v71;\n    float v72;\n    float v73;\n    float v74;\n    float v75;\n    float v76;\n    float v77;\n    float v78;\n    float v79;\n    v0 = mfA[0];\n    v1 = mfA[4];\n    v2 = v0 * mfB[0];\n    v3 = mfA[8];\n    v4 = v1 * mfB[1];\n    v5 = mfA[12];\n    v6 = v3 * mfB[2];\n    v7 = v5 * mfB[3];\n    dest[0] = v7 + (v6 + (v2 + v4));\n    v8 = v0 * mfB[4];\n    v9 = v1 * mfB[5];\n    v10 = v3 * mfB[6];\n    v11 = v5 * mfB[7];\n    dest[4] = v11 + (v10 + (v8 + v9));\n    v12 = v0 * mfB[8];\n    v13 = v1 * mfB[9];\n    v14 = v3 * mfB[10];\n    v15 = v5 * mfB[11];\n    dest[8] = v15 + (v14 + (v12 + v13));\n    v16 = v0 * mfB[12];\n    v17 = v1 * mfB[13];\n    v18 = v3 * mfB[14];\n    v19 = v5 * mfB[15];\n    dest[12] = v19 + (v18 + (v16 + v17));\n    v20 = mfA[1];\n    v21 = mfA[5];\n    v22 = v20 * mfB[0];\n    v23 = mfA[9];\n    v24 = v21 * mfB[1];\n    v25 = mfA[13];\n    v26 = v23 * mfB[2];\n    v27 = v25 * mfB[3];\n    dest[1] = v27 + (v26 + (v22 + v24));\n    v28 = v20 * mfB[4];\n    v29 = v21 * mfB[5];\n    v30 = v23 * mfB[6];\n    v31 = v25 * mfB[7];\n    dest[5] = v31 + (v30 + (v28 + v29));\n    v32 = v20 * mfB[8];\n    v33 = v21 * mfB[9];\n    v34 = v23 * mfB[10];\n    v35 = v25 * mfB[11];\n    dest[9] = v35 + (v34 + (v32 + v33));\n    v36 = v20 * mfB[12];\n    v37 = v21 * mfB[13];\n    v38 = v23 * mfB[14];\n    v39 = v25 * mfB[15];\n    dest[13] = v39 + (v38 + (v36 + v37));\n    v40 = mfA[2];\n    v41 = mfA[6];\n    v42 = v40 * mfB[0];\n    v43 = mfA[10];\n    v44 = v41 * mfB[1];\n    v45 = mfA[14];\n    v46 = v43 * mfB[2];\n    v47 = v45 * mfB[3];\n    dest[2] = v47 + (v46 + (v42 + v44));\n    v48 = v40 * mfB[4];\n    v49 = v41 * mfB[5];\n    v50 = v43 * mfB[6];\n    v51 = v45 * mfB[7];\n    dest[6] = v51 + (v50 + (v48 + v49));\n    v52 = v40 * mfB[8];\n    v53 = v41 * mfB[9];\n    v54 = v43 * mfB[10];\n    v55 = v45 * mfB[11];\n    dest[10] = v55 + (v54 + (v52 + v53));\n    v56 = v40 * mfB[12];\n    v57 = v41 * mfB[13];\n    v58 = v43 * mfB[14];\n    v59 = v45 * mfB[15];\n    dest[14] = v59 + (v58 + (v56 + v57));\n    v60 = mfA[3];\n    v61 = mfA[7];\n    v62 = v60 * mfB[0];\n    v63 = mfA[11];\n    v64 = v61 * mfB[1];\n    v65 = mfA[15];\n    v66 = v63 * mfB[2];\n    v67 = v65 * mfB[3];\n    dest[3] = v67 + (v66 + (v62 + v64));\n    v68 = v60 * mfB[4];\n    v69 = v61 * mfB[5];\n    v70 = v63 * mfB[6];\n    v71 = v65 * mfB[7];\n    dest[7] = v71 + (v70 + (v68 + v69));\n    v72 = v60 * mfB[8];\n    v73 = v61 * mfB[9];\n    v74 = v63 * mfB[10];\n    v75 = v65 * mfB[11];\n    dest[11] = v75 + (v74 + (v72 + v73));\n    v76 = v60 * mfB[12];\n    v77 = v61 * mfB[13];\n    v78 = v63 * mfB[14];\n    v79 = v65 * mfB[15];\n    dest[15] = v79 + (v78 + (v76 + v77));\n}\n",
