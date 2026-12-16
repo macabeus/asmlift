@@ -1064,7 +1064,8 @@ const selectionOf = (o: SweepOptions): SweepSelection => ({
   ...(o.force !== undefined ? { force: o.force } : {}),
   ...(o.overLimit !== undefined ? { overLimit: o.overLimit } : {}),
   ...(o.asmDir !== undefined ? { asmDir: o.asmDir } : {}),
-  ...(o.dtk !== undefined ? { dtk: o.dtk } : {}),
+  // absolute: the base side's driver runs in a child, and its census line names the root it read
+  ...(o.dtk !== undefined ? { dtk: resolve(o.dtk) } : {}),
   ...(o.toolchain !== undefined ? { toolchain: o.toolchain } : {}),
   ...(o.asmProject !== undefined ? { asmProject: o.asmProject } : {}),
 });
