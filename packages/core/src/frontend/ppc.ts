@@ -1937,7 +1937,10 @@ function liftOnce(
    *    named read-only float is otherwise no literal (frontend/fpu.ts `refuseFloatLiteralReads`);
    *    the bias is, because its one reader, the conversion, takes it out of the C. So it may only be
    *    the bias a conversion subtracts (`proveBiases`) or read by nothing: any other read refuses as
-   *    the named read-only float it is. */
+   *    the named read-only float it is.
+   *  - `call-clobbered`: what a frame word below r1, or the word 4 bytes above it, holds past the
+   *    `bl` at `addr`: the callee's `stwu` pushes its frame over the words below, and it saves the
+   *    link register to the other. A reload of it refuses (`callClobbered`). */
   type NonValue =
     | { kind: 'frame-address'; off: number | string; addr: number }
     | { kind: 'restored'; reg: string; addr: number }
@@ -1945,7 +1948,8 @@ function liftOnce(
     | { kind: 'fctiwz-high'; addr: number }
     | { kind: 'pool-address'; sym: string; addend: number; at: Instr }
     | { kind: 'int-biased'; hi: Value; lo: Value; addr: number }
-    | { kind: 'named-bias'; sym: string; addr: number };
+    | { kind: 'named-bias'; sym: string; addr: number }
+    | { kind: 'call-clobbered'; addr: number };
   const NON_VALUE_RULES: Record<NonValue['kind'], { refuseAtRead: boolean; mustBeConsumed: boolean }> = {
     'frame-address': { refuseAtRead: true, mustBeConsumed: true },
     restored: { refuseAtRead: true, mustBeConsumed: false },
@@ -1954,6 +1958,7 @@ function liftOnce(
     'pool-address': { refuseAtRead: true, mustBeConsumed: true },
     'int-biased': { refuseAtRead: true, mustBeConsumed: true },
     'named-bias': { refuseAtRead: false, mustBeConsumed: false },
+    'call-clobbered': { refuseAtRead: true, mustBeConsumed: false },
   };
   const nonValues = new Map<Value, NonValue>();
   /** Each int->float conversion read off its bias (`convertBiased`): the bias word the `lfd` read,
@@ -2002,6 +2007,12 @@ function liftOnce(
           `cannot lift '${name}': the 'lfd' at 0x${nv.addr.toString(16)} reads '${nv.sym}', a named read-only ` +
             'double, and it is used other than as the bias an int->float conversion subtracts — a literal read ' +
             'from memory by name is not modelled',
+        );
+      case 'call-clobbered':
+        return fail(
+          `cannot lift '${name}': a frame word below r1, or the link register's save word 4 bytes above it, is ` +
+            `reloaded past the 'bl' at 0x${nv.addr.toString(16)}, whose callee pushes its frame and saves its ` +
+            'return address over those words',
         );
     }
   };
@@ -2076,6 +2087,43 @@ function liftOnce(
     number,
     { addr: number; mem: string; read: boolean; stored: { v: Value; at: number }[] }
   >();
+  // Every frame word an r1 access names, from the entry r1: the words a call may clobber (`callClobbers`).
+  const r1Words = new Set(
+    reached.flatMap((ins) => {
+      const last = ins.ops[ins.ops.length - 1] ?? '';
+      const depth = r1At.get(ins);
+      if (!last.includes('(') || parseMem(last).base !== 'r1' || typeof depth !== 'number') {
+        return [];
+      }
+      const at = parseMem(last).off + depth;
+      return [at, at + 4];
+    }),
+  );
+  /** A CALL CLOBBERS THE FRAME WORDS BELOW r1 and the word 4 bytes above it: the callee's `stwu`
+   *  pushes its frame over the first, and it saves the link register to the second. No compiler
+   *  keeps a value there across a call; each such word holds `call-clobbered` past the `bl`, and a
+   *  reload of it refuses (`callClobbered`). */
+  const callClobbers = (ins: Instr, bi: number): void => {
+    const depth = r1At.get(ins);
+    if (typeof depth !== 'number') {
+      return;
+    }
+    for (const off of r1Words) {
+      if (off < depth || off === depth + 4) {
+        const v = mkValue(T.unk(32));
+        nonValues.set(v, { kind: 'call-clobbered', addr: ins.addr });
+        writeVar(stackSlotKey(off), bi, v);
+      }
+    }
+  };
+  /** Refuses a reload of a slot that holds what a call clobbered on some path (`callClobbers`). */
+  const callClobbered = (off: number, bi: number): void => {
+    const clobbered = (v: Value) => nonValueOf(v, 'call-clobbered') !== undefined;
+    if (ssa.hasReachingDef(stackSlotKey(off), bi, clobbered)) {
+      const held = nonValues.get(readVar(stackSlotKey(off), bi));
+      refuseNonValue(held ?? [...nonValues.values()].find((n) => n.kind === 'call-clobbered')!);
+    }
+  };
   // What each `mfcr` copied: the fields the condition register held, by the value the copy stands
   // for. Nothing defines that value — it is no integer — and only an extract of one bit of a float
   // compare's field reads it (`crBitValue`); anything else that does refuses once the SSA is finished.
@@ -2492,6 +2540,7 @@ function liftOnce(
           `cannot lift '${name}': reload of a stack local ('${mem}') — local stack frames not supported`,
         );
       }
+      callClobbered(off, bi);
       slot.read = true;
       write(dstReg, readVar(stackSlotKey(off), bi));
       return true;
@@ -3013,6 +3062,9 @@ function liftOnce(
       if (!words.every((o) => valueSlots.has(o) && ssa.hasReachingDef(stackSlotKey(o), bi))) {
         return false;
       }
+      for (const o of words) {
+        callClobbered(o, bi);
+      }
       const [hi, lo] = words.map((o) => readVar(stackSlotKey(o), bi));
       for (const o of words) {
         valueSlots.get(o)!.read = true;
@@ -3362,6 +3414,7 @@ function liftOnce(
             );
           }
           const sym = ins.reloc.sym;
+          callClobbers(ins, bi);
           calls.lower({
             callee: sym,
             ssa,

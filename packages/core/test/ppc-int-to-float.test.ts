@@ -353,3 +353,42 @@ test('PowerPC: a double read back from halfword stores refuses as a union no vie
     /the 8-byte access at \[sp,#8\) is wider than a word, and no view of a union is spelled for one/,
   );
 });
+
+// EDITED: no compiler keeps a value below r1, or in the word 4 bytes above it, across a call. The
+// callee's `stwu` pushes its frame over the first and its `stw r0,4(r1)` saves the link register to
+// the second.
+describe('PowerPC: a frame word a call clobbers', () => {
+  const across = (store: string, load: string) =>
+    '   0:\tstwu    r1,-16(r1)\n   4:\tmflr    r0\n   8:\tstw     r0,20(r1)\n' +
+    `   c:\t${store}\n  10:\tbl      10 <f+0x10>\n\t\t\t10: R_PPC_REL24\tg\n  14:\t${load}\n` +
+    '  18:\tlwz     r0,20(r1)\n  1c:\tmtlr    r0\n  20:\taddi    r1,r1,16\n  24:\tblr\n';
+  const ctx = { prototypes: prototypesFromContext('void g(void);', 'c') };
+  test.each([
+    ['below r1', 'stw     r3,-8(r1)', 'lwz     r3,-8(r1)'],
+    ['the link register save word above it', 'stw     r3,4(r1)', 'lwz     r3,4(r1)'],
+  ])('%s refuses at its reload past the call', (_, store, load) => {
+    expect(() => decompile('f', objdump('f', across(store, load)), PPC_MWCC, ctx)).toThrow(
+      /is reloaded past the 'bl' at 0x10, whose callee pushes its frame and saves its return address/,
+    );
+  });
+
+  test('the int->float pair below r1 refuses too', () => {
+    const body =
+      '   0:\tstwu    r1,-16(r1)\n   4:\tmflr    r0\n   8:\tstw     r0,20(r1)\n   c:\txoris   r3,r3,32768\n' +
+      '  10:\tlis     r0,17200\n  14:\tstw     r3,-4(r1)\n  18:\tstw     r0,-8(r1)\n' +
+      '  1c:\tbl      1c <f+0x1c>\n\t\t\t1c: R_PPC_REL24\tg\n  20:\tlfd     f1,0(0)\n\t\t\t20: R_PPC_EMB_SDA21\t@6\n' +
+      '  24:\tlfd     f0,-8(r1)\n  28:\tfsub    f1,f0,f1\n  2c:\tlwz     r0,20(r1)\n  30:\tmtlr    r0\n' +
+      '  34:\taddi    r1,r1,16\n  38:\tblr\n';
+    expect(() =>
+      decompile('f', objdump('f', body), PPC_MWCC, { ...ctx, asmData: sdata2([['@6', SIGNED]]) }),
+    ).toThrow(/is reloaded past the 'bl' at 0x1c/);
+  });
+
+  test('a word stored below r1 after the call is no value the call clobbered', () => {
+    const body = across('nop', 'stw     r3,-8(r1)').replace(
+      '  18:\tlwz     r0,20(r1)\n',
+      '  16:\tlwz     r3,-8(r1)\n  18:\tlwz     r0,20(r1)\n',
+    );
+    expect(() => decompile('f', objdump('f', body), PPC_MWCC, ctx)).not.toThrow(/reloaded past the 'bl'/);
+  });
+});
