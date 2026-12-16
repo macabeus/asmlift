@@ -39,6 +39,7 @@
 // addressed `nop` lifts as the instruction while gas expands the macro. The CLI resolves only what
 // gas finds with no `-I` (packages/cli/src/asm-includes.ts), and real projects' `macro.inc` is found
 // only through the build's `-I include`, so those keep this reading.
+import { type AsmData, type AsmSymbol, dataSectionKind } from './asmdata';
 import { CONTROL_BYTE, asciiTrim, isNonAscii } from './control-byte';
 import type { DisasmInstr, DisasmReloc } from './disasm';
 import { FrontendUnsupportedError } from './errors';
@@ -277,6 +278,118 @@ function expandIncludes(name: string, asm: string, includes: ReadonlyMap<string,
   };
   visit(lines, []);
   return out;
+}
+
+// One data line of a float constant: `/* ROM VRAM BYTES */ .float 0.200000003` or `.double 16384`.
+const FLOAT_DATA_LINE =
+  /^\/\*[ \t\r]*[0-9A-Fa-f]+[ \t\r]+[0-9A-Fa-f]+[ \t\r]+([0-9A-Fa-f]+)[ \t\r]*\*\/[ \t\r]*\.(float|double)[ \t\r]+([^ \t\r]+)[ \t\r]*$/i;
+
+/** The big-endian bits of `value` as gas assembles `.float`/`.double` of it, in hex digits. */
+function directiveBits(directive: 'float' | 'double', value: number): string {
+  const view = new DataView(new ArrayBuffer(8));
+  if (directive === 'float') {
+    view.setFloat32(0, value);
+  } else {
+    view.setFloat64(0, value);
+  }
+  const n = directive === 'float' ? 4 : 8;
+  return Array.from(new Uint8Array(view.buffer, 0, n), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** THE INPUT FILE'S OWN READ-ONLY FLOAT CONSTANTS, as the `AsmData` the literal reader takes
+ *  (frontend/mips.ts `rodataLiteral`): spimdisasm migrates a read-only entry into a function's own
+ *  `.s` file only when that function is its one reader (an IDO float pool entry in `.late_rodata`,
+ *  `dlabel RO_FLT_808F5B14_jp` / `.float 0.200000003`; a gcc or KMC double in `.rodata`,
+ *  `dlabel D_800A82C0_A8EC0` / `.double 16384`), so the entry is the literal that function's
+ *  source wrote, and its bytes are in the file. Each `dlabel NAME` … `enddlabel NAME` under a
+ *  section `dataSectionKind` places as read-only data is an entry, its bytes the ROM bytes of the
+ *  instruction-comment prefix, big-endian, its size their count, where every line of it is one
+ *  `.float` or `.double` whose value gas assembles to exactly those bytes. An entry with any other
+ *  line (a `.word` gas may relocate, an `.asciz`), a value the bytes do not spell (a hand-edited
+ *  line), a section switch or a second definition of its name inside or around it, or no
+ *  `enddlabel`, is left out, and a load of it keeps its refusal. Only the text given is read, never
+ *  an included file. The entries are laid out one after another in their section, in file order,
+ *  so a symbol's `value` is its place in that run and not its address: a reader takes a whole entry
+ *  by name (`readConstantSymbol`), never an address past one. No relocation is listed: a line that
+ *  could carry one is no entry. */
+export function splatReadOnlyFloats(asm: string): AsmData {
+  const sections = new Map<string, number[]>();
+  const symbols = new Map<string, AsmSymbol>();
+  const seen = new Set<string>();
+  let section: string | undefined;
+  let entry: { name: string; section: string; bytes: number[]; ok: boolean } | undefined;
+  for (const raw of asm.split('\n')) {
+    const line = asciiTrim(raw);
+    const sw = line.match(SECTION_SWITCH);
+    if (sw) {
+      const kind = sw[1].toLowerCase();
+      const arg = asciiTrim(sw[2])
+        .split(/[ \t\r,]/)[0]
+        .replace(/^"|"$/g, '');
+      section =
+        kind === 'section'
+          ? arg
+          : /^(?:pushsection|popsection|previous|subsection)$/.test(kind)
+            ? undefined
+            : `.${kind}`;
+      if (entry !== undefined) {
+        entry.ok = false;
+      }
+      continue;
+    }
+    const label = line.match(/^(dlabel|enddlabel|glabel|jlabel|alabel)[ \t\r]+([^ \t\r]+)/);
+    if (label?.[1] === 'dlabel') {
+      if (seen.has(label[2])) {
+        symbols.delete(label[2]);
+        entry = undefined;
+        continue;
+      }
+      seen.add(label[2]);
+      entry =
+        section !== undefined && dataSectionKind(section) === 'rodata'
+          ? { name: label[2], section, bytes: [], ok: true }
+          : undefined;
+      continue;
+    }
+    if (label?.[1] === 'enddlabel' && entry !== undefined && label[2] === entry.name) {
+      if (entry.ok && entry.bytes.length > 0) {
+        const run = sections.get(entry.section) ?? [];
+        symbols.set(entry.name, { section: entry.section, value: run.length, size: entry.bytes.length, index: 0 });
+        sections.set(entry.section, [...run, ...entry.bytes]);
+      }
+      entry = undefined;
+      continue;
+    }
+    if (entry === undefined || line === '') {
+      continue;
+    }
+    const data = line.match(FLOAT_DATA_LINE);
+    const directive = data?.[2].toLowerCase() as 'float' | 'double' | undefined;
+    const value = data === null ? Number.NaN : Number(data[3]);
+    if (
+      data === null ||
+      directive === undefined ||
+      !Number.isFinite(value) ||
+      directiveBits(directive, value) !== data[1].toLowerCase()
+    ) {
+      entry.ok = false;
+      continue;
+    }
+    for (let i = 0; i < data[1].length; i += 2) {
+      entry.bytes.push(Number.parseInt(data[1].slice(i, i + 2), 16));
+    }
+  }
+  let index = 0;
+  for (const s of symbols.values()) {
+    s.index = ++index;
+  }
+  return {
+    sections: new Map([...sections].map(([name, bytes]) => [name, Uint8Array.from(bytes)])),
+    relocs: [],
+    symbols,
+    symbolCount: symbols.size,
+    bigEndian: true,
+  };
 }
 
 /** Parse Splat-dialect text into one function's `DisasmInstr[]`. When `glabel` markers are present

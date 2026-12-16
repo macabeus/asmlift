@@ -192,11 +192,19 @@ export function textRelocAt(ad: AsmData, insnAddr: number): Reloc | null {
 }
 
 /** The sections a compiler puts CONSTANTS in, which a running program never writes: `.rodata`
- *  (every compiler here), mwcc's small read-only data `.sdata2`, and the MIPS literal pools `.rdata`,
- *  `.lit4` and `.lit8`. A word in any other section (`.data`, `.sdata`, `.bss`) may be written before
+ *  (every compiler here), mwcc's small read-only data `.sdata2`, the MIPS literal pools `.rdata`,
+ *  `.lit4` and `.lit8`, and `.late_rodata`, the section a Splat tree of IDO code puts IDO's float
+ *  pool entries in (asm-processor's name for the `.rodata` IDO emits after a function's code). A word in any other section (`.data`, `.sdata`, `.bss`) may be written before
  *  the read, so its bytes in the object are an initial value, not the value read. The one table:
  *  `dataSectionKind` answers by it, for `readConstant` and frontend/local-object.ts. */
-export const READ_ONLY_DATA_SECTIONS: ReadonlySet<string> = new Set(['.rodata', '.sdata2', '.rdata', '.lit4', '.lit8']);
+export const READ_ONLY_DATA_SECTIONS: ReadonlySet<string> = new Set([
+  '.rodata',
+  '.sdata2',
+  '.rdata',
+  '.lit4',
+  '.lit8',
+  '.late_rodata',
+]);
 
 /** What a data section holds: constants (`rodata`), initialised writable data (`data`) or zeroed
  *  writable data (`bss`). */

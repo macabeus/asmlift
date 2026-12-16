@@ -7,9 +7,9 @@ import { describe, expect, test } from 'vitest';
 
 import { FrontendUnsupportedError } from '../src/frontend/errors';
 import { classifyAsmText } from '../src/frontend/format';
-import { isSplatMips, parseSplatMips } from '../src/frontend/splat';
+import { isSplatMips, parseSplatMips, splatReadOnlyFloats } from '../src/frontend/splat';
 import { decompile } from '../src/pipeline';
-import { ARMV4T_AGBCC, MIPS_IDO } from '../src/target';
+import { ARMV4T_AGBCC, MIPS_GCC, MIPS_IDO } from '../src/target';
 
 // A branch, a delay slot, a `.L` label target, and a fall-through join — the whole dialect at once.
 const SPLAT_CLAMP = `nonmatching func_8000113C_1D3C, 0x24
@@ -227,6 +227,85 @@ endlabel getF
   expect(() => decompile('getF', fp, MIPS_IDO)).toThrow(
     /'lwc1' at 0x80000104 loads a float from 'gFloat', which no symbol table places in a section/,
   );
+});
+
+// A FLOAT LITERAL A SPLAT TREE MIGRATED INTO ITS ONE READER'S FILE (frontend/splat.ts
+// `splatReadOnlyFloats`, read by frontend/mips.ts `rodataLiteral`): af's IDO float pool entry in
+// `.late_rodata`, and mp3's and sbk2's gcc/KMC double in `.rodata`, each `dlabel`…`enddlabel` with
+// the ROM bytes in its prefix. The function reads it as the literal; a size, an offset, a single on
+// gcc, or a line whose value the bytes do not spell keeps the refusal.
+describe('splat: a read-only float entry of the input file is the literal its bytes spell', () => {
+  const file = (rodata: string, load: string, op = 'mul.s      $fv0, $fa0, $ft0') => `.section .late_rodata
+.section .rodata
+${rodata}
+
+.section .text
+
+glabel lit
+    /* 100 80000100 3C018001 */  lui        $at, %hi(${load})
+    /* 104 80000104 C4240000 */  lwc1       $ft0, %lo(${load})($at)
+    /* 108 80000108 03E00008 */  jr         $ra
+    /* 10C 8000010C 46000000 */   ${op}
+endlabel lit
+`;
+  const lateFloat = `.section .late_rodata
+dlabel RO_FLT_80010000
+    /* 7EF1C4 80010000 3E4CCCCD */ .float 0.200000003
+enddlabel RO_FLT_80010000`;
+  const proto = (returns: 'float' | 'double', params: string[]) => ({
+    prototypes: { lit: { returns, params } },
+  });
+
+  test('an IDO .late_rodata single and a gcc .rodata double lift as literals', () => {
+    expect(decompile('lit', file(lateFloat, 'RO_FLT_80010000'), MIPS_IDO, proto('float', ['float'])).source).toBe(
+      'float lit(float a0) {\n    return a0 * 0.2f;\n}\n',
+    );
+    const dbl = `dlabel D_80010008
+    /* A8EC0 80010008 40D0000000000000 */ .double 16384
+enddlabel D_80010008`;
+    const src = file(dbl, 'D_80010008', 'mul.d      $fv0, $fa0, $ft0').replace('lwc1       $ft0', 'ldc1       $ft0');
+    expect(decompile('lit', src, MIPS_GCC, proto('double', ['double'])).source).toBe(
+      'double lit(double a0) {\n    return a0 * 16384.0;\n}\n',
+    );
+  });
+
+  test('an entry read other than whole, a gcc single, or one whose value the bytes do not spell refuses', () => {
+    const dblEntry = `dlabel D_80010008
+    /* A8EC0 80010008 40D0000000000000 */ .double 16384
+enddlabel D_80010008`;
+    expect(() => decompile('lit', file(dblEntry, 'D_80010008'), MIPS_IDO, proto('float', ['float']))).toThrow(
+      /'lwc1' at 0x80000104 loads 'D_80010008', a read-only entry of this file, which is 8 bytes, and the access reads 4/,
+    );
+    expect(() => decompile('lit', file(dblEntry, 'D_80010008 + 4'), MIPS_IDO, proto('float', ['float']))).toThrow(
+      /which is read at byte 4, not whole/,
+    );
+    expect(() => decompile('lit', file(lateFloat, 'RO_FLT_80010000'), MIPS_GCC, proto('float', ['float']))).toThrow(
+      /never loads a single literal from memory/,
+    );
+    for (const bad of [
+      lateFloat.replace('.float 0.200000003', '.float 0.5'),
+      lateFloat.replace('.float 0.200000003', '.word 0x3E4CCCCD'),
+      lateFloat.replace('.section .late_rodata', '.section .data'),
+      lateFloat.replace('enddlabel RO_FLT_80010000', ''),
+      `${lateFloat}\ndlabel RO_FLT_80010000\n    /* 0 80010004 3F000000 */ .float 0.5\nenddlabel RO_FLT_80010000`,
+    ]) {
+      expect(() => decompile('lit', file(bad, 'RO_FLT_80010000'), MIPS_IDO, proto('float', ['float']))).toThrow(
+        /loads a float from 'RO_FLT_80010000', which no symbol table places in a section/,
+      );
+    }
+  });
+
+  test('the side table lists each whole entry by name, its bytes big-endian', () => {
+    const data = splatReadOnlyFloats(
+      `${lateFloat}\n.section .rodata\ndlabel D_1\n    /* 0 0 3FF0000000000000 */ .double 1\n` +
+        '    /* 8 8 40000000 */ .float 2\nenddlabel D_1\n',
+    );
+    expect([...data.symbols].map(([n, s]) => [n, s.section, s.value, s.size])).toEqual([
+      ['RO_FLT_80010000', '.late_rodata', 0, 4],
+      ['D_1', '.rodata', 0, 12],
+    ]);
+    expect([...data.sections.get('.rodata')!]).toEqual([0x3f, 0xf0, 0, 0, 0, 0, 0, 0, 0x40, 0, 0, 0]);
+  });
 });
 
 test('splat: an unpaired %lo (no matching %hi in scope) declines loud, never a fabricated base', () => {

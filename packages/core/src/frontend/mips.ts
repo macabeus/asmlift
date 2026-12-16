@@ -29,7 +29,15 @@ import { type Prototypes, declaresVoidReturn, ownReturnWidth, wordsOf } from '..
 import type { ContextGlobals } from '../proto-context';
 import type { SymbolMap } from '../symbols';
 import { O32_REGISTER_ALIASES, type TargetDescription } from '../target';
-import { type AsmData, type ConstantBits, readAnonymousConstant, readJumpTable, readU32, textRelocAt } from './asmdata';
+import {
+  type AsmData,
+  type ConstantBits,
+  readAnonymousConstant,
+  readConstantSymbol,
+  readJumpTable,
+  readU32,
+  textRelocAt,
+} from './asmdata';
 import { callDeclarations } from './call-plan';
 import { asksCalleeBody } from './callee-body';
 import {
@@ -103,7 +111,7 @@ import {
   scaledIndexIn,
 } from './jump-table';
 import { opaqueDest } from './opaque';
-import { MIPS_FP_REG, O32_GPR_NAME, isSplatMips, mipsEvenFpKey, parseSplatMips } from './splat';
+import { MIPS_FP_REG, O32_GPR_NAME, isSplatMips, mipsEvenFpKey, parseSplatMips, splatReadOnlyFloats } from './splat';
 import {
   type ArgSlots,
   incomingStackArgKey,
@@ -1694,6 +1702,8 @@ function liftOnce(
   // ONE function only — an absent symbol declines loud (either dialect's slicer enforces this).
   const sliced = splat ? asm : sliceSymbol(asm, name);
   const instrs = splat ? parseSplatMips(asm, name, options.asmIncludes) : parseDisasm(sliced);
+  // a Splat file's own read-only float entries, which only the literal reader reads (`rodataLiteral`)
+  const splatFloats = splat ? splatReadOnlyFloats(asm) : undefined;
   if (instrs.length === 0) {
     throw new FrontendUnsupportedError(`cannot lift '${name}': no instructions found in the input text`);
   }
@@ -3293,11 +3303,17 @@ function liftOnce(
       accessType: IrType,
     ): Value | undefined => {
       const def = ops.find((o) => o.results[0] === g.base);
-      if (def?.opcode !== 'gaddr' || asmData === undefined) {
+      if (def?.opcode !== 'gaddr') {
         return undefined;
       }
       const sym = def.attrs.sym as string;
-      const read: ConstantBits | undefined = readAnonymousConstant(asmData, sym, g.off, bytes);
+      const read: ConstantBits | undefined = splatFloats?.symbols.has(sym)
+        ? g.off === 0
+          ? readConstantSymbol(splatFloats, sym, bytes)
+          : { refused: `is read at byte ${g.off}, not whole — a literal is read whole` }
+        : asmData === undefined || splat
+          ? undefined
+          : readAnonymousConstant(asmData, sym, g.off, bytes);
       if (
         read === undefined ||
         instrs.some((o) => o.reloc?.sym === sym && MIPS_STORE.test(o.mnemonic)) ||
@@ -3305,7 +3321,9 @@ function liftOnce(
       ) {
         return undefined;
       }
-      const at = `${site(ins)} loads the anonymous constant at ${sym}+0x${g.off.toString(16)}`;
+      const at = splatFloats?.symbols.has(sym)
+        ? `${site(ins)} loads '${sym}', a read-only entry of this file`
+        : `${site(ins)} loads the anonymous constant at ${sym}+0x${g.off.toString(16)}`;
       if (bytes === 4 && target.compilerBehaviors.poolsSingleLiterals !== true) {
         throw new FrontendUnsupportedError(
           `${at}: this compiler never loads a single literal from memory, so the word is a source object, which is not modelled`,
