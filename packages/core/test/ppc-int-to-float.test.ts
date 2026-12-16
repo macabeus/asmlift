@@ -10,6 +10,7 @@ import { describe, expect, test } from 'vitest';
 
 import { parseAsmData } from '../src/frontend/asmdata';
 import { decompile } from '../src/pipeline';
+import { prototypesFromContext } from '../src/proto-context';
 import { PPC_MWCC } from '../src/target';
 import { run } from './float-interp';
 
@@ -139,6 +140,16 @@ describe('PowerPC: an integer converted to a float through the frame', () => {
     }
   });
 
+  // `float x2(int a){ return (float)(unsigned)(a ^ 0x80000000); }` is I2F's listing with the
+  // unsigned bias (every build, COMPILED): the bias, not the `xoris`, says how the word is read
+  test('a word flipped by xoris against the unsigned bias is that word read unsigned', () => {
+    const { source, sfn } = lift('x2', I2F, [['@6', UNSIGNED]]);
+    expect(source).toBe('float x2(s32 a0) {\n    return (float)(u32)(a0 ^ -2147483648);\n}\n');
+    for (const x of INTS) {
+      expect(run(sfn, [x]), `x2(${x})`).toBe(f((x ^ 0x80000000) >>> 0));
+    }
+  });
+
   test.each([
     // the bias word is not 0x43300000: 2^52 + i is not what the two words hold
     [
@@ -147,18 +158,20 @@ describe('PowerPC: an integer converted to a float through the frame', () => {
       SIGNED,
       /high word is not the bias 0x43300000/,
     ],
-    // a sign-flipped integer against the unsigned bias, and an integer as it is against the signed
-    [
-      "an integer stored through 'xoris' against the unsigned bias",
-      I2F,
-      UNSIGNED,
-      /stored through 'xoris' \(signed\) a double that is not the literal 0x4330000080000000/,
-    ],
+    // an integer as it is against the signed bias: 2^52 + lo - (2^52 + 2^31) is `(double)(s32)(lo ^
+    // 0x80000000)`, which a source builds only through a union and no `xoris` spells
     [
       'an integer stored as it is against the signed bias',
       U2F,
       SIGNED,
-      /stored as it is \(unsigned\) a double that is not the literal 0x4330000000000000/,
+      /subtracts the signed bias 0x4330000080000000 from a word no exclusive or of the sign bit/,
+    ],
+    // a pooled double that is neither bias
+    [
+      'a double that is no bias',
+      I2F,
+      ['43300000', '00000001'],
+      /a double that is not one int->float bias \(0x4330000080000000 or 0x4330000000000000\) on every path/,
     ],
     // the double read back is no C value: any other use of it refuses
     [
@@ -189,6 +202,73 @@ describe('PowerPC: an integer converted to a float through the frame', () => {
     ],
   ] as const)('%s refuses', (_what, body, bias, why) => {
     expect(() => lift('p', body, [['@6', bias]])).toThrow(why);
+  });
+});
+
+describe('PowerPC: the bias by its bytes, and a bias no conversion reads', () => {
+  // EDITED from marioparty4's `GetStickX` (mwcc_242_81, a dtk object): the bias is the 8-byte
+  // `.rodata` object `lbl_C0`, loaded by `lis;addi;lfd`
+  const NAMED =
+    '   0:\tstwu    r1,-16(r1)\n   4:\tlis     r4,0\n\t\t\t6: R_PPC_ADDR16_HA\tlbl_C0\n' +
+    '   8:\taddi    r4,r4,0\n\t\t\ta: R_PPC_ADDR16_LO\tlbl_C0\n   c:\tlfd     f1,0(r4)\n' +
+    '  10:\txoris   r3,r3,32768\n  14:\tstw     r3,12(r1)\n  18:\tlis     r0,17200\n  1c:\tstw     r0,8(r1)\n' +
+    '  20:\tlfd     f0,8(r1)\n  24:\tfsubs   f1,f0,f1\n  28:\taddi    r1,r1,16\n  2c:\tblr\n';
+  // double addk(double x){ return x + k; } with `k` the named double
+  const ADDED =
+    '   0:\tlis     r4,0\n\t\t\t2: R_PPC_ADDR16_HA\tlbl_C0\n   4:\tlfd     f0,0(r4)\n\t\t\t6: R_PPC_ADDR16_LO\tlbl_C0\n' +
+    '   8:\tfadd    f1,f1,f0\n   c:\tblr\n';
+  const named = (sym: string, body: string, words: readonly string[]) =>
+    decompile(sym, objdump(sym, body), PPC_MWCC, { asmData: sdata2([['lbl_C0', words]], '.rodata') });
+
+  test('a named read-only double whose bytes are the bias is the bias', () => {
+    const { source, sfn } = named('gsx', NAMED, SIGNED);
+    expect(source).toBe('float gsx(s32 a0) {\n    return (float)a0;\n}\n');
+    for (const x of INTS) {
+      expect(run(sfn, [x]), `gsx(${x})`).toBe(f(x | 0));
+    }
+  });
+
+  test.each([
+    // a named double that is no bias is no bias to take away…
+    [
+      'a named double that is no bias, subtracted',
+      NAMED,
+      ['3ff80000', '00000000'],
+      /a double that is not one int->float bias/,
+    ],
+    // …and, added, a named read-only float, which no C name spells apart from a literal
+    [
+      'a named double that is no bias, added',
+      ADDED,
+      ['3ff80000', '00000000'],
+      /a literal read from memory is not modelled/,
+    ],
+    // the bias read as a value, not taken away by a conversion
+    [
+      'the named bias added',
+      ADDED,
+      SIGNED,
+      /reads 'lbl_C0', a named read-only double, and it is used other than as the bias/,
+    ],
+  ] as const)('%s refuses', (_what, body, words, why) => {
+    expect(() => named('p', body, words)).toThrow(why);
+  });
+
+  // EDITED from pikmin's `GeneratorCache::dump` (mwcc_233_163n, `void`): its `PRINT`s compile to
+  // nothing, and mwcc keeps the bias it hoisted above the loop loaded in f1, with the bias word's
+  // stores in the loop and no conversion left to read either
+  const DEAD =
+    '   0:\tstwu    r1,-24(r1)\n   4:\tlis     r0,17200\n   8:\tlwz     r5,16(r3)\n' +
+    '   c:\tlfd     f1,0(0)\n\t\t\tc: R_PPC_EMB_SDA21\t@6\n  10:\tb       24 <dump+0x24>\n' +
+    '  14:\tlwz     r4,28(r5)\n  18:\tlwz     r5,12(r5)\n  1c:\tstw     r4,20(r1)\n  20:\tstw     r0,16(r1)\n' +
+    '  24:\tcmplwi  r5,0\n  28:\tbne+    14 <dump+0x14>\n  2c:\taddi    r1,r1,24\n  30:\tblr\n';
+  test('a bias left loaded in f1 is no float return', () => {
+    expect(() => lift('dump', DEAD, [['@6', UNSIGNED]])).toThrow(
+      /f1, the float return register, holds at a return a value no source computed/,
+    );
+    const asmData = sdata2([['@6', UNSIGNED]]);
+    const prototypes = prototypesFromContext('void dump(void *p);', 'c');
+    expect(decompile('dump', objdump('dump', DEAD), PPC_MWCC, { asmData, prototypes }).source).toMatch(/^void dump\(/);
   });
 });
 

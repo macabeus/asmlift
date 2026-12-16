@@ -4061,7 +4061,7 @@ function liftOnce(
   }
   // Asked once the lift is done, so a refusal the stream meets first keeps its own reason.
   if (fpu) {
-    settleReturnHome(name, ssa.fn, homeRule, returns, homes, reading!, fpu, RET, movedIn);
+    settleReturnHome(name, ssa.fn, homeRule, returns, homes, reading!, fpu, RET, { movedIn });
   }
   if (mixed) {
     settleReturnPrecision(name, ssa.fn, declaredReturnPrecision(ownFp), false);

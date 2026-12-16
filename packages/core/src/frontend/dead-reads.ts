@@ -400,7 +400,8 @@ export function unreadPairHalf(
  *  survives with a return as its only reader was written for that return. A value no op reads at
  *  all answers yes too, which is what a frontend asks of the value a return home holds where the
  *  `ret` does not read it (frontend/fpu.ts `settleReturnHome`). Read over `blocks` as they stand,
- *  beside `readWithoutOp`: values the machine read where the lift left no op for the read. */
+ *  beside `readWithoutOp`: values the frontend knows are no source value though no op reads them
+ *  (PowerPC's int->float bias, which its conversion op does not name). */
 export function computedOnlyToReturn(
   blocks: readonly Block[],
   readWithoutOp: ReadonlySet<Value> = new Set(),

@@ -1161,8 +1161,9 @@ export function carryFloatHome(
  *  where every write into it that reaches a return is float work only the return reads, on a
  *  compiler that leaves no such write unread (`reading.onlyReturned`, `homeWritesOnlyReturned`):
  *  IDO's `mx` ends `jr ra; mov.s $f0,$f12`, which its `p` twin does not write. A value in
- *  `readWithoutOp` was read by an instruction the lift left no op for (PowerPC's int->float bias,
- *  frontend/ppc.ts `proveBiases`), so it is no value computed only to be returned. */
+ *  `readWithoutOp` is one the frontend knows is no source value though no op reads it (PowerPC's
+ *  int->float bias, frontend/ppc.ts `proveBiases`): it proves no home, and one left in the float
+ *  home at a return refuses an undecided function. */
 export function settleReturnHome(
   name: string,
   fn: Fn,
@@ -1172,8 +1173,10 @@ export function settleReturnHome(
   reading: FloatHomeReading,
   fpu: Fpu,
   intReg: string,
-  movedIn: ReadonlySet<Value> = new Set(),
-  readWithoutOp: ReadonlySet<Value> = new Set(),
+  {
+    movedIn = new Set(),
+    readWithoutOp = new Set(),
+  }: { movedIn?: ReadonlySet<Value>; readWithoutOp?: ReadonlySet<Value> } = {},
 ): void {
   const { leaves, carries } = reading;
   const floatAt = carries ? sites.map(({ op }) => op.operands.pop()!) : undefined;
@@ -1187,6 +1190,17 @@ export function settleReturnHome(
       wordReturned();
     }
     return;
+  }
+  // A value the frontend knows no source computed (`readWithoutOp`) left in the float home is no
+  // result, and no other evidence here says what the function returns instead: mwcc leaves the
+  // int->float bias it hoisted above a loop in f1 where the conversion it was for compiled to
+  // nothing (pikmin's `GeneratorCache::dump`, a `void` function).
+  if (rule.home === 'undecided' && homes.some((h) => h.defs.some((v) => readWithoutOp.has(v)))) {
+    throw new FrontendUnsupportedError(
+      `cannot lift '${name}': ${fpu.returnReg}, the float return register, holds at a return a value no source ` +
+        'computed (an int->float bias left loaded), and whether the function returns a float, a word or nothing ' +
+        'is not decided by the bytes, and no declaration of its own says',
+    );
   }
   // The float home alone is the result at every return (`floatHomeAlone`), and the integer one
   // scratch: `carryFloatHome` already dropped its read.

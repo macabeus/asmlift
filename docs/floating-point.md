@@ -577,19 +577,26 @@ pooled double 0x4330000080000000: the two words are the double 2^52 + 2^31 + i e
 subtraction leaves i exactly. An `unsigned` is stored as it is, against 0x4330000000000000; a
 narrower integer is extended first (`extsh`, `clrlwi`), and `(float)i` is the same with `fsubs`,
 which rounds the exact difference once, as C's conversion does. The `lfd` of two frame words that
-some path stored is read as a non-value (`frontend/ppc.ts` `biasedLoad`, `int-biased`), signed
-where an `xor` with the sign bit made the integer word, and the `fsub`/`fsubs` of it against the
-bias is `sitofp`/`uitofp` of the integer (`convertBiased`): `(float)a0`, `(double)(u32)a0`. mwcc
-hoists the `lis`, its store and the pool load above a loop and shares them between conversions,
-so that the high word is 0x43300000 and the bias the one of the integer's sign on every path is
-proven once every block is filled (`proveBiases`), and anything else refuses: another high word, a
-bias of the other sign, the biased double used any other way, or a slot only one word of which was
-stored. The bias the subtraction read is no value computed only to be returned
-(`settleReturnHome`'s `readWithoutOp`). The implicit conversion of an assignment, a return or an
-argument compiles to the same instructions. Rows: `i2f`, `u2f`, `u2d`, `s2f`, `uc2f`, `i2ftwo`
-and `i2fmix` on the three builds, `i2d` on the three. A dtk tree names the pooled bias `lbl_N`
-in `.rodata`/`.sdata2` and not `@N`, so that load refuses as a named read-only float before the
-conversion is read; and `(unsigned)f` calls the undeclared runtime helper `__cvt_fp2unsigned`. Real: marioparty4
+some path stored is read as a non-value (`frontend/ppc.ts` `biasedLoad`, `int-biased`), and the
+`fsub`/`fsubs` of it against the bias is a conversion of the integer word (`convertBiased`). mwcc
+hoists the `lis`, its store and the pool load above a loop and shares them between conversions, so
+the conversion is decided once every block is filled (`proveBiases`): the high word is 0x43300000
+on every path, and the bias, one of the two on every path, alone says how the word is read — 2^52
+takes `uitofp` of the word, and 2^52 + 2^31 `sitofp` of the integer an `xor` with the sign bit
+(`xoris`) flipped. So `(float)a0`, `(double)(u32)a0`, and `(float)(u32)(a0 ^ -2147483648)` for
+`(float)(unsigned)(a ^ 0x80000000)`, which is the `xoris` listing against the unsigned bias. Anything
+else refuses: another high word, another double, the signed bias under a word no `xoris` made (a
+double built in a union), the biased double used any other way, or a slot only one word of which was
+stored. A dtk tree names the pooled bias `lbl_N` in `.rodata`/`.sdata2` and not `@N`; the bias is
+read by its bytes wherever they lie (`namedBias`: a whole 8-byte object in read-only data), since
+the conversion takes it out of the C, and the named double read any other way refuses as the named
+read-only float it is. No bias is a value of the source: the bias words and every bias literal prove
+no return home, and an undecided function with a bias left in f1 at a return refuses
+(`settleReturnHome`'s `readWithoutOp`) — mwcc keeps a bias it hoisted above a loop loaded where the
+conversion compiled to nothing (pikmin's `GeneratorCache::dump`, `void`, whose `PRINT`s are empty). The
+implicit conversion of an assignment, a return or an argument compiles to the same instructions.
+Rows: `i2f`, `u2f`, `u2d`, `s2f`, `uc2f`, `i2ftwo` and `i2fmix` on the three builds, `i2d` on the
+three. `(unsigned)f` calls the undeclared runtime helper `__cvt_fp2unsigned`. Real: marioparty4
 `BoardCharWheelSpeedSet` matches. ac-decomp `check_percent_abs` lifts, and its lift compiles to the
 target's instructions in the unit's context with the function's own prototype removed, but the bench
 records it nonmatch 10/39 for a context reason, not a lift one. Its row is assembled, and it is scored in the bare-typedef context.
