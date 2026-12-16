@@ -3004,8 +3004,8 @@ export const SYNTHETIC: SynthSpec[] = [
   // either way round, and mwcc sets a condition-register field that a branch, a `cror` and an `mfcr`
   // extract read. `fcmpngt` and `fcmpbrn` are the negations, which every compiler here compiles
   // apart from `a <= b` and `a >= b`. `d2i`, `i2d` and `dcmpgt` are the double precision, which mwcc
-  // compiles to the same object as the float one. mwcc's `(float)i` and `(double)i` decline: the
-  // magic constant is an `lfd` of an SDA21 anonymous double, which nothing models. `fcmphome` and
+  // compiles to the same object as the float one; mwcc's `(double)i` is its conversion through the
+  // frame (core frontend/ppc.ts `biasedLoad`, the rows below the precisions). `fcmphome` and
   // `fcmpvoid` put a float temporary in the float return register beside the compares that read it
   // (KMC, GCC 2.7.2 and IDO allocate `c` to `$f0`): the int returns its `li`s, and the void one is
   // the object of a float function returning `c`, which only its declaration tells apart. So is
@@ -3616,6 +3616,42 @@ export const SYNTHETIC: SynthSpec[] = [
             },
           ];
     }),
+  ),
+  // mwcc'S INT->FLOAT CONVERSION AND ITS DOUBLE POOL LITERAL (core frontend/ppc.ts `biasedLoad`,
+  // `convertBiased`; frontend/fpu.ts `constantLiteral`): the integer and the bias word 0x43300000
+  // stored to two frame words, read back as one double and the pooled bias subtracted, signed through
+  // `xoris` against 0x4330000080000000 (`i2f`, `s2f`) and unsigned against 0x4330000000000000
+  // (`u2f`, `u2d`, `uc2f`). `i2ftwo` shares the bias word's register and the pooled bias between two
+  // conversions, `i2fmix` sits one beside a single literal and a float argument, and `dlit`, `flitd`
+  // and `drnd` read a plain pooled double (`x * 0.5` and `f + 0.5` compute in double). `i2f` on
+  // mwcc_242_81 is the row above.
+  ...(
+    [
+      ['i2f', 'float i2f(int x){ return (float)x; }', ['int'], 'float', ['mwcc_233_163n', 'mwcc_247_107']],
+      ['u2f', 'float u2f(unsigned x){ return (float)x; }', ['unsigned'], 'float'],
+      ['u2d', 'double u2d(unsigned x){ return (double)x; }', ['unsigned'], 'double'],
+      ['s2f', 'float s2f(short x){ return x; }', ['short'], 'float'],
+      ['uc2f', 'float uc2f(unsigned char x){ return x; }', ['unsigned char'], 'float'],
+      ['i2ftwo', 'float i2ftwo(int a,int b){ return (float)a + (float)b; }', ['int', 'int'], 'float'],
+      ['i2fmix', 'float i2fmix(int i,float f){ return f * i + 0.25f; }', ['int', 'float'], 'float'],
+      ['dlit', 'double dlit(double x){ return x + 1.5; }', ['double'], 'double'],
+      ['flitd', 'float flitd(float x){ return x * 0.5; }', ['float'], 'float'],
+      ['drnd', 'int drnd(float f){ return f + 0.5; }', ['float'], 'int'],
+    ] as const
+  ).flatMap(([sym, src, params, returns, only]): SynthSpec[] =>
+    (only ?? (['mwcc_242_81', 'mwcc_233_163n', 'mwcc_247_107'] as const)).map((tc: ToolchainId): SynthSpec => ({
+      sym,
+      src,
+      features: [
+        'float',
+        ...(/\bdouble\b/.test(src) ? ['double'] : []),
+        ...(sym.includes('2f') || sym === 'u2d' ? ['cast', 'int-to-float'] : []),
+        ...(src.includes('unsigned') ? ['unsigned'] : []),
+      ],
+      toolchains: [tc],
+      ...(tc === 'mwcc_242_81' ? {} : { cflags: MWCC_O4P }),
+      ctx: `${returns} ${sym}(${params.join(',')});`,
+    })),
   ),
 
   // ── 64-bit (long long — soft 64-bit ops) ────────────────────────────────────────────────────
