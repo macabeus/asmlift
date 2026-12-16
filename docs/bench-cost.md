@@ -150,10 +150,21 @@ main && echo clean`.** An empty selection — a typo'd `--only`/`--project`/`--a
   one — the census line counts it, and a decline there is recorded `unsplit`, not as the
   decompiler's. A unit compiler asmlift has
   no target for is counted, never mapped; `--asm-dir` under a build with no canonical flags
-  (`mwcc_233_163n`, `mwcc_247_107`) is refused, where it used to die in `parseFlags`. The
+  (`mwcc_233_163n`, `mwcc_247_107`) is refused, where it used to die in `parseFlags`. `--dtk` on
+  a project none of whose units is `gc_wii` (an agbcc project's `objdiff.json`), on one with no
+  PowerPC objdump (unbuilt: no `build/binutils`), or beside a `--tier` that narrows, is refused
+  at exit 2 before anything is lifted. The
   held-out gate is `pnpm bench sweep --base origin/main --dtk apps/benchmark/checkouts/<project>`,
-  plain: no unit context is read, because the checkouts build no unit `.ctx` (objdiff's
-  `ctx_path`) and the vendored contexts cover only the units that host a row. Measured **2026-12-16** at `50c1fb2d`'s core, one
+  and it is PLAIN: no unit context is read, so it does not cover the context held-out sets the
+  FPU lanes' declared-precision rule reads. Not for want of a file: a unit's `.ctx` is one ninja
+  step (`ninja build/<ver>/src/<unit>.ctx`, objdiff's `ctx_path`, built by `tools/decompctx.py`
+  with no compiler). But that file is the unit's SOURCE with its includes inlined: unpreprocessed,
+  and holding the body of every function the sweep lifts, which the real tier's leakage rule
+  withholds from a lift (`asIfUndecompiled`; a row's vendored context is preprocessed with the
+  row's own body removed). A context sweep needs, per function, that unit's context preprocessed
+  at its flags with the function's own definition removed — the vendored contexts are that for
+  the row functions only, and the real tier (`bench run`) reads them. Until such a mode exists, a
+  context held-out set is a hand rig, named in the round's PR. Measured **2026-12-16** at `50c1fb2d`'s core, one
   side, under the heavy lock (`pnpm -s bench sweep --dtk apps/benchmark/checkouts/<p>`):
 
   | project     | functions | lifted | declined | unsplit | no target for the unit's compiler | wall  | peak RSS |

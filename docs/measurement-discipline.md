@@ -152,7 +152,8 @@ candidate's** alignment, so a different candidate is scored against a different 
   GameCube projects, `--asm-dir` compared "0 moved" while not one function reached a decompiler: dtk
   writes GNU-as `.s` and the PowerPC frontend reads objdump output. Such a sweep now exits 2
   (VACUOUS; through `pnpm bench` every non-zero exit arrives as 1, so read the `VACUOUS` line). The PowerPC held-out population is `--dtk <project root>`, which lifts every function
-  of the unit objects at its unit's flags, without a unit context; the MIPS and agbcc projects keep
+  of the unit objects at its unit's flags, without a unit context (so it does not answer for the
+  context held-out sets; `docs/bench-cost.md` §1 says why); the MIPS and agbcc projects keep
   `--asm-dir <tree> --toolchain <id>`. The command and its denominators are in
   `docs/bench-cost.md` §1.
 
