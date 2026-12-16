@@ -127,16 +127,24 @@ main && echo clean`.** An empty selection — a typo'd `--only`/`--project`/`--a
   **A third: a VACUOUS sweep.** Each record says what kind of answer it is (`cls`: lifted,
   input-shape, decline, threw, unit-compiler-unknown, unsplit, unmeasured) and why (`reason`), and
   each sweep prints one line per population — functions found, lifted on the base and here, the
-  rest by class. When every tree lifted nothing (over more than one function), or 95% of the
-  measured records on every tree share one structural refusal, it exits 2 naming the cause. Before
+  rest by class. When no decompiler answered on any tree — not one record lifted or declined, over
+  more than one function — or 95% of the measured records on every tree share one structural
+  refusal, it exits 2 naming the cause. A selection the decompiler read and declined whole is an
+  answer and exits as any other (`--only fcund` is one declined row per toolchain). The codes are
+  the node process's: `pnpm bench` reports every non-zero exit of its script as 1, this command's
+  "rows moved" code, so a script that must tell a refusal from a move runs the command `bench`
+  names in package.json, or reads the `VACUOUS` line. Before
   this, `--asm-dir build/<ver>/asm` over a GameCube (dtk) project compared "0 moved" at exit 0:
   dtk writes one GNU-as `.s` per unit, the PowerPC frontend reads objdump output, and every record
   was an input-shape stub on both trees, over pikmin, ac-decomp and marioparty4 alike.
 
   **The PowerPC held-out population is `--dtk <project root>`.** It reads `objdiff.json`,
-  disassembles every unit object with the project's own binutils, cuts each function at its symbol
-  size, reads a multi-`.text` object one code section at a time, and lifts each function at its
-  unit's compiler and flags through the tree's own `rankOptionsFor`. A unit compiler asmlift has
+  disassembles every unit object with the project's own binutils, reads a multi-`.text` object one
+  code section at a time, slices each function as the CLI does for `--name`, and lifts it at its
+  unit's compiler and flags through the tree's own `rankOptionsFor`. Where that slice is not the
+  symbol's extent — a split object's alignment zeros after a function, or a global label inside
+  one — the census line counts it, and a decline there is recorded `unsplit`, not as the
+  decompiler's. A unit compiler asmlift has
   no target for is counted, never mapped; `--asm-dir` under a build with no canonical flags
   (`mwcc_233_163n`, `mwcc_247_107`) is refused, where it used to die in `parseFlags`. The
   held-out gate is `pnpm bench sweep --base origin/main --dtk apps/benchmark/checkouts/<project>`,
@@ -144,13 +152,16 @@ main && echo clean`.** An empty selection — a typo'd `--only`/`--project`/`--a
   `ctx_path`) and the vendored contexts cover only the units that host a row. Measured **2026-12-16** at `50c1fb2d`'s core, one
   side, under the heavy lock (`pnpm -s bench sweep --dtk apps/benchmark/checkouts/<p>`):
 
-  | project     | functions | lifted | declined | no target for the unit's compiler | wall  | peak RSS |
-  | ----------- | --------- | ------ | -------- | --------------------------------- | ----- | -------- |
-  | pikmin      | 8,068     | 2,616  | 4,540    | 912                               | 87 s  | 0.94 GB  |
-  | marioparty4 | 10,986    | 4,022  | 6,579    | 385                               | 157 s | 0.96 GB  |
-  | ac-decomp   | 20,283    | 9,424  | 10,643   | 216                               | 381 s | 1.28 GB  |
+  | project     | functions | lifted | declined | unsplit | no target for the unit's compiler | wall  | peak RSS |
+  | ----------- | --------- | ------ | -------- | ------- | --------------------------------- | ----- | -------- |
+  | pikmin      | 8,068     | 2,566  | 4,515    | 75      | 912                               | 87 s  | 0.94 GB  |
+  | marioparty4 | 10,986    | 4,022  | 6,572    | 7       | 385                               | 157 s | 0.96 GB  |
+  | ac-decomp   | 20,283    | 9,367  | 10,607   | 93      | 216                               | 381 s | 1.28 GB  |
 
-  ac-decomp's 177 multi-section objects hold 10,905 of those functions; none was left unsplit.
+  ac-decomp's 177 multi-section objects hold 10,905 of those functions, every one read. The unsplit
+  column is the slices that are not their symbol's extent and declined, exactly as the CLI declines
+  them: alignment zeros after the function (pikmin 75, ac-decomp 84) or a label inside it (mp4 7,
+  ac-decomp 9: `OSDisableInterrupts`, the runtime's `__save_gpr` family, the exception vectors).
   `--base origin/main` over pikmin: the base side 88.1 s with a cold dump cache, this tree 53.4 s,
   `0 record(s) moved … 16136 identical`.
 

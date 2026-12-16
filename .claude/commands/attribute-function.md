@@ -330,7 +330,7 @@ a copy that drifts silently, which is the defect this whole section exists to cl
   so the population can be a project's raw `.s` files rather than dataset rows, and `--dtk <project
   root>` for a GameCube (dtk) project, whose `.s` no PowerPC frontend reads: it lifts every
   function of the unit objects at each unit's own compiler and flags. Read the per-set line it
-  prints (functions, lifted on each tree, not lifted by class): a sweep that lifted nothing exits 2.
+  prints (functions, lifted on each tree, not lifted by class): a sweep no decompiler answered exits 2 (1 through `pnpm`).
   Prices: same table.
 - Background the long ones, wait on a bounded marker-AND-log-growth condition, keep only READ-ONLY
   work beside a bench, and `pnpm bench in-flight` before any phase that edits the tree — which for
