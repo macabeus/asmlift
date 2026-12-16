@@ -2917,6 +2917,17 @@ function liftOnce(
     // callee's argument where its declaration says so, and one stored from f1 after it is the callee's
     // return where it says so (frontend/call-plan.ts `lower`); otherwise the load refuses at the call,
     // and the store's read of the destroyed f1 refuses at the end of the lift.
+    const precisionDefaulted = (v: Value): boolean => {
+      if (irBlocks.some((b) => b.params.includes(v))) {
+        return true;
+      }
+      const def = irBlocks.flatMap((b) => b.ops).find((o) => o.results.includes(v));
+      return (
+        def !== undefined &&
+        (def.opcode === 'fneg' || def.opcode === 'fabs' || def.opcode === 'fnabs') &&
+        precisionDefaulted(def.operands[0])
+      );
+    };
     const fpMemory = (ins: Instr, mnem: string, d: string, s: string): void => {
       const m = FP_MEMORY[mnem];
       if (fpu === undefined || !isFpKey(d)) {
@@ -2940,9 +2951,17 @@ function liftOnce(
       // it holds exactly (`asOperand`), and an `stfs` of a double refuses, since it stores the
       // double's bits cut to a single's with no rounding, which no C conversion is. `stfd` states no
       // precision (`FP_MEMORY`), so a function computing in single stores one too: `*p = *q` from a
-      // `float *` to a `double *` is `lfs; stfd`.
+      // `float *` to a `double *` is `lfs; stfd`. Only a single an instruction made widens: an
+      // argument or a join, and `fneg`/`fabs`/`fnabs` of one, holds the function's precision by
+      // default, and an `stfd` of a `double` argument is the same bytes, so only a proving own
+      // declaration calls one a single.
       const held = m.kind === 'store' ? readFloat(ins, d) : undefined;
-      const widens = !mixed && m.bytes === 8 && held !== undefined && typeEquals(held.type, T.f32());
+      const widens =
+        !mixed &&
+        m.bytes === 8 &&
+        held !== undefined &&
+        typeEquals(held.type, T.f32()) &&
+        (ownFp?.proves === true || !precisionDefaulted(held));
       const accessType = mixed || widens ? (m.bytes === 8 ? T.f64() : T.f32()) : fpType!;
       if (held !== undefined) {
         if (mixed && m.bytes === 4 && !typeEquals(held.type, T.f32())) {

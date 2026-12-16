@@ -288,6 +288,70 @@ describe('a declared callee of the other precision types the function value by v
   });
 });
 
+// AN `stfd` WIDENS ONLY A SINGLE AN INSTRUCTION MADE. mwcc 2.4.2, with no own declaration:
+//   int w8(double x, double *p, float y){ gf(y); *p = x; return 1; }      (void gf(float);)
+//   int w12(double x, double *p, float y){ *p = -x; gf(y); return 1; }
+//   int w13(double x, double *p, float *q){ *q = *q + *q; *p = x; return 1; }
+// The call or the `fadds` makes the function single, but `x` is stored by `stfd` and read by no
+// single op, so its precision is only the default: `stfd` of a `double x` and of `(double)x` of a
+// `float x` are the same bytes.
+describe('PowerPC: an stfd of an argument no instruction typed refuses', () => {
+  const GF: Record<string, FnProto> = { gf: { params: ['float'], returnsVoid: true } };
+  const w8 = [
+    'stwu r1,-32(r1)',
+    'mflr r0',
+    'stw r0,36(r1)',
+    'stfd f31,24(r1)',
+    'fmr f31,f1',
+    'fmr f1,f2',
+    'stw r31,20(r1)',
+    'mr r31,r3',
+    'bl gf',
+    'stfd f31,0(r31)',
+    'li r3,1',
+    'lwz r0,36(r1)',
+    'lfd f31,24(r1)',
+    'lwz r31,20(r1)',
+    'mtlr r0',
+    'addi r1,r1,32',
+    'blr',
+  ];
+  test('an argument kept across a call', () => {
+    expect(() => lift('w8', ppcBody('w8', w8), PPC_MWCC, GF)).toThrow(
+      /'stfd' moves a 8-byte float in a function that computes in f32/,
+    );
+  });
+
+  test('a negated argument', () => {
+    const w12 = ppcBody('w12', [
+      'stwu r1,-16(r1)',
+      'mflr r0',
+      'fneg f0,f1',
+      'stw r0,20(r1)',
+      'fmr f1,f2',
+      'stfd f0,0(r3)',
+      'bl gf',
+      'lwz r0,20(r1)',
+      'li r3,1',
+      'mtlr r0',
+      'addi r1,r1,16',
+      'blr',
+    ]);
+    expect(() => lift('w12', w12, PPC_MWCC, GF)).toThrow(/'stfd' moves a 8-byte float/);
+  });
+
+  test('an argument beside a single op', () => {
+    const w13 = ppcBody('w13', ['lfs f0,0(r4)', 'fadds f0,f0,f0', 'stfs f0,0(r4)', 'stfd f1,0(r3)', 'li r3,1', 'blr']);
+    expect(() => lift('w13', w13, PPC_MWCC, {})).toThrow(
+      /'stfd' moves a 8-byte float in a function that computes in f32/,
+    );
+    // its own declaration proves the argument a single, and the same bytes widen it
+    expect(lift('w13', w13, PPC_MWCC, { w13: { params: ['float', 'double *', 'float *'], returns: 'int' } })).toContain(
+      '= (double)a0;',
+    );
+  });
+});
+
 describe('PowerPC: what a declaration does not state still refuses', () => {
   // undeclared, the load into f1 would be a discarded read and the call would lose its argument
   test('a float loaded into f1 ahead of an undeclared call refuses', () => {
