@@ -75,3 +75,11 @@ describe('PowerPC: a double literal read out of the constant pool', () => {
     ).toThrow(/holds a relocation against 'gX'/);
   });
 });
+
+test("PowerPC: 'xoris' is the exclusive or of the immediate's high half", () => {
+  // int fx(int x){ return x ^ 0x12340000; }
+  const body = '   0:\txoris   r3,r3,4660\n   4:\tblr\n';
+  expect(decompile('fx', objdump('fx', body), PPC_MWCC).source).toBe(
+    's32 fx(s32 a0) {\n    return a0 ^ 305397760;\n}\n',
+  );
+});

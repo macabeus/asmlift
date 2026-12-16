@@ -3758,6 +3758,9 @@ function liftOnce(
         case 'xori':
           emitBin('xor', d, read(s), constVal(parseImm(t)));
           break;
+        case 'xoris':
+          emitBin('xor', d, read(s), constVal((parseImm(t) << 16) >> 0));
+          break;
         case 'not':
           emitUn('not', d, read(s));
           break; // nor rD,rS,rS
