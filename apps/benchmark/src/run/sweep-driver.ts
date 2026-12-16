@@ -31,7 +31,7 @@
 // to contaminate; what CAN cross is an environment variable, and
 // both sides inherit the same one deliberately, because a toolchain that resolves on one side and
 // not the other is a difference this command must NOT attribute to the code.
-import { sectionScopedObject } from '@asmlift/cli/elf-section';
+import { sectionScopedObjectAt } from '@asmlift/cli/elf-section';
 import { withScratchDir } from '@asmlift/cli/scratch';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -693,10 +693,10 @@ async function collectDtk(
     withScratchDir('asmlift-sweep-dtk-', (dir) => {
       for (const read of plan.reads) {
         let obj = whole;
-        if (read.scopeBy !== undefined) {
+        if (read.scoped) {
           obj = join(dir, `s${read.section}`, basename(whole));
           mkdirSync(dirname(obj), { recursive: true });
-          writeFileSync(obj, sectionScopedObject(bytes, read.scopeBy)!);
+          writeFileSync(obj, sectionScopedObjectAt(bytes, read.section)!);
         }
         const text = execFileSync(objdump, [...DTK_DISASM_FLAGS, obj], { encoding: 'utf8', maxBuffer: 1 << 28 });
         for (const { fn: f, id } of read.functions) {

@@ -186,6 +186,21 @@ export function sectionScopedObject(bytes: Uint8Array, sym: string): Uint8Array 
         "a whole-object disassembly would label another section's bytes with that name",
     );
   }
+  return keepingCode(elf, keepCode);
+}
+
+/** The object with every code section other than section `shndx` removed, as `sectionScopedObject`
+ *  removes them, keyed by the section's INDEX rather than by a function it defines: the benchmark's
+ *  `--dtk` sweep reads every code section of a CodeWarrior unit, and a section none of whose names is
+ *  its own alone still has an index. Undefined for bytes this reader cannot parse, or when `shndx` is
+ *  no code section of them. */
+export function sectionScopedObjectAt(bytes: Uint8Array, shndx: number): Uint8Array | undefined {
+  const elf = readElf32(bytes);
+  return elf === undefined || !definesCode(elf, shndx) ? undefined : keepingCode(elf, shndx);
+}
+
+/** `elf` re-emitted with code section `keepCode` the only code section left. */
+function keepingCode(elf: Elf32, keepCode: number): Uint8Array {
   const isDropped = (i: number): boolean => isCode(elf.sections[i]) && i !== keepCode;
   const dropped = new Set(elf.sections.map((_, i) => i).filter(isDropped));
   const relocatesDropped = (s: SectionHeader): boolean =>

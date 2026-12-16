@@ -206,20 +206,20 @@ export function dtkObjdump(root: string, env: NodeJS.ProcessEnv = process.env): 
 /** How one object is read, one code section at a time.
  *
  *  A CodeWarrior unit gets one `.text` per part, every one named `.text` and starting at address 0
- *  (Animal Crossing: 197 objects, 11,378 of its 20,271 functions), so the whole object's disassembly
+ *  (over half of Animal Crossing's functions sit in such objects), so the whole object's disassembly
  *  labels several functions at one address and a name-keyed cut can read another part's bytes. Each
- *  section is therefore read from a copy of the object holding that section alone
- *  (`sectionScopedObject`, the CLI's own seam) — which finds the section by a function NAME, so each
- *  section is scoped through a function whose name no other code section of the object defines.
+ *  section of such an object is therefore read from a copy holding that section alone, scoped by its
+ *  INDEX (`sectionScopedObjectAt`, beside the CLI's `sectionScopedObject`). A single-code-section
+ *  object is read whole, as the real tier reads a row's (`scoped` false).
  *
  *  A name two sections define (a `static` in two parts) is kept apart by its section in the id. A
- *  section with no name of its own to scope by, or a name defined twice in ONE section, cannot be
- *  cut soundly: those functions are listed in `unscopable` with why, and recorded as `unsplit`. A
- *  single-code-section object is read whole, as the real tier reads a row's (`scopeBy` undefined). */
+ *  name ONE section defines twice cannot be cut: the slice is keyed by name (`functionDisassembly`)
+ *  and would read the first definition for both. Those are listed in `unscopable` with why, and
+ *  recorded as `unsplit`; none of the three GameCube projects has one. */
 export interface SectionRead {
   section: number;
-  /** the function name `sectionScopedObject` scopes this section by; undefined: read the object whole */
-  scopeBy?: string;
+  /** read from a copy of the object holding this code section alone; false: read the object whole */
+  scoped: boolean;
   functions: { fn: ObjFunction; id: string }[];
 }
 
@@ -244,24 +244,12 @@ export function sectionPlan(
         : dtkId(unit, f.name);
   const reads: SectionRead[] = [];
   const unscopable: { fn: ObjFunction; id: string; reason: string }[] = [];
-  const multi = codeSections.length > 1;
   for (const section of codeSections) {
     const here = functions.filter((f) => f.section === section);
     if (here.length === 0) {
       continue;
     }
-    const scopeBy = multi ? here.find((f) => sectionsOf.get(f.name)!.size === 1)?.name : undefined;
-    if (multi && scopeBy === undefined) {
-      for (const fn of here) {
-        unscopable.push({
-          fn,
-          id: idOf(fn),
-          reason: `code section ${section} defines no function name that another code section does not, so no copy of it can be scoped by name`,
-        });
-      }
-      continue;
-    }
-    const read: SectionRead = { section, ...(scopeBy !== undefined ? { scopeBy } : {}), functions: [] };
+    const read: SectionRead = { section, scoped: codeSections.length > 1, functions: [] };
     for (const fn of here) {
       if (timesIn.get(`${section}\0${fn.name}`)! > 1) {
         unscopable.push({ fn, id: idOf(fn), reason: `code section ${section} defines ${fn.name} twice` });

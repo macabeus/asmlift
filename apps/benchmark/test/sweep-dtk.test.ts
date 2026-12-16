@@ -58,6 +58,7 @@ describe('an object with several code sections is read one section at a time', (
     expect(plan.reads).toEqual([
       {
         section: 1,
+        scoped: false,
         functions: [
           { fn: fn('f', 1), id: 'dtk:main/u:f' },
           { fn: fn('g', 1, 8), id: 'dtk:main/u:g' },
@@ -66,34 +67,31 @@ describe('an object with several code sections is read one section at a time', (
     ]);
   });
 
-  it('scopes each section by a name only it defines, and keeps one name in two sections apart by section', () => {
+  it('scopes each section by its index, and keeps one name in two sections apart by section', () => {
     // the 2-section shape: a function at offset 0 of each, and a `static` both parts define
     const plan = sectionPlan('static/Famicom/famicom', [1, 3], [fn('a', 1), fn('s', 1, 8), fn('b', 3), fn('s', 3, 8)]);
     expect(plan.unscopable).toEqual([]);
-    expect(plan.reads.map((r) => [r.section, r.scopeBy, r.functions.map((f) => f.id)])).toEqual([
-      [1, 'a', ['dtk:static/Famicom/famicom:a', 'dtk:static/Famicom/famicom:s@1']],
-      [3, 'b', ['dtk:static/Famicom/famicom:b', 'dtk:static/Famicom/famicom:s@3']],
+    expect(plan.reads.map((r) => [r.section, r.scoped, r.functions.map((f) => f.id)])).toEqual([
+      [1, true, ['dtk:static/Famicom/famicom:a', 'dtk:static/Famicom/famicom:s@1']],
+      [3, true, ['dtk:static/Famicom/famicom:b', 'dtk:static/Famicom/famicom:s@3']],
     ]);
   });
 
-  it('names what it cannot cut soundly instead of reading another part’s bytes', () => {
-    // section 5 holds only a name section 1 holds too, so no copy of it can be found by a name of its own
+  it('reads a section that defines no name of its own, and names a function its name-keyed slice cannot cut', () => {
+    // section 5 holds only a name section 1 holds too: its index still scopes it
     const plan = sectionPlan(
       'u',
       [1, 3, 5],
       [fn('a', 1), fn('s', 1, 8), fn('d', 3), fn('d', 3, 8), fn('e', 3, 16), fn('s', 5)],
     );
-    expect(plan.reads.map((r) => [r.section, r.scopeBy, r.functions.map((f) => f.id)])).toEqual([
-      [1, 'a', ['dtk:u:a', 'dtk:u:s@1']],
-      [3, 'd', ['dtk:u:e']],
+    expect(plan.reads.map((r) => [r.section, r.scoped, r.functions.map((f) => f.id)])).toEqual([
+      [1, true, ['dtk:u:a', 'dtk:u:s@1']],
+      [3, true, ['dtk:u:e']],
+      [5, true, ['dtk:u:s@5']],
     ]);
     expect(plan.unscopable.map((f) => [f.id, f.reason])).toEqual([
       ['dtk:u:d@3+0x0', 'code section 3 defines d twice'],
       ['dtk:u:d@3+0x8', 'code section 3 defines d twice'],
-      [
-        'dtk:u:s@5',
-        'code section 5 defines no function name that another code section does not, so no copy of it can be scoped by name',
-      ],
     ]);
     // a name twice in ONE section of a single-section object
     expect(sectionPlan('u', [1], [fn('d', 1), fn('d', 1, 8)]).unscopable.map((f) => f.reason)).toEqual([
@@ -102,16 +100,24 @@ describe('an object with several code sections is read one section at a time', (
     ]);
   });
 
-  it('scopes the fixture object to the section the plan names, the bytes of that part alone', async () => {
-    const { sectionScopedObject } = await import('@asmlift/cli/elf-section');
-    const object = multiTextObject(CODE, ['ext', 'ext'], { names: ['a', 'b'] });
+  it('scopes the fixture object to each section by index, the bytes of that part alone', async () => {
+    const { sectionScopedObjectAt } = await import('@asmlift/cli/elf-section');
+    // both parts define the same static name, so neither has a name of its own to be found by
+    const object = multiTextObject(CODE, ['ext', 'ext'], { names: ['s', 's'] });
     const listing = objectFunctions(object)!;
     const plan = sectionPlan('u', listing.codeSections, listing.functions);
+    expect(plan.reads).toHaveLength(2);
     for (const read of plan.reads) {
-      const scoped = objectFunctions(sectionScopedObject(object, read.scopeBy!)!)!;
+      const scoped = objectFunctions(sectionScopedObjectAt(object, read.section)!)!;
       expect(scoped.codeSections).toHaveLength(1);
-      expect(scoped.functions.map((f) => f.name)).toEqual([read.scopeBy]);
+      expect(scoped.functions.map((f) => f.name)).toEqual(['s']);
     }
+    // no code section at that index
+    expect(sectionScopedObjectAt(object, 0)).toBeUndefined();
+    // the CLI's name-keyed seam is the index-keyed one at the section defining the name
+    const { sectionScopedObject } = await import('@asmlift/cli/elf-section');
+    const named = multiTextObject(CODE, ['ext', 'ext'], { names: ['a', 'b'] });
+    expect(Buffer.from(sectionScopedObject(named, 'b')!)).toEqual(Buffer.from(sectionScopedObjectAt(named, 3)!));
   });
 });
 
