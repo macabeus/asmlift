@@ -3440,9 +3440,11 @@ function liftOnce(
     /** THE ADDRESS A `bctrl` / `blrl` CALLS: what the `mtctr` / `mtlr` ahead of it in its block put in
      *  CTR / LR, with no call between (a call destroys both, so one set elsewhere is no address this
      *  reads), and the declared pointer it was loaded from where one is proven
-     *  (frontend/indirect-callee.ts). A C++ VIRTUAL DISPATCH — the address a word loaded from a word
-     *  loaded from memory, in a function the compiler mangled — declines: the slot's type is the
-     *  class's vtable layout, which nothing here models. */
+     *  (frontend/indirect-callee.ts). A C++ VIRTUAL DISPATCH — in a function the compiler mangled, the
+     *  address a word loaded from the vtable pointer loaded from the very object the call is handed in
+     *  r3 as `this` (`lwz r12,V(r3); lwz r12,K(r12)`) — declines: the slot's type is the class's
+     *  vtable layout, which nothing here models. A member pointer reached through a loaded pointer
+     *  (`gQ->fn(7)`, `(*gPP)(7)`) is no vtable slot, and goes on as any call through a register. */
     const indirectCallee = (ins: Instr): IndirectCallee => {
       const body = blocks[bi].body;
       const via = INDIRECT_SOURCE[ins.mnemonic];
@@ -3470,7 +3472,9 @@ function liftOnce(
       if (declared === undefined && demangledName(name) !== null) {
         const defOf = (v: Value) => ssa.irBlocks.flatMap((b) => b.ops).find((o) => o.results.includes(v));
         const slot = defOf(address);
-        if (slot?.opcode === 'load' && defOf(slot.operands[0])?.opcode === 'load') {
+        const vptr = slot?.opcode === 'load' ? defOf(slot.operands[0]) : undefined;
+        // the object the vtable pointer is loaded from is the one handed to the call as `this`, in r3
+        if (vptr?.opcode === 'load' && ssa.holdsValue('r3', bi, (v) => v === vptr.operands[0])) {
           throw new PpcUnsupportedError(
             `cannot lift '${name}': the '${ins.mnemonic}' at 0x${ins.addr.toString(16)} is a C++ virtual dispatch — ` +
               'it calls a word loaded from a word loaded from an object, a slot of its vtable, whose type is the ' +

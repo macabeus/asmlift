@@ -219,6 +219,26 @@ const DOUBLE_PTR = [
   '',
 ].join('\n');
 
+// mwcc 2.4.2 -lang=c++: `struct Q { int pad; F fn; }; extern struct Q *gQ; void viaMember(void) { gQ->fn(7); }`:
+// a word loaded from a word loaded from memory, which is no vtable slot (r3 holds 7, not the object).
+const MEMBER_CXX = [
+  '00000000 <viaMember__Fv>:',
+  '   0:\tstwu    r1,-16(r1)',
+  '   4:\tmflr    r0',
+  '   8:\tli      r3,7',
+  '   c:\tstw     r0,20(r1)',
+  '  10:\tlwz     r4,0(0)',
+  '\t\t\t10: R_PPC_EMB_SDA21\tgQ',
+  '  14:\tlwz     r12,4(r4)',
+  '  18:\tmtctr   r12',
+  '  1c:\tbctrl',
+  '  20:\tlwz     r0,20(r1)',
+  '  24:\tmtlr    r0',
+  '  28:\taddi    r1,r1,16',
+  '  2c:\tblr',
+  '',
+].join('\n');
+
 const lift = (sym: string, asm: string, ctx?: string, prototypes?: Prototypes) =>
   decompile(sym, asm, PPC_MWCC, {
     ...(ctx === undefined ? {} : { contextGlobals: globalsFromContext(ctx, 'c') }),
@@ -264,6 +284,10 @@ describe('a call through CTR or LR', () => {
   });
   test('a C++ virtual dispatch declines with its own message', () => {
     expect(() => lift('readByte__6StreamFv', VIRTUAL)).toThrow(/is a C\+\+ virtual dispatch/);
+  });
+  test('…but a member reached through a loaded pointer that is not `this` in r3 is no vtable slot', () => {
+    expect(() => lift('viaMember__Fv', MEMBER_CXX)).toThrow(/has no declared type/);
+    expect(() => lift('viaMember__Fv', MEMBER_CXX)).not.toThrow(/virtual dispatch/);
   });
   test('a register the guess counts that holds a temp an earlier op read declines', () => {
     expect(() => lift('q2', AFTER_STORE)).toThrow(
