@@ -74,6 +74,40 @@ export const coreSources = (): CoreSource[] => {
   return files.sort().map((f) => ({ file: f.slice(CORE_SRC.length + 1), src: readFileSync(f, 'utf8') }));
 };
 
+/** THE INDEX JUST PAST THE `close` that ends the code starting at `i`, counting brackets in code
+ *  only: a parenthesis inside a string or template literal (a message's half-open `[sp,#16)`) is
+ *  text, as is a line comment, and a template's `${...}` is code again, nested templates included. */
+const closeOf = (src: string, i: number, close: ')' | '}'): number => {
+  let depth = 1;
+  while (i < src.length) {
+    const c = src[i++];
+    if (c === '/' && src[i] === '/') {
+      i = src.indexOf('\n', i) + 1 || src.length;
+    } else if (c === "'" || c === '"') {
+      while (i < src.length && src[i] !== c) {
+        i += src[i] === '\\' ? 2 : 1;
+      }
+      i++;
+    } else if (c === '`') {
+      while (i < src.length && src[i] !== '`') {
+        if (src[i] === '\\') {
+          i += 2;
+        } else if (src[i] === '$' && src[i + 1] === '{') {
+          i = closeOf(src, i + 2, '}');
+        } else {
+          i++;
+        }
+      }
+      i++;
+    } else if (c === '(' || c === '{') {
+      depth += c === (close === ')' ? '(' : '{') ? 1 : 0;
+    } else if (c === close && --depth === 0) {
+      return i;
+    }
+  }
+  return i;
+};
+
 export const declineTemplates = (sources: readonly CoreSource[]): DeclineTemplate[] => {
   const out: DeclineTemplate[] = [];
   for (const { file, src } of sources) {
@@ -85,18 +119,8 @@ export const declineTemplates = (sources: readonly CoreSource[]): DeclineTemplat
       if (m[2] === undefined && !DECLINE_CTORS.has(m[1])) {
         continue;
       }
-      let i = m.index + m[0].length;
-      let depth = 1;
-      const start = i;
-      while (i < src.length && depth > 0) {
-        if (src[i] === '(') {
-          depth++;
-        } else if (src[i] === ')') {
-          depth--;
-        }
-        i++;
-      }
-      const arg = src.slice(start, i - 1);
+      const start = m.index + m[0].length;
+      const arg = src.slice(start, closeOf(src, start, ')') - 1);
       const pieces: string[] = [];
       const lit = /`((?:[^`\\]|\\.)*)`|'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"/g;
       let l: RegExpExecArray | null;

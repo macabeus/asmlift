@@ -86,6 +86,16 @@ describe('specific instruction families beat the generic opaque bucket', () => {
     expect(classOf(marker)).toBe('float');
   });
 
+  // mwcc's int->float pair inside the PowerPC local area, kept there because another access touches
+  // its bytes, refuses at the single op that subtracts its bias: a floating-point gap, not `other`.
+  test('a single op on the double the local area kept for an int->float pair classifies as float', () => {
+    const marker =
+      "lift: cannot lift 'e4': 'fsubs' at 0x34 computes in single precision on the double an 'lfd' reads out of " +
+      'the local area at [sp,#16), which is read as an int->float conversion only where its two word stores and ' +
+      'that load alone touch those bytes — not modelled';
+    expect(classOf(marker)).toBe('float');
+  });
+
   // The other half: `float` must not become "anything unmodelled". Every one of these is a real
   // opaque-ops inhabitant of the committed artifact, and each reaches the generic bucket through a
   // spelling core still emits.
@@ -1224,6 +1234,18 @@ describe('the classifier is measured against the messages core can throw, not on
     const harvested = declineTemplates(injected);
     expect(harvested).toHaveLength(CORE_TEMPLATES.length + 1);
     expect(harvested.filter((t) => t.file === 'frontend/mips.ts' && t.text === text)).toHaveLength(1);
+  });
+
+  // A PARENTHESIS IN A MESSAGE IS TEXT. A half-open range `[sp,#16)` in a template once ended the
+  // harvested argument at its `)`, so the message the census classed was the fragment before it.
+  test('a parenthesis inside a message does not end the harvested argument', () => {
+    const line =
+      "throw new FrontendUnsupportedError(`cannot lift d: the bytes [sp,#${k}) and ${f(`(`)}` + 'its tail');";
+    const injected = CORE_SOURCES.map((s) =>
+      s.file === 'frontend/mips.ts' ? { ...s, src: `${s.src}\n${line}\n` } : s,
+    );
+    const harvested = declineTemplates(injected).filter((t) => t.file === 'frontend/mips.ts');
+    expect(harvested.map((t) => t.text)).toContain('cannot lift d: the bytes [sp,#X) and Xits tail');
   });
 
   // THE CENSUS THE HEADER CITES. `declines.ts`'s header used to spell these figures — the
