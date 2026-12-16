@@ -3645,7 +3645,8 @@ export const SYNTHETIC: SynthSpec[] = [
       features: [
         'float',
         ...(/\bdouble\b/.test(src) ? ['double'] : []),
-        ...(sym.includes('2f') || sym === 'u2d' ? ['cast', 'int-to-float'] : []),
+        ...(sym.includes('2f') || sym === 'u2d' ? ['int-to-float'] : []),
+        ...(/\((float|double)\)/.test(src) ? ['cast'] : []),
         ...(src.includes('unsigned') ? ['unsigned'] : []),
       ],
       toolchains: [tc],
