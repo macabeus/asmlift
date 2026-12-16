@@ -4976,6 +4976,40 @@ function computedPairHalf(
   );
 }
 
+/** THE ONE THING `v` IS ON EVERY PATH, through joins: `leaf` of the op defining each value a join
+ *  is fed, where every one answers the same. Null where some answers null, two disagree, or a join
+ *  has an in-edge that passes nothing or none at all (an entry parameter); undefined where only a
+ *  cycle feeds it, which says nothing. */
+function onEveryPath<T>(
+  v: Value,
+  defs: ReadonlyMap<Value, Op>,
+  incoming: ReadonlyMap<Value, readonly (Value | undefined)[]>,
+  leaf: (def: Op) => T | null,
+  seen: Set<Value> = new Set(),
+): T | null | undefined {
+  const def = defs.get(v);
+  if (def !== undefined) {
+    return leaf(def);
+  }
+  const from = incoming.get(v);
+  if (from === undefined || from.length === 0) {
+    return null;
+  }
+  if (seen.has(v)) {
+    return undefined;
+  }
+  seen.add(v);
+  let one: T | undefined;
+  for (const x of from) {
+    const each = x === undefined ? null : onEveryPath(x, defs, incoming, leaf, seen);
+    if (each === null || (each !== undefined && one !== undefined && each !== one)) {
+      return null;
+    }
+    one ??= each;
+  }
+  return one;
+}
+
 /** THE TWO BIASES of mwcc's int->float conversion through the frame (`biasedLoad`), by the bits of
  *  the double: 2^52 + 2^31, taken away from a word stored signed (`xoris` flipped its sign bit), and
  *  2^52, from a word stored as it is. */
@@ -5006,23 +5040,7 @@ function proveBiases(name: string, blocks: readonly Block[], biases: readonly Bi
   const defs = new Map(blocks.flatMap((b) => b.ops.flatMap((o) => o.results.map((r) => [r, o] as const))));
   const incoming = incomingArgs(blocks);
   const ctx = { defs, incoming };
-  // the `fconst` values `v` holds on every path, through joins, or null where one is no `fconst`
-  const literals = (v: Value, seen: Set<Value>): Value[] | null => {
-    const d = defs.get(v);
-    if (d !== undefined) {
-      return d.opcode === 'fconst' ? [v] : null;
-    }
-    if (seen.has(v)) {
-      return [];
-    }
-    seen.add(v);
-    const from = incoming.get(v);
-    if (from === undefined || from.length === 0 || from.includes(undefined)) {
-      return null;
-    }
-    const each = from.map((x) => literals(x!, seen));
-    return each.includes(null) ? null : each.flatMap((x) => x!);
-  };
+  const biasOf = (def: Op) => (def.opcode === 'fconst' ? (INT_TO_FLOAT_BIASES[def.attrs.bits as string] ?? null) : null);
   for (const { hi, lo, bias, op, at } of biases) {
     const site = `cannot lift '${name}': '${at.mnemonic}' at 0x${at.addr.toString(16)}`;
     if (constWord(ctx, hi) !== 0x43300000) {
@@ -5031,10 +5049,8 @@ function proveBiases(name: string, blocks: readonly Block[], biases: readonly Bi
           'on every path, so it converts no integer — not modelled',
       );
     }
-    const leaves = literals(bias, new Set());
-    const signs = new Set((leaves ?? []).map((l) => INT_TO_FLOAT_BIASES[defs.get(l)!.attrs.bits as string]));
-    const sign = leaves !== null && leaves.length > 0 && signs.size === 1 ? [...signs][0] : undefined;
-    if (sign === undefined) {
+    const sign = onEveryPath(bias, defs, incoming, biasOf);
+    if (sign === null || sign === undefined) {
       throw new PpcUnsupportedError(
         `${site} subtracts from an integer read back through the frame a double that is not one int->float bias ` +
           '(0x4330000080000000 or 0x4330000000000000) on every path, so it converts no integer — not modelled',
@@ -5085,33 +5101,10 @@ function resolveJoinedCarryConsts(
       }
     }
   }
-  // The one constant `v` is on every path, `null` where it is none, `undefined` where only a cycle
-  // brings it (which says nothing).
-  const constantOf = (v: Value, seen: Set<Value>): number | null | undefined => {
-    const def = defs.get(v);
-    if (def !== undefined) {
-      return def.opcode === 'const' && typeof def.attrs.value === 'number' ? def.attrs.value | 0 : null;
-    }
-    const ins = incoming.get(v);
-    if (ins === undefined) {
-      return null; // an entry parameter
-    }
-    if (seen.has(v)) {
-      return undefined;
-    }
-    seen.add(v);
-    let k: number | undefined;
-    for (const a of ins) {
-      const c = constantOf(a, seen);
-      if (c === null || (c !== undefined && k !== undefined && c !== k)) {
-        return null;
-      }
-      k ??= c;
-    }
-    return k ?? null;
-  };
+  const constantOf = (def: Op) =>
+    def.opcode === 'const' && typeof def.attrs.value === 'number' ? def.attrs.value | 0 : null;
   for (const { ins, not, add, ca } of pending) {
-    const k = constantOf(not.operands[0], new Set());
+    const k = onEveryPath(not.operands[0], defs, incoming, constantOf);
     if (k === null || k === undefined) {
       throw new PpcUnsupportedError(
         `cannot lift '${name}': unmodelled instruction '${ins.mnemonic}' at 0x${ins.addr.toString(16)} — it reads ` +
