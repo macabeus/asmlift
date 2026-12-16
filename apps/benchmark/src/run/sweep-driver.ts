@@ -43,15 +43,17 @@ import type { SweepRecord } from './sweep';
 import {
   DTK_DISASM_FLAGS,
   type DtkCensus,
+  type ListingExtent,
   dtkCensusLine,
   dtkId,
   dtkObjdump,
   emptyDtkCensus,
+  extentReason,
+  listingExtent,
   objectFunctions,
   readDtkUnits,
   sectionPlan,
   unitFlags,
-  withinSymbol,
 } from './sweep-dtk';
 
 export interface SweepSelection {
@@ -98,7 +100,8 @@ export interface SweepSelection {
  *  - `unit-compiler-unknown`: a dtk unit compiled by a compiler asmlift has no target for. Counted,
  *    never lifted, and never mapped onto a neighbouring build.
  *  - `unsplit`: a dtk object the sweep could not cut into this function's own text (`reason` says
- *    why: a code section it cannot scope, or a symbol objdump prints no label for).
+ *    why: a code section it cannot scope, or a symbol objdump prints no label for), or a decline of
+ *    a slice asmlift cut to other than its symbol's extent (sweep-dtk.ts `listingExtent`).
  *  - `unmeasured`: nothing was lifted here; `skipped` says why (toolchain, build). */
 export type RecordClass =
   'lifted' | 'input-shape' | 'decline' | 'threw' | 'unit-compiler-unknown' | 'unsplit' | 'unmeasured';
@@ -698,10 +701,13 @@ async function collectDtk(
         const text = execFileSync(objdump, [...DTK_DISASM_FLAGS, obj], { encoding: 'utf8', maxBuffer: 1 << 28 });
         for (const { fn: f, id } of read.functions) {
           let asm: string;
+          let extent: ListingExtent;
           try {
-            const cut = withinSymbol(scope.functionDisassembly(text, f.name), f.value + f.size, f.value);
-            census.cutAtSize += cut.dropped > 0 ? 1 : 0;
-            asm = m.scrub.scrubObjectHeader(cut.text);
+            const listing = scope.functionDisassembly(text, f.name);
+            extent = listingExtent(listing, f.value, f.value + f.size);
+            census.pastSize += extent === 'past' ? 1 : 0;
+            census.shortOfSize += extent === 'short' ? 1 : 0;
+            asm = m.scrub.scrubObjectHeader(listing);
           } catch (e) {
             unlifted(id, { cls: 'unsplit', reason: firstLine(e) });
             continue;
@@ -720,7 +726,17 @@ async function collectDtk(
               undefined,
             ),
           );
+          const from = out.length;
           record(id, runs, f.name, asm, codegen.target, sel.fan === true);
+          if (extent !== 'whole') {
+            // the CLI declines this slice too; the decline is the slice's, not the decompiler's
+            for (const r of out.slice(from)) {
+              if (r.cls === 'decline') {
+                r.cls = 'unsplit';
+                r.reason = extentReason(extent, f.size, r.reason ?? '');
+              }
+            }
+          }
         }
       }
     });

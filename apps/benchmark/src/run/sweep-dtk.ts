@@ -109,31 +109,56 @@ export function objectFunctions(bytes: Uint8Array): { codeSections: number[]; fu
   }
 }
 
-/** One function's listing cut at the end its symbol states, `value + size`: every instruction line
- *  and relocation line at or past it is dropped, with how many.
+/** How one function's listing, as asmlift's own slice reads it out of the object, compares with the
+ *  extent its symbol states, `[start, end)`.
  *
- *  WHY. A dtk target object is SPLIT out of the linked binary, so the bytes between two functions —
- *  the linker's alignment, zeros — sit in the section after the first one's last instruction, and
- *  objdump prints them as `.long 0x0` under the first function's label. A function cut at the next
- *  label (`functionDisassembly`) carries them, and the frontend declines the line ("carries an
- *  address but no instruction this reader can decode"): 4 of the first 25 Pikmin functions read.
- *  An object the compiler wrote has no such gap, which is why the real tier never meets it. The
- *  symbol's size is the function's extent — the same bound `functionScopedDump` narrows the data
- *  dump to. A zero size (a symbol that states none) cuts nothing. */
-export function withinSymbol(listing: string, end: number, start = 0): { text: string; dropped: number } {
+ *  The listing is NOT cut here: the sweep hands a lift exactly what the CLI reads for
+ *  `asmlift <object> --name <sym>` (core `sliceSymbol`, from the symbol's label to the next label), so
+ *  its denominator counts what a user is answered. Two shapes of a dtk SPLIT object make that slice
+ *  disagree with the symbol, and the CLI declines both:
+ *
+ *  - `past`: the bytes between two functions — the linker's alignment zeros — sit after the first
+ *    one's last instruction and print as `.long 0x0` under its label (Pikmin's `jaudio/sample.o`
+ *    `Jac_bcopyfast__FPUlPUlUl`: "objdump line '7c: .long 0x0' carries an address but no
+ *    instruction"). An object the compiler wrote has no such gap, which is why the real tier never
+ *    meets it.
+ *  - `short`: a global label INSIDE the function ends the slice early (Mario Party 4's
+ *    `OSDisableInterrupts` stops at `__RAS_OSDisableInterrupts_end`, one `blr` short; the runtime's
+ *    `__save_gpr` at its first entry label).
+ *
+ *  The caller records such a function's decline as the slice's, not the decompiler's. A zero size (a
+ *  symbol that states none) is `whole`. A trailing `...` (objdump eliding a zero run) reaches the end. */
+export type ListingExtent = 'whole' | 'past' | 'short';
+
+export function listingExtent(listing: string, start: number, end: number): ListingExtent {
   if (end <= start) {
-    return { text: listing, dropped: 0 };
+    return 'whole';
   }
-  let dropped = 0;
-  const kept = listing.split('\n').filter((line) => {
+  let last = -1;
+  let elided = false;
+  for (const line of listing.split('\n')) {
     const at = /^\s+([0-9a-f]+):/.exec(line);
-    if (at !== null && parseInt(at[1], 16) >= end) {
-      dropped++;
-      return false;
+    if (at !== null) {
+      const addr = parseInt(at[1], 16);
+      if (addr >= end) {
+        return 'past';
+      }
+      last = Math.max(last, addr);
+      elided = false;
+    } else if (/^\s+\.\.\.\s*$/.test(line)) {
+      elided = true;
     }
-    return true;
-  });
-  return { text: kept.join('\n'), dropped };
+  }
+  return last >= 0 && last + 4 < end && !elided ? 'short' : 'whole';
+}
+
+/** The reason a declined function's record carries when its slice is not its symbol's extent. */
+export function extentReason(extent: Exclude<ListingExtent, 'whole'>, size: number, decline: string): string {
+  const what =
+    extent === 'past'
+      ? `asmlift's slice of the object runs past the symbol's 0x${size.toString(16)} bytes (a split object's padding)`
+      : `asmlift's slice of the object ends inside the symbol's 0x${size.toString(16)} bytes (a label inside the function)`;
+  return `${what}: ${decline}`;
 }
 
 /** The objdump a `--dtk` sweep disassembles with: `ASMLIFT_PPC_OBJDUMP` where set (the name the CLI
@@ -235,8 +260,9 @@ export interface DtkCensus {
   /** objects with more than one code section, and the functions they hold */
   multiSection: number;
   multiSectionFunctions: number;
-  /** functions whose listing ran past their symbol's size, cut there (`withinSymbol`) */
-  cutAtSize: number;
+  /** functions whose slice ran past, or ended inside, their symbol's extent (`listingExtent`) */
+  pastSize: number;
+  shortOfSize: number;
   /** functions found, by the unit compiler that builds them */
   byCompiler: Record<string, number>;
 }
@@ -248,7 +274,8 @@ export const emptyDtkCensus = (): DtkCensus => ({
   unreadable: 0,
   multiSection: 0,
   multiSectionFunctions: 0,
-  cutAtSize: 0,
+  pastSize: 0,
+  shortOfSize: 0,
   byCompiler: {},
 });
 
@@ -260,6 +287,7 @@ export function dtkCensusLine(root: string, objdump: string, c: DtkCensus): stri
   return (
     `asmlift: [sweep] --dtk ${root}: ${c.units} unit(s), ${c.unbuilt} with no object on disk, ${c.unreadable} unreadable, ` +
     `${c.textless} with no function; ${c.multiSection} object(s) with several code sections hold ${c.multiSectionFunctions} ` +
-    `function(s); ${c.cutAtSize} listing(s) cut at their symbol's size; functions by unit compiler: ${compilers || 'none'}; disassembled with ${objdump}`
+    `function(s); ${c.pastSize} slice(s) run past their symbol's size and ${c.shortOfSize} end inside it (read as the CLI reads them; ` +
+    `a decline there is recorded unsplit); functions by unit compiler: ${compilers || 'none'}; disassembled with ${objdump}`
   );
 }

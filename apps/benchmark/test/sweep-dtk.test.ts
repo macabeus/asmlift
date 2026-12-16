@@ -12,11 +12,12 @@ import {
   DTK_DISASM_FLAGS,
   dtkId,
   dtkObjdump,
+  extentReason,
+  listingExtent,
   objectFunctions,
   readDtkUnits,
   sectionPlan,
   unitFlags,
-  withinSymbol,
 } from '../src/run/sweep-dtk';
 
 const CODE = [Buffer.from('AAAAAAAA'), Buffer.from('BBBBBBBBBBBB')];
@@ -114,11 +115,12 @@ describe('an object with several code sections is read one section at a time', (
   });
 });
 
-describe("a function's listing ends where its symbol says", () => {
-  // MEASURED: 4 of the first 25 Pikmin functions read declined on `.long 0x0` — the alignment zeros
-  // a dtk object split out of the linked binary carries after a function, which objdump prints under
-  // that function's label.
-  const listing = [
+describe("how a function's slice compares with its symbol's extent", () => {
+  // The sweep reads what the CLI reads and does not cut: a dtk object SPLIT out of the linked binary
+  // carries the linker's alignment zeros after a function, which objdump prints under its label (the
+  // CLI declines Pikmin's Jac_bcopyfast__FPUlPUlUl on that `.long 0x0`), and a global label inside a
+  // function ends the slice early (Mario Party 4's OSDisableInterrupts at __RAS_..._end).
+  const padded = [
     '00000060 <Jac_bcopyfast__FPUlPUlUl>:',
     '  60:\tlwz     r0,0(r3)',
     '\t\t\t62: R_PPC_EMB_SDA21\tx',
@@ -126,14 +128,27 @@ describe("a function's listing ends where its symbol says", () => {
     '  7c:\t.long 0x0',
     '\t\t\t7c: R_PPC_ADDR32\ty',
   ].join('\n');
+  const inner = ['00000000 <OSDisableInterrupts>:', '   0:\tmfmsr   r3', '   c:\trlwinm  r3,r3,17,31,31'].join('\n');
 
-  it('drops every instruction and relocation line at or past value + size', () => {
-    expect(withinSymbol(listing, 0x7c, 0x60)).toEqual({ text: listing.split('\n').slice(0, 4).join('\n'), dropped: 2 });
+  it('names a slice that runs past value + size', () => {
+    expect(listingExtent(padded, 0x60, 0x7c)).toBe('past');
   });
 
-  it('cuts nothing within the extent, nor for a symbol that states no size', () => {
-    expect(withinSymbol(listing, 0x80, 0x60)).toEqual({ text: listing, dropped: 0 });
-    expect(withinSymbol(listing, 0x60, 0x60)).toEqual({ text: listing, dropped: 0 });
+  it('names a slice that ends inside the symbol', () => {
+    expect(listingExtent(inner, 0, 0x14)).toBe('short');
+    expect(listingExtent(inner, 0, 0x10)).toBe('whole');
+  });
+
+  it('reads a slice within its extent, a size-less symbol, and an elided zero tail as whole', () => {
+    expect(listingExtent(padded, 0x60, 0x80)).toBe('whole');
+    expect(listingExtent(padded, 0x60, 0x60)).toBe('whole');
+    expect(listingExtent(`${inner}\n\t...`, 0, 0x14)).toBe('whole');
+  });
+
+  it("puts the slice's shape before the decline it caused", () => {
+    expect(extentReason('past', 0x3c, 'lift: x')).toBe(
+      "asmlift's slice of the object runs past the symbol's 0x3c bytes (a split object's padding): lift: x",
+    );
   });
 });
 
