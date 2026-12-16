@@ -124,6 +124,36 @@ main && echo clean`.** An empty selection — a typo'd `--only`/`--project`/`--a
   machine the whole corpus sweeps with **0 of 2,124** records unmeasured, so the refusal costs a
   correct setup nothing; `--allow-unmeasured` is for a machine that genuinely lacks a toolchain.
 
+  **A third: a VACUOUS sweep.** Each record says what kind of answer it is (`cls`: lifted,
+  input-shape, decline, threw, unit-compiler-unknown, unsplit, unmeasured) and why (`reason`), and
+  each sweep prints one line per population — functions found, lifted on the base and here, the
+  rest by class. When every tree lifted nothing (over more than one function), or 95% of the
+  measured records on every tree share one structural refusal, it exits 2 naming the cause. Before
+  this, `--asm-dir build/<ver>/asm` over a GameCube (dtk) project compared "0 moved" at exit 0:
+  dtk writes one GNU-as `.s` per unit, the PowerPC frontend reads objdump output, and every record
+  was an input-shape stub on both trees, over pikmin, ac-decomp and marioparty4 alike.
+
+  **The PowerPC held-out population is `--dtk <project root>`.** It reads `objdiff.json`,
+  disassembles every unit object with the project's own binutils, cuts each function at its symbol
+  size, reads a multi-`.text` object one code section at a time, and lifts each function at its
+  unit's compiler and flags through the tree's own `rankOptionsFor`. A unit compiler asmlift has
+  no target for is counted, never mapped; `--asm-dir` under a build with no canonical flags
+  (`mwcc_233_163n`, `mwcc_247_107`) is refused, where it used to die in `parseFlags`. The
+  held-out gate is `pnpm bench sweep --base origin/main --dtk apps/benchmark/checkouts/<project>`,
+  plain: no unit context is read, because the checkouts build no unit `.ctx` (objdiff's
+  `ctx_path`) and the vendored contexts cover only the units that host a row. Measured **2026-12-16** at `50c1fb2d`'s core, one
+  side, under the heavy lock (`pnpm -s bench sweep --dtk apps/benchmark/checkouts/<p>`):
+
+  | project     | functions | lifted | declined | no target for the unit's compiler | wall  | peak RSS |
+  | ----------- | --------- | ------ | -------- | --------------------------------- | ----- | -------- |
+  | pikmin      | 8,068     | 2,616  | 4,540    | 912                               | 87 s  | 0.94 GB  |
+  | marioparty4 | 10,986    | 4,022  | 6,579    | 385                               | 157 s | 0.96 GB  |
+  | ac-decomp   | 20,283    | 9,424  | 10,643   | 216                               | 381 s | 1.28 GB  |
+
+  ac-decomp's 177 multi-section objects hold 10,905 of those functions; none was left unsplit.
+  `--base origin/main` over pikmin: the base side 88.1 s with a cold dump cache, this tree 53.4 s,
+  `0 record(s) moved … 16136 identical`.
+
   **How far back `--base` reaches: `85f81116` (2026-09-09).** The driver loads nine harness modules
   out of the tree under test, and the newest of them by creation date is
   `apps/benchmark/src/asm-scrub.ts`. An older base is refused by name before the head sweep is paid
@@ -4936,7 +4966,7 @@ earlier, while the four compile workers are alive, and that second's reading mov
 the workers have got when the sampler looks.
 
 **A whole-corpus `bench sweep` takes a sweep record in the register**, so a full bench refuses to
-start beside one, and it refuses to start beside a full bench. Only `--only`, `--asm-dir`, or
+start beside one, and it refuses to start beside a full bench. Only `--only`, `--asm-dir`, `--dtk`, or
 `--project` with `--tier real` scope a sweep: `--project` narrows the real tier alone, so with the
 synthetic tier swept (the default) it lifts every synthetic row too, and is whole for this rule. A
 scoped sweep takes a job record, as above. A sweep record never blocks an edit: `bench in-flight`

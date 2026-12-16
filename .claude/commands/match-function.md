@@ -490,8 +490,13 @@ launch anything long. What this command leans on:
   a corpus whose DEFAULT spelling is unchanged can still have had its fan doubled, and that is the
   multiplier this command asks you to report. `--repeat N` asks the same of this tree against
   itself. Read its exit code as `diff`'s with one addition: 1 = something moved, 2 = it did NOT
-  answer — an empty selection, or a row this shell could not lift at all (trap #6). And a moved
-  line that opens `asm …` or `opts …` says the row's INPUT moved, not the decompiler. Prices in
+  answer — an empty selection, a row this shell could not lift at all (trap #6), or a VACUOUS
+  sweep, where every tree lifted nothing or nearly every record is one input-shape refusal. And a
+  moved line that opens `asm …` or `opts …` says the row's INPUT moved, not the decompiler. The
+  held-out populations: `--asm-dir <tree> --toolchain <id>` for a splat or agbcc project's `.s`,
+  and `--dtk <project root>` for a GameCube (dtk) project — never `--asm-dir` there: dtk writes
+  GNU-as `.s` that no PowerPC frontend reads, and that sweep compared "0 moved" over three projects
+  while lifting nothing. Quote the per-set line (functions, lifted on each tree) beside any count. Prices in
   `docs/bench-cost.md` §1, and §3 carries the measured example of the lift-only sweep and `--fan` disagreeing;
 - background the long ones, wait on a bounded marker-AND-log-growth condition, keep only
   READ-ONLY work beside a bench, and `pnpm bench in-flight` before any phase that edits the tree;
