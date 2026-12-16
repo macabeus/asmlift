@@ -350,6 +350,19 @@ describe('PowerPC: an stfd of an argument no instruction typed refuses', () => {
       '= (double)a0;',
     );
   });
+
+  // a proving own declaration that spells no float for the argument proves no single either:
+  //   int k3();   int k14(long double x, double *p, float y);
+  test('an own declaration that spells the argument no float', () => {
+    const w13 = ppcBody('w13', ['lfs f0,0(r4)', 'fadds f0,f0,f0', 'stfs f0,0(r4)', 'stfd f1,0(r3)', 'li r3,1', 'blr']);
+    expect(() => lift('w13', w13, PPC_MWCC, { w13: { returns: 'int' } })).toThrow(/'stfd' moves a 8-byte float/);
+    expect(() =>
+      lift('w8', ppcBody('w8', w8), PPC_MWCC, {
+        ...GF,
+        w8: { params: ['long double', 'double *', 'float'], returns: 'int' },
+      }),
+    ).toThrow(/'stfd' moves a 8-byte float/);
+  });
 });
 
 describe('PowerPC: what a declaration does not state still refuses', () => {

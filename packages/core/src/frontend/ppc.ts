@@ -61,6 +61,7 @@ import {
   type Prototypes,
   declaredWidth,
   declaresVoidReturn,
+  floatingSpelling,
   isFloatingSpelling,
   ownFirstArgumentPassed,
   wordsOf,
@@ -2917,6 +2918,10 @@ function liftOnce(
     // callee's argument where its declaration says so, and one stored from f1 after it is the callee's
     // return where it says so (frontend/call-plan.ts `lower`); otherwise the load refuses at the call,
     // and the store's read of the destroyed f1 refuses at the end of the lift.
+    const ownSpellsSingles =
+      ownFp?.proves === true &&
+      Array.isArray(ownFp.proto.params) &&
+      ownFp.proto.params.every((p) => floatingSpelling(p) === undefined || floatingSpelling(p) === 'float');
     const precisionDefaulted = (v: Value): boolean => {
       if (irBlocks.some((b) => b.params.includes(v))) {
         return true;
@@ -2954,14 +2959,15 @@ function liftOnce(
       // `float *` to a `double *` is `lfs; stfd`. Only a single an instruction made widens: an
       // argument or a join, and `fneg`/`fabs`/`fnabs` of one, holds the function's precision by
       // default, and an `stfd` of a `double` argument is the same bytes, so only a proving own
-      // declaration calls one a single.
+      // declaration that spells every floating parameter `float` calls one a single (`int f();`
+      // and a `long double` state none).
       const held = m.kind === 'store' ? readFloat(ins, d) : undefined;
       const widens =
         !mixed &&
         m.bytes === 8 &&
         held !== undefined &&
         typeEquals(held.type, T.f32()) &&
-        (ownFp?.proves === true || !precisionDefaulted(held));
+        (ownSpellsSingles || !precisionDefaulted(held));
       const accessType = mixed || widens ? (m.bytes === 8 ? T.f64() : T.f32()) : fpType!;
       if (held !== undefined) {
         if (mixed && m.bytes === 4 && !typeEquals(held.type, T.f32())) {
