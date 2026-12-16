@@ -55,7 +55,8 @@
 //     which declines a marked `bl` to a label outside the function's code; the far jump itself,
 //     marked or not, is lowered by a proof on the text), `roundTripsDoubleLiterals`
 //     (raise/floathelpers.ts, and frontend/fpu.ts `constantLiteral`), `roundTripsFloatLiterals`
-//     (frontend/fpu.ts `singleLiteral`, as frontend/mips.ts lowers an `mtc1`),
+//     (frontend/fpu.ts `singleLiteral`, as frontend/mips.ts lowers an `mtc1`), `poolsSingleLiterals`
+//     (frontend/mips.ts `rodataLiteral`),
 //     `leavesNoUnreadFloatReturnWrite` (frontend/fpu.ts
 //     `readFloatHome`, as frontend/mips.ts settles the return home),
 //     `volatileReadsExtendInRegister` (frontend/device-pins.ts, and
@@ -1797,7 +1798,9 @@ export interface SpellingBehaviors {
   // 2^-16, the two int->float bias constants and 590 random finite normal patterns) spelled by
   // `doubleLiteral` in a `double tbl[]` initializer, each read back from `.data` bit for bit, 598/598
   // on all three; 2.4.2 and 2.4.7 read the least and the largest denormal back as +0.0, and 2.3.3
-  // rejects `5e-324` as out of range.
+  // rejects `5e-324` as out of range. `true` on ido7.1 (`-mips2 -O2 -G0`), gcc2.7.2 and
+  // gcc2.7.2kmc: COMPILED the same way over 600 doubles (those 598 kinds plus the least and the
+  // largest denormal, and -least denormal), 600/600 on all three, denormals and -0 included.
   //
   // ABSENT ⇒ unmeasured, and a literal declines.
   roundTripsDoubleLiterals?: true | 'normal';
@@ -1815,6 +1818,19 @@ export interface SpellingBehaviors {
   //
   // ABSENT ⇒ unmeasured, and the constant word stays a word, which a float read refuses.
   roundTripsFloatLiterals?: boolean;
+  // Does this compiler put a SINGLE literal in read-only data and load it from there? Where it does,
+  // a single loaded from an anonymous read-only entry may be the literal the source wrote, and the
+  // MIPS frontend reads it as one (frontend/mips.ts `rodataLiteral`); where it never does, such a
+  // load is a source object or another compiler's code, and keeps its refusal. COMPILED at canonical
+  // flags, read with `objdump -dr`: IDO 7.1 (`-mips2 -O2 -G0`) builds a single whose low half is zero
+  // with `lui`+`mtc1` and loads every other one (`0.1f`) with `lwc1` from its own anonymous `.rodata`
+  // entry, one entry per use; gcc 2.7.2 and KMC build every single with `lui` (+`ori`)+`mtc1`, over
+  // 13 shapes (a literal used once and twice, in a loop, in a compare, stored, as a call argument,
+  // and a `static const float`). A DOUBLE literal every MIPS compiler here loads from read-only data
+  // (`ldc1`), so it needs no such fact.
+  //
+  // ABSENT ⇒ never, and a single loaded from read-only data refuses.
+  poolsSingleLiterals?: boolean;
 }
 
 /** How the compiler SIZES and places declared data: struct and union rounding, member alignment, enums, bitfields, and
@@ -2236,6 +2252,10 @@ export const MIPS_IDO: TargetDescription = {
     contractsFloatProducts: false,
     // COMPILED: the 1000 single patterns at the field
     roundTripsFloatLiterals: true,
+    // COMPILED: the 600 double patterns at the field, denormals included
+    roundTripsDoubleLiterals: true,
+    // COMPILED: `0.1f` is an `lwc1` of its own anonymous `.rodata` entry (the field)
+    poolsSingleLiterals: true,
     // at `-O1` and `-O2` (the field); cleared at `-O0` (`leavesNoUnreadFloatReturnWriteAt`)
     leavesNoUnreadFloatReturnWrite: true,
     coalesceLoopInit: true,
@@ -2384,6 +2404,9 @@ export const MIPS_GCC: TargetDescription = {
     contractsFloatProducts: false,
     // COMPILED on both toolchains this description serves: the 1000 single patterns at the field
     roundTripsFloatLiterals: true,
+    // COMPILED on both: the 600 double patterns at the field, denormals included. Neither pools a
+    // single literal (`poolsSingleLiterals`, 13 shapes at the field), so it stays absent.
+    roundTripsDoubleLiterals: true,
     // KMC at `-O2` and gcc 2.7.2 at `-O1` (the field); cleared at `-O0`
     // (`leavesNoUnreadFloatReturnWriteAt`)
     leavesNoUnreadFloatReturnWrite: true,
