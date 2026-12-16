@@ -327,7 +327,11 @@ a copy that drifts silently, which is the defect this whole section exists to cl
   symbol-map arms, nothing compiled, the moved rows named — with `--fan` when what you ablated
   changes which candidates are enumerated rather than which one is emitted, and `--repeat` when you
   need to know a difference is not the rig's. It also takes `--asm-dir <tree> --toolchain <id>`,
-  so the population can be a project's raw `.s` files rather than dataset rows. Prices: same table.
+  so the population can be a project's raw `.s` files rather than dataset rows, and `--dtk <project
+  root>` for a GameCube (dtk) project, whose `.s` no PowerPC frontend reads: it lifts every
+  function of the unit objects at each unit's own compiler and flags. Read the per-set line it
+  prints (functions, lifted on each tree, not lifted by class): a sweep no decompiler answered exits 2 (1 through `pnpm`).
+  Prices: same table.
 - Background the long ones, wait on a bounded marker-AND-log-growth condition, keep only READ-ONLY
   work beside a bench, and `pnpm bench in-flight` before any phase that edits the tree — which for
   this command is Phase 6 (it authors dataset rows) and Phase 7 (`pnpm format` is a tree WRITE).

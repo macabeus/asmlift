@@ -24,17 +24,38 @@
 // complete base tree for this purpose.
 //
 // THE HAZARD THIS SHAPE HAS, said out loud: the base tree's modules are loaded into a process whose
-// entry came from the head tree. Nothing static crosses at runtime (see the imports below — `node:`
-// only; the rest are `import type`, which is erased), so there is no shared module instance to
-// contaminate; what CAN cross is an environment variable, and
+// entry came from the head tree. Nothing static crosses at runtime (see the imports below — `node:`,
+// `sweep-dtk.ts`, and the cli package's objdiff reader, ELF section reader and scratch directories, all of which
+// import only `node:` themselves and are the METHOD `--dtk` reads a project's objects by, the same
+// on both sides; the rest are `import type`, which is erased), so there is no shared module instance
+// to contaminate; what CAN cross is an environment variable, and
 // both sides inherit the same one deliberately, because a toolchain that resolves on one side and
 // not the other is a difference this command must NOT attribute to the code.
+import { sectionScopedObjectAt } from '@asmlift/cli/elf-section';
+import { withScratchDir } from '@asmlift/cli/scratch';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative } from 'node:path';
 
 import type { VendoredManifest } from '../cases/manifests';
 import type { SweepRecord } from './sweep';
+import {
+  DTK_DISASM_FLAGS,
+  type DtkCensus,
+  type ListingExtent,
+  dtkCensusLine,
+  dtkId,
+  dtkObjdump,
+  emptyDtkCensus,
+  extentReason,
+  listingExtent,
+  nameRefusal,
+  objectFunctions,
+  readDtkUnits,
+  sectionPlan,
+  unitFlags,
+} from './sweep-dtk';
 
 export interface SweepSelection {
   /** `synthetic`, `real` or both */
@@ -59,11 +80,61 @@ export interface SweepSelection {
   toolchain?: string;
   /** `--asm-dir` only: whose symbol map to use for the `harness` map mode */
   asmProject?: string;
+  /** sweep a dtk project's unit objects, one record per function, each at its unit's own compiler
+   *  and flags (`sweep-dtk.ts`) */
+  dtk?: string;
   /** `--repeat` only: iterate the selection in REVERSE. A pass that carries state between rows
    *  (a module-level cache, a counter, a `Map` keyed by nothing row-specific) disagrees with
    *  itself under reordering and agrees under repetition, so a repeat-only determinism check is
    *  blind to the one class of nondeterminism a corpus driver can actually introduce. */
   reverse?: boolean;
+}
+
+/** What kind of answer one record is — `SweepRecord.cls`.
+ *
+ *  - `lifted`: no diagnostic and no `ASMLIFT_ERROR` marker.
+ *  - `input-shape`: the text never reached a decompiler: the frontend refused its FORMAT (GNU-as text
+ *    handed to an objdump reader), or the symbol is not in it. This is a fact about how the sweep fed
+ *    the function, not about the decompiler, so a population made of these measures nothing.
+ *  - `decline`: the decompiler read the function and declined some or all of it.
+ *  - `threw`: the lift threw past annotate mode.
+ *  - `unit-compiler-unknown`: a dtk unit compiled by a compiler asmlift has no target for. Counted,
+ *    never lifted, and never mapped onto a neighbouring build.
+ *  - `unsplit`: a dtk object the sweep could not cut into this function's own text (`reason` says
+ *    why: a code section it cannot scope, or a symbol objdump prints no label for), or a decline of
+ *    a slice asmlift cut to other than its symbol's extent (sweep-dtk.ts `listingExtent`).
+ *  - `unmeasured`: nothing was lifted here; `skipped` says why (toolchain, build).
+ *  - `no-function`: an `--asm-dir` file that holds no function at all (`definesFunction`,
+ *    `functionsDefined`, `holdsCode`), such as a Splat data or rodata file. Never lifted, and
+ *    counted apart from the functions, because it is not one.
+ *
+ *  `input-shape` also holds a dtk function whose name the CLI refuses as `--name` (a C++ template
+ *  instance, `size__7Parm<f>Fv`): a function, but no user is answered for it, and the C the
+ *  decompiler would emit under that name is not C. And it holds the code of an `--asm-dir` file
+ *  that labels no function after its own name: each function of a file whose functions are all
+ *  named otherwise (a dtk unit's `.s` of many `.fn`, a Splat file whose `glabel` names another
+ *  symbol), one record `<file>#<name>` apiece, or a label-less body (sa3's NONMATCH `.inc`).
+ *  `--asm-dir` asks for the file-named symbol, so that code is in the tree and the sweep did not
+ *  hand it to a decompiler. */
+export type RecordClass =
+  'lifted' | 'input-shape' | 'decline' | 'threw' | 'unit-compiler-unknown' | 'unsplit' | 'unmeasured' | 'no-function';
+
+/** The refusals that say the INPUT was the wrong shape for the frontend, rather than that the
+ *  decompiler declined it: core `frontend/format.ts` `assertInputFormat` and `frontend/disasm.ts`
+ *  `sliceSymbol`. Matched on the message because the driver imports nothing from the tree it drives
+ *  (see the header), and both sides of a comparison are classified by this one table. */
+export const INPUT_SHAPE_REFUSALS: readonly RegExp[] = [
+  /^cannot lift: input looks like /,
+  /^symbol '[^']*' not found in the disassembly/,
+];
+
+/** The class of a lift that returned (`threw` is decided by the caller, which saw the throw). */
+export function liftClass(diagnostics: readonly { reason: string }[], marks: number): RecordClass {
+  if (diagnostics.length === 0 && marks === 0) {
+    return 'lifted';
+  }
+  const first = diagnostics[0]?.reason ?? '';
+  return INPUT_SHAPE_REFUSALS.some((r) => r.test(first)) ? 'input-shape' : 'decline';
 }
 
 const sha = (s: string): string => createHash('sha1').update(s).digest('hex').slice(0, 12);
@@ -356,6 +427,56 @@ export function asmFilesUnder(dir: string): string[] {
   return out;
 }
 
+const FUNCTION_START = String.raw`(?:glabel|\.fn|(?:non_word_aligned_)?thumb_func_start|arm_func_start|\.ent)`;
+
+/** The functions a `.s` file starts with a function-start directive (`definesFunction`'s list),
+ *  whatever their names. Measured on mp3 and sbk2: no Splat data or rodata file starts one
+ *  (Splat labels data with `dlabel`). */
+export function functionsDefined(text: string): string[] {
+  return [...text.matchAll(new RegExp(String.raw`^[ \t]*${FUNCTION_START}[ \t]+([\w$.]+)`, 'gm'))].map((m) => m[1]);
+}
+
+/** Splat's data-label macros: a line they start is no instruction. */
+const DATA_MACROS = new Set(['nonmatching', 'dlabel', 'enddlabel', 'jlabel', 'endlabel']);
+
+/** Whether a file that labels no function still holds a function's CODE: it opens a text section
+ *  and has an instruction line (a first token that is no directive, label, comment or Splat data
+ *  macro). sa3's `asm/non_matching/**.inc` are NONMATCH bodies of exactly that shape, with no label
+ *  at all. A text section of data words (af `asm/jp/code/720F70.s`), header bytes or `.set`
+ *  aliases (klonoa-eod `rom_header.s`, `thumb_aliases.s`) is not code. */
+export function holdsCode(text: string): boolean {
+  if (!/^[ \t]*(?:\.text\b|\.section[ \t]+\.text\b)/m.test(text)) {
+    return false;
+  }
+  return text.split('\n').some((raw) => {
+    const line = raw
+      .replace(/\/\*.*?\*\//g, '')
+      .replace(/(?:@|\/\/|#|;).*$/, '')
+      .replace(/^[ \t]*(?:[\w$.]+:[ \t]*)*/, '')
+      .trim();
+    const head = line.split(/[ \t]/)[0];
+    return head !== '' && !head.startsWith('.') && !DATA_MACROS.has(head);
+  });
+}
+
+/** Whether a `.s` file defines a FUNCTION named `sym` — what `--asm-dir` lifts it as — read off the
+ *  file's structure, never off a frontend's decline text: a function-start directive naming it
+ *  (Splat's `glabel`, dtk's `.fn`, agbcc's `thumb_func_start`/`arm_func_start`, IDO's `.ent`), a
+ *  plain `sym:` label, or an objdump listing's `00000000 <sym>:`. Splat's data labels (`dlabel`,
+ *  `nonmatching`) are not one.
+ *
+ *  WHY STRUCTURE. A splat tree's `asm/data/*.s` and the rodata-only `D_*.s` under `nonmatchings`
+ *  hold no function, and the MIPS frontend refuses them with messages of its own ("unrecognised
+ *  line in the Splat disassembly", "'.word …' is assembled into another section") that read like
+ *  decompiler declines, so classing by decline text would count them as functions. Measured on af, mp3, sbk2 and kl2dct: not one file this answers false for lifted. */
+export function definesFunction(text: string, sym: string): boolean {
+  const name = sym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(
+    `^[ \\t]*(?:${FUNCTION_START}[ \\t]+${name}(?![\\w$.])|${name}[ \\t]*:|[0-9a-fA-F]+[ \\t]+<${name}>:)`,
+    'm',
+  ).test(text);
+}
+
 /** The whole sweep of one tree. Records come back in a deterministic order (case order, then map mode
  *  order), because `--repeat` compares runs and an order that depends on a scheduler would report
  *  a flake that is the rig's. */
@@ -397,9 +518,15 @@ export async function collect(root: string, sel: SweepSelection): Promise<SweepR
         rec.src = sha(d.source);
         rec.len = d.source.length;
         rec.diag = d.diagnostics.length;
-        rec.marks = (d.source.match(/ASMLIFT_ERROR/g) ?? []).length;
+        const marks = (d.source.match(/ASMLIFT_ERROR/g) ?? []).length;
+        rec.marks = marks;
+        rec.cls = liftClass(d.diagnostics, marks);
+        if (rec.cls !== 'lifted' && d.diagnostics.length > 0) {
+          rec.reason = firstLine(d.diagnostics[0].reason);
+        }
       } catch (e) {
         rec.threw = firstLine(e);
+        rec.cls = 'threw';
       }
       if (sel.fan) {
         if (!fanAllowed) {
@@ -420,6 +547,11 @@ export async function collect(root: string, sel: SweepSelection): Promise<SweepR
     }
   };
 
+  if (sel.dtk !== undefined) {
+    await collectDtk(root, m, sel, sel.dtk, record, out);
+    return out;
+  }
+
   if (sel.asmDir !== undefined) {
     // RAW `.s` MODE. No target object, so no `asmData` side table, no prototypes, no candidate
     // compiler — the same disclosure `bench fan --asm` prints, and for the same reason: this
@@ -436,7 +568,44 @@ export async function collect(root: string, sel: SweepSelection): Promise<SweepR
         .split('/')
         .pop()!
         .replace(/\.(s|inc)$/, '');
-      const asm = m.scrub.scrubObjectHeader(readFileSync(file, 'utf8'));
+      const text = readFileSync(file, 'utf8');
+      if (!definesFunction(text, sym)) {
+        // never lifted. Code the sweep did not hand a decompiler is input-shape, one function
+        // counted per function: each function of a file none of whose functions is named after it
+        // (`<file>#<name>`), or a label-less body (`holdsCode`). A file of no code is counted apart
+        const id = `asm:${relative(sel.asmDir, file)}`;
+        const others = [...new Set(functionsDefined(text))];
+        const shown = others.slice(0, 3).join(', ') + (others.length > 3 ? `, … (${others.length})` : '');
+        const kinds: { id: string; cls: RecordClass; reason: string }[] =
+          others.length > 0
+            ? others.map((name) => ({
+                id: `${id}#${name}`,
+                cls: 'input-shape',
+                reason: `the file defines function(s) ${shown}, none named ${sym}, and --asm-dir lifts the symbol named after its file`,
+              }))
+            : holdsCode(text)
+              ? [
+                  {
+                    id,
+                    cls: 'input-shape',
+                    reason: `the file holds instructions but no function label, and --asm-dir lifts the symbol '${sym}' named after its file`,
+                  },
+                ]
+              : [
+                  {
+                    id,
+                    cls: 'no-function',
+                    reason: `the file defines no function (no glabel/.fn/thumb_func_start/arm_func_start/.ent line or '${sym}:' label)`,
+                  },
+                ];
+        for (const k of kinds) {
+          for (const mapMode of sel.mapModes) {
+            out.push({ ...k, mapMode, asm: sha(text) });
+          }
+        }
+        continue;
+      }
+      const asm = m.scrub.scrubObjectHeader(text);
       const runs = mapModesFor(sel.mapModes, map !== undefined, (withMap) =>
         withMap ? { symbols: m.symbols.asIfUndecompiled(map, sym) } : {},
       );
@@ -461,7 +630,7 @@ export async function collect(root: string, sel: SweepSelection): Promise<SweepR
   for (const c of sel.reverse === true ? [...cases].reverse() : cases) {
     if (!c.toolchain.available()) {
       for (const mapMode of sel.mapModes) {
-        out.push({ id: c.id, mapMode, skipped: 'toolchain' });
+        out.push({ id: c.id, mapMode, skipped: 'toolchain', cls: 'unmeasured' });
       }
       continue;
     }
@@ -473,7 +642,7 @@ export async function collect(root: string, sel: SweepSelection): Promise<SweepR
       // over a truncated prefix must not look complete, and one unbuildable row must not end a
       // 1,062-row sweep.
       for (const mapMode of sel.mapModes) {
-        out.push({ id: c.id, mapMode, skipped: 'build' });
+        out.push({ id: c.id, mapMode, skipped: 'build', cls: 'unmeasured' });
       }
       continue;
     }
@@ -498,6 +667,186 @@ export async function collect(root: string, sel: SweepSelection): Promise<SweepR
     record(c.id, runs, c.sym, asm, c.codegen.target, fanAllowed);
   }
   return out;
+}
+
+/** The tree-under-test modules only `--dtk` reads, loaded on demand so that a base tree older than
+ *  one of them still sweeps every other population. */
+const DTK_TREE_MODULES = [
+  'packages/core/src/codegen-flags.ts',
+  'packages/core/src/target.ts',
+  'apps/benchmark/src/eval/function-scope.ts',
+] as const;
+
+type RecordFn = (
+  id: string,
+  runs: MapModeRun[],
+  sym: string,
+  asm: string,
+  targetDesc: unknown,
+  fanAllowed: boolean,
+) => void;
+
+/** `--dtk`: every function of every unit object of a dtk project (`sweep-dtk.ts`), in `objdiff.json`
+ *  order then symbol-table order, each at its unit's compiler and flags.
+ *
+ *  A function that is not lifted still gets its records — a compiler asmlift has no target for, a
+ *  toolchain unavailable here, flags the tree cannot read, an object it cannot cut — so the
+ *  denominator is every function the project's objects define, and the per-set counts say what
+ *  became of each. A unit with no object, or an object with no function, has no record to carry;
+ *  those are counted in the census line instead. */
+async function collectDtk(
+  root: string,
+  m: Awaited<ReturnType<typeof treeModules>>,
+  sel: SweepSelection,
+  project: string,
+  record: RecordFn,
+  out: SweepRecord[],
+): Promise<void> {
+  const objdump = dtkObjdump(project);
+  if (objdump === undefined) {
+    throw new Error(
+      `--dtk ${project}: no PowerPC objdump — the project has no build/binutils/powerpc-eabi-objdump (run its configure.py and ninja once)`,
+    );
+  }
+  for (const p of DTK_TREE_MODULES) {
+    try {
+      statSync(`${root}/${p}`);
+    } catch {
+      throw new Error(`tree ${root} has no ${p}, which --dtk reads — compare against a newer revision`);
+    }
+  }
+  const [flags, target, scope] = await Promise.all(DTK_TREE_MODULES.map((p) => import(`${root}/${p}`)));
+  const census: DtkCensus = emptyDtkCensus();
+  // one record per selected map mode, for a function that is not lifted: no symbol map exists here,
+  // so the two map modes are one computation anyway
+  const unlifted = (id: string, extra: Partial<SweepRecord>): void => {
+    for (const mapMode of sel.mapModes) {
+      out.push({ id, mapMode, ...extra });
+    }
+  };
+  const units = readDtkUnits(project);
+  for (const u of sel.reverse === true ? [...units].reverse() : units) {
+    census.units++;
+    if (u.targetPath === undefined) {
+      census.unbuilt++;
+      continue;
+    }
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(join(project, u.targetPath));
+    } catch {
+      census.unbuilt++;
+      continue;
+    }
+    const listing = objectFunctions(bytes);
+    if (listing === undefined) {
+      census.unreadable++;
+      continue;
+    }
+    if (listing.functions.length === 0) {
+      census.textless++;
+      continue;
+    }
+    const uf = unitFlags(u, (id) => id in m.toolchains.TOOLCHAINS);
+    const compiler = uf.kind === 'missing' ? '(none)' : uf.kind === 'known' ? uf.toolchain : uf.compiler;
+    census.byCompiler[compiler] = (census.byCompiler[compiler] ?? 0) + listing.functions.length;
+    const fns = sel.reverse === true ? [...listing.functions].reverse() : listing.functions;
+    if (uf.kind !== 'known') {
+      const reason =
+        uf.kind === 'unknown'
+          ? `${u.name} is compiled by ${uf.compiler}, and asmlift has no ${uf.compiler} target`
+          : `${u.name} names no ${uf.what} in objdiff.json`;
+      for (const f of fns) {
+        unlifted(dtkId(u.name, f.name), { cls: 'unit-compiler-unknown', reason });
+      }
+      continue;
+    }
+    const tc = m.toolchains.TOOLCHAINS[uf.toolchain];
+    if (!tc.available()) {
+      for (const f of fns) {
+        unlifted(dtkId(u.name, f.name), { skipped: 'toolchain', cls: 'unmeasured' });
+      }
+      continue;
+    }
+    let codegen: { target: unknown };
+    try {
+      const family = target.TOOLCHAIN_TARGETS[uf.toolchain].family;
+      codegen = m.toolchains.codegenFor(uf.toolchain, flags.storedFlags(family, flags.tokenizeFlags(uf.cflags)));
+    } catch (e) {
+      const threw = `${u.name} flags: ${firstLine(e)}`;
+      for (const f of fns) {
+        unlifted(dtkId(u.name, f.name), { threw, cls: 'threw' });
+      }
+      continue;
+    }
+    if (listing.codeSections.length > 1) {
+      census.multiSection++;
+      census.multiSectionFunctions += fns.length;
+    }
+    const plan = sectionPlan(u.name, listing.codeSections, fns);
+    for (const { id, reason } of plan.unscopable) {
+      unlifted(id, { cls: 'unsplit', reason });
+    }
+    const whole = join(project, u.targetPath);
+    // A section is read from a copy holding it alone, written to a scratch directory the read
+    // releases: never beside the project's object, which is the checkout's build.
+    withScratchDir('asmlift-sweep-dtk-', (dir) => {
+      for (const read of plan.reads) {
+        let obj = whole;
+        if (read.scoped) {
+          obj = join(dir, `s${read.section}`, basename(whole));
+          mkdirSync(dirname(obj), { recursive: true });
+          writeFileSync(obj, sectionScopedObjectAt(bytes, read.section)!);
+        }
+        const text = execFileSync(objdump, [...DTK_DISASM_FLAGS, obj], { encoding: 'utf8', maxBuffer: 1 << 28 });
+        for (const { fn: f, id } of read.functions) {
+          const refused = nameRefusal(f.name);
+          if (refused !== undefined) {
+            unlifted(id, { cls: 'input-shape', reason: refused });
+            continue;
+          }
+          let asm: string;
+          let extent: ListingExtent;
+          try {
+            const listing = scope.functionDisassembly(text, f.name);
+            extent = listingExtent(listing, f.value, f.value + f.size);
+            census.pastSize += extent === 'past' ? 1 : 0;
+            census.shortOfSize += extent === 'short' ? 1 : 0;
+            asm = m.scrub.scrubObjectHeader(listing);
+          } catch (e) {
+            unlifted(id, { cls: 'unsplit', reason: firstLine(e) });
+            continue;
+          }
+          const scoped = obj;
+          const runs = mapModesFor(sel.mapModes, false, () =>
+            m.evalAsmlift.rankOptionsFor(
+              tc,
+              codegen,
+              scoped,
+              f.name,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+            ),
+          );
+          const from = out.length;
+          record(id, runs, f.name, asm, codegen.target, sel.fan === true);
+          if (extent !== 'whole') {
+            // the CLI declines this slice too; the decline is the slice's, not the decompiler's
+            for (const r of out.slice(from)) {
+              if (r.cls === 'decline') {
+                r.cls = 'unsplit';
+                r.reason = extentReason(extent, f.size, r.reason ?? '');
+              }
+            }
+          }
+        }
+      }
+    });
+  }
+  console.error(dtkCensusLine(project, objdump, census));
 }
 
 /** The project's BASE vendored symbol map, for `--asm-dir --project`.

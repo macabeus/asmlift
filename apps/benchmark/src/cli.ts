@@ -34,7 +34,7 @@
 //   pnpm bench sweep [--base <ref>|--base-dir <path>] [--tier t] [--only s] [--project p]
 //                    [--map-modes harness,nomap] [--fan] [--force] [--repeat N]
 //                    [--json <f>] [--compare <base.json> <head.json>] [--asm-dir <d> --toolchain <id>]
-//                    [--allow-unmeasured]
+//                    [--dtk <dtk project root>] [--allow-unmeasured]
 //                                        # THE CORPUS A/B: re-lift every row in this tree and in
 //                                        # another one, map-ful and map-less, and print the rows
 //                                        # whose emitted C (or enumerated fan, with --fan) differs.
@@ -202,6 +202,9 @@ const { values: opts, positionals } = parseArgs({
     compare: { type: 'string' },
     'asm-dir': { type: 'string' },
     'asm-project': { type: 'string' },
+    // `--dtk <project root>`: a dtk project's unit objects, every function at its unit's own compiler
+    // and flags (run/sweep-dtk.ts) — the PowerPC population `--asm-dir` cannot read.
+    dtk: { type: 'string' },
   },
 });
 
@@ -732,7 +735,7 @@ switch (command) {
   case 'sweep': {
     // sweep [--base <ref>|--base-dir <path>] [--tier t] [--only s] [--project p] [--map-modes a,b]
     //       [--fan] [--force] [--repeat N] [--json f] [--compare <base.json> <head.json>]
-    //       [--asm-dir d --toolchain t] [--allow-unmeasured]
+    //       [--asm-dir d --toolchain t | --dtk <dtk project root>] [--allow-unmeasured]
     //
     // The corpus A/B twenty agents hand-built. CORPUS-WIDE and affordable for the same reason
     // `bench gates` is and `bench fan` is not: nothing here is COMPILED — all 1,062 available rows
@@ -748,6 +751,7 @@ switch (command) {
       ...(opts.project !== undefined ? { project: opts.project } : {}),
       ...(opts.compare !== undefined ? { compare: [opts.compare, ...positionals.slice(1)] } : {}),
       ...(opts['asm-dir'] !== undefined ? { asmDir: opts['asm-dir'] } : {}),
+      ...(opts.dtk !== undefined ? { dtk: opts.dtk } : {}),
       ...(opts.base !== undefined ? { base: opts.base } : {}),
       ...(opts['base-dir'] !== undefined ? { baseDir: opts['base-dir'] } : {}),
     };

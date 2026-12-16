@@ -57,6 +57,7 @@ import {
   projectFile,
 } from '@asmlift/bench-schema';
 import { artifactFilesIn } from '@asmlift/bench-schema/artifact-fs';
+import { canonicalFlagsOf, isToolchainId } from '@asmlift/core/target';
 import { spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -68,13 +69,15 @@ import { readWorktreeArtifact, rekeyToCurrent } from '../report/committed';
 import { TOOLCHAINS } from '../toolchains';
 import { type AdmissionRequest, PEAK_BYTES } from './admission';
 import { estimatedScoreTime, recordedRankRates, secondsPerCandidate } from './price';
-import { MAP_MODES, type SweepSelection, TREE_MODULES } from './sweep-driver';
+import { MAP_MODES, type RecordClass, type SweepSelection, TREE_MODULES } from './sweep-driver';
+import { dtkProjectRefusal } from './sweep-dtk';
 
 /** One row, one map mode, in one tree. Every field is a fact a hand rig recorded, and the set is
  *  closed on purpose: a sweep whose payload each round extends is a rig with a stable filename,
  *  and the diff below has to know every field to compare it. */
 export interface SweepRecord {
-  /** `project:sym:toolchain` for a row, or `asm:<path relative to --asm-dir>` for a file */
+  /** `project:sym:toolchain` for a row, `asm:<path relative to --asm-dir>` for a file, or
+   *  `dtk:<unit>:<sym>` for a function of a `--dtk` project's unit object */
   id: string;
   /** `harness` = the row's own configuration (`rankOptionsFor`); `nomap` = the same minus the
    *  symbol map. Both, because a symbol-fed row and the same row without one take different paths
@@ -98,6 +101,14 @@ export interface SweepRecord {
   marks?: number;
   /** the first line of what the lift threw, when it did */
   threw?: string;
+  /** WHAT KIND OF ANSWER this record is (`RecordClass`): lifted, refused for the SHAPE of its input,
+   *  declined by the decompiler, threw, or never lifted and why. The counts above cannot say it: a
+   *  GNU-as `.s` handed to an objdump frontend comes back as an annotated stub, `diag` 1 and `marks`
+   *  1, exactly like a function the decompiler read and declined, so a sweep of nothing but such stubs
+   *  compares "0 moved" while measuring no decompiler at all. */
+  cls?: RecordClass;
+  /** the first diagnostic's reason (or the refusal's), first line, when the record is not `lifted` */
+  reason?: string;
   /** `--fan` only: how many candidates enumeration produced (`enumerateRanked`) */
   fan?: number;
   /** `--fan` only: sha1/12 over (variations, source) pairs IN ENUMERATION ORDER, each name `/`-joined. Ordered and not
@@ -132,6 +143,8 @@ export const FIELDS = [
   'diag',
   'marks',
   'threw',
+  'cls',
+  'reason',
   'fan',
   'fanHash',
   'fanSourceHash',
@@ -139,6 +152,18 @@ export const FIELDS = [
   'fanThrew',
   'skipped',
 ] as const;
+
+/** The fields a record carries only since sweeps classify their records (`cls`). Compared only
+ *  between two records that both carry `cls`: `--compare` of a JSON an older tree wrote against one
+ *  this tree wrote would otherwise move every record (`cls - -> lifted`) while nothing in the
+ *  decompiler moved. */
+const CLASS_FIELDS: ReadonlySet<string> = new Set(['cls', 'reason']);
+
+/** Whether a record set says what kind of answer each of its records is: false for one an older
+ *  tree's `--json` wrote, whose records carry no `cls`. An unmeasured record is classed by its
+ *  `skipped` on either tree. */
+export const classified = (records: readonly SweepRecord[]): boolean =>
+  records.every((r) => r.cls !== undefined || unmeasured(r));
 
 /** A record for which NOTHING was lifted: the row's toolchain is unavailable here, or its target
  *  would not build. `fan-limit` is deliberately not one of these — that row WAS lifted, the guard
@@ -150,6 +175,155 @@ export function unmeasuredCounts(records: readonly SweepRecord[]): { total: numb
   const toolchain = records.filter((r) => r.skipped === 'toolchain').length;
   const build = records.filter((r) => r.skipped === 'build').length;
   return { total: toolchain + build, toolchain, build };
+}
+
+/** The population a record belongs to, for the per-set counts: a dataset row's project, or the raw
+ *  population (`asm`, `dtk`) it was read from — one `--asm-dir` or `--dtk` root per sweep. */
+export const setOf = (id: string): string => id.slice(0, Math.max(0, id.indexOf(':'))) || id;
+
+/** One population's denominator, off the records of ONE map mode (a function lifts once per map mode
+ *  and is counted once). */
+export interface SetCounts {
+  set: string;
+  /** records of this map mode: one per function (or row) the sweep found, save `no-function` ones */
+  functions: number;
+  lifted: number;
+  /** `--asm-dir` files that define no function at all (`no-function`): not functions,
+   *  so not in `functions` and not in `byClass` */
+  noFunction: number;
+  byClass: Partial<Record<RecordClass | 'unclassed', number>>;
+}
+
+export function setCounts(records: readonly SweepRecord[], mapMode: string): SetCounts[] {
+  const sets = new Map<string, SetCounts>();
+  for (const r of records) {
+    if (r.mapMode !== mapMode) {
+      continue;
+    }
+    const set = setOf(r.id);
+    let c = sets.get(set);
+    if (c === undefined) {
+      c = { set, functions: 0, lifted: 0, noFunction: 0, byClass: {} };
+      sets.set(set, c);
+    }
+    if (r.cls === 'no-function') {
+      c.noFunction++;
+      continue;
+    }
+    c.functions++;
+    const cls = r.cls ?? (unmeasured(r) ? 'unmeasured' : 'unclassed');
+    if (cls === 'lifted') {
+      c.lifted++;
+    }
+    c.byClass[cls] = (c.byClass[cls] ?? 0) + 1;
+  }
+  return [...sets.values()].sort((a, b) => a.set.localeCompare(b.set));
+}
+
+/** One line per population: what was found, what lifted on each tree, and what did not and why —
+ *  the DENOMINATOR a "0 moved" is read against: "0 moved" over a population in which no function
+ *  reached a decompiler says nothing. */
+export function setCountLines(
+  head: readonly SweepRecord[],
+  base: readonly SweepRecord[] | undefined,
+  mapMode: string,
+): string[] {
+  const baseBySet = new Map((base === undefined ? [] : setCounts(base, mapMode)).map((c) => [c.set, c]));
+  return setCounts(head, mapMode).map((c) => {
+    const notLifted = Object.entries(c.byClass)
+      .filter(([k]) => k !== 'lifted')
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, n]) => `${k} ${n}`)
+      .join(', ');
+    const b = baseBySet.get(c.set);
+    // a base whose records carry no `cls` (an older tree's `--json`) has no lifted count to print,
+    // and "lifted 0 on the base" would say its decompiler lifted nothing
+    const baseLifted =
+      b !== undefined && (b.byClass.unclassed ?? 0) > 0 ? 'unknown (its records carry no cls)' : `${b?.lifted ?? 0}`;
+    const lifted = base === undefined ? `${c.lifted} lifted` : `lifted ${baseLifted} on the base, ${c.lifted} here`;
+    const apart = c.noFunction > 0 ? `; ${c.noFunction} file(s) define no function, not counted` : '';
+    return `asmlift: [sweep] set ${c.set} (${mapMode}): ${c.functions} function(s), ${lifted}${notLifted ? `; not lifted here: ${notLifted}` : ''}${apart}`;
+  });
+}
+
+/** The classes that say the SWEEP failed to hand the decompiler the function — its input's shape, a
+ *  compiler asmlift has no target for, an object it could not cut — as opposed to the decompiler
+ *  declining it. A population made of these measures no decompiler, whatever it compares. A
+ *  `no-function` file is not among them: it is no function at all, so it is kept out of the
+ *  population (`vacuity`) as it is kept out of the counts (`setCounts`). */
+export const STRUCTURAL_CLASSES: readonly RecordClass[] = ['input-shape', 'unit-compiler-unknown', 'unsplit'];
+
+/** At or above this share of one structural class, a population is vacuous. Not 1: a population of
+ *  GNU-as files still holds the odd file the format check calls `unknown` and lets through. */
+export const VACUOUS_SHARE = 0.95;
+
+/** Why ONE tree's records measured nothing, or undefined when they measured something.
+ *
+ *  Over the MEASURED records of one map mode: a record nothing lifted (`unmeasured`) is the refusal
+ *  above's to report (`unmeasuredRefusal`), and `--allow-unmeasured` keeps its meaning — save where
+ *  EVERY record is unmeasured, which is vacuous here whatever that flag says: it keeps the rest of an
+ *  answer, and a sweep with Docker down lifts no mwcc function at all. Otherwise vacuous is:
+ *
+ *  - one structural class (`STRUCTURAL_CLASSES`) holding `VACUOUS_SHARE` of them, or
+ *  - not one record a decompiler ANSWERED — lifted or declined — over a selection of more than one
+ *    function: what is left is structural refusals and throws, in whatever mix. A declined record is
+ *    an answer, the one a round reads when it watches its declined targets' reasons move
+ *    (`--only fcund` selects one row per toolchain, all declined), so a selection the decompiler read
+ *    and declined whole is measured, not vacuous. ONE function that threw is still a question about
+ *    that function, and the throw is its answer.
+ *
+ *  Records written before `cls` existed (an old `--json` side) carry none, and say nothing here. */
+export function vacuity(records: readonly SweepRecord[], mapMode: string): string | undefined {
+  const all = records.filter((r) => r.mapMode === mapMode);
+  // a file defining no function is no function: out of the population whatever its share, and
+  // vacuous only when it is ALL there is (a Splat subtree of rodata beside two functions is not)
+  const mine = all.filter((r) => r.cls !== 'no-function');
+  if (all.length > 0 && mine.length === 0) {
+    return `all ${all.length} file(s) define no function, so no decompiler read them (e.g. ${all[0].id}: ${all[0].reason})`;
+  }
+  const measured = mine.filter((r) => !unmeasured(r) && r.cls !== 'unmeasured');
+  if (measured.length === 0 && mine.length > 0) {
+    // whatever `--allow-unmeasured` says: it keeps the REST of an answer, and here there is none
+    return `all ${mine.length} function(s) were unmeasured — their toolchain is unavailable here or their target would not build — so nothing was lifted`;
+  }
+  if (measured.length === 0 || measured.some((r) => r.cls === undefined)) {
+    return undefined;
+  }
+  for (const cls of STRUCTURAL_CLASSES) {
+    const hit = measured.filter((r) => r.cls === cls);
+    if (hit.length >= VACUOUS_SHARE * measured.length) {
+      const what = `${hit.length} of ${measured.length} function(s) were refused as ${cls}`;
+      return `${what}, so no decompiler read them${hit[0].reason ? ` (e.g. ${hit[0].id}: ${hit[0].reason})` : ''}`;
+    }
+  }
+  if (measured.length > 1 && !measured.some((r) => r.cls === 'lifted' || r.cls === 'decline')) {
+    const threw = measured.filter((r) => r.cls === 'threw').length;
+    return `none of ${measured.length} function(s) was lifted or declined by a decompiler (${threw} threw, the rest were refused structurally)`;
+  }
+  return undefined;
+}
+
+/** Exit 2 when every tree the sweep lifted was vacuous (`vacuity`), naming the cause per tree; a
+ *  comparison where only ONE side lifted nothing is an answer — its moves say so — and is left to
+ *  them. */
+function vacuityRefusal(
+  trees: readonly { name: string; records: readonly SweepRecord[] }[],
+  mapMode: string,
+): number | undefined {
+  const causes = trees.map((t) => ({ name: t.name, cause: vacuity(t.records, mapMode) }));
+  if (causes.some((c) => c.cause === undefined)) {
+    return undefined;
+  }
+  for (const c of causes) {
+    note(`asmlift: [sweep] VACUOUS on ${c.name}: ${c.cause}.`);
+  }
+  const hint = causes.every((c) => c.cause?.includes('were unmeasured'))
+    ? 'Check `which cpp` and the ASMLIFT_* env (round protocol trap #6); mwcc needs Docker.'
+    : causes.every((c) => c.cause?.includes('define no function'))
+      ? "Point --asm-dir at the tree of functions (a Splat project's asm/nonmatchings), not at its data."
+      : '--asm-dir lifts, per file, the function the file is named after. A dtk project is swept with --dtk <project root>, which reads its unit objects; see docs/measurement-discipline.md.';
+  note(`asmlift: [sweep] this sweep measured no decompiler, so its comparison is not an answer — exit 2. ${hint}`);
+  return 2;
 }
 
 export interface RecordMove {
@@ -187,7 +361,14 @@ export function compareSweeps(base: SweepRecord[], head: SweepRecord[]): SweepDi
     if (br === undefined) {
       continue;
     }
-    const fields = FIELDS.filter((f) => br[f] !== hr[f]).map((f) => ({ field: f, from: br[f], to: hr[f] }));
+    // a record written before `cls` existed (an older tree's `--json`) says nothing about what
+    // kind of answer it is, so the two class fields are compared only where BOTH records carry one
+    const classed = br.cls !== undefined && hr.cls !== undefined;
+    const fields = FIELDS.filter((f) => (classed || !CLASS_FIELDS.has(f)) && br[f] !== hr[f]).map((f) => ({
+      field: f,
+      from: br[f],
+      to: hr[f],
+    }));
     if (fields.length > 0) {
       moved.push({ id: hr.id, mapMode: hr.mapMode, fields });
     } else if (unmeasured(hr)) {
@@ -576,9 +757,15 @@ function collectInChild(
  *  each on only when it is non-empty (`sweep-driver.ts`), and `bench run`'s `tierIsFiltered` reads
  *  them the same way, so `--only=` lifts the whole corpus and is whole here too. */
 export function sweepIsWholeCorpus(
-  o: Pick<SweepOptions, 'tiers' | 'only' | 'project' | 'asmDir' | 'compare'>,
+  o: Pick<SweepOptions, 'tiers' | 'only' | 'project' | 'asmDir' | 'dtk' | 'compare'>,
 ): boolean {
-  return o.compare === undefined && !o.only && o.asmDir === undefined && (!o.project || o.tiers.includes('synthetic'));
+  return (
+    o.compare === undefined &&
+    !o.only &&
+    o.asmDir === undefined &&
+    o.dtk === undefined &&
+    (!o.project || o.tiers.includes('synthetic'))
+  );
 }
 
 /** Where `sweepRequest` reads which rows a scoped selection names, each read only when the price
@@ -625,7 +812,7 @@ export function sweepRequest(o: SweepOptions, rows: SweepPriceRows = DEFAULT_PRI
       : 'one lift pass';
   let pass = whole;
   let what = `${passes} over the whole corpus (${gb(pass)})`;
-  if ((o.only || o.project) && o.asmDir === undefined) {
+  if ((o.only || o.project) && o.asmDir === undefined && o.dtk === undefined) {
     const parts: string[] = [];
     let synthetic = 0;
     // `--project` narrows the real tier only (`selectsRow`), so the synthetic tier is read in full
@@ -818,6 +1005,29 @@ export function sweepRefusal(o: SweepOptions): string | undefined {
   if (o.repeat !== undefined && (o.base !== undefined || o.baseDir !== undefined)) {
     return '--repeat asks whether THIS tree agrees with itself; --base asks whether it agrees with another. Run them separately, so a disagreement has one cause.';
   }
+  if (o.dtk !== undefined) {
+    // THE POPULATION NAMES ITS OWN TARGETS: each unit says which compiler and flags build it, and
+    // every flag below that would pick one for it is accepted-then-ignored, refused as such.
+    const clash = [
+      o.asmDir !== undefined && '--asm-dir',
+      o.toolchain !== undefined && '--toolchain',
+      o.asmProject !== undefined && '--asm-project',
+      o.only && '--only',
+      o.project && '--project',
+      // the dtk population is neither tier, so a --tier that narrows to one is ignored here too
+      o.tiers.length !== 2 && `--tier ${o.tiers.join(',')}`,
+    ].filter((x): x is string => typeof x === 'string');
+    if (clash.length > 0) {
+      return `--dtk sweeps every function of the project's unit objects, each at its unit's own compiler and flags from objdiff.json, so it takes no ${clash.join(', ')}.`;
+    }
+    const project = dtkProjectRefusal(o.dtk);
+    if (project !== undefined) {
+      return project;
+    }
+    if (o.fan === true && o.force !== true) {
+      return '--fan over --dtk has no size guard: the limit is read off the committed artifact, which prices dataset rows only. Sweep without --fan, or pass --force.';
+    }
+  }
   if (o.asmDir !== undefined && o.toolchain === undefined) {
     return '--asm-dir needs --toolchain: a .s file does not say which target lifted it.';
   }
@@ -831,6 +1041,17 @@ export function sweepRefusal(o: SweepOptions): string | undefined {
     // Refused HERE rather than left to throw from inside the driver, where an unknown toolchain
     // arrives as a raw node stack on exit 1 — this command's "rows moved" code.
     return `unknown --toolchain ${JSON.stringify(o.toolchain)} — have: ${Object.keys(TOOLCHAINS).join(', ')}`;
+  }
+  if (
+    o.asmDir !== undefined &&
+    o.toolchain !== undefined &&
+    isToolchainId(o.toolchain) &&
+    canonicalFlagsOf(o.toolchain) === undefined
+  ) {
+    // REFUSED BEFORE ANY LIFT. A `.s` file names no flags, so `--asm-dir` lifts every file at the
+    // toolchain's canonical ones — and a real-tier-only build has none (core target.ts): lifting there
+    // throws out of `parseFlags(undefined)` and lands on exit 1, this command's "rows moved" code. These builds compile dtk projects, whose units each name their own flags.
+    return `--toolchain ${o.toolchain} has no canonical flags (it is a real-tier-only build), so a raw .s file gives nothing to lift it at. A dtk project is swept with --dtk <project root>, which reads each unit's own compiler and flags from objdiff.json.`;
   }
   if (o.asmDir !== undefined && !existsSync(o.asmDir)) {
     return `--asm-dir ${o.asmDir} does not exist`;
@@ -900,6 +1121,8 @@ const selectionOf = (o: SweepOptions): SweepSelection => ({
   ...(o.force !== undefined ? { force: o.force } : {}),
   ...(o.overLimit !== undefined ? { overLimit: o.overLimit } : {}),
   ...(o.asmDir !== undefined ? { asmDir: o.asmDir } : {}),
+  // absolute: the base side's driver runs in a child, and its census line names the root it read
+  ...(o.dtk !== undefined ? { dtk: resolve(o.dtk) } : {}),
   ...(o.toolchain !== undefined ? { toolchain: o.toolchain } : {}),
   ...(o.asmProject !== undefined ? { asmProject: o.asmProject } : {}),
 });
@@ -913,7 +1136,7 @@ function overLimitRows(o: SweepOptions): { over: Record<string, number>; unreada
   // `.s` has no recorded count, and printing "`--fan` skips kleod:ProcessInputAndUpdateEntities"
   // over a selection that never iterates a dataset row told a reader a guard had fired when none
   // could. `sweepRefusal` refuses that combination; this keeps the note off the other paths too.
-  if (o.fan !== true || o.force === true || o.asmDir !== undefined) {
+  if (o.fan !== true || o.force === true || o.asmDir !== undefined || o.dtk !== undefined) {
     return { over: {} };
   }
   return fanGuard(o, recordedFans());
@@ -1025,7 +1248,7 @@ export async function sweep(o: SweepOptions): Promise<number> {
       );
       return 2;
     }
-    return reportDiff(compareSweeps(sides[0], sides[1]), `${o.compare[0]} -> ${o.compare[1]}`, o);
+    return reportDiff(compareSweeps(sides[0], sides[1]), `${o.compare[0]} -> ${o.compare[1]}`, o, sides[0], sides[1]);
   }
 
   const { over, unreadable } = overLimitRows(o);
@@ -1047,6 +1270,10 @@ export async function sweep(o: SweepOptions): Promise<number> {
     note(
       `asmlift: [sweep] --asm-dir without --asm-project: there is no symbol map, so the 'harness' map mode IS the 'nomap' map mode here.`,
     );
+  }
+  if (o.dtk !== undefined && o.mapModes.includes('harness')) {
+    // the same disclosure: a unit object carries no project symbol map here, and no context
+    note(`asmlift: [sweep] --dtk: there is no symbol map, so the 'harness' map mode IS the 'nomap' map mode here.`);
   }
   for (const [id, n] of Object.entries(over)) {
     note(
@@ -1145,12 +1372,24 @@ export async function sweep(o: SweepOptions): Promise<number> {
     console.log(
       `asmlift: [sweep] determinism: ${head.length} record(s) × ${o.repeat} run(s) (alternating direction), ${disagreed} disagreement(s)`,
     );
-    return unmeasuredRefusal(un.total, o) ?? (disagreed === 0 ? 0 : 1);
+    const mode = head[0].mapMode;
+    for (const line of setCountLines(head, undefined, mode)) {
+      console.log(line);
+    }
+    return (
+      unmeasuredRefusal(un.total, o) ??
+      vacuityRefusal([{ name: 'this tree', records: head }], mode) ??
+      (disagreed === 0 ? 0 : 1)
+    );
   }
 
   if (baseTree === undefined) {
+    const mode = head[0].mapMode;
+    for (const line of setCountLines(head, undefined, mode)) {
+      console.log(line);
+    }
     console.log(`asmlift: [sweep] ${head.length} record(s); no base given, so nothing was compared`);
-    return unmeasuredRefusal(un.total, o) ?? 0;
+    return unmeasuredRefusal(un.total, o) ?? vacuityRefusal([{ name: 'this tree', records: head }], mode) ?? 0;
   }
 
   const dir = baseTree;
@@ -1161,7 +1400,7 @@ export async function sweep(o: SweepOptions): Promise<number> {
     return 2;
   }
   note(`asmlift: [sweep] base tree: ${base.records.length} record(s) — ${secs(t1)} s`);
-  return reportDiff(compareSweeps(base.records, head), `${dir} -> this tree`, o);
+  return reportDiff(compareSweeps(base.records, head), `${dir} -> this tree`, o, base.records, head);
 }
 
 /** A sweep that could not lift part of its own selection did not answer the question, and exits 2
@@ -1195,7 +1434,13 @@ function unmeasuredRefusal(total: number, o: SweepOptions, moved = 0): number | 
 
 /** Print the comparison. Exit 1 when anything moved, matching `bench diff`'s contract: a
  *  comparison gate that exits 0 whatever it found is a gate nobody can put in a script. */
-function reportDiff(d: SweepDiff, what: string, o: SweepOptions): number {
+function reportDiff(
+  d: SweepDiff,
+  what: string,
+  o: SweepOptions,
+  base: readonly SweepRecord[],
+  head: readonly SweepRecord[],
+): number {
   for (const line of renderDiff(d)) {
     console.log(line);
   }
@@ -1211,5 +1456,27 @@ function reportDiff(d: SweepDiff, what: string, o: SweepOptions): number {
       d.notMeasured > 0 ? `, ${d.notMeasured} NOT MEASURED on either side` : ''
     }`,
   );
-  return unmeasuredRefusal(d.notMeasured, o, moved) ?? (moved === 0 ? 0 : 1);
+  const mode = head[0]?.mapMode ?? base[0]?.mapMode ?? '';
+  for (const line of setCountLines(head, base, mode)) {
+    console.log(line);
+  }
+  const trees = [
+    { name: 'the base tree', records: base },
+    { name: 'this tree', records: head },
+  ];
+  // A SIDE WHOSE RECORDS CARRY NO `cls` (an older tree's `--json`) cannot say whether it was vacuous.
+  // Where nothing moved its records equal the other side's, so the other side answers for both;
+  // where something moved, the moves are the answer.
+  const unclassed = trees.filter((t) => !classified(t.records));
+  if (unclassed.length > 0) {
+    note(
+      `asmlift: [sweep] ${unclassed.map((t) => t.name).join(' and ')}'s records carry no cls (written before sweeps classified their records), so cls and reason were not compared and ${unclassed.length > 1 ? 'their' : 'its'} lifted count is unknown — re-sweep that side for the per-set denominator.`,
+    );
+  }
+  const judged = trees.filter((t) => classified(t.records));
+  return (
+    unmeasuredRefusal(d.notMeasured, o, moved) ??
+    (judged.length > 0 && (unclassed.length === 0 || moved === 0) ? vacuityRefusal(judged, mode) : undefined) ??
+    (moved === 0 ? 0 : 1)
+  );
 }

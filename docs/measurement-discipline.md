@@ -147,6 +147,19 @@ candidate's** alignment, so a different candidate is scored against a different 
   compiler) refused nothing, so the ladder stops at it and the candidate is undecided: falling
   through to a poorer rung would publish a host's bad minute as a score.
 
+- **A sweep's "0 moved" carries a denominator too.** `bench sweep` prints, per population, how many
+  functions it found and how many lifted on each tree; quote that line beside the count. Over three
+  GameCube projects, `--asm-dir` compared "0 moved" while not one function reached a decompiler: dtk
+  writes GNU-as `.s` and the PowerPC frontend reads objdump output. Such a sweep now exits 2
+  (VACUOUS; through `pnpm bench` every non-zero exit arrives as 1, so read the `VACUOUS` line). The PowerPC held-out population is `--dtk <project root>`, which lifts every function
+  of the unit objects at its unit's flags, without a unit context (so it does not answer for the
+  context held-out sets; `docs/bench-cost.md` §1 says why); the MIPS and agbcc projects keep
+  `--asm-dir <tree> --toolchain <id>`, where a file defining no function at all (a Splat data
+  file) is counted apart as `no-function`, never as a function or a decline, while code the
+  sweep did not hand a decompiler — each function of a file whose functions are none named after
+  it, or a label-less function body (sa3's NONMATCH `.inc`) — is counted as `input-shape` functions. The command and
+  its denominators are in `docs/bench-cost.md` §1.
+
 ## 6. Never explain a discrepancy — re-run it
 
 A number that disagrees with this round's own chain is a broken measurement until the Phase 0

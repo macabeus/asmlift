@@ -258,8 +258,10 @@ test('nothing in the shipped sources cuts a row IDENTITY on `:`', () => {
   // A REL row's identity has four `:`-separated segments, so a reader that recovers a row's parts
   // by cutting on `:` is only correct if what it cuts is an ID (three segments, middle a symbol
   // name) — and an id is what all but two of these hold. compile-command's cuts a flag's path
-  // list; homesplit's cuts an L3 leaf token that is no identity at all. A new entry belongs here
-  // only after the same check.
+  // list; homesplit's cuts an L3 leaf token that is no identity at all. sweep.ts `setOf` takes the
+  // FIRST segment only, which is the project on every row id, REL or not, and the population
+  // (`asm`, `dtk`) on a sweep record of a raw file or object. A new entry belongs here only after
+  // the same check.
   //
   // EVERY WAY OF CUTTING, not only `split`: `indexOf`/`lastIndexOf` reach the same first and last
   // segment, and this census claims to be complete. `apps/web/src` is scanned too (it has none
@@ -295,6 +297,7 @@ test('nothing in the shipped sources cuts a row IDENTITY on `:`', () => {
     "apps/benchmark/src/cases/real.ts: `run \\`pnpm bench flags --project ${id.split(':')[0]}\\`, then \\`pnpm bench vendor\\``,",
     "apps/benchmark/src/cases/retired.ts: r.id.split(':').length < 3 ||",
     "apps/benchmark/src/run/sweep.ts: const parts = id.split(':');",
+    "apps/benchmark/src/run/sweep.ts: export const setOf = (id: string): string => id.slice(0, Math.max(0, id.indexOf(':'))) || id;",
     "apps/benchmark/src/run/sweep.ts: pricedProjects.add(id.slice(0, id.indexOf(':')));",
     "packages/bench-schema/src/identity.ts: const head = id.slice(0, id.indexOf(':') + 1);",
     "packages/bench-schema/src/identity.ts: const parts = e.id.split(':');",

@@ -24,7 +24,7 @@ import type { BenchOutput } from '@asmlift/bench-schema';
 import { writeArtifactDir } from '@asmlift/bench-schema/artifact-fs';
 import { processScratchDir } from '@asmlift/cli/scratch';
 import { createHash } from 'node:crypto';
-import { rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -516,6 +516,65 @@ describe('the sweep refusals', () => {
     expect(r).toContain('agbcc');
   });
 
+  it('refuses --asm-dir under a build with no canonical flags before any lift, instead of a parseFlags TypeError', async () => {
+    // lifting these at canonical flags throws in parseFlags(undefined) <- targetFor <- canonicalCodegen,
+    // exit 1 — this command's "rows moved" code.
+    for (const toolchain of ['mwcc_233_163n', 'mwcc_247_107']) {
+      const r = sweepRefusal({ ...ok, asmDir: '/tmp', toolchain });
+      expect(r).toContain(`--toolchain ${toolchain} has no canonical flags`);
+      expect(r).toContain('--dtk <project root>');
+    }
+    expect(sweepRefusal({ ...ok, asmDir: '/tmp', toolchain: 'mwcc_242_81' })).toBeUndefined();
+    const { sweep } = await import('../src/run/sweep');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await sweep({ ...ok, asmDir: '/tmp', toolchain: 'mwcc_233_163n' })).toBe(2);
+    } finally {
+      err.mockRestore();
+    }
+  });
+
+  it('refuses --dtk beside any flag that would pick a target for it, and a root with no objdiff.json', () => {
+    const both = { tiers: ['synthetic', 'real'] as const, mapModes: ['harness'] };
+    const root = processScratchDir('sweep-dtk-refuse-');
+    expect(sweepRefusal({ ...both, dtk: root })).toMatch(/no objdiff\.json there/);
+    writeFileSync(
+      join(root, 'objdiff.json'),
+      JSON.stringify({ units: [{ name: 'main/u', scratch: { platform: 'gc_wii', compiler: 'mwcc_242_81' } }] }),
+    );
+    mkdirSync(join(root, 'build', 'binutils'), { recursive: true });
+    writeFileSync(join(root, 'build', 'binutils', 'powerpc-eabi-objdump'), '');
+    expect(sweepRefusal({ ...both, dtk: root })).toBeUndefined();
+    expect(sweepRefusal({ ...both, dtk: root, toolchain: 'mwcc_242_81' })).toMatch(/takes no --toolchain/);
+    expect(sweepRefusal({ ...both, dtk: root, asmDir: root, only: 'f' })).toMatch(/takes no --asm-dir, --only/);
+    expect(sweepRefusal({ ...both, dtk: root, fan: true })).toMatch(/--fan over --dtk has no size guard/);
+    // the dtk population is neither tier: a --tier that narrows was accepted and then ignored
+    expect(sweepRefusal({ ...ok, dtk: root })).toMatch(/takes no --tier synthetic/);
+    expect(sweepIsWholeCorpus({ ...both, dtk: root })).toBe(false);
+  });
+
+  it('refuses --dtk on an objdiff project that is no GameCube/Wii one, and on one with no PowerPC objdump', async () => {
+    const { dtkProjectRefusal } = await import('../src/run/sweep-dtk');
+    const both = { tiers: ['synthetic', 'real'] as const, mapModes: ['harness'] };
+    // an agbcc project writes an objdiff.json too (Klonoa 2's), and its objects are no PowerPC
+    const gba = processScratchDir('sweep-dtk-gba-');
+    writeFileSync(
+      join(gba, 'objdiff.json'),
+      JSON.stringify({ units: [{ name: 'main', scratch: { platform: 'gba', compiler: 'agbcc' } }] }),
+    );
+    expect(sweepRefusal({ ...both, dtk: gba })).toMatch(/no unit of its objdiff\.json is a gc_wii .* platform gba/);
+    // an unbuilt dtk project: no binutils downloaded, and none named
+    const unbuilt = processScratchDir('sweep-dtk-unbuilt-');
+    writeFileSync(
+      join(unbuilt, 'objdiff.json'),
+      JSON.stringify({ units: [{ name: 'u', scratch: { platform: 'gc_wii' } }] }),
+    );
+    expect(dtkProjectRefusal(unbuilt)).toMatch(/no PowerPC objdump/);
+    // a file that is no objdiff project is refused, never thrown
+    writeFileSync(join(unbuilt, 'objdiff.json'), '{"units":');
+    expect(dtkProjectRefusal(unbuilt)).toMatch(/JSON|Unexpected/);
+  });
+
   it('refuses an --asm-dir that does not exist', () => {
     expect(sweepRefusal({ ...ok, asmDir: '/definitely/no/such/dir', toolchain: 'agbcc' })).toContain('does not exist');
   });
@@ -778,7 +837,13 @@ describe('a sweep that measured nothing is not a clean bill of health', () => {
 
       spy.mockResolvedValue([{ id: 'synthetic:a:mwcc_242_81', mapMode: 'harness', skipped: 'toolchain' }]);
       expect(await sweep({ tiers: ['synthetic'], mapModes: ['harness'] })).toBe(2);
-      // and the machine that genuinely lacks a toolchain (mwcc needs Docker) can still ask
+      // a selection it lifted NONE of is no answer under --allow-unmeasured either: there is no rest
+      expect(await sweep({ tiers: ['synthetic'], mapModes: ['harness'], allowUnmeasured: true })).toBe(2);
+      // and the machine that genuinely lacks a toolchain (mwcc needs Docker) can still ask about the rest
+      spy.mockResolvedValue([
+        { id: 'synthetic:a:mwcc_242_81', mapMode: 'harness', skipped: 'toolchain' },
+        { id: 'synthetic:b:agbcc', mapMode: 'harness', cls: 'lifted' },
+      ]);
       expect(await sweep({ tiers: ['synthetic'], mapModes: ['harness'], allowUnmeasured: true })).toBe(0);
     } finally {
       spy.mockRestore();
@@ -981,5 +1046,480 @@ describe('artifactRowIds reads the row ids without parsing the artifact', () => 
     writeFileSync(join(stale, 'projects', 'old.json'), '{}');
     expect(artifactRowIds(stale)).toBeUndefined();
     expect(artifactRowIds('/no/such/dir')).toBeUndefined();
+  });
+});
+
+describe('each record says what kind of answer it is', () => {
+  // MEASURED DEFECT. A dtk project's `asm/*.s` is GNU-as text, and the PowerPC frontend reads objdump
+  // output, so every such file came back as an annotated stub: `diag` 1, `marks` 1, no reason —
+  // indistinguishable in the record from a function the decompiler read and declined. Three
+  // PowerPC held-out sweeps compared "0 moved" over records like that and measured no decompiler.
+  const GNU_AS = [
+    '.include "macros.inc"',
+    '.section .text, "ax"',
+    '',
+    '.fn f, global',
+    '/* 00 */ blr',
+    '.endfn f',
+    '',
+  ].join('\n');
+  const OBJDUMP = [
+    '',
+    'f.o:     file format elf32-powerpc',
+    '',
+    '',
+    'Disassembly of section .text:',
+    '',
+    '00000000 <f>:',
+    '   0:\tblr',
+    '',
+  ].join('\n');
+
+  it('classes a GNU-as .s handed to an objdump frontend as input-shape, and an objdump listing as lifted', async () => {
+    const { collect } = await import('../src/run/sweep-driver');
+    const { REPO_ROOT } = await import('../src/config');
+    const root = processScratchDir('sweep-cls-');
+    writeFileSync(join(root, 'f.s'), GNU_AS);
+    const shape = await collect(REPO_ROOT, { tiers: [], mapModes: ['nomap'], asmDir: root, toolchain: 'mwcc_242_81' });
+    expect(shape).toHaveLength(1);
+    expect(shape[0]).toMatchObject({ cls: 'input-shape', diag: 1 });
+    expect(shape[0].reason).toMatch(/^cannot lift: input looks like GNU-as assembly text/);
+
+    rmSync(join(root, 'f.s'));
+    writeFileSync(join(root, 'f.s'), OBJDUMP);
+    const lifted = await collect(REPO_ROOT, { tiers: [], mapModes: ['nomap'], asmDir: root, toolchain: 'mwcc_242_81' });
+    expect(lifted[0]).toMatchObject({ cls: 'lifted', diag: 0, marks: 0 });
+    expect(lifted[0].reason).toBeUndefined();
+  });
+
+  it('tells a frontend that never saw the function from a decompiler that declined it', async () => {
+    const { liftClass } = await import('../src/run/sweep-driver');
+    expect(liftClass([], 0)).toBe('lifted');
+    expect(liftClass([{ reason: "symbol 'g' not found in the disassembly (symbols present: f)" }], 1)).toBe(
+      'input-shape',
+    );
+    expect(liftClass([{ reason: 'cannot lift: input looks like GNU-as assembly text (…)' }], 1)).toBe('input-shape');
+    expect(liftClass([{ reason: 'unsupported instruction: psq_l' }], 1)).toBe('decline');
+    // a marker with no diagnostic is still not a clean lift
+    expect(liftClass([], 1)).toBe('decline');
+  });
+
+  it('compares the class and the reason, so a decline whose text moved is named', () => {
+    expect(FIELDS).toContain('cls');
+    expect(FIELDS).toContain('reason');
+    const d = compareSweeps(
+      [rec({ id: 'x', mapMode: 'nomap', cls: 'decline', reason: 'a' })],
+      [rec({ id: 'x', mapMode: 'nomap', cls: 'decline', reason: 'b' })],
+    );
+    expect(d.moved[0].fields).toEqual([{ field: 'reason', from: 'a', to: 'b' }]);
+  });
+});
+
+describe('a sweep that measured no decompiler is refused, and says what it found', () => {
+  const GNU_AS = (f: string) =>
+    ['.section .text, "ax"', `.fn ${f}, global`, '/* 00 */ blr', `.endfn ${f}`, ''].join('\n');
+  const OBJDUMP = (f: string) =>
+    [
+      '',
+      `${f}.o:     file format elf32-powerpc`,
+      '',
+      '',
+      'Disassembly of section .text:',
+      '',
+      `00000000 <${f}>:`,
+      '   0:\tblr',
+      '',
+    ].join('\n');
+  const tree = (files: Record<string, string>): string => {
+    const root = processScratchDir('sweep-vacuous-');
+    for (const [name, text] of Object.entries(files)) {
+      writeFileSync(join(root, name), text);
+    }
+    return root;
+  };
+  const ppc = (asmDir: string): SweepOptions => ({ tiers: [], mapModes: ['nomap'], asmDir, toolchain: 'mwcc_242_81' });
+
+  it('exits 2 over a tree of dtk GNU-as text, which no PowerPC frontend reads', async () => {
+    // the shape of `bench sweep --asm-dir <dtk project>/build/<ver>/asm`: every record an input-shape
+    // stub on both trees, "0 moved", and nothing measured
+    const { sweep } = await import('../src/run/sweep');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await sweep(ppc(tree({ 'a.s': GNU_AS('a'), 'b.s': GNU_AS('b'), 'c.s': GNU_AS('c') })))).toBe(2);
+      expect(err.mock.calls.flat().join('\n')).toMatch(
+        /VACUOUS on this tree: 3 of 3 function\(s\) were refused as input-shape/,
+      );
+      expect(out.mock.calls.flat().join('\n')).toMatch(
+        /set asm \(nomap\): 3 function\(s\), 0 lifted; not lifted here: input-shape 3/,
+      );
+    } finally {
+      err.mockRestore();
+      out.mockRestore();
+    }
+  });
+
+  it('passes a mixed tree, where the decompiler read most of what it was handed', async () => {
+    const { sweep } = await import('../src/run/sweep');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const mixed = tree({ 'a.s': GNU_AS('a'), 'b.s': OBJDUMP('b'), 'c.s': OBJDUMP('c') });
+      expect(await sweep(ppc(mixed))).toBe(0);
+      expect(out.mock.calls.flat().join('\n')).toMatch(/3 function\(s\), 2 lifted; not lifted here: input-shape 1/);
+    } finally {
+      err.mockRestore();
+      out.mockRestore();
+    }
+  });
+
+  // Splat's shapes, as mp3 and sbk2 write them: a data file under asm/data, and a rodata-only file
+  // under nonmatchings that the MIPS frontend refuses with words a PowerPC-written table never knew
+  const SPLAT_DATA = [
+    '.include "macro.inc"',
+    '',
+    '.section .data, "wa"',
+    '',
+    '/* Generated by spimdisasm 1.42.2 */',
+    '',
+  ];
+  const SPLAT_RODATA = (d: string) => [
+    '.section .rodata',
+    '',
+    `nonmatching ${d}`,
+    '',
+    `dlabel ${d}`,
+    '    /* A794C 800A6D4C */ .short 0x3202',
+    `enddlabel ${d}`,
+    '',
+  ];
+  const SPLAT_FN = (f: string) => [
+    `nonmatching ${f}, 0x8`,
+    '',
+    `glabel ${f}`,
+    '    /* 0 80000000 03E00008 */  jr $ra',
+    '    /* 4 80000004 00000000 */   nop',
+    `endlabel ${f}`,
+    '',
+  ];
+  const mips = (asmDir: string): SweepOptions => ({ tiers: [], mapModes: ['nomap'], asmDir, toolchain: 'gcc2.7.2' });
+
+  it('exits 2 over a tree of Splat data files, which hold no function, and decides it from structure', async () => {
+    // the shape of `--asm-dir marioparty3/asm/data` (276 files, no function), whose MIPS frontend
+    // refusals read like decompiler declines
+    const { sweep } = await import('../src/run/sweep');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const data = tree({
+        '471D0.data.s': SPLAT_DATA.join('\n'),
+        '6B050.rodata.s': SPLAT_DATA.join('\n'),
+        'D_800A6D4C_A794C.s': SPLAT_RODATA('D_800A6D4C_A794C').join('\n'),
+      });
+      expect(await sweep(mips(data))).toBe(2);
+      expect(err.mock.calls.flat().join('\n')).toMatch(/VACUOUS on this tree: all 3 file\(s\) define no function/);
+      expect(err.mock.calls.flat().join('\n')).toMatch(/Point --asm-dir at the tree of functions/);
+      expect(out.mock.calls.flat().join('\n')).toMatch(
+        /set asm \(nomap\): 0 function\(s\), 0 lifted; 3 file\(s\) define no function, not counted/,
+      );
+    } finally {
+      err.mockRestore();
+      out.mockRestore();
+    }
+  });
+
+  it('counts a Splat tree’s data files apart from its functions, and never lifts them', async () => {
+    const { collect } = await import('../src/run/sweep-driver');
+    const { REPO_ROOT } = await import('../src/config');
+    const { setCounts } = await import('../src/run/sweep');
+    const root = tree({
+      'func_80000000.s': SPLAT_FN('func_80000000').join('\n'),
+      'D_800A6D4C_A794C.s': SPLAT_RODATA('D_800A6D4C_A794C').join('\n'),
+    });
+    const recs = await collect(REPO_ROOT, mips(root));
+    const data = recs.find((r) => r.id === 'asm:D_800A6D4C_A794C.s')!;
+    expect(data).toMatchObject({ cls: 'no-function' });
+    expect(data.src).toBeUndefined();
+    expect(data.reason).toMatch(/defines no function \(/);
+    expect(recs.find((r) => r.id === 'asm:func_80000000.s')!.cls).not.toBe('no-function');
+    expect(setCounts(recs, 'nomap')[0]).toMatchObject({ functions: 1, noFunction: 1 });
+  });
+
+  it('counts a file of functions none named after it as an input-shape function, not as no function', async () => {
+    // mp3's asm/2.0L/gu/mtxidentf.s holds `glabel guMtxIdentF`; a dtk unit's .s holds many `.fn`
+    const { collect } = await import('../src/run/sweep-driver');
+    const { REPO_ROOT } = await import('../src/config');
+    const { setCounts } = await import('../src/run/sweep');
+    const root = tree({
+      'mtxidentf.s': SPLAT_FN('guMtxIdentF').join('\n'),
+      'D_800A6D4C_A794C.s': SPLAT_RODATA('D_800A6D4C_A794C').join('\n'),
+    });
+    const recs = await collect(REPO_ROOT, mips(root));
+    const misnamed = recs.find((r) => r.id === 'asm:mtxidentf.s#guMtxIdentF')!;
+    expect(misnamed).toMatchObject({ cls: 'input-shape' });
+    expect(misnamed.reason).toMatch(/defines function\(s\) guMtxIdentF, none named mtxidentf/);
+    expect(setCounts(recs, 'nomap')[0]).toMatchObject({ functions: 1, noFunction: 1 });
+  });
+
+  it('counts each function of a file none of whose functions is named after it', async () => {
+    // af's asm/jp/nonmatchings holds files of many glabels named otherwise
+    const { collect } = await import('../src/run/sweep-driver');
+    const { REPO_ROOT } = await import('../src/config');
+    const { setCounts } = await import('../src/run/sweep');
+    const root = tree({ 'many.s': [...SPLAT_FN('func_80000000'), ...SPLAT_FN('func_80000010')].join('\n') });
+    const recs = await collect(REPO_ROOT, mips(root));
+    expect(recs.map((r) => r.id)).toEqual(['asm:many.s#func_80000000', 'asm:many.s#func_80000010']);
+    expect(setCounts(recs, 'nomap')[0]).toMatchObject({ functions: 2, noFunction: 0 });
+  });
+
+  // sa3's asm/non_matching/**/*.inc: a NONMATCH function body, instructions with no label at all
+  const LABELLESS_BODY = '.syntax unified\n.text\n\tpush {r4, lr}\n\tmov r4, r0\n\tpop {r4}\n\tpop {r0}\n\tbx r0\n';
+
+  it('counts a label-less function body as an input-shape function, and a tree of them is vacuous', async () => {
+    const { collect } = await import('../src/run/sweep-driver');
+    const { REPO_ROOT } = await import('../src/config');
+    const { sweep, setCounts } = await import('../src/run/sweep');
+    const agbcc = (asmDir: string): SweepOptions => ({ ...mips(asmDir), toolchain: 'agbcc' });
+    const recs = await collect(REPO_ROOT, agbcc(tree({ 'EngineInit.inc': LABELLESS_BODY })));
+    expect(recs[0]).toMatchObject({ id: 'asm:EngineInit.inc', cls: 'input-shape' });
+    expect(recs[0].reason).toMatch(/holds instructions but no function label/);
+    expect(setCounts(recs, 'nomap')[0]).toMatchObject({ functions: 1, noFunction: 0 });
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 20; i++) {
+      files[`EngineInit_${i}.inc`] = LABELLESS_BODY;
+    }
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await sweep(agbcc(tree(files)))).toBe(2);
+      const said = err.mock.calls.flat().join('\n');
+      expect(said).toMatch(/20 of 20 function\(s\) were refused as input-shape/);
+      expect(said).not.toMatch(/define no function/);
+    } finally {
+      err.mockRestore();
+      out.mockRestore();
+    }
+  });
+
+  it('knows code from a text section of data words, header bytes or symbol aliases', async () => {
+    const { holdsCode } = await import('../src/run/sweep-driver');
+    expect(holdsCode(LABELLESS_BODY)).toBe(true);
+    // af asm/jp/code/720F70.s: spimdisasm data words in .text
+    expect(holdsCode('.section .text, "ax"\nnonmatching D_80\ndlabel D_80\n    /* 0 80 3400 */ .word 0x3400\n')).toBe(
+      false,
+    );
+    // klonoa-eod's rom_header.s and thumb_aliases.s
+    expect(holdsCode('.text\n@ GBA ROM Header\n_08000000:\n\t.byte 0x2E, 0x00\n')).toBe(false);
+    expect(holdsCode('.text\n.thumb\n.global f\n.set f, 0x08016EEC | 1\n')).toBe(false);
+    // no text section: Splat rodata
+    expect(holdsCode(SPLAT_RODATA('D_80').join('\n'))).toBe(false);
+  });
+
+  it('measures a Splat subtree of two functions beside a hundred rodata files, and sends a dtk unit tree to --dtk', async () => {
+    // mp3 asm/nonmatchings/overlays/meschk: 2 functions, 101 rodata D_*.s files
+    const { sweep } = await import('../src/run/sweep');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const files: Record<string, string> = {
+        'func_80000000.s': SPLAT_FN('func_80000000').join('\n'),
+        'func_80000010.s': SPLAT_FN('func_80000010').join('\n'),
+      };
+      for (let i = 0; i < 101; i++) {
+        files[`D_8010${i}.s`] = SPLAT_RODATA(`D_8010${i}`).join('\n');
+      }
+      expect(await sweep(mips(tree(files)))).not.toBe(2);
+      expect(err.mock.calls.flat().join('\n')).not.toMatch(/VACUOUS/);
+      expect(out.mock.calls.flat().join('\n')).toMatch(
+        /set asm \(nomap\): 2 function\(s\).*101 file\(s\) define no function/,
+      );
+      err.mockClear();
+      // `--asm-dir` over a dtk build/<ver>/asm: unit files of many `.fn`, none named after its file
+      const unit = (fns: string[]) =>
+        fns.map((f) => `.fn ${f}, global\n/* 0 0 4E 80 00 20 */\tblr\n.endfn ${f}\n`).join('\n');
+      const dtk = tree({ 'abort_exit.s': unit(['exit', 'abort']), 'ctype.s': unit(['tolower']), 'data.s': '.data\n' });
+      expect(await sweep({ ...mips(dtk), toolchain: 'mwcc_242_81' })).toBe(2);
+      const said = err.mock.calls.flat().join('\n');
+      expect(said).toMatch(/3 of 3 function\(s\) were refused as input-shape/);
+      expect(said).toMatch(/swept with --dtk <project root>/);
+      expect(said).not.toMatch(/Point --asm-dir at the tree of functions/);
+    } finally {
+      err.mockRestore();
+      out.mockRestore();
+    }
+  });
+
+  it('knows a function label in every format --asm-dir reads, and a data label from one', async () => {
+    const { definesFunction } = await import('../src/run/sweep-driver');
+    expect(definesFunction(SPLAT_FN('func_8000').join('\n'), 'func_8000')).toBe(true);
+    expect(definesFunction(GNU_AS('a'), 'a')).toBe(true);
+    expect(definesFunction('.thumb\n\tthumb_func_start sub_0802\nsub_0802: @ 0802\n', 'sub_0802')).toBe(true);
+    expect(definesFunction('\tarm_func_start f\n', 'f')).toBe(true);
+    expect(definesFunction('\t.ent f\n', 'f')).toBe(true);
+    expect(definesFunction('f:\n\tbx lr\n', 'f')).toBe(true);
+    expect(definesFunction('00000000 <f>:\n   0:\tblr\n', 'f')).toBe(true);
+    // a data label, a name that only prefixes another, a mention that defines nothing
+    expect(definesFunction(SPLAT_RODATA('D_80').join('\n'), 'D_80')).toBe(false);
+    expect(definesFunction(SPLAT_FN('func_80001').join('\n'), 'func_8000')).toBe(false);
+    expect(definesFunction('\tjal func_8000\n', 'func_8000')).toBe(false);
+    expect(definesFunction(SPLAT_DATA.join('\n'), '471D0.data')).toBe(false);
+    // a regex metacharacter in a file's name is a literal
+    expect(definesFunction('glabel a.b\n', 'a.b')).toBe(true);
+    expect(definesFunction('glabel axb\n', 'a.b')).toBe(false);
+  });
+
+  it('keeps a no-function file out of the population, and is vacuous only when every file is one', async () => {
+    const { vacuity } = await import('../src/run/sweep');
+    const r = (id: string, cls: SweepRecord['cls']): SweepRecord => ({ id, mapMode: 'nomap', cls, reason: 'x' });
+    const data = Array.from({ length: 101 }, (_, i) => r(`asm:D_${i}.s`, 'no-function'));
+    expect(vacuity([r('asm:a', 'lifted'), r('asm:b', 'decline'), ...data], 'nomap')).toBeUndefined();
+    expect(vacuity(data, 'nomap')).toMatch(/^all 101 file\(s\) define no function/);
+  });
+
+  it('reads one tree at a time, over the measured records of one map mode', async () => {
+    const { vacuity } = await import('../src/run/sweep');
+    const r = (id: string, cls: SweepRecord['cls'], mapMode = 'nomap'): SweepRecord => ({ id, mapMode, cls });
+    // nothing a decompiler answered, over a population: throws and structural refusals in any mix
+    expect(vacuity([r('asm:a', 'threw'), r('asm:b', 'threw')], 'nomap')).toMatch(
+      /^none of 2 function\(s\) was lifted or declined by a decompiler \(2 threw/,
+    );
+    expect(vacuity([r('dtk:u:a', 'unsplit'), r('dtk:u:b', 'unit-compiler-unknown')], 'nomap')).toMatch(
+      /^none of 2 function\(s\) was lifted or declined by a decompiler \(0 threw/,
+    );
+    // a DECLINE is an answer: `--only fcund` selects one row per toolchain, every one declined, and a
+    // round watching its declined targets' reasons move reads exactly that selection
+    expect(vacuity([r('fcund:ido7.1', 'decline'), r('fcund:mwcc_242_81', 'decline')], 'nomap')).toBeUndefined();
+    expect(vacuity([r('asm:a', 'decline'), r('asm:b', 'threw')], 'nomap')).toBeUndefined();
+    // ONE function that threw is a question about that function, and the throw is its answer
+    expect(vacuity([r('kleod:f:agbcc', 'threw')], 'nomap')).toBeUndefined();
+    // a record nothing lifted is the unmeasured refusal's, so --allow-unmeasured keeps its meaning
+    // beside records that were measured…
+    const unmeasuredRec: SweepRecord = { id: 'x:a:agbcc', mapMode: 'nomap', skipped: 'toolchain', cls: 'unmeasured' };
+    expect(vacuity([unmeasuredRec, r('x:b:agbcc', 'lifted')], 'nomap')).toBeUndefined();
+    // …and a sweep in which EVERY record was unmeasured lifted nothing, whatever that flag says
+    expect(vacuity([unmeasuredRec], 'nomap')).toMatch(/^all 1 function\(s\) were unmeasured/);
+    expect(vacuity([{ id: 'x:a:agbcc', mapMode: 'nomap', skipped: 'build' }], 'nomap')).toMatch(/were unmeasured/);
+    // a refused compiler counts as structural, like a refused input
+    const refused = Array.from({ length: 20 }, (_, i) => r(`dtk:u:f${i}`, 'unit-compiler-unknown'));
+    expect(vacuity(refused, 'nomap')).toMatch(/^20 of 20 function\(s\) were refused as unit-compiler-unknown/);
+    expect(vacuity([...refused.slice(1), r('dtk:u:g', 'lifted')], 'nomap')).toMatch(/19 of 20/);
+    expect(vacuity([...refused.slice(2), r('dtk:u:g', 'lifted'), r('dtk:u:h', 'lifted')], 'nomap')).toBeUndefined();
+    // the other map mode's records are not this one's
+    expect(
+      vacuity([r('asm:a', 'decline'), r('asm:b', 'decline'), r('asm:a', 'lifted', 'harness')], 'harness'),
+    ).toBeUndefined();
+    // an old --json side carries no class and says nothing
+    expect(
+      vacuity(
+        [
+          { id: 'asm:a', mapMode: 'nomap', diag: 1 },
+          { id: 'asm:b', mapMode: 'nomap', diag: 1 },
+        ],
+        'nomap',
+      ),
+    ).toBeUndefined();
+  });
+
+  it('counts per population, and names the base beside this tree', async () => {
+    const { setCountLines } = await import('../src/run/sweep');
+    const head: SweepRecord[] = [
+      { id: 'kleod:f:agbcc', mapMode: 'harness', cls: 'lifted' },
+      { id: 'kleod:g:agbcc', mapMode: 'harness', cls: 'decline' },
+      { id: 'kleod:g:agbcc', mapMode: 'nomap', cls: 'decline' },
+      { id: 'sa3:h:agbcc', mapMode: 'harness', cls: 'lifted' },
+    ];
+    const base: SweepRecord[] = [{ id: 'kleod:f:agbcc', mapMode: 'harness', cls: 'decline' }];
+    expect(setCountLines(head, base, 'harness')).toEqual([
+      'asmlift: [sweep] set kleod (harness): 2 function(s), lifted 0 on the base, 1 here; not lifted here: decline 1',
+      'asmlift: [sweep] set sa3 (harness): 1 function(s), lifted 0 on the base, 1 here',
+    ]);
+    // a base an older tree's --json wrote carries no cls: its lifted count is unknown, not 0
+    expect(setCountLines(head, [{ id: 'kleod:f:agbcc', mapMode: 'harness', diag: 0 }], 'harness')[0]).toBe(
+      'asmlift: [sweep] set kleod (harness): 2 function(s), lifted unknown (its records carry no cls) on the base, 1 here; not lifted here: decline 1',
+    );
+  });
+
+  it('exits 2 when every record was unmeasured, even under --allow-unmeasured', async () => {
+    const { sweep } = await import('../src/run/sweep');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const root = processScratchDir('sweep-all-unmeasured-');
+      const side = (name: string): string => {
+        const f = join(root, name);
+        const recs: SweepRecord[] = ['f', 'g'].map((s) => ({
+          id: `dtk:main/u:${s}`,
+          mapMode: 'nomap',
+          skipped: 'toolchain',
+          cls: 'unmeasured',
+        }));
+        writeFileSync(f, JSON.stringify(recs));
+        return f;
+      };
+      const opts = { tiers: [], mapModes: ['nomap'], compare: [side('a.json'), side('b.json')] } as SweepOptions;
+      expect(await sweep(opts)).toBe(2);
+      expect(await sweep({ ...opts, allowUnmeasured: true })).toBe(2);
+      expect(err.mock.calls.flat().join('\n')).toMatch(/VACUOUS on this tree: all 2 function\(s\) were unmeasured/);
+    } finally {
+      err.mockRestore();
+      out.mockRestore();
+    }
+  });
+});
+
+describe('a --compare side written before records carried cls', () => {
+  // `--json` in both trees, then `--compare`, is the recommended split, and the base tree is often
+  // one that predates `cls`/`reason`: every record moved `cls - -> lifted`, 6,786 of 6,786.
+  const old = (id: string, src: string): SweepRecord => ({
+    id,
+    mapMode: 'nomap',
+    asm: 'a',
+    opts: 'o',
+    src,
+    len: 1,
+    diag: 0,
+    marks: 0,
+  });
+  const cur = (id: string, src: string, cls: SweepRecord['cls'], reason?: string): SweepRecord => ({
+    ...old(id, src),
+    cls,
+    ...(reason !== undefined ? { reason } : {}),
+  });
+
+  it('compares cls and reason only where both records carry them', () => {
+    const d = compareSweeps(
+      [old('p:f:t', 's'), old('p:g:t', 's')],
+      [cur('p:f:t', 's', 'lifted'), cur('p:g:t', 't', 'decline', 'x')],
+    );
+    expect(d.same).toBe(1);
+    expect(d.moved).toEqual([{ id: 'p:g:t', mapMode: 'nomap', fields: [{ field: 'src', from: 's', to: 't' }] }]);
+  });
+
+  it('exits 0 over an old base that equals the head, and still refuses a vacuous head it equals', async () => {
+    const { sweep } = await import('../src/run/sweep');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const root = processScratchDir('sweep-old-json-');
+      const write = (name: string, recs: SweepRecord[]): string => {
+        writeFileSync(join(root, name), JSON.stringify(recs));
+        return join(root, name);
+      };
+      const cmp = (a: string, b: string) => ({ tiers: [], mapModes: ['nomap'], compare: [a, b] }) as SweepOptions;
+      const base = write('base.json', [old('p:f:t', 's'), old('p:g:t', 's')]);
+      expect(
+        await sweep(cmp(base, write('head.json', [cur('p:f:t', 's', 'lifted'), cur('p:g:t', 's', 'decline', 'x')]))),
+      ).toBe(0);
+      expect(err.mock.calls.flat().join('\n')).toMatch(/the base tree's records carry no cls/);
+      expect(out.mock.calls.flat().join('\n')).toMatch(/0 record\(s\) moved, 0 base-only, 0 head-only, 2 identical/);
+      // nothing moved, so the old base was exactly as vacuous as the head
+      const shape = 'cannot lift: input looks like GNU-as assembly text';
+      const vac = write('vac.json', [cur('p:f:t', 's', 'input-shape', shape), cur('p:g:t', 's', 'input-shape', shape)]);
+      expect(await sweep(cmp(base, vac))).toBe(2);
+      expect(err.mock.calls.flat().join('\n')).toMatch(/VACUOUS on this tree: 2 of 2/);
+    } finally {
+      err.mockRestore();
+      out.mockRestore();
+    }
   });
 });

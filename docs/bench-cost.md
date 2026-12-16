@@ -122,7 +122,92 @@ main && echo clean`.** An empty selection — a typo'd `--only`/`--project`/`--a
   shell, or its target unbuildable) exits 2 naming the count: with `ASMLIFT_AGBCC` unset, the
   command used to report 618 of 1,620 synthetic records as "identical" and exit 0. On a wired
   machine the whole corpus sweeps with **0 of 2,124** records unmeasured, so the refusal costs a
-  correct setup nothing; `--allow-unmeasured` is for a machine that genuinely lacks a toolchain.
+  correct setup nothing; `--allow-unmeasured` is for a machine that genuinely lacks a toolchain,
+  and keeps the REST of an answer: a sweep in which every record was unmeasured (mwcc with Docker
+  down) is vacuous whatever that flag says, and exits 2.
+
+  **A third: a VACUOUS sweep.** Each record says what kind of answer it is (`cls`: lifted,
+  input-shape, decline, threw, unit-compiler-unknown, unsplit, unmeasured, no-function) and why
+  (`reason`), and each sweep prints one line per population — functions found, lifted on the base
+  and here, the rest by class. An `--asm-dir` file that defines no function (no
+  `glabel`/`.fn`/`thumb_func_start`/`arm_func_start`/`.ent` line or label: a Splat data or
+  rodata file) is decided from the file's structure, never lifted, and counted apart as
+  `no-function`, not as a function, and kept out of the population the vacuity test reads: a
+  subtree of two functions beside 101 rodata files (mp3 `overlays/meschk`) is measured. A file
+  whose functions are none named after it (mp3's `gu/mtxidentf.s` holds `guMtxIdentF`, 33 such in
+  mp3 and 1 in sbk2; every unit `.s` of a dtk `build/<ver>/asm`) is code the sweep did not hand a
+  decompiler, so each function in it is counted as an `input-shape` function (`<file>#<name>`), and
+  so is a label-less function body: sa3's 186 NONMATCH `asm/non_matching/**.inc`, which, counted
+  apart as no function, let `--asm-dir sa3/asm` pass at exit 0 on the one record a frontend
+  answered (a crash on `rom_footer.s`), and now exit 2. Before, the MIPS frontend's refusals of such files read as
+  decompiler declines, so `--asm-dir marioparty3/asm/data` (276 files, no function) passed at
+  exit 0 and mp3's denominator counted 2,211 non-functions. When no decompiler answered on any
+  tree — not one record lifted or declined, over more than one function — or 95% of the measured
+  records on every tree share one structural refusal, or every file defines no function, it exits
+  2 naming the cause. A selection the decompiler read and declined whole is an
+  answer and exits as any other (`--only fcund` is one declined row per toolchain). The codes are
+  the node process's: `pnpm bench` reports every non-zero exit of its script as 1, this command's
+  "rows moved" code, so a script that must tell a refusal from a move runs the command `bench`
+  names in package.json, or reads the `VACUOUS` line. A `--compare` side an older tree's `--json`
+  wrote carries no `cls`: the two class fields are compared only where both records carry them,
+  and that side's lifted count prints as unknown, so re-sweep it for the denominator. Before
+  this, `--asm-dir build/<ver>/asm` over a GameCube (dtk) project compared "0 moved" at exit 0:
+  dtk writes one GNU-as `.s` per unit, the PowerPC frontend reads objdump output, and every record
+  was an input-shape stub on both trees, over pikmin, ac-decomp and marioparty4 alike.
+
+  **The PowerPC held-out population is `--dtk <project root>`.** It reads `objdiff.json`,
+  disassembles every unit object with the project's own binutils (`build/binutils`, 2.42, never
+  `ASMLIFT_PPC_OBJDUMP`: the asmData dump runs that name inside the asmlift-ppc image, where a host
+  path fails and every lift silently reads no relocations; the image's 2.40 lists the same text
+  save `mftb`, which only 2.42 decodes), reads a multi-`.text` object one
+  code section at a time, slices each function as the CLI does for `--name`, and lifts it at its
+  unit's compiler and flags through the tree's own `rankOptionsFor`. Where that slice is not the
+  symbol's extent — a split object's alignment zeros after a function, or a global label inside
+  one — the census line counts it, and a decline there is recorded `unsplit`, not as the
+  decompiler's. A function whose name the CLI refuses as `--name` (a C++ template instance,
+  `size__7Parm<f>Fv`, whose C would not compile) is recorded `input-shape` with the CLI's reason,
+  never lifted. A unit compiler asmlift has
+  no target for is counted, never mapped; `--asm-dir` under a build with no canonical flags
+  (`mwcc_233_163n`, `mwcc_247_107`) is refused, where it used to die in `parseFlags`. `--dtk` on
+  a project none of whose units is `gc_wii` (an agbcc project's `objdiff.json`), on one with no
+  PowerPC objdump (unbuilt: no `build/binutils`), or beside a `--tier` that narrows, is refused
+  at exit 2 before anything is lifted. The
+  held-out gate is `pnpm bench sweep --base origin/main --dtk apps/benchmark/checkouts/<project>`,
+  and it is PLAIN: no unit context is read, so it does not cover the context held-out sets the
+  FPU lanes' declared-precision rule reads. Not for want of a file: a unit's `.ctx` is one ninja
+  step (`ninja build/<ver>/src/<unit>.ctx`, objdiff's `ctx_path`, built by `tools/decompctx.py`
+  with no compiler). But that file is the unit's SOURCE with its includes inlined: unpreprocessed,
+  and holding the body of every function the sweep lifts, which the real tier's leakage rule
+  withholds from a lift (`asIfUndecompiled`; a row's vendored context is preprocessed with the
+  row's own body removed). A context sweep needs, per function, that unit's context preprocessed
+  at its flags with the function's own definition removed — the vendored contexts are that for
+  the row functions only, and the real tier (`bench run`) reads them. Until such a mode exists, a
+  context held-out set is a hand rig, named in the round's PR. Measured **2026-12-16** at `50c1fb2d`'s core, one
+  side, under the heavy lock (`pnpm -s bench sweep --dtk apps/benchmark/checkouts/<p>`):
+
+  | project     | functions | lifted | declined | unsplit | name the CLI refuses | no target for the unit's compiler | wall  | peak RSS |
+  | ----------- | --------- | ------ | -------- | ------- | -------------------- | --------------------------------- | ----- | -------- |
+  | pikmin      | 8,068     | 2,430  | 4,325    | 75      | 326                  | 912                               | 87 s  | 0.94 GB  |
+  | marioparty4 | 10,986    | 4,022  | 6,572    | 7       | 0                    | 385                               | 157 s | 0.96 GB  |
+  | ac-decomp   | 20,283    | 9,357  | 10,600   | 93      | 17                   | 216                               | 381 s | 1.28 GB  |
+
+  The name column is C++ template instances (`input-shape`): before they were refused, 136 of
+  pikmin's and 10 of ac-decomp's were counted lifted, as C that does not compile. Wall and peak are
+  the cold-cache first measurement; warm, the three sweeps took 53 s, 115 s and 246 s.
+  The splat and agbcc sets by `--asm-dir`, same day and core, functions / lifted / declined / files
+  defining no function: marioparty3 (`asm`, gcc2.7.2, nomap) 10,131 / 3,997 / 6,061 / 2,178, the
+  other 73 functions `input-shape` (in 33 files whose functions are named otherwise); snowboardkids2
+  (`asm`, gcc2.7.2kmc) 2,760 / 2,163 / 596 / 386, 1 `input-shape`; af (`asm/jp/nonmatchings`, ido7.1,
+  `--asm-project af`) 6,804 / 2,898 / 3,906 / 2; kl2dct (`asm/nonmatchings`, agbcc) 511 / 402 / 109 / 0.
+  Every function-holding record of mp3 and sbk2 is identical to the sweep before files were
+  classed, so the class moved no lift.
+
+  ac-decomp's 177 multi-section objects hold 10,905 of those functions, every one read. The unsplit
+  column is the slices that are not their symbol's extent and declined, exactly as the CLI declines
+  them: alignment zeros after the function (pikmin 75, ac-decomp 84) or a label inside it (mp4 7,
+  ac-decomp 9: `OSDisableInterrupts`, the runtime's `__save_gpr` family, the exception vectors).
+  `--base origin/main` over pikmin: the base side 88.1 s with a cold dump cache, this tree 53.4 s,
+  `0 record(s) moved … 16136 identical`.
 
   **How far back `--base` reaches: `85f81116` (2026-09-09).** The driver loads nine harness modules
   out of the tree under test, and the newest of them by creation date is
@@ -4936,7 +5021,7 @@ earlier, while the four compile workers are alive, and that second's reading mov
 the workers have got when the sampler looks.
 
 **A whole-corpus `bench sweep` takes a sweep record in the register**, so a full bench refuses to
-start beside one, and it refuses to start beside a full bench. Only `--only`, `--asm-dir`, or
+start beside one, and it refuses to start beside a full bench. Only `--only`, `--asm-dir`, `--dtk`, or
 `--project` with `--tier real` scope a sweep: `--project` narrows the real tier alone, so with the
 synthetic tier swept (the default) it lifts every synthetic row too, and is whole for this rule. A
 scoped sweep takes a job record, as above. A sweep record never blocks an edit: `bench in-flight`
