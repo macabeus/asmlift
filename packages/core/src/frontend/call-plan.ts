@@ -1597,9 +1597,13 @@ export function callDeclarations(
           }
           return true;
         };
-        const unproven = target.argRegs
-          .slice(floor, argc)
-          .filter((r, k, counted) => k === counted.length - 1 || holes.skippable.has(r))
+        // The count walks through calls, and the trim cuts it back below the first register a call
+        // destroyed on every path (`trimClobberedCallArgs`; one it kept would be a stale read, which
+        // refuses): only the registers below that one are proven.
+        const counted = target.argRegs.slice(floor, argc);
+        const kept = counted.findIndex(destroyed);
+        const unproven = (kept < 0 ? counted : counted.slice(0, kept))
+          .filter((r, k, run) => k === run.length - 1 || holes.skippable.has(r))
           .find((r) => !writtenForCall(r));
         if (unproven !== undefined) {
           fail(
