@@ -122,7 +122,9 @@ main && echo clean`.** An empty selection — a typo'd `--only`/`--project`/`--a
   shell, or its target unbuildable) exits 2 naming the count: with `ASMLIFT_AGBCC` unset, the
   command used to report 618 of 1,620 synthetic records as "identical" and exit 0. On a wired
   machine the whole corpus sweeps with **0 of 2,124** records unmeasured, so the refusal costs a
-  correct setup nothing; `--allow-unmeasured` is for a machine that genuinely lacks a toolchain.
+  correct setup nothing; `--allow-unmeasured` is for a machine that genuinely lacks a toolchain,
+  and keeps the REST of an answer: a sweep in which every record was unmeasured (mwcc with Docker
+  down) is vacuous whatever that flag says, and exits 2.
 
   **A third: a VACUOUS sweep.** Each record says what kind of answer it is (`cls`: lifted,
   input-shape, decline, threw, unit-compiler-unknown, unsplit, unmeasured) and why (`reason`), and
@@ -133,7 +135,9 @@ main && echo clean`.** An empty selection — a typo'd `--only`/`--project`/`--a
   answer and exits as any other (`--only fcund` is one declined row per toolchain). The codes are
   the node process's: `pnpm bench` reports every non-zero exit of its script as 1, this command's
   "rows moved" code, so a script that must tell a refusal from a move runs the command `bench`
-  names in package.json, or reads the `VACUOUS` line. Before
+  names in package.json, or reads the `VACUOUS` line. A `--compare` side an older tree's `--json`
+  wrote carries no `cls`: the two class fields are compared only where both records carry them,
+  and that side's lifted count prints as unknown, so re-sweep it for the denominator. Before
   this, `--asm-dir build/<ver>/asm` over a GameCube (dtk) project compared "0 moved" at exit 0:
   dtk writes one GNU-as `.s` per unit, the PowerPC frontend reads objdump output, and every record
   was an input-shape stub on both trees, over pikmin, ac-decomp and marioparty4 alike.

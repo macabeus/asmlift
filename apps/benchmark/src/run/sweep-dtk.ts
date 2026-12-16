@@ -36,6 +36,8 @@ export interface UnitEntry {
   compiler?: string;
   /** the flags, as the build spells them (one shell string) */
   cflags?: string;
+  /** decomp.me's name for the platform (`gc_wii`) */
+  platform?: string;
 }
 
 /** Every unit of the project at `root`, in `objdiff.json` order, read by the CLI's own reader
@@ -56,6 +58,7 @@ export function readDtkUnits(root: string): UnitEntry[] {
             ...(typeof o.target_path === 'string' ? { targetPath: o.target_path } : {}),
             ...(typeof o.scratch?.compiler === 'string' ? { compiler: o.scratch.compiler } : {}),
             ...(typeof o.scratch?.c_flags === 'string' ? { cflags: o.scratch.c_flags } : {}),
+            ...(typeof o.scratch?.platform === 'string' ? { platform: o.scratch.platform } : {}),
           },
         ],
   );
@@ -78,6 +81,34 @@ export function unitFlags(u: UnitEntry, isToolchain: (id: string) => boolean): U
     ? { kind: 'known', toolchain: u.compiler, cflags: u.cflags }
     : { kind: 'unknown', compiler: u.compiler };
 }
+
+/** decomp.me's platform for the GameCube and Wii, the one a `--dtk` sweep reads: its objects are
+ *  disassembled by a PowerPC objdump and lifted by a CodeWarrior target. */
+export const DTK_PLATFORM = 'gc_wii';
+
+/** Why `--dtk <root>` cannot be swept, before anything is lifted; undefined when it can. Refused
+ *  rather than thrown from the driver, where a raw stack lands on exit 1, this command's "rows moved"
+ *  code: a root with no readable `objdiff.json`, a project none of whose units is a GameCube/Wii
+ *  one (an agbcc project's `objdiff.json` reads as well as a dtk one's, and its objects are no
+ *  PowerPC), and a project with no PowerPC objdump to disassemble its objects with. */
+export function dtkProjectRefusal(root: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  let units: UnitEntry[];
+  try {
+    units = readDtkUnits(root);
+  } catch (e) {
+    return firstLineOf(e);
+  }
+  if (!units.some((u) => u.platform === DTK_PLATFORM)) {
+    const platforms = [...new Set(units.map((u) => u.platform ?? '(none)'))].join(', ');
+    return `--dtk ${root}: no unit of its objdiff.json is a ${DTK_PLATFORM} (GameCube/Wii) one — its units name platform ${platforms || '(no units)'}. --dtk sweeps a decomp-toolkit PowerPC project; another project is swept with --asm-dir, or as dataset rows.`;
+  }
+  if (dtkObjdump(root, env) === undefined) {
+    return `--dtk ${root}: no PowerPC objdump — the project has no build/binutils/powerpc-eabi-objdump, which its configure.py and a first ninja build download, and ASMLIFT_PPC_OBJDUMP is unset`;
+  }
+  return undefined;
+}
+
+const firstLineOf = (e: unknown): string => String(e instanceof Error ? e.message : e).split('\n')[0];
 
 /** One function symbol of an object: its name, and the index of the code section defining it. */
 export interface ObjFunction {

@@ -70,6 +70,7 @@ import { TOOLCHAINS } from '../toolchains';
 import { type AdmissionRequest, PEAK_BYTES } from './admission';
 import { estimatedScoreTime, recordedRankRates, secondsPerCandidate } from './price';
 import { MAP_MODES, type RecordClass, type SweepSelection, TREE_MODULES } from './sweep-driver';
+import { dtkProjectRefusal } from './sweep-dtk';
 
 /** One row, one map mode, in one tree. Every field is a fact a hand rig recorded, and the set is
  *  closed on purpose: a sweep whose payload each round extends is a rig with a stable filename,
@@ -152,6 +153,18 @@ export const FIELDS = [
   'skipped',
 ] as const;
 
+/** The fields a record carries only since sweeps classify their records (`cls`). Compared only
+ *  between two records that both carry `cls`: `--compare` of a JSON an older tree wrote against one
+ *  this tree wrote otherwise moved every record (`cls - -> lifted`) — 6,786 of 6,786 over 60
+ *  Animal Crossing units — and nothing in the decompiler had moved. */
+const CLASS_FIELDS: ReadonlySet<string> = new Set(['cls', 'reason']);
+
+/** Whether a record set says what kind of answer each of its records is: false for one an older
+ *  tree's `--json` wrote, whose records carry no `cls`. An unmeasured record is classed by its
+ *  `skipped` on either tree. */
+export const classified = (records: readonly SweepRecord[]): boolean =>
+  records.every((r) => r.cls !== undefined || unmeasured(r));
+
 /** A record for which NOTHING was lifted: the row's toolchain is unavailable here, or its target
  *  would not build. `fan-limit` is deliberately not one of these — that row WAS lifted, the guard
  *  announced itself by name before paying, and only its enumeration is missing. */
@@ -216,7 +229,11 @@ export function setCountLines(
       .map(([k, n]) => `${k} ${n}`)
       .join(', ');
     const b = baseBySet.get(c.set);
-    const lifted = base === undefined ? `${c.lifted} lifted` : `lifted ${b?.lifted ?? 0} on the base, ${c.lifted} here`;
+    // a base whose records carry no `cls` (an older tree's `--json`) has no lifted count to print,
+    // and "lifted 0 on the base" would say its decompiler lifted nothing
+    const baseLifted =
+      b !== undefined && (b.byClass.unclassed ?? 0) > 0 ? 'unknown (its records carry no cls)' : `${b?.lifted ?? 0}`;
+    const lifted = base === undefined ? `${c.lifted} lifted` : `lifted ${baseLifted} on the base, ${c.lifted} here`;
     return `asmlift: [sweep] set ${c.set} (${mapMode}): ${c.functions} function(s), ${lifted}${notLifted ? `; not lifted here: ${notLifted}` : ''}`;
   });
 }
@@ -233,7 +250,9 @@ export const VACUOUS_SHARE = 0.95;
 /** Why ONE tree's records measured nothing, or undefined when they measured something.
  *
  *  Over the MEASURED records of one map mode: a record nothing lifted (`unmeasured`) is the refusal
- *  above's to report (`unmeasuredRefusal`), and `--allow-unmeasured` keeps its meaning. Vacuous is:
+ *  above's to report (`unmeasuredRefusal`), and `--allow-unmeasured` keeps its meaning — save where
+ *  EVERY record is unmeasured, which is vacuous here whatever that flag says: it keeps the rest of an
+ *  answer, and a sweep with Docker down lifts no mwcc function at all. Otherwise vacuous is:
  *
  *  - one structural class (`STRUCTURAL_CLASSES`) holding `VACUOUS_SHARE` of them, or
  *  - not one record a decompiler ANSWERED — lifted or declined — over a selection of more than one
@@ -245,7 +264,12 @@ export const VACUOUS_SHARE = 0.95;
  *
  *  Records written before `cls` existed (an old `--json` side) carry none, and say nothing here. */
 export function vacuity(records: readonly SweepRecord[], mapMode: string): string | undefined {
-  const measured = records.filter((r) => r.mapMode === mapMode && !unmeasured(r) && r.cls !== 'unmeasured');
+  const mine = records.filter((r) => r.mapMode === mapMode);
+  const measured = mine.filter((r) => !unmeasured(r) && r.cls !== 'unmeasured');
+  if (measured.length === 0 && mine.length > 0) {
+    // whatever `--allow-unmeasured` says: it keeps the REST of an answer, and here there is none
+    return `all ${mine.length} function(s) were unmeasured — their toolchain is unavailable here or their target would not build — so nothing was lifted`;
+  }
   if (measured.length === 0 || measured.some((r) => r.cls === undefined)) {
     return undefined;
   }
@@ -278,9 +302,10 @@ function vacuityRefusal(
   for (const c of causes) {
     note(`asmlift: [sweep] VACUOUS on ${c.name}: ${c.cause}.`);
   }
-  note(
-    'asmlift: [sweep] this sweep measured no decompiler, so its comparison is not an answer — exit 2. A dtk project is swept with --dtk <project root>, which reads its unit objects; see docs/measurement-discipline.md.',
-  );
+  const hint = causes.every((c) => c.cause?.includes('were unmeasured'))
+    ? 'Check `which cpp` and the ASMLIFT_* env (round protocol trap #6); mwcc needs Docker.'
+    : 'A dtk project is swept with --dtk <project root>, which reads its unit objects; see docs/measurement-discipline.md.';
+  note(`asmlift: [sweep] this sweep measured no decompiler, so its comparison is not an answer — exit 2. ${hint}`);
   return 2;
 }
 
@@ -319,7 +344,14 @@ export function compareSweeps(base: SweepRecord[], head: SweepRecord[]): SweepDi
     if (br === undefined) {
       continue;
     }
-    const fields = FIELDS.filter((f) => br[f] !== hr[f]).map((f) => ({ field: f, from: br[f], to: hr[f] }));
+    // a record written before `cls` existed (an older tree's `--json`) says nothing about what
+    // kind of answer it is, so the two class fields are compared only where BOTH records carry one
+    const classed = br.cls !== undefined && hr.cls !== undefined;
+    const fields = FIELDS.filter((f) => (classed || !CLASS_FIELDS.has(f)) && br[f] !== hr[f]).map((f) => ({
+      field: f,
+      from: br[f],
+      to: hr[f],
+    }));
     if (fields.length > 0) {
       moved.push({ id: hr.id, mapMode: hr.mapMode, fields });
     } else if (unmeasured(hr)) {
@@ -965,12 +997,15 @@ export function sweepRefusal(o: SweepOptions): string | undefined {
       o.asmProject !== undefined && '--asm-project',
       o.only && '--only',
       o.project && '--project',
+      // the dtk population is neither tier, so a --tier that narrows to one is ignored here too
+      o.tiers.length !== 2 && `--tier ${o.tiers.join(',')}`,
     ].filter((x): x is string => typeof x === 'string');
     if (clash.length > 0) {
-      return `--dtk reads every unit's own compiler and flags from the project's objdiff.json, so it takes no ${clash.join(', ')}.`;
+      return `--dtk sweeps every function of the project's unit objects, each at its unit's own compiler and flags from objdiff.json, so it takes no ${clash.join(', ')}.`;
     }
-    if (!existsSync(join(o.dtk, 'objdiff.json'))) {
-      return `--dtk ${o.dtk}: no objdiff.json there — point it at a dtk project's root, where configure.py writes one`;
+    const project = dtkProjectRefusal(o.dtk);
+    if (project !== undefined) {
+      return project;
     }
     if (o.fan === true && o.force !== true) {
       return '--fan over --dtk has no size guard: the limit is read off the committed artifact, which prices dataset rows only. Sweep without --fan, or pass --force.';
@@ -1409,15 +1444,23 @@ function reportDiff(
   for (const line of setCountLines(head, base, mode)) {
     console.log(line);
   }
+  const trees = [
+    { name: 'the base tree', records: base },
+    { name: 'this tree', records: head },
+  ];
+  // A SIDE WHOSE RECORDS CARRY NO `cls` (an older tree's `--json`) cannot say whether it was vacuous.
+  // Where nothing moved its records equal the other side's, so the other side answers for both;
+  // where something moved, the moves are the answer.
+  const unclassed = trees.filter((t) => !classified(t.records));
+  if (unclassed.length > 0) {
+    note(
+      `asmlift: [sweep] ${unclassed.map((t) => t.name).join(' and ')}'s records carry no cls (written before sweeps classified their records), so cls and reason were not compared and ${unclassed.length > 1 ? 'their' : 'its'} lifted count is unknown — re-sweep that side for the per-set denominator.`,
+    );
+  }
+  const judged = trees.filter((t) => classified(t.records));
   return (
     unmeasuredRefusal(d.notMeasured, o, moved) ??
-    vacuityRefusal(
-      [
-        { name: 'the base tree', records: base },
-        { name: 'this tree', records: head },
-      ],
-      mode,
-    ) ??
+    (judged.length > 0 && (unclassed.length === 0 || moved === 0) ? vacuityRefusal(judged, mode) : undefined) ??
     (moved === 0 ? 0 : 1)
   );
 }

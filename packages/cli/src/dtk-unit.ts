@@ -43,7 +43,7 @@ export type DtkLookup =
 interface ObjdiffUnit {
   name?: unknown;
   target_path?: unknown;
-  scratch?: { compiler?: unknown; c_flags?: unknown };
+  scratch?: { compiler?: unknown; c_flags?: unknown; platform?: unknown };
 }
 
 /** The `objdiff.json` beside a `decomp.yaml`, or undefined when there is none. Throws on a file that is
