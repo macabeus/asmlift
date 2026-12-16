@@ -29,7 +29,7 @@ import { type Prototypes, declaresVoidReturn, ownReturnWidth, wordsOf } from '..
 import type { ContextGlobals } from '../proto-context';
 import type { SymbolMap } from '../symbols';
 import { O32_REGISTER_ALIASES, type TargetDescription } from '../target';
-import { type AsmData, readJumpTable, readU32, textRelocAt } from './asmdata';
+import { type AsmData, type ConstantBits, readAnonymousConstant, readJumpTable, readU32, textRelocAt } from './asmdata';
 import { callDeclarations } from './call-plan';
 import { asksCalleeBody } from './callee-body';
 import {
@@ -53,6 +53,7 @@ import {
   argumentDemands,
   callFpAccess,
   carryFloatHome,
+  constantLiteral,
   declaredArgumentPrecisions,
   declaredPrecision,
   declaredReturnPrecision,
@@ -397,6 +398,10 @@ const STACK_ARGS_AT = 16;
 /** Every load whose last operand is `off(base)`: integer, unaligned and FPU
  *  (`outgoing-area-probes.test.ts` classifies every memory mnemonic of the committed probes against it). */
 export const MIPS_FRAME_LOAD = /^(lb|lbu|lh|lhu|lw|lwl|lwr|lwu|ll|ld|ldl|ldr|lwc1|ldc1)$/;
+// Every store: integer, unaligned, conditional and FPU.
+const MIPS_STORE = /^(sb|sh|sw|swl|swr|sc|sd|sdl|sdr|swc1|sdc1)$/;
+// An FPU register token naming an ODD register, which holds a word or a double's other half.
+const isOddFpr = (tok: string) => MIPS_FP_REG.test(tok) && mipsEvenFpKey(tok) === null;
 // SSA-variable name for the stack slot at a constant `sp`-offset. Distinct namespace from the
 // register names (which are alphabetic / `$N`), so it never collides with a real register var.
 const stackSlot = stackSlotKey; // shared spelling: frontend/ssa.ts
@@ -3261,12 +3266,73 @@ function liftOnce(
     // A FLOAT LOAD MAY READ A COMPILER'S LITERAL, which is no C object: every load's address is asked
     // of the gate once every block is filled (frontend/fpu.ts `refuseFloatLiteralReads`, which says
     // why), so an address a loop carries is read with its back edge in place.
-    const fpAddress = (ins: Instr, bytes: number, key: string): { base: Value; off: number } => {
+    /** A FLOAT LOAD OF A COMPILER'S LITERAL, as the `fconst` its bytes spell (frontend/fpu.ts
+     *  `constantLiteral`, which PowerPC's pool entry shares), or undefined where the address names no
+     *  literal and the load stays memory under `refuseFloatLiteralReads`. IDO 7.1 loads `0.1f` (a
+     *  single whose low half is nonzero) and every double literal from an anonymous `.rodata` entry
+     *  by the section symbol, one entry per use (`lui at,%hi(.rodata); lwc1 $f4,%lo(.rodata)(at)`),
+     *  and gcc 2.7.2 and KMC every double literal (COMPILED at canonical flags). So the entry's bytes
+     *  ARE the constant the source wrote. It is one where all of these hold:
+     *   - the `%lo` completes a CONSTANT address under one symbol (`g` is that symbol's `gaddr`, no
+     *     index added between the halves), the section's own symbol, at an offset no named symbol
+     *     covers (frontend/asmdata.ts `readAnonymousConstant`: gcc reads a global `const float gk`
+     *     through a `.rodata` relocation the symbol `gk` covers);
+     *   - nothing in this function stores through a relocation against that symbol;
+     *   - a single's destination is no half of a register pair another `lwc1` fills: a double moved
+     *     as two words (`lwc1 $f5,%lo(.rodata)`; `lwc1 $f4,%lo(.rodata+4)`, IDO below `-mips2`) is
+     *     no single, and its word halves keep the refusal;
+     *   - a single's compiler pools single literals at all (`compilerBehaviors.poolsSingleLiterals`):
+     *     gcc 2.7.2 and KMC build every one with `mtc1`, so a single they load is a source object.
+     *  Past those, the entry IS a literal, and what refuses it is named: bytes the object does not
+     *  hand over whole and unrelocated (`readConstant`), a precision or a value no literal spells
+     *  (`constantLiteral`). */
+    const rodataLiteral = (
+      ins: Instr,
+      g: { base: Value; off: number },
+      bytes: 4 | 8,
+      accessType: IrType,
+    ): Value | undefined => {
+      const def = ops.find((o) => o.results[0] === g.base);
+      if (def?.opcode !== 'gaddr' || asmData === undefined) {
+        return undefined;
+      }
+      const sym = def.attrs.sym as string;
+      const read: ConstantBits | undefined = readAnonymousConstant(asmData, sym, g.off, bytes);
+      if (
+        read === undefined ||
+        instrs.some((o) => o.reloc?.sym === sym && MIPS_STORE.test(o.mnemonic)) ||
+        (bytes === 4 && instrs.some((o) => o.mnemonic === 'lwc1' && isOddFpr(o.ops[0] ?? '')))
+      ) {
+        return undefined;
+      }
+      const at = `${site(ins)} loads the anonymous constant at ${sym}+0x${g.off.toString(16)}`;
+      if (bytes === 4 && target.compilerBehaviors.poolsSingleLiterals !== true) {
+        throw new FrontendUnsupportedError(
+          `${at}: this compiler never loads a single literal from memory, so the word is a source object, which is not modelled`,
+        );
+      }
+      const literal = constantLiteral(accessType, bytes, read, target.compilerBehaviors);
+      if ('refused' in literal) {
+        throw new FrontendUnsupportedError(`${at}, ${literal.refused}`);
+      }
+      ops.push(literal.op);
+      return literal.op.results[0];
+    };
+    const fpAddress = (
+      ins: Instr,
+      bytes: 4 | 8,
+      key: string,
+      accessType: IrType,
+    ): { base: Value; off: number } | { literal: Value } => {
       const mem = ins.ops[1] ?? '';
       const load = FP_MEMORY[ins.mnemonic].kind === 'load';
       const g = globalBase(ins, mem);
       if (g) {
         if (load) {
+          const literal = rodataLiteral(ins, g, bytes, accessType);
+          if (literal !== undefined) {
+            return { literal };
+          }
           literalReads.push({ site: site(ins), address: g.base });
         }
         return g;
@@ -3335,10 +3401,15 @@ function liftOnce(
         }
         return;
       }
-      const { base, off } = fpAddress(ins, m.bytes, key);
-      const access = { kind: m.kind, mnemonic: ins.mnemonic, bytes: m.bytes, base, off };
       // typed value by value, an access is of its own precision, and a store of the other refuses
       const accessType = mixed ? widthType(m.width) : fpType!;
+      const at = fpAddress(ins, m.bytes, key, accessType);
+      if ('literal' in at) {
+        write(key, at.literal);
+        return;
+      }
+      const { base, off } = at;
+      const access = { kind: m.kind, mnemonic: ins.mnemonic, bytes: m.bytes, base, off };
       if (m.kind === 'store') {
         ops.push(fpMemoryOp(name, accessType, { ...access, value: read(key) }));
         return;

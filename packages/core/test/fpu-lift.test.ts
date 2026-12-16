@@ -2041,6 +2041,7 @@ describe('singleLiteral says why a word is no literal', () => {
 
 describe('constantLiteral reads a float load of a read-only constant as the literal its bytes spell', () => {
   const MWCC = PPC_MWCC.compilerBehaviors;
+  const { roundTripsDoubleLiterals: _measured, ...UNMEASURED } = MWCC;
   test.each([
     [
       'a double load in a single function',
@@ -2074,7 +2075,7 @@ describe('constantLiteral reads a float load of a read-only constant as the lite
       T.f64(),
       8,
       { bits: '3ff0000000000000' },
-      MIPS_IDO.compilerBehaviors,
+      UNMEASURED,
       /not measured to read a double literal's spelling back/,
     ],
   ] as const)('%s refuses', (_what, fpType, bytes, read, behaviors, why) => {
@@ -2227,21 +2228,83 @@ describe('MIPS: the float loads and stores', () => {
     );
   });
 
-  // A `%lo` FLOAT LOAD FROM WHERE A COMPILER KEEPS ITS LITERALS refuses. IDO 7.1's
-  // `float k(float a){ return a * 2.7f; }` loads the literal from the `.rodata` section symbol; a
-  // Splat tree names the same word with a plain `D_` name no symbol table places.
-  test('a float loaded from .rodata, or from a symbol no table places, may be a literal and refuses', () => {
-    const k = '   0:\tlui\tat,0x0\n   4:\tlwc1\t$f4,0(at)\n   8:\tjr\tra\n   c:\tmul.s\t$f0,$f12,$f4\n';
-    const asmData = parseAsmData(
-      '',
+  // A `%lo` FLOAT LOAD OF A COMPILER'S LITERAL is the `fconst` its bytes spell (frontend/mips.ts
+  // `rodataLiteral`). IDO 7.1's `float k(float a){ return a * 0.1f; }` loads the literal from an
+  // anonymous `.rodata` entry by the section symbol (COMPILED, `-mips2 -O2 -G0`), and gcc 2.7.2's and
+  // KMC's `double d(double a){ return a * 1.1; }` the double the same way.
+  const K = '   0:\tlui\tat,0x0\n   4:\tlwc1\t$f4,0(at)\n   8:\tjr\tra\n   c:\tmul.s\t$f0,$f12,$f4\n';
+  const D = '   0:\tlui\tat,0x0\n   4:\tldc1\t$f4,0(at)\n   8:\tjr\tra\n   c:\tmul.d\t$f0,$f12,$f4\n';
+  const rodataOf = (fn: string, words: string | undefined, symbols: string[] = [], relocs: string[] = []) =>
+    parseAsmData(
+      words === undefined ? '' : `Contents of section .rodata:\n 0000 ${words}  ................\n`,
       'RELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n' +
-        '00000000 R_MIPS_HI16       .rodata\n00000004 R_MIPS_LO16       .rodata\n',
-      'SYMBOL TABLE:\n00000000 l    d  .rodata\t00000010 .rodata\n00000000 g     F .text\t00000010 k\n',
+        '00000000 R_MIPS_HI16       .rodata\n00000004 R_MIPS_LO16       .rodata\n' +
+        (relocs.length === 0
+          ? ''
+          : `RELOCATION RECORDS FOR [.rodata]:\nOFFSET   TYPE              VALUE\n${relocs.join('\n')}\n`),
+      [
+        'SYMBOL TABLE:',
+        '00000000 l    d  .rodata\t00000010 .rodata',
+        `00000000 g     F .text\t00000010 ${fn}`,
+        ...symbols,
+      ].join('\n'),
       true,
     );
-    expect(() => mipsAt('k', k, MIPS_IDO, { asmData })).toThrow(
-      /'lwc1' at 0x4 loads a float from the section '\.rodata': it may be a compiler's float literal/,
+  test('a float or double loaded from an anonymous .rodata entry is the literal its bytes spell', () => {
+    const proto = (fn: string, t: 'float' | 'double') => ({ prototypes: { [fn]: { returns: t, params: [t] } } });
+    expect(mipsAt('k', K, MIPS_IDO, { asmData: rodataOf('k', '3dcccccd 00000000') })).toBe(
+      'float k(float a0) {\n    return a0 * 0.1f;\n}\n',
     );
+    for (const target of [MIPS_IDO, MIPS_GCC]) {
+      expect(mipsAt('d', D, target, { ...proto('d', 'double'), asmData: rodataOf('d', '3ff19999 9999999a') })).toBe(
+        'double d(double a0) {\n    return a0 * 1.1;\n}\n',
+      );
+      // every MIPS compiler here reads a denormal double literal back (`roundTripsDoubleLiterals`)
+      expect(mipsAt('d', D, target, { ...proto('d', 'double'), asmData: rodataOf('d', '00000000 00000001') })).toBe(
+        'double d(double a0) {\n    return a0 * 5e-324;\n}\n',
+      );
+    }
+  });
+
+  test('a literal load whose bytes, compiler or value spell no literal refuses, naming why', () => {
+    const lit = /'lwc1' at 0x4 loads the anonymous constant at \.rodata\+0x0/;
+    expect(() => mipsAt('k', K, MIPS_IDO, { asmData: rodataOf('k', undefined) })).toThrow(
+      /\.rodata\+0x0, which lies in '\.rodata', whose bytes are not in the object data/,
+    );
+    expect(() =>
+      mipsAt('k', K, MIPS_IDO, { asmData: rodataOf('k', '3dcccccd', [], ['00000000 R_MIPS_32         gx']) }),
+    ).toThrow(/holds a relocation against 'gx'/);
+    expect(() => mipsAt('k', K, MIPS_IDO, { asmData: rodataOf('k', '7fc00000') })).toThrow(
+      /bits 0x7fc00000 are a NaN or an infinity/,
+    );
+    // gcc 2.7.2 and KMC build every single literal with `mtc1` (`poolsSingleLiterals`)
+    expect(() => mipsAt('k', K, MIPS_GCC, { asmData: rodataOf('k', '3dcccccd') })).toThrow(lit);
+    expect(() => mipsAt('k', K, MIPS_GCC, { asmData: rodataOf('k', '3dcccccd') })).toThrow(
+      /never loads a single literal from memory/,
+    );
+  });
+
+  // A NAMED OBJECT AT THE ADDRESS IS THE SOURCE'S, NOT A LITERAL: gcc 2.7.2 reads a global
+  // `const float gk` through a `.rodata` relocation the symbol `gk` covers (COMPILED). Such a load,
+  // one in a function that stores through the same symbol, and a Splat name no table places keep the
+  // literal refusal.
+  test('a float loaded from .rodata under a named symbol, or from a symbol no table places, refuses', () => {
+    const refusal = /'lwc1' at 0x4 loads a float from the section '\.rodata': it may be a compiler's float literal/;
+    for (const symbol of ['00000000 g     O .rodata\t00000004 gk', '00000000 l     O .rodata\t00000000 lbl']) {
+      expect(() => mipsAt('k', K, MIPS_IDO, { asmData: rodataOf('k', '3dcccccd', [symbol]) })).toThrow(refusal);
+    }
+    const stores = K.replace('   8:\tjr\tra\n', '   8:\tsw\tzero,0(at)\n   c:\tjr\tra\n').replace(
+      '   c:\tmul.s',
+      '  10:\tmul.s',
+    );
+    const storeData = parseAsmData(
+      'Contents of section .rodata:\n 0000 3dcccccd  ....\n',
+      'RELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n' +
+        '00000000 R_MIPS_HI16       .rodata\n00000004 R_MIPS_LO16       .rodata\n00000008 R_MIPS_LO16       .rodata\n',
+      'SYMBOL TABLE:\n00000000 l    d  .rodata\t00000010 .rodata\n00000000 g     F .text\t00000014 k\n',
+      true,
+    );
+    expect(() => mipsAt('k', stores, MIPS_IDO, { asmData: storeData })).toThrow(/'lwc1' at 0x4 loads a float from/);
     const lit = splat('kl', [
       'lui         $at, %hi(D_80001000)',
       'lwc1        $ft0, %lo(D_80001000)($at)',

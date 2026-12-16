@@ -221,9 +221,8 @@ export type ConstantBits = { bits: string } | { refused: string };
 
 /** THE BYTES OF A CONSTANT, read out of the object: the `bytes` (4 or 8) at `offset` of `section`, in
  *  the object's byte order. ISA-neutral: a frontend locates the constant (PowerPC by its pool
- *  symbol, `readConstantSymbol`; a MIPS `.rodata` literal, which frontend/fpu.ts
- *  `refuseFloatLiteralReads` still refuses, would be by a section-relative `%lo`), and this answers
- *  what it holds.
+ *  symbol, `readConstantSymbol`; a MIPS `.rodata` literal by its section symbol's `%lo`,
+ *  `readAnonymousConstant`), and this answers what it holds.
  *  Fail-closed, so a value it returns is the one the program reads:
  *   - the section is read-only data (`READ_ONLY_DATA_SECTIONS`), and its bytes are in hand; a section
  *     `dataSectionKind` does not place refuses as unknown, not as writable;
@@ -255,6 +254,32 @@ export function readConstant(ad: AsmData, section: string, offset: number, bytes
   }
   // the high word is the first in a big-endian object and the second in a little-endian one
   return { bits: ad.bigEndian ? word(0) + word(4) : word(4) + word(0) };
+}
+
+/** THE CONSTANT AT `off` BYTES PAST A READ-ONLY SECTION'S OWN SYMBOL, where no named symbol covers
+ *  it: an anonymous entry, which is where a compiler puts the literal it loads (IDO 7.1 loads `0.1f`
+ *  and every double literal from `.rodata` by the section symbol, gcc 2.7.2 and KMC a double
+ *  literal; COMPILED, frontend/mips.ts `rodataLiteral`). Undefined where the address is no such
+ *  entry, and the read is not this reader's to answer:
+ *   - `sym` is no section's own symbol (a section symbol is listed in its own section, or, absent
+ *     from the table, is spelled as a section is);
+ *   - a symbol with a name of its own covers a byte of the access, or sits inside it: gcc 2.7.2
+ *     reads a global `const float gk` by a `.rodata` relocation the symbol `gk` covers, and that is
+ *     the source's object, not a literal. A zero-sized symbol counts as covering its one byte.
+ *  Otherwise the bytes are `readConstant`'s answer, which refuses a writable section, bytes not in
+ *  hand, an access past the section and a relocation inside the entry. */
+export function readAnonymousConstant(ad: AsmData, sym: string, off: number, bytes: 4 | 8): ConstantBits | undefined {
+  const s = ad.symbols.get(sym);
+  if (s === undefined ? !sym.startsWith('.') : s.section !== sym) {
+    return undefined;
+  }
+  const at = (s?.value ?? 0) + off;
+  for (const [name, t] of ad.symbols) {
+    if (name !== t.section && t.section === sym && t.value < at + bytes && at < t.value + Math.max(t.size, 1)) {
+      return undefined;
+    }
+  }
+  return readConstant(ad, sym, at, bytes);
 }
 
 /** The constant a symbol names, read whole: the symbol must be in the object's table and exactly
