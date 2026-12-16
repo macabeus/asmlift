@@ -408,8 +408,8 @@ single where it moves one in (`frontend/mips.ts` `movedInPrecision`), so
 `float sg(int x){ return x > 0 ? 1.0f : 0.0f; }` lifts; a double literal still refuses, because
 its high word goes into the odd register of the pair (`mtc1 zero,$f1`), which the frontend does
 not model. A word read of the register (`mfc1`, `cvt.s.w`) still finds the word. Rows: `flit1`,
-`flitz`, `flitk`, `flitsel` on the three MIPS toolchains (`flitk` declines on IDO, whose `0.1f`
-is a `.rodata` literal).
+`flitz`, `flitk`, `flitsel` on the three MIPS toolchains (IDO loads `flitk`'s `0.1f` from `.rodata`,
+read as the literal it is: **A float or double literal on MIPS is a read-only entry**, below).
 
 With the literal, the floats of `af:get_percent` reach compares (`1.0f` is compared AND returned), so
 no value at a return is computed only to be returned, and the row has no declaration of its own. The
@@ -427,8 +427,7 @@ of it; a call writes the home with no such work, so a return it reaches answers 
 $f0,$f14`, the write read by the compare, so it proves nothing and the twin returning `p` stays one
 object with it. IDO's is `jr ra; mov.s $f0,$f12` and lifts. Row: `fretcmp` (IDO lifts, KMC and
 gcc 2.7.2 decline). Still declined: `af:limiter` and `af:never_zero`, whose `$f0` write is read by a
-compare on the way to a return; the IDO `.rodata` single (`lwc1 %lo(RO_FLT_*)`, 0 bench rows), which
-the load and store decode below refuses by its section; and the double literal's word pair
+compare on the way to a return; and the double literal's word pair
 (`mtc1 zero,$f1; mtc1 zero,$f0`). `af:get_percent`
 lifts and does not match: the source's clamp `d = q; if (d > 1.0f) d = 1.0f;` prints as
 `if (!(1.0f < q)) d = q;`, and IDO's integer clamp `d = b * a; if (d > b) d = b;` misses the
@@ -464,7 +463,9 @@ runtime index the address is a table, `static const float t[8]` read `t[i]`, and
 (`((float *)&t)[i]`) however the index reaches it, between the halves, after, or as a loop stepping
 the address; only a read-only
 table that nothing but its section symbol names refuses (KMC's `addiu v0,v0,%lo(.rodata); addu
-v1,a1,v0`), since no C name spells `.rodata`. A store is never a literal's. Which section is
+v1,a1,v0`), since no C name spells `.rodata`. A store is never a literal's. A load the literal
+reader takes first (below: an anonymous `.rodata` entry, or a Splat file's own entry) is no load and
+never reaches this gate. Which section is
 read-only is `frontend/asmdata.ts` `dataSectionKind`'s answer, and PowerPC asks the same gate of every
 `lfs`/`lfd` but a constant pool entry, so its `lfs` of an `.sdata2` literal a dtk tree names `lbl_N`
 refuses too. A function-scope static (`static const float t[4]`, mwcc's `t$4` in `.rodata`) passes
@@ -568,10 +569,39 @@ a double literal's shortest spelling back as the same double for every normal do
 denormal, which 2.4.2 and 2.4.7 read back as +0.0 and 2.3.3 rejects, so a denormal entry refuses.
 Rows: `flitret`, `flitk`, `flitz`, `flitst` on the three mwcc builds, `flitlis` (small data off) on
 mwcc_242_81, and `flitstr`, a pooled string's address, which declines; `dlit`, `flitd` (`x * 0.5`)
-and `drnd` (`f + 0.5`) on the three builds. The 8-byte read is PowerPC's alone so far: MIPS refuses
-an `ldc1` of a `.rodata` double before it reaches it (`double dlit(double x){ return x * 1.1; }` on
-KMC and IDO 7.1: "loads a float from the section '.rodata' … a literal read from memory is not
-modelled"), and no MIPS compiler has a measured `roundTripsDoubleLiterals`. Reading it is open.
+and `drnd` (`f + 0.5`) on the three builds.
+
+**A float or double literal on MIPS is a read-only entry.** IDO 7.1 (`-mips2 -O2 -G0`) builds a single
+whose low half is zero with `lui`+`mtc1` and loads every other single (`0.1f`), and every double
+literal, from an anonymous `.rodata` entry by the section symbol, one entry per use (two functions
+of one unit that both use `0.1f` load `.rodata+0` and `+4`); gcc 2.7.2 and KMC load every double
+literal the same way with `ldc1` and build every single with `lui` (+ `ori`)+`mtc1` (compiled over 13
+shapes: a literal used once and twice, in a loop, a compare, a store, a call argument, a `static const
+float`). An `lwc1`/`ldc1` whose `%lo` completes a constant address at the section symbol, where no
+named symbol covers the entry, is the `fconst` of its bytes (`frontend/mips.ts` `rodataLiteral`,
+reading through `frontend/asmdata.ts` `readAnonymousConstant` and spelling through
+`frontend/fpu.ts` `constantLiteral`, PowerPC's path): no relocation in the entry, a precision the
+function computes in (or, typed value by value, the load's own), a value the compiler reads back
+(`roundTripsDoubleLiterals: true` on all three, compiled: 600 doubles read back bit for bit,
+denormals and -0 included, so no hex-float spelling is needed), and for a single a compiler that
+pools them (`compilerBehaviors.poolsSingleLiterals`, IDO's alone). What keeps the refusal: a named
+symbol covering the entry (gcc reads a global `const float gk` through a `.rodata` relocation the
+symbol `gk` covers, and it is the source's object), a store through the same symbol, a single
+loaded beside an `lwc1` into an odd register (a double moved as two words, IDO below `-mips2`), a
+runtime index, and a gcc or KMC single (a source object, or another compiler's code). IDO puts a
+`static const float k` and a global `const float gk` in `.data`, so neither is read here; a
+`static const float t[3]` it puts in `.rodata` with no symbol, so its `t[1]` read is the value
+`0.2f`, correct C that recompiles to another entry offset. A Splat tree names the entry: spimdisasm
+moves a read-only entry into a function's own `.s` file only when that function is its one reader
+(af's IDO pool in `.late_rodata`, `dlabel RO_FLT_808F5B14_jp` / `.float 0.200000003`; mp3's and
+sbk2's gcc and KMC doubles in `.rodata`), so the Splat reader hands the file's own entries to the
+same reader (`frontend/splat.ts` `splatReadOnlyFloats`: each `dlabel`…`enddlabel` under a read-only
+section whose every line is a `.float` or `.double` gas assembles to the ROM bytes of its prefix), and
+a load of one whole entry by name is its literal. `.late_rodata` is read-only data
+(`READ_ONLY_DATA_SECTIONS`). An entry read other than whole, at an offset, or of a size the access
+does not read refuses naming why; a name the file does not define (mp3's shared singles, read by
+many functions: source objects) keeps the "no symbol table places" refusal. Rows: `flitk`, `fsumk`,
+`dlitk`, `fmixk`, `fcmplitk`, `floopk` on the three MIPS toolchains.
 
 **An integer converted to a float goes through the frame on PowerPC.** The ISA has no instruction
 for it, and every mwcc build spells `(double)i` for an `int i` as `xoris rT,ri,0x8000; lis
@@ -743,8 +773,8 @@ branches, `cror` and `mfcr` extracts that read their field, `fctiwz` through its
 and the int->float conversion through its frame words and pooled bias (above).
 Every relation, its negation and both conversion directions are rows on all seven toolchains
 (`fcmplt` … `i2d`). Still declined: the unsigned conversions (IDO's `cfc1`/`ctc1` rounding-mode
-sequence, GCC's compare against 2^31, mwcc's `__cvt_fp2unsigned` call), a MIPS float literal other
-than a constant word (above) and a float in a general register moved into the file. IDO's value form of a compare lifts as correct
+sequence, GCC's compare against 2^31, mwcc's `__cvt_fp2unsigned` call), a MIPS float literal that is
+neither a constant word nor a read-only entry (above) and a float in a general register moved into the file. IDO's value form of a compare lifts as correct
 C that recompiles to another schedule than the bare `return a > b;`, which no candidate spells.
 
 **A float's absolute value is an op of its own, spelled as each compiler's intrinsic.** C has no
