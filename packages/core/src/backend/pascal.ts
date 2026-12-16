@@ -135,8 +135,10 @@ function makePrinter(vt: VarTypes) {
       case 'field':
         throw new Error(`pascal backend: struct field access '${e.name}' has no IDO Pascal spelling yet`);
       case 'un':
-        if (e.op === 'f-') {
-          throw new Error(`pascal backend: a float negation has no faithful IDO Pascal spelling`);
+        if (e.op === 'f-' || e.op === 'fabs') {
+          throw new Error(
+            `pascal backend: a float ${e.op === 'f-' ? 'negation' : 'absolute value'} has no faithful IDO Pascal spelling`,
+          );
         }
         return e.op === '~' ? `bitnot(${pe(e.e)})` : `(${e.op === '!' ? 'not ' : e.op}${pe(e.e)})`;
       // IDO Pascal has no increment operator and no expression with a side effect to put one in,

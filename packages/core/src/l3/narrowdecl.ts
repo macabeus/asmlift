@@ -454,7 +454,7 @@ function changedTypesStayBits(sfn: SFn, changed: (e: Expr) => boolean, env: Retu
         visit(e.r, 'value');
         return;
       case 'un':
-        visit(e.e, e.op === 'f-' ? 'value' : 'bits');
+        visit(e.e, e.op === 'f-' || e.op === 'fabs' ? 'value' : 'bits');
         return;
       case 'cast':
         visit(e.e, bitSink(e.to) ? 'bits' : 'value');

@@ -46,11 +46,13 @@ const liftPpc = (insn: string) => () => decompile('f', ppc(insn), PPC_MWCC);
 
 describe('an instruction that touches the FPU is refused by the FILE it needs', () => {
   test.each([
-    // `abs.s` is single-precision arithmetic the decode does not lift (`fpu-lift.test.ts` has the
+    // `sqrt.s` is single-precision arithmetic the decode does not lift (`fpu-lift.test.ts` has the
     // ones it does).
-    ['MIPS single-precision arithmetic', 'abs.s\t$f0,$f12', '\\$f0, \\$f12', liftMips],
+    ['MIPS single-precision arithmetic', 'sqrt.s\t$f0,$f12', '\\$f0, \\$f12', liftMips],
     ['MIPS double-precision square root', 'sqrt.d\t$f0,$f12', '\\$f0, \\$f12', liftMips],
-    ['a MIPS conversion between the precisions', 'cvt.d.s\t$f6,$f4', '\\$f6, \\$f4', liftMips],
+    // the conversions between the precisions are decoded (`fpu-precision.test.ts`), the rounding
+    // conversion to a word is not
+    ['a MIPS rounding conversion to a word', 'cvt.w.s\t$f6,$f4', '\\$f6, \\$f4', liftMips],
     // `ops[0]` is an FP register a destination-only test would also have caught — but the operand
     // this one must not lose is the SOURCE, and the two shapes below pin that.
     // the ODD half of a pair: an even `lwc1` is decoded (frontend/fpu.ts `fpMemoryOp`)
@@ -62,7 +64,7 @@ describe('an instruction that touches the FPU is refused by the FILE it needs', 
     ['a PowerPC fused multiply-add', 'fmadd   f1,f1,f2,f1', 'f1, f2', liftPpc],
     // an INDEXED load: the displacement forms are decoded (frontend/fpu.ts `fpMemoryOp`)
     ['a PowerPC FPU load', 'lfsx    f1,r3,r4', 'f1', liftPpc],
-    ['a PowerPC float absolute value', 'fabs    f0,f2', 'f0, f2', liftPpc],
+    ['a PowerPC reciprocal square root estimate', 'frsqrte f0,f2', 'f0, f2', liftPpc],
   ])('%s', (_label, insn, regs, lift) => {
     const run = lift(insn);
     expect(run).toThrow(/unmodelled floating-point instruction/);
@@ -87,7 +89,7 @@ describe('…on BOTH MIPS dialects, which spell the same register two ways', () 
     ['ABI-named arithmetic', 'sqrt.d      $ft2, $ft3', '\\$ft2, \\$ft3'],
     // an even `lwc1`/`swc1` is decoded, so the load below names an odd half (`$fv0f` is `$f1`)
     ['an odd-half FPU load', 'lwc1        $fv0f, 0($a1)', '\\$fv0f'],
-    ['a conversion between the precisions', 'cvt.d.s     $fv0, $fs0', '\\$fv0, \\$fs0'],
+    ['a rounding conversion to a word', 'cvt.w.s     $fv0, $fs0', '\\$fv0, \\$fs0'],
     // THE ODD HALF OF A DOUBLE-PRECISION PAIR, whose o32 ABI name takes a trailing `f` — so the
     // DIGIT IS NOT LAST, and a predicate anchored `\d+$` matches none of these while matching every
     // line above it. That is one spelling of one dialect, and missing it brings back all three of
@@ -234,7 +236,7 @@ describe('an FPU instruction that names no FP register is refused by the file to
   // in: this pair would be red if `fpControl` claimed them, because the message would stop naming
   // the registers.
   test.each([
-    ['cvt.d.s', 'cvt.d.s\t$f0,$f12', /register file \(\$f0, \$f12\)/, liftMips],
+    ['cvt.w.s', 'cvt.w.s\t$f0,$f12', /register file \(\$f0, \$f12\)/, liftMips],
     ['mffs', 'mffs    f0', /register file \(f0\)/, liftPpc],
   ])("'%s' names the file it reads, not the control register", (_label, insn, want, lift) => {
     expect(lift(insn)).toThrow(want);

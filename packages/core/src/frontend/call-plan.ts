@@ -41,7 +41,7 @@ import {
 } from '../ir/core';
 import { qualified } from '../ir/discipline';
 import { OPCODES, type OpSig } from '../ir/opcodes';
-import { type IrType, T, structSpelling, typeToString } from '../ir/types';
+import { type IrType, T, structSpelling, typeEquals, typeToString } from '../ir/types';
 import {
   type DeclaredArgs,
   type FloatWidth,
@@ -198,6 +198,13 @@ export interface CallDeclarations {
   /** what each parameter the callee's declaration spells is (`ParamClass`), read through the tiers
    *  `declaredCall` reads; null where no declaration states the parameters */
   declaredParams(callee: string): readonly DeclaredParam[] | null;
+  /** THE PRECISIONS A CALL STATES, read off the callee's declaration through the tiers `declaredCall`
+   *  reads: each FPU argument register it reads at the declared width (proto.ts `fpuCallArgs`), and
+   *  the width of the float it leaves in `fpu.returnReg`. A frontend counts them as an instruction's
+   *  (frontend/fpu.ts `fpPrecision`, `FpAccessOf`), so a callee of the other precision puts the
+   *  function in both. Undefined where the target has no FPU, or no declaration lays the floats out:
+   *  a runtime helper, a `long double`, one `lower` refuses. */
+  fpuPrecisions(callee: string): FpuCallPrecisions | undefined;
   /** `lower`'s first half, the call decided from the declaration alone: a value its tests compare
    *  whole, where `lower` leaves IR */
   plan(callee: string): CallPlan;
@@ -234,6 +241,13 @@ export interface CallDeclarations {
   refuseDispatchUnlockedPassThrough(caseStateRead: boolean): void;
 }
 
+/** The precisions a declared call reads its float arguments in and returns its float in
+ *  (`CallDeclarations.fpuPrecisions`). */
+export interface FpuCallPrecisions {
+  readonly args: readonly { readonly reg: string; readonly width: 32 | 64 }[];
+  readonly returns?: 32 | 64;
+}
+
 /** WHAT ONE ISA ALONE KNOWS ABOUT A CALL: everything `CallDeclarations.lower` asks a frontend. The
  *  argument and return registers are the target's. */
 export interface CallSite {
@@ -256,6 +270,10 @@ export interface CallSite {
     write(reg: string, v: Value): void;
     readonly type: IrType | null;
     readonly inUse: boolean;
+    /** in a function typed value by value (`type` null), a single as the double it holds exactly
+     *  (`fpext`), where the ISA converts with no instruction (PowerPC: an FPR holds every single as
+     *  a double); absent where a conversion is an instruction (MIPS `cvt.d.s`) */
+    widen?(v: Value): Value;
   };
   /** argument word `k` past the registers, where this ABI places it (`CallLowering.stackArgs`) */
   stackWord?(k: number): Value;
@@ -517,6 +535,24 @@ export function callDeclarations(
   /** the declaration a callee is read at: the project's, then the runtime table's, then the C
    *  standard's (`proto.ts` `calleeDeclaration`; `declaredCall` gives the reasons for the order) */
   const declarationOf = (callee: string): FnProto | undefined => calleeDeclaration(callee, prototypes, helperProtos);
+  const fpuPrecisions = (callee: string): FpuCallPrecisions | undefined => {
+    const declaration = declarationOf(callee);
+    if (target.fpu === undefined || isRuntimeHelperName(callee) || declaration === undefined) {
+      return undefined;
+    }
+    const returned = floatingSpelling(declaration.returns ?? '');
+    const split = Array.isArray(declaration.params)
+      ? fpuCallArgs(declaration, declaration.params, target.fpu, declaresAggregateReturn(declaration) ? 1 : 0)
+      : undefined;
+    if (returned === 'long double' || (split !== undefined && 'refused' in split)) {
+      return undefined;
+    }
+    const width = (p: 'float' | 'double') => (p === 'double' ? 64 : 32) as 32 | 64;
+    return {
+      args: (split?.homes ?? []).map((h) => ({ reg: h.reg, width: width(h.precision) })),
+      ...(returned === undefined ? {} : { returns: width(returned) }),
+    };
+  };
   const declaredParams = (callee: string): readonly DeclaredParam[] | null => {
     const params = declarationOf(callee)?.params;
     if (typeof params === 'number') {
@@ -1459,12 +1495,37 @@ export function callDeclarations(
         );
       }
     };
+    // IN A FUNCTION TYPED VALUE BY VALUE (`site.fpu.type` null) each argument is the float its register
+    // holds, of its own precision: a single passed to a `double` is the double it holds exactly where
+    // the ISA converts with no instruction (`widen`, C's conversion at a prototyped call: mwcc
+    // compiles `g(*p)` of a `float *p` to `lfs f1; bl g`), and a double passed to a `float` is a
+    // rounding no instruction did.
+    const ownPrecision = (v: Value, precision: 'float' | 'double', what: string): Value => {
+      const want = precision === 'double' ? T.f64() : T.f32();
+      if (v.type.kind !== 'float' || typeEquals(v.type, want)) {
+        fpuValue(v.type, precision, what);
+        return v;
+      }
+      if (precision === 'double' && typeEquals(v.type, T.f32()) && site.fpu?.widen !== undefined) {
+        return site.fpu.widen(v);
+      }
+      fail(
+        `cannot lift '${name}': ${what} of '${callee}' is declared ${precision}, and its register holds a ` +
+          `${v.type.width === 64 ? 'double' : 'single'} no instruction converted — a conversion between the precisions ` +
+          'is not modelled',
+      );
+      return v;
+    };
     for (const h of p.fpuArgs ?? []) {
       if (site.fpu === undefined) {
         throw new Error(`target '${target.id}': a call with a floating argument needs the frontend's FPU side`);
       }
-      const v = site.fpu.read(h.reg);
-      fpuValue(v.type, h.precision, `argument ${h.param + 1}`);
+      let v = site.fpu.read(h.reg);
+      if (site.fpu.type === null) {
+        v = ownPrecision(v, h.precision, `argument ${h.param + 1}`);
+      } else {
+        fpuValue(v.type, h.precision, `argument ${h.param + 1}`);
+      }
       args.splice(h.param, 0, v);
       keys.splice(h.param, 0, h.reg);
     }
@@ -1531,18 +1592,19 @@ export function callDeclarations(
       }
     }
     const sret = returns.kind === 'memory-struct' ? returns.type : undefined;
-    // a float return is of the declared precision, read as this function computes (`fpuValue`)
+    // a float return is of the declared precision, read as this function computes (`fpuValue`), or,
+    // in a function typed value by value, as that precision itself
     const floatResult = (): IrType => {
       if (returns.kind !== 'float' || site.fpu === undefined) {
         throw new Error(`target '${target.id}': a call returning a float needs the frontend's FPU side`);
       }
       const declared = returns.precision === 'double' ? T.f64() : T.f32();
       const own = site.fpu.type;
-      if (own === null || own.kind !== 'float') {
-        fail(
-          `cannot lift '${name}': '${callee}' returns a ${returns.precision}, in a function that computes in both precisions`,
-        );
+      if (own === null) {
         return declared;
+      }
+      if (own.kind !== 'float') {
+        throw new Error(`target '${target.id}': a function's float type is no float`);
       }
       fpuValue(own, returns.precision, 'the return');
       return own.width === null ? own : declared;
@@ -1714,6 +1776,7 @@ export function callDeclarations(
       (callee === name && undeclaredItself()),
     declaredCall,
     declaredParams,
+    fpuPrecisions,
     plan,
     lower,
     heldAtUndeclaredCall,

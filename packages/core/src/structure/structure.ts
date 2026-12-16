@@ -4256,6 +4256,14 @@ function structureRanked(
     if (d.opcode === 'fneg') {
       return { k: 'un', op: 'f-', e: e(d.operands[0]) };
     }
+    // The intrinsic the frontend named, cast back where it returns the wider precision: gcc's
+    // `(float)__builtin_fabs(x)` of a float is its `abs.s`.
+    if (d.opcode === 'fabs' || d.opcode === 'fnabs') {
+      const returns = d.attrs.returns === 64 ? 64 : 32;
+      const call: Expr = { k: 'un', op: 'fabs', fn: d.attrs.fn as string, returns, e: e(d.operands[0]) };
+      const own = d.results[0].type;
+      return returns === 64 && !typeEquals(own, T.f64()) ? { k: 'cast', to: own, e: call } : call;
+    }
     if (FCMP_TO_BIN[d.opcode] || FCMP_TO_BIN[NEGATED_FCMP[d.opcode] ?? '']) {
       const op = FCMP_TO_BIN[d.opcode] ?? FCMP_TO_BIN[NEGATED_FCMP[d.opcode]];
       const spelled = typeof d.attrs.relation === 'string' ? FCMP_TO_BIN[d.attrs.relation] : undefined;

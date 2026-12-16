@@ -193,10 +193,12 @@ describe('MIPS o32: double-precision arithmetic through the same homes', () => {
     expect(lift('di', IDO_DOUBLE)).toContain('double di(double a0, s32 a1)');
   });
 
-  test('a function computing in both precisions refuses', () => {
+  // A function in both precisions is typed value by value (`fpu-precision.test.ts`), and a MIPS
+  // instruction converts nothing it reads: a double's register read as a single is its low word.
+  test('a single op reading a double refuses', () => {
     expect(() =>
       lift('f', objdump('f', '   0:\tadd.d\t$f4,$f12,$f14\n   4:\tjr\tra\n   8:\tadd.s\t$f0,$f4,$f4\n')),
-    ).toThrow(/in a function that computes in both single and double precision/);
+    ).toThrow(/'add\.s' at 0x8 reads a f64 as a f32, which no compiled function does/);
   });
 
   // `a1` is the second word of the double in `$f12`.
@@ -389,11 +391,11 @@ describe('PowerPC EABI: the arithmetic through f1..f8', () => {
     );
   });
 
-  // `float fdmix(float a, double b){ return a + b; }` rounds through `frsp`, which keeps the
-  // register-file refusal; a single op over a double operand is the same rounding, unspelled.
-  test('a function computing in both precisions refuses', () => {
+  // `float fdmix(float a, double b){ return a + b; }` rounds through `frsp` (`fpu-precision.test.ts`);
+  // a single op over a double operand rounds the exact result once, which no C spells.
+  test('a single op over a double refuses', () => {
     expect(() => ppc('f', '   0:\tfadd    f0,f1,f2\n   4:\tfmuls   f1,f0,f1\n   8:\tblr\n')).toThrow(
-      /in a function that computes in both single and double precision/,
+      /'fmuls' at 0x4 computes in single precision on a f64, which rounds once/,
     );
   });
 
@@ -855,9 +857,6 @@ describe('a float load or store, built once for every FPU frontend', () => {
     expect(() =>
       fpMemoryOp('f', T.f32(), { kind: 'store', mnemonic: 'sdc1', bytes: 8, base, off: 0, value: mkValue(T.f64()) }),
     ).toThrow(/'sdc1' moves a 8-byte float in a function that computes in f32/);
-    expect(() => fpMemoryOp('f', null, { kind: 'load', mnemonic: 'lfs', bytes: 4, base, off: 0 })).toThrow(
-      /computes in both single and double precision/,
-    );
   });
 
   // A function `fpPrecision` left of no stated precision has not counted its loads and stores: the
@@ -1703,9 +1702,11 @@ describe('PowerPC: the float loads and stores', () => {
     );
   });
 
-  test('a single load in a function computing in double refuses: both precisions', () => {
-    expect(() => ppc('mx', '   0:\tlfs     f0,0(r3)\n   4:\tfadd    f1,f0,f1\n   8:\tblr\n')).toThrow(
-      /'lfs' is in a function that computes in both single and double precision/,
+  // `double mx(float *p, double x){ return *p + x; }`: an FPR holds the single `lfs` loads as the
+  // double it is exactly, and C converts it the same way, with no instruction.
+  test('a single load a double op reads is the double it holds', () => {
+    expect(ppc('mx', '   0:\tlfs     f0,0(r3)\n   4:\tfadd    f1,f0,f1\n   8:\tblr\n')).toBe(
+      'double mx(float *a0, double a1) {\n    return (double)*a0 + a1;\n}\n',
     );
   });
 
@@ -1971,12 +1972,12 @@ describe('PowerPC: a float literal read out of the constant pool', () => {
     expect(() => ppc('p', into)).toThrow(/'@5' at byte 2, not the entry itself/);
   });
 
-  test('a single entry in a function that computes in double refuses', () => {
+  test('a single entry a double op reads is the single literal, converted as C converts it', () => {
     const mixed = objdump(
       'p',
       '   0:\tlfs     f0,0(0)\n\t\t\t0: R_PPC_EMB_SDA21\t@5\n   4:\tfadd    f1,f0,f1\n   8:\tblr\n',
     );
-    expect(() => ppc('p', mixed)).toThrow(/both single and double precision/);
+    expect(ppc('p', mixed).source).toBe('double p(double a0) {\n    return (double)1.0f + a0;\n}\n');
   });
 
   test('…and so does one beside an undeclared call, and one on a target not measured to round-trip a literal', () => {

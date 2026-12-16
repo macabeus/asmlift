@@ -366,9 +366,11 @@ export function declaratorNameIn(type: string): string | null {
  *  void (*Fn)(int);` would name `void`, `extern int (*t[4])(int);` would name `int`), so keywords
  *  and reserved `__` spellings are dropped and the match must run to `);`. It can MISS a callee
  *  spelled unusually; it must not INVENT one, because the caller's finding is "this row tells one
- *  decompiler something it does not tell the other" and a phantom name makes that finding false. */
+ *  decompiler something it does not tell the other" and a phantom name makes that finding false.
+ *  A preprocessor line declares nothing, and is blanked first: IDO's `#pragma intrinsic (fabsf)`
+ *  would otherwise run on to the next declaration's `;` and name `intrinsic`. */
 export function declaredFunctionNames(ctx: string): string[] {
-  return [...ctx.matchAll(/\b([A-Za-z_]\w*)\s*\([^;{}]*\)\s*;/g)]
+  return [...ctx.replace(/^[ \t]*#.*$/gm, '').matchAll(/\b([A-Za-z_]\w*)\s*\([^;{}]*\)\s*;/g)]
     .map((m) => m[1])
     .filter((n) => !TYPE_KEYWORDS.has(n) && !STATEMENT_KEYWORDS.has(n) && !n.startsWith('__') && n !== 'typedef');
 }

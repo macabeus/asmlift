@@ -16,6 +16,7 @@ import { pruneDeadParams } from '../ir/simplify';
 import { type IrType, T, typeEquals, typeToString } from '../ir/types';
 import {
   type DeclaredArgRegister,
+  type ParamType,
   declaresAggregateReturn,
   declaresVoidReturn,
   floatingSpelling,
@@ -23,6 +24,7 @@ import {
 } from '../proto';
 import type { CompilerBehaviors, TargetDescription } from '../target';
 import { type ConstantBits, dataSectionKind } from './asmdata';
+import type { FpuCallPrecisions } from './call-plan';
 import { computedOnlyToReturn } from './dead-reads';
 import { FrontendUnsupportedError } from './errors';
 import type { OwnDeclaration } from './frontend';
@@ -34,26 +36,49 @@ const isFloat = (v: Value) => v.type.kind === 'float';
 
 /** The one float type a function's FPU registers hold: double where it decodes a double op, single
  *  where it decodes a single one, of no stated precision (`T.fUnstated`) where every op it decodes
- *  carries none, and null where it decodes both. `widthOf` is the frontend's reading of a mnemonic
- *  (null for one that carries no precision, undefined for one it does not decode). */
+ *  carries none, and null where it decodes both — or a conversion between the two (`'both'`:
+ *  PowerPC `frsp`, MIPS `cvt.s.d`/`cvt.d.s`). `widthOf` is the frontend's reading of a mnemonic
+ *  (null for one that carries no precision, undefined for one it does not decode). A declared call
+ *  states the precisions its callee's declaration reads its float arguments and returns its float in
+ *  (`calls`, frontend/call-plan.ts `fpuPrecisions`), as an instruction does: `void s(float *p){ g(*p);
+ *  }` under `void g(double)` is `lfs; bl g`, single and double. A null function is typed value by
+ *  value (`precisionsAtEntry`). */
 export function fpPrecision(
   instrs: readonly { mnemonic: string }[],
-  widthOf: (mnemonic: string) => 32 | 64 | null | undefined,
+  widthOf: (mnemonic: string) => 32 | 64 | 'both' | null | undefined,
+  calls: readonly (32 | 64)[] = [],
 ): IrType | null {
-  const widths = new Set(instrs.map((ins) => widthOf(ins.mnemonic)).filter((w) => w !== null && w !== undefined));
-  return widths.size > 1 ? null : widths.has(64) ? T.f64() : widths.has(32) ? T.f32() : T.fUnstated();
+  const widths = new Set([
+    ...instrs.map((ins) => widthOf(ins.mnemonic)).filter((w) => w !== null && w !== undefined),
+    ...calls,
+  ]);
+  return widths.size > 1 || widths.has('both')
+    ? null
+    : widths.has(64)
+      ? T.f64()
+      : widths.has(32)
+        ? T.f32()
+        : T.fUnstated();
 }
 
-/** The precision a function's OWN DECLARATION states for the floats it computes on, where none of
- *  its instructions states one (`T.fUnstated`): `double` where every floating parameter and a
- *  floating return are spelled `double`. PowerPC's `fcmpo`, `fctiwz`, `fmr` and `fneg` are one
+/** The precision a function's OWN DECLARATION, where it may prove (`OwnDeclaration.proves`), gives
+ *  the floats of a function its instructions type `lifted` (`fpPrecision`).
+ *
+ *  Where none of its instructions states one (`T.fUnstated`): `double` where every floating parameter
+ *  and a floating return are spelled `double`. PowerPC's `fcmpo`, `fctiwz`, `fmr` and `fneg` are one
  *  object over a float and a double, so `int d2i(double x){ return (int)x; }` is the bytes of the
- *  `float` function too, and only a declaration that may prove (`OwnDeclaration.proves`) tells them
- *  apart. A declaration spelling both is a function in both precisions, null, which refuses where a
- *  float instruction is decoded (`refuseBothPrecisions`). Any other leaves the precision unstated,
- *  which C spells `float`: a `float` parameter of an old-style definition arrives as a double. */
+ *  `float` function too, and only the declaration tells them apart. Any other leaves the precision
+ *  unstated, which C spells `float`: a `float` parameter of an old-style definition arrives as a
+ *  double.
+ *
+ *  Where the declaration spells a float of the other precision than its instructions state, or of
+ *  both, the function is in both precisions, null, and a frontend types it value by value
+ *  (`precisionsAtEntry`), each argument and the return by the declaration: `double h(double x, float
+ *  *q){ *q = *q * *q; return __fabs(x); }` states only single precision (`lfs; fabs; fmuls; stfs`),
+ *  and one function-wide single would type `x` and the return `float`, which contradicts the
+ *  declaration it was compiled under. */
 export function declaredPrecision(lifted: IrType | null, own: OwnDeclaration | undefined): IrType | null {
-  if (lifted?.kind !== 'float' || lifted.width !== null || !own?.proves) {
+  if (lifted?.kind !== 'float' || !own?.proves) {
     return lifted;
   }
   const { params, returns } = own.proto;
@@ -63,19 +88,270 @@ export function declaredPrecision(lifted: IrType | null, own: OwnDeclaration | u
   if (spelled.length === 0 || spelled.some((f) => f === 'long double')) {
     return lifted;
   }
+  if (lifted.width !== null) {
+    return spelled.every((f) => f === (lifted.width === 64 ? 'double' : 'float')) ? lifted : null;
+  }
   return spelled.every((f) => f === 'double') ? T.f64() : spelled.every((f) => f === 'float') ? lifted : null;
 }
 
-/** Refuse a function computing in both precisions, where the frontend DECODES a float instruction of
- *  it, so a refusal the stream reaches first keeps its own reason. The SSA builder types a register
- *  per key, not per value, and the rounding between the precisions (a conversion, PowerPC's `frsp`,
- *  or a single op over a double operand) is not modelled. It throws here, so its throw site is the
- *  one `declines.test.ts` harvests. */
-export function refuseBothPrecisions(name: string, mnemonic: string): never {
+/** The precision an FPU register holds at a point: one, or `'both'` where paths bring each. */
+export type HeldPrecision = 32 | 64 | 'both';
+
+/** PER-VALUE PRECISION, for a function computing in both (`fpPrecision` null): the precision each FPU
+ *  register holds at the ENTRY of each block, a forward dataflow over `bodies` from the arguments'
+ *  precisions at the entry (`entry`). Each decoded value is typed by its own instruction, so this is
+ *  asked only of what the SSA builder mints before any instruction defines it: a parameter, and the
+ *  join (block parameter) of a register two paths bring. A register no path brings is absent.
+ *
+ *  A JOIN OF A SINGLE AND A DOUBLE is `'both'`, and the frontend refuses the join where it is read:
+ *  no instruction converts on the edge, so the two values are one variable only in a C that
+ *  converts one of them, which only PowerPC's untyped register allows (`double d = c ? f : g;` over
+ *  a `float f` is no instruction there) and which is not modelled. */
+export function precisionsAtEntry<I>(
+  bodies: readonly (readonly I[])[],
+  preds: readonly (readonly number[])[],
+  entry: ReadonlyMap<string, 32 | 64>,
+  accessOf: (ins: I) => FpAccessOf,
+): ReadonlyMap<string, HeldPrecision>[] {
+  const atEntry: Map<string, HeldPrecision>[] = bodies.map(() => new Map());
+  const atExit: (Map<string, HeldPrecision> | undefined)[] = bodies.map(() => undefined);
+  const join = (into: Map<string, HeldPrecision>, from: ReadonlyMap<string, HeldPrecision>) => {
+    for (const [k, w] of from) {
+      const had = into.get(k);
+      into.set(k, had === undefined || had === w ? w : 'both');
+    }
+  };
+  const work = bodies.map((_, b) => b);
+  const queued = new Set(work);
+  const succs: number[][] = bodies.map(() => []);
+  preds.forEach((ps, b) => new Set(ps).forEach((p) => succs[p].push(b)));
+  while (work.length > 0) {
+    const b = work.shift()!;
+    queued.delete(b);
+    const into = new Map<string, HeldPrecision>(b === 0 ? entry : []);
+    for (const p of preds[b]) {
+      join(into, atExit[p] ?? new Map());
+    }
+    atEntry[b] = into;
+    const out = new Map(into);
+    for (const ins of bodies[b]) {
+      const { writes, copies } = accessOf(ins);
+      for (const { key, width } of writes) {
+        const w = copies?.to === key ? out.get(copies.from) : (width ?? undefined);
+        if (w === undefined) {
+          out.delete(key);
+        } else {
+          out.set(key, w);
+        }
+      }
+    }
+    const prev = atExit[b];
+    if (prev === undefined || prev.size !== out.size || [...out].some(([k, w]) => prev.get(k) !== w)) {
+      atExit[b] = out;
+      for (const s of succs[b]) {
+        if (!queued.has(s)) {
+          queued.add(s);
+          work.push(s);
+        }
+      }
+    }
+  }
+  return atEntry;
+}
+
+/** HOW ONE INSTRUCTION READS AND WRITES FPU REGISTERS, the one description of it `precisionsAtEntry`
+ *  and `argumentDemands` both read, so the two cannot disagree: each register it reads with the
+ *  precision its mnemonic reads it in, and each it writes with the precision it leaves there. A
+ *  write's width is null where the instruction leaves nothing a join may type (an integer word,
+ *  `fctiwz`, or an instruction no decode reads), and a precision-free op (PowerPC `fmr`, `fneg`,
+ *  `fabs`, which compute alike on a single and a double an FPR holds) names the register it `copies`
+ *  the read value from, whose precision its write keeps. A null read width is a read in no stated
+ *  precision. */
+export interface FpAccessOf {
+  readonly reads: readonly { readonly key: string; readonly width: 32 | 64 | null }[];
+  readonly writes: readonly { readonly key: string; readonly width: 32 | 64 | null }[];
+  readonly copies?: { readonly from: string; readonly to: string };
+}
+
+/** What a CALL does to the FPU registers (`FpAccessOf`): it reads each float argument its callee's
+ *  declaration lays out at the declared width (frontend/call-plan.ts `fpuPrecisions`), leaves its
+ *  float return in `fpu.returnReg` at the declared width, and destroys every other caller-saved FPR,
+ *  which then holds nothing a join may type. A call no declaration lays out reads none. */
+export function callFpAccess(fpu: Fpu, declared: FpuCallPrecisions | undefined): FpAccessOf {
+  return {
+    reads: (declared?.args ?? []).map((a) => ({ key: a.reg, width: a.width })),
+    writes: [...new Set([fpu.returnReg, ...fpu.callerSaved])].map((key) => ({
+      key,
+      width: key === fpu.returnReg ? (declared?.returns ?? null) : null,
+    })),
+  };
+}
+
+/** The precisions the instructions that read an ARGUMENT before anything overwrites it read it in,
+ *  following it through the precision-free ops that copy it (`FpAccessOf.copies`): `fadds` reads a
+ *  single, `frsp` and `fadd` a double, `fmr` neither. What a frontend reads off it is its own: a
+ *  MIPS instruction reads the precision its mnemonic names and no other, and on PowerPC a single
+ *  read wins, since a double op reads a single an FPR holds exactly and `frsp` leaves one as it is. */
+export function argumentDemands<I>(
+  bodies: readonly (readonly I[])[],
+  preds: readonly (readonly number[])[],
+  key: string,
+  accessOf: (ins: I) => FpAccessOf,
+): Set<32 | 64> {
+  const demands = new Set<32 | 64>();
+  const succs: number[][] = bodies.map(() => []);
+  preds.forEach((ps, b) => new Set(ps).forEach((p) => succs[p].push(b)));
+  const seen = new Set<string>();
+  const work: { b: number; holds: ReadonlySet<string> }[] = [{ b: 0, holds: new Set([key]) }];
+  while (work.length > 0) {
+    const { b, holds: arriving } = work.pop()!;
+    const memo = `${b}|${[...arriving].sort().join(',')}`;
+    if (seen.has(memo) || seen.size > 4096) {
+      continue;
+    }
+    seen.add(memo);
+    const holds = new Set(arriving);
+    for (const ins of bodies[b]) {
+      const a = accessOf(ins);
+      for (const r of a.reads) {
+        if (holds.has(r.key) && r.width !== null) {
+          demands.add(r.width);
+        }
+      }
+      const copied = a.copies !== undefined && holds.has(a.copies.from);
+      a.writes.forEach((w) => holds.delete(w.key));
+      if (copied) {
+        holds.add(a.copies!.to);
+      }
+      if (holds.size === 0) {
+        break;
+      }
+    }
+    if (holds.size > 0) {
+      succs[b].forEach((s) => work.push({ b: s, holds }));
+    }
+  }
+  return demands;
+}
+
+/** The precision the function's OWN DECLARATION gives each float argument register, where it may
+ *  prove (`OwnDeclaration.proves`) and lists its parameters: under `'separate'` (PowerPC EABI) the
+ *  k-th floating parameter is in `argRegs[k]`, under `'leading'` (MIPS o32) `argRegs[k]` holds
+ *  parameter k while parameters 0..k are all floating. A `long double` states nothing here. */
+export function declaredArgumentPrecisions(fpu: Fpu, own: OwnDeclaration | undefined): Map<string, 32 | 64> {
+  const out = new Map<string, 32 | 64>();
+  const params = own?.proves && Array.isArray(own.proto.params) ? own.proto.params : [];
+  let k = 0;
+  for (const p of params) {
+    const f = floatingSpelling(p);
+    if (f === undefined && fpu.slots === 'leading') {
+      break;
+    }
+    if (f === undefined) {
+      continue;
+    }
+    if (k >= fpu.argRegs.length) {
+      break;
+    }
+    if (f !== 'long double') {
+      out.set(fpu.argRegs[k], f === 'double' ? 64 : 32);
+    }
+    k++;
+  }
+  return out;
+}
+
+/** The precision the function's own declaration returns a float in, where it may prove: 32, 64, or
+ *  undefined where it states no `float` or `double` return. */
+export function declaredReturnPrecision(own: OwnDeclaration | undefined): 32 | 64 | undefined {
+  const r = own?.proves && own.proto.returns !== undefined ? floatingSpelling(own.proto.returns) : undefined;
+  return r === 'float' ? 32 : r === 'double' ? 64 : undefined;
+}
+
+/** THE PRECISION A FUNCTION TYPED VALUE BY VALUE RETURNS (`precisionsAtEntry`): its own
+ *  declaration's, else the double where some return hands back a double, else the single. A single
+ *  returned where that is a double converts to it (`fpext`) where the ISA converts with no
+ *  instruction (`widensFree`, PowerPC: `double e(float x){ return x; }` is a bare `blr`), and
+ *  refuses where it would have taken one (MIPS `cvt.d.s`); a double where that is a single refuses
+ *  everywhere, since rounding is an instruction. Asked once the return home is settled. */
+export function settleReturnPrecision(name: string, fn: Fn, declared: 32 | 64 | undefined, widensFree: boolean): void {
+  const rets = fn.blocks.flatMap((b) => b.ops.filter((o) => o.opcode === 'ret').map((op) => ({ b, op })));
+  const floats = rets.flatMap(({ op }) => op.operands.filter(isFloat));
+  const want = declared ?? (floats.some((v) => typeEquals(v.type, T.f64())) ? 64 : 32);
+  const wanted = want === 64 ? T.f64() : T.f32();
+  for (const { b, op } of rets) {
+    op.operands = op.operands.map((v) => {
+      if (!isFloat(v) || typeEquals(v.type, wanted)) {
+        return v;
+      }
+      if (want === 64 && widensFree && typeEquals(v.type, T.f32())) {
+        const wide = mkValue(T.f64());
+        b.ops.splice(b.ops.indexOf(op), 0, mkOp('fpext', { operands: [v], results: [wide] }));
+        return wide;
+      }
+      throw new FrontendUnsupportedError(
+        `cannot lift '${name}': it returns a ${typeToString(v.type)} where it returns a ${typeToString(wanted)} ` +
+          'elsewhere or by its declaration, with no instruction converting it — not modelled',
+      );
+    });
+  }
+}
+
+/** Refuse a join of a single and a double a value-by-value frontend reads (`precisionsAtEntry`). */
+export function refuseJoinedPrecisions(name: string, key: string): never {
   throw new FrontendUnsupportedError(
-    `cannot lift '${name}': '${mnemonic}' is in a function that computes in ` +
-      'both single and double precision, and the rounding between them is not modelled',
+    `cannot lift '${name}': ${key} holds a single on one path into a join and a double on another, and a ` +
+      'variable converted on only some of its paths is not modelled',
   );
+}
+
+/** A FLOAT'S ABSOLUTE VALUE, the `fabs` of `x` at its own precision (PowerPC `fabs`, MIPS `abs.s` and
+ *  `abs.d`), spelled as the target's compiler spells it in that precision
+ *  (`TargetDescription.absoluteValue`, stamped on the op as `fn` and `returns`). A value of no stated
+ *  precision is C's `float`, so it takes the single spelling. Refused where the compiler has none,
+ *  and where its spelling is a library function (`declared`) the function's context does not
+ *  declare returning that precision (`declares`): an undeclared `fabsf` is C's implicit `int`
+ *  function, and the C would convert the float's bits. Refused too where the spelling names the
+ *  function being lifted (`self`): IDO's `float fabsf(float x){ return fabsf(x); }` is `abs.s` under
+ *  math.h's pragma, and its own declaration declares `fabsf`, but the C calls itself wherever the
+ *  pragma is missing. `at` is the frontend's `cannot lift 'f': 'mnemonic' at 0x…`. `negated` asks
+ *  for `fnabs` by the target's own spelling of it (`absoluteValue.negated`), and refuses where there
+ *  is none: the negation of the absolute value compiles to two instructions, not to `fnabs`. */
+export function absoluteValueOp(
+  target: Pick<TargetDescription, 'absoluteValue'>,
+  at: string,
+  x: Value,
+  declares: (fn: string) => ParamType | undefined,
+  self: string,
+  negated = false,
+): Op {
+  const double = typeEquals(x.type, T.f64());
+  const spelling = negated
+    ? target.absoluteValue?.negated
+    : double
+      ? target.absoluteValue?.f64
+      : target.absoluteValue?.f32;
+  const what = negated ? 'a negated absolute value' : 'an absolute value';
+  if (spelling === undefined) {
+    throw new FrontendUnsupportedError(`${at} takes ${what}, which this compiler has no C spelling of`);
+  }
+  if (spelling.fn === self) {
+    throw new FrontendUnsupportedError(
+      `${at} takes ${what}, which this compiler spells '${self}', and that is the function being lifted: the C ` +
+        'would call itself',
+    );
+  }
+  if (spelling.declared === true && floatingSpelling(declares(spelling.fn) ?? '') !== (double ? 'double' : 'float')) {
+    throw new FrontendUnsupportedError(
+      `${at} takes an absolute value, which this compiler spells '${spelling.fn}', and the function's context ` +
+        `does not declare '${spelling.fn}' to return a ${double ? 'double' : 'float'}`,
+    );
+  }
+  return mkOp(negated ? 'fnabs' : 'fabs', {
+    operands: [x],
+    results: [mkValue(x.type)],
+    attrs: { fn: spelling.fn, returns: spelling.returns },
+  });
 }
 
 /** A FLOAT THROUGH A FRAME SLOT OUTSIDE THE LOCAL AREA, which each FPU frontend refuses before it
@@ -130,8 +406,8 @@ export interface FpAccess {
  *
  *   - the access's precision is not the function's (`fpType`, `fpPrecision`): a `lwc1` in a
  *     function computing in double is how a double moves as two words, and a word half of a double
- *     read as a float is a wrong program. A function in both precisions refuses as it does anywhere
- *     (`refuseBothPrecisions`).
+ *     read as a float is a wrong program. A function in both precisions is typed value by value, and
+ *     its frontend hands each access its own width here.
  *   - a store's value is no float: an FPU register holding an integer word (`mtc1`, `trunc.w`)
  *     stored by `swc1` is a word store, and typing it a float would print a conversion the source
  *     never wrote — `docs/floating-point.md` §3's carrier decode, the other direction.
@@ -166,11 +442,8 @@ export interface FpAccess {
  *  A load's result is typed the function's float. The address stays as the frontend left it:
  *  recovery types a 4-byte access's base `s32 *`, or an integer where a compare reads it, and rule
  *  4 then refuses the access until a pass types the pointee a float. */
-export function fpMemoryOp(name: string, fpType: IrType | null, access: FpAccess): Op {
+export function fpMemoryOp(name: string, fpType: IrType, access: FpAccess): Op {
   const { kind, mnemonic, bytes, base, off, value } = access;
-  if (fpType === null) {
-    return refuseBothPrecisions(name, mnemonic);
-  }
   const type = bytes === 8 ? T.f64() : T.f32();
   if (!typeEquals(type, fpType)) {
     throw new FrontendUnsupportedError(
@@ -397,7 +670,7 @@ export function constantLiteral(
  *  declaration lays out every parameter (`declared`, proto.ts `separateFileParams`) and AGREES with
  *  the registers the entry takes (`spellingRank`), the parameters are spelled in its order: integer
  *  register k is the declaration's k-th integer parameter and float register k its k-th float, of the
- *  function's own precision (`floatType`, or either where no instruction states one). An entry
+ *  precision that register arrives in (`floatTypeOf`, either where no instruction states one). An entry
  *  register the declaration has no parameter for in that file, or a float of the other width, is a
  *  declaration the bytes contradict, and keeps int-first. Either way the order within each file is
  *  the slot order, so no argument moves. A key in neither file is no slot (null), and sorts after
@@ -423,30 +696,46 @@ export function constantLiteral(
  *      set rather than for the key of a slot: `int ib(int a, int b){ return b; }` reads only `a1`,
  *      and its first argument is `a0`, not `$f12`.
  *   4. Under `'leading'` a float argument still takes the INTEGER slots it shadows — one for a
- *      single, two for a double (`floatType`) — so an integer argument register read in one of those
- *      slots is a contradiction the ABI does not produce, and is refused rather than ranked. */
+ *      single, two for a double, aligned to an even slot (`floatTypeOf` of its register: `double
+ *      g(double a, float b, int c)` puts `b` in slot 2 and `c` in `a3`) — so an integer argument
+ *      register read in one of those slots is a contradiction the ABI does not produce, and is
+ *      refused rather than ranked.
+ *
+ *  `floatTypeOf` is the float type of each FPU argument register: the function's one type, or in a
+ *  function typed value by value (`precisionsAtEntry`) the precision that argument arrives in. */
 export function fpuArgSlots(
   name: string,
   fpu: Fpu | undefined,
   argRegs: readonly string[],
   isFpKey: (key: string) => boolean,
-  floatType: IrType | null = T.f32(),
+  floatTypeOf: (key: string) => IrType | null = () => T.f32(),
   declared?: readonly DeclaredArgRegister[],
 ): ArgSlots {
-  // How many integer slots a float argument takes under `'leading'`: IDO reads the integer after a
-  // double two slots on (`double di(double a, int b)` reads b from a2).
-  const words = floatType?.kind === 'float' && floatType.width === 64 ? 2 : 1;
-  const slotOf = (key: string): { slot: number; float: boolean } | null => {
+  const fpRegs = fpu?.argRegs ?? [];
+  // How many integer slots a float argument takes under `'leading'`, and the first it takes: IDO
+  // reads the integer after a double two slots on (`double di(double a, int b)` reads b from a2), and
+  // a double starts on an even slot (`float a, double b` puts b in a2:a3).
+  const wordsAt = (i: number) => {
+    const t = floatTypeOf(fpRegs[i]);
+    return t?.kind === 'float' && t.width === 64 ? 2 : 1;
+  };
+  const leadingSlot = (i: number): number => {
+    const after = i === 0 ? 0 : leadingSlot(i - 1) + wordsAt(i - 1);
+    return wordsAt(i) === 2 ? after + (after % 2) : after;
+  };
+  const slotOf = (key: string): { slot: number; float: boolean; index: number } | null => {
     const gpr = argRegs.indexOf(key);
     if (gpr >= 0) {
-      return { slot: gpr, float: false };
+      return { slot: gpr, float: false, index: gpr };
     }
-    const fp = fpu?.argRegs.indexOf(key) ?? -1;
-    return fp >= 0 ? { slot: fpu?.slots === 'leading' ? fp * words : fp, float: true } : null;
+    const fp = fpRegs.indexOf(key);
+    return fp >= 0 ? { slot: fpu?.slots === 'leading' ? leadingSlot(fp) : fp, float: true, index: fp } : null;
   };
-  // a lift of no stated precision (`T.fUnstated`) is either; one in both (null) is neither
-  const fits = (width: 32 | 64 | undefined) =>
-    floatType?.kind === 'float' && (floatType.width === null || floatType.width === width);
+  // a register of no stated precision (`T.fUnstated`) is either; one in both (null) is neither
+  const fits = (key: string, width: 32 | 64 | undefined) => {
+    const t = floatTypeOf(key);
+    return t?.kind === 'float' && (t.width === null || t.width === width);
+  };
   return {
     slotOf: (key) => {
       const s = slotOf(key);
@@ -463,7 +752,7 @@ export function fpuArgSlots(
           continue;
         }
         const k = declared.findIndex((d) => d.file === (s.float ? 'float' : 'int') && d.index === s.slot);
-        if (k < 0 || (s.float && !fits(declared[k].width))) {
+        if (k < 0 || (s.float && !fits(key, declared[k].width))) {
           return undefined;
         }
         at.set(key, k);
@@ -480,27 +769,28 @@ export function fpuArgSlots(
         }
       }
       const read = readKeys.map(slotOf).filter((s) => s !== null);
-      const top = (float: boolean) => Math.max(-1, ...read.filter((s) => s.float === float).map((s) => s.slot));
+      const top = (float: boolean) => Math.max(-1, ...read.filter((s) => s.float === float).map((s) => s.index));
       const floatTop = top(true);
       const intTop = top(false);
       if (fpu?.slots === 'leading') {
         // The last integer slot the floats read shadow; a double shadows two.
-        const floatEnd = floatTop < 0 ? -1 : floatTop + words - 1;
+        const floatEnd = floatTop < 0 ? -1 : leadingSlot(floatTop) + wordsAt(floatTop) - 1;
         const shadowed = read.find((s) => !s.float && s.slot <= floatEnd);
         if (shadowed) {
           const k = shadowed.slot;
+          const by = fpu.argRegs.findIndex((_, i) => i <= floatTop && k < leadingSlot(i) + wordsAt(i));
           throw new FrontendUnsupportedError(
-            `cannot lift '${name}': ${argRegs[k]} and ${fpu.argRegs[Math.floor(k / words)]} both carry argument ` +
+            `cannot lift '${name}': ${argRegs[k]} and ${fpu.argRegs[by]} both carry argument ` +
               `slot ${k} — a floating-point argument takes the integer slots it shadows, so the ABI does not ` +
               'produce this — not modelled',
           );
         }
         return [
-          ...fpu.argRegs.slice(0, Math.max(0, floatTop / words)),
+          ...fpu.argRegs.slice(0, Math.max(0, floatTop)),
           ...argRegs.slice(floatEnd + 1, Math.max(floatEnd + 1, intTop)),
         ];
       }
-      return [...(fpu?.argRegs.slice(0, Math.max(0, floatTop)) ?? []), ...argRegs.slice(0, Math.max(0, intTop))];
+      return [...fpRegs.slice(0, Math.max(0, floatTop)), ...argRegs.slice(0, Math.max(0, intTop))];
     },
   };
 }
@@ -942,8 +1232,11 @@ export function settleReturnHome(
  *  again over the finished function: a float op, a compare or a conversion out of a float over
  *  anything but a float, a conversion into one over a float, and an edge passing a word to a float
  *  parameter or the reverse. `float g(float a, float b, float c)` on O32 hands `c` over in `a2`,
- *  which `mtc1` moves in as a word: computing on it as a float is a bit cast this does not model. */
-export function refuseFpWordCrossings(name: string, fn: Fn): void {
+ *  which `mtc1` moves in as a word: computing on it as a float is a bit cast this does not model.
+ *  In a function typed value by value (`valueByValue`, `precisionsAtEntry`), an edge passing a float
+ *  to a float parameter of the other precision refuses too: the join's type and its operands' are
+ *  then two readings of one register. */
+export function refuseFpWordCrossings(name: string, fn: Fn, valueByValue = false): void {
   const fail = (what: string): never => {
     throw new FrontendUnsupportedError(
       `cannot lift '${name}': ${what} — an FPU register holds a float or an integer word, and this one meets the other`,
@@ -966,6 +1259,12 @@ export function refuseFpWordCrossings(name: string, fn: Fn): void {
         s.args.forEach((a, i) => {
           if (isFloat(a) !== (s.block.params[i]?.type.kind === 'float')) {
             fail('a block boundary passes one where the other arrives');
+          }
+          if (valueByValue && isFloat(a) && !typeEquals(a.type, s.block.params[i].type)) {
+            throw new FrontendUnsupportedError(
+              `cannot lift '${name}': a block boundary passes a ${typeToString(a.type)} where a ` +
+                `${typeToString(s.block.params[i].type)} arrives, and a variable converted on only some of its paths is not modelled`,
+            );
           }
         });
       }
