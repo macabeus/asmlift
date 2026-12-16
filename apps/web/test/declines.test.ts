@@ -934,6 +934,9 @@ describe('THE ANCHOR — the committed artifact leaves nothing unclassified', ()
     // pinned in packages/core/test/constinit.test.ts.
     'local-image',
     'loop-exit-values',
+    // marioparty3 `HuMemAllocTag`'s `jalr` lifts through its declared pointer type
+    // (frontend/indirect-callee.ts); what declines is a `jalr` linking into a register other than ra.
+    'mips-calls',
     // `cmn_field`/`cmn_eq` MATCH on agbcc, and `cmn_ult` declines under `cmn-carry`. What is left
     // (`tst`, arithmetic flags, a call) is hand-written asm.
     'non-compare-flags',
@@ -973,8 +976,8 @@ describe('THE ANCHOR — the committed artifact leaves nothing unclassified', ()
   // 69 rows whose attribution rested on this file's line order. It is absent now, and that is the
   // measurable half of core naming the register file: `unmodelled floating-point instruction` is
   // matched by no other class, so the ordering is no longer load-bearing for any of them. The
-  // transfer pair is a control-transfer capability sitting above `branch-form`, and
-  // `mips.ts`'s sp-as-data refusal names both an address-taken local and local stack frames.
+  // indirect-call pair left too: a call through a register declines on its own message, which
+  // names no control transfer. `mips.ts`'s sp-as-data refusal names both an address-taken local and local stack frames.
   //
   // THE STACK PAIR IS ONE THROW, and `stack-frames` says why it loses: an sp-as-data refusal is
   // keyed on the throw, and its `why` is what names a capability. All nine markers are
@@ -998,7 +1001,6 @@ describe('THE ANCHOR — the committed artifact leaves nothing unclassified', ()
   // agbcc's `stkword_adr`, whose callee hands its fifth argument's address on and so bounds nothing.
   const OVERLAPS: [chain: string, markers: number][] = [
     ['outgoing-stack-args > stack-frames', 14],
-    ['indirect-call > branch-form', 10],
     ['address-taken-local > stack-frames', 9],
   ];
 
