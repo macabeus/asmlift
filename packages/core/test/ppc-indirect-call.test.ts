@@ -202,6 +202,23 @@ const SET_UP = [
   '',
 ].join('\n');
 
+// mwcc 2.4.2: `extern double (*gD)(double); void ki(float x) { gD(x); }`: x in f1, converted by nothing.
+const DOUBLE_PTR = [
+  '00000000 <ki>:',
+  '   0:\tstwu    r1,-16(r1)',
+  '   4:\tmflr    r0',
+  '   8:\tstw     r0,20(r1)',
+  '   c:\tlwz     r12,0(0)',
+  '\t\t\tc: R_PPC_EMB_SDA21\tgD',
+  '  10:\tmtctr   r12',
+  '  14:\tbctrl',
+  '  18:\tlwz     r0,20(r1)',
+  '  1c:\tmtlr    r0',
+  '  20:\taddi    r1,r1,16',
+  '  24:\tblr',
+  '',
+].join('\n');
+
 const lift = (sym: string, asm: string, ctx?: string, prototypes?: Prototypes) =>
   decompile(sym, asm, PPC_MWCC, {
     ...(ctx === undefined ? {} : { contextGlobals: globalsFromContext(ctx, 'c') }),
@@ -265,6 +282,10 @@ describe('a call through CTR or LR', () => {
     expect(() => lift('fn_1_1F14', TABLE, 'typedef void (*F)(void *, int, int); extern F lbl_1_data_EC[12];')).toThrow(
       /whose arguments take r4, and r4 holds the call's own address or a step of its computation/,
     );
+  });
+  test("a declared double argument decides the function's precision before the call is lowered", () => {
+    const src = lift('ki', DOUBLE_PTR, 'extern double (*gD)(double);', { ki: { returns: 'void', params: ['float'] } });
+    expect(src).toMatch(/\(\(double \(\*\)\(double\)\)gD\)\(\(double\)a0\);/);
   });
   test('an mtctr in another block, or with a call between, sets no address this reads', () => {
     const split = FLOATS.replace(

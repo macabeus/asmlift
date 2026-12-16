@@ -67,7 +67,7 @@ import {
   ownFirstArgumentPassed,
   wordsOf,
 } from '../proto';
-import type { ContextGlobals } from '../proto-context';
+import type { ContextGlobals, DeclaredFunctionPointer } from '../proto-context';
 import { registerSaveRoutineOf } from '../runtime-helpers';
 import type { SymbolMap } from '../symbols';
 import type { TargetDescription } from '../target';
@@ -1756,14 +1756,47 @@ function liftOnce(
     ),
   );
   const restoresFpr = (ins: Instr) => ins.mnemonic === 'lfd' && fprSaveOperands.has(`${ins.ops[0]} ${ins.ops[1]}`);
+  // THE DECLARED POINTER A `bctrl` / `blrl` CALLS, read off its instructions for the precision
+  // pre-pass below, which runs before any value exists to read it off (`indirectCallee` reads it off
+  // the address's SSA provenance, frontend/indirect-callee.ts). Only the narrowest shape: in the
+  // call's block, with no call between, the `mtctr` / `mtlr` of a register the block last wrote with
+  // a `lwz` relocated against an object the context declares as one function pointer, at no addend
+  // (`lwz r12,gD@sda21(r13)`, `lis r4,gD@ha; lwz r12,gD@l(r4)`). `indirectCallee` holds the lift to it:
+  // a call this reads a pointer at that the SSA reading does not prove refuses there.
+  const pointerAt = new Map<Instr, DeclaredFunctionPointer>();
+  for (const b of blocks) {
+    for (const [k, ins] of b.body.entries()) {
+      const via = INDIRECT_SOURCE[ins.mnemonic];
+      if (via === undefined) {
+        continue;
+      }
+      const before = b.body.slice(0, k).reverse();
+      const set = before.find((i) => isCall(i) || i.mnemonic === via);
+      const reg = set?.mnemonic === via ? set.ops[0] : undefined;
+      if (reg === undefined || !isReg(reg)) {
+        continue;
+      }
+      const write = before.slice(before.indexOf(set!) + 1).find((i) => i.ops[0] === reg || isCall(i));
+      const sym = write?.mnemonic === 'lwz' && write.reloc?.addend === 0 ? write.reloc.sym : undefined;
+      const entry = sym === undefined ? undefined : declarations.context?.functionPointers?.get(sym);
+      if (
+        entry !== undefined &&
+        entry.elements === undefined &&
+        (write!.reloc!.type === 'R_PPC_EMB_SDA21' || write!.reloc!.type === 'R_PPC_ADDR16_LO')
+      ) {
+        pointerAt.set(ins, entry);
+      }
+    }
+  }
   // EACH CALL STATES THE PRECISIONS ITS CALLEE'S DECLARATION GIVES ITS FLOATS (frontend/call-plan.ts
-  // `fpuPrecisions`), and destroys the caller-saved FPRs (`callFpAccess`). A save routine is no call.
+  // `fpuPrecisions`), a call through a declared pointer its type's (`pointerAt`), and destroys the
+  // caller-saved FPRs (`callFpAccess`). A save routine is no call.
   const callPrecisions = new Map(
     reached.flatMap((ins) =>
       fpu !== undefined && ins.mnemonic === 'bl' && ins.reloc?.type === 'R_PPC_REL24' && !saveRoutineOf(target, ins)
         ? [[ins, calls.fpuPrecisions(ins.reloc.sym)] as const]
         : fpu !== undefined && isCall(ins) && ins.mnemonic !== 'bl'
-          ? [[ins, undefined] as const]
+          ? [[ins, calls.pointerPrecisions(pointerAt.get(ins)?.proto)] as const]
           : [],
     ),
   );
@@ -3425,6 +3458,15 @@ function liftOnce(
       }
       const address = readReg(via === 'mtctr' ? 'ctr' : 'lr', bi);
       const declared = declaredPointerOf(ssa.irBlocks, address, declarations.context);
+      // the precision pre-pass read this call's floats off the pointer it saw loaded (`pointerAt`)
+      const early = pointerAt.get(ins);
+      if (early !== undefined && early.proto !== declared?.proto) {
+        throw new PpcUnsupportedError(
+          `cannot lift '${name}': the '${ins.mnemonic}' at 0x${ins.addr.toString(16)} calls a word its block loads ` +
+            `from an object declared '${early.spelling}', which the address it calls is not proven to be — the precisions ` +
+            'its floats were read at are not the ones it is lifted with',
+        );
+      }
       if (declared === undefined && demangledName(name) !== null) {
         const defOf = (v: Value) => ssa.irBlocks.flatMap((b) => b.ops).find((o) => o.results.includes(v));
         const slot = defOf(address);

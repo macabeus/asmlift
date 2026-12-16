@@ -216,6 +216,9 @@ export interface CallDeclarations {
    *  function in both. Undefined where the target has no FPU, or no declaration lays the floats out:
    *  a runtime helper, a `long double`, one `lower` refuses. */
   fpuPrecisions(callee: string): FpuCallPrecisions | undefined;
+  /** …and the precisions a call through a pointer of declared type `proto` states, read off the type
+   *  as `fpuPrecisions` reads a named callee's declaration (`IndirectCallee.declared`) */
+  pointerPrecisions(proto: FnProto | undefined): FpuCallPrecisions | undefined;
   /** `lower`'s first half, the call decided from the declaration alone: a value its tests compare
    *  whole, where `lower` leaves IR */
   plan(callee: string): CallPlan;
@@ -569,9 +572,10 @@ export function callDeclarations(
    *  or, for a call through a pointer whose type is declared, that type (`pointerEntries`) */
   const declarationOf = (callee: string): FnProto | undefined =>
     pointerEntries.get(callee) ?? calleeDeclaration(callee, prototypes, helperProtos);
-  const fpuPrecisions = (callee: string): FpuCallPrecisions | undefined => {
-    const declaration = declarationOf(callee);
-    if (target.fpu === undefined || isRuntimeHelperName(callee) || declaration === undefined) {
+  const fpuPrecisions = (callee: string): FpuCallPrecisions | undefined =>
+    isRuntimeHelperName(callee) ? undefined : pointerPrecisions(declarationOf(callee));
+  const pointerPrecisions = (declaration: FnProto | undefined): FpuCallPrecisions | undefined => {
+    if (target.fpu === undefined || declaration === undefined) {
       return undefined;
     }
     const returned = floatingSpelling(declaration.returns ?? '');
@@ -1989,6 +1993,7 @@ export function callDeclarations(
     declaredCall,
     declaredParams,
     fpuPrecisions,
+    pointerPrecisions,
     plan,
     lower,
     heldAtUndeclaredCall,
