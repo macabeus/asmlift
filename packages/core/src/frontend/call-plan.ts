@@ -1181,6 +1181,27 @@ export function callDeclarations(
           'which passes or returns a struct by value — a struct crossing a call through a pointer is not modelled',
       );
     }
+    // …AND ONLY WHERE THE BYTES DO NOT CONTRADICT THE TYPE. The declared type is the object's, and a
+    // source may call it through a cast to another (`((u8 (*)(void *, s16 *))tbl[i])(a, b)`), so the
+    // type is checked against what the machine proves of the call, as a named callee's declaration is
+    // against its guessed arity (`refuseShortOfDeclared`): no argument register the type reads may
+    // hold the address or a step of its computation (`addressSteps`). The call reads the address from
+    // CTR, LR or its own register, and agbcc moves a loaded address to the first register past the
+    // arguments (`_call_via_r2` for two), so a type reading the register the address is in, or the
+    // element's address and offset a table subscript left in r4/r5, states a call the bytes did not
+    // make.
+    if (declaredPointer !== undefined && p.widths !== null) {
+      const { steps } = addressSteps(indirect!);
+      const words = wordsOf(p.widths, target);
+      const stepIn = target.argRegs.slice(0, words).find((r) => ssa.holdsValue(r, bi, (v) => steps.has(v)));
+      if (stepIn !== undefined) {
+        fail(
+          `cannot lift '${name}': the pointer called through ${indirect!.reg} is declared '${declaredPointer.spelling}', ` +
+            `whose arguments take ${stepIn}, and ${stepIn} holds the call's own address or a step of its computation ` +
+            '— the call the bytes make is not the one its declared type states (a call through a cast to another type?)',
+        );
+      }
+    }
     // A CALL WHOSE DECLARATION DOES NOT STATE THE FLOATING-POINT REGISTERS IT READS (`fpuDecided`)
     // refuses where a float may be its argument: a value this function or an earlier call put in an
     // FPU argument register, or — in a function that names the FPU's file or whose own declaration

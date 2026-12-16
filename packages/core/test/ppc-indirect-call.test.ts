@@ -261,6 +261,11 @@ describe('a call through CTR or LR', () => {
   test('…while registers the block wrote for the call alone lift at their count', () => {
     expect(lift('c6', SET_UP)).toMatch(/\(a0 \+ 1, 7\);/);
   });
+  test("a table's declared type whose arguments take the address's own steps declines", () => {
+    expect(() => lift('fn_1_1F14', TABLE, 'typedef void (*F)(void *, int, int); extern F lbl_1_data_EC[12];')).toThrow(
+      /whose arguments take r4, and r4 holds the call's own address or a step of its computation/,
+    );
+  });
   test('an mtctr in another block, or with a call between, sets no address this reads', () => {
     const split = FLOATS.replace(
       '  18:\tmtctr   r12',

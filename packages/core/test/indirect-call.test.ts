@@ -334,6 +334,15 @@ describe('a call through argument register rN takes r0..r(N-1)', () => {
     );
   });
 
+  // the context declares the table's element with a third parameter, which agbcc would put in r2,
+  // where the address is: the source called it through a cast to another type
+  test("a declared type whose arguments take the address's own register declines", () => {
+    const contextGlobals = globalsFromContext('typedef unsigned char (*F)(int, int, int); extern F tbl[];', 'c');
+    expect(() => decompile('passthru', PASSTHRU, ARMV4T_AGBCC, { contextGlobals })).toThrow(
+      /whose arguments take r2, and r2 holds the call's own address/,
+    );
+  });
+
   test('one a call destroyed names no value, and the lift declines', () => {
     // Hand-written: agbcc puts a pointer computed after a call in r0 (`h(); getP()();`), so no
     // source reaches this shape, and the refusal is pinned for asm it did not write.
