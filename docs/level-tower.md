@@ -1132,9 +1132,25 @@ and MIPS (`jalr`) lift such a call only at a proven arity (`CallLowering.provesI
 every argument register past the guessed count, and every FPU argument register, was destroyed by
 an earlier call on every path, and no register the count takes holds a step of the call's own
 address, since `tbl[i](p)` and `tbl[i](p, &tbl[i], i * 4)` are the same bytes, nor does the last one
-hold the pointer the address is loaded through, since `q->fn()` with q left in r3 and `q->fn(q)` are too. A word loaded from
-a word loaded from memory in a C++ function is a vtable slot and declines as a virtual dispatch,
-and a declared type passing or returning a struct declines too.
+hold the pointer the address is loaded through, since `q->fn()` with q left in r3 and `q->fn(q)` are too.
+Each register the count takes must also hold a value written for this call. Argument words fill in
+order, so the highest one is proven, and so is each one the ABI may leave empty below a filled one.
+A register is proven where the call's own block wrote it since its last call, no op read the value
+since, and the value is no load where a discarded read may land in an argument register. A value the
+block computed must also have the call as its sole reader. An earlier call's result, a temp left
+behind (`Type[chan]`'s index in r5 under `(*callback)(chan, type)`), and an incoming value are each
+the bytes of a call that is not handed them, so they decline. In a C++ function, a word loaded from the
+vtable pointer of the very object the call is handed in r3 is a vtable slot. It declines as a virtual
+dispatch. A declared type passing or returning a struct declines too.
+
+A declared type is checked against the bytes as a named callee's declaration is. If an argument
+register the type reads holds the address or a step of its computation, the call declines: agbcc's
+`_call_via_r2` passes at most two words, and r4/r5 under `tbl[i](p)` hold the element's address and
+offset, so the source called through a cast to another type. A type declaring fewer arguments than
+the registers set up is the type's call, as a named callee's declaration is. The function's FPU
+precision is decided before the call is lowered. So a `bctrl` whose block loads its address straight
+from one declared pointer (`lwz r12,gD@sda21(r13)`) states that type's precisions there, and the
+lowering refuses if it does not prove the same pointer.
 
 A unit's assembly holds only its own functions, so the body is often elsewhere. A driver can hand
 it in (`DecompileOptions.calleeBodies`), and it is read only where the input defines no label of
