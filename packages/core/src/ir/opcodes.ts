@@ -160,9 +160,9 @@ export const OPCODES = {
   fneg: { operands: 1, results: 1 },
   // The ABSOLUTE VALUE, `|x|`: the sign bit cleared, NaN included (PowerPC `fabs`, MIPS `abs.s`/
   // `abs.d`). C has no operator for it, so it is spelled as the compiler's intrinsic for it, which
-  // the frontend that decodes it names from target data (`attrs.fn`, `TargetDescription.fpu`
-  // `absoluteValue`): `x < 0 ? -x : x` is no spelling of it, wrong on a negative zero and a NaN, and
-  // compiled to a compare and a negation by every compiler here.
+  // the frontend that decodes it names from target data (`attrs.fn`, `TargetDescription.absoluteValue`):
+  // `x < 0 ? -x : x` is no spelling of it, wrong on a negative zero and a NaN, and compiled to a
+  // compare and a negation by every compiler here.
   fabs: { operands: 1, results: 1, requiredAttrs: ['fn', 'returns'] },
   // The NEGATED absolute value, `-|x|`: the sign bit set (PowerPC `fnabs`), spelled as `fabs` is,
   // by the intrinsic that compiles to it alone (`TargetDescription.absoluteValue.negated`, mwcc's

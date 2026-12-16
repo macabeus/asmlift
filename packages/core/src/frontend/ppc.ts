@@ -2786,12 +2786,12 @@ function liftOnce(
      *  (frontend/fpu.ts `constantLiteral`): mwcc puts every float constant a function reads in the
      *  pool and loads it, so the entry's bytes ARE the constant the source wrote. What is PowerPC's
      *  own is refused here: a load of a byte into the entry and not the entry itself, an object whose
-     *  data this lift was not given. The rest is `constantLiteral`'s: the object hands the bytes over whole (frontend/asmdata.ts
-     *  `readConstantSymbol`: an entry in read-only data, with no relocation in it), the load is a
-     *  single (an `lfd` refuses: mwcc pools ordinary double literals, `x + 1.0`, and is not measured
-     *  for `roundTripsDoubleLiterals`), the function computes in single precision, the compiler reads
-     *  the literal's spelling back as the same single, and the single is finite. Every case refuses
-     *  naming why. */
+     *  data this lift was not given. The rest is `constantLiteral`'s: the object hands the bytes over
+     *  whole (frontend/asmdata.ts `readConstantSymbol`: an entry in read-only data, with no
+     *  relocation in it), the load is a single (an `lfd` refuses: mwcc pools ordinary double
+     *  literals, `x + 1.0`, and is not measured for `roundTripsDoubleLiterals`), the function computes
+     *  in single precision or is typed value by value, the compiler reads the literal's spelling back
+     *  as the same single, and the single is finite. Every case refuses naming why. */
     const poolLiteral = (ins: Instr, entry: { sym: string; off: number }, bytes: 4 | 8): Value => {
       const at = `${relocSite(ins)} reads the anonymous constant pool entry '${entry.sym}'`;
       if (entry.off !== 0) {

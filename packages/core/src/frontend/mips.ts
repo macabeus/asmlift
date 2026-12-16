@@ -1905,8 +1905,8 @@ function liftOnce(
   // precision it reads and writes, so each float is typed by its own, an argument by the own
   // declaration or else by what reads it first, and a register the SSA builder mints a join for by
   // what it holds there (frontend/fpu.ts `precisionsAtEntry`). The ISA converts nothing implicitly:
-  // a value read in the other precision refuses (`ofWidth`).
-  // a call's delay slot runs before the call does
+  // a value read in the other precision refuses (`ofWidth`). The dataflow reads a call's delay slot
+  // before the call, where it runs.
   const bodies = blocks.map((b) =>
     [...b.body, ...(b.delay ? [b.delay] : [])].map((ins, i, list) =>
       isCallInstr(ins) && list[i + 1]?.addr === ins.addr + 4

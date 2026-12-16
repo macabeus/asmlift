@@ -25,8 +25,8 @@ describe('PowerPC: fabs and fnabs, of no precision, as mwcc spells each', () => 
       'double a(double a0) {\n    return __fabs(a0);\n}\n',
     );
   });
-  // `-__fabs(x)` compiles to `fabs; fneg`: the negated absolute value has an intrinsic of its own
-  // which is why a target that names none refuses rather than spelling `-__fabs(x)`
+  // `-__fabs(x)` compiles to `fabs; fneg`, so the negated absolute value takes an intrinsic of its
+  // own, and a target that names none refuses
   test('fnabs is __fnabs, and refuses where a target names none', () => {
     const FNABS = '   0:\tfnabs   f1,f1\n   4:\tblr\n';
     expect(lift(PPC_MWCC, FNABS, { a: fn(['double'], 'double') })).toBe(

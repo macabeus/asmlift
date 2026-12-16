@@ -3264,8 +3264,7 @@ export const SYNTHETIC: SynthSpec[] = [
   // frontend/call-plan.ts `fpuPrecisions`, frontend/fpu.ts `callFpAccess`): `fcwarg` passes a single
   // to a `double` (mwcc `lfs f1; bl`, with no instruction widening it; o32 `cvt.d.s`), `fcwret`
   // rounds a double return into a single, and `fcwtwo` stores a single and a double return (gcc
-  // 2.7.2 stores the first from `$f0` in the second call's delay slot). Declined on every toolchain
-  // before: a declared precision other than the function's refused at the call.
+  // 2.7.2 stores the first from `$f0` in the second call's delay slot).
   ...(
     [
       ['fcwarg', 'void fcwarg(float *p){ fcWd(p[2]); }', 'void fcwarg(float *p);', ['load']],
@@ -3534,8 +3533,7 @@ export const SYNTHETIC: SynthSpec[] = [
   // it, so each compiler's intrinsic does — mwcc's `__fabsf`/`__fabs`, gcc 2.7.2's and KMC's
   // `__builtin_fabs` (a double, cast back for a single: gcc narrows it to `abs.s`), and IDO's
   // `fabsf`/`fabs`, which are `abs.s`/`abs.d` only under math.h's `#pragma intrinsic`, so its rows
-  // state the declaration and the pragma their candidates compile against. Declined on every one of
-  // them before the decode (`fabs`, `abs.s`, `abs.d` unmodelled).
+  // state the declaration and the pragma their candidates compile against.
   ...(
     [
       [['mwcc_242_81'], undefined, '__fabsf(%)', '__fabs(%)', undefined],
@@ -3576,8 +3574,7 @@ export const SYNTHETIC: SynthSpec[] = [
   // (`double dext(float x){ return x; }` is a bare `blr`), MIPS's `cvt.s.d`/`cvt.d.s`. Each declares
   // its own types, which on PowerPC alone tell a single argument a double op reads from a double one.
   // `fabsr` is ac-decomp's inline `fabsf`, `(float)fabs((double)x)`: mwcc's `fabs; frsp`; `fnabsd`
-  // is mwcc's `__fnabs`, its `fnabs` alone (`-__fabs(x)` is `fabs; fneg`). Declined
-  // on every one of them before (`frsp`, `cvt.s.d`, `cvt.d.s` unmodelled, or both precisions).
+  // is mwcc's `__fnabs`, its `fnabs` alone (`-__fabs(x)` is `fabs; fneg`).
   ...(
     [
       [['ido7.1', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'], undefined],

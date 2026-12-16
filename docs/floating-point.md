@@ -716,9 +716,9 @@ function the spelling names: IDO's `float fabsf(float x){ return fabsf(x); }` is
 pragma, and is a call to itself without it. `fnabs` is mwcc's `__fnabs` (the IR's `fnabs`), since
 `-__fabs(x)` compiles to `fabs; fneg`, and refuses on a target that names no such intrinsic. Rows `fabss`, `fabsd`, `fabsm` on the six FPU toolchains.
 
-**A function in both precisions is typed value by value.** The frontends typed every float of a
-function at the one precision its instructions state, and refused a function that stated two. Such a
-function now types each float by the instruction that computes it, an argument by its own declaration
+**A function in both precisions is typed value by value.** A function whose instructions state one
+precision types every float at it. One that states two types each float by the instruction that
+computes it, an argument by its own declaration
 or else by the precision of what reads it first (`argumentDemands`, through copies), and a join by
 what its paths bring (`precisionsAtEntry`, a forward dataflow the SSA builder's `keyType` reads per
 block). A join of a single and a double refuses, as does an edge that passes one where the other
@@ -748,5 +748,5 @@ on the six FPU toolchains. The argument layout reads each FPU argument's own pre
 (`fpuArgSlots`): o32 gives a double two integer slots and a single one, so `double g(double a, float b,
 int c)` reads `c` from `a3`, and PowerPC spells the parameters in the declared order where each float
 register's precision is the declaration's. Rows `frnd`, `dext`, `fdmul`, `fdsum`, `fdlt`, `fd2f`,
-`ff2d` on the six FPU toolchains, and `fabsr` on mwcc. Still declined beside them: every shape that
+`ff2d` on the six FPU toolchains, and `fabsr` and `fnabsd` on mwcc. Still declined beside them: every shape that
 needs mwcc's double pool literal or its `(float)i`.
