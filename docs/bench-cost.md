@@ -177,11 +177,21 @@ main && echo clean`.** An empty selection — a typo'd `--only`/`--project`/`--a
   context held-out set is a hand rig, named in the round's PR. Measured **2026-12-16** at `50c1fb2d`'s core, one
   side, under the heavy lock (`pnpm -s bench sweep --dtk apps/benchmark/checkouts/<p>`):
 
-  | project     | functions | lifted | declined | unsplit | no target for the unit's compiler | wall  | peak RSS |
-  | ----------- | --------- | ------ | -------- | ------- | --------------------------------- | ----- | -------- |
-  | pikmin      | 8,068     | 2,566  | 4,515    | 75      | 912                               | 87 s  | 0.94 GB  |
-  | marioparty4 | 10,986    | 4,022  | 6,572    | 7       | 385                               | 157 s | 0.96 GB  |
-  | ac-decomp   | 20,283    | 9,367  | 10,607   | 93      | 216                               | 381 s | 1.28 GB  |
+  | project     | functions | lifted | declined | unsplit | name the CLI refuses | no target for the unit's compiler | wall  | peak RSS |
+  | ----------- | --------- | ------ | -------- | ------- | -------------------- | --------------------------------- | ----- | -------- |
+  | pikmin      | 8,068     | 2,430  | 4,325    | 75      | 326                  | 912                               | 87 s  | 0.94 GB  |
+  | marioparty4 | 10,986    | 4,022  | 6,572    | 7       | 0                    | 385                               | 157 s | 0.96 GB  |
+  | ac-decomp   | 20,283    | 9,357  | 10,600   | 93      | 17                   | 216                               | 381 s | 1.28 GB  |
+
+  The name column is C++ template instances (`input-shape`): before they were refused, 136 of
+  pikmin's and 10 of ac-decomp's were counted lifted, as C that does not compile. Wall and peak are
+  the cold-cache first measurement; warm, the three sweeps took 53 s, 115 s and 246 s.
+  The splat and agbcc sets by `--asm-dir`, same day and core, functions / lifted / declined / files
+  defining no function: marioparty3 (`asm`, gcc2.7.2, nomap) 10,058 / 3,997 / 6,061 / 2,211; snowboardkids2
+  (`asm`, gcc2.7.2kmc) 2,759 / 2,163 / 596 / 387; af (`asm/jp/nonmatchings`, ido7.1,
+  `--asm-project af`) 6,804 / 2,898 / 3,906 / 2; kl2dct (`asm/nonmatchings`, agbcc) 511 / 402 / 109 / 0.
+  Every function-holding record of mp3 and sbk2 is identical to the sweep before files were
+  classed, so the class moved no lift.
 
   ac-decomp's 177 multi-section objects hold 10,905 of those functions, every one read. The unsplit
   column is the slices that are not their symbol's extent and declined, exactly as the CLI declines
