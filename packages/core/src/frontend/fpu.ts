@@ -1161,10 +1161,10 @@ export function carryFloatHome(
  *  where every write into it that reaches a return is float work only the return reads, on a
  *  compiler that leaves no such write unread (`reading.onlyReturned`, `homeWritesOnlyReturned`):
  *  IDO's `mx` ends `jr ra; mov.s $f0,$f12`, which its `p` twin does not write. A value in
- *  `readWithoutOp` is one no op reads that may be no source value (PowerPC's int->float bias,
- *  frontend/ppc.ts `proveBiases`, and every literal with a bias's bits, which the bytes cannot tell
- *  from a source's `4503599627370496.0`): it proves no home, and one left in the float home at a
- *  return refuses where no float leaves the file and nothing else decides. */
+ *  `readWithoutOp` is one that may be no source value: PowerPC's int->float bias words, which no op
+ *  reads (frontend/ppc.ts `proveBiases`), and every literal with a bias's bits, which an op may read
+ *  and the bytes cannot tell from a source's `4503599627370496.0`. It proves no home, and one left
+ *  in the float home at a return refuses where no float leaves the file and nothing else decides. */
 export function settleReturnHome(
   name: string,
   fn: Fn,
