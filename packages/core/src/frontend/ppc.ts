@@ -4616,9 +4616,10 @@ function liftOnce(
   if (fpu) {
     // The conversion op names neither the bias words its `lfd` read nor the bias its `fsub` took
     // away, and mwcc leaves a bias it hoisted above a loop loaded where the conversion it was for
-    // is gone (pikmin's `GeneratorCache::dump`, whose `PRINT`s compile to nothing, keeps it in f1):
-    // the bias is never a value of the source, so no bias proves a return home.
-    const notSourceValues = new Set([
+    // is gone (pikmin's `GeneratorCache::dump`, whose `PRINT`s compile to nothing, keeps it in f1).
+    // A literal is found here by its bits, not its role, so a source's `return 4503599627370496.0;`
+    // is in the set too: each may be no value of the source, so none proves a return home.
+    const maybeBiases = new Set([
       ...biasWords,
       ...irBlocks
         .flatMap((b) =>
@@ -4626,7 +4627,7 @@ function liftOnce(
         )
         .map((o) => o.results[0]),
     ]);
-    settleReturnHome(name, ssa.fn, homeRule, returns, homes, reading!, fpu, RET, { readWithoutOp: notSourceValues });
+    settleReturnHome(name, ssa.fn, homeRule, returns, homes, reading!, fpu, RET, { readWithoutOp: maybeBiases });
   }
   if (mixed) {
     settleReturnPrecision(name, ssa.fn, declaredReturnPrecision(ownFp), true);

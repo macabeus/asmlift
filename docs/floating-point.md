@@ -568,7 +568,10 @@ a double literal's shortest spelling back as the same double for every normal do
 denormal, which 2.4.2 and 2.4.7 read back as +0.0 and 2.3.3 rejects, so a denormal entry refuses.
 Rows: `flitret`, `flitk`, `flitz`, `flitst` on the three mwcc builds, `flitlis` (small data off) on
 mwcc_242_81, and `flitstr`, a pooled string's address, which declines; `dlit`, `flitd` (`x * 0.5`)
-and `drnd` (`f + 0.5`) on the three builds.
+and `drnd` (`f + 0.5`) on the three builds. The 8-byte read is PowerPC's alone so far: MIPS refuses
+an `ldc1` of a `.rodata` double before it reaches it (`double dlit(double x){ return x * 1.1; }` on
+KMC and IDO 7.1: "loads a float from the section '.rodata' … a literal read from memory is not
+modelled"), and no MIPS compiler has a measured `roundTripsDoubleLiterals`. Reading it is open.
 
 **An integer converted to a float goes through the frame on PowerPC.** The ISA has no instruction
 for it, and every mwcc build spells `(double)i` for an `int i` as `xoris rT,ri,0x8000; lis
@@ -590,10 +593,13 @@ double built in a union), the biased double used any other way, or a slot only o
 stored. A dtk tree names the pooled bias `lbl_N` in `.rodata`/`.sdata2` and not `@N`; the bias is
 read by its bytes wherever they lie (`namedBias`: a whole 8-byte object in read-only data), since
 the conversion takes it out of the C, and the named double read any other way refuses as the named
-read-only float it is. No bias is a value of the source: the bias words and every bias literal prove
-no return home, and an undecided function with a bias left in f1 at a return refuses
-(`settleReturnHome`'s `readWithoutOp`) — mwcc keeps a bias it hoisted above a loop loaded where the
-conversion compiled to nothing (pikmin's `GeneratorCache::dump`, `void`, whose `PRINT`s are empty). The
+read-only float it is. No bias is a value of the source, but a literal with a bias's bits may be one
+(`return 4503599627370496.0;`), and the bytes do not tell them apart: the bias words and every literal
+with a bias's bits prove no return home, and an undecided function with one in f1 at a return refuses
+(`settleReturnHome`'s `readWithoutOp`), saying it may be a bias — mwcc keeps a bias it hoisted above a
+loop loaded where the conversion compiled to nothing (pikmin's `GeneratorCache::dump`, `void`, whose
+`PRINT`s are empty), and `double k(void){ return 4503599627370496.0; }` is the same `lfd f1; blr`; its
+declaration decides it. The
 implicit conversion of an assignment, a return or an argument compiles to the same instructions.
 Rows: `i2f`, `u2f`, `u2d`, `s2f`, `uc2f`, `i2ftwo` and `i2fmix` on the three builds, `i2d` on the
 three. `(unsigned)f` calls the undeclared runtime helper `__cvt_fp2unsigned`. Real: marioparty4

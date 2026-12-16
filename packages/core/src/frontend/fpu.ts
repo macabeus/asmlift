@@ -1161,9 +1161,10 @@ export function carryFloatHome(
  *  where every write into it that reaches a return is float work only the return reads, on a
  *  compiler that leaves no such write unread (`reading.onlyReturned`, `homeWritesOnlyReturned`):
  *  IDO's `mx` ends `jr ra; mov.s $f0,$f12`, which its `p` twin does not write. A value in
- *  `readWithoutOp` is one the frontend knows is no source value though no op reads it (PowerPC's
- *  int->float bias, frontend/ppc.ts `proveBiases`): it proves no home, and one left in the float
- *  home at a return refuses where no float leaves the file and nothing else decides. */
+ *  `readWithoutOp` is one no op reads that may be no source value (PowerPC's int->float bias,
+ *  frontend/ppc.ts `proveBiases`, and every literal with a bias's bits, which the bytes cannot tell
+ *  from a source's `4503599627370496.0`): it proves no home, and one left in the float home at a
+ *  return refuses where no float leaves the file and nothing else decides. */
 export function settleReturnHome(
   name: string,
   fn: Fn,
@@ -1197,16 +1198,17 @@ export function settleReturnHome(
     if (!floatAt.every(isFloat)) {
       wordReturned();
     }
-    // …but a value the frontend knows no source computed (`readWithoutOp`) is no result, and here
+    // …but a value that may be no source value (`readWithoutOp`) is no proof of a result, and here
     // nothing else says what the function returns: mwcc leaves the int->float bias it hoisted above
     // a loop in f1 where the conversion it was for compiled to nothing (pikmin's
-    // `GeneratorCache::dump`, a `void` function). Where a float leaves the file, the bias proves no
-    // home (`computedOnlyToReturn`), and the integer home may prove itself.
+    // `GeneratorCache::dump`, a `void` function), and `double k(void){ return 4503599627370496.0; }`
+    // is the same `lfd f1; blr`. Where a float leaves the file, the bias proves no home
+    // (`computedOnlyToReturn`), and the integer home may prove itself.
     if (homes.some((h) => h.defs.some((v) => readWithoutOp.has(v)))) {
       throw new FrontendUnsupportedError(
-        `cannot lift '${name}': ${fpu.returnReg}, the float return register, holds at a return a value no source ` +
-          'computed (an int->float bias left loaded), and whether the function returns a float, a word or nothing ' +
-          'is not decided by the bytes, and no declaration of its own says',
+        `cannot lift '${name}': ${fpu.returnReg}, the float return register, holds at a return a value that may be ` +
+          'an int->float bias left loaded (a literal with its bits is one too), and whether the function returns a ' +
+          'float, a word or nothing is not decided by the bytes, and no declaration of its own says',
       );
     }
     sites.forEach(({ op }, i) => {

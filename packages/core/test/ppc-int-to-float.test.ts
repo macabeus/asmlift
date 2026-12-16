@@ -264,11 +264,26 @@ describe('PowerPC: the bias by its bytes, and a bias no conversion reads', () =>
     '  24:\tcmplwi  r5,0\n  28:\tbne+    14 <dump+0x14>\n  2c:\taddi    r1,r1,24\n  30:\tblr\n';
   test('a bias left loaded in f1 is no float return', () => {
     expect(() => lift('dump', DEAD, [['@6', UNSIGNED]])).toThrow(
-      /f1, the float return register, holds at a return a value no source computed/,
+      /f1, the float return register, holds at a return a value that may be an int->float bias left loaded/,
     );
     const asmData = sdata2([['@6', UNSIGNED]]);
     const prototypes = prototypesFromContext('void dump(void *p);', 'c');
     expect(decompile('dump', objdump('dump', DEAD), PPC_MWCC, { asmData, prototypes }).source).toMatch(/^void dump\(/);
+  });
+
+  // COMPILED (mwcc_242_81): `double kb(void){ return 4503599627370496.0; }` is the same bias in f1,
+  // here a literal the source wrote, so the refusal says only that it MAY be a bias, and the
+  // function's own declaration decides it
+  const KB = '   0:\tlfd     f1,0(0)\n\t\t\t0: R_PPC_EMB_SDA21\t@5\n   4:\tblr\n';
+  test('a literal with a bias’s bits in f1 refuses as a possible bias, and its declaration decides it', () => {
+    expect(() => lift('kb', KB, [['@5', UNSIGNED]])).toThrow(
+      /holds at a return a value that may be an int->float bias left loaded \(a literal with its bits is one too\)/,
+    );
+    const asmData = sdata2([['@5', UNSIGNED]]);
+    const prototypes = prototypesFromContext('double kb(void);', 'c');
+    expect(decompile('kb', objdump('kb', KB), PPC_MWCC, { asmData, prototypes }).source).toMatch(
+      /return 4503599627370496\.0;/,
+    );
   });
 });
 
