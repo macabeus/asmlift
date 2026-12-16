@@ -116,7 +116,6 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     contractsFloatProducts: false,
     roundTripsFloatLiterals: true,
     roundTripsDoubleLiterals: true,
-    poolsSingleLiterals: true,
     // AggregateLayoutBehaviors
     aggregateBoundary: 1,
     largestAlignment: 8,

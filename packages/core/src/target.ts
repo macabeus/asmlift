@@ -55,8 +55,7 @@
 //     which declines a marked `bl` to a label outside the function's code; the far jump itself,
 //     marked or not, is lowered by a proof on the text), `roundTripsDoubleLiterals`
 //     (raise/floathelpers.ts, and frontend/fpu.ts `constantLiteral`), `roundTripsFloatLiterals`
-//     (frontend/fpu.ts `singleLiteral`, as frontend/mips.ts lowers an `mtc1`), `poolsSingleLiterals`
-//     (frontend/mips.ts `rodataLiteral`),
+//     (frontend/fpu.ts `singleLiteral`, as frontend/mips.ts lowers an `mtc1`),
 //     `leavesNoUnreadFloatReturnWrite` (frontend/fpu.ts
 //     `readFloatHome`, as frontend/mips.ts settles the return home),
 //     `volatileReadsExtendInRegister` (frontend/device-pins.ts, and
@@ -1818,19 +1817,6 @@ export interface SpellingBehaviors {
   //
   // ABSENT ⇒ unmeasured, and the constant word stays a word, which a float read refuses.
   roundTripsFloatLiterals?: boolean;
-  // Does this compiler put a SINGLE literal in read-only data and load it from there? Where it does,
-  // a single loaded from an anonymous read-only entry may be the literal the source wrote, and the
-  // MIPS frontend reads it as one (frontend/mips.ts `rodataLiteral`); where it never does, such a
-  // load is a source object or another compiler's code, and keeps its refusal. COMPILED at canonical
-  // flags, read with `objdump -dr`: IDO 7.1 (`-mips2 -O2 -G0`) builds a single whose low half is zero
-  // with `lui`+`mtc1` and loads every other one (`0.1f`) with `lwc1` from its own anonymous `.rodata`
-  // entry, one entry per use; gcc 2.7.2 and KMC build every single with `lui` (+`ori`)+`mtc1`, over
-  // 13 shapes (a literal used once and twice, in a loop, in a compare, stored, as a call argument,
-  // and a `static const float`). A DOUBLE literal every MIPS compiler here loads from read-only data
-  // (`ldc1`), so it needs no such fact.
-  //
-  // ABSENT ⇒ never, and a single loaded from read-only data refuses.
-  poolsSingleLiterals?: boolean;
 }
 
 /** How the compiler SIZES and places declared data: struct and union rounding, member alignment, enums, bitfields, and
@@ -2254,8 +2240,6 @@ export const MIPS_IDO: TargetDescription = {
     roundTripsFloatLiterals: true,
     // COMPILED: the 600 double patterns at the field, denormals included
     roundTripsDoubleLiterals: true,
-    // COMPILED: `0.1f` is an `lwc1` of its own anonymous `.rodata` entry (the field)
-    poolsSingleLiterals: true,
     // at `-O1` and `-O2` (the field); cleared at `-O0` (`leavesNoUnreadFloatReturnWriteAt`)
     leavesNoUnreadFloatReturnWrite: true,
     coalesceLoopInit: true,
@@ -2404,8 +2388,7 @@ export const MIPS_GCC: TargetDescription = {
     contractsFloatProducts: false,
     // COMPILED on both toolchains this description serves: the 1000 single patterns at the field
     roundTripsFloatLiterals: true,
-    // COMPILED on both: the 600 double patterns at the field, denormals included. Neither pools a
-    // single literal (`poolsSingleLiterals`, 13 shapes at the field), so it stays absent.
+    // COMPILED on both: the 600 double patterns at the field, denormals included
     roundTripsDoubleLiterals: true,
     // KMC at `-O2` and gcc 2.7.2 at `-O1` (the field); cleared at `-O0`
     // (`leavesNoUnreadFloatReturnWriteAt`)

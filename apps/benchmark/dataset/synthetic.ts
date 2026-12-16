@@ -3098,8 +3098,8 @@ export const SYNTHETIC: SynthSpec[] = [
   // A SINGLE LITERAL ON THE MIPS FPU, built in the integer file and moved over (core frontend/fpu.ts
   // `singleLiteral`): IDO 7.1 builds `1.0f` and `0.0f` with `lui`/`mtc1` and `mtc1 zero`, and loads
   // every other single from its own anonymous `.rodata` entry with `lwc1` (`flitk`, `fsumk`, read as
-  // the literal by core frontend/mips.ts `rodataLiteral`); KMC and gcc 2.7.2 build every single with
-  // `lui` (+ `ori`) and `mtc1`, so their singles pin that nothing moved. Every compiler here loads a
+  // the literal by core frontend/mips.ts `rodataLiteral`); KMC and gcc 2.7.2 build these singles with
+  // `lui` (+ `ori`) and `mtc1`, so their single rows pin that nothing moved. Every compiler here loads a
   // double literal from `.rodata` with `ldc1` (`dlitk`; `fmixk` mixes precisions, `fcmplitk` compares
   // with a literal, `floopk` reads one in a loop). `fretcmp` has no declaration, and its floats reach
   // compares: IDO copies the result into `$f0` for the return alone, which proves the float return

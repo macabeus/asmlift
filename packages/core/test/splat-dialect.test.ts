@@ -232,8 +232,8 @@ endlabel getF
 // A FLOAT LITERAL A SPLAT TREE MIGRATED INTO ITS ONE READER'S FILE (frontend/splat.ts
 // `splatReadOnlyFloats`, read by frontend/mips.ts `rodataLiteral`): af's IDO float pool entry in
 // `.late_rodata`, and mp3's and sbk2's gcc/KMC double in `.rodata`, each `dlabel`…`enddlabel` with
-// the ROM bytes in its prefix. The function reads it as the literal; a size, an offset, a single on
-// gcc, or a line whose value the bytes do not spell keeps the refusal.
+// the ROM bytes in its prefix. The function reads it as the literal; a size, an offset, or a line
+// whose value the bytes do not spell keeps a refusal.
 describe('splat: a read-only float entry of the input file is the literal its bytes spell', () => {
   const file = (rodata: string, load: string, op = 'mul.s      $fv0, $fa0, $ft0') => `.section .late_rodata
 .section .rodata
@@ -257,9 +257,11 @@ enddlabel RO_FLT_80010000`;
   });
 
   test('an IDO .late_rodata single and a gcc .rodata double lift as literals', () => {
-    expect(decompile('lit', file(lateFloat, 'RO_FLT_80010000'), MIPS_IDO, proto('float', ['float'])).source).toBe(
-      'float lit(float a0) {\n    return a0 * 0.2f;\n}\n',
-    );
+    for (const target of [MIPS_IDO, MIPS_GCC]) {
+      expect(decompile('lit', file(lateFloat, 'RO_FLT_80010000'), target, proto('float', ['float'])).source).toBe(
+        'float lit(float a0) {\n    return a0 * 0.2f;\n}\n',
+      );
+    }
     const dbl = `dlabel D_80010008
     /* A8EC0 80010008 40D0000000000000 */ .double 16384
 enddlabel D_80010008`;
@@ -269,7 +271,7 @@ enddlabel D_80010008`;
     );
   });
 
-  test('an entry read other than whole, a gcc single, or one whose value the bytes do not spell refuses', () => {
+  test('an entry read other than whole, or one whose value the bytes do not spell refuses', () => {
     const dblEntry = `dlabel D_80010008
     /* A8EC0 80010008 40D0000000000000 */ .double 16384
 enddlabel D_80010008`;
@@ -278,9 +280,6 @@ enddlabel D_80010008`;
     );
     expect(() => decompile('lit', file(dblEntry, 'D_80010008 + 4'), MIPS_IDO, proto('float', ['float']))).toThrow(
       /which is read at byte 4, not whole/,
-    );
-    expect(() => decompile('lit', file(lateFloat, 'RO_FLT_80010000'), MIPS_GCC, proto('float', ['float']))).toThrow(
-      /never loads a single literal from memory/,
     );
     for (const bad of [
       lateFloat.replace('.float 0.200000003', '.float 0.5'),

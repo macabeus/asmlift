@@ -3282,8 +3282,9 @@ function liftOnce(
      *  literal and the load stays memory under `refuseFloatLiteralReads`. IDO 7.1 loads `0.1f` (a
      *  single whose low half is nonzero) and every double literal from an anonymous `.rodata` entry
      *  by the section symbol, one entry per use (`lui at,%hi(.rodata); lwc1 $f4,%lo(.rodata)(at)`),
-     *  and gcc 2.7.2 and KMC every double literal (COMPILED at canonical flags). So the entry's bytes
-     *  ARE the constant the source wrote. It is one where all of these hold:
+     *  and gcc 2.7.2 and KMC every double literal and the few singles they do not build with `mtc1`
+     *  (-0.0f, the least denormals, `FLT_MAX`: 8 of 300 patterns; COMPILED at canonical flags), so
+     *  the entry's bytes ARE the constant the source wrote. It is one where all of these hold:
      *   - the `%lo` completes a CONSTANT address under one symbol (`g` is that symbol's `gaddr`, no
      *     index added between the halves), the section's own symbol, at an offset no named symbol
      *     covers (frontend/asmdata.ts `readAnonymousConstant`: gcc reads a global `const float gk`
@@ -3291,12 +3292,11 @@ function liftOnce(
      *   - nothing in this function stores through a relocation against that symbol;
      *   - a single's destination is no half of a register pair another `lwc1` fills: a double moved
      *     as two words (`lwc1 $f5,%lo(.rodata)`; `lwc1 $f4,%lo(.rodata+4)`, IDO below `-mips2`) is
-     *     no single, and its word halves keep the refusal;
-     *   - a single's compiler pools single literals at all (`compilerBehaviors.poolsSingleLiterals`):
-     *     gcc 2.7.2 and KMC build every one with `mtc1`, so a single they load is a source object.
+     *     no single, and its word halves keep the refusal.
      *  Past those, the entry IS a literal, and what refuses it is named: bytes the object does not
      *  hand over whole and unrelocated (`readConstant`), a precision or a value no literal spells
-     *  (`constantLiteral`). */
+     *  (`constantLiteral`). A Splat tree's read-only entry is read the same way where it is the file's
+     *  own (`splatFloats`, frontend/splat.ts `splatReadOnlyFloats`), whole and by its name. */
     const rodataLiteral = (
       ins: Instr,
       g: { base: Value; off: number },
@@ -3323,12 +3323,6 @@ function liftOnce(
         return undefined;
       }
       const entry = splatFloats?.symbols.has(sym) ? `'${sym}' of this file` : `at ${sym}+0x${g.off.toString(16)}`;
-      if (bytes === 4 && target.compilerBehaviors.poolsSingleLiterals !== true) {
-        throw new FrontendUnsupportedError(
-          `${site(ins)} loads the read-only entry ${entry}: this compiler never loads a single literal from memory, ` +
-            'so the word is a source object, which is not modelled',
-        );
-      }
       const literal = constantLiteral(accessType, bytes, read, target.compilerBehaviors);
       if ('refused' in literal) {
         throw new FrontendUnsupportedError(`${site(ins)} loads the read-only entry ${entry}, ${literal.refused}`);

@@ -394,8 +394,8 @@ and its -O0 units are mwcc).
 
 **A single literal on MIPS, and the return it proves.** IDO 7.1 builds `1.0f` as `lui at,0x3f80; mtc1
 at,$fN` (any single whose low half is zero) and `0.0f` as `mtc1 zero,$fN`, and loads every other
-single from `.rodata` with `lwc1`; KMC and gcc 2.7.2 build every single in the integer file, `lui`
-(+ `ori`) and `mtc1`. The MIPS frontend lifts an `mtc1` of a CONSTANT word (`li`, `lui` with the
+single from `.rodata` with `lwc1`; KMC and gcc 2.7.2 build nearly every single in the integer file,
+`lui` (+ `ori`) and `mtc1` (the few they load are below). The MIPS frontend lifts an `mtc1` of a CONSTANT word (`li`, `lui` with the
 `ori` or `addiu` that completes it, `$zero`) into a function that computes in single precision as
 the `fconst` of an `f32` those bits name (`frontend/fpu.ts` `singleLiteral`), which C prints as the
 fewest digits that read back as the same single, with an `f` suffix (`ir/float-bits.ts`
@@ -575,20 +575,22 @@ and `drnd` (`f + 0.5`) on the three builds.
 whose low half is zero with `lui`+`mtc1` and loads every other single (`0.1f`), and every double
 literal, from an anonymous `.rodata` entry by the section symbol, one entry per use (two functions
 of one unit that both use `0.1f` load `.rodata+0` and `+4`); gcc 2.7.2 and KMC load every double
-literal the same way with `ldc1` and build every single with `lui` (+ `ori`)+`mtc1` (compiled over 13
-shapes: a literal used once and twice, in a loop, a compare, a store, a call argument, a `static const
-float`). An `lwc1`/`ldc1` whose `%lo` completes a constant address at the section symbol, where no
+literal the same way with `ldc1`, and build nearly every single with `lui` (+ `ori`)+`mtc1`: a literal
+used once and twice, in a loop, a compare, a store, a call argument, a `static const float` (13
+shapes), and 292 of 300 single patterns; the other 8 they load from an anonymous `.rodata` entry as
+IDO does (-0.0f, the least denormals `1e-45f` and `5.877472e-39f`, `FLT_MAX` and `-FLT_MAX`,
+`1.1083217e+38f`), with no rule in the value that tells them apart, so a single is read the same
+way on every MIPS compiler here. An `lwc1`/`ldc1` whose `%lo` completes a constant address at the section symbol, where no
 named symbol covers the entry, is the `fconst` of its bytes (`frontend/mips.ts` `rodataLiteral`,
 reading through `frontend/asmdata.ts` `readAnonymousConstant` and spelling through
 `frontend/fpu.ts` `constantLiteral`, PowerPC's path): no relocation in the entry, a precision the
 function computes in (or, typed value by value, the load's own), a value the compiler reads back
 (`roundTripsDoubleLiterals: true` on all three, compiled: 600 doubles read back bit for bit,
-denormals and -0 included, so no hex-float spelling is needed), and for a single a compiler that
-pools them (`compilerBehaviors.poolsSingleLiterals`, IDO's alone). What keeps the refusal: a named
+denormals and -0 included, so no hex-float spelling is needed). What keeps the refusal: a named
 symbol covering the entry (gcc reads a global `const float gk` through a `.rodata` relocation the
 symbol `gk` covers, and it is the source's object), a store through the same symbol, a single
-loaded beside an `lwc1` into an odd register (a double moved as two words, IDO below `-mips2`), a
-runtime index, and a gcc or KMC single (a source object, or another compiler's code). IDO puts a
+loaded beside an `lwc1` into an odd register (a double moved as two words, IDO below `-mips2`), and a
+runtime index. IDO puts a
 `static const float k` and a global `const float gk` in `.data`, so neither is read here; a
 `static const float t[3]` it puts in `.rodata` with no symbol, so its `t[1]` read is the value
 `0.2f`, correct C that recompiles to another entry offset. A Splat tree names the entry: spimdisasm
@@ -599,8 +601,9 @@ same reader (`frontend/splat.ts` `splatReadOnlyFloats`: each `dlabel`…`enddlab
 section whose every line is a `.float` or `.double` gas assembles to the ROM bytes of its prefix), and
 a load of one whole entry by name is its literal. `.late_rodata` is read-only data
 (`READ_ONLY_DATA_SECTIONS`). An entry read other than whole, at an offset, or of a size the access
-does not read refuses naming why; a name the file does not define (mp3's shared singles, read by
-many functions: source objects) keeps the "no symbol table places" refusal. Rows: `flitk`, `fsumk`,
+does not read refuses naming why; a name the file does not define (mp3's singles read by several
+functions, a source object or an entry a unit's functions share, which the file does not tell
+apart) keeps the "no symbol table places" refusal. Rows: `flitk`, `fsumk`,
 `dlitk`, `fmixk`, `fcmplitk`, `floopk` on the three MIPS toolchains.
 
 **An integer converted to a float goes through the frame on PowerPC.** The ISA has no instruction

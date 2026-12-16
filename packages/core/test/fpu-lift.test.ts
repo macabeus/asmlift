@@ -2255,6 +2255,11 @@ describe('MIPS: the float loads and stores', () => {
     expect(mipsAt('k', K, MIPS_IDO, { asmData: rodataOf('k', '3dcccccd 00000000') })).toBe(
       'float k(float a0) {\n    return a0 * 0.1f;\n}\n',
     );
+    // gcc 2.7.2 and KMC build most singles with `mtc1`, and load the rest (-0.0f, the least
+    // denormal) from `.rodata` too: `float k(float a){ return a * 1e-45f; }` (COMPILED)
+    expect(mipsAt('k', K, MIPS_GCC, { asmData: rodataOf('k', '00000001') })).toBe(
+      'float k(float a0) {\n    return a0 * 1e-45f;\n}\n',
+    );
     for (const target of [MIPS_IDO, MIPS_GCC]) {
       expect(mipsAt('d', D, target, { ...proto('d', 'double'), asmData: rodataOf('d', '3ff19999 9999999a') })).toBe(
         'double d(double a0) {\n    return a0 * 1.1;\n}\n',
@@ -2266,21 +2271,15 @@ describe('MIPS: the float loads and stores', () => {
     }
   });
 
-  test('a literal load whose bytes, compiler or value spell no literal refuses, naming why', () => {
-    const lit = /'lwc1' at 0x4 loads the read-only entry at \.rodata\+0x0/;
+  test('a literal load whose bytes or value spell no literal refuses, naming why', () => {
     expect(() => mipsAt('k', K, MIPS_IDO, { asmData: rodataOf('k', undefined) })).toThrow(
-      /\.rodata\+0x0, which lies in '\.rodata', whose bytes are not in the object data/,
+      /'lwc1' at 0x4 loads the read-only entry at \.rodata\+0x0, which lies in '\.rodata', whose bytes are not in the object data/,
     );
     expect(() =>
       mipsAt('k', K, MIPS_IDO, { asmData: rodataOf('k', '3dcccccd', [], ['00000000 R_MIPS_32         gx']) }),
     ).toThrow(/holds a relocation against 'gx'/);
     expect(() => mipsAt('k', K, MIPS_IDO, { asmData: rodataOf('k', '7fc00000') })).toThrow(
       /bits 0x7fc00000 are a NaN or an infinity/,
-    );
-    // gcc 2.7.2 and KMC build every single literal with `mtc1` (`poolsSingleLiterals`)
-    expect(() => mipsAt('k', K, MIPS_GCC, { asmData: rodataOf('k', '3dcccccd') })).toThrow(lit);
-    expect(() => mipsAt('k', K, MIPS_GCC, { asmData: rodataOf('k', '3dcccccd') })).toThrow(
-      /never loads a single literal from memory/,
     );
   });
 
