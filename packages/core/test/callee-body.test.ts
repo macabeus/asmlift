@@ -11,6 +11,7 @@ import type { AsmData } from '../src/frontend/asmdata';
 import { type CalleeBodies, calleeBodyBounds, calleeBodyReads } from '../src/frontend/callee-body';
 import { frontendFor } from '../src/frontend/registry';
 import { decompile, liftStamped } from '../src/pipeline';
+import { globalsFromContext } from '../src/proto-context';
 import type { Prototypes } from '../src/proto';
 import { TOOLCHAIN_TARGETS, type TargetDescription } from '../src/target';
 
@@ -161,6 +162,31 @@ describe('the argument words a callee in the same input reads at most', () => {
     expect(
       boundsOf(`\t.code\t16\n\t.text\n\t.thumb_func\n${n}:\n${body}`, TOOLCHAIN_TARGETS.agbcc.description)(n),
     ).toBe(bound);
+  });
+  // The same body with the pointer's type declared plans the call by that type (POINTER_TYPE), as a
+  // declared named callee's is: it still bounds. agbcc -O2 `extern void (*gfp)(int);
+  // void h(int a) { gfp(a + 1); gz = 0; }`, the synthetic row `callvia_body`'s callee.
+  test('agbcc: a body holding a call through a pointer the context declares still bounds', () => {
+    const h =
+      '\t.code\t16\n\t.text\n\t.thumb_func\nh:\n\tpush\t{lr}\n\tldr\tr1, .L2\n\tldr\tr1, [r1]\n' +
+      '\tadd\tr0, r0, #1\n\tbl\t_call_via_r1\n\tldr\tr1, .L2+4\n\tmov\tr0, #0\n\tstr\tr0, [r1]\n' +
+      '\tpop\t{r0}\n\tbx\tr0\n.L2:\n\t.word\tgfp\n\t.word\tgz\n';
+    const target = TOOLCHAIN_TARGETS.agbcc.description;
+    const contextGlobals = globalsFromContext('extern void (*gfp)(int); extern int gz;', 'c');
+    const bound = calleeBodyBounds(
+      'f',
+      h,
+      target,
+      {},
+      (callee, table, entryReadCalls, text) =>
+        liftStamped(callee, text, target, table, undefined, undefined, contextGlobals, {
+          calleeBody: { bound: () => undefined },
+          entryReadCalls,
+        }),
+      undefined,
+      frontendFor(target),
+    );
+    expect(bound('h')).toBe(1);
   });
   // A call the first one destroyed every argument register before holds none of the callee's
   // arguments: taken at all four, h would read registers g destroyed, and the lift of `two` refuse

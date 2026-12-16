@@ -64,7 +64,8 @@
 //   - the callee makes a call through a register, whose arity nothing here can force, unless the
 //     register itself bounds it (`ARGS_BOUND_BY_ADDRESS`, ir/core.ts): agbcc's `bl _call_via_r1`
 //     takes at most r0 and no stack word, and the lowering already reads every register below the
-//     address, which is what forcing a named call does;
+//     address, which is what forcing a named call does; or the pointer's declared type plans it
+//     (`POINTER_TYPE`, frontend/indirect-callee.ts), as a declared named callee's is;
 //   - the callee's entry declares a struct or union return: one handed back through memory takes a
 //     hidden pointer the lift reads as no entry parameter, so its count is one argument word short
 //     (`struct Big mk(x)` reads r0 and r1 and lifts one parameter);
@@ -92,6 +93,7 @@
 // default some other object overrides is not, and no row here has one.
 import {
   ARGS_BOUND_BY_ADDRESS,
+  POINTER_TYPE,
   type Block,
   type Fn,
   type Op,
@@ -491,7 +493,7 @@ function liftedReads(
         }
         const at = op.attrs.target;
         if (typeof at !== 'string') {
-          if (op.attrs[ARGS_BOUND_BY_ADDRESS] === true) {
+          if (op.attrs[ARGS_BOUND_BY_ADDRESS] === true || typeof op.attrs[POINTER_TYPE] === 'string') {
             continue;
           }
           return undefined;
