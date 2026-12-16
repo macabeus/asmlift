@@ -246,8 +246,8 @@ export const DECLINE_CLASSES: DeclineClass[] = [
   },
   {
     key: 'mips-calls',
-    label: 'MIPS calls through a register (jalr)',
-    pattern: /MIPS calls not yet modelled/,
+    label: 'MIPS jalr linking into a register other than ra',
+    pattern: /not ra — a call that leaves its return address elsewhere/,
   },
   {
     // Four sites spell this one gap: a surviving `gp` read (`mips.ts` `gp used as data`), its PPC
@@ -816,9 +816,13 @@ export const DECLINE_CLASSES: DeclineClass[] = [
   // The three control-transfer gaps, ABOVE `branch-form`, which would otherwise take all of them on
   // `unmodelled control transfer`.
   {
+    // A call through a register: a C++ virtual dispatch, a pointer nothing types whose arity is not
+    // proven (frontend/call-plan.ts `provesIndirectArity`), one whose address no move in its block
+    // set, and a declared pointer type passing or returning a struct.
     key: 'indirect-call',
     label: 'Indirect calls (virtual dispatch / call through a pointer)',
-    pattern: /an indirect call/,
+    pattern:
+      /is a C\+\+ virtual dispatch|has no declared type, and|in its block set since the last call|a struct crossing a call through a pointer/,
   },
   {
     // NOT "loop unrolling", although `frontend/ppc.ts` says so. Its branch denylist has one throw

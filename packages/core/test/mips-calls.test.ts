@@ -8,6 +8,7 @@ import { describe, expect, test } from 'vitest';
 import type { AsmData } from '../src/frontend/asmdata';
 import { decompile } from '../src/pipeline';
 import type { Prototypes } from '../src/proto';
+import { globalsFromContext } from '../src/proto-context';
 import { MIPS_GCC, MIPS_IDO, type TargetDescription } from '../src/target';
 import { obj, relocs } from './helpers';
 
@@ -617,9 +618,15 @@ describe('what this lowering cannot carry out refuses', () => {
     );
   });
 
-  test('a jalr keeps its refusal', () => {
+  // a call through a register nothing types lifts only at a proven arity (test/ppc-indirect-call.test.ts
+  // has the shapes that lift): here every argument register still holds its incoming value
+  test('a jalr through a pointer nothing types, with the incoming argument registers untouched, refuses', () => {
     const body = ['0:\taddiu\tsp,sp,-24', '4:\tsw\tra,16(sp)', '8:\tjalr\tt9', 'c:\tnop'];
-    expect(lift(body, [])).toThrow(/function call 'jalr' at 0x8/);
+    expect(lift(body, [])).toThrow(/the call through t9 at 0x8 has no declared type, and a0 may hold an argument/);
+  });
+  test('a jalr linking into another register than ra refuses', () => {
+    const body = ['0:\taddiu\tsp,sp,-24', '4:\tsw\tra,16(sp)', '8:\tjalr\tt0,t9', 'c:\tnop'];
+    expect(lift(body, [])).toThrow(/'jalr t0,t9' at 0x8 links into t0, not ra/);
   });
 });
 
@@ -769,5 +776,37 @@ describe('a callee declared void hands nothing back', () => {
     expect(lift(body, [[8, 'R_MIPS_26', 'g']], { g: { params: ['s32'], returnsVoid: true } })).toThrow(
       /v0 is read on a path where a call has destroyed it/,
     );
+  });
+});
+
+// A `jalr` through a word loaded from a pointer the context declares is planned as its type says
+// (frontend/indirect-callee.ts), its delay slot run first. marioparty3 `HuMemAllocTag`'s call (gcc
+// 2.7.2), cut down: `extern HuAllocFunc gMallocFunc; … gMallocFunc(n + 24)`.
+describe('a jalr through a declared pointer', () => {
+  const body = [
+    '0:\taddiu\tsp,sp,-24',
+    '4:\tsw\tra,16(sp)',
+    '8:\tlui\tv0,0x0',
+    'c:\tlw\tv0,0(v0)',
+    '10:\tjalr\tv0',
+    '14:\taddiu\ta0,a0,24',
+    '18:\tlw\tra,16(sp)',
+    '1c:\tjr\tra',
+    '20:\taddiu\tsp,sp,24',
+  ];
+  const rs: [number, string, string][] = [
+    [8, 'R_MIPS_HI16', 'gMallocFunc'],
+    [0xc, 'R_MIPS_LO16', 'gMallocFunc'],
+  ];
+  const ctx = 'typedef void *(*HuAllocFunc)(int size); extern HuAllocFunc gMallocFunc;';
+  test('takes the arguments its type declares, through a cast to it', () => {
+    const out = decompile('f', obj(body), MIPS_GCC, {
+      asmData: relocs(rs),
+      contextGlobals: globalsFromContext(ctx, 'c'),
+    }).source;
+    expect(out).toMatch(/return \(\(HuAllocFunc\)gMallocFunc\)\(a0 \+ 24\);/);
+  });
+  test('…and with nothing declaring it, a1..a3 still hold incoming values: refuses', () => {
+    expect(lift(body, rs)).toThrow(/the call through v0 at 0x10 has no declared type, and a1 may hold an argument/);
   });
 });

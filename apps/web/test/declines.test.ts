@@ -203,8 +203,8 @@ describe('a control transfer is named by what it is, not by the catch-all', () =
   // bucket reporting them together reads as one gap where there are three.
   test.each([
     [
-      "lift: cannot lift 'aBALL_actor_move': unmodelled control transfer 'bctrl' at 0x9c (an indirect call — a " +
-        'virtual dispatch or a call through a pointer — is not yet supported)',
+      "lift: cannot lift 'readByte__6StreamFv': the 'blrl' at 0x20 is a C++ virtual dispatch — it calls a word " +
+        'loaded from a word loaded from an object, a slot of its vtable',
       'indirect-call',
     ],
     [
@@ -1083,7 +1083,7 @@ describe('a class may not outlive the message it classifies', () => {
     ['branch-likely', 'cannot annul its delay slot', 'packages/core/src/frontend/mips.ts'],
     ['branch-likely', 'lands on its delay slot', 'packages/core/src/frontend/mips.ts'],
     ['fp-cond-branch', 'floating-point condition-code branch', 'packages/core/src/frontend/mips.ts'],
-    ['mips-calls', 'MIPS calls not yet modelled', 'packages/core/src/frontend/mips.ts'],
+    ['mips-calls', 'not ra — a call that leaves its return address elsewhere', 'packages/core/src/frontend/mips.ts'],
     ['pic-globals', 'gp used as data (PIC / small-data global access)', 'packages/core/src/frontend/mips.ts'],
     ['pic-globals', 'small-data / PIC data access', 'packages/core/src/frontend/splat.ts'],
     ['pic-globals', 'non-register memory base', 'packages/core/src/frontend/ppc.ts'],
@@ -1169,7 +1169,8 @@ describe('a class may not outlive the message it classifies', () => {
     ['device-access-count', 'the machine made it and the source does not', 'packages/core/src/contracts.ts'],
     ['far-jump', 'would drop the lr write a', 'packages/core/src/frontend/thumb.ts'],
     ['far-jump', 'does not target a code label of this function', 'packages/core/src/frontend/thumb.ts'],
-    ['indirect-call', 'an indirect call', 'packages/core/src/frontend/ppc.ts'],
+    ['indirect-call', 'is a C++ virtual dispatch', 'packages/core/src/frontend/ppc.ts'],
+    ['indirect-call', 'has no declared type, and', 'packages/core/src/frontend/call-plan.ts'],
     ['ctr-transfer', 'CTR-counted loop', 'packages/core/src/frontend/ppc.ts'],
     ['ctr-transfer', "without a reaching 'mtctr'", 'packages/core/src/frontend/ppc.ts'],
     ['ctr-transfer', 'clobbers CTR', 'packages/core/src/frontend/ppc.ts'],
@@ -1327,10 +1328,8 @@ describe('the classifier is measured against the messages core can throw, not on
     // thumb.ts's one sp-as-data throw: the `why` naming an address-taken local also carries the
     // phrase `stack-frames` keys on, and first-match is what decides it.
     'address-taken-local > stack-frames',
-    // ppc.ts's branch denylist is one throw with two arms, so the harvested template holds BOTH
-    // arms' prose and matches all three transfer classes at once. No published marker does — a row
-    // prints one arm — which is why the artifact table lists the two pairs separately.
-    'indirect-call > ctr-transfer > branch-form',
+    // ppc.ts's branch denylist names the CTR transfer, and `branch-form` keys on its opening.
+    'ctr-transfer > branch-form',
     // The one no published marker can show. `jump-table target is not a block boundary` is a
     // strict superstring of `not a block boundary`, so ppc.ts's recovered-dispatch refusal matches
     // both, and `switch-shapes` wins only because it is listed first. The artifact cannot show it:

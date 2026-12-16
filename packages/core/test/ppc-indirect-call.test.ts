@@ -1,0 +1,163 @@
+// A CALL THROUGH A REGISTER ON POWERPC: `mtctr rN; bctrl` and `mtlr rN; blrl` (frontend/ppc.ts
+// `indirectCallee`). Where the address is a word loaded from an object the context declares as a
+// function pointer or an array of them (proto-context.ts `functionPointers`, frontend/indirect-callee.ts
+// `declaredPointerOf`), the call is planned as that type's prototype says (frontend/call-plan.ts
+// `IndirectCallee.declared`) and printed through a cast to it. Otherwise its arity is guessed, and
+// lifts only where it is proven (`CallLowering.provesIndirectArity`). A C++ virtual dispatch declines.
+// Every listing is the compiler's own (mwcc, the row's flags), save those marked hand-edited.
+// Toolchain-free.
+import { describe, expect, test } from 'vitest';
+
+import { decompile } from '../src/pipeline';
+import type { Prototypes } from '../src/proto';
+import { globalsFromContext } from '../src/proto-context';
+import { PPC_MWCC } from '../src/target';
+
+// marioparty4 `fn_1_1F14` (mwcc 2.4.2): `for (;;) lbl_1_data_EC[p->unk_48](p);`
+const TABLE = [
+  '00000388 <fn_1_1F14>:',
+  ' 388:\tstwu    r1,-16(r1)',
+  ' 38c:\tmflr    r0',
+  ' 390:\tstw     r0,20(r1)',
+  ' 394:\tstw     r31,12(r1)',
+  ' 398:\tbl      398 <fn_1_1F14+0x10>',
+  '\t\t\t398: R_PPC_REL24\tHuPrcCurrentGet',
+  ' 39c:\tlwz     r31,300(r3)',
+  ' 3a0:\tmr      r3,r31',
+  ' 3a4:\tlwz     r0,72(r31)',
+  ' 3a8:\tslwi    r5,r0,2',
+  ' 3ac:\tlis     r4,0',
+  '\t\t\t3ae: R_PPC_ADDR16_HA\tlbl_1_data_EC',
+  ' 3b0:\taddi    r0,r4,0',
+  '\t\t\t3b2: R_PPC_ADDR16_LO\tlbl_1_data_EC',
+  ' 3b4:\tadd     r4,r0,r5',
+  ' 3b8:\tlwz     r12,0(r4)',
+  ' 3bc:\tmtctr   r12',
+  ' 3c0:\tbctrl',
+  ' 3c4:\tb       3a0 <fn_1_1F14+0x18>',
+  '',
+].join('\n');
+const TABLE_CTX = `
+typedef struct M420DllPlayerStruct { char pad[72]; int unk_48; } M420DllPlayerStruct;
+typedef void (*M420DllUnkFunc)(M420DllPlayerStruct *);
+extern M420DllUnkFunc lbl_1_data_EC[0xC];
+`;
+
+// ac-decomp `aBALL_actor_move`'s call (mwcc 2.4.2), cut down: `ball->process_proc(actor, game)`
+// right after a call that destroyed r5..r10 and f1..f8, through a member no declaration types.
+const MEMBER = [
+  '00000000 <mem>:',
+  '   0:\tstwu    r1,-16(r1)',
+  '   4:\tmflr    r0',
+  '   8:\tstw     r0,20(r1)',
+  '   c:\tstw     r31,12(r1)',
+  '  10:\tmr      r31,r3',
+  '  14:\tstw     r30,8(r1)',
+  '  18:\tmr      r30,r4',
+  '  1c:\tbl      1c <mem+0x1c>',
+  '\t\t\t1c: R_PPC_REL24\taBALL_position_move',
+  '  20:\tlwz     r12,480(r31)',
+  '  24:\tmr      r3,r31',
+  '  28:\tmr      r4,r30',
+  '  2c:\tmtctr   r12',
+  '  30:\tbctrl',
+  '  34:\tlwz     r0,20(r1)',
+  '  38:\tlwz     r31,12(r1)',
+  '  3c:\tlwz     r30,8(r1)',
+  '  40:\tmtlr    r0',
+  '  44:\taddi    r1,r1,16',
+  '  48:\tblr',
+  '',
+].join('\n');
+
+// mwcc 2.4.2 -O4,p: `extern float (*gFp)(int, float); float fpt(float x) { return gFp(3, x); }`
+const FLOATS = [
+  '00000000 <fpt>:',
+  '   0:\tstwu    r1,-16(r1)',
+  '   4:\tmflr    r0',
+  '   8:\tlis     r4,0',
+  '\t\t\ta: R_PPC_ADDR16_HA\tgFp',
+  '   c:\tli      r3,3',
+  '  10:\tstw     r0,20(r1)',
+  '  14:\tlwz     r12,0(r4)',
+  '\t\t\t16: R_PPC_ADDR16_LO\tgFp',
+  '  18:\tmtctr   r12',
+  '  1c:\tbctrl',
+  '  20:\tlwz     r0,20(r1)',
+  '  24:\tmtlr    r0',
+  '  28:\taddi    r1,r1,16',
+  '  2c:\tblr',
+  '',
+].join('\n');
+
+// pikmin `readByte__6StreamFv` (mwcc 2.3.3): `read(&b, 1)` through the vtable at 4(this).
+const VIRTUAL = [
+  '00000000 <readByte__6StreamFv>:',
+  '   0:\tmflr    r0',
+  '   4:\tli      r5,1',
+  '   8:\tstw     r0,4(r1)',
+  '   c:\tstwu    r1,-16(r1)',
+  '  10:\tlwz     r12,4(r3)',
+  '  14:\taddi    r4,r1,12',
+  '  18:\tlwz     r12,60(r12)',
+  '  1c:\tmtlr    r12',
+  '  20:\tblrl',
+  '  24:\tlbz     r3,12(r1)',
+  '  28:\tlwz     r0,20(r1)',
+  '  2c:\taddi    r1,r1,16',
+  '  30:\tmtlr    r0',
+  '  34:\tblr',
+  '',
+].join('\n');
+
+const lift = (sym: string, asm: string, ctx?: string, prototypes?: Prototypes) =>
+  decompile(sym, asm, PPC_MWCC, {
+    ...(ctx === undefined ? {} : { contextGlobals: globalsFromContext(ctx, 'c') }),
+    ...(prototypes === undefined ? {} : { prototypes }),
+  }).source;
+/** `fpt`'s own declaration, which decides its float return home (frontend/fpu.ts) */
+const FPT: Prototypes = { fpt: { returns: 'float', params: ['float'] } };
+
+describe('a call through CTR or LR', () => {
+  test('through an element of a declared table: one argument, as its type says, through a cast to it', () => {
+    const src = lift('fn_1_1F14', TABLE, TABLE_CTX);
+    expect(src).toMatch(/\(\(M420DllUnkFunc\)[^;]*\)\(\(void \*\)v0\);|\(\(M420DllUnkFunc\)[^;]*\)\(v0\);/);
+    expect(src).not.toMatch(/<< 2\);/);
+  });
+  test('…and with nothing declaring the table, the guess would count the address steps in r4 and r5: declines', () => {
+    expect(() => lift('fn_1_1F14', TABLE)).toThrow(
+      /r4, which the arity guess counts, holds a step of the call's own address/,
+    );
+  });
+  test('a single pointer declared over the table types no indexed load: declines the same way', () => {
+    expect(() => lift('fn_1_1F14', TABLE, 'typedef void (*F)(void *); extern F lbl_1_data_EC;')).toThrow(
+      /holds a step of the call's own address/,
+    );
+  });
+  test('a declared float argument and return travel in f1, as the type says', () => {
+    const src = lift('fpt', FLOATS, 'extern float (*gFp)(int, float);', FPT);
+    expect(src).toMatch(/return \(\(float \(\*\)\(int, float\)\)gFp\)\(3, a0\);/);
+  });
+  test('…and without the declaration a float may be its argument: declines', () => {
+    expect(() => lift('fpt', FLOATS, undefined, FPT)).toThrow(/f1 may hold|may hold an argument of it/);
+  });
+  test('through a member nothing types, where a call destroyed every register past the two it sets', () => {
+    expect(lift('mem', MEMBER)).toMatch(/\(\(s32 \(\*\)\(\)\)a0->field_480\)\(a0, a1\);|\)\(a0, a1\);/);
+  });
+  test('…but where an incoming argument may still be passed (hand-edited: no call before), it declines', () => {
+    const noCall = MEMBER.replace(/ {2}1c:\tbl[^\n]*\n[^\n]*\n/, '  1c:\tnop\n');
+    expect(() => lift('mem', noCall)).toThrow(/r5 may hold an argument of it past the 2 the arity guess counts/);
+  });
+  test('a C++ virtual dispatch declines with its own message', () => {
+    expect(() => lift('readByte__6StreamFv', VIRTUAL)).toThrow(/is a C\+\+ virtual dispatch/);
+  });
+  test('an mtctr in another block, or with a call between, sets no address this reads', () => {
+    const split = FLOATS.replace(
+      '  18:\tmtctr   r12',
+      '  18:\tmtctr   r12\n  19:\tbl      19 <fpt+0x19>\n\t\t\t19: R_PPC_REL24\tg',
+    );
+    expect(() => lift('fpt', split, 'extern float (*gFp)(int, float); void g(void);')).toThrow(
+      /calls through CTR, which no 'mtctr' in its block set since the last call/,
+    );
+  });
+});

@@ -295,10 +295,10 @@ describe('PPC-WIDEN frontend (calls, frame transparency, rlwinm extract, CTR loo
     expect(() => dis('jumptab', '0:\tbctr\n')).toThrow(/CTR-counted loop or indirect branch/);
   });
 
-  // An indirect CALL is neither of those, and a decline that named a loop-unrolling gap sent every
-  // reader of a C++ virtual dispatch looking for one.
-  test('an indirect call says so', () => {
-    expect(() => dis('virt', '0:\tblrl\n')).toThrow(/'blrl' at 0x0 \(an indirect call — a virtual dispatch/);
+  // An indirect CALL is neither of those: it lifts through the address an `mtlr`/`mtctr` in its block
+  // set (test/ppc-indirect-call.test.ts), and one with none declines naming that.
+  test('an indirect call with no address set in its block says so', () => {
+    expect(() => dis('virt', '0:\tblrl\n')).toThrow(/'blrl' at 0x0 calls through LR, which no 'mtlr' in its block set/);
   });
 
   // `bl` with the callee recovered from the interleaved R_PPC_REL24 relocation (an unresolved bl in
