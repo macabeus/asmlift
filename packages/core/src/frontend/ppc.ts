@@ -1460,8 +1460,7 @@ function conversionPairs(
         (a) =>
           !landsOnArea({ from: p, to: p + 8 }, a.at, a.width) ||
           (own(a) &&
-            ((a.ins.mnemonic === 'lfd' && a.at === p) ||
-              (a.ins.mnemonic === 'stw' && (a.at === p || a.at === p + 4)))),
+            ((a.ins.mnemonic === 'lfd' && a.at === p) || (a.ins.mnemonic === 'stw' && (a.at === p || a.at === p + 4)))),
       ),
   );
 }
@@ -5040,7 +5039,8 @@ function proveBiases(name: string, blocks: readonly Block[], biases: readonly Bi
   const defs = new Map(blocks.flatMap((b) => b.ops.flatMap((o) => o.results.map((r) => [r, o] as const))));
   const incoming = incomingArgs(blocks);
   const ctx = { defs, incoming };
-  const biasOf = (def: Op) => (def.opcode === 'fconst' ? (INT_TO_FLOAT_BIASES[def.attrs.bits as string] ?? null) : null);
+  const biasOf = (def: Op) =>
+    def.opcode === 'fconst' ? (INT_TO_FLOAT_BIASES[def.attrs.bits as string] ?? null) : null;
   for (const { hi, lo, bias, op, at } of biases) {
     const site = `cannot lift '${name}': '${at.mnemonic}' at 0x${at.addr.toString(16)}`;
     if (constWord(ctx, hi) !== 0x43300000) {

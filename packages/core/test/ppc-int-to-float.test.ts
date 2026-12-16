@@ -421,9 +421,9 @@ describe('PowerPC: a frame word a call clobbers', () => {
       '  1c:\tbl      1c <f+0x1c>\n\t\t\t1c: R_PPC_REL24\tg\n  20:\tlfd     f1,0(0)\n\t\t\t20: R_PPC_EMB_SDA21\t@6\n' +
       '  24:\tlfd     f0,-8(r1)\n  28:\tfsub    f1,f0,f1\n  2c:\tlwz     r0,20(r1)\n  30:\tmtlr    r0\n' +
       '  34:\taddi    r1,r1,16\n  38:\tblr\n';
-    expect(() =>
-      decompile('f', objdump('f', body), PPC_MWCC, { ...ctx, asmData: sdata2([['@6', SIGNED]]) }),
-    ).toThrow(/is reloaded past the 'bl' at 0x1c/);
+    expect(() => decompile('f', objdump('f', body), PPC_MWCC, { ...ctx, asmData: sdata2([['@6', SIGNED]]) })).toThrow(
+      /is reloaded past the 'bl' at 0x1c/,
+    );
   });
 
   test('a word stored below r1 after the call is no value the call clobbered', () => {
