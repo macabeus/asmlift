@@ -1,6 +1,6 @@
 {
   "meta": {
-    "generatedAt": "2026-12-16T13:56:08.999Z",
+    "generatedAt": "2026-12-16T17:18:25.787Z",
     "toolchains": [
       "mwcc_242_81",
       "ido7.1",
@@ -16,7 +16,7 @@
       "real": 421
     },
     "asmlift": {
-      "commit": "6401b58512d20161cb0302cededa16d37c45aee3",
+      "commit": "29e5f7515232032cf4bce710eed611bbfcb39d08",
       "dirty": false
     },
     "m2c": {
