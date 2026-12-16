@@ -2081,7 +2081,8 @@ function liftOnce(
         );
       case 'call-clobbered':
         return fail(
-          `cannot lift '${name}': a frame word below r1, or the link register's save word 4 bytes above it, is ` +
+          `cannot lift '${name}': local stack frames not supported — a frame word below r1, or the link ` +
+            "register's save word 4 bytes above it, is " +
             `reloaded past the 'bl' at 0x${nv.addr.toString(16)}, whose callee pushes its frame and saves its ` +
             'return address over those words',
         );
