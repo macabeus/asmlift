@@ -1120,6 +1120,21 @@ refuses as ever, whatever lies above it: the callee may read that register, and 
 function's own incoming value or nothing. In `gp = 3; gq = rd1(a)` the store's 3 sits in r1 above
 r0's `a`. Stopping there would drop the `a` that rd1 reads.
 
+A call through a register has no body to bound it, and its arity is the pointer's type. Where the
+address is a word loaded from an object the context declares as a function pointer, or a whole
+element of an array of them (`proto-context.ts` `functionPointers`, `frontend/indirect-callee.ts`),
+the call is planned as a callee declared with that type, and it prints through a cast to it:
+`((M420DllUnkFunc)tbl[i])(p)` on mwcc, whose C refuses an argument not converted to the declared
+parameter. mwcc compiles a bare call through the object and one cast to its own type to the same
+bytes. A pointer that arrived as a parameter, or a member a pointer reaches, is not typed. With no
+type, agbcc keeps the register bound and the guess above. PowerPC (`mtctr; bctrl`, `mtlr; blrl`)
+and MIPS (`jalr`) lift such a call only at a proven arity (`CallLowering.provesIndirectArity`):
+every argument register past the guessed count, and every FPU argument register, was destroyed by
+an earlier call on every path, and no register the count takes holds a step of the call's own
+address, since `tbl[i](p)` and `tbl[i](p, &tbl[i], i * 4)` are the same bytes. A word loaded from
+a word loaded from memory in a C++ function is a vtable slot and declines as a virtual dispatch,
+and a declared type passing or returning a struct declines too.
+
 A unit's assembly holds only its own functions, so the body is often elsewhere. A driver can hand
 it in (`DecompileOptions.calleeBodies`), and it is read only where the input defines no label of
 the callee's name, under every rule above. The CLI reads it off the linked ELF (`tools.asmlift.elf`,
