@@ -190,6 +190,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     plainCharSigned: true,
     contractsFloatProducts: true,
     roundTripsFloatLiterals: true,
+    roundTripsDoubleLiterals: 'normal',
     // AggregateLayoutBehaviors
     aggregateBoundary: 1,
     largestAlignment: 8,
@@ -230,6 +231,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     plainCharSigned: true,
     contractsFloatProducts: true,
     roundTripsFloatLiterals: true,
+    roundTripsDoubleLiterals: 'normal',
     // AggregateLayoutBehaviors
     aggregateBoundary: 1,
     largestAlignment: 8,
@@ -269,6 +271,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     plainCharSigned: true,
     contractsFloatProducts: true,
     roundTripsFloatLiterals: true,
+    roundTripsDoubleLiterals: 'normal',
     // AggregateLayoutBehaviors
     aggregateBoundary: 1,
     largestAlignment: 8,

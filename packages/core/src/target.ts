@@ -54,7 +54,7 @@
 //     lowers a `bl` to one as a call through its register), `farJumpRelay` (frontend/thumb.ts,
 //     which declines a marked `bl` to a label outside the function's code; the far jump itself,
 //     marked or not, is lowered by a proof on the text), `roundTripsDoubleLiterals`
-//     (raise/floathelpers.ts), `roundTripsFloatLiterals` (frontend/fpu.ts `singleLiteral`, as
+//     (raise/floathelpers.ts, and frontend/fpu.ts `constantLiteral`), `roundTripsFloatLiterals` (frontend/fpu.ts `singleLiteral`, as
 //     frontend/mips.ts lowers an `mtc1`), `leavesNoUnreadFloatReturnWrite` (frontend/fpu.ts
 //     `readFloatHome`, as frontend/mips.ts settles the return home),
 //     `volatileReadsExtendInRegister` (frontend/device-pins.ts, and
@@ -1791,9 +1791,15 @@ export interface SpellingBehaviors {
   // producers run only where this is true. agbcc does: c-lex.c:1308 hands the token to
   // REAL_VALUE_ATOF at DFmode, which is real.c:461 `ereal_atof` → `asctoe53` (:3512) →
   // `asctoeg(s, y, 53)` (:3533), a conversion in extended precision rounded once to 53 bits.
+  // `'normal'` is every normal double and the two zeros, and no denormal: COMPILED on mwcc_233_163n,
+  // mwcc_242_81 and mwcc_247_107 (`-proc gekko -O4,p`), 598 doubles (0, -0, the largest, 0.1, pi,
+  // 2^-16, the two int->float bias constants and 590 random finite normal patterns) spelled by
+  // `doubleLiteral` in a `double tbl[]` initializer, each read back from `.data` bit for bit, 598/598
+  // on all three; 2.4.2 and 2.4.7 read the least and the largest denormal back as +0.0, and 2.3.3
+  // rejects `5e-324` as out of range.
   //
   // ABSENT ⇒ unmeasured, and a literal declines.
-  roundTripsDoubleLiterals?: boolean;
+  roundTripsDoubleLiterals?: true | 'normal';
   // Does this compiler read a SINGLE literal's shortest round-trip decimal with an `f` suffix
   // (`ir/float-bits.ts` `floatLiteral`) back as the same single? That is how an `fconst` into an
   // `f32` is printed, so the MIPS frontend builds one from an `mtc1` of a constant word, and the
@@ -2545,6 +2551,8 @@ export const PPC_MWCC: TargetDescription = {
     contractsFloatProducts: true,
     // COMPILED: the 1000 single patterns at the field, on all three builds
     roundTripsFloatLiterals: true,
+    // COMPILED: the 598 double patterns at the field, on all three builds; a denormal does not
+    roundTripsDoubleLiterals: 'normal',
     // a store in a loop keeps its plain poll read in it (the field; poll probes on all three builds)
     keepsInvariantReadsBesideStores: true,
     // MEASURED on all three builds in C: an integer, a pointer and a `u16 *` passed to an `s32 *`,

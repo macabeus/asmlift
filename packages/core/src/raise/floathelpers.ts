@@ -23,7 +23,7 @@ import {
   mkValue,
   replaceAllUsesWith,
 } from '../ir/core';
-import { doubleBits, doubleOf } from '../ir/float-bits';
+import { doubleBits, roundTripsDouble } from '../ir/float-bits';
 import { type Opcode, fcmpOfTruth } from '../ir/opcodes';
 import { type IrType, T, intWidth } from '../ir/types';
 import { type FnProto, declarableName, declaredCallArgs, declaresAggregateReturn, floatingSpelling } from '../proto';
@@ -236,16 +236,11 @@ export function recognizeFloatHelpers(fn: Fn, target: TargetDescription, self?: 
   const literalBits = (v: Value): string | undefined => {
     const d = def.get(v);
     const [first, second] = (d?.opcode === 'concat' ? d.operands : []).map(wordOf);
-    if (
-      target.doubleArgWords === undefined ||
-      target.compilerBehaviors.roundTripsDoubleLiterals !== true ||
-      first === undefined ||
-      second === undefined
-    ) {
+    if (target.doubleArgWords === undefined || first === undefined || second === undefined) {
       return undefined;
     }
     const bits = doubleBits(first, second);
-    return Number.isFinite(doubleOf(bits)) ? bits : undefined;
+    return roundTripsDouble(target.compilerBehaviors.roundTripsDoubleLiterals, bits) ? bits : undefined;
   };
   const literal = (v: Value, calls: ReadonlySet<Op>) => literalBits(v) !== undefined && floatsOnly(v, calls);
   const source = (v: Value, calls: ReadonlySet<Op>) => argument(v, calls) || fromCall(v, calls) || literal(v, calls);
