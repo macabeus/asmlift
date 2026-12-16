@@ -113,22 +113,47 @@ export function codeSections(bytes: Uint8Array): CodeSections {
   return { count: code.length, ambiguous };
 }
 
-/** The index of the code section defining `sym`, or undefined when no code section does. */
-function definingSection(elf: Elf32, sym: string): number | undefined {
-  const want = Buffer.from(`${sym}\0`, 'latin1');
+/** One entry of an object's symbol table. */
+export interface ElfSymbol {
+  name: string;
+  /** `STT_*`, the low nibble of `st_info` */
+  type: number;
+  shndx: number;
+  value: number;
+  size: number;
+}
+
+/** Every entry of the object's `SHT_SYMTAB` sections, in table order. The one walk of the table:
+ *  this module's `definingSection` and the benchmark's `--dtk` sweep (which lists every function of
+ *  a unit object) both read it. */
+export function* elfSymbols(elf: Elf32): Generator<ElfSymbol> {
   const u16 = (o: number) => (elf.littleEndian ? elf.bytes.readUInt16LE(o) : elf.bytes.readUInt16BE(o));
   const u32 = (o: number) => (elf.littleEndian ? elf.bytes.readUInt32LE(o) : elf.bytes.readUInt32BE(o));
   for (const tab of elf.sections.filter((s) => s.type === SHT_SYMTAB)) {
     const strings = elf.sections[tab.link].offset;
     for (let at = tab.offset; at + SYM_ENTSIZE <= tab.offset + tab.size; at += SYM_ENTSIZE) {
-      const shndx = u16(at + 14);
-      if (shndx === SHN_UNDEF || shndx >= SHN_LORESERVE || !isCode(elf.sections[shndx])) {
-        continue;
-      }
-      const nameAt = strings + u32(at);
-      if (elf.bytes.subarray(nameAt, nameAt + want.length).equals(want)) {
-        return shndx;
-      }
+      const from = strings + u32(at);
+      const to = elf.bytes.indexOf(0, from);
+      yield {
+        name: elf.bytes.toString('latin1', from, to < 0 ? elf.bytes.length : to),
+        type: elf.bytes[at + 12] & 0xf,
+        shndx: u16(at + 14),
+        value: u32(at + 4),
+        size: u32(at + 8),
+      };
+    }
+  }
+}
+
+/** Whether section `shndx` of `elf` is a code section a symbol can be defined in. */
+export const definesCode = (elf: Elf32, shndx: number): boolean =>
+  shndx !== SHN_UNDEF && shndx < SHN_LORESERVE && elf.sections[shndx] !== undefined && isCode(elf.sections[shndx]);
+
+/** The index of the code section defining `sym`, or undefined when no code section does. */
+function definingSection(elf: Elf32, sym: string): number | undefined {
+  for (const s of elfSymbols(elf)) {
+    if (definesCode(elf, s.shndx) && s.name === sym) {
+      return s.shndx;
     }
   }
   return undefined;

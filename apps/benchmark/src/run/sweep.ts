@@ -57,7 +57,7 @@ import {
   projectFile,
 } from '@asmlift/bench-schema';
 import { artifactFilesIn } from '@asmlift/bench-schema/artifact-fs';
-import { TOOLCHAIN_TARGETS } from '@asmlift/core/target';
+import { canonicalFlagsOf, isToolchainId } from '@asmlift/core/target';
 import { spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -66,7 +66,7 @@ import { join, resolve } from 'node:path';
 import { realRowIdentities } from '../cases/manifests';
 import { REPO_ROOT, RESULTS_DIR } from '../config';
 import { readWorktreeArtifact, rekeyToCurrent } from '../report/committed';
-import { TOOLCHAINS, type ToolchainId } from '../toolchains';
+import { TOOLCHAINS } from '../toolchains';
 import { type AdmissionRequest, PEAK_BYTES } from './admission';
 import { estimatedScoreTime, recordedRankRates, secondsPerCandidate } from './price';
 import { MAP_MODES, type RecordClass, type SweepSelection, TREE_MODULES } from './sweep-driver';
@@ -932,10 +932,6 @@ function idsIn(path: string): { ids: string[]; total?: number } | undefined {
   }
 }
 
-/** A toolchain's canonical flags, or undefined for a real-tier-only build that has none. */
-const canonicalFlagsOf = (id: string): readonly string[] | undefined =>
-  (TOOLCHAIN_TARGETS[id as ToolchainId] as { canonicalFlags?: readonly string[] } | undefined)?.canonicalFlags;
-
 /** Every way this command refuses to run, in one place and before anything is paid for. */
 export function sweepRefusal(o: SweepOptions): string | undefined {
   if (o.compare !== undefined && (o.base !== undefined || o.baseDir !== undefined)) {
@@ -994,7 +990,12 @@ export function sweepRefusal(o: SweepOptions): string | undefined {
     // arrives as a raw node stack on exit 1 — this command's "rows moved" code.
     return `unknown --toolchain ${JSON.stringify(o.toolchain)} — have: ${Object.keys(TOOLCHAINS).join(', ')}`;
   }
-  if (o.asmDir !== undefined && o.toolchain !== undefined && canonicalFlagsOf(o.toolchain) === undefined) {
+  if (
+    o.asmDir !== undefined &&
+    o.toolchain !== undefined &&
+    isToolchainId(o.toolchain) &&
+    canonicalFlagsOf(o.toolchain) === undefined
+  ) {
     // REFUSED BEFORE ANY LIFT. A `.s` file names no flags, so `--asm-dir` lifts every file at the
     // toolchain's canonical ones — and a real-tier-only build has none (core target.ts): the driver
     // died on a TypeError out of `parseFlags(undefined)`, exit 1, which is this command's "rows moved"

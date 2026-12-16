@@ -15,8 +15,9 @@
 // `sweep-driver.ts` loads the tree under test by path and must share no module instance with it. What
 // the tree under test decides (its flags parser, its function cut, its options, its decompiler) is
 // loaded from that tree by the driver.
-import { type SectionHeader, isCode, readElf32 } from '@asmlift/cli/elf-section';
-import { existsSync, readFileSync } from 'node:fs';
+import { readObjdiffUnits } from '@asmlift/cli/dtk-unit';
+import { definesCode, elfSymbols, readElf32 } from '@asmlift/cli/elf-section';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** The objdump flags the real tier's CodeWarrior disassembly uses (`MWCC_PPC_TOOLCHAIN.objdumpFlags`,
@@ -24,8 +25,10 @@ import { join } from 'node:path';
  *  save reads as a VSX compare. */
 export const DTK_DISASM_FLAGS = ['-d', '-r', '-M', 'gekko', '--no-show-raw-insn'] as const;
 
-/** One `objdiff.json` unit, as far as a sweep reads it. */
-export interface DtkUnit {
+/** One `objdiff.json` unit, as far as a sweep reads it: every unit, built from source or not, since
+ *  a function with no flags to lift it at is still counted. (cli dtk-unit.ts `DtkUnit` is the narrower
+ *  shape the CLI looks a symbol's unit up in: units WITH a compiler and flags.) */
+export interface UnitEntry {
   name: string;
   /** the object split from the original binary, relative to the project root */
   targetPath?: string;
@@ -35,33 +38,27 @@ export interface DtkUnit {
   cflags?: string;
 }
 
-/** Every unit of the project at `root`, in `objdiff.json` order. Throws on a root that is no dtk
- *  project, naming the file. */
-export function readDtkUnits(root: string): DtkUnit[] {
-  const path = join(root, 'objdiff.json');
-  if (!existsSync(path)) {
+/** Every unit of the project at `root`, in `objdiff.json` order, read by the CLI's own reader
+ *  (`readObjdiffUnits`). Throws on a root that is no dtk project, naming the file. */
+export function readDtkUnits(root: string): UnitEntry[] {
+  const read = readObjdiffUnits(root);
+  if (read === undefined) {
     throw new Error(
       `--dtk ${root}: no objdiff.json there — point --dtk at a dtk project's root, where configure.py wrote it`,
     );
   }
-  const units = (JSON.parse(readFileSync(path, 'utf8')) as { units?: unknown }).units;
-  if (!Array.isArray(units)) {
-    throw new Error(`${path} has no units list`);
-  }
-  return units.flatMap((u: unknown): DtkUnit[] => {
-    const o = u as { name?: unknown; target_path?: unknown; scratch?: { compiler?: unknown; c_flags?: unknown } };
-    if (typeof o?.name !== 'string') {
-      return [];
-    }
-    return [
-      {
-        name: o.name,
-        ...(typeof o.target_path === 'string' ? { targetPath: o.target_path } : {}),
-        ...(typeof o.scratch?.compiler === 'string' ? { compiler: o.scratch.compiler } : {}),
-        ...(typeof o.scratch?.c_flags === 'string' ? { cflags: o.scratch.c_flags } : {}),
-      },
-    ];
-  });
+  return read.units.flatMap((o): UnitEntry[] =>
+    typeof o.name !== 'string'
+      ? []
+      : [
+          {
+            name: o.name,
+            ...(typeof o.target_path === 'string' ? { targetPath: o.target_path } : {}),
+            ...(typeof o.scratch?.compiler === 'string' ? { compiler: o.scratch.compiler } : {}),
+            ...(typeof o.scratch?.c_flags === 'string' ? { cflags: o.scratch.c_flags } : {}),
+          },
+        ],
+  );
 }
 
 /** What a unit is lifted at: its own compiler, when asmlift has a target of that name, and its own
@@ -73,7 +70,7 @@ export type UnitFlags =
   | { kind: 'unknown'; compiler: string }
   | { kind: 'missing'; what: string };
 
-export function unitFlags(u: DtkUnit, isToolchain: (id: string) => boolean): UnitFlags {
+export function unitFlags(u: UnitEntry, isToolchain: (id: string) => boolean): UnitFlags {
   if (u.compiler === undefined || u.cflags === undefined) {
     return { kind: 'missing', what: u.compiler === undefined ? 'scratch.compiler' : 'scratch.c_flags' };
   }
@@ -91,11 +88,10 @@ export interface ObjFunction {
 }
 
 const STT_FUNC = 2;
-const SHT_SYMTAB = 2;
-const SYM_ENTSIZE = 16;
 
 /** The object's code sections and its function symbols (`STT_FUNC`, defined in a code section), in
- *  symbol-table order; undefined for bytes that are no 32-bit ELF. What `objdump -t` lists as
+ *  symbol-table order, off the CLI's one walk of the table (`elfSymbols`); undefined for bytes that
+ *  are no 32-bit ELF, or whose symbol table this reader cannot walk. What `objdump -t` lists as
  *  `F .text`, keyed by section INDEX: a CodeWarrior unit gets one `.text` per part, all named `.text`
  *  and all starting at address 0, so a section's name says nothing about which one it is. */
 export function objectFunctions(bytes: Uint8Array): { codeSections: number[]; functions: ObjFunction[] } | undefined {
@@ -103,29 +99,14 @@ export function objectFunctions(bytes: Uint8Array): { codeSections: number[]; fu
   if (elf === undefined) {
     return undefined;
   }
-  const { bytes: buf, littleEndian: le, sections } = elf;
-  const u16 = (o: number) => (le ? buf.readUInt16LE(o) : buf.readUInt16BE(o));
-  const u32 = (o: number) => (le ? buf.readUInt32LE(o) : buf.readUInt32BE(o));
-  const code = (i: number): boolean => sections[i] !== undefined && isCode(sections[i] as SectionHeader);
-  const functions: ObjFunction[] = [];
-  for (const tab of sections.filter((s) => s.type === SHT_SYMTAB)) {
-    const strings = sections[tab.link]?.offset ?? 0;
-    for (let at = tab.offset; at + SYM_ENTSIZE <= tab.offset + tab.size; at += SYM_ENTSIZE) {
-      const shndx = u16(at + 14);
-      if ((buf[at + 12] & 0xf) !== STT_FUNC || !code(shndx)) {
-        continue;
-      }
-      const from = strings + u32(at);
-      const to = buf.indexOf(0, from);
-      functions.push({
-        name: buf.toString('latin1', from, to < 0 ? buf.length : to),
-        section: shndx,
-        value: u32(at + 4),
-        size: u32(at + 8),
-      });
-    }
+  try {
+    const functions = [...elfSymbols(elf)]
+      .filter((s) => s.type === STT_FUNC && definesCode(elf, s.shndx))
+      .map((s) => ({ name: s.name, section: s.shndx, value: s.value, size: s.size }));
+    return { codeSections: elf.sections.map((_, i) => i).filter((i) => definesCode(elf, i)), functions };
+  } catch {
+    return undefined;
   }
-  return { codeSections: sections.map((_, i) => i).filter(code), functions };
 }
 
 /** One function's listing cut at the end its symbol states, `value + size`: every instruction line
