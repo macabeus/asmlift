@@ -3273,7 +3273,8 @@ function liftOnce(
     // refuse function-wide, so a float loaded into `$f12` as an argument, or stored from `$f0` as a
     // result, never lifts as a dropped or a minted value.
     //
-    // A FLOAT LOAD MAY READ A COMPILER'S LITERAL, which is no C object: every load's address is asked
+    // A FLOAT LOAD MAY READ A COMPILER'S LITERAL, which is no C object: one whose `%lo` proves the
+    // entry is read as the literal (`rodataLiteral`), and every other load's address is asked
     // of the gate once every block is filled (frontend/fpu.ts `refuseFloatLiteralReads`, which says
     // why), so an address a loop carries is read with its back edge in place.
     /** A FLOAT LOAD OF A COMPILER'S LITERAL, as the `fconst` its bytes spell (frontend/fpu.ts
@@ -3321,17 +3322,16 @@ function liftOnce(
       ) {
         return undefined;
       }
-      const at = splatFloats?.symbols.has(sym)
-        ? `${site(ins)} loads '${sym}', a read-only entry of this file`
-        : `${site(ins)} loads the anonymous constant at ${sym}+0x${g.off.toString(16)}`;
+      const entry = splatFloats?.symbols.has(sym) ? `'${sym}' of this file` : `at ${sym}+0x${g.off.toString(16)}`;
       if (bytes === 4 && target.compilerBehaviors.poolsSingleLiterals !== true) {
         throw new FrontendUnsupportedError(
-          `${at}: this compiler never loads a single literal from memory, so the word is a source object, which is not modelled`,
+          `${site(ins)} loads the read-only entry ${entry}: this compiler never loads a single literal from memory, ` +
+            'so the word is a source object, which is not modelled',
         );
       }
       const literal = constantLiteral(accessType, bytes, read, target.compilerBehaviors);
       if ('refused' in literal) {
-        throw new FrontendUnsupportedError(`${at}, ${literal.refused}`);
+        throw new FrontendUnsupportedError(`${site(ins)} loads the read-only entry ${entry}, ${literal.refused}`);
       }
       ops.push(literal.op);
       return literal.op.results[0];

@@ -2267,7 +2267,7 @@ describe('MIPS: the float loads and stores', () => {
   });
 
   test('a literal load whose bytes, compiler or value spell no literal refuses, naming why', () => {
-    const lit = /'lwc1' at 0x4 loads the anonymous constant at \.rodata\+0x0/;
+    const lit = /'lwc1' at 0x4 loads the read-only entry at \.rodata\+0x0/;
     expect(() => mipsAt('k', K, MIPS_IDO, { asmData: rodataOf('k', undefined) })).toThrow(
       /\.rodata\+0x0, which lies in '\.rodata', whose bytes are not in the object data/,
     );

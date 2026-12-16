@@ -274,7 +274,7 @@ enddlabel D_80010008`;
     /* A8EC0 80010008 40D0000000000000 */ .double 16384
 enddlabel D_80010008`;
     expect(() => decompile('lit', file(dblEntry, 'D_80010008'), MIPS_IDO, proto('float', ['float']))).toThrow(
-      /'lwc1' at 0x80000104 loads 'D_80010008', a read-only entry of this file, which is 8 bytes, and the access reads 4/,
+      /'lwc1' at 0x80000104 loads the read-only entry 'D_80010008' of this file, which is 8 bytes, and the access reads 4/,
     );
     expect(() => decompile('lit', file(dblEntry, 'D_80010008 + 4'), MIPS_IDO, proto('float', ['float']))).toThrow(
       /which is read at byte 4, not whole/,
