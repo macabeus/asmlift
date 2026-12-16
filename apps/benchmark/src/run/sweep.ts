@@ -185,9 +185,12 @@ export const setOf = (id: string): string => id.slice(0, Math.max(0, id.indexOf(
  *  and is counted once). */
 export interface SetCounts {
   set: string;
-  /** records of this map mode: one per function (or row) the sweep found */
+  /** records of this map mode: one per function (or row) the sweep found, save `no-function` ones */
   functions: number;
   lifted: number;
+  /** `--asm-dir` files that define no function named after them (`no-function`): not functions,
+   *  so not in `functions` and not in `byClass` */
+  noFunction: number;
   byClass: Partial<Record<RecordClass | 'unclassed', number>>;
 }
 
@@ -200,8 +203,12 @@ export function setCounts(records: readonly SweepRecord[], mapMode: string): Set
     const set = setOf(r.id);
     let c = sets.get(set);
     if (c === undefined) {
-      c = { set, functions: 0, lifted: 0, byClass: {} };
+      c = { set, functions: 0, lifted: 0, noFunction: 0, byClass: {} };
       sets.set(set, c);
+    }
+    if (r.cls === 'no-function') {
+      c.noFunction++;
+      continue;
     }
     c.functions++;
     const cls = r.cls ?? (unmeasured(r) ? 'unmeasured' : 'unclassed');
@@ -234,14 +241,21 @@ export function setCountLines(
     const baseLifted =
       b !== undefined && (b.byClass.unclassed ?? 0) > 0 ? 'unknown (its records carry no cls)' : `${b?.lifted ?? 0}`;
     const lifted = base === undefined ? `${c.lifted} lifted` : `lifted ${baseLifted} on the base, ${c.lifted} here`;
-    return `asmlift: [sweep] set ${c.set} (${mapMode}): ${c.functions} function(s), ${lifted}${notLifted ? `; not lifted here: ${notLifted}` : ''}`;
+    const apart = c.noFunction > 0 ? `; ${c.noFunction} file(s) define no function named after them, not counted` : '';
+    return `asmlift: [sweep] set ${c.set} (${mapMode}): ${c.functions} function(s), ${lifted}${notLifted ? `; not lifted here: ${notLifted}` : ''}${apart}`;
   });
 }
 
 /** The classes that say the SWEEP failed to hand the decompiler the function — its input's shape, a
- *  compiler asmlift has no target for, an object it could not cut — as opposed to the decompiler
- *  declining it. A population made of these measures no decompiler, whatever it compares. */
-export const STRUCTURAL_CLASSES: readonly RecordClass[] = ['input-shape', 'unit-compiler-unknown', 'unsplit'];
+ *  compiler asmlift has no target for, an object it could not cut, a file holding no function — as
+ *  opposed to the decompiler declining it. A population made of these measures no decompiler,
+ *  whatever it compares. */
+export const STRUCTURAL_CLASSES: readonly RecordClass[] = [
+  'input-shape',
+  'unit-compiler-unknown',
+  'unsplit',
+  'no-function',
+];
 
 /** At or above this share of one structural class, a population is vacuous. Not 1: a population of
  *  GNU-as files still holds the odd file the format check calls `unknown` and lets through. */
@@ -276,9 +290,11 @@ export function vacuity(records: readonly SweepRecord[], mapMode: string): strin
   for (const cls of STRUCTURAL_CLASSES) {
     const hit = measured.filter((r) => r.cls === cls);
     if (hit.length >= VACUOUS_SHARE * measured.length) {
-      return `${hit.length} of ${measured.length} function(s) were refused as ${cls}, so no decompiler read them${
-        hit[0].reason ? ` (e.g. ${hit[0].id}: ${hit[0].reason})` : ''
-      }`;
+      const what =
+        cls === 'no-function'
+          ? `${hit.length} of ${measured.length} file(s) define no function named after them`
+          : `${hit.length} of ${measured.length} function(s) were refused as ${cls}`;
+      return `${what}, so no decompiler read them${hit[0].reason ? ` (e.g. ${hit[0].id}: ${hit[0].reason})` : ''}`;
     }
   }
   if (measured.length > 1 && !measured.some((r) => r.cls === 'lifted' || r.cls === 'decline')) {
@@ -304,7 +320,9 @@ function vacuityRefusal(
   }
   const hint = causes.every((c) => c.cause?.includes('were unmeasured'))
     ? 'Check `which cpp` and the ASMLIFT_* env (round protocol trap #6); mwcc needs Docker.'
-    : 'A dtk project is swept with --dtk <project root>, which reads its unit objects; see docs/measurement-discipline.md.';
+    : causes.every((c) => c.cause?.includes('define no function'))
+      ? "Point --asm-dir at the tree of functions (a Splat project's asm/nonmatchings), not at its data."
+      : 'A dtk project is swept with --dtk <project root>, which reads its unit objects; see docs/measurement-discipline.md.';
   note(`asmlift: [sweep] this sweep measured no decompiler, so its comparison is not an answer — exit 2. ${hint}`);
   return 2;
 }

@@ -154,8 +154,9 @@ candidate's** alignment, so a different candidate is scored against a different 
   (VACUOUS; through `pnpm bench` every non-zero exit arrives as 1, so read the `VACUOUS` line). The PowerPC held-out population is `--dtk <project root>`, which lifts every function
   of the unit objects at its unit's flags, without a unit context (so it does not answer for the
   context held-out sets; `docs/bench-cost.md` §1 says why); the MIPS and agbcc projects keep
-  `--asm-dir <tree> --toolchain <id>`. The command and its denominators are in
-  `docs/bench-cost.md` §1.
+  `--asm-dir <tree> --toolchain <id>`, where a file defining no function named after it (a Splat
+  data file) is counted apart as `no-function`, never as a function or a decline. The command and
+  its denominators are in `docs/bench-cost.md` §1.
 
 ## 6. Never explain a discrepancy — re-run it
 

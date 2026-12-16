@@ -499,7 +499,9 @@ launch anything long. What this command leans on:
   and `--dtk <project root>` for a GameCube (dtk) project — never `--asm-dir` there: dtk writes
   GNU-as `.s` that no PowerPC frontend reads, and that sweep compared "0 moved" over three projects
   while lifting nothing. `--dtk` is plain, with no unit context, so it does not answer a rule
-  stated over the context held-out sets (`docs/bench-cost.md` §1). Quote the per-set line (functions, lifted on each tree) beside any count. Prices in
+  stated over the context held-out sets (`docs/bench-cost.md` §1). Quote the per-set line (functions, lifted on each tree) beside any count;
+  `--asm-dir` counts a file that defines no function named after it (Splat data) apart, as
+  `no-function`. Prices in
   `docs/bench-cost.md` §1, and §3 carries the measured example of the lift-only sweep and `--fan` disagreeing;
 - background the long ones, wait on a bounded marker-AND-log-growth condition, keep only
   READ-ONLY work beside a bench, and `pnpm bench in-flight` before any phase that edits the tree;

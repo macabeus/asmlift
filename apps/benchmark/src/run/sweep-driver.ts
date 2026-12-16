@@ -103,9 +103,16 @@ export interface SweepSelection {
  *  - `unsplit`: a dtk object the sweep could not cut into this function's own text (`reason` says
  *    why: a code section it cannot scope, or a symbol objdump prints no label for), or a decline of
  *    a slice asmlift cut to other than its symbol's extent (sweep-dtk.ts `listingExtent`).
- *  - `unmeasured`: nothing was lifted here; `skipped` says why (toolchain, build). */
+ *  - `unmeasured`: nothing was lifted here; `skipped` says why (toolchain, build).
+ *  - `no-function`: an `--asm-dir` file that defines no function named after it (`definesFunction`),
+ *    such as a Splat data or rodata file. Never lifted, and counted apart from the functions,
+ *    because it is not one.
+ *
+ *  `input-shape` also holds a dtk function whose name the CLI refuses as `--name` (a C++ template
+ *  instance, `size__7Parm<f>Fv`): a function, but no user is answered for it, and the C the
+ *  decompiler would emit under that name is not C. */
 export type RecordClass =
-  'lifted' | 'input-shape' | 'decline' | 'threw' | 'unit-compiler-unknown' | 'unsplit' | 'unmeasured';
+  'lifted' | 'input-shape' | 'decline' | 'threw' | 'unit-compiler-unknown' | 'unsplit' | 'unmeasured' | 'no-function';
 
 /** The refusals that say the INPUT was the wrong shape for the frontend, rather than that the
  *  decompiler declined it: core `frontend/format.ts` `assertInputFormat` and `frontend/disasm.ts`
@@ -415,6 +422,26 @@ export function asmFilesUnder(dir: string): string[] {
   return out;
 }
 
+/** Whether a `.s` file defines a FUNCTION named `sym` — what `--asm-dir` lifts it as — read off the
+ *  file's structure, never off a frontend's decline text: a function-start directive naming it
+ *  (Splat's `glabel`, dtk's `.fn`, agbcc's `thumb_func_start`/`arm_func_start`, IDO's `.ent`), a
+ *  plain `sym:` label, or an objdump listing's `00000000 <sym>:`. Splat's data labels (`dlabel`,
+ *  `nonmatching`) are not one.
+ *
+ *  WHY STRUCTURE. A splat tree's `asm/data/*.s` and the rodata-only `D_*.s` under `nonmatchings`
+ *  hold no function, and the MIPS frontend refuses them with messages of its own ("unrecognised
+ *  line in the Splat disassembly", "'.word …' is assembled into another section"), which a table
+ *  written from the PowerPC refusals classed as decompiler declines — so `--asm-dir asm/data` (276
+ *  files, no function) passed the vacuous-sweep check, and mp3's denominator counted 2,211
+ *  non-functions. Measured on af, mp3, sbk2 and kl2dct: not one file this answers false for lifted. */
+export function definesFunction(text: string, sym: string): boolean {
+  const name = sym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(
+    `^[ \\t]*(?:(?:glabel|\\.fn|(?:non_word_aligned_)?thumb_func_start|arm_func_start|\\.ent)[ \\t]+${name}(?![\\w$.])|${name}[ \\t]*:|[0-9a-fA-F]+[ \\t]+<${name}>:)`,
+    'm',
+  ).test(text);
+}
+
 /** The whole sweep of one tree. Records come back in a deterministic order (case order, then map mode
  *  order), because `--repeat` compares runs and an order that depends on a scheduler would report
  *  a flake that is the rig's. */
@@ -506,7 +533,21 @@ export async function collect(root: string, sel: SweepSelection): Promise<SweepR
         .split('/')
         .pop()!
         .replace(/\.(s|inc)$/, '');
-      const asm = m.scrub.scrubObjectHeader(readFileSync(file, 'utf8'));
+      const text = readFileSync(file, 'utf8');
+      if (!definesFunction(text, sym)) {
+        // counted apart from the functions, never lifted: there is no function here to measure
+        for (const mapMode of sel.mapModes) {
+          out.push({
+            id: `asm:${relative(sel.asmDir, file)}`,
+            mapMode,
+            asm: sha(text),
+            cls: 'no-function',
+            reason: `the file defines no function named ${sym} (no glabel/.fn/thumb_func_start/arm_func_start/.ent line or '${sym}:' label)`,
+          });
+        }
+        continue;
+      }
+      const asm = m.scrub.scrubObjectHeader(text);
       const runs = mapModesFor(sel.mapModes, map !== undefined, (withMap) =>
         withMap ? { symbols: m.symbols.asIfUndecompiled(map, sym) } : {},
       );
