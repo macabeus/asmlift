@@ -128,7 +128,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.14,
+        "rankSeconds": 0.13,
         "symbolsUsed": [
           {
             "name": "wheelSpeed"
@@ -2566,7 +2566,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.47,
+        "rankSeconds": 0.25,
         "symbolsUsed": [
           {
             "name": "BoardRandMod",
@@ -3009,7 +3009,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.29,
+        "rankSeconds": 0.22,
         "symbolsUsed": [
           {
             "name": "charSelProhibitF"
@@ -3382,7 +3382,7 @@
         },
         "fanNotCompiled": 3,
         "fanNotCompiledDigest": "9f65780d7adeb5f0",
-        "rankSeconds": 0.77,
+        "rankSeconds": 0.4,
         "source": "void ExecState(s32 *object) {\n    s32 *v0;\n    s32 v1;\n    v0 = (s32 *)object[23];\n    switch (object[4]) {\n        case 0:\n            object[4] = 1;\n        case 1:\n            WipeCreate(1, -1, 60);\n            object[4] = 2;\n            return;\n        case 2:\n            if ((WipeStatGet() & 0xff) != 0 || ((s32 *)v0[0])[8] != 0) break;\n            OptionRoomExecModeSet(optionRoom, 1);\n            object[4] = 3;\n        case 3:\n            if (OptionRoomExecModeGet(optionRoom)) break;\n            object[4] = 4;\n        case 4:\n            OptionWinAnimIn((void *)v0[0]);\n            OptionWinMesSet((void *)v0[0], 3080359);\n            object[4] = 5;\n        case 5:\n            if (((s32 *)v0[0])[8] != 0) break;\n            OptionWinChoiceSet((void *)v0[0], 1);\n            object[4] = 6;\n        case 6:\n            if (((s32 *)v0[0])[8] == 0) {\n                OptionWinAnimOut((void *)v0[0]);\n                if (((s32 *)v0[0])[7] == 0) {\n                    v0[1] = 0;\n                    object[4] = 7;\n                    return;\n                } else {\n                    object[4] = 2;\n                    return;\n                }\n            }\n            break;\n        case 7:\n            object[4] = 8;\n            v0[1] = 0;\n        case 8:\n            if (((s32 *)v0[0])[8] == 0) {\n                v1 = v0[1];\n                v0[1] = v1 + 1;\n                if (v1 >= 60) {\n                    omSysExitReq = 1;\n                    return;\n                }\n            }\n            break;\n    }\n}\n",
         "score": null,
         "maxScore": null,
@@ -4620,7 +4620,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.28,
+        "rankSeconds": 0.36,
         "symbolsUsed": [
           {
             "name": "lbl_1_bss_160"
@@ -5763,7 +5763,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.53,
+        "rankSeconds": 0.24,
         "symbolsUsed": [
           {
             "name": "lbl_1_bss_580"
@@ -6437,7 +6437,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.97,
+        "rankSeconds": 0.53,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void fn_1_1F84(u8 *a0, s32 a1, s32 a2) {\n    s32 i;\n    u8 *v0;\n    if (a2 > 0) {\n        i = a2;\n        v0 = a0;\n        while (i != 0) {\n            *v0 = a1 & 0xff;\n            i = i + -1;\n            v0 = v0 + 1;\n        }\n    }\n    return;\n}\n",
@@ -6960,7 +6960,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.16,
+        "rankSeconds": 0.14,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 fn_1_233C(s16 *arg0) {\n    s32 i;\n    i = 0;\n    while (i < *arg0) {\n        if (*(s32 *)(s16 *)((u8 *)arg0 + ((i << 2) + 80)) != 0 && ((u32)*(u8 *)(*(s32 *)(s16 *)((u8 *)arg0 + ((i << 2) + 80)) + 76) >> 5 & 1 & 0xff) != 0) {\n            return 0;\n        } else {\n            i = i + 1;\n        }\n    }\n    return 1;\n}\n",
@@ -7785,7 +7785,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.19,
+        "rankSeconds": 0.18,
         "symbolsUsed": [
           {
             "name": "lbl_1_bss_158"
@@ -7986,7 +7986,7 @@
             "candidates": 3
           }
         },
-        "rankSeconds": 0.26,
+        "rankSeconds": 0.36,
         "symbolsUsed": [
           {
             "name": "lbl_1_bss_28"
@@ -10904,7 +10904,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.06,
+        "rankSeconds": 0.08,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void fn_1_52B8(float *a0, float *a1) {\n    float v0;\n    u8 sp8[48];\n    v0 = a0[7];\n    a1[0] = 0.0f;\n    a1[1] = 0.0f;\n    a1[2] = v0;\n    PSMTXRotRad(sp8, 121, 0.017453292f * a0[6]);\n    PSMTXMultVec(sp8, (void *)a1, (void *)a1);\n    PSVECAdd((void *)(a0 + 11), (void *)a1, (void *)a1);\n}\n",
@@ -17311,7 +17311,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.04,
+        "rankSeconds": 0.07,
         "symbolsUsed": [
           {
             "name": "lbl_1_data_268"
@@ -21731,7 +21731,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.07,
+        "rankSeconds": 0.08,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void fn_1_C2BC(float *a0, float a1, float a2) {\n    a0[0] = a1;\n    a0[1] = a2;\n}\n",
@@ -22330,7 +22330,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.11,
+        "rankSeconds": 0.18,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void fn_1_F4D4(s32 *a0, u16 a1, u16 a2) {\n    *a0 = *a0 & ~a1;\n    *a0 = *a0 | a2;\n}\n",
@@ -23732,7 +23732,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.17,
+        "rankSeconds": 0.15,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void fn_2_E66C(s32 *a0, s32 *a1) {\n    s32 *v0;\n    s32 v1;\n    v0 = (s32 *)a0[23];\n    v1 = a1[1];\n    v0[1] = a1[0];\n    v0[2] = v1;\n    v0[3] = a1[2];\n}\n",
@@ -24317,7 +24317,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.31,
+        "rankSeconds": 0.27,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 GetDigit(s32 value, s32 place) {\n    s32 v0;\n    v0 = 1;\n    while (place != 0) {\n        place = place + -1;\n        v0 = v0 * 10;\n    }\n    return value % (v0 * 10) / v0;\n}\n",
@@ -24671,17 +24671,47 @@
       "asmlift": {
         "decompiler": "asmlift",
         "symbolMap": true,
-        "outcome": "declined",
-        "source": "/* asmlift could not decompile 'GetStickX' — lift: cannot lift 'GetStickX': 'lfd' at 0x804 reads the anonymous constant pool entry '@355', as a double, and a double literal read out of read-only data is not built */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   000007c8 <GetStickX>: */\n/*    7c8:\tstwu    r1,-32(r1) */\n/*    7cc:\tstfd    f31,16(r1) */\n/*    7d0:\tpsq_st  f31,24(r1),0,0 */\n/*    7d4:\textsb   r0,r3 */\n/*    7d8:\tcmpwi   r0,69 */\n/*    7dc:\tble-    7e8 <GetStickX+0x20> */\n/*    7e0:\tli      r3,69 */\n/*    7e4:\tb       7f8 <GetStickX+0x30> */\n/*    7e8:\textsb   r0,r3 */\n/*    7ec:\tcmpwi   r0,-69 */\n/*    7f0:\tbge-    7f8 <GetStickX+0x30> */\n/*    7f4:\tli      r3,-69 */\n/*    7f8:\textsb   r0,r3 */\n/*    7fc:\tlis     r4,0 */\n/*   \t\t\t7fe: R_PPC_ADDR16_HA\t@355 */\n/*    800:\taddi    r4,r4,0 */\n/*   \t\t\t802: R_PPC_ADDR16_LO\t@355 */\n/*    804:\tlfd     f1,0(r4) */\n/*    808:\txoris   r0,r0,32768 */\n/*    80c:\tstw     r0,12(r1) */\n/*    810:\tlis     r0,17200 */\n/*    814:\tstw     r0,8(r1) */\n/*    818:\tlfd     f0,8(r1) */\n/*    81c:\tfsubs   f31,f0,f1 */\n/*    820:\tlis     r4,0 */\n/*   \t\t\t822: R_PPC_ADDR16_HA\t@353 */\n/*    824:\taddi    r4,r4,0 */\n/*   \t\t\t826: R_PPC_ADDR16_LO\t@353 */\n/*    828:\tlfs     f0,0(r4) */\n/*    82c:\tfdivs   f31,f31,f0 */\n/*    830:\tfmr     f1,f31 */\n/*    834:\tpsq_l   f31,24(r1),0,0 */\n/*    838:\tlfd     f31,16(r1) */\n/*    83c:\taddi    r1,r1,32 */\n/*    840:\tblr */\nvoid GetStickX(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'GetStickX': 'lfd' at 0x804 reads the anonymous constant pool entry '@355', as a double, and a double literal read out of read-only data is not built\");\n}\n",
-        "score": null,
-        "maxScore": null,
+        "winnerVariations": [
+          "unsigned"
+        ],
+        "fanSize": 12,
+        "fanVariations": {
+          "signed": {
+            "candidates": 6
+          },
+          "unsigned": {
+            "candidates": 6
+          },
+          "flip-join": {
+            "candidates": 6
+          },
+          "fresh-merge": {
+            "candidates": 8
+          },
+          "narrow-read": {
+            "candidates": 4
+          }
+        },
+        "rankSeconds": 0.68,
+        "symbolsUsed": [],
+        "outcome": "nonmatch",
+        "source": "float GetStickX(u32 a0) {\n    if ((s8)a0 > 69) {\n        a0 = 69;\n    } else {\n        if ((s8)a0 < -69) a0 = -69;\n    }\n    return (float)(s8)a0 / 69.0f;\n}\n",
+        "score": 9,
+        "maxScore": 31,
         "compileErrors": null,
+        "breakdown": {
+          "insert": 0,
+          "delete": 5,
+          "replace": 0,
+          "opMismatch": 0,
+          "argMismatch": 4
+        },
         "quality": {
-          "score": 88,
-          "lines": 43,
+          "score": 96,
+          "lines": 8,
           "gotos": 0,
-          "casts": 1,
-          "unkGlue": 1,
+          "casts": 4,
+          "unkGlue": 0,
           "rawMem": 0,
           "addrDeref": 0,
           "habits": {
@@ -24697,13 +24727,10 @@
             "callNeZero": 0,
             "localGaps": 0,
             "unusedLocals": 0,
-            "placeholderParams": 0,
+            "placeholderParams": 1,
             "genericCounters": 0
           }
-        },
-        "errorMarkers": [
-          "lift: cannot lift 'GetStickX': 'lfd' at 0x804 reads the anonymous constant pool entry '@355', as a double, and a double literal read out of read-only data is not built"
-        ]
+        }
       },
       "m2c": {
         "decompiler": "m2c",
@@ -24746,16 +24773,16 @@
         }
       },
       "gapSize": {
-        "decompiler": "m2c",
-        "score": 12,
+        "decompiler": "asmlift",
+        "score": 9,
         "maxScore": 31,
-        "ratio": 0.3870967741935484,
+        "ratio": 0.2903225806451613,
         "kinds": {
           "insert": 0,
-          "delete": 2,
-          "replace": 3,
+          "delete": 5,
+          "replace": 0,
           "opMismatch": 0,
-          "argMismatch": 7
+          "argMismatch": 4
         }
       },
       "scripts": {
@@ -25370,7 +25397,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'HandleNote' — lift: cannot lift 'HandleNote': 'lfd' at 0x3364 reads the anonymous constant pool entry '@916', as a double, and a double literal read out of read-only data is not built */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   000032e8 <HandleNote>: */\n/*       32e8:\tstwu    r1,-160(r1) */\n/*       32ec:\tmflr    r0 */\n/*       32f0:\tstw     r0,164(r1) */\n/*       32f4:\tstfd    f31,144(r1) */\n/*       32f8:\tpsq_st  f31,152(r1),0,0 */\n/*       32fc:\tstfd    f30,128(r1) */\n/*       3300:\tpsq_st  f30,136(r1),0,0 */\n/*       3304:\tstfd    f29,112(r1) */\n/*       3308:\tpsq_st  f29,120(r1),0,0 */\n/*       330c:\tstfd    f28,96(r1) */\n/*       3310:\tpsq_st  f28,104(r1),0,0 */\n/*       3314:\tstfd    f27,80(r1) */\n/*       3318:\tpsq_st  f27,88(r1),0,0 */\n/*       331c:\tstfd    f26,64(r1) */\n/*       3320:\tpsq_st  f26,72(r1),0,0 */\n/*       3324:\tstfd    f25,48(r1) */\n/*       3328:\tpsq_st  f25,56(r1),0,0 */\n/*       332c:\tstfd    f24,32(r1) */\n/*       3330:\tpsq_st  f24,40(r1),0,0 */\n/*       3334:\tstfd    f23,16(r1) */\n/*       3338:\tpsq_st  f23,24(r1),0,0 */\n/*       333c:\tstw     r31,12(r1) */\n/*       3340:\tstw     r30,8(r1) */\n/*       3344:\tmr      r30,r3 */\n/*       3348:\tlwz     r31,92(r30) */\n/*       334c:\tlwz     r3,64(r30) */\n/*       3350:\tlha     r3,0(r3) */\n/*       3354:\tli      r4,1 */\n/*       3358:\tbl      3358 <HandleNote+0x70> */\n/*   \t\t\t3358: R_PPC_REL24\tHu3DModelAttrReset */\n/*       335c:\tlis     r3,0 */\n/*   \t\t\t335e: R_PPC_ADDR16_HA\t@916 */\n/*       3360:\taddi    r3,r3,0 */\n/*   \t\t\t3362: R_PPC_ADDR16_LO\t@916 */\n/*       3364:\tlfd     f2,0(r3) */\n/*       3368:\tlis     r3,0 */\n/*   \t\t\t336a: R_PPC_ADDR16_HA\t@701 */\n/*       336c:\taddi    r3,r3,0 */\n/*   \t\t\t336e: R_PPC_ADDR16_LO\t@701 */\n/*       3370:\tlfs     f1,0(r3) */\n/*       3374:\tlfs     f0,12(r31) */\n/*       3378:\tfmuls   f0,f1,f0 */\n/*       337c:\tfmul    f1,f2,f0 */\n/*       3380:\tlis     r3,0 */\n/*   \t\t\t3382: R_PPC_ADDR16_HA\t@917 */\n/*       3384:\taddi    r3,r3,0 */\n/*   \t\t\t3386: R_PPC_ADDR16_LO\t@917 */\n/*       3388:\tlfd     f0,0(r3) */\n/*       338c:\tfdiv    f1,f1,f0 */\n/*       3390:\tbl      3390 <HandleNote+0xa8> */\n/*   \t\t\t3390: R_PPC_REL24\tsin */\n/*       3394:\tfrsp    f31,f1 */\n/*       3398:\tfmuls   f31,f31,f31 */\n/*       339c:\tlwz     r0,8(r31) */\n/*       33a0:\tcmpwi   r0,1 */\n/*       33a4:\tbeq-    3434 <HandleNote+0x14c> */\n/*       33a8:\tbge-    34ac <HandleNote+0x1c4> */\n/*       33ac:\tcmpwi   r0,0 */\n/*       33b0:\tbge-    33b8 <HandleNote+0xd0> */\n/*       33b4:\tb       34ac <HandleNote+0x1c4> */\n/*       33b8:\tlis     r3,0 */\n/*   \t\t\t33ba: R_PPC_ADDR16_HA\t@918 */\n/*       33bc:\taddi    r3,r3,0 */\n/*   \t\t\t33be: R_PPC_ADDR16_LO\t@918 */\n/*       33c0:\tlfs     f1,0(r3) */\n/*       33c4:\tlis     r3,0 */\n/*   \t\t\t33c6: R_PPC_ADDR16_HA\t@919 */\n/*       33c8:\taddi    r3,r3,0 */\n/*   \t\t\t33ca: R_PPC_ADDR16_LO\t@919 */\n/*       33cc:\tlfs     f0,0(r3) */\n/*       33d0:\tfmuls   f0,f0,f31 */\n/*       33d4:\tfadds   f29,f1,f0 */\n/*       33d8:\tlis     r3,0 */\n/*   \t\t\t33da: R_PPC_ADDR16_HA\t@916 */\n/*       33dc:\taddi    r3,r3,0 */\n/*   \t\t\t33de: R_PPC_ADDR16_LO\t@916 */\n/*       33e0:\tlfd     f1,0(r3) */\n/*       33e4:\tlis     r3,0 */\n/*   \t\t\t33e6: R_PPC_ADDR16_HA\t@922 */\n/*       33e8:\taddi    r3,r3,0 */\n/*   \t\t\t33ea: R_PPC_ADDR16_LO\t@922 */\n/*       33ec:\tlfs     f0,0(r3) */\n/*       33f0:\tfmuls   f0,f0,f31 */\n/*       33f4:\tfmul    f1,f1,f0 */\n/*       33f8:\tlis     r3,0 */\n/*   \t\t\t33fa: R_PPC_ADDR16_HA\t@917 */\n/*       33fc:\taddi    r3,r3,0 */\n/*   \t\t\t33fe: R_PPC_ADDR16_LO\t@917 */\n/*       3400:\tlfd     f0,0(r3) */\n/*       3404:\tfdiv    f1,f1,f0 */\n/*       3408:\tbl      3408 <HandleNote+0x120> */\n/*   \t\t\t3408: R_PPC_REL24\tsin */\n/*       340c:\tlis     r3,0 */\n/*   \t\t\t340e: R_PPC_ADDR16_HA\t@921 */\n/*       3410:\taddi    r3,r3,0 */\n/*   \t\t\t3412: R_PPC_ADDR16_LO\t@921 */\n/*       3414:\tlfd     f0,0(r3) */\n/*       3418:\tfmul    f1,f0,f1 */\n/*       341c:\tlis     r3,0 */\n/*   \t\t\t341e: R_PPC_ADDR16_HA\t@920 */\n/*       3420:\taddi    r3,r3,0 */\n/*   \t\t\t3422: R_PPC_ADDR16_LO\t@920 */\n/*       3424:\tlfd     f0,0(r3) */\n/*       3428:\tfadd    f28,f0,f1 */\n/*       342c:\tfrsp    f28,f28 */\n/*       3430:\tb       34ac <HandleNote+0x1c4> */\n/*       3434:\tlis     r3,0 */\n/*   \t\t\t3436: R_PPC_ADDR16_HA\t@923 */\n/*       3438:\taddi    r3,r3,0 */\n/*   \t\t\t343a: R_PPC_ADDR16_LO\t@923 */\n/*       343c:\tlfs     f1,0(r3) */\n/*       3440:\tlis     r3,0 */\n/*   \t\t\t3442: R_PPC_ADDR16_HA\t@919 */\n/*       3444:\taddi    r3,r3,0 */\n/*   \t\t\t3446: R_PPC_ADDR16_LO\t@919 */\n/*       3448:\tlfs     f0,0(r3) */\n/*       344c:\tfmuls   f0,f0,f31 */\n/*       3450:\tfsubs   f29,f1,f0 */\n/*       3454:\tlis     r3,0 */\n/*   \t\t\t3456: R_PPC_ADDR16_HA\t@916 */\n/*       3458:\taddi    r3,r3,0 */\n/*   \t\t\t345a: R_PPC_ADDR16_LO\t@916 */\n/*       345c:\tlfd     f1,0(r3) */\n/*       3460:\tlis     r3,0 */\n/*   \t\t\t3462: R_PPC_ADDR16_HA\t@922 */\n/*       3464:\taddi    r3,r3,0 */\n/*   \t\t\t3466: R_PPC_ADDR16_LO\t@922 */\n/*       3468:\tlfs     f0,0(r3) */\n/*       346c:\tfmuls   f0,f0,f31 */\n/*       3470:\tfmul    f1,f1,f0 */\n/*       3474:\tlis     r3,0 */\n/*   \t\t\t3476: R_PPC_ADDR16_HA\t@917 */\n/*       3478:\taddi    r3,r3,0 */\n/*   \t\t\t347a: R_PPC_ADDR16_LO\t@917 */\n/*       347c:\tlfd     f0,0(r3) */\n/*       3480:\tfdiv    f1,f1,f0 */\n/*       3484:\tbl      3484 <HandleNote+0x19c> */\n/*   \t\t\t3484: R_PPC_REL24\tsin */\n/*       3488:\tlis     r3,0 */\n/*   \t\t\t348a: R_PPC_ADDR16_HA\t@921 */\n/*       348c:\taddi    r3,r3,0 */\n/*   \t\t\t348e: R_PPC_ADDR16_LO\t@921 */\n/*       3490:\tlfd     f0,0(r3) */\n/*       3494:\tfmul    f1,f0,f1 */\n/*       3498:\tlis     r3,0 */\n/*   \t\t\t349a: R_PPC_ADDR16_HA\t@924 */\n/*       349c:\taddi    r3,r3,0 */\n/*   \t\t\t349e: R_PPC_ADDR16_LO\t@924 */\n/*       34a0:\tlfd     f0,0(r3) */\n/*       34a4:\tfsub    f28,f0,f1 */\n/*       34a8:\tfrsp    f28,f28 */\n/*       34ac:\tlis     r3,0 */\n/*   \t\t\t34ae: R_PPC_ADDR16_HA\t@916 */\n/*       34b0:\taddi    r3,r3,0 */\n/*   \t\t\t34b2: R_PPC_ADDR16_LO\t@916 */\n/*       34b4:\tlfd     f2,0(r3) */\n/*       34b8:\tlis     r3,0 */\n/*   \t\t\t34ba: R_PPC_ADDR16_HA\t@925 */\n/*       34bc:\taddi    r3,r3,0 */\n/*   \t\t\t34be: R_PPC_ADDR16_LO\t@925 */\n/*       34c0:\tlfs     f1,0(r3) */\n/*       34c4:\tlfs     f0,12(r31) */\n/*       34c8:\tfmuls   f0,f1,f0 */\n/*       34cc:\tfmul    f1,f2,f0 */\n/*       34d0:\tlis     r3,0 */\n/*   \t\t\t34d2: R_PPC_ADDR16_HA\t@917 */\n/*       34d4:\taddi    r3,r3,0 */\n/*   \t\t\t34d6: R_PPC_ADDR16_LO\t@917 */\n/*       34d8:\tlfd     f0,0(r3) */\n/*       34dc:\tfdiv    f1,f1,f0 */\n/*       34e0:\tbl      34e0 <HandleNote+0x1f8> */\n/*   \t\t\t34e0: R_PPC_REL24\tsin */\n/*       34e4:\tfrsp    f23,f1 */\n/*       34e8:\tlis     r3,0 */\n/*   \t\t\t34ea: R_PPC_ADDR16_HA\t@926 */\n/*       34ec:\taddi    r3,r3,0 */\n/*   \t\t\t34ee: R_PPC_ADDR16_LO\t@926 */\n/*       34f0:\tlfs     f1,0(r3) */\n/*       34f4:\tlis     r3,0 */\n/*   \t\t\t34f6: R_PPC_ADDR16_HA\t@927 */\n/*       34f8:\taddi    r3,r3,0 */\n/*   \t\t\t34fa: R_PPC_ADDR16_LO\t@927 */\n/*       34fc:\tlfs     f0,0(r3) */\n/*       3500:\tfmuls   f0,f0,f31 */\n/*       3504:\tfsubs   f27,f1,f0 */\n/*       3508:\tlis     r3,0 */\n/*   \t\t\t350a: R_PPC_ADDR16_HA\t@916 */\n/*       350c:\taddi    r3,r3,0 */\n/*   \t\t\t350e: R_PPC_ADDR16_LO\t@916 */\n/*       3510:\tlfd     f0,0(r3) */\n/*       3514:\tfmul    f1,f0,f29 */\n/*       3518:\tlis     r3,0 */\n/*   \t\t\t351a: R_PPC_ADDR16_HA\t@917 */\n/*       351c:\taddi    r3,r3,0 */\n/*   \t\t\t351e: R_PPC_ADDR16_LO\t@917 */\n/*       3520:\tlfd     f0,0(r3) */\n/*       3524:\tfdiv    f1,f1,f0 */\n/*       3528:\tbl      3528 <HandleNote+0x240> */\n/*   \t\t\t3528: R_PPC_REL24\tsin */\n/*       352c:\tfneg    f0,f1 */\n/*       3530:\tfmul    f26,f27,f0 */\n/*       3534:\tfrsp    f26,f26 */\n/*       3538:\tlis     r3,0 */\n/*   \t\t\t353a: R_PPC_ADDR16_HA\t@916 */\n/*       353c:\taddi    r3,r3,0 */\n/*   \t\t\t353e: R_PPC_ADDR16_LO\t@916 */\n/*       3540:\tlfd     f0,0(r3) */\n/*       3544:\tfmul    f1,f0,f29 */\n/*       3548:\tlis     r3,0 */\n/*   \t\t\t354a: R_PPC_ADDR16_HA\t@917 */\n/*       354c:\taddi    r3,r3,0 */\n/*   \t\t\t354e: R_PPC_ADDR16_LO\t@917 */\n/*       3550:\tlfd     f0,0(r3) */\n/*       3554:\tfdiv    f1,f1,f0 */\n/*       3558:\tbl      3558 <HandleNote+0x270> */\n/*   \t\t\t3558: R_PPC_REL24\tcos */\n/*       355c:\tfmul    f25,f27,f1 */\n/*       3560:\tfrsp    f25,f25 */\n/*       3564:\tlis     r3,0 */\n/*   \t\t\t3566: R_PPC_ADDR16_HA\t@928 */\n/*       3568:\taddi    r3,r3,0 */\n/*   \t\t\t356a: R_PPC_ADDR16_LO\t@928 */\n/*       356c:\tlfs     f2,0(r3) */\n/*       3570:\tlis     r3,0 */\n/*   \t\t\t3572: R_PPC_ADDR16_HA\t@468 */\n/*       3574:\taddi    r3,r3,0 */\n/*   \t\t\t3576: R_PPC_ADDR16_LO\t@468 */\n/*       3578:\tlfs     f1,0(r3) */\n/*       357c:\tlfs     f0,12(r31) */\n/*       3580:\tfmuls   f0,f1,f0 */\n/*       3584:\tfsubs   f24,f2,f0 */\n/*       3588:\tlis     r3,0 */\n/*   \t\t\t358a: R_PPC_ADDR16_HA\t@916 */\n/*       358c:\taddi    r3,r3,0 */\n/*   \t\t\t358e: R_PPC_ADDR16_LO\t@916 */\n/*       3590:\tlfd     f1,0(r3) */\n/*       3594:\tlis     r3,0 */\n/*   \t\t\t3596: R_PPC_ADDR16_HA\t@931 */\n/*       3598:\taddi    r3,r3,0 */\n/*   \t\t\t359a: R_PPC_ADDR16_LO\t@931 */\n/*       359c:\tlfs     f0,0(r3) */\n/*       35a0:\tfmuls   f0,f0,f31 */\n/*       35a4:\tfmul    f1,f1,f0 */\n/*       35a8:\tlis     r3,0 */\n/*   \t\t\t35aa: R_PPC_ADDR16_HA\t@917 */\n/*       35ac:\taddi    r3,r3,0 */\n/*   \t\t\t35ae: R_PPC_ADDR16_LO\t@917 */\n/*       35b0:\tlfd     f0,0(r3) */\n/*       35b4:\tfdiv    f1,f1,f0 */\n/*       35b8:\tbl      35b8 <HandleNote+0x2d0> */\n/*   \t\t\t35b8: R_PPC_REL24\tsin */\n/*       35bc:\tlis     r3,0 */\n/*   \t\t\t35be: R_PPC_ADDR16_HA\t@930 */\n/*       35c0:\taddi    r3,r3,0 */\n/*   \t\t\t35c2: R_PPC_ADDR16_LO\t@930 */\n/*       35c4:\tlfd     f0,0(r3) */\n/*       35c8:\tfmul    f1,f0,f1 */\n/*       35cc:\tlis     r3,0 */\n/*   \t\t\t35ce: R_PPC_ADDR16_HA\t@929 */\n/*       35d0:\taddi    r3,r3,0 */\n/*   \t\t\t35d2: R_PPC_ADDR16_LO\t@929 */\n/*       35d4:\tlfd     f0,0(r3) */\n/*       35d8:\tfadd    f30,f0,f1 */\n/*       35dc:\tfrsp    f30,f30 */\n/*       35e0:\tmr      r3,r30 */\n/*       35e4:\tfmr     f1,f26 */\n/*       35e8:\tfmr     f2,f24 */\n/*       35ec:\tfmr     f3,f25 */\n/*       35f0:\tbl      35f0 <HandleNote+0x308> */\n/*   \t\t\t35f0: R_PPC_REL24\tomSetTra */\n/*       35f4:\tlwz     r3,64(r30) */\n/*       35f8:\tlha     r3,0(r3) */\n/*       35fc:\tfmr     f1,f23 */\n/*       3600:\tbl      3600 <HandleNote+0x318> */\n/*   \t\t\t3600: R_PPC_REL24\tHu3DModelTPLvlSet */\n/*       3604:\tmr      r3,r30 */\n/*       3608:\tfmr     f1,f30 */\n/*       360c:\tfmr     f2,f30 */\n/*       3610:\tfmr     f3,f30 */\n/*       3614:\tbl      3614 <HandleNote+0x32c> */\n/*   \t\t\t3614: R_PPC_REL24\tomSetSca */\n/*       3618:\tmr      r3,r30 */\n/*       361c:\tlis     r4,0 */\n/*   \t\t\t361e: R_PPC_ADDR16_HA\t@365 */\n/*       3620:\taddi    r4,r4,0 */\n/*   \t\t\t3622: R_PPC_ADDR16_LO\t@365 */\n/*       3624:\tlfs     f1,0(r4) */\n/*       3628:\tlis     r4,0 */\n/*   \t\t\t362a: R_PPC_ADDR16_HA\t@365 */\n/*       362c:\taddi    r4,r4,0 */\n/*   \t\t\t362e: R_PPC_ADDR16_LO\t@365 */\n/*       3630:\tlfs     f2,0(r4) */\n/*       3634:\tfmr     f3,f28 */\n/*       3638:\tbl      3638 <HandleNote+0x350> */\n/*   \t\t\t3638: R_PPC_REL24\tomSetRot */\n/*       363c:\tlfs     f1,12(r31) */\n/*       3640:\tlfs     f0,16(r31) */\n/*       3644:\tfadds   f1,f1,f0 */\n/*       3648:\tstfs    f1,12(r31) */\n/*       364c:\tlis     r3,0 */\n/*   \t\t\t364e: R_PPC_ADDR16_HA\t@581 */\n/*       3650:\taddi    r3,r3,0 */\n/*   \t\t\t3652: R_PPC_ADDR16_LO\t@581 */\n/*       3654:\tlfs     f0,0(r3) */\n/*       3658:\tfcmpo   cr0,f1,f0 */\n/*       365c:\tblt-    3688 <HandleNote+0x3a0> */\n/*       3660:\tli      r0,0 */\n/*       3664:\tstw     r0,0(r31) */\n/*       3668:\tlwz     r3,64(r30) */\n/*       366c:\tlha     r3,0(r3) */\n/*       3670:\tli      r4,1 */\n/*       3674:\tbl      3674 <HandleNote+0x38c> */\n/*   \t\t\t3674: R_PPC_REL24\tHu3DModelAttrSet */\n/*       3678:\tli      r0,0 */\n/*       367c:\tstw     r0,20(r30) */\n/*       3680:\tli      r0,0 */\n/*       3684:\tstw     r0,16(r30) */\n/*       3688:\tpsq_l   f31,152(r1),0,0 */\n/*       368c:\tlfd     f31,144(r1) */\n/*       3690:\tpsq_l   f30,136(r1),0,0 */\n/*       3694:\tlfd     f30,128(r1) */\n/*       3698:\tpsq_l   f29,120(r1),0,0 */\n/*       369c:\tlfd     f29,112(r1) */\n/*       36a0:\tpsq_l   f28,104(r1),0,0 */\n/*       36a4:\tlfd     f28,96(r1) */\n/*       36a8:\tpsq_l   f27,88(r1),0,0 */\n/*       36ac:\tlfd     f27,80(r1) */\n/*       36b0:\tpsq_l   f26,72(r1),0,0 */\n/*       36b4:\tlfd     f26,64(r1) */\n/*       36b8:\tpsq_l   f25,56(r1),0,0 */\n/*       36bc:\tlfd     f25,48(r1) */\n/*       36c0:\tpsq_l   f24,40(r1),0,0 */\n/*       36c4:\tlfd     f24,32(r1) */\n/*       36c8:\tpsq_l   f23,24(r1),0,0 */\n/*       36cc:\tlfd     f23,16(r1) */\n/*       36d0:\tlwz     r31,12(r1) */\n/*       36d4:\tlwz     r30,8(r1) */\n/*       36d8:\tlwz     r0,164(r1) */\n/*       36dc:\tmtlr    r0 */\n/*       36e0:\taddi    r1,r1,160 */\n/*       36e4:\tblr */\nvoid HandleNote(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'HandleNote': 'lfd' at 0x3364 reads the anonymous constant pool entry '@916', as a double, and a double literal read out of read-only data is not built\");\n}\n",
+        "source": "/* asmlift could not decompile 'HandleNote' — lift: cannot lift 'HandleNote': f29 is read before this function writes it, and no floating-point argument arrives there — not modelled */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   000032e8 <HandleNote>: */\n/*       32e8:\tstwu    r1,-160(r1) */\n/*       32ec:\tmflr    r0 */\n/*       32f0:\tstw     r0,164(r1) */\n/*       32f4:\tstfd    f31,144(r1) */\n/*       32f8:\tpsq_st  f31,152(r1),0,0 */\n/*       32fc:\tstfd    f30,128(r1) */\n/*       3300:\tpsq_st  f30,136(r1),0,0 */\n/*       3304:\tstfd    f29,112(r1) */\n/*       3308:\tpsq_st  f29,120(r1),0,0 */\n/*       330c:\tstfd    f28,96(r1) */\n/*       3310:\tpsq_st  f28,104(r1),0,0 */\n/*       3314:\tstfd    f27,80(r1) */\n/*       3318:\tpsq_st  f27,88(r1),0,0 */\n/*       331c:\tstfd    f26,64(r1) */\n/*       3320:\tpsq_st  f26,72(r1),0,0 */\n/*       3324:\tstfd    f25,48(r1) */\n/*       3328:\tpsq_st  f25,56(r1),0,0 */\n/*       332c:\tstfd    f24,32(r1) */\n/*       3330:\tpsq_st  f24,40(r1),0,0 */\n/*       3334:\tstfd    f23,16(r1) */\n/*       3338:\tpsq_st  f23,24(r1),0,0 */\n/*       333c:\tstw     r31,12(r1) */\n/*       3340:\tstw     r30,8(r1) */\n/*       3344:\tmr      r30,r3 */\n/*       3348:\tlwz     r31,92(r30) */\n/*       334c:\tlwz     r3,64(r30) */\n/*       3350:\tlha     r3,0(r3) */\n/*       3354:\tli      r4,1 */\n/*       3358:\tbl      3358 <HandleNote+0x70> */\n/*   \t\t\t3358: R_PPC_REL24\tHu3DModelAttrReset */\n/*       335c:\tlis     r3,0 */\n/*   \t\t\t335e: R_PPC_ADDR16_HA\t@916 */\n/*       3360:\taddi    r3,r3,0 */\n/*   \t\t\t3362: R_PPC_ADDR16_LO\t@916 */\n/*       3364:\tlfd     f2,0(r3) */\n/*       3368:\tlis     r3,0 */\n/*   \t\t\t336a: R_PPC_ADDR16_HA\t@701 */\n/*       336c:\taddi    r3,r3,0 */\n/*   \t\t\t336e: R_PPC_ADDR16_LO\t@701 */\n/*       3370:\tlfs     f1,0(r3) */\n/*       3374:\tlfs     f0,12(r31) */\n/*       3378:\tfmuls   f0,f1,f0 */\n/*       337c:\tfmul    f1,f2,f0 */\n/*       3380:\tlis     r3,0 */\n/*   \t\t\t3382: R_PPC_ADDR16_HA\t@917 */\n/*       3384:\taddi    r3,r3,0 */\n/*   \t\t\t3386: R_PPC_ADDR16_LO\t@917 */\n/*       3388:\tlfd     f0,0(r3) */\n/*       338c:\tfdiv    f1,f1,f0 */\n/*       3390:\tbl      3390 <HandleNote+0xa8> */\n/*   \t\t\t3390: R_PPC_REL24\tsin */\n/*       3394:\tfrsp    f31,f1 */\n/*       3398:\tfmuls   f31,f31,f31 */\n/*       339c:\tlwz     r0,8(r31) */\n/*       33a0:\tcmpwi   r0,1 */\n/*       33a4:\tbeq-    3434 <HandleNote+0x14c> */\n/*       33a8:\tbge-    34ac <HandleNote+0x1c4> */\n/*       33ac:\tcmpwi   r0,0 */\n/*       33b0:\tbge-    33b8 <HandleNote+0xd0> */\n/*       33b4:\tb       34ac <HandleNote+0x1c4> */\n/*       33b8:\tlis     r3,0 */\n/*   \t\t\t33ba: R_PPC_ADDR16_HA\t@918 */\n/*       33bc:\taddi    r3,r3,0 */\n/*   \t\t\t33be: R_PPC_ADDR16_LO\t@918 */\n/*       33c0:\tlfs     f1,0(r3) */\n/*       33c4:\tlis     r3,0 */\n/*   \t\t\t33c6: R_PPC_ADDR16_HA\t@919 */\n/*       33c8:\taddi    r3,r3,0 */\n/*   \t\t\t33ca: R_PPC_ADDR16_LO\t@919 */\n/*       33cc:\tlfs     f0,0(r3) */\n/*       33d0:\tfmuls   f0,f0,f31 */\n/*       33d4:\tfadds   f29,f1,f0 */\n/*       33d8:\tlis     r3,0 */\n/*   \t\t\t33da: R_PPC_ADDR16_HA\t@916 */\n/*       33dc:\taddi    r3,r3,0 */\n/*   \t\t\t33de: R_PPC_ADDR16_LO\t@916 */\n/*       33e0:\tlfd     f1,0(r3) */\n/*       33e4:\tlis     r3,0 */\n/*   \t\t\t33e6: R_PPC_ADDR16_HA\t@922 */\n/*       33e8:\taddi    r3,r3,0 */\n/*   \t\t\t33ea: R_PPC_ADDR16_LO\t@922 */\n/*       33ec:\tlfs     f0,0(r3) */\n/*       33f0:\tfmuls   f0,f0,f31 */\n/*       33f4:\tfmul    f1,f1,f0 */\n/*       33f8:\tlis     r3,0 */\n/*   \t\t\t33fa: R_PPC_ADDR16_HA\t@917 */\n/*       33fc:\taddi    r3,r3,0 */\n/*   \t\t\t33fe: R_PPC_ADDR16_LO\t@917 */\n/*       3400:\tlfd     f0,0(r3) */\n/*       3404:\tfdiv    f1,f1,f0 */\n/*       3408:\tbl      3408 <HandleNote+0x120> */\n/*   \t\t\t3408: R_PPC_REL24\tsin */\n/*       340c:\tlis     r3,0 */\n/*   \t\t\t340e: R_PPC_ADDR16_HA\t@921 */\n/*       3410:\taddi    r3,r3,0 */\n/*   \t\t\t3412: R_PPC_ADDR16_LO\t@921 */\n/*       3414:\tlfd     f0,0(r3) */\n/*       3418:\tfmul    f1,f0,f1 */\n/*       341c:\tlis     r3,0 */\n/*   \t\t\t341e: R_PPC_ADDR16_HA\t@920 */\n/*       3420:\taddi    r3,r3,0 */\n/*   \t\t\t3422: R_PPC_ADDR16_LO\t@920 */\n/*       3424:\tlfd     f0,0(r3) */\n/*       3428:\tfadd    f28,f0,f1 */\n/*       342c:\tfrsp    f28,f28 */\n/*       3430:\tb       34ac <HandleNote+0x1c4> */\n/*       3434:\tlis     r3,0 */\n/*   \t\t\t3436: R_PPC_ADDR16_HA\t@923 */\n/*       3438:\taddi    r3,r3,0 */\n/*   \t\t\t343a: R_PPC_ADDR16_LO\t@923 */\n/*       343c:\tlfs     f1,0(r3) */\n/*       3440:\tlis     r3,0 */\n/*   \t\t\t3442: R_PPC_ADDR16_HA\t@919 */\n/*       3444:\taddi    r3,r3,0 */\n/*   \t\t\t3446: R_PPC_ADDR16_LO\t@919 */\n/*       3448:\tlfs     f0,0(r3) */\n/*       344c:\tfmuls   f0,f0,f31 */\n/*       3450:\tfsubs   f29,f1,f0 */\n/*       3454:\tlis     r3,0 */\n/*   \t\t\t3456: R_PPC_ADDR16_HA\t@916 */\n/*       3458:\taddi    r3,r3,0 */\n/*   \t\t\t345a: R_PPC_ADDR16_LO\t@916 */\n/*       345c:\tlfd     f1,0(r3) */\n/*       3460:\tlis     r3,0 */\n/*   \t\t\t3462: R_PPC_ADDR16_HA\t@922 */\n/*       3464:\taddi    r3,r3,0 */\n/*   \t\t\t3466: R_PPC_ADDR16_LO\t@922 */\n/*       3468:\tlfs     f0,0(r3) */\n/*       346c:\tfmuls   f0,f0,f31 */\n/*       3470:\tfmul    f1,f1,f0 */\n/*       3474:\tlis     r3,0 */\n/*   \t\t\t3476: R_PPC_ADDR16_HA\t@917 */\n/*       3478:\taddi    r3,r3,0 */\n/*   \t\t\t347a: R_PPC_ADDR16_LO\t@917 */\n/*       347c:\tlfd     f0,0(r3) */\n/*       3480:\tfdiv    f1,f1,f0 */\n/*       3484:\tbl      3484 <HandleNote+0x19c> */\n/*   \t\t\t3484: R_PPC_REL24\tsin */\n/*       3488:\tlis     r3,0 */\n/*   \t\t\t348a: R_PPC_ADDR16_HA\t@921 */\n/*       348c:\taddi    r3,r3,0 */\n/*   \t\t\t348e: R_PPC_ADDR16_LO\t@921 */\n/*       3490:\tlfd     f0,0(r3) */\n/*       3494:\tfmul    f1,f0,f1 */\n/*       3498:\tlis     r3,0 */\n/*   \t\t\t349a: R_PPC_ADDR16_HA\t@924 */\n/*       349c:\taddi    r3,r3,0 */\n/*   \t\t\t349e: R_PPC_ADDR16_LO\t@924 */\n/*       34a0:\tlfd     f0,0(r3) */\n/*       34a4:\tfsub    f28,f0,f1 */\n/*       34a8:\tfrsp    f28,f28 */\n/*       34ac:\tlis     r3,0 */\n/*   \t\t\t34ae: R_PPC_ADDR16_HA\t@916 */\n/*       34b0:\taddi    r3,r3,0 */\n/*   \t\t\t34b2: R_PPC_ADDR16_LO\t@916 */\n/*       34b4:\tlfd     f2,0(r3) */\n/*       34b8:\tlis     r3,0 */\n/*   \t\t\t34ba: R_PPC_ADDR16_HA\t@925 */\n/*       34bc:\taddi    r3,r3,0 */\n/*   \t\t\t34be: R_PPC_ADDR16_LO\t@925 */\n/*       34c0:\tlfs     f1,0(r3) */\n/*       34c4:\tlfs     f0,12(r31) */\n/*       34c8:\tfmuls   f0,f1,f0 */\n/*       34cc:\tfmul    f1,f2,f0 */\n/*       34d0:\tlis     r3,0 */\n/*   \t\t\t34d2: R_PPC_ADDR16_HA\t@917 */\n/*       34d4:\taddi    r3,r3,0 */\n/*   \t\t\t34d6: R_PPC_ADDR16_LO\t@917 */\n/*       34d8:\tlfd     f0,0(r3) */\n/*       34dc:\tfdiv    f1,f1,f0 */\n/*       34e0:\tbl      34e0 <HandleNote+0x1f8> */\n/*   \t\t\t34e0: R_PPC_REL24\tsin */\n/*       34e4:\tfrsp    f23,f1 */\n/*       34e8:\tlis     r3,0 */\n/*   \t\t\t34ea: R_PPC_ADDR16_HA\t@926 */\n/*       34ec:\taddi    r3,r3,0 */\n/*   \t\t\t34ee: R_PPC_ADDR16_LO\t@926 */\n/*       34f0:\tlfs     f1,0(r3) */\n/*       34f4:\tlis     r3,0 */\n/*   \t\t\t34f6: R_PPC_ADDR16_HA\t@927 */\n/*       34f8:\taddi    r3,r3,0 */\n/*   \t\t\t34fa: R_PPC_ADDR16_LO\t@927 */\n/*       34fc:\tlfs     f0,0(r3) */\n/*       3500:\tfmuls   f0,f0,f31 */\n/*       3504:\tfsubs   f27,f1,f0 */\n/*       3508:\tlis     r3,0 */\n/*   \t\t\t350a: R_PPC_ADDR16_HA\t@916 */\n/*       350c:\taddi    r3,r3,0 */\n/*   \t\t\t350e: R_PPC_ADDR16_LO\t@916 */\n/*       3510:\tlfd     f0,0(r3) */\n/*       3514:\tfmul    f1,f0,f29 */\n/*       3518:\tlis     r3,0 */\n/*   \t\t\t351a: R_PPC_ADDR16_HA\t@917 */\n/*       351c:\taddi    r3,r3,0 */\n/*   \t\t\t351e: R_PPC_ADDR16_LO\t@917 */\n/*       3520:\tlfd     f0,0(r3) */\n/*       3524:\tfdiv    f1,f1,f0 */\n/*       3528:\tbl      3528 <HandleNote+0x240> */\n/*   \t\t\t3528: R_PPC_REL24\tsin */\n/*       352c:\tfneg    f0,f1 */\n/*       3530:\tfmul    f26,f27,f0 */\n/*       3534:\tfrsp    f26,f26 */\n/*       3538:\tlis     r3,0 */\n/*   \t\t\t353a: R_PPC_ADDR16_HA\t@916 */\n/*       353c:\taddi    r3,r3,0 */\n/*   \t\t\t353e: R_PPC_ADDR16_LO\t@916 */\n/*       3540:\tlfd     f0,0(r3) */\n/*       3544:\tfmul    f1,f0,f29 */\n/*       3548:\tlis     r3,0 */\n/*   \t\t\t354a: R_PPC_ADDR16_HA\t@917 */\n/*       354c:\taddi    r3,r3,0 */\n/*   \t\t\t354e: R_PPC_ADDR16_LO\t@917 */\n/*       3550:\tlfd     f0,0(r3) */\n/*       3554:\tfdiv    f1,f1,f0 */\n/*       3558:\tbl      3558 <HandleNote+0x270> */\n/*   \t\t\t3558: R_PPC_REL24\tcos */\n/*       355c:\tfmul    f25,f27,f1 */\n/*       3560:\tfrsp    f25,f25 */\n/*       3564:\tlis     r3,0 */\n/*   \t\t\t3566: R_PPC_ADDR16_HA\t@928 */\n/*       3568:\taddi    r3,r3,0 */\n/*   \t\t\t356a: R_PPC_ADDR16_LO\t@928 */\n/*       356c:\tlfs     f2,0(r3) */\n/*       3570:\tlis     r3,0 */\n/*   \t\t\t3572: R_PPC_ADDR16_HA\t@468 */\n/*       3574:\taddi    r3,r3,0 */\n/*   \t\t\t3576: R_PPC_ADDR16_LO\t@468 */\n/*       3578:\tlfs     f1,0(r3) */\n/*       357c:\tlfs     f0,12(r31) */\n/*       3580:\tfmuls   f0,f1,f0 */\n/*       3584:\tfsubs   f24,f2,f0 */\n/*       3588:\tlis     r3,0 */\n/*   \t\t\t358a: R_PPC_ADDR16_HA\t@916 */\n/*       358c:\taddi    r3,r3,0 */\n/*   \t\t\t358e: R_PPC_ADDR16_LO\t@916 */\n/*       3590:\tlfd     f1,0(r3) */\n/*       3594:\tlis     r3,0 */\n/*   \t\t\t3596: R_PPC_ADDR16_HA\t@931 */\n/*       3598:\taddi    r3,r3,0 */\n/*   \t\t\t359a: R_PPC_ADDR16_LO\t@931 */\n/*       359c:\tlfs     f0,0(r3) */\n/*       35a0:\tfmuls   f0,f0,f31 */\n/*       35a4:\tfmul    f1,f1,f0 */\n/*       35a8:\tlis     r3,0 */\n/*   \t\t\t35aa: R_PPC_ADDR16_HA\t@917 */\n/*       35ac:\taddi    r3,r3,0 */\n/*   \t\t\t35ae: R_PPC_ADDR16_LO\t@917 */\n/*       35b0:\tlfd     f0,0(r3) */\n/*       35b4:\tfdiv    f1,f1,f0 */\n/*       35b8:\tbl      35b8 <HandleNote+0x2d0> */\n/*   \t\t\t35b8: R_PPC_REL24\tsin */\n/*       35bc:\tlis     r3,0 */\n/*   \t\t\t35be: R_PPC_ADDR16_HA\t@930 */\n/*       35c0:\taddi    r3,r3,0 */\n/*   \t\t\t35c2: R_PPC_ADDR16_LO\t@930 */\n/*       35c4:\tlfd     f0,0(r3) */\n/*       35c8:\tfmul    f1,f0,f1 */\n/*       35cc:\tlis     r3,0 */\n/*   \t\t\t35ce: R_PPC_ADDR16_HA\t@929 */\n/*       35d0:\taddi    r3,r3,0 */\n/*   \t\t\t35d2: R_PPC_ADDR16_LO\t@929 */\n/*       35d4:\tlfd     f0,0(r3) */\n/*       35d8:\tfadd    f30,f0,f1 */\n/*       35dc:\tfrsp    f30,f30 */\n/*       35e0:\tmr      r3,r30 */\n/*       35e4:\tfmr     f1,f26 */\n/*       35e8:\tfmr     f2,f24 */\n/*       35ec:\tfmr     f3,f25 */\n/*       35f0:\tbl      35f0 <HandleNote+0x308> */\n/*   \t\t\t35f0: R_PPC_REL24\tomSetTra */\n/*       35f4:\tlwz     r3,64(r30) */\n/*       35f8:\tlha     r3,0(r3) */\n/*       35fc:\tfmr     f1,f23 */\n/*       3600:\tbl      3600 <HandleNote+0x318> */\n/*   \t\t\t3600: R_PPC_REL24\tHu3DModelTPLvlSet */\n/*       3604:\tmr      r3,r30 */\n/*       3608:\tfmr     f1,f30 */\n/*       360c:\tfmr     f2,f30 */\n/*       3610:\tfmr     f3,f30 */\n/*       3614:\tbl      3614 <HandleNote+0x32c> */\n/*   \t\t\t3614: R_PPC_REL24\tomSetSca */\n/*       3618:\tmr      r3,r30 */\n/*       361c:\tlis     r4,0 */\n/*   \t\t\t361e: R_PPC_ADDR16_HA\t@365 */\n/*       3620:\taddi    r4,r4,0 */\n/*   \t\t\t3622: R_PPC_ADDR16_LO\t@365 */\n/*       3624:\tlfs     f1,0(r4) */\n/*       3628:\tlis     r4,0 */\n/*   \t\t\t362a: R_PPC_ADDR16_HA\t@365 */\n/*       362c:\taddi    r4,r4,0 */\n/*   \t\t\t362e: R_PPC_ADDR16_LO\t@365 */\n/*       3630:\tlfs     f2,0(r4) */\n/*       3634:\tfmr     f3,f28 */\n/*       3638:\tbl      3638 <HandleNote+0x350> */\n/*   \t\t\t3638: R_PPC_REL24\tomSetRot */\n/*       363c:\tlfs     f1,12(r31) */\n/*       3640:\tlfs     f0,16(r31) */\n/*       3644:\tfadds   f1,f1,f0 */\n/*       3648:\tstfs    f1,12(r31) */\n/*       364c:\tlis     r3,0 */\n/*   \t\t\t364e: R_PPC_ADDR16_HA\t@581 */\n/*       3650:\taddi    r3,r3,0 */\n/*   \t\t\t3652: R_PPC_ADDR16_LO\t@581 */\n/*       3654:\tlfs     f0,0(r3) */\n/*       3658:\tfcmpo   cr0,f1,f0 */\n/*       365c:\tblt-    3688 <HandleNote+0x3a0> */\n/*       3660:\tli      r0,0 */\n/*       3664:\tstw     r0,0(r31) */\n/*       3668:\tlwz     r3,64(r30) */\n/*       366c:\tlha     r3,0(r3) */\n/*       3670:\tli      r4,1 */\n/*       3674:\tbl      3674 <HandleNote+0x38c> */\n/*   \t\t\t3674: R_PPC_REL24\tHu3DModelAttrSet */\n/*       3678:\tli      r0,0 */\n/*       367c:\tstw     r0,20(r30) */\n/*       3680:\tli      r0,0 */\n/*       3684:\tstw     r0,16(r30) */\n/*       3688:\tpsq_l   f31,152(r1),0,0 */\n/*       368c:\tlfd     f31,144(r1) */\n/*       3690:\tpsq_l   f30,136(r1),0,0 */\n/*       3694:\tlfd     f30,128(r1) */\n/*       3698:\tpsq_l   f29,120(r1),0,0 */\n/*       369c:\tlfd     f29,112(r1) */\n/*       36a0:\tpsq_l   f28,104(r1),0,0 */\n/*       36a4:\tlfd     f28,96(r1) */\n/*       36a8:\tpsq_l   f27,88(r1),0,0 */\n/*       36ac:\tlfd     f27,80(r1) */\n/*       36b0:\tpsq_l   f26,72(r1),0,0 */\n/*       36b4:\tlfd     f26,64(r1) */\n/*       36b8:\tpsq_l   f25,56(r1),0,0 */\n/*       36bc:\tlfd     f25,48(r1) */\n/*       36c0:\tpsq_l   f24,40(r1),0,0 */\n/*       36c4:\tlfd     f24,32(r1) */\n/*       36c8:\tpsq_l   f23,24(r1),0,0 */\n/*       36cc:\tlfd     f23,16(r1) */\n/*       36d0:\tlwz     r31,12(r1) */\n/*       36d4:\tlwz     r30,8(r1) */\n/*       36d8:\tlwz     r0,164(r1) */\n/*       36dc:\tmtlr    r0 */\n/*       36e0:\taddi    r1,r1,160 */\n/*       36e4:\tblr */\nvoid HandleNote(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'HandleNote': f29 is read before this function writes it, and no floating-point argument arrives there — not modelled\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -25400,7 +25427,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'HandleNote': 'lfd' at 0x3364 reads the anonymous constant pool entry '@916', as a double, and a double literal read out of read-only data is not built"
+          "lift: cannot lift 'HandleNote': f29 is read before this function writes it, and no floating-point argument arrives there — not modelled"
         ]
       },
       "m2c": {
@@ -25603,7 +25630,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.22,
+        "rankSeconds": 0.17,
         "symbolsUsed": [
           {
             "name": "hostPos"
@@ -26945,17 +26972,48 @@
       "asmlift": {
         "decompiler": "asmlift",
         "symbolMap": true,
-        "outcome": "declined",
-        "source": "/* asmlift could not decompile 'HuSysVWaitSet' — lift: cannot lift 'HuSysVWaitSet': 'lfd' at 0x23c reads the anonymous constant pool entry '@304', as a double, and a double literal read out of read-only data is not built */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   0000022c <HuSysVWaitSet>: */\n/*    22c:\tstwu    r1,-16(r1) */\n/*    230:\textsh   r0,r3 */\n/*    234:\tstw     r0,0(0) */\n/*   \t\t\t234: R_PPC_EMB_SDA21\tminimumVcount */\n/*    238:\textsh   r0,r3 */\n/*    23c:\tlfd     f1,0(0) */\n/*   \t\t\t23c: R_PPC_EMB_SDA21\t@304 */\n/*    240:\txoris   r0,r0,32768 */\n/*    244:\tstw     r0,12(r1) */\n/*    248:\tlis     r0,17200 */\n/*    24c:\tstw     r0,8(r1) */\n/*    250:\tlfd     f0,8(r1) */\n/*    254:\tfsubs   f0,f0,f1 */\n/*    258:\tstfs    f0,0(0) */\n/*   \t\t\t258: R_PPC_EMB_SDA21\tminimumVcountf */\n/*    25c:\taddi    r1,r1,16 */\n/*    260:\tblr */\nvoid HuSysVWaitSet(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'HuSysVWaitSet': 'lfd' at 0x23c reads the anonymous constant pool entry '@304', as a double, and a double literal read out of read-only data is not built\");\n}\n",
-        "score": null,
-        "maxScore": null,
+        "winnerVariations": [
+          "unsigned"
+        ],
+        "fanSize": 3,
+        "fanVariations": {
+          "signed": {
+            "candidates": 1
+          },
+          "unsigned": {
+            "candidates": 2
+          },
+          "narrow-param": {
+            "candidates": 1
+          }
+        },
+        "rankSeconds": 0.26,
+        "symbolsUsed": [
+          {
+            "name": "minimumVcount"
+          },
+          {
+            "name": "minimumVcountf"
+          }
+        ],
+        "outcome": "match",
+        "source": "void HuSysVWaitSet(u32 a0) {\n    minimumVcount = (s16)a0;\n    minimumVcountf = (float)(s16)a0;\n}\n",
+        "score": 0,
+        "maxScore": 14,
         "compileErrors": null,
+        "breakdown": {
+          "insert": 0,
+          "delete": 0,
+          "replace": 0,
+          "opMismatch": 0,
+          "argMismatch": 0
+        },
         "quality": {
-          "score": 88,
-          "lines": 25,
+          "score": 98,
+          "lines": 4,
           "gotos": 0,
-          "casts": 1,
-          "unkGlue": 1,
+          "casts": 3,
+          "unkGlue": 0,
           "rawMem": 0,
           "addrDeref": 0,
           "habits": {
@@ -26971,13 +27029,10 @@
             "callNeZero": 0,
             "localGaps": 0,
             "unusedLocals": 0,
-            "placeholderParams": 0,
+            "placeholderParams": 1,
             "genericCounters": 0
           }
-        },
-        "errorMarkers": [
-          "lift: cannot lift 'HuSysVWaitSet': 'lfd' at 0x23c reads the anonymous constant pool entry '@304', as a double, and a double literal read out of read-only data is not built"
-        ]
+        }
       },
       "m2c": {
         "decompiler": "m2c",
@@ -29434,7 +29489,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.2,
+        "rankSeconds": 0.25,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void mtxRot(u32 a0, float a1, float a2, float a3) {\n    u8 sp8[100];\n    if (0.0f != a1) {\n        PSMTXRotRad(a0, 88, 0.017453292f * a1);\n    } else {\n        PSMTXIdentity(a0);\n    }\n    if (0.0f != a2) {\n        PSMTXRotRad((u32)sp8 + 48, 89, 0.017453292f * a2);\n        PSMTXConcat((u32)sp8 + 48, a0, a0);\n    }\n    if (0.0f != a3) {\n        PSMTXRotRad(sp8, 90, 0.017453292f * a3);\n        PSMTXConcat(sp8, a0, a0);\n    }\n}\n",
@@ -30419,7 +30474,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.08,
+        "rankSeconds": 0.09,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void OptionSelHide(s32 *object) {\n    static const u32 sprHideTbl[7] = { 0xc, 0, 1, 2, 3, 4, 5 };\n    s32 v0;\n    s32 i;\n    v0 = object[23];\n    for (i = 0; i < 7; i = i + 1) {\n        espDispOff(*(s16 *)(v0 + ((sprHideTbl[i] << 1) + 160)));\n    }\n}\n",
@@ -30817,7 +30872,7 @@
         },
         "fanNotCompiled": 1,
         "fanNotCompiledDigest": "8f7eb492adcb7cf8",
-        "rankSeconds": 0.28,
+        "rankSeconds": 0.26,
         "source": "void SceneMain(s32 *arg0) {\n    switch (arg0[4]) {\n        case 0:\n            arg0[4] = 1;\n        case 1:\n            if (omSysExitReq == 0) return;\n            arg0[4] = 2;\n        case 2:\n            WipeCreate(2, 0, 60);\n            HuAudFadeOut(1000);\n            arg0[4] = 3;\n            break;\n        case 3:\n            break;\n        default:\n            return;\n    }\n    if ((WipeStatGet() & 0xff) == 0) {\n        OptionStateKill(optionState);\n        if (rumbleF != (s8)((u8 *)&GWGameStat)[4]) {\n            omSysExitReq = 0;\n            KillScene();\n        }\n        omOvlReturnEx(1, 1);\n    }\n}\n",
         "score": null,
         "maxScore": null,
@@ -31342,7 +31397,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.49,
+        "rankSeconds": 0.41,
         "symbolsUsed": [
           {
             "name": "CARDGetSerialNo",
