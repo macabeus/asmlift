@@ -501,7 +501,7 @@ launch anything long. What this command leans on:
   while lifting nothing. `--dtk` is plain, with no unit context, so it does not answer a rule
   stated over the context held-out sets (`docs/bench-cost.md` §1). Quote the per-set line (functions, lifted on each tree) beside any count;
   `--asm-dir` counts a file that defines no function (Splat data) apart, as `no-function`,
-  and a file of functions none named after it as `input-shape`. Prices in
+  and each function of a file none named after it, or a label-less body, as `input-shape`. Prices in
   `docs/bench-cost.md` §1, and §3 carries the measured example of the lift-only sweep and `--fan` disagreeing;
 - background the long ones, wait on a bounded marker-AND-log-growth condition, keep only
   READ-ONLY work beside a bench, and `pnpm bench in-flight` before any phase that edits the tree;

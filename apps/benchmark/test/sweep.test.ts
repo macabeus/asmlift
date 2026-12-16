@@ -1255,10 +1255,64 @@ describe('a sweep that measured no decompiler is refused, and says what it found
       'D_800A6D4C_A794C.s': SPLAT_RODATA('D_800A6D4C_A794C').join('\n'),
     });
     const recs = await collect(REPO_ROOT, mips(root));
-    const misnamed = recs.find((r) => r.id === 'asm:mtxidentf.s')!;
+    const misnamed = recs.find((r) => r.id === 'asm:mtxidentf.s#guMtxIdentF')!;
     expect(misnamed).toMatchObject({ cls: 'input-shape' });
     expect(misnamed.reason).toMatch(/defines function\(s\) guMtxIdentF, none named mtxidentf/);
     expect(setCounts(recs, 'nomap')[0]).toMatchObject({ functions: 1, noFunction: 1 });
+  });
+
+  it('counts each function of a file none of whose functions is named after it', async () => {
+    // af's asm/jp/nonmatchings holds files of many glabels named otherwise
+    const { collect } = await import('../src/run/sweep-driver');
+    const { REPO_ROOT } = await import('../src/config');
+    const { setCounts } = await import('../src/run/sweep');
+    const root = tree({ 'many.s': [...SPLAT_FN('func_80000000'), ...SPLAT_FN('func_80000010')].join('\n') });
+    const recs = await collect(REPO_ROOT, mips(root));
+    expect(recs.map((r) => r.id)).toEqual(['asm:many.s#func_80000000', 'asm:many.s#func_80000010']);
+    expect(setCounts(recs, 'nomap')[0]).toMatchObject({ functions: 2, noFunction: 0 });
+  });
+
+  // sa3's asm/non_matching/**/*.inc: a NONMATCH function body, instructions with no label at all
+  const LABELLESS_BODY = '.syntax unified\n.text\n\tpush {r4, lr}\n\tmov r4, r0\n\tpop {r4}\n\tpop {r0}\n\tbx r0\n';
+
+  it('counts a label-less function body as an input-shape function, and a tree of them is vacuous', async () => {
+    const { collect } = await import('../src/run/sweep-driver');
+    const { REPO_ROOT } = await import('../src/config');
+    const { sweep, setCounts } = await import('../src/run/sweep');
+    const agbcc = (asmDir: string): SweepOptions => ({ ...mips(asmDir), toolchain: 'agbcc' });
+    const recs = await collect(REPO_ROOT, agbcc(tree({ 'EngineInit.inc': LABELLESS_BODY })));
+    expect(recs[0]).toMatchObject({ id: 'asm:EngineInit.inc', cls: 'input-shape' });
+    expect(recs[0].reason).toMatch(/holds instructions but no function label/);
+    expect(setCounts(recs, 'nomap')[0]).toMatchObject({ functions: 1, noFunction: 0 });
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 20; i++) {
+      files[`EngineInit_${i}.inc`] = LABELLESS_BODY;
+    }
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await sweep(agbcc(tree(files)))).toBe(2);
+      const said = err.mock.calls.flat().join('\n');
+      expect(said).toMatch(/20 of 20 function\(s\) were refused as input-shape/);
+      expect(said).not.toMatch(/define no function/);
+    } finally {
+      err.mockRestore();
+      out.mockRestore();
+    }
+  });
+
+  it('knows code from a text section of data words, header bytes or symbol aliases', async () => {
+    const { holdsCode } = await import('../src/run/sweep-driver');
+    expect(holdsCode(LABELLESS_BODY)).toBe(true);
+    // af asm/jp/code/720F70.s: spimdisasm data words in .text
+    expect(holdsCode('.section .text, "ax"\nnonmatching D_80\ndlabel D_80\n    /* 0 80 3400 */ .word 0x3400\n')).toBe(
+      false,
+    );
+    // klonoa-eod's rom_header.s and thumb_aliases.s
+    expect(holdsCode('.text\n@ GBA ROM Header\n_08000000:\n\t.byte 0x2E, 0x00\n')).toBe(false);
+    expect(holdsCode('.text\n.thumb\n.global f\n.set f, 0x08016EEC | 1\n')).toBe(false);
+    // no text section: Splat rodata
+    expect(holdsCode(SPLAT_RODATA('D_80').join('\n'))).toBe(false);
   });
 
   it('measures a Splat subtree of two functions beside a hundred rodata files, and sends a dtk unit tree to --dtk', async () => {
@@ -1286,7 +1340,7 @@ describe('a sweep that measured no decompiler is refused, and says what it found
       const dtk = tree({ 'abort_exit.s': unit(['exit', 'abort']), 'ctype.s': unit(['tolower']), 'data.s': '.data\n' });
       expect(await sweep({ ...mips(dtk), toolchain: 'mwcc_242_81' })).toBe(2);
       const said = err.mock.calls.flat().join('\n');
-      expect(said).toMatch(/2 of 2 function\(s\) were refused as input-shape/);
+      expect(said).toMatch(/3 of 3 function\(s\) were refused as input-shape/);
       expect(said).toMatch(/swept with --dtk <project root>/);
       expect(said).not.toMatch(/Point --asm-dir at the tree of functions/);
     } finally {

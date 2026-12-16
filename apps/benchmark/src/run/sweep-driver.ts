@@ -104,16 +104,18 @@ export interface SweepSelection {
  *    why: a code section it cannot scope, or a symbol objdump prints no label for), or a decline of
  *    a slice asmlift cut to other than its symbol's extent (sweep-dtk.ts `listingExtent`).
  *  - `unmeasured`: nothing was lifted here; `skipped` says why (toolchain, build).
- *  - `no-function`: an `--asm-dir` file that defines no function at all (`definesFunction`,
- *    `functionsDefined`), such as a Splat data or rodata file. Never lifted, and counted apart from
- *    the functions, because it is not one.
+ *  - `no-function`: an `--asm-dir` file that holds no function at all (`definesFunction`,
+ *    `functionsDefined`, `holdsCode`), such as a Splat data or rodata file. Never lifted, and
+ *    counted apart from the functions, because it is not one.
  *
  *  `input-shape` also holds a dtk function whose name the CLI refuses as `--name` (a C++ template
  *  instance, `size__7Parm<f>Fv`): a function, but no user is answered for it, and the C the
- *  decompiler would emit under that name is not C. And it holds an `--asm-dir` file that defines
- *  functions, none named after it (a dtk unit's `.s` of many `.fn`, a Splat file whose `glabel`
- *  names another symbol): `--asm-dir` asks for the file-named symbol, so its code is in the tree
- *  and the sweep did not hand it to a decompiler. */
+ *  decompiler would emit under that name is not C. And it holds the code of an `--asm-dir` file
+ *  that labels no function after its own name: each function of a file whose functions are all
+ *  named otherwise (a dtk unit's `.s` of many `.fn`, a Splat file whose `glabel` names another
+ *  symbol), one record `<file>#<name>` apiece, or a label-less body (sa3's NONMATCH `.inc`).
+ *  `--asm-dir` asks for the file-named symbol, so that code is in the tree and the sweep did not
+ *  hand it to a decompiler. */
 export type RecordClass =
   'lifted' | 'input-shape' | 'decline' | 'threw' | 'unit-compiler-unknown' | 'unsplit' | 'unmeasured' | 'no-function';
 
@@ -434,6 +436,29 @@ export function functionsDefined(text: string): string[] {
   return [...text.matchAll(new RegExp(String.raw`^[ \t]*${FUNCTION_START}[ \t]+([\w$.]+)`, 'gm'))].map((m) => m[1]);
 }
 
+/** Splat's data-label macros: a line they start is no instruction. */
+const DATA_MACROS = new Set(['nonmatching', 'dlabel', 'enddlabel', 'jlabel', 'endlabel']);
+
+/** Whether a file that labels no function still holds a function's CODE: it opens a text section
+ *  and has an instruction line (a first token that is no directive, label, comment or Splat data
+ *  macro). sa3's `asm/non_matching/**.inc` are NONMATCH bodies of exactly that shape, with no label
+ *  at all. A text section of data words (af `asm/jp/code/720F70.s`), header bytes or `.set`
+ *  aliases (klonoa-eod `rom_header.s`, `thumb_aliases.s`) is not code. */
+export function holdsCode(text: string): boolean {
+  if (!/^[ \t]*(?:\.text\b|\.section[ \t]+\.text\b)/m.test(text)) {
+    return false;
+  }
+  return text.split('\n').some((raw) => {
+    const line = raw
+      .replace(/\/\*.*?\*\//g, '')
+      .replace(/(?:@|\/\/|#|;).*$/, '')
+      .replace(/^[ \t]*(?:[\w$.]+:[ \t]*)*/, '')
+      .trim();
+    const head = line.split(/[ \t]/)[0];
+    return head !== '' && !head.startsWith('.') && !DATA_MACROS.has(head);
+  });
+}
+
 /** Whether a `.s` file defines a FUNCTION named `sym` — what `--asm-dir` lifts it as — read off the
  *  file's structure, never off a frontend's decline text: a function-start directive naming it
  *  (Splat's `glabel`, dtk's `.fn`, agbcc's `thumb_func_start`/`arm_func_start`, IDO's `.ent`), a
@@ -545,25 +570,38 @@ export async function collect(root: string, sel: SweepSelection): Promise<SweepR
         .replace(/\.(s|inc)$/, '');
       const text = readFileSync(file, 'utf8');
       if (!definesFunction(text, sym)) {
-        // never lifted. A file of functions none named after it is code the sweep did not hand a
-        // decompiler — input-shape, a function counted; a file of none is counted apart
+        // never lifted. Code the sweep did not hand a decompiler is input-shape, one function
+        // counted per function: each function of a file none of whose functions is named after it
+        // (`<file>#<name>`), or a label-less body (`holdsCode`). A file of no code is counted apart
+        const id = `asm:${relative(sel.asmDir, file)}`;
         const others = [...new Set(functionsDefined(text))];
         const shown = others.slice(0, 3).join(', ') + (others.length > 3 ? `, … (${others.length})` : '');
-        for (const mapMode of sel.mapModes) {
-          out.push({
-            id: `asm:${relative(sel.asmDir, file)}`,
-            mapMode,
-            asm: sha(text),
-            ...(others.length > 0
-              ? {
-                  cls: 'input-shape' as const,
-                  reason: `the file defines function(s) ${shown}, none named ${sym}, and --asm-dir lifts the symbol named after its file`,
-                }
-              : {
-                  cls: 'no-function' as const,
-                  reason: `the file defines no function (no glabel/.fn/thumb_func_start/arm_func_start/.ent line or '${sym}:' label)`,
-                }),
-          });
+        const kinds: { id: string; cls: RecordClass; reason: string }[] =
+          others.length > 0
+            ? others.map((name) => ({
+                id: `${id}#${name}`,
+                cls: 'input-shape',
+                reason: `the file defines function(s) ${shown}, none named ${sym}, and --asm-dir lifts the symbol named after its file`,
+              }))
+            : holdsCode(text)
+              ? [
+                  {
+                    id,
+                    cls: 'input-shape',
+                    reason: `the file holds instructions but no function label, and --asm-dir lifts the symbol '${sym}' named after its file`,
+                  },
+                ]
+              : [
+                  {
+                    id,
+                    cls: 'no-function',
+                    reason: `the file defines no function (no glabel/.fn/thumb_func_start/arm_func_start/.ent line or '${sym}:' label)`,
+                  },
+                ];
+        for (const k of kinds) {
+          for (const mapMode of sel.mapModes) {
+            out.push({ ...k, mapMode, asm: sha(text) });
+          }
         }
         continue;
       }

@@ -321,7 +321,7 @@ function vacuityRefusal(
     ? 'Check `which cpp` and the ASMLIFT_* env (round protocol trap #6); mwcc needs Docker.'
     : causes.every((c) => c.cause?.includes('define no function'))
       ? "Point --asm-dir at the tree of functions (a Splat project's asm/nonmatchings), not at its data."
-      : 'A dtk project is swept with --dtk <project root>, which reads its unit objects; see docs/measurement-discipline.md.';
+      : '--asm-dir lifts, per file, the function the file is named after. A dtk project is swept with --dtk <project root>, which reads its unit objects; see docs/measurement-discipline.md.';
   note(`asmlift: [sweep] this sweep measured no decompiler, so its comparison is not an answer — exit 2. ${hint}`);
   return 2;
 }

@@ -155,8 +155,9 @@ candidate's** alignment, so a different candidate is scored against a different 
   of the unit objects at its unit's flags, without a unit context (so it does not answer for the
   context held-out sets; `docs/bench-cost.md` §1 says why); the MIPS and agbcc projects keep
   `--asm-dir <tree> --toolchain <id>`, where a file defining no function at all (a Splat data
-  file) is counted apart as `no-function`, never as a function or a decline, and a file whose
-  functions are none named after it is counted as an `input-shape` function. The command and
+  file) is counted apart as `no-function`, never as a function or a decline, while code the
+  sweep did not hand a decompiler — each function of a file whose functions are none named after
+  it, or a label-less function body (sa3's NONMATCH `.inc`) — is counted as `input-shape` functions. The command and
   its denominators are in `docs/bench-cost.md` §1.
 
 ## 6. Never explain a discrepancy — re-run it
