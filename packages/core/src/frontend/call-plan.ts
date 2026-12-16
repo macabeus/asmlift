@@ -1487,12 +1487,22 @@ export function callDeclarations(
           steps.add(v);
           d.operands.forEach(walk);
         };
-        defOf(indirect.address)?.operands.forEach(walk);
-        const step = target.argRegs.slice(floor, argc).find((r) => ssa.holdsValue(r, bi, (v) => steps.has(v)));
+        const root = defOf(indirect.address);
+        root?.operands.forEach(walk);
+        // The pointer the address is loaded through is no step: it is handed on as often as not. But
+        // in the LAST register the count takes it is undecidable too — `q->fn()` with q left in r3 and
+        // `q->fn(q)` are the same bytes, as is `clip->f(a, b)` with clip loaded into r5 — while one
+        // below a register the call is handed is an argument whatever it holds.
+        const base = root?.opcode === 'load' ? root.operands[0] : undefined;
+        const top = argc > floor ? target.argRegs[argc - 1] : undefined;
+        const step =
+          target.argRegs.slice(floor, argc).find((r) => ssa.holdsValue(r, bi, (v) => steps.has(v))) ??
+          (top !== undefined && base !== undefined && ssa.holdsValue(top, bi, (v) => v === base) ? top : undefined);
         if (step !== undefined) {
           fail(
             `cannot lift '${name}': the call through ${indirect.reg} ${call} has no declared type, and ${step}, which ` +
-              "the arity guess counts, holds a step of the call's own address — a call handed it and one that is not " +
+              "the arity guess counts, holds a step of the call's own address or, last, the pointer it is loaded " +
+              'through — a call handed it and one that is not ' +
               'compile to the same bytes, so the argument count is not decidable',
           );
         }

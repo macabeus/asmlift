@@ -110,6 +110,27 @@ const VIRTUAL = [
   '',
 ].join('\n');
 
+// mwcc 2.4.2: `struct Q { void (*fn)(void); int y; }; extern struct Q *gQ; void qtop(int a) { gw(); gQ->fn(); }`
+// loads gQ into r3 and its member through it: `gQ->fn()` and `gQ->fn(gQ)` are these bytes.
+const TOP_BASE = [
+  '00000000 <qtop>:',
+  '   0:\tstwu    r1,-16(r1)',
+  '   4:\tmflr    r0',
+  '   8:\tstw     r0,20(r1)',
+  '   c:\tbl      c <qtop+0xc>',
+  '\t\t\tc: R_PPC_REL24\tgw',
+  '  10:\tlwz     r3,0(0)',
+  '\t\t\t10: R_PPC_EMB_SDA21\tgQ',
+  '  14:\tlwz     r12,0(r3)',
+  '  18:\tmtctr   r12',
+  '  1c:\tbctrl',
+  '  20:\tlwz     r0,20(r1)',
+  '  24:\tmtlr    r0',
+  '  28:\taddi    r1,r1,16',
+  '  2c:\tblr',
+  '',
+].join('\n');
+
 const lift = (sym: string, asm: string, ctx?: string, prototypes?: Prototypes) =>
   decompile(sym, asm, PPC_MWCC, {
     ...(ctx === undefined ? {} : { contextGlobals: globalsFromContext(ctx, 'c') }),
@@ -147,6 +168,11 @@ describe('a call through CTR or LR', () => {
   test('…but where an incoming argument may still be passed (hand-edited: no call before), it declines', () => {
     const noCall = MEMBER.replace(/ {2}1c:\tbl[^\n]*\n[^\n]*\n/, '  1c:\tnop\n');
     expect(() => lift('mem', noCall)).toThrow(/r5 may hold an argument of it past the 2 the arity guess counts/);
+  });
+  test('…and where the last register the guess counts holds the pointer the address is loaded through, it declines', () => {
+    expect(() => lift('qtop', TOP_BASE)).toThrow(
+      /r3, which the arity guess counts, holds a step of the call's own address or, last, the pointer/,
+    );
   });
   test('a C++ virtual dispatch declines with its own message', () => {
     expect(() => lift('readByte__6StreamFv', VIRTUAL)).toThrow(/is a C\+\+ virtual dispatch/);
