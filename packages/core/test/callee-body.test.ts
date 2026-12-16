@@ -11,8 +11,8 @@ import type { AsmData } from '../src/frontend/asmdata';
 import { type CalleeBodies, calleeBodyBounds, calleeBodyReads } from '../src/frontend/callee-body';
 import { frontendFor } from '../src/frontend/registry';
 import { decompile, liftStamped } from '../src/pipeline';
-import { globalsFromContext } from '../src/proto-context';
 import type { Prototypes } from '../src/proto';
+import { globalsFromContext } from '../src/proto-context';
 import { TOOLCHAIN_TARGETS, type TargetDescription } from '../src/target';
 
 const boundsOf = (

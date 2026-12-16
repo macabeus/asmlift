@@ -93,10 +93,10 @@
 // default some other object overrides is not, and no row here has one.
 import {
   ARGS_BOUND_BY_ADDRESS,
-  POINTER_TYPE,
   type Block,
   type Fn,
   type Op,
+  POINTER_TYPE,
   type Value,
   callArgs,
   calleeValue,
