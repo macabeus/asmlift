@@ -1,11 +1,17 @@
-// mwcc's double constant pool literal (frontend/ppc.ts `poolLiteral`, frontend/fpu.ts
-// `constantLiteral`). Each listing below is mwcc_242_81's at its canonical flags (`-O4,p`, small
-// data on), read with `objdump -d -r`.
+// mwcc's int->float conversion through the frame, and its double constant pool literal
+// (frontend/ppc.ts `biasedLoad`, `convertBiased`, `proveBiases`; frontend/fpu.ts
+// `constantLiteral`). PowerPC has no instruction that converts an integer to a float: mwcc stores
+// the bias word 0x43300000 and the integer (its sign bit flipped by `xoris` where it is signed) to
+// two frame words, reads them back as one double with `lfd`, and subtracts the pooled double
+// 0x4330000080000000 (signed) or 0x4330000000000000 (unsigned). Each listing below is mwcc_242_81's
+// at its canonical flags (`-O4,p`, small data on), read with `objdump -d -r`, unless it says it is
+// edited from one.
 import { describe, expect, test } from 'vitest';
 
 import { parseAsmData } from '../src/frontend/asmdata';
 import { decompile } from '../src/pipeline';
 import { PPC_MWCC } from '../src/target';
+import { run } from './float-interp';
 
 const objdump = (sym: string, body: string) => `00000000 <${sym}>:\n${body}`;
 
@@ -28,8 +34,163 @@ const sdata2 = (entries: readonly (readonly [string, readonly string[]])[], sect
   return parseAsmData(text, text, text, true);
 };
 
+const SIGNED = ['43300000', '80000000'];
+const UNSIGNED = ['43300000', '00000000'];
 const lift = (sym: string, body: string, entries: readonly (readonly [string, readonly string[]])[]) =>
   decompile(sym, objdump(sym, body), PPC_MWCC, { asmData: sdata2(entries) });
+
+// float i2f(int x){ return (float)x; }    float u2f(unsigned x){ return (float)x; }
+// double i2d(int x){ return (double)x; }  double u2d(unsigned x){ return (double)x; }
+// The double ones are the same listings with `fsub` for `fsubs`.
+const I2F =
+  '   0:\tstwu    r1,-16(r1)\n   4:\txoris   r3,r3,32768\n   8:\tlis     r0,17200\n' +
+  '   c:\tlfd     f1,0(0)\n\t\t\tc: R_PPC_EMB_SDA21\t@6\n  10:\tstw     r3,12(r1)\n  14:\tstw     r0,8(r1)\n' +
+  '  18:\tlfd     f0,8(r1)\n  1c:\tfsubs   f1,f0,f1\n  20:\taddi    r1,r1,16\n  24:\tblr\n';
+const U2F =
+  '   0:\tstwu    r1,-16(r1)\n   4:\tlis     r0,17200\n   8:\tlfd     f1,0(0)\n\t\t\t8: R_PPC_EMB_SDA21\t@6\n' +
+  '   c:\tstw     r3,12(r1)\n  10:\tstw     r0,8(r1)\n  14:\tlfd     f0,8(r1)\n  18:\tfsubs   f1,f0,f1\n' +
+  '  1c:\taddi    r1,r1,16\n  20:\tblr\n';
+const double = (body: string) => body.replace('fsubs   f1', 'fsub    f1');
+
+const f = Math.fround;
+const INTS = [0, 1, -1, 7, -7, 16777217, -16777217, 2147483647, -2147483648, 0x7fffffc0, 123456789];
+
+describe('PowerPC: an integer converted to a float through the frame', () => {
+  test.each([
+    ['i2f', I2F, SIGNED, 'float i2f(s32 a0) {\n    return (float)a0;\n}\n', (x: number) => f(x | 0)],
+    ['u2f', U2F, UNSIGNED, 'float u2f(s32 a0) {\n    return (float)(u32)a0;\n}\n', (x: number) => f(x >>> 0)],
+  ] as const)('%s is the C conversion, rounded once', (sym, body, bias, source, want) => {
+    const { source: got, sfn } = lift(sym, body, [['@6', bias]]);
+    expect(got).toBe(source);
+    // RUN: a single rounding of the exact integer, which is what 2^52 + i - 2^52 rounded to a single is
+    for (const x of INTS) {
+      expect(run(sfn, [x]), `${sym}(${x})`).toBe(want(x));
+    }
+  });
+
+  test.each([
+    ['i2d', I2F, SIGNED, 'double i2d(s32 a0) {\n    return (double)a0;\n}\n'],
+    ['u2d', U2F, UNSIGNED, 'double u2d(s32 a0) {\n    return (double)(u32)a0;\n}\n'],
+  ] as const)('%s converts to a double with fsub', (sym, body, bias, source) => {
+    expect(lift(sym, double(body), [['@6', bias]]).source).toBe(source);
+  });
+
+  test('two conversions share the bias word, its register and the pooled bias', () => {
+    // float two(int a, int b){ return (float)a + (float)b; }
+    const body =
+      '   0:\tstwu    r1,-32(r1)\n   4:\tlis     r5,17200\n   8:\txoris   r3,r3,32768\n   c:\txoris   r0,r4,32768\n' +
+      '  10:\tstw     r3,12(r1)\n  14:\tlfd     f2,0(0)\n\t\t\t14: R_PPC_EMB_SDA21\t@6\n  18:\tstw     r5,8(r1)\n' +
+      '  1c:\tlfd     f0,8(r1)\n  20:\tstw     r0,20(r1)\n  24:\tfsubs   f1,f0,f2\n  28:\tstw     r5,16(r1)\n' +
+      '  2c:\tlfd     f0,16(r1)\n  30:\tfsubs   f0,f0,f2\n  34:\tfadds   f1,f1,f0\n  38:\taddi    r1,r1,32\n  3c:\tblr\n';
+    const { source, sfn } = lift('two', body, [['@6', SIGNED]]);
+    expect(source).toBe('float two(s32 a0, s32 a1) {\n    return (float)a0 + (float)a1;\n}\n');
+    for (const [a, b] of [
+      [16777217, 1],
+      [-5, 3],
+      [2147483647, -2147483648],
+    ]) {
+      expect(run(sfn, [a, b])).toBe(f(f(a) + f(b)));
+    }
+  });
+
+  test('a conversion beside a single literal and a float argument', () => {
+    // float mix(int i, float f){ return f * i + 0.25f; }
+    const body =
+      '   0:\tstwu    r1,-16(r1)\n   4:\txoris   r3,r3,32768\n   8:\tlis     r0,17200\n' +
+      '   c:\tlfd     f2,0(0)\n\t\t\tc: R_PPC_EMB_SDA21\t@7\n  10:\tstw     r3,12(r1)\n' +
+      '  14:\tlfs     f3,0(0)\n\t\t\t14: R_PPC_EMB_SDA21\t@5\n  18:\tstw     r0,8(r1)\n  1c:\tlfd     f0,8(r1)\n' +
+      '  20:\tfsubs   f0,f0,f2\n  24:\tfmuls   f0,f1,f0\n  28:\tfadds   f1,f3,f0\n  2c:\taddi    r1,r1,16\n  30:\tblr\n';
+    const { source, sfn } = lift('mix', body, [
+      ['@5', ['3e800000']],
+      ['@7', SIGNED],
+    ]);
+    expect(source).toContain('a1 * (float)a0');
+    expect(source).toContain('0.25f');
+    for (const [i, x] of [
+      [3, 1.5],
+      [-16777217, 0.1],
+      [0, -2],
+    ]) {
+      expect(run(sfn, [i, f(x)])).toBe(f(f(f(x) * f(i)) + 0.25));
+    }
+  });
+
+  // EDITED from mwcc_242_81's `for (i = 0; i < n; i++) s += (float)i;`, whose remainder loop this is:
+  // the `lis` of the bias word and the pool load hoisted above the loop, so each reaches the
+  // conversion through a join.
+  const LOOP =
+    '   0:\tcmpwi   r3,0\n   4:\tstwu    r1,-16(r1)\n   8:\tlfs     f1,0(0)\n\t\t\t8: R_PPC_EMB_SDA21\t@10\n' +
+    '   c:\tli      r5,0\n  10:\tlfd     f2,0(0)\n\t\t\t10: R_PPC_EMB_SDA21\t@12\n  14:\tlis     r4,17200\n' +
+    '  18:\tble-    40 <lp+0x40>\n  1c:\tmtctr   r3\n  20:\txoris   r0,r5,32768\n  24:\tstw     r4,8(r1)\n' +
+    '  28:\taddi    r5,r5,1\n  2c:\tstw     r0,12(r1)\n  30:\tlfd     f0,8(r1)\n  34:\tfsubs   f0,f0,f2\n' +
+    '  38:\tfadds   f1,f1,f0\n  3c:\tbdnz+   20 <lp+0x20>\n  40:\taddi    r1,r1,16\n  44:\tblr\n';
+  test('the bias word and the pooled bias hoisted above a loop', () => {
+    const { source, sfn } = lift('lp', LOOP, [
+      ['@10', ['00000000']],
+      ['@12', SIGNED],
+    ]);
+    expect(source).toContain('(float)');
+    for (const n of [0, 1, 5, 40]) {
+      let s = 0;
+      for (let i = 0; i < n; i++) {
+        s = f(s + f(i));
+      }
+      expect(run(sfn, [n]), `lp(${n})`).toBe(s);
+    }
+  });
+
+  test.each([
+    // the bias word is not 0x43300000: 2^52 + i is not what the two words hold
+    [
+      'a high word that is not the bias',
+      I2F.replace('lis     r0,17200', 'lis     r0,17201'),
+      SIGNED,
+      /high word is not the bias 0x43300000/,
+    ],
+    // a sign-flipped integer against the unsigned bias, and an integer as it is against the signed
+    [
+      "an integer stored through 'xoris' against the unsigned bias",
+      I2F,
+      UNSIGNED,
+      /stored through 'xoris' \(signed\) a double that is not the literal 0x4330000080000000/,
+    ],
+    [
+      'an integer stored as it is against the signed bias',
+      U2F,
+      SIGNED,
+      /stored as it is \(unsigned\) a double that is not the literal 0x4330000000000000/,
+    ],
+    // the double read back is no C value: any other use of it refuses
+    [
+      'the biased double added',
+      I2F.replace('fsubs   f1,f0,f1', 'fadds   f1,f0,f1'),
+      SIGNED,
+      /used other than by the one subtraction of the bias/,
+    ],
+    // (the single op reads the double bias first, and refuses it as an operand it would round once)
+    [
+      'the bias minus the biased double',
+      I2F.replace('fsubs   f1,f0,f1', 'fsubs   f1,f1,f0'),
+      SIGNED,
+      /'fsubs' at 0x1c computes in single precision on a f64/,
+    ],
+    [
+      'the biased double returned',
+      I2F.replace('fsubs   f1,f0,f1', 'fmr     f1,f0'),
+      SIGNED,
+      /used other than by the one subtraction of the bias/,
+    ],
+    // one of the two words never stored: no conversion, a float through a frame slot
+    [
+      'a slot of which only the integer word is stored',
+      I2F.replace('  14:\tstw     r0,8(r1)\n', ''),
+      SIGNED,
+      /a float in a frame slot is not modelled/,
+    ],
+  ] as const)('%s refuses', (_what, body, bias, why) => {
+    expect(() => lift('p', body, [['@6', bias]])).toThrow(why);
+  });
+});
 
 describe('PowerPC: a double literal read out of the constant pool', () => {
   // double dlit(double x){ return x + 1.5; }

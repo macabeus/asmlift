@@ -40,6 +40,7 @@
 // `mtctr`. NOTE mwcc at -O4 aggressively UNROLLS loops into a `bdnz` main loop + a remainder
 // loop; an unrolled loop recovers as the unrolled form (sound, rarely a match).
 import { ownArgumentWordsOn, separateFileParamsOn } from '../aggregate';
+import { constWord, incomingArgs } from '../ir/bits';
 import {
   Block,
   Fn,
@@ -1309,12 +1310,14 @@ function measurePpcFrame({
   };
   const loadedWords = new Set(
     code.flatMap((ins) => {
-      const at = r1Mem(ins) && /^(lwz|lmw)$/.test(ins.mnemonic) ? entryOff(ins) : undefined;
+      const at = r1Mem(ins) && /^(lwz|lmw|lfd)$/.test(ins.mnemonic) ? entryOff(ins) : undefined;
       return at === undefined
         ? []
         : ins.mnemonic === 'lmw'
           ? [...Array(32 - Number(ins.ops[0].slice(1))).keys()].map((k) => at + 4 * k)
-          : [at];
+          : ins.mnemonic === 'lfd'
+            ? [at, at + 4]
+            : [at];
     }),
   );
   const deadStores =
@@ -1924,21 +1927,36 @@ function liftOnce(
    *  - `pool-address`: the address of an anonymous constant pool entry (`isPoolSym`) plus an addend,
    *    formed by the instruction `at`. Its one consumer is an `lfs` that reads the entry as a
    *    literal (`poolLiteral`); any other use names the entry, which no C source can, and one
-   *    nothing took refuses as well. */
+   *    nothing took refuses as well.
+   *  - `int-biased`: the double an `lfd` reads back from two frame words that hold the bias word
+   *    `hi` and an integer word (`biasedLoad`): 2^52 plus the integer, read unsigned, or 2^52 + 2^31
+   *    plus it, read signed through the `xoris` that flipped its sign bit. Its one consumer is the
+   *    `fsub`/`fsubs` of the bias that leaves the integer converted (`convertBiased`); the double
+   *    itself is no C value, and one nothing took refuses. */
   type NonValue =
     | { kind: 'frame-address'; off: number | string; addr: number }
     | { kind: 'restored'; reg: string; addr: number }
     | { kind: 'return-address'; addr: number }
     | { kind: 'fctiwz-high'; addr: number }
-    | { kind: 'pool-address'; sym: string; addend: number; at: Instr };
+    | { kind: 'pool-address'; sym: string; addend: number; at: Instr }
+    | { kind: 'int-biased'; hi: Value; int: Value; signed: boolean; addr: number };
   const NON_VALUE_RULES: Record<NonValue['kind'], { refuseAtRead: boolean; mustBeConsumed: boolean }> = {
     'frame-address': { refuseAtRead: true, mustBeConsumed: true },
     restored: { refuseAtRead: true, mustBeConsumed: false },
     'return-address': { refuseAtRead: false, mustBeConsumed: false },
     'fctiwz-high': { refuseAtRead: true, mustBeConsumed: false },
     'pool-address': { refuseAtRead: true, mustBeConsumed: true },
+    'int-biased': { refuseAtRead: true, mustBeConsumed: true },
   };
   const nonValues = new Map<Value, NonValue>();
+  /** Each int->float conversion read off its bias (`convertBiased`): the bias word the `lfd` read,
+   *  the constant the `fsub` took away, the sign the integer word was stored in, and the `fsub`.
+   *  Both values may be joins whose incoming values are wired only once every block is filled, so
+   *  they are proven then (`proveBiases`). */
+  const biases: { hi: Value; bias: Value; signed: boolean; at: Instr }[] = [];
+  /** The words those `lfd`s read and the biases their subtractions took away (`proveBiases`): the
+   *  machine read each, and no op says so. */
+  const biasReads = new Set<Value>();
   /** The non-values their consumer took (`mustBeConsumed`: a `frame-address` and a `pool-address`). */
   const consumedNonValues = new Set<Value>();
   /** The non-value of kind `k` that `v` stands for, or undefined. */
@@ -1967,6 +1985,12 @@ function liftOnce(
         );
       case 'pool-address':
         return refusePool(nv.at);
+      case 'int-biased':
+        return fail(
+          `cannot lift '${name}': the double the 'lfd' at 0x${nv.addr.toString(16)} reads back from the frame ` +
+            'words an integer was stored to is used other than by the one subtraction of the bias that converts ' +
+            'the integer — not modelled',
+        );
     }
   };
   /** Checked on the finished function, after `finish` pruned the joins nothing reads. */
@@ -2932,10 +2956,78 @@ function liftOnce(
         precisionDefaulted(def.operands[0])
       );
     };
+    /** AN INTEGER CONVERTED TO A FLOAT THROUGH THE FRAME. PowerPC has no instruction that does it,
+     *  and mwcc (every build, COMPILED) spells `(double)i` for an `int i` as
+     *  `xoris rT,ri,0x8000; lis rH,0x4330; stw rH,8(r1); stw rT,12(r1); lfd fA,8(r1); lfd fB,@N;
+     *  fsub fD,fA,fB`, with `@N` the double 0x4330000080000000: the two words are the double 2^52 +
+     *  2^31 + i, exactly, and taking 2^52 + 2^31 away leaves i, exactly. An `unsigned` is stored
+     *  as it is, against 0x4330000000000000, and `fsubs` rounds the exact difference once to a
+     *  single, which is `(float)i`. This is the `lfd` half: an 8-byte load of two value slots
+     *  (`frameStore`) both of which some path stored, read as the non-value `int-biased`. The
+     *  integer word is signed where an `xor` with the sign bit (`xoris rT,rS,0x8000`) made it, and
+     *  the integer is then the word it flipped. Whether the high word is the bias, and the constant
+     *  taken away the one of that sign, is proven once every block is filled (`proveBiases`), since
+     *  mwcc hoists the `lis`, its store and the pool load above a loop and shares them between
+     *  conversions. An `lfd` of any other frame words is no conversion, and keeps the frame-slot
+     *  refusal. */
+    const biasedLoad = (ins: Instr, d: string, mem: string): boolean => {
+      if (parseMem(mem).base !== 'r1' || inLocalArea(ins, mem, 8) !== undefined) {
+        return false;
+      }
+      const off = entryOffset(ins, mem);
+      const words = [off, off + 4];
+      if (!words.every((o) => valueSlots.has(o) && ssa.hasReachingDef(stackSlotKey(o), bi))) {
+        return false;
+      }
+      const [hi, lo] = words.map((o) => readVar(stackSlotKey(o), bi));
+      for (const o of words) {
+        valueSlots.get(o)!.read = true;
+      }
+      biasReads.add(hi).add(lo);
+      const flip = irBlocks.flatMap((b) => b.ops).find((o) => o.results[0] === lo);
+      const flipped =
+        flip?.opcode === 'xor'
+          ? flip.operands.findIndex((x) => {
+              const k = irBlocks.flatMap((b) => b.ops).find((o) => o.results[0] === x);
+              return k?.opcode === 'const' && (k.attrs.value as number) >>> 0 === 0x80000000;
+            })
+          : -1;
+      const v = mkValue(T.f64());
+      nonValues.set(v, {
+        kind: 'int-biased',
+        hi,
+        int: flipped < 0 ? lo : flip!.operands[1 - flipped],
+        signed: flipped >= 0,
+        addr: ins.addr,
+      });
+      writeVar(d, bi, v);
+      return true;
+    };
+    /** The `fsub`/`fsubs` half of an integer converted through the frame (`biasedLoad`): `fD = fA -
+     *  fB` with fA the `int-biased` double is the integer converted to the instruction's precision,
+     *  `sitofp`/`uitofp` (exact to a double, rounded once to a single), where fB is the bias of the
+     *  integer's sign (`proveBiases`). False where fA holds no such double; the double in fB, or as
+     *  any other operand, is no conversion and refuses at its read. */
+    const convertBiased = (ins: Instr, dst: string, a: string, b: string, width: 32 | 64): boolean => {
+      const held = readVar(a, bi);
+      const nv = nonValueOf(held, 'int-biased');
+      if (nv === undefined) {
+        return false;
+      }
+      consumedNonValues.add(held);
+      biases.push({ hi: nv.hi, bias: readFloat(ins, b), signed: nv.signed, at: ins });
+      const v = mkValue(width === 64 ? T.f64() : T.f32());
+      ops.push(mkOp(nv.signed ? 'sitofp' : 'uitofp', { operands: [nv.int], results: [v] }));
+      writeVar(dst, bi, v);
+      return true;
+    };
     const fpMemory = (ins: Instr, mnem: string, d: string, s: string): void => {
       const m = FP_MEMORY[mnem];
       if (fpu === undefined || !isFpKey(d)) {
         emitOpaqueDest(ins);
+        return;
+      }
+      if (mnem === 'lfd' && biasedLoad(ins, d, s)) {
         return;
       }
       if (parseMem(s).base === 'r1' && inLocalArea(ins, s, m.bytes) === undefined) {
@@ -4111,6 +4203,9 @@ function liftOnce(
             writeVar(dst, bi, readFloat(ins, srcs[0]));
             break;
           }
+          if (op === 'fsub' && convertBiased(ins, dst, srcs[0], srcs[1], FP_ARITH[mnem].width === 64 ? 64 : 32)) {
+            break;
+          }
           // typed value by value: the ops of no precision take their operand's, below; the rest
           // compute in their mnemonic's, over operands converted to it (`asOperand`)
           const width = FP_ARITH[mnem].width;
@@ -4315,6 +4410,7 @@ function liftOnce(
     fillBlock(b, bi);
     ssa.markFilled(bi);
   });
+  proveBiases(name, irBlocks, biases).forEach((v) => biasReads.add(v));
   // a function-scope static reached a `gaddr` only through `spellableSym`, which read its definition
   refuseFloatLiteralReads(
     irBlocks,
@@ -4486,7 +4582,7 @@ function liftOnce(
   refuseFpWordCrossings(name, ssa.fn, mixed);
   // Asked once the lift is done, so a refusal the stream meets first keeps its own reason.
   if (fpu) {
-    settleReturnHome(name, ssa.fn, homeRule, returns, homes, reading!, fpu, RET);
+    settleReturnHome(name, ssa.fn, homeRule, returns, homes, reading!, fpu, RET, undefined, biasReads);
   }
   if (mixed) {
     settleReturnPrecision(name, ssa.fn, declaredReturnPrecision(ownFp), true);
@@ -4709,6 +4805,67 @@ function computedPairHalf(
  *  join of its own, a cycle adding nothing — the `~rA + CA` becomes `~K + CA`, which is CA itself
  *  for mwcc's `li -1`. Anything else refuses, as an unmodelled `subfze` does in its own block: over
  *  a register that is no constant it is the high half of a 64-bit negate. */
+/** THE BIASES OF THE INTEGERS CONVERTED THROUGH THE FRAME (`biasedLoad`, `convertBiased`), proven
+ *  once every block is filled and before `ssa.finish`, while each join is still a parameter with
+ *  its incoming values wired: the high word the `lfd` read is 0x43300000 on every path
+ *  (`constWord`), and the double the `fsub` took away is, on every path, the literal of the
+ *  integer's sign — 0x4330000080000000 for one stored through `xoris`, 0x4330000000000000 for one
+ *  stored as it is. Anything else is a double read back from two words and a subtraction that is
+ *  no conversion of the integer, and refuses.
+ *
+ *  Returns the `fconst`s the subtractions read. The conversion op does not name its bias, so no op
+ *  reads one there; the machine did, and a bias left in f1 at a return is no value computed only to
+ *  be returned (`biasReads`, frontend/fpu.ts `settleReturnHome`). */
+function proveBiases(
+  name: string,
+  blocks: readonly Block[],
+  biases: readonly { hi: Value; bias: Value; signed: boolean; at: Instr }[],
+): Set<Value> {
+  const read = new Set<Value>();
+  if (biases.length === 0) {
+    return read;
+  }
+  const defs = new Map(blocks.flatMap((b) => b.ops.flatMap((o) => o.results.map((r) => [r, o] as const))));
+  const incoming = incomingArgs(blocks);
+  const ctx = { defs, incoming };
+  // the `fconst` values `v` holds on every path, through joins, or null where one is no `fconst`
+  const literals = (v: Value, seen: Set<Value>): Value[] | null => {
+    const d = defs.get(v);
+    if (d !== undefined) {
+      return d.opcode === 'fconst' ? [v] : null;
+    }
+    if (seen.has(v)) {
+      return [];
+    }
+    seen.add(v);
+    const from = incoming.get(v);
+    if (from === undefined || from.length === 0 || from.includes(undefined)) {
+      return null;
+    }
+    const each = from.map((x) => literals(x!, seen));
+    return each.includes(null) ? null : each.flatMap((x) => x!);
+  };
+  for (const { hi, bias, signed, at } of biases) {
+    const site = `cannot lift '${name}': '${at.mnemonic}' at 0x${at.addr.toString(16)}`;
+    if (constWord(ctx, hi) !== 0x43300000) {
+      throw new PpcUnsupportedError(
+        `${site} subtracts from a double read back from frame words whose high word is not the bias 0x43300000 ` +
+          'on every path, so it converts no integer — not modelled',
+      );
+    }
+    const want = signed ? '4330000080000000' : '4330000000000000';
+    const leaves = literals(bias, new Set());
+    if (leaves === null || leaves.length === 0 || leaves.some((l) => defs.get(l)!.attrs.bits !== want)) {
+      throw new PpcUnsupportedError(
+        `${site} subtracts from an integer stored ${signed ? "through 'xoris' (signed)" : 'as it is (unsigned)'} ` +
+          `a double that is not the literal 0x${want} on every path, so it converts no integer — not modelled`,
+      );
+    }
+    leaves.forEach((l) => read.add(l));
+  }
+  return read;
+}
+
 function resolveJoinedCarryConsts(
   name: string,
   fn: Fn,

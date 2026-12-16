@@ -1160,7 +1160,9 @@ export function carryFloatHome(
  *  GCC 2.7.2). The own declaration decides those (`returnHomeRule`). The float home is ALSO proven
  *  where every write into it that reaches a return is float work only the return reads, on a
  *  compiler that leaves no such write unread (`reading.onlyReturned`, `homeWritesOnlyReturned`):
- *  IDO's `mx` ends `jr ra; mov.s $f0,$f12`, which its `p` twin does not write. */
+ *  IDO's `mx` ends `jr ra; mov.s $f0,$f12`, which its `p` twin does not write. A value in
+ *  `readWithoutOp` was read by an instruction the lift left no op for (PowerPC's int->float bias,
+ *  frontend/ppc.ts `proveBiases`), so it is no value computed only to be returned. */
 export function settleReturnHome(
   name: string,
   fn: Fn,
@@ -1171,6 +1173,7 @@ export function settleReturnHome(
   fpu: Fpu,
   intReg: string,
   movedIn: ReadonlySet<Value> = new Set(),
+  readWithoutOp: ReadonlySet<Value> = new Set(),
 ): void {
   const { leaves, carries } = reading;
   const floatAt = carries ? sites.map(({ op }) => op.operands.pop()!) : undefined;
@@ -1208,7 +1211,7 @@ export function settleReturnHome(
         "that an 'mtc1' moved in from the integer file — the word's bits as a float are not modelled",
     );
   }
-  const computed = computedOnlyToReturn(fn.blocks);
+  const computed = computedOnlyToReturn(fn.blocks, readWithoutOp);
   const intProven = sites.every(({ op }) => op.operands.length === 1 && computed(op.operands[0]));
   if (!rule.declared && !intProven && homes.some((h) => !h.defs.every(isFloat))) {
     throw new FrontendUnsupportedError(

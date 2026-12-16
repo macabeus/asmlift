@@ -399,8 +399,12 @@ export function unreadPairHalf(
  *  already rests on: an optimizing compiler deletes a pure computation nobody reads, so one that
  *  survives with a return as its only reader was written for that return. A value no op reads at
  *  all answers yes too, which is what a frontend asks of the value a return home holds where the
- *  `ret` does not read it (frontend/fpu.ts `settleReturnHome`). Read over `blocks` as they stand. */
-export function computedOnlyToReturn(blocks: readonly Block[]): (v: Value) => boolean {
+ *  `ret` does not read it (frontend/fpu.ts `settleReturnHome`). Read over `blocks` as they stand,
+ *  beside `readWithoutOp`: values the machine read where the lift left no op for the read. */
+export function computedOnlyToReturn(
+  blocks: readonly Block[],
+  readWithoutOp: ReadonlySet<Value> = new Set(),
+): (v: Value) => boolean {
   const defOp = new Map<Value, Op>();
   const incoming = new Map<Value, Value[]>();
   const uses = new Map<Value, Array<Op | Value | undefined>>();
@@ -444,7 +448,7 @@ export function computedOnlyToReturn(blocks: readonly Block[]): (v: Value) => bo
       return true;
     }
     seen.add(v);
-    if (!returnOnly(v, new Set())) {
+    if (readWithoutOp.has(v) || !returnOnly(v, new Set())) {
       return false;
     }
     const op = defOp.get(v);
