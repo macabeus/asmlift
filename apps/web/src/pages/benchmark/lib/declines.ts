@@ -818,11 +818,12 @@ export const DECLINE_CLASSES: DeclineClass[] = [
   {
     // A call through a register: a C++ virtual dispatch, a pointer nothing types whose arity is not
     // proven (frontend/call-plan.ts `provesIndirectArity`), one whose address no move in its block
-    // set, and a declared pointer type passing or returning a struct.
+    // set, a declared pointer type passing or returning a struct, one whose arguments take the
+    // address's own register or steps, and one the PowerPC precision pass read another pointer at.
     key: 'indirect-call',
     label: 'Indirect calls (virtual dispatch / call through a pointer)',
     pattern:
-      /is a C\+\+ virtual dispatch|has no declared type, and|in its block set since the last call|a struct crossing a call through a pointer/,
+      /is a C\+\+ virtual dispatch|has no declared type, and|in its block set since the last call|a struct crossing a call through a pointer|the call the bytes make is not the one its declared type states|the precisions its floats were read at/,
   },
   {
     // NOT "loop unrolling", although `frontend/ppc.ts` says so. Its branch denylist has one throw
