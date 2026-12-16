@@ -3096,9 +3096,12 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: sym === 'f2i' ? 'int f2i(float);' : 'int fcmp(float,float);',
   })),
   // A SINGLE LITERAL ON THE MIPS FPU, built in the integer file and moved over (core frontend/fpu.ts
-  // `singleLiteral`): IDO 7.1 builds `1.0f` and `0.0f` with `lui`/`mtc1` and `mtc1 zero`, and every
-  // other single from `.rodata` with `lwc1`, which declines (`flitk`); KMC and gcc 2.7.2 build every
-  // single with `lui` (+ `ori`) and `mtc1`. `fretcmp` has no declaration, and its floats reach
+  // `singleLiteral`): IDO 7.1 builds `1.0f` and `0.0f` with `lui`/`mtc1` and `mtc1 zero`, and loads
+  // every other single from its own anonymous `.rodata` entry with `lwc1` (`flitk`, `fsumk`, read as
+  // the literal by core frontend/mips.ts `rodataLiteral`); KMC and gcc 2.7.2 build every single with
+  // `lui` (+ `ori`) and `mtc1`, so their singles pin that nothing moved. Every compiler here loads a
+  // double literal from `.rodata` with `ldc1` (`dlitk`; `fmixk` mixes precisions, `fcmplitk` compares
+  // with a literal, `floopk` reads one in a loop). `fretcmp` has no declaration, and its floats reach
   // compares: IDO copies the result into `$f0` for the return alone, which proves the float return
   // (core frontend/fpu.ts `homeWritesOnlyReturned`), where KMC and gcc 2.7.2 compute in `$f0` and
   // compare it there, which proves nothing and declines. `flitsel` moves words and nothing else, so
@@ -3115,6 +3118,21 @@ export const SYNTHETIC: SynthSpec[] = [
       ],
       ['flitz', 'int flitz(float a){ return a<0.0f; }', 'int flitz(float);', ['compare']],
       ['flitk', 'float flitk(float a){ return a*0.1f; }', 'float flitk(float);', ['arithmetic']],
+      [
+        'fsumk',
+        'float fsumk(float a, float b){ return a * 0.1f + b * 0.3f; }',
+        'float fsumk(float, float);',
+        ['arithmetic'],
+      ],
+      ['dlitk', 'double dlitk(double x){ return x*1.1; }', 'double dlitk(double);', ['double', 'arithmetic']],
+      ['fmixk', 'float fmixk(float x){ return (float)(x*1.1); }', 'float fmixk(float);', ['double', 'cast']],
+      ['fcmplitk', 'int fcmplitk(float x){ return x < 0.3f; }', 'int fcmplitk(float);', ['compare']],
+      [
+        'floopk',
+        'float floopk(float *p, int n){ float s = 0.0f; while (n-- > 0) s = s * 0.7f + *p++; return s; }',
+        'float floopk(float *, int);',
+        ['pointer', 'loop'],
+      ],
       [
         'fretcmp',
         'float fretcmp(float a,float b){ float d=a; if (a<b){ d=b/a; if (d>b) d=b; } return d; }',
