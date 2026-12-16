@@ -507,3 +507,47 @@ describe('a call through a pointer the context declares', () => {
     expect(src).toMatch(/\(\(s32 \(\*\)\(\)\)[^;]*\)\(a1\);/);
   });
 });
+
+// A declared type that states no parameter list (K&R) or only a variadic one's fixed head lays out no
+// call, so the register bound still states the arity: agbcc -O2, `extern int (*gKi)();
+// int k3(int a, int b, int c) { return gKi(b, a); }`, and `extern int (*gV2)(int, int, ...);
+// int v2(int a, int b) { return ((int (*)(int))gV2)(a); }`.
+describe('a call through a pointer declared with no parameter list', () => {
+  const K3 = [
+    'k3:',
+    '\tpush\t{lr}',
+    '\tadd\tr3, r0, #0',
+    '\tadd\tr0, r1, #0',
+    '\tldr\tr1, .L9',
+    '\tldr\tr2, [r1]',
+    '\tadd\tr1, r3, #0',
+    '\tbl\t_call_via_r2',
+    '\tpop\t{r1}',
+    '\tbx\tr1',
+    '.L9:',
+    '\t.word\tgKi',
+    '',
+  ].join('\n');
+  const V2 = [
+    'v2:',
+    '\tpush\t{lr}',
+    '\tldr\tr1, .L6',
+    '\tldr\tr1, [r1]',
+    '\tbl\t_call_via_r1',
+    '\tpop\t{r1}',
+    '\tbx\tr1',
+    '.L6:',
+    '\t.word\tgV2',
+    '',
+  ].join('\n');
+  test('takes the registers below the one it goes through, and the return its type states', () => {
+    const contextGlobals = globalsFromContext('extern int (*gKi)();', 'c');
+    expect(decompile('k3', K3, ARMV4T_AGBCC, { contextGlobals }).source).toContain('((int (*)())gKi)(a1, a0)');
+  });
+  test("a variadic type whose fixed head reaches the address's register declines", () => {
+    const contextGlobals = globalsFromContext('extern int (*gV2)(int, int, ...);', 'c');
+    expect(() => decompile('v2', V2, ARMV4T_AGBCC, { contextGlobals })).toThrow(
+      /whose fixed parameters take r1, the register holding the call's own address/,
+    );
+  });
+});

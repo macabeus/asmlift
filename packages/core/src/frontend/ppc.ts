@@ -3440,7 +3440,8 @@ function liftOnce(
     /** THE ADDRESS A `bctrl` / `blrl` CALLS: what the `mtctr` / `mtlr` ahead of it in its block put in
      *  CTR / LR, with no call between (a call destroys both, so one set elsewhere is no address this
      *  reads), and the declared pointer it was loaded from where one is proven
-     *  (frontend/indirect-callee.ts). A C++ VIRTUAL DISPATCH — in a function the compiler mangled, the
+     *  (frontend/indirect-callee.ts). A C++ VIRTUAL DISPATCH — in a C++ unit (`target.dialect`, which an
+     *  `extern "C"` or dtk `fn_` name in it does not leave) or a function the compiler mangled, the
      *  address a word loaded from the vtable pointer loaded from the very object the call is handed in
      *  r3 as `this` (`lwz r12,V(r3); lwz r12,K(r12)`) — declines: the slot's type is the class's
      *  vtable layout, which nothing here models. A member pointer reached through a loaded pointer
@@ -3469,7 +3470,7 @@ function liftOnce(
             'its floats were read at are not the ones it is lifted with',
         );
       }
-      if (declared === undefined && demangledName(name) !== null) {
+      if (declared === undefined && (target.dialect === 'c++' || demangledName(name) !== null)) {
         const defOf = (v: Value) => ssa.irBlocks.flatMap((b) => b.ops).find((o) => o.results.includes(v));
         const slot = defOf(address);
         const vptr = slot?.opcode === 'load' ? defOf(slot.operands[0]) : undefined;

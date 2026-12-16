@@ -469,7 +469,8 @@ export function callDeclarations(
   // A CALL THROUGH A POINTER WHOSE TYPE IS DECLARED (`IndirectCallee.declared`) is planned as a
   // named callee declared with that type: its entry is keyed here under a name no identifier can
   // spell (`pointerKey`), so every question a declaration answers for a named callee — widths,
-  // floats and their homes, the return, void — reads it through the one lookup below.
+  // floats and their homes, the return, void — reads it through the one lookup below. It holds at
+  // most the one call being lowered (`lower`).
   const pointerEntries = new Map<string, FnProto>();
   /** the entry the project's table, or a declared pointer's type, gives `callee` */
   const entryOf = (callee: string): FnProto | undefined =>
@@ -1110,7 +1111,7 @@ export function callDeclarations(
   };
   // THE CALL A PLAN LOWERS TO, in one order on every ISA: the arity, each argument word, the
   // `call` op, the guessed arity's record, the result and the clobbers.
-  const lower = (site: CallSite): void => {
+  const lowerSite = (site: CallSite): void => {
     const { ssa, bi, pairs, guess, placeholders } = site;
     // whether `v`, reaching argument register `r`, may be an argument the caller set up
     const mayPass = (v: Value, r: string) => !placeholders?.has(v) && site.parked?.(v, r) !== true;
@@ -1161,13 +1162,32 @@ export function callDeclarations(
     if (declaredPointer !== undefined) {
       pointerEntries.set(planned!, declaredPointer.proto);
     }
-    const bound =
-      indirect === undefined || declaredPointer !== undefined ? -1 : argRegisterBound(lowering, target, indirect.reg);
+    //
+    // A DECLARED TYPE THAT STATES NO PARAMETER LIST (K&R `int (*)()`) or only a variadic one's fixed
+    // head plans no widths, and decides nothing the bound does not: there the bound still states the
+    // arity, as it does for a pointer nothing types, and the type states the return. A variadic type
+    // whose fixed head reaches the register the call goes through contradicts the bytes.
+    const viaBound = indirect === undefined ? -1 : argRegisterBound(lowering, target, indirect.reg);
+    const typed: CallPlan | undefined = planned === undefined ? undefined : plan(planned);
+    const bound = typed !== undefined && typed.widths !== null ? -1 : viaBound;
+    if (declaredPointer !== undefined && bound >= 0 && variadicFloor(planned) > bound) {
+      fail(
+        `cannot lift '${name}': the pointer called through ${indirect!.reg} is declared '${declaredPointer.spelling}', ` +
+          `whose fixed parameters take ${indirect!.reg}, the register holding the call's own address — the call ` +
+          'the bytes make is not the one its declared type states (a call through a cast to another type?)',
+      );
+    }
+    const boundWidths = bound < 0 ? null : Array.from({ length: bound }, () => 32);
+    // what a refusal of the guessed arity adds of a pointer whose type states no parameter list it
+    // can be laid out by (K&R, or variadic past its fixed head): that it is declared all the same
+    const declaredAs = declaredPointer === undefined ? '' : ` (it is declared '${declaredPointer.spelling}')`;
     const p: CallPlan =
-      planned !== undefined
-        ? plan(planned)
+      typed !== undefined
+        ? typed.widths === null && boundWidths !== null
+          ? { ...typed, widths: boundWidths }
+          : typed
         : {
-            widths: bound < 0 ? null : Array.from({ length: bound }, () => 32),
+            widths: boundWidths,
             floats: new Map(),
             returns: { kind: 'word' },
             clobbers: callClobbers,
@@ -1461,6 +1481,21 @@ export function callDeclarations(
               ),
           })
         : wordsOf(widths, target);
+    // A CALL THROUGH A POINTER NO TYPE LAYS OUT is spelled through an unprototyped cast (`((s32
+    // (*)())p)(a)`, backend/cfamily.ts), and C++ reads `R (*)()` as a function taking none: a call
+    // handed any argument there has no spelling that compiles, so it refuses in that dialect.
+    if (
+      indirect !== undefined &&
+      (declaredPointer === undefined || typed?.widths === null) &&
+      target.dialect === 'c++' &&
+      argc > 0
+    ) {
+      fail(
+        `cannot lift '${name}': the call through ${indirect.reg} ${typeof guess.at === 'number' ? `at 0x${guess.at.toString(16)}` : guess.at} ` +
+          `has no declared type stating its parameters${declaredAs}, and its ${argc} argument word(s) have no ` +
+          "spelling in C++, where an unprototyped pointer 'R (*)()' takes none",
+      );
+    }
     if (widths === null) {
       const index = target.argRegs
         .slice(floor, argc)
@@ -1535,7 +1570,7 @@ export function callDeclarations(
           (top !== undefined && base !== undefined && ssa.holdsValue(top, bi, (v) => v === base) ? top : undefined);
         if (step !== undefined) {
           fail(
-            `cannot lift '${name}': the call through ${indirect.reg} ${call} has no declared type, and ${step}, which ` +
+            `cannot lift '${name}': the call through ${indirect.reg} ${call} has no declared type stating its parameters${declaredAs}, and ${step}, which ` +
               "the arity guess counts, holds a step of the call's own address or, last, the pointer it is loaded " +
               'through — a call handed it and one that is not ' +
               'compile to the same bytes, so the argument count is not decidable',
@@ -1543,9 +1578,9 @@ export function callDeclarations(
         }
         if (open !== undefined) {
           fail(
-            `cannot lift '${name}': the call through ${indirect.reg} ${call} has no declared type, and ${open} may ` +
+            `cannot lift '${name}': the call through ${indirect.reg} ${call} has no declared type stating its parameters${declaredAs}, and ${open} may ` +
               `hold an argument of it past the ${argc} the arity guess counts — no call destroyed it on every path ` +
-              "there, so which registers the call reads is not known without the pointer's declared type",
+              "there, so which registers the call reads is not known without a type stating the pointer's parameters",
           );
         }
         // …AND EVERY REGISTER THE COUNT TAKES MUST HOLD A VALUE WRITTEN FOR THIS CALL. The guess counts
@@ -1599,15 +1634,26 @@ export function callDeclarations(
         };
         // The count walks through calls, and the trim cuts it back below the first register a call
         // destroyed on every path (`trimClobberedCallArgs`; one it kept would be a stale read, which
-        // refuses): only the registers below that one are proven.
+        // refuses): only the registers below that one are proven. Every counted register above the cut
+        // must then be destroyed too, as the ones past the count are (`open`): the trim drops them, and
+        // one still holding a value is an argument the call may be handed past a hole an earlier call
+        // destroyed (`g(); s->fl(a, b)` with `b` a pair leaves r4 empty and passes r5:r6).
         const counted = target.argRegs.slice(floor, argc);
         const kept = counted.findIndex(destroyed);
+        const pastCut = kept < 0 ? undefined : counted.slice(kept + 1).find((r) => !destroyed(r));
+        if (pastCut !== undefined) {
+          fail(
+            `cannot lift '${name}': the call through ${indirect.reg} ${call} has no declared type stating its parameters${declaredAs}, and ${pastCut} ` +
+              `holds a value above ${counted[kept]}, which an earlier call destroyed — the call may be handed it ` +
+              "past an empty register, so which registers it reads is not known without a type stating the pointer's parameters",
+          );
+        }
         const unproven = (kept < 0 ? counted : counted.slice(0, kept))
           .filter((r, k, run) => k === run.length - 1 || holes.skippable.has(r))
           .find((r) => !writtenForCall(r));
         if (unproven !== undefined) {
           fail(
-            `cannot lift '${name}': the call through ${indirect.reg} ${call} has no declared type, and ${unproven}, ` +
+            `cannot lift '${name}': the call through ${indirect.reg} ${call} has no declared type stating its parameters${declaredAs}, and ${unproven}, ` +
               'which the arity guess counts, holds no value written for this call — a temp, an incoming value ' +
               "or an earlier call's result left there and an argument compile to the same bytes, so the argument " +
               'count is not decidable',
@@ -1875,7 +1921,7 @@ export function callDeclarations(
     for (const { value, reg } of indirectProofs) {
       ssa.requireSoleReader(value, call, () =>
         fail(
-          `cannot lift '${name}': the call through ${indirect!.reg} has no declared type, and ${reg}, which the ` +
+          `cannot lift '${name}': the call through ${indirect!.reg} has no declared type stating its parameters${declaredAs}, and ${reg}, which the ` +
             'arity guess counts, holds a value something else reads too — a call handed it and one that is not ' +
             'compile to the same bytes, so the argument count is not decidable',
         ),
@@ -1979,6 +2025,15 @@ export function callDeclarations(
     ssa.noteCall(bi, p.clobbers);
     if (returns.kind === 'register-struct' && returns.image) {
       ssa.noteStructImage(bi, target.returnReg, res);
+    }
+  };
+  // A declared pointer's entry (`pointerEntries`) answers the one call it was set for: it is gone
+  // once that call is lowered, so no later call or question can read it under a name it shares.
+  const lower = (site: CallSite): void => {
+    try {
+      lowerSite(site);
+    } finally {
+      pointerEntries.clear();
     }
   };
   // nothing declares the function under lift, neither a callee entry nor its own declaration

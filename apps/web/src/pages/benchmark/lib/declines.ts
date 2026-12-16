@@ -823,7 +823,7 @@ export const DECLINE_CLASSES: DeclineClass[] = [
     key: 'indirect-call',
     label: 'Indirect calls (virtual dispatch / call through a pointer)',
     pattern:
-      /is a C\+\+ virtual dispatch|has no declared type, and|in its block set since the last call|a struct crossing a call through a pointer|the call the bytes make is not the one its declared type states|the precisions its floats were read at/,
+      /is a C\+\+ virtual dispatch|has no declared type stating its parameters|in its block set since the last call|a struct crossing a call through a pointer|the call the bytes make is not the one its declared type states|the precisions its floats were read at/,
   },
   {
     // NOT "loop unrolling", although `frontend/ppc.ts` says so. Its branch denylist has one throw

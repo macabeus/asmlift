@@ -1139,9 +1139,16 @@ A register is proven where the call's own block wrote it since its last call, no
 since, and the value is no load where a discarded read may land in an argument register. A value the
 block computed must also have the call as its sole reader. An earlier call's result, a temp left
 behind (`Type[chan]`'s index in r5 under `(*callback)(chan, type)`), and an incoming value are each
-the bytes of a call that is not handed them, so they decline. In a C++ function, a word loaded from the
-vtable pointer of the very object the call is handed in r3 is a vtable slot. It declines as a virtual
-dispatch. A declared type passing or returning a struct declines too.
+the bytes of a call that is not handed them, so they decline. A counted register above one an earlier
+call destroyed must be destroyed too: the trim would cut the count at the hole and drop it, and
+`g(); s->fl(a, b)` with `b` a pair leaves r4 (a1) empty and passes r5:r6 (a2:a3). In C++ a call with
+no type laying it out declines when it passes any argument, since the unprototyped cast `R (*)()` it
+prints takes none in that dialect. In a C++ unit (`target.dialect`, so an `extern "C"` or dtk `fn_`
+name too) or a mangled function, a word loaded from the vtable pointer of the very object the call is
+handed in r3 is a vtable slot. It declines as a virtual dispatch. A declared type passing or returning
+a struct declines too. A type that states no parameter list (K&R `int (*)()`), or only a variadic
+one's fixed head, lays out no call: agbcc keeps the register bound for it (a variadic head that
+reaches the address's register declines), and PowerPC and MIPS guess and prove it as above.
 
 A declared type is checked against the bytes as a named callee's declaration is. If an argument
 register the type reads holds the address or a step of its computation, the call declines: agbcc's

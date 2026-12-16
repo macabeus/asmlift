@@ -239,9 +239,110 @@ const MEMBER_CXX = [
   '',
 ].join('\n');
 
-const lift = (sym: string, asm: string, ctx?: string, prototypes?: Prototypes) =>
-  decompile(sym, asm, PPC_MWCC, {
-    ...(ctx === undefined ? {} : { contextGlobals: globalsFromContext(ctx, 'c') }),
+// mwcc 2.4.2: `struct S { int pad; void (*fl)(int, long long); }; void e1(struct S *s, int a, long long b)
+// { g(); s->fl(a, b); }`: r4 is the pair's hole, which g destroyed, and r5:r6 hold b, written for the call.
+const PAIR_HOLE = [
+  '00000000 <e1>:',
+  '   0:\tstwu    r1,-32(r1)',
+  '   4:\tmflr    r0',
+  '   8:\tstw     r0,36(r1)',
+  '   c:\tstw     r31,28(r1)',
+  '  10:\tmr      r31,r5',
+  '  14:\tstw     r30,24(r1)',
+  '  18:\tmr      r30,r6',
+  '  1c:\tstw     r29,20(r1)',
+  '  20:\tmr      r29,r4',
+  '  24:\tstw     r28,16(r1)',
+  '  28:\tmr      r28,r3',
+  '  2c:\tbl      2c <e1+0x2c>',
+  '\t\t\t2c: R_PPC_REL24\tg',
+  '  30:\tlwz     r12,4(r28)',
+  '  34:\tmr      r3,r29',
+  '  38:\tmr      r6,r30',
+  '  3c:\tmr      r5,r31',
+  '  40:\tmtctr   r12',
+  '  44:\tbctrl',
+  '  48:\tlwz     r0,36(r1)',
+  '  4c:\tlwz     r31,28(r1)',
+  '  50:\tlwz     r30,24(r1)',
+  '  54:\tlwz     r29,20(r1)',
+  '  58:\tlwz     r28,16(r1)',
+  '  5c:\tmtlr    r0',
+  '  60:\taddi    r1,r1,32',
+  '  64:\tblr',
+  '',
+].join('\n');
+
+// mwcc 2.4.2: `extern int (*gKi)(); int k3(int a, int b, int c) { return gKi(b, a); }`: a K&R type.
+const KR = [
+  '00000050 <k3>:',
+  '  50:\tstwu    r1,-16(r1)',
+  '  54:\tmflr    r0',
+  '  58:\tstw     r0,20(r1)',
+  '  5c:\tmr      r0,r3',
+  '  60:\tmr      r3,r4',
+  '  64:\tlwz     r12,0(0)',
+  '\t\t\t64: R_PPC_EMB_SDA21\tgKi',
+  '  68:\tmr      r4,r0',
+  '  6c:\tmtctr   r12',
+  '  70:\tbctrl',
+  '  74:\tlwz     r0,20(r1)',
+  '  78:\tmtlr    r0',
+  '  7c:\taddi    r1,r1,16',
+  '  80:\tblr',
+  '',
+].join('\n');
+
+// mwcc 2.4.2 -lang=c++: `extern void (*gfp)(int); extern int gi(int); void f(int a) { gi(a); gfp(a + 1); }`
+const CXX_POINTER = [
+  '00000000 <f__Fi>:',
+  '   0:\tstwu    r1,-16(r1)',
+  '   4:\tmflr    r0',
+  '   8:\tstw     r0,20(r1)',
+  '   c:\tstw     r31,12(r1)',
+  '  10:\tmr      r31,r3',
+  '  14:\tbl      14 <f__Fi+0x14>',
+  '\t\t\t14: R_PPC_REL24\tgi__Fi',
+  '  18:\tlwz     r12,0(0)',
+  '\t\t\t18: R_PPC_EMB_SDA21\tgfp',
+  '  1c:\taddi    r3,r31,1',
+  '  20:\tmtctr   r12',
+  '  24:\tbctrl',
+  '  28:\tlwz     r0,20(r1)',
+  '  2c:\tlwz     r31,12(r1)',
+  '  30:\tmtlr    r0',
+  '  34:\taddi    r1,r1,16',
+  '  38:\tblr',
+  '',
+].join('\n');
+
+// mwcc 2.4.2 -lang=c++: `struct A { virtual void v(int); int x; }; extern A *mk(int);
+// extern "C" void g(int k) { A *b = mk(k); b->v(k + 2); }`: a virtual dispatch under an unmangled name.
+const VIRTUAL_EXTERN_C = [
+  '00000068 <g>:',
+  '  68:\tstwu    r1,-16(r1)',
+  '  6c:\tmflr    r0',
+  '  70:\tstw     r0,20(r1)',
+  '  74:\tstw     r31,12(r1)',
+  '  78:\tmr      r31,r3',
+  '  7c:\tbl      7c <g+0x14>',
+  '\t\t\t7c: R_PPC_REL24\tmk__Fi',
+  '  80:\tlwz     r12,0(r3)',
+  '  84:\taddi    r4,r31,2',
+  '  88:\tlwz     r12,8(r12)',
+  '  8c:\tmtctr   r12',
+  '  90:\tbctrl',
+  '  94:\tlwz     r0,20(r1)',
+  '  98:\tlwz     r31,12(r1)',
+  '  9c:\tmtlr    r0',
+  '  a0:\taddi    r1,r1,16',
+  '  a4:\tblr',
+  '',
+].join('\n');
+
+const lift = (sym: string, asm: string, ctx?: string, prototypes?: Prototypes, cxx = false) =>
+  decompile(sym, asm, cxx ? { ...PPC_MWCC, dialect: 'c++' } : PPC_MWCC, {
+    ...(ctx === undefined ? {} : { contextGlobals: globalsFromContext(ctx, cxx ? 'c++' : 'c') }),
     ...(prototypes === undefined ? {} : { prototypes }),
   }).source;
 /** `fpt`'s own declaration, which decides its float return home (frontend/fpu.ts) */
@@ -310,6 +411,23 @@ describe('a call through CTR or LR', () => {
   test("a declared double argument decides the function's precision before the call is lowered", () => {
     const src = lift('ki', DOUBLE_PTR, 'extern double (*gD)(double);', { ki: { returns: 'void', params: ['float'] } });
     expect(src).toMatch(/\(\(double \(\*\)\(double\)\)gD\)\(\(double\)a0\);/);
+  });
+  test('a register the guess counts above one an earlier call destroyed, still holding a value, declines', () => {
+    expect(() => lift('e1', PAIR_HOLE)).toThrow(/r5 holds a value above r4, which an earlier call destroyed/);
+  });
+  test('a K&R-declared pointer guesses its arity, and the refusal says it is declared', () => {
+    expect(() => lift('k3', KR, 'extern int (*gKi)();')).toThrow(
+      /has no declared type stating its parameters \(it is declared 'int \(\*\)\(\)'\), and r5 may hold/,
+    );
+  });
+  test('in C++ an unprototyped call through a pointer handed arguments declines: `R (*)()` takes none there', () => {
+    expect(lift('f__Fi', CXX_POINTER)).toMatch(/\(\(s32 \(\*\)\(\)\)gfp\)\(a0 \+ 1\);/);
+    expect(() => lift('f__Fi', CXX_POINTER, undefined, undefined, true)).toThrow(
+      /its 1 argument word\(s\) have no spelling in C\+\+/,
+    );
+  });
+  test('in a C++ unit a virtual dispatch declines under an unmangled name too', () => {
+    expect(() => lift('g', VIRTUAL_EXTERN_C, undefined, undefined, true)).toThrow(/is a C\+\+ virtual dispatch/);
   });
   test('an mtctr in another block, or with a call between, sets no address this reads', () => {
     const split = FLOATS.replace(

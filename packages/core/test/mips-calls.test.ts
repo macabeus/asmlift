@@ -622,7 +622,9 @@ describe('what this lowering cannot carry out refuses', () => {
   // has the shapes that lift): here every argument register still holds its incoming value
   test('a jalr through a pointer nothing types, with the incoming argument registers untouched, refuses', () => {
     const body = ['0:\taddiu\tsp,sp,-24', '4:\tsw\tra,16(sp)', '8:\tjalr\tt9', 'c:\tnop'];
-    expect(lift(body, [])).toThrow(/the call through t9 at 0x8 has no declared type, and a0 may hold an argument/);
+    expect(lift(body, [])).toThrow(
+      /the call through t9 at 0x8 has no declared type stating its parameters, and a0 may hold an argument/,
+    );
   });
   test('a jalr linking into another register than ra refuses', () => {
     const body = ['0:\taddiu\tsp,sp,-24', '4:\tsw\tra,16(sp)', '8:\tjalr\tt0,t9', 'c:\tnop'];
@@ -807,7 +809,9 @@ describe('a jalr through a declared pointer', () => {
     expect(out).toMatch(/return \(\(HuAllocFunc\)gMallocFunc\)\(a0 \+ 24\);/);
   });
   test('…and with nothing declaring it, a1..a3 still hold incoming values: refuses', () => {
-    expect(lift(body, rs)).toThrow(/the call through v0 at 0x10 has no declared type, and a1 may hold an argument/);
+    expect(lift(body, rs)).toThrow(
+      /the call through v0 at 0x10 has no declared type stating its parameters, and a1 may hold an argument/,
+    );
   });
 });
 
@@ -840,7 +844,38 @@ describe('a jalr whose counted registers hold nothing written for it', () => {
   ];
   test('refuses rather than pass the member base as an argument', () => {
     expect(lift(body, [[0xc, 'R_MIPS_26', 'gw']], {}, MIPS_IDO)).toThrow(
-      /the call through t9 at 0x38 has no declared type, and a\d, which the arity guess counts, holds no value written for this call/,
+      /the call through t9 at 0x38 has no declared type stating its parameters, and a\d, which the arity guess counts, holds no value written for this call/,
+    );
+  });
+});
+
+// IDO 7.1: `struct S { int pad; void (*fl)(int, long long); }; void e1(struct S *s, int a, long long b)
+// { g(); s->fl(a, b); }`. a1 is the pair's hole, which g destroyed, and a2:a3 hold b, reloaded for the
+// call: the trim would cut the count at a1 and drop them (frontend/call-plan.ts `provesIndirectArity`).
+describe('a jalr whose counted registers above one an earlier call destroyed still hold values', () => {
+  const body = [
+    '0:\taddiu\tsp,sp,-24',
+    '4:\tsw\tra,20(sp)',
+    '8:\tsw\ta0,24(sp)',
+    'c:\tsw\ta1,28(sp)',
+    '10:\tsw\ta2,32(sp)',
+    '14:\tjal\t0 <f>',
+    '18:\tsw\ta3,36(sp)',
+    '1c:\tlw\tt6,24(sp)',
+    '20:\tlw\ta0,28(sp)',
+    '24:\tlw\ta2,32(sp)',
+    '28:\tlw\tt9,4(t6)',
+    '2c:\tlw\ta3,36(sp)',
+    '30:\tjalr\tt9',
+    '34:\tnop',
+    '38:\tlw\tra,20(sp)',
+    '3c:\taddiu\tsp,sp,24',
+    '40:\tjr\tra',
+    '44:\tnop',
+  ];
+  test('refuses rather than drop them', () => {
+    expect(lift(body, [[0x14, 'R_MIPS_26', 'g']], {}, MIPS_IDO)).toThrow(
+      /a2 holds a value above a1, which an earlier call destroyed/,
     );
   });
 });

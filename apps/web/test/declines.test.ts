@@ -1172,7 +1172,7 @@ describe('a class may not outlive the message it classifies', () => {
     ['far-jump', 'would drop the lr write a', 'packages/core/src/frontend/thumb.ts'],
     ['far-jump', 'does not target a code label of this function', 'packages/core/src/frontend/thumb.ts'],
     ['indirect-call', 'is a C++ virtual dispatch', 'packages/core/src/frontend/ppc.ts'],
-    ['indirect-call', 'has no declared type, and', 'packages/core/src/frontend/call-plan.ts'],
+    ['indirect-call', 'has no declared type stating its parameters', 'packages/core/src/frontend/call-plan.ts'],
     ['ctr-transfer', 'CTR-counted loop', 'packages/core/src/frontend/ppc.ts'],
     ['ctr-transfer', "without a reaching 'mtctr'", 'packages/core/src/frontend/ppc.ts'],
     ['ctr-transfer', 'clobbers CTR', 'packages/core/src/frontend/ppc.ts'],
