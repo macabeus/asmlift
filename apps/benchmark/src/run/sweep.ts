@@ -236,9 +236,12 @@ export const VACUOUS_SHARE = 0.95;
  *  above's to report (`unmeasuredRefusal`), and `--allow-unmeasured` keeps its meaning. Vacuous is:
  *
  *  - one structural class (`STRUCTURAL_CLASSES`) holding `VACUOUS_SHARE` of them, or
- *  - not one lifted, over a selection of more than one function. ONE function is a question about
- *    that function, and a declined row's reason is its answer (`--only <declined row>` is how a round
- *    watches its target's decline text move); a population that lifts nothing at all is not.
+ *  - not one record a decompiler ANSWERED — lifted or declined — over a selection of more than one
+ *    function: what is left is structural refusals and throws, in whatever mix. A declined record is
+ *    an answer, the one a round reads when it watches its declined targets' reasons move
+ *    (`--only fcund` selects one row per toolchain, all declined), so a selection the decompiler read
+ *    and declined whole is measured, not vacuous. ONE function that threw is still a question about
+ *    that function, and the throw is its answer.
  *
  *  Records written before `cls` existed (an old `--json` side) carry none, and say nothing here. */
 export function vacuity(records: readonly SweepRecord[], mapMode: string): string | undefined {
@@ -254,8 +257,9 @@ export function vacuity(records: readonly SweepRecord[], mapMode: string): strin
       }`;
     }
   }
-  if (measured.length > 1 && !measured.some((r) => r.cls === 'lifted')) {
-    return `0 of ${measured.length} function(s) lifted`;
+  if (measured.length > 1 && !measured.some((r) => r.cls === 'lifted' || r.cls === 'decline')) {
+    const threw = measured.filter((r) => r.cls === 'threw').length;
+    return `none of ${measured.length} function(s) was lifted or declined by a decompiler (${threw} threw, the rest were refused structurally)`;
   }
   return undefined;
 }

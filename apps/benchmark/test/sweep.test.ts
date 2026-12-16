@@ -1140,10 +1140,19 @@ describe('a sweep that measured no decompiler is refused, and says what it found
   it('reads one tree at a time, over the measured records of one map mode', async () => {
     const { vacuity } = await import('../src/run/sweep');
     const r = (id: string, cls: SweepRecord['cls'], mapMode = 'nomap'): SweepRecord => ({ id, mapMode, cls });
-    // nothing lifted, over a population
-    expect(vacuity([r('asm:a', 'decline'), r('asm:b', 'threw')], 'nomap')).toBe('0 of 2 function(s) lifted');
-    // ONE declined function is a question about that function, and its reason is the answer
-    expect(vacuity([r('kleod:f:agbcc', 'decline')], 'nomap')).toBeUndefined();
+    // nothing a decompiler answered, over a population: throws and structural refusals in any mix
+    expect(vacuity([r('asm:a', 'threw'), r('asm:b', 'threw')], 'nomap')).toMatch(
+      /^none of 2 function\(s\) was lifted or declined by a decompiler \(2 threw/,
+    );
+    expect(vacuity([r('dtk:u:a', 'unsplit'), r('dtk:u:b', 'unit-compiler-unknown')], 'nomap')).toMatch(
+      /^none of 2 function\(s\) was lifted or declined by a decompiler \(0 threw/,
+    );
+    // a DECLINE is an answer: `--only fcund` selects one row per toolchain, every one declined, and a
+    // round watching its declined targets' reasons move reads exactly that selection
+    expect(vacuity([r('fcund:ido7.1', 'decline'), r('fcund:mwcc_242_81', 'decline')], 'nomap')).toBeUndefined();
+    expect(vacuity([r('asm:a', 'decline'), r('asm:b', 'threw')], 'nomap')).toBeUndefined();
+    // ONE function that threw is a question about that function, and the throw is its answer
+    expect(vacuity([r('kleod:f:agbcc', 'threw')], 'nomap')).toBeUndefined();
     // a record nothing lifted is the unmeasured refusal's, so --allow-unmeasured keeps its meaning
     expect(
       vacuity([{ id: 'x:a:agbcc', mapMode: 'nomap', skipped: 'toolchain', cls: 'unmeasured' }], 'nomap'),
