@@ -300,17 +300,51 @@
       "asmlift": {
         "decompiler": "asmlift",
         "symbolMap": true,
-        "outcome": "declined",
-        "source": "/* asmlift could not decompile 'add_calc_short_angle3' — lift: cannot lift 'add_calc_short_angle3': 'lfd' at 0x48 reads the anonymous constant pool entry '@193', as a double, and a double literal read out of read-only data is not built */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <add_calc_short_angle3>: */\n/*      0:\tstwu    r1,-32(r1) */\n/*      4:\textsh   r0,r4 */\n/*      8:\tlha     r8,0(r3) */\n/*      c:\tcmpw    r0,r8 */\n/*     10:\tbeq-    d8 <add_calc_short_angle3+0xd8> */\n/*     14:\tclrlwi  r7,r4,16 */\n/*     18:\tclrlwi  r9,r8,16 */\n/*     1c:\tcmpw    r9,r7 */\n/*     20:\tmr      r10,r7 */\n/*     24:\tble-    2c <add_calc_short_angle3+0x2c> */\n/*     28:\taddis   r10,r7,1 */\n/*     2c:\tsubf    r0,r9,r10 */\n/*     30:\tlis     r7,17200 */\n/*     34:\txoris   r0,r0,32768 */\n/*     38:\tlis     r8,0 */\n/*   \t\t\t3a: R_PPC_ADDR16_HA\t@193 */\n/*     3c:\tstw     r0,12(r1) */\n/*     40:\textsh   r0,r5 */\n/*     44:\txoris   r0,r0,32768 */\n/*     48:\tlfd     f3,0(r8) */\n/*   \t\t\t4a: R_PPC_ADDR16_LO\t@193 */\n/*     4c:\tstw     r7,8(r1) */\n/*     50:\tlfd     f0,8(r1) */\n/*     54:\tstw     r0,20(r1) */\n/*     58:\tfsubs   f2,f0,f3 */\n/*     5c:\tstw     r7,16(r1) */\n/*     60:\tlfd     f0,16(r1) */\n/*     64:\tfmuls   f1,f1,f2 */\n/*     68:\tfsubs   f0,f0,f3 */\n/*     6c:\tfcmpo   cr0,f1,f0 */\n/*     70:\tble-    88 <add_calc_short_angle3+0x88> */\n/*     74:\tstw     r0,20(r1) */\n/*     78:\tstw     r7,16(r1) */\n/*     7c:\tlfd     f0,16(r1) */\n/*     80:\tfsubs   f1,f0,f3 */\n/*     84:\tb       b8 <add_calc_short_angle3+0xb8> */\n/*     88:\textsh   r0,r6 */\n/*     8c:\tstw     r7,16(r1) */\n/*     90:\txoris   r0,r0,32768 */\n/*     94:\tstw     r0,20(r1) */\n/*     98:\tlfd     f0,16(r1) */\n/*     9c:\tfsubs   f0,f0,f3 */\n/*     a0:\tfcmpo   cr0,f1,f0 */\n/*     a4:\tbge-    b8 <add_calc_short_angle3+0xb8> */\n/*     a8:\tstw     r0,20(r1) */\n/*     ac:\tstw     r7,16(r1) */\n/*     b0:\tlfd     f0,16(r1) */\n/*     b4:\tfsubs   f1,f0,f3 */\n/*     b8:\tfctiwz  f0,f1 */\n/*     bc:\tstfd    f0,16(r1) */\n/*     c0:\tlwz     r0,20(r1) */\n/*     c4:\tadd     r0,r9,r0 */\n/*     c8:\tcmpw    r0,r10 */\n/*     cc:\tble-    d4 <add_calc_short_angle3+0xd4> */\n/*     d0:\tmr      r0,r10 */\n/*     d4:\tsth     r0,0(r3) */\n/*     d8:\tlha     r0,0(r3) */\n/*     dc:\tsubf    r0,r0,r4 */\n/*     e0:\textsh   r3,r0 */\n/*     e4:\taddi    r1,r1,32 */\n/*     e8:\tblr */\nvoid add_calc_short_angle3(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'add_calc_short_angle3': 'lfd' at 0x48 reads the anonymous constant pool entry '@193', as a double, and a double literal read out of read-only data is not built\");\n}\n",
-        "score": null,
-        "maxScore": null,
+        "winnerVariations": [
+          "unsigned",
+          "merge-home"
+        ],
+        "fanSize": 32,
+        "fanVariations": {
+          "signed": {
+            "candidates": 16
+          },
+          "unsigned": {
+            "candidates": 16
+          },
+          "narrow-param": {
+            "candidates": 16
+          },
+          "flip-join": {
+            "candidates": 16
+          },
+          "merge-home": {
+            "candidates": 16
+          },
+          "narrow-load": {
+            "candidates": 16
+          }
+        },
+        "rankSeconds": 0.76,
+        "symbolsUsed": [],
+        "outcome": "nonmatch",
+        "source": "s32 add_calc_short_angle3(s16 *pValue, u32 target, float fraction, u32 maxStep, u32 minStep) {\n    s32 v0;\n    s32 v1;\n    float v2;\n    v0 = *pValue;\n    if ((s16)target != v0) {\n        v1 = target & 0xffff;\n        if ((v0 & 0xffff) > v1) v1 += 65536;\n        if (fraction * (float)(v1 - (v0 & 0xffff)) > (float)(s16)maxStep) {\n            v2 = (float)(s16)maxStep;\n        } else {\n            if (fraction * (float)(v1 - (v0 & 0xffff)) < (float)(s16)minStep) {\n                v2 = (float)(s16)minStep;\n            } else {\n                v2 = fraction * (float)(v1 - (v0 & 0xffff));\n            }\n        }\n        if ((v0 & 0xffff) + (s32)v2 <= v1) v1 = (v0 & 0xffff) + (s32)v2;\n        *(u16 *)pValue = v1;\n    }\n    return (s16)(target - *pValue);\n}\n",
+        "score": 16,
+        "maxScore": 61,
         "compileErrors": null,
+        "breakdown": {
+          "insert": 2,
+          "delete": 1,
+          "replace": 0,
+          "opMismatch": 1,
+          "argMismatch": 12
+        },
         "quality": {
           "score": 88,
-          "lines": 69,
+          "lines": 22,
           "gotos": 0,
-          "casts": 1,
-          "unkGlue": 1,
+          "casts": 16,
+          "unkGlue": 0,
           "rawMem": 0,
           "addrDeref": 0,
           "habits": {
@@ -329,10 +363,7 @@
             "placeholderParams": 0,
             "genericCounters": 0
           }
-        },
-        "errorMarkers": [
-          "lift: cannot lift 'add_calc_short_angle3': 'lfd' at 0x48 reads the anonymous constant pool entry '@193', as a double, and a double literal read out of read-only data is not built"
-        ]
+        }
       },
       "m2c": {
         "decompiler": "m2c",
@@ -376,16 +407,16 @@
       },
       "note": "AF-PAIR: same source as af row add_calc_short_angle3 @ 0x8009aad8; compare IDO 7.1 vs MWCC GC/1.3.2 -O4,s",
       "gapSize": {
-        "decompiler": "m2c",
-        "score": 24,
-        "maxScore": 65,
-        "ratio": 0.36923076923076925,
+        "decompiler": "asmlift",
+        "score": 16,
+        "maxScore": 61,
+        "ratio": 0.26229508196721313,
         "kinds": {
-          "insert": 6,
-          "delete": 2,
-          "replace": 1,
-          "opMismatch": 0,
-          "argMismatch": 15
+          "insert": 2,
+          "delete": 1,
+          "replace": 0,
+          "opMismatch": 1,
+          "argMismatch": 12
         }
       },
       "scripts": {
@@ -513,7 +544,7 @@
         },
         "fanNotCompiled": 2,
         "fanNotCompiledDigest": "b75bb954b4c8f588",
-        "rankSeconds": 0.36,
+        "rankSeconds": 0.33,
         "source": "void aINS_destruct(s32 *a0, s32 a1) {\n    switch (a0[116]) {\n        case 40:\n            if (mPlib_Get_item_net_catch_label() != a0) aINS_regist_set_block_table((void *)a0);\n        case 27:\n            if (a0[160] != 0) {\n                Global_light_list_delete((void *)(a1 + 7568), (void *)a0[159]);\n                a0[160] = 0;\n            }\n            break;\n    }\n    a0[115] = 0;\n    ClObjPipe_dt((void *)a1, (void *)(a0 + 125));\n}\n",
         "score": null,
         "maxScore": null,
@@ -687,7 +718,7 @@
             "candidates": 14
           }
         },
-        "rankSeconds": 0.74,
+        "rankSeconds": 0.5,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "float aINS_get_catch_range_sub(s16 *a0) {\n    s32 v0;\n    s32 v1;\n    s32 v2;\n    v0 = a0[91];\n    v1 = a0[27];\n    if ((s16)(v1 - v0) >= 0) {\n        v2 = (s16)(v1 - v0);\n    } else {\n        v2 = -(s16)(v1 - v0);\n    }\n    if ((s16)v2 > 16384) {\n        return 0.0f;\n    } else {\n        return 24.0f;\n    }\n}\n",
@@ -884,7 +915,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.27,
+        "rankSeconds": 0.28,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void aNGD_check_talk_msg_no(s32 *a0) {\n    s32 v0;\n    if (mDemo_Check(8, (void *)a0) == 1) {\n        switch (mMsg_Get_msg_num(mMsg_Get_base_window_p()) + -10953) {\n            case 0:\n                v0 = 8;\n                break;\n            case 1:\n            case 2:\n            case 3:\n            case 5:\n            case 7:\n            case 8:\n            case 9:\n                v0 = 0;\n                break;\n            case 4:\n                v0 = 4;\n                break;\n            case 6:\n                v0 = 2;\n                break;\n            case 10:\n                v0 = 1;\n                break;\n            default:\n                v0 = 0;\n        }\n        a0[623] = a0[623] | v0;\n    }\n}\n",
@@ -1045,7 +1076,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.16,
+        "rankSeconds": 0.1,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 aNRG2_setup_j11_cont(void) {\n    return 33;\n}\n",
@@ -1202,7 +1233,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.16,
+        "rankSeconds": 0.11,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 aPMAN_set_move_idx(u8 *a0) {\n    static u8 move_idx[28] = {\n        0, 0, 4, 4, 0, 1, 4, 1,\n        1, 5, 5, 1, 1, 5, 4, 5,\n        2, 2, 2, 2, 2, 4, 5, 3,\n        3, 3, 3, 3,\n    };\n    return move_idx[(s8)a0[2459] * 7 + (s8)a0[2461]];\n}\n",
@@ -1540,7 +1571,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.45,
+        "rankSeconds": 0.48,
         "symbolsUsed": [
           {
             "name": "aGYO_ctrlActor"
@@ -1724,17 +1755,60 @@
       "asmlift": {
         "decompiler": "asmlift",
         "symbolMap": true,
-        "outcome": "declined",
-        "source": "/* asmlift could not decompile 'chase_angle' — lift: cannot lift 'chase_angle': 'lfd' at 0x44 reads the anonymous constant pool entry '@191', as a double, and a double literal read out of read-only data is not built */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <chase_angle>: */\n/*      0:\textsh.  r0,r5 */\n/*      4:\tstwu    r1,-32(r1) */\n/*      8:\tbeq-    90 <chase_angle+0x90> */\n/*      c:\tlha     r0,0(r3) */\n/*     10:\textsh   r8,r4 */\n/*     14:\tlis     r6,0 */\n/*   \t\t\t16: R_PPC_ADDR16_HA\tgame_GameFrame_2F */\n/*     18:\tsubf    r0,r8,r0 */\n/*     1c:\tlfs     f2,0(r6) */\n/*   \t\t\t1e: R_PPC_ADDR16_LO\tgame_GameFrame_2F */\n/*     20:\textsh.  r0,r0 */\n/*     24:\tble-    30 <chase_angle+0x30> */\n/*     28:\tneg     r0,r5 */\n/*     2c:\textsh   r5,r0 */\n/*     30:\textsh   r7,r5 */\n/*     34:\tlis     r0,17200 */\n/*     38:\txoris   r5,r7,32768 */\n/*     3c:\tlis     r6,0 */\n/*   \t\t\t3e: R_PPC_ADDR16_HA\t@191 */\n/*     40:\tstw     r5,12(r1) */\n/*     44:\tlfd     f1,0(r6) */\n/*   \t\t\t46: R_PPC_ADDR16_LO\t@191 */\n/*     48:\tstw     r0,8(r1) */\n/*     4c:\tlha     r5,0(r3) */\n/*     50:\tlfd     f0,8(r1) */\n/*     54:\tfsubs   f0,f0,f1 */\n/*     58:\tfmuls   f0,f0,f2 */\n/*     5c:\tfctiwz  f0,f0 */\n/*     60:\tstfd    f0,16(r1) */\n/*     64:\tlwz     r0,20(r1) */\n/*     68:\tadd     r0,r5,r0 */\n/*     6c:\tsth     r0,0(r3) */\n/*     70:\tlha     r0,0(r3) */\n/*     74:\tsubf    r0,r8,r0 */\n/*     78:\textsh   r0,r0 */\n/*     7c:\tmullw.  r0,r7,r0 */\n/*     80:\tblt-    a8 <chase_angle+0xa8> */\n/*     84:\tsth     r4,0(r3) */\n/*     88:\tli      r3,1 */\n/*     8c:\tb       ac <chase_angle+0xac> */\n/*     90:\tlha     r3,0(r3) */\n/*     94:\textsh   r0,r4 */\n/*     98:\tcmpw    r3,r0 */\n/*     9c:\tbne-    a8 <chase_angle+0xa8> */\n/*     a0:\tli      r3,1 */\n/*     a4:\tb       ac <chase_angle+0xac> */\n/*     a8:\tli      r3,0 */\n/*     ac:\taddi    r1,r1,32 */\n/*     b0:\tblr */\nvoid chase_angle(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'chase_angle': 'lfd' at 0x44 reads the anonymous constant pool entry '@191', as a double, and a double literal read out of read-only data is not built\");\n}\n",
-        "score": null,
-        "maxScore": null,
+        "winnerVariations": [
+          "unsigned"
+        ],
+        "fanSize": 64,
+        "fanVariations": {
+          "signed": {
+            "candidates": 32
+          },
+          "unsigned": {
+            "candidates": 32
+          },
+          "ret-copy": {
+            "candidates": 40
+          },
+          "flip-branch": {
+            "candidates": 20
+          },
+          "flip-join": {
+            "candidates": 28
+          },
+          "fresh-merge": {
+            "candidates": 48
+          },
+          "argcopy": {
+            "candidates": 32
+          },
+          "narrow-read": {
+            "candidates": 24
+          }
+        },
+        "rankSeconds": 1.62,
+        "symbolsUsed": [
+          {
+            "name": "game_GameFrame_2F"
+          }
+        ],
+        "outcome": "nonmatch",
+        "source": "int chase_angle(s16 *pValue, u32 target, u32 step) {\n    if ((s16)step != 0) {\n        if ((s16)(*pValue - (s16)target) > 0) step = (s16)-step;\n        *(u16 *)pValue = *pValue + (s32)((float)(s16)step * game_GameFrame_2F);\n        if ((s16)step * (s16)(*pValue - (s16)target) >= 0) {\n            *(u16 *)pValue = target;\n            return 1;\n        }\n    } else {\n        if (*pValue == (s16)target) return 1;\n    }\n    return 0;\n}\n",
+        "score": 12,
+        "maxScore": 46,
         "compileErrors": null,
+        "breakdown": {
+          "insert": 1,
+          "delete": 2,
+          "replace": 1,
+          "opMismatch": 0,
+          "argMismatch": 8
+        },
         "quality": {
           "score": 88,
-          "lines": 57,
+          "lines": 13,
           "gotos": 0,
-          "casts": 1,
-          "unkGlue": 1,
+          "casts": 13,
+          "unkGlue": 0,
           "rawMem": 0,
           "addrDeref": 0,
           "habits": {
@@ -1753,10 +1827,7 @@
             "placeholderParams": 0,
             "genericCounters": 0
           }
-        },
-        "errorMarkers": [
-          "lift: cannot lift 'chase_angle': 'lfd' at 0x44 reads the anonymous constant pool entry '@191', as a double, and a double literal read out of read-only data is not built"
-        ]
+        }
       },
       "m2c": {
         "decompiler": "m2c",
@@ -1800,16 +1871,16 @@
       },
       "note": "AF-PAIR: same source as af row chase_angle @ 0x80099ad4; compare IDO 7.1 vs MWCC GC/1.3.2 -O4,s",
       "gapSize": {
-        "decompiler": "m2c",
+        "decompiler": "asmlift",
         "score": 12,
-        "maxScore": 49,
-        "ratio": 0.24489795918367346,
+        "maxScore": 46,
+        "ratio": 0.2608695652173913,
         "kinds": {
-          "insert": 4,
-          "delete": 4,
-          "replace": 0,
+          "insert": 1,
+          "delete": 2,
+          "replace": 1,
           "opMismatch": 0,
-          "argMismatch": 4
+          "argMismatch": 8
         }
       },
       "scripts": {
@@ -1917,7 +1988,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.33,
+        "rankSeconds": 0.22,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "float check_percent_abs(float x, float min, float max, float scale, int shift_by_min) {\n    if (-min <= x && x <= min) {\n        return 0.0f;\n    } else {\n        if (x >= max) {\n            return 1.0f;\n        } else {\n            if (x <= -max) {\n                return -1.0f;\n            } else {\n                if (shift_by_min != 0) {\n                    if (x > 0.0f) {\n                        return scale * (x - min);\n                    } else {\n                        return scale * (x + min);\n                    }\n                } else {\n                    return x * scale;\n                }\n            }\n        }\n    }\n}\n",
@@ -2098,7 +2169,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'cKF_KeyCalc' — lift: cannot lift 'cKF_KeyCalc': 'lfd' at 0x20 reads the anonymous constant pool entry '@61', as a double, and a double literal read out of read-only data is not built */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <cKF_KeyCalc>: */\n/*      0:\tstwu    r1,-64(r1) */\n/*      4:\tmflr    r0 */\n/*      8:\tlis     r6,17200 */\n/*      c:\tstw     r0,68(r1) */\n/*     10:\textsh   r0,r3 */\n/*     14:\tmulli   r0,r0,6 */\n/*     18:\tlis     r3,0 */\n/*   \t\t\t1a: R_PPC_ADDR16_HA\t@61 */\n/*     1c:\tstw     r6,8(r1) */\n/*     20:\tlfd     f2,0(r3) */\n/*   \t\t\t22: R_PPC_ADDR16_LO\t@61 */\n/*     24:\tadd     r10,r5,r0 */\n/*     28:\tlha     r0,0(r10) */\n/*     2c:\txoris   r0,r0,32768 */\n/*     30:\tstw     r0,12(r1) */\n/*     34:\tlfd     f0,8(r1) */\n/*     38:\tfsubs   f0,f0,f2 */\n/*     3c:\tfcmpo   cr0,f0,f1 */\n/*     40:\tcror    eq,gt,eq */\n/*     44:\tbne-    50 <cKF_KeyCalc+0x50> */\n/*     48:\tlha     r3,2(r10) */\n/*     4c:\tb       1c0 <cKF_KeyCalc+0x1c0> */\n/*     50:\textsh   r0,r4 */\n/*     54:\tstw     r6,8(r1) */\n/*     58:\tmulli   r0,r0,6 */\n/*     5c:\tadd     r3,r10,r0 */\n/*     60:\tlha     r0,-6(r3) */\n/*     64:\txoris   r0,r0,32768 */\n/*     68:\tstw     r0,12(r1) */\n/*     6c:\tlfd     f0,8(r1) */\n/*     70:\tfsubs   f0,f0,f2 */\n/*     74:\tfcmpo   cr0,f0,f1 */\n/*     78:\tcror    eq,lt,eq */\n/*     7c:\tbne-    88 <cKF_KeyCalc+0x88> */\n/*     80:\tlha     r3,-4(r3) */\n/*     84:\tb       1c0 <cKF_KeyCalc+0x1c0> */\n/*     88:\tli      r4,0 */\n/*     8c:\tli      r3,6 */\n/*     90:\tlhax    r7,r10,r3 */\n/*     94:\tstw     r6,8(r1) */\n/*     98:\txoris   r0,r7,32768 */\n/*     9c:\tstw     r0,12(r1) */\n/*     a0:\tlfd     f0,8(r1) */\n/*     a4:\tfsubs   f0,f0,f2 */\n/*     a8:\tfcmpo   cr0,f0,f1 */\n/*     ac:\tble-    1b4 <cKF_KeyCalc+0x1b4> */\n/*     b0:\tmulli   r0,r4,6 */\n/*     b4:\tlis     r8,17200 */\n/*     b8:\tlis     r5,0 */\n/*   \t\t\tba: R_PPC_ADDR16_HA\t@61 */\n/*     bc:\tstw     r8,8(r1) */\n/*     c0:\tlis     r4,0 */\n/*   \t\t\tc2: R_PPC_ADDR16_HA\t@57 */\n/*     c4:\tlfd     f6,0(r5) */\n/*   \t\t\tc6: R_PPC_ADDR16_LO\t@61 */\n/*     c8:\tadd     r9,r10,r0 */\n/*     cc:\tlfs     f0,0(r4) */\n/*   \t\t\tce: R_PPC_ADDR16_LO\t@57 */\n/*     d0:\tlha     r6,0(r9) */\n/*     d4:\tsubf    r0,r6,r7 */\n/*     d8:\txoris   r0,r0,32768 */\n/*     dc:\tstw     r0,12(r1) */\n/*     e0:\tlfd     f2,8(r1) */\n/*     e4:\tfsubs   f4,f2,f6 */\n/*     e8:\tfabs    f2,f4 */\n/*     ec:\tfrsp    f2,f2 */\n/*     f0:\tfcmpo   cr0,f2,f0 */\n/*     f4:\tblt-    1ac <cKF_KeyCalc+0x1ac> */\n/*     f8:\txoris   r0,r6,32768 */\n/*     fc:\tadd     r5,r10,r3 */\n/*    100:\tstw     r0,12(r1) */\n/*    104:\tlis     r4,0 */\n/*   \t\t\t106: R_PPC_ADDR16_HA\t@58 */\n/*    108:\tlha     r3,2(r9) */\n/*    10c:\taddi    r7,r4,0 */\n/*   \t\t\t10e: R_PPC_ADDR16_LO\t@58 */\n/*    110:\tstw     r8,8(r1) */\n/*    114:\tlha     r0,2(r5) */\n/*    118:\txoris   r6,r3,32768 */\n/*    11c:\tlfd     f0,8(r1) */\n/*    120:\tlha     r3,4(r9) */\n/*    124:\txoris   r4,r0,32768 */\n/*    128:\tfsubs   f2,f0,f6 */\n/*    12c:\tlha     r0,4(r5) */\n/*    130:\txoris   r3,r3,32768 */\n/*    134:\tlfs     f0,0(r7) */\n/*    138:\txoris   r0,r0,32768 */\n/*    13c:\tstw     r6,20(r1) */\n/*    140:\tfsubs   f1,f1,f2 */\n/*    144:\tstw     r8,16(r1) */\n/*    148:\tfmuls   f2,f0,f4 */\n/*    14c:\tlfd     f3,16(r1) */\n/*    150:\tfdivs   f1,f1,f4 */\n/*    154:\tstw     r4,28(r1) */\n/*    158:\tstw     r8,24(r1) */\n/*    15c:\tlfd     f4,24(r1) */\n/*    160:\tstw     r3,36(r1) */\n/*    164:\tstw     r8,32(r1) */\n/*    168:\tlfd     f0,32(r1) */\n/*    16c:\tfsubs   f3,f3,f6 */\n/*    170:\tstw     r0,44(r1) */\n/*    174:\tfsubs   f4,f4,f6 */\n/*    178:\tfsubs   f5,f0,f6 */\n/*    17c:\tstw     r8,40(r1) */\n/*    180:\tlfd     f0,40(r1) */\n/*    184:\tfsubs   f6,f0,f6 */\n/*    188:\tbl      188 <cKF_KeyCalc+0x188> */\n/*   \t\t\t188: R_PPC_REL24\tcKF_HermitCalc */\n/*    18c:\tlis     r3,0 */\n/*   \t\t\t18e: R_PPC_ADDR16_HA\t@59 */\n/*    190:\tlfd     f0,0(r3) */\n/*   \t\t\t192: R_PPC_ADDR16_LO\t@59 */\n/*    194:\tfadd    f0,f0,f1 */\n/*    198:\tfctiwz  f0,f0 */\n/*    19c:\tstfd    f0,48(r1) */\n/*    1a0:\tlwz     r0,52(r1) */\n/*    1a4:\textsh   r3,r0 */\n/*    1a8:\tb       1c0 <cKF_KeyCalc+0x1c0> */\n/*    1ac:\tlha     r3,2(r9) */\n/*    1b0:\tb       1c0 <cKF_KeyCalc+0x1c0> */\n/*    1b4:\taddi    r4,r4,1 */\n/*    1b8:\taddi    r3,r3,6 */\n/*    1bc:\tb       90 <cKF_KeyCalc+0x90> */\n/*    1c0:\tlwz     r0,68(r1) */\n/*    1c4:\tmtlr    r0 */\n/*    1c8:\taddi    r1,r1,64 */\n/*    1cc:\tblr */\nvoid cKF_KeyCalc(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'cKF_KeyCalc': 'lfd' at 0x20 reads the anonymous constant pool entry '@61', as a double, and a double literal read out of read-only data is not built\");\n}\n",
+        "source": "/* asmlift could not decompile 'cKF_KeyCalc' — lift: cannot lift 'cKF_KeyCalc': a float reaches the integer file or memory (a compare, a conversion or a store), or one enters it as no float op's result (a load, a call), and then whether it returns f1, r3 or nothing is not decided by the bytes — neither holds a value computed only to be returned, and no declaration of its own says */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <cKF_KeyCalc>: */\n/*      0:\tstwu    r1,-64(r1) */\n/*      4:\tmflr    r0 */\n/*      8:\tlis     r6,17200 */\n/*      c:\tstw     r0,68(r1) */\n/*     10:\textsh   r0,r3 */\n/*     14:\tmulli   r0,r0,6 */\n/*     18:\tlis     r3,0 */\n/*   \t\t\t1a: R_PPC_ADDR16_HA\t@61 */\n/*     1c:\tstw     r6,8(r1) */\n/*     20:\tlfd     f2,0(r3) */\n/*   \t\t\t22: R_PPC_ADDR16_LO\t@61 */\n/*     24:\tadd     r10,r5,r0 */\n/*     28:\tlha     r0,0(r10) */\n/*     2c:\txoris   r0,r0,32768 */\n/*     30:\tstw     r0,12(r1) */\n/*     34:\tlfd     f0,8(r1) */\n/*     38:\tfsubs   f0,f0,f2 */\n/*     3c:\tfcmpo   cr0,f0,f1 */\n/*     40:\tcror    eq,gt,eq */\n/*     44:\tbne-    50 <cKF_KeyCalc+0x50> */\n/*     48:\tlha     r3,2(r10) */\n/*     4c:\tb       1c0 <cKF_KeyCalc+0x1c0> */\n/*     50:\textsh   r0,r4 */\n/*     54:\tstw     r6,8(r1) */\n/*     58:\tmulli   r0,r0,6 */\n/*     5c:\tadd     r3,r10,r0 */\n/*     60:\tlha     r0,-6(r3) */\n/*     64:\txoris   r0,r0,32768 */\n/*     68:\tstw     r0,12(r1) */\n/*     6c:\tlfd     f0,8(r1) */\n/*     70:\tfsubs   f0,f0,f2 */\n/*     74:\tfcmpo   cr0,f0,f1 */\n/*     78:\tcror    eq,lt,eq */\n/*     7c:\tbne-    88 <cKF_KeyCalc+0x88> */\n/*     80:\tlha     r3,-4(r3) */\n/*     84:\tb       1c0 <cKF_KeyCalc+0x1c0> */\n/*     88:\tli      r4,0 */\n/*     8c:\tli      r3,6 */\n/*     90:\tlhax    r7,r10,r3 */\n/*     94:\tstw     r6,8(r1) */\n/*     98:\txoris   r0,r7,32768 */\n/*     9c:\tstw     r0,12(r1) */\n/*     a0:\tlfd     f0,8(r1) */\n/*     a4:\tfsubs   f0,f0,f2 */\n/*     a8:\tfcmpo   cr0,f0,f1 */\n/*     ac:\tble-    1b4 <cKF_KeyCalc+0x1b4> */\n/*     b0:\tmulli   r0,r4,6 */\n/*     b4:\tlis     r8,17200 */\n/*     b8:\tlis     r5,0 */\n/*   \t\t\tba: R_PPC_ADDR16_HA\t@61 */\n/*     bc:\tstw     r8,8(r1) */\n/*     c0:\tlis     r4,0 */\n/*   \t\t\tc2: R_PPC_ADDR16_HA\t@57 */\n/*     c4:\tlfd     f6,0(r5) */\n/*   \t\t\tc6: R_PPC_ADDR16_LO\t@61 */\n/*     c8:\tadd     r9,r10,r0 */\n/*     cc:\tlfs     f0,0(r4) */\n/*   \t\t\tce: R_PPC_ADDR16_LO\t@57 */\n/*     d0:\tlha     r6,0(r9) */\n/*     d4:\tsubf    r0,r6,r7 */\n/*     d8:\txoris   r0,r0,32768 */\n/*     dc:\tstw     r0,12(r1) */\n/*     e0:\tlfd     f2,8(r1) */\n/*     e4:\tfsubs   f4,f2,f6 */\n/*     e8:\tfabs    f2,f4 */\n/*     ec:\tfrsp    f2,f2 */\n/*     f0:\tfcmpo   cr0,f2,f0 */\n/*     f4:\tblt-    1ac <cKF_KeyCalc+0x1ac> */\n/*     f8:\txoris   r0,r6,32768 */\n/*     fc:\tadd     r5,r10,r3 */\n/*    100:\tstw     r0,12(r1) */\n/*    104:\tlis     r4,0 */\n/*   \t\t\t106: R_PPC_ADDR16_HA\t@58 */\n/*    108:\tlha     r3,2(r9) */\n/*    10c:\taddi    r7,r4,0 */\n/*   \t\t\t10e: R_PPC_ADDR16_LO\t@58 */\n/*    110:\tstw     r8,8(r1) */\n/*    114:\tlha     r0,2(r5) */\n/*    118:\txoris   r6,r3,32768 */\n/*    11c:\tlfd     f0,8(r1) */\n/*    120:\tlha     r3,4(r9) */\n/*    124:\txoris   r4,r0,32768 */\n/*    128:\tfsubs   f2,f0,f6 */\n/*    12c:\tlha     r0,4(r5) */\n/*    130:\txoris   r3,r3,32768 */\n/*    134:\tlfs     f0,0(r7) */\n/*    138:\txoris   r0,r0,32768 */\n/*    13c:\tstw     r6,20(r1) */\n/*    140:\tfsubs   f1,f1,f2 */\n/*    144:\tstw     r8,16(r1) */\n/*    148:\tfmuls   f2,f0,f4 */\n/*    14c:\tlfd     f3,16(r1) */\n/*    150:\tfdivs   f1,f1,f4 */\n/*    154:\tstw     r4,28(r1) */\n/*    158:\tstw     r8,24(r1) */\n/*    15c:\tlfd     f4,24(r1) */\n/*    160:\tstw     r3,36(r1) */\n/*    164:\tstw     r8,32(r1) */\n/*    168:\tlfd     f0,32(r1) */\n/*    16c:\tfsubs   f3,f3,f6 */\n/*    170:\tstw     r0,44(r1) */\n/*    174:\tfsubs   f4,f4,f6 */\n/*    178:\tfsubs   f5,f0,f6 */\n/*    17c:\tstw     r8,40(r1) */\n/*    180:\tlfd     f0,40(r1) */\n/*    184:\tfsubs   f6,f0,f6 */\n/*    188:\tbl      188 <cKF_KeyCalc+0x188> */\n/*   \t\t\t188: R_PPC_REL24\tcKF_HermitCalc */\n/*    18c:\tlis     r3,0 */\n/*   \t\t\t18e: R_PPC_ADDR16_HA\t@59 */\n/*    190:\tlfd     f0,0(r3) */\n/*   \t\t\t192: R_PPC_ADDR16_LO\t@59 */\n/*    194:\tfadd    f0,f0,f1 */\n/*    198:\tfctiwz  f0,f0 */\n/*    19c:\tstfd    f0,48(r1) */\n/*    1a0:\tlwz     r0,52(r1) */\n/*    1a4:\textsh   r3,r0 */\n/*    1a8:\tb       1c0 <cKF_KeyCalc+0x1c0> */\n/*    1ac:\tlha     r3,2(r9) */\n/*    1b0:\tb       1c0 <cKF_KeyCalc+0x1c0> */\n/*    1b4:\taddi    r4,r4,1 */\n/*    1b8:\taddi    r3,r3,6 */\n/*    1bc:\tb       90 <cKF_KeyCalc+0x90> */\n/*    1c0:\tlwz     r0,68(r1) */\n/*    1c4:\tmtlr    r0 */\n/*    1c8:\taddi    r1,r1,64 */\n/*    1cc:\tblr */\nvoid cKF_KeyCalc(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'cKF_KeyCalc': a float reaches the integer file or memory (a compare, a conversion or a store), or one enters it as no float op's result (a load, a call), and then whether it returns f1, r3 or nothing is not decided by the bytes — neither holds a value computed only to be returned, and no declaration of its own says\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -2128,7 +2199,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'cKF_KeyCalc': 'lfd' at 0x20 reads the anonymous constant pool entry '@61', as a double, and a double literal read out of read-only data is not built"
+          "lift: cannot lift 'cKF_KeyCalc': a float reaches the integer file or memory (a compare, a conversion or a store), or one enters it as no float op's result (a load, a call), and then whether it returns f1, r"
         ]
       },
       "m2c": {
@@ -2258,7 +2329,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'eDahsAsimoto_GetMakeOffset' — lift: cannot lift 'eDahsAsimoto_GetMakeOffset': 'lfd' at 0x30 reads the anonymous constant pool entry '@321', as a double, and a double literal read out of read-only data is not built */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <eDahsAsimoto_GetMakeOffset>: */\n/*      0:\tstwu    r1,-48(r1) */\n/*      4:\tmflr    r0 */\n/*      8:\textsh   r5,r5 */\n/*      c:\tlis     r6,0 */\n/*   \t\t\te: R_PPC_ADDR16_HA\t@321 */\n/*     10:\tstw     r0,52(r1) */\n/*     14:\tlis     r0,17200 */\n/*     18:\txoris   r5,r5,32768 */\n/*     1c:\tlis     r7,0 */\n/*   \t\t\t1e: R_PPC_ADDR16_HA\t@316 */\n/*     20:\tstw     r31,44(r1) */\n/*     24:\tmr      r31,r4 */\n/*     28:\tstw     r5,28(r1) */\n/*     2c:\taddi    r5,r6,0 */\n/*   \t\t\t2e: R_PPC_ADDR16_LO\t@321 */\n/*     30:\tlfd     f1,0(r5) */\n/*     34:\tlis     r6,0 */\n/*   \t\t\t36: R_PPC_ADDR16_HA\t@318 */\n/*     38:\tstw     r30,40(r1) */\n/*     3c:\tmr      r30,r3 */\n/*     40:\tlfs     f2,0(r6) */\n/*   \t\t\t42: R_PPC_ADDR16_LO\t@318 */\n/*     44:\taddi    r3,r1,8 */\n/*     48:\tlwzu    r5,0(r7) */\n/*   \t\t\t4a: R_PPC_ADDR16_LO\t@316 */\n/*     4c:\tstw     r0,24(r1) */\n/*     50:\tlwz     r4,4(r7) */\n/*     54:\tlfd     f0,24(r1) */\n/*     58:\tlwz     r0,8(r7) */\n/*     5c:\tfsubs   f0,f0,f1 */\n/*     60:\tstw     r5,8(r1) */\n/*     64:\tstw     r4,12(r1) */\n/*     68:\tfmuls   f1,f2,f0 */\n/*     6c:\tstw     r0,16(r1) */\n/*     70:\tbl      70 <eDahsAsimoto_GetMakeOffset+0x70> */\n/*   \t\t\t70: R_PPC_REL24\tsMath_RotateY */\n/*     74:\tmr      r3,r31 */\n/*     78:\tmr      r5,r31 */\n/*     7c:\taddi    r4,r1,8 */\n/*     80:\tbl      80 <eDahsAsimoto_GetMakeOffset+0x80> */\n/*   \t\t\t80: R_PPC_REL24\txyz_t_add */\n/*     84:\tlwz     r3,0(r31) */\n/*     88:\tlwz     r0,4(r31) */\n/*     8c:\tstw     r3,0(r30) */\n/*     90:\tstw     r0,4(r30) */\n/*     94:\tlwz     r0,8(r31) */\n/*     98:\tstw     r0,8(r30) */\n/*     9c:\tlwz     r31,44(r1) */\n/*     a0:\tlwz     r30,40(r1) */\n/*     a4:\tlwz     r0,52(r1) */\n/*     a8:\tmtlr    r0 */\n/*     ac:\taddi    r1,r1,48 */\n/*     b0:\tblr */\nvoid eDahsAsimoto_GetMakeOffset(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'eDahsAsimoto_GetMakeOffset': 'lfd' at 0x30 reads the anonymous constant pool entry '@321', as a double, and a double literal read out of read-only data is not built\");\n}\n",
+        "source": "/* asmlift could not decompile 'eDahsAsimoto_GetMakeOffset' — lift: cannot lift 'eDahsAsimoto_GetMakeOffset': 'lwzu' at 0x48 names an anonymous constant pool entry ('@316') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <eDahsAsimoto_GetMakeOffset>: */\n/*      0:\tstwu    r1,-48(r1) */\n/*      4:\tmflr    r0 */\n/*      8:\textsh   r5,r5 */\n/*      c:\tlis     r6,0 */\n/*   \t\t\te: R_PPC_ADDR16_HA\t@321 */\n/*     10:\tstw     r0,52(r1) */\n/*     14:\tlis     r0,17200 */\n/*     18:\txoris   r5,r5,32768 */\n/*     1c:\tlis     r7,0 */\n/*   \t\t\t1e: R_PPC_ADDR16_HA\t@316 */\n/*     20:\tstw     r31,44(r1) */\n/*     24:\tmr      r31,r4 */\n/*     28:\tstw     r5,28(r1) */\n/*     2c:\taddi    r5,r6,0 */\n/*   \t\t\t2e: R_PPC_ADDR16_LO\t@321 */\n/*     30:\tlfd     f1,0(r5) */\n/*     34:\tlis     r6,0 */\n/*   \t\t\t36: R_PPC_ADDR16_HA\t@318 */\n/*     38:\tstw     r30,40(r1) */\n/*     3c:\tmr      r30,r3 */\n/*     40:\tlfs     f2,0(r6) */\n/*   \t\t\t42: R_PPC_ADDR16_LO\t@318 */\n/*     44:\taddi    r3,r1,8 */\n/*     48:\tlwzu    r5,0(r7) */\n/*   \t\t\t4a: R_PPC_ADDR16_LO\t@316 */\n/*     4c:\tstw     r0,24(r1) */\n/*     50:\tlwz     r4,4(r7) */\n/*     54:\tlfd     f0,24(r1) */\n/*     58:\tlwz     r0,8(r7) */\n/*     5c:\tfsubs   f0,f0,f1 */\n/*     60:\tstw     r5,8(r1) */\n/*     64:\tstw     r4,12(r1) */\n/*     68:\tfmuls   f1,f2,f0 */\n/*     6c:\tstw     r0,16(r1) */\n/*     70:\tbl      70 <eDahsAsimoto_GetMakeOffset+0x70> */\n/*   \t\t\t70: R_PPC_REL24\tsMath_RotateY */\n/*     74:\tmr      r3,r31 */\n/*     78:\tmr      r5,r31 */\n/*     7c:\taddi    r4,r1,8 */\n/*     80:\tbl      80 <eDahsAsimoto_GetMakeOffset+0x80> */\n/*   \t\t\t80: R_PPC_REL24\txyz_t_add */\n/*     84:\tlwz     r3,0(r31) */\n/*     88:\tlwz     r0,4(r31) */\n/*     8c:\tstw     r3,0(r30) */\n/*     90:\tstw     r0,4(r30) */\n/*     94:\tlwz     r0,8(r31) */\n/*     98:\tstw     r0,8(r30) */\n/*     9c:\tlwz     r31,44(r1) */\n/*     a0:\tlwz     r30,40(r1) */\n/*     a4:\tlwz     r0,52(r1) */\n/*     a8:\tmtlr    r0 */\n/*     ac:\taddi    r1,r1,48 */\n/*     b0:\tblr */\nvoid eDahsAsimoto_GetMakeOffset(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'eDahsAsimoto_GetMakeOffset': 'lwzu' at 0x48 names an anonymous constant pool entry ('@316') — the compiler generated that name for a literal it has no declaration for, so no C source can refer to it\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -2288,7 +2359,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'eDahsAsimoto_GetMakeOffset': 'lfd' at 0x30 reads the anonymous constant pool entry '@321', as a double, and a double literal read out of read-only data is not built"
+          "lift: cannot lift 'eDahsAsimoto_GetMakeOffset': 'lwzu' at 0x48 names an anonymous constant pool entry ('@316') — the compiler generated that name for a literal it has no declaration for, so no C source can "
         ]
       },
       "m2c": {
@@ -2421,16 +2492,16 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'EffectBG_object_before_display_xlu' — lift: cannot lift 'EffectBG_object_before_display_xlu': 'lfd' at 0x50 reads the anonymous constant pool entry '@363', as a double, and a double literal read out of read-only data is not built */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <EffectBG_object_before_display_xlu>: */\n/*      0:\tstwu    r1,-64(r1) */\n/*      4:\tmflr    r0 */\n/*      8:\tstw     r0,68(r1) */\n/*      c:\taddi    r11,r1,64 */\n/*     10:\tbl      10 <EffectBG_object_before_display_xlu+0x10> */\n/*   \t\t\t10: R_PPC_REL24\t_savegpr_26 */\n/*     14:\tmr      r27,r5 */\n/*     18:\tmr      r26,r3 */\n/*     1c:\tcmpwi   r27,3 */\n/*     20:\tmr      r28,r6 */\n/*     24:\tmr      r29,r7 */\n/*     28:\tmr      r30,r8 */\n/*     2c:\tmr      r31,r9 */\n/*     30:\tbne-    c4 <EffectBG_object_before_display_xlu+0xc4> */\n/*     34:\tlha     r3,960(r30) */\n/*     38:\tbl      38 <EffectBG_object_before_display_xlu+0x38> */\n/*   \t\t\t38: R_PPC_REL24\tsin_s */\n/*     3c:\tlha     r3,962(r30) */\n/*     40:\tlis     r0,17200 */\n/*     44:\tstw     r0,8(r1) */\n/*     48:\tlis     r4,0 */\n/*   \t\t\t4a: R_PPC_ADDR16_HA\t@363 */\n/*     4c:\txoris   r3,r3,32768 */\n/*     50:\tlfd     f2,0(r4) */\n/*   \t\t\t52: R_PPC_ADDR16_LO\t@363 */\n/*     54:\tstw     r3,12(r1) */\n/*     58:\tlha     r0,2(r31) */\n/*     5c:\tlfd     f0,8(r1) */\n/*     60:\tfsubs   f0,f0,f2 */\n/*     64:\tfmuls   f0,f0,f1 */\n/*     68:\tfctiwz  f0,f0 */\n/*     6c:\tstfd    f0,16(r1) */\n/*     70:\tlwz     r3,20(r1) */\n/*     74:\tadd     r0,r0,r3 */\n/*     78:\tsth     r0,2(r31) */\n/*     7c:\tlha     r3,960(r30) */\n/*     80:\tbl      80 <EffectBG_object_before_display_xlu+0x80> */\n/*   \t\t\t80: R_PPC_REL24\tcos_s */\n/*     84:\tlha     r3,962(r30) */\n/*     88:\tlis     r0,17200 */\n/*     8c:\tstw     r0,24(r1) */\n/*     90:\tlis     r4,0 */\n/*   \t\t\t92: R_PPC_ADDR16_HA\t@363 */\n/*     94:\txoris   r3,r3,32768 */\n/*     98:\tlfd     f2,0(r4) */\n/*   \t\t\t9a: R_PPC_ADDR16_LO\t@363 */\n/*     9c:\tstw     r3,28(r1) */\n/*     a0:\tlha     r0,4(r31) */\n/*     a4:\tlfd     f0,24(r1) */\n/*     a8:\tfsubs   f0,f0,f2 */\n/*     ac:\tfmuls   f0,f0,f1 */\n/*     b0:\tfctiwz  f0,f0 */\n/*     b4:\tstfd    f0,32(r1) */\n/*     b8:\tlwz     r3,36(r1) */\n/*     bc:\tadd     r0,r0,r3 */\n/*     c0:\tsth     r0,4(r31) */\n/*     c4:\tlha     r0,958(r30) */\n/*     c8:\tcmpwi   r0,2 */\n/*     cc:\tbne-    274 <EffectBG_object_before_display_xlu+0x274> */\n/*     d0:\tlis     r3,0 */\n/*   \t\t\td2: R_PPC_ADDR16_HA\tcommon_data */\n/*     d4:\taddi    r3,r3,0 */\n/*   \t\t\td6: R_PPC_ADDR16_LO\tcommon_data */\n/*     d8:\taddis   r3,r3,2 */\n/*     dc:\tlwz     r0,24848(r3) */\n/*     e0:\tcmplwi  r0,3 */\n/*     e4:\tbne-    274 <EffectBG_object_before_display_xlu+0x274> */\n/*     e8:\tlha     r3,956(r30) */\n/*     ec:\textsh.  r0,r3 */\n/*     f0:\tbeq-    10c <EffectBG_object_before_display_xlu+0x10c> */\n/*     f4:\taddi    r0,r3,-3 */\n/*     f8:\tclrlwi  r0,r0,16 */\n/*     fc:\tcmplwi  r0,1 */\n/*    100:\tble-    10c <EffectBG_object_before_display_xlu+0x10c> */\n/*    104:\tcmpwi   r27,4 */\n/*    108:\tbeq-    12c <EffectBG_object_before_display_xlu+0x12c> */\n/*    10c:\textsh.  r0,r3 */\n/*    110:\tbeq-    124 <EffectBG_object_before_display_xlu+0x124> */\n/*    114:\tcmpwi   r3,3 */\n/*    118:\tbeq-    124 <EffectBG_object_before_display_xlu+0x124> */\n/*    11c:\tcmpwi   r3,4 */\n/*    120:\tbne-    274 <EffectBG_object_before_display_xlu+0x274> */\n/*    124:\tcmpwi   r27,2 */\n/*    128:\tbne-    274 <EffectBG_object_before_display_xlu+0x274> */\n/*    12c:\tlis     r3,0 */\n/*   \t\t\t12e: R_PPC_ADDR16_HA\tcommon_data */\n/*    130:\taddi    r3,r3,0 */\n/*   \t\t\t132: R_PPC_ADDR16_LO\tcommon_data */\n/*    134:\taddis   r3,r3,2 */\n/*    138:\tlwz     r0,24852(r3) */\n/*    13c:\tcmplwi  r0,16 */\n/*    140:\tbeq-    14c <EffectBG_object_before_display_xlu+0x14c> */\n/*    144:\tcmplwi  r0,15 */\n/*    148:\tbne-    158 <EffectBG_object_before_display_xlu+0x158> */\n/*    14c:\tlbz     r0,964(r30) */\n/*    150:\trlwinm. r0,r0,0,29,29 */\n/*    154:\tbne-    164 <EffectBG_object_before_display_xlu+0x164> */\n/*    158:\tli      r0,0 */\n/*    15c:\tstw     r0,0(r28) */\n/*    160:\tb       274 <EffectBG_object_before_display_xlu+0x274> */\n/*    164:\tlha     r6,954(r30) */\n/*    168:\tlis     r3,17200 */\n/*    16c:\tlha     r5,952(r30) */\n/*    170:\tlis     r4,0 */\n/*   \t\t\t172: R_PPC_ADDR16_HA\t@363 */\n/*    174:\taddi    r0,r6,-70 */\n/*    178:\tlwz     r7,8336(r26) */\n/*    17c:\tsubf    r6,r5,r6 */\n/*    180:\taddi    r5,r4,0 */\n/*   \t\t\t182: R_PPC_ADDR16_LO\t@363 */\n/*    184:\txoris   r4,r6,32768 */\n/*    188:\txoris   r0,r0,32768 */\n/*    18c:\tstw     r4,36(r1) */\n/*    190:\tclrrwi  r8,r7,5 */\n/*    194:\tlfd     f2,0(r5) */\n/*    198:\tlis     r4,0 */\n/*   \t\t\t19a: R_PPC_ADDR16_HA\t@361 */\n/*    19c:\tstw     r3,32(r1) */\n/*    1a0:\tli      r6,3 */\n/*    1a4:\tlwz     r9,972(r30) */\n/*    1a8:\tlfd     f1,32(r1) */\n/*    1ac:\tstw     r0,28(r1) */\n/*    1b0:\tlwz     r7,968(r30) */\n/*    1b4:\tfsubs   f1,f1,f2 */\n/*    1b8:\tstw     r3,24(r1) */\n/*    1bc:\tadd     r0,r7,r9 */\n/*    1c0:\tlfs     f3,0(r4) */\n/*   \t\t\t1c2: R_PPC_ADDR16_LO\t@361 */\n/*    1c4:\tlfd     f0,24(r1) */\n/*    1c8:\tadd     r3,r8,r0 */\n/*    1cc:\tdivwu   r0,r3,r6 */\n/*    1d0:\tlwz     r7,0(r26) */\n/*    1d4:\tfsubs   f0,f0,f2 */\n/*    1d8:\tfdivs   f0,f1,f0 */\n/*    1dc:\tmullw   r0,r0,r6 */\n/*    1e0:\tfmuls   f0,f3,f0 */\n/*    1e4:\tfctiwz  f0,f0 */\n/*    1e8:\tsubf.   r0,r0,r3 */\n/*    1ec:\tstfd    f0,16(r1) */\n/*    1f0:\tlwz     r3,20(r1) */\n/*    1f4:\tbne-    220 <EffectBG_object_before_display_xlu+0x220> */\n/*    1f8:\tlwz     r6,736(r7) */\n/*    1fc:\tclrlwi  r0,r3,24 */\n/*    200:\tlis     r3,-1 */\n/*    204:\taddi    r5,r6,8 */\n/*    208:\toris    r4,r0,64000 */\n/*    20c:\tstw     r5,736(r7) */\n/*    210:\taddi    r0,r3,25600 */\n/*    214:\tstw     r4,0(r6) */\n/*    218:\tstw     r0,4(r6) */\n/*    21c:\tb       274 <EffectBG_object_before_display_xlu+0x274> */\n/*    220:\tcmpwi   r0,1 */\n/*    224:\tbne-    250 <EffectBG_object_before_display_xlu+0x250> */\n/*    228:\tlwz     r6,736(r7) */\n/*    22c:\tclrlwi  r0,r3,24 */\n/*    230:\tlis     r3,25856 */\n/*    234:\taddi    r5,r6,8 */\n/*    238:\toris    r4,r0,64000 */\n/*    23c:\tstw     r5,736(r7) */\n/*    240:\taddi    r0,r3,-256 */\n/*    244:\tstw     r4,0(r6) */\n/*    248:\tstw     r0,4(r6) */\n/*    24c:\tb       274 <EffectBG_object_before_display_xlu+0x274> */\n/*    250:\tlwz     r6,736(r7) */\n/*    254:\tclrlwi  r0,r3,24 */\n/*    258:\tlis     r3,-155 */\n/*    25c:\taddi    r5,r6,8 */\n/*    260:\toris    r4,r0,64000 */\n/*    264:\tstw     r5,736(r7) */\n/*    268:\taddi    r0,r3,-256 */\n/*    26c:\tstw     r4,0(r6) */\n/*    270:\tstw     r0,4(r6) */\n/*    274:\tli      r0,1 */\n/*    278:\tli      r3,1 */\n/*    27c:\tstb     r0,0(r29) */\n/*    280:\taddi    r11,r1,64 */\n/*    284:\tbl      284 <EffectBG_object_before_display_xlu+0x284> */\n/*   \t\t\t284: R_PPC_REL24\t_restgpr_26 */\n/*    288:\tlwz     r0,68(r1) */\n/*    28c:\tmtlr    r0 */\n/*    290:\taddi    r1,r1,64 */\n/*    294:\tblr */\nvoid EffectBG_object_before_display_xlu(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'EffectBG_object_before_display_xlu': 'lfd' at 0x50 reads the anonymous constant pool entry '@363', as a double, and a double literal read out of read-only data is not built\");\n}\n",
+        "source": "struct Struct0 { u8 _pad0[952]; s16 field_952; s16 field_954; s16 field_956; s16 field_958; s16 field_960; s16 field_962; u8 field_964; s32 field_968; s32 field_972; };\ns32 EffectBG_object_before_display_xlu(s32 *a0, s32 a1, s32 a2, s32 *a3, u8 *a4, struct Struct0 *a5, s16 *a6) {\n    s32 v0;\n    s32 v1;\n    s32 v2;\n    s32 v3;\n    s32 v4;\n    s32 *v5;\n    s32 *v6;\n    s32 *v7;\n    s32 *v8;\n    if (a2 == 3) {\n        ((u16 *)a6)[1] = a6[1] + (s32)((float)a5->field_962 * sin_s(a5->field_960));\n        ((u16 *)a6)[2] = a6[2] + (s32)((float)a5->field_962 * cos_s(a5->field_960));\n    }\n    if (a5->field_958 == 2 && ((s32 *)&common_data)[38980] == 3) {\n        if ((s16)a5->field_956 != 0 && (a5->field_956 + -3 & 0xffff) > 1 && a2 == 4) {\n            switch (((s32 *)&common_data)[38981]) {\n                case 15:\n                case 16:\n                    if ((a5->field_964 & 4) != 0) {\n                        v0 = a5->field_954;\n                        v1 = a5->field_952;\n                        v2 = a0[2084];\n                        v3 = a5->field_972;\n                        v4 = a5->field_968;\n                        v5 = (s32 *)a0[0];\n                        if (((v2 & 4294967264) + (v4 + v3)) % 3 == 0) {\n                            v6 = (s32 *)v5[184];\n                            v5[184] = (s32)(v6 + 2);\n                            v6[0] = ASMLIFT_ERROR(\"unmodelled instruction 'oris'\", (s32)(255.0f * ((float)(v0 - v1) / (float)(v0 + -70))) & 0xff);\n                            v6[1] = -39936;\n                            break;\n                        } else {\n                            if (((v2 & 4294967264) + (v4 + v3)) % 3 == 1) {\n                                v7 = (s32 *)v5[184];\n                                v5[184] = (s32)(v7 + 2);\n                                v7[0] = ASMLIFT_ERROR(\"unmodelled instruction 'oris'\", (s32)(255.0f * ((float)(v0 - v1) / (float)(v0 + -70))) & 0xff);\n                                v7[1] = 1694498560;\n                                break;\n                            } else {\n                                v8 = (s32 *)v5[184];\n                                v5[184] = (s32)(v8 + 2);\n                                v8[0] = ASMLIFT_ERROR(\"unmodelled instruction 'oris'\", (s32)(255.0f * ((float)(v0 - v1) / (float)(v0 + -70))) & 0xff);\n                                v8[1] = -10158336;\n                                break;\n                            }\n                        }\n                    }\n                default:\n                    *a3 = 0;\n            }\n        } else {\n            if (((s16)a5->field_956 == 0 || a5->field_956 == 3 || a5->field_956 == 4) && a2 == 2) {\n                switch (((s32 *)&common_data)[38981]) {\n                    case 15:\n                    case 16:\n                        if ((a5->field_964 & 4) != 0) {\n                            v0 = a5->field_954;\n                            v1 = a5->field_952;\n                            v2 = a0[2084];\n                            v3 = a5->field_972;\n                            v4 = a5->field_968;\n                            v5 = (s32 *)a0[0];\n                            if (((v2 & 4294967264) + (v4 + v3)) % 3 == 0) {\n                                v6 = (s32 *)v5[184];\n                                v5[184] = (s32)(v6 + 2);\n                                v6[0] = ASMLIFT_ERROR(\"unmodelled instruction 'oris'\", (s32)(255.0f * ((float)(v0 - v1) / (float)(v0 + -70))) & 0xff);\n                                v6[1] = -39936;\n                                break;\n                            } else {\n                                if (((v2 & 4294967264) + (v4 + v3)) % 3 == 1) {\n                                    v7 = (s32 *)v5[184];\n                                    v5[184] = (s32)(v7 + 2);\n                                    v7[0] = ASMLIFT_ERROR(\"unmodelled instruction 'oris'\", (s32)(255.0f * ((float)(v0 - v1) / (float)(v0 + -70))) & 0xff);\n                                    v7[1] = 1694498560;\n                                    break;\n                                } else {\n                                    v8 = (s32 *)v5[184];\n                                    v5[184] = (s32)(v8 + 2);\n                                    v8[0] = ASMLIFT_ERROR(\"unmodelled instruction 'oris'\", (s32)(255.0f * ((float)(v0 - v1) / (float)(v0 + -70))) & 0xff);\n                                    v8[1] = -10158336;\n                                    break;\n                                }\n                            }\n                        }\n                    default:\n                        *a3 = 0;\n                }\n            }\n        }\n    }\n    *a4 = 1;\n    return 1;\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
         "quality": {
-          "score": 88,
-          "lines": 190,
+          "score": 30,
+          "lines": 95,
           "gotos": 0,
-          "casts": 1,
-          "unkGlue": 1,
+          "casts": 43,
+          "unkGlue": 6,
           "rawMem": 0,
           "addrDeref": 0,
           "habits": {
@@ -2438,7 +2509,7 @@
             "shiftTruth": 0,
             "doWhileForable": 0,
             "ptrDeref0": 0,
-            "decimalMasks": 0,
+            "decimalMasks": 4,
             "incrStmts": 0,
             "compoundStmts": 0,
             "voidTail": 0,
@@ -2446,12 +2517,17 @@
             "callNeZero": 0,
             "localGaps": 0,
             "unusedLocals": 0,
-            "placeholderParams": 0,
+            "placeholderParams": 7,
             "genericCounters": 0
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'EffectBG_object_before_display_xlu': 'lfd' at 0x50 reads the anonymous constant pool entry '@363', as a double, and a double literal read out of read-only data is not built"
+          "structure: unmodelled instruction 'oris'",
+          "structure: unmodelled instruction 'oris'",
+          "structure: unmodelled instruction 'oris'",
+          "structure: unmodelled instruction 'oris'",
+          "structure: unmodelled instruction 'oris'",
+          "structure: unmodelled instruction 'oris'"
         ]
       },
       "m2c": {
@@ -2565,7 +2641,7 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'eNight15Moon_GetNowMoonPos' — lift: cannot lift 'eNight15Moon_GetNowMoonPos': 'lfd' at 0x6c reads the anonymous constant pool entry '@334', as a double, and a double literal read out of read-only data is not built */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <eNight15Moon_GetNowMoonPos>: */\n/*      0:\tlis     r5,0 */\n/*   \t\t\t2: R_PPC_ADDR16_HA\tcommon_data */\n/*      4:\tstwu    r1,-64(r1) */\n/*      8:\taddi    r5,r5,0 */\n/*   \t\t\ta: R_PPC_ADDR16_LO\tcommon_data */\n/*      c:\tlis     r6,0 */\n/*   \t\t\te: R_PPC_ADDR16_HA\t@326 */\n/*     10:\taddis   r5,r5,2 */\n/*     14:\tlfs     f1,0(r4) */\n/*     18:\tlwz     r0,24864(r5) */\n/*     1c:\tlfs     f0,0(r6) */\n/*   \t\t\t1e: R_PPC_ADDR16_LO\t@326 */\n/*     20:\tstw     r0,8(r1) */\n/*     24:\tlwz     r0,24868(r5) */\n/*     28:\tfadds   f5,f0,f1 */\n/*     2c:\tlbz     r6,10(r1) */\n/*     30:\tstw     r0,12(r1) */\n/*     34:\tcmplwi  r6,18 */\n/*     38:\tblt-    d8 <eNight15Moon_GetNowMoonPos+0xd8> */\n/*     3c:\tcmplwi  r6,21 */\n/*     40:\tbge-    d8 <eNight15Moon_GetNowMoonPos+0xd8> */\n/*     44:\tlbz     r0,9(r1) */\n/*     48:\tlis     r7,17200 */\n/*     4c:\tlis     r5,0 */\n/*   \t\t\t4e: R_PPC_ADDR16_HA\t@334 */\n/*     50:\taddi    r6,r6,-18 */\n/*     54:\tstw     r0,44(r1) */\n/*     58:\txoris   r8,r6,32768 */\n/*     5c:\tlbz     r0,8(r1) */\n/*     60:\tlis     r9,0 */\n/*   \t\t\t62: R_PPC_ADDR16_HA\t@332 */\n/*     64:\tstw     r7,40(r1) */\n/*     68:\tlis     r6,0 */\n/*   \t\t\t6a: R_PPC_ADDR16_HA\t@329 */\n/*     6c:\tlfd     f2,0(r5) */\n/*   \t\t\t6e: R_PPC_ADDR16_LO\t@334 */\n/*     70:\taddi    r5,r6,0 */\n/*   \t\t\t72: R_PPC_ADDR16_LO\t@329 */\n/*     74:\tlfd     f0,40(r1) */\n/*     78:\tlis     r6,0 */\n/*   \t\t\t7a: R_PPC_ADDR16_HA\t@327 */\n/*     7c:\tlfs     f1,0(r5) */\n/*     80:\tlis     r5,0 */\n/*   \t\t\t82: R_PPC_ADDR16_HA\t@328 */\n/*     84:\tfsubs   f0,f0,f2 */\n/*     88:\tstw     r8,36(r1) */\n/*     8c:\tlfd     f4,0(r9) */\n/*   \t\t\t8e: R_PPC_ADDR16_LO\t@332 */\n/*     90:\tstw     r7,32(r1) */\n/*     94:\tfmuls   f1,f1,f0 */\n/*     98:\tlfd     f3,32(r1) */\n/*     9c:\tstw     r0,52(r1) */\n/*     a0:\tfsubs   f3,f3,f4 */\n/*     a4:\tlfs     f4,0(r6) */\n/*   \t\t\ta6: R_PPC_ADDR16_LO\t@327 */\n/*     a8:\tstw     r7,48(r1) */\n/*     ac:\tlfd     f0,48(r1) */\n/*     b0:\tfmuls   f3,f4,f3 */\n/*     b4:\tfsubs   f0,f0,f2 */\n/*     b8:\tlfs     f2,0(r5) */\n/*   \t\t\tba: R_PPC_ADDR16_LO\t@328 */\n/*     bc:\tfadds   f0,f1,f0 */\n/*     c0:\tfsubs   f1,f5,f3 */\n/*     c4:\tfmuls   f0,f2,f0 */\n/*     c8:\tstfs    f1,16(r1) */\n/*     cc:\tfsubs   f0,f1,f0 */\n/*     d0:\tstfs    f0,16(r1) */\n/*     d4:\tb       f8 <eNight15Moon_GetNowMoonPos+0xf8> */\n/*     d8:\tcmplwi  r6,18 */\n/*     dc:\tbge-    e8 <eNight15Moon_GetNowMoonPos+0xe8> */\n/*     e0:\tstfs    f5,16(r1) */\n/*     e4:\tb       f8 <eNight15Moon_GetNowMoonPos+0xf8> */\n/*     e8:\tlis     r5,0 */\n/*   \t\t\tea: R_PPC_ADDR16_HA\t@326 */\n/*     ec:\tlfs     f0,0(r5) */\n/*   \t\t\tee: R_PPC_ADDR16_LO\t@326 */\n/*     f0:\tfsubs   f0,f1,f0 */\n/*     f4:\tstfs    f0,16(r1) */\n/*     f8:\tlfs     f0,4(r4) */\n/*     fc:\tlfs     f1,8(r4) */\n/*    100:\tstfs    f0,20(r1) */\n/*    104:\tlwz     r0,16(r1) */\n/*    108:\tstfs    f1,24(r1) */\n/*    10c:\tlwz     r4,20(r1) */\n/*    110:\tstw     r0,0(r3) */\n/*    114:\tlwz     r0,24(r1) */\n/*    118:\tstw     r4,4(r3) */\n/*    11c:\tstw     r0,8(r3) */\n/*    120:\taddi    r1,r1,64 */\n/*    124:\tblr */\nvoid eNight15Moon_GetNowMoonPos(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'eNight15Moon_GetNowMoonPos': 'lfd' at 0x6c reads the anonymous constant pool entry '@334', as a double, and a double literal read out of read-only data is not built\");\n}\n",
+        "source": "/* asmlift could not decompile 'eNight15Moon_GetNowMoonPos' — lift: cannot lift 'eNight15Moon_GetNowMoonPos': a float reaches the integer file or memory (a compare, a conversion or a store), or one enters it as no float op's result (a load, a call), and then whether it returns f1, r3 or nothing is not decided by the bytes — neither holds a value computed only to be returned, and no declaration of its own says */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <eNight15Moon_GetNowMoonPos>: */\n/*      0:\tlis     r5,0 */\n/*   \t\t\t2: R_PPC_ADDR16_HA\tcommon_data */\n/*      4:\tstwu    r1,-64(r1) */\n/*      8:\taddi    r5,r5,0 */\n/*   \t\t\ta: R_PPC_ADDR16_LO\tcommon_data */\n/*      c:\tlis     r6,0 */\n/*   \t\t\te: R_PPC_ADDR16_HA\t@326 */\n/*     10:\taddis   r5,r5,2 */\n/*     14:\tlfs     f1,0(r4) */\n/*     18:\tlwz     r0,24864(r5) */\n/*     1c:\tlfs     f0,0(r6) */\n/*   \t\t\t1e: R_PPC_ADDR16_LO\t@326 */\n/*     20:\tstw     r0,8(r1) */\n/*     24:\tlwz     r0,24868(r5) */\n/*     28:\tfadds   f5,f0,f1 */\n/*     2c:\tlbz     r6,10(r1) */\n/*     30:\tstw     r0,12(r1) */\n/*     34:\tcmplwi  r6,18 */\n/*     38:\tblt-    d8 <eNight15Moon_GetNowMoonPos+0xd8> */\n/*     3c:\tcmplwi  r6,21 */\n/*     40:\tbge-    d8 <eNight15Moon_GetNowMoonPos+0xd8> */\n/*     44:\tlbz     r0,9(r1) */\n/*     48:\tlis     r7,17200 */\n/*     4c:\tlis     r5,0 */\n/*   \t\t\t4e: R_PPC_ADDR16_HA\t@334 */\n/*     50:\taddi    r6,r6,-18 */\n/*     54:\tstw     r0,44(r1) */\n/*     58:\txoris   r8,r6,32768 */\n/*     5c:\tlbz     r0,8(r1) */\n/*     60:\tlis     r9,0 */\n/*   \t\t\t62: R_PPC_ADDR16_HA\t@332 */\n/*     64:\tstw     r7,40(r1) */\n/*     68:\tlis     r6,0 */\n/*   \t\t\t6a: R_PPC_ADDR16_HA\t@329 */\n/*     6c:\tlfd     f2,0(r5) */\n/*   \t\t\t6e: R_PPC_ADDR16_LO\t@334 */\n/*     70:\taddi    r5,r6,0 */\n/*   \t\t\t72: R_PPC_ADDR16_LO\t@329 */\n/*     74:\tlfd     f0,40(r1) */\n/*     78:\tlis     r6,0 */\n/*   \t\t\t7a: R_PPC_ADDR16_HA\t@327 */\n/*     7c:\tlfs     f1,0(r5) */\n/*     80:\tlis     r5,0 */\n/*   \t\t\t82: R_PPC_ADDR16_HA\t@328 */\n/*     84:\tfsubs   f0,f0,f2 */\n/*     88:\tstw     r8,36(r1) */\n/*     8c:\tlfd     f4,0(r9) */\n/*   \t\t\t8e: R_PPC_ADDR16_LO\t@332 */\n/*     90:\tstw     r7,32(r1) */\n/*     94:\tfmuls   f1,f1,f0 */\n/*     98:\tlfd     f3,32(r1) */\n/*     9c:\tstw     r0,52(r1) */\n/*     a0:\tfsubs   f3,f3,f4 */\n/*     a4:\tlfs     f4,0(r6) */\n/*   \t\t\ta6: R_PPC_ADDR16_LO\t@327 */\n/*     a8:\tstw     r7,48(r1) */\n/*     ac:\tlfd     f0,48(r1) */\n/*     b0:\tfmuls   f3,f4,f3 */\n/*     b4:\tfsubs   f0,f0,f2 */\n/*     b8:\tlfs     f2,0(r5) */\n/*   \t\t\tba: R_PPC_ADDR16_LO\t@328 */\n/*     bc:\tfadds   f0,f1,f0 */\n/*     c0:\tfsubs   f1,f5,f3 */\n/*     c4:\tfmuls   f0,f2,f0 */\n/*     c8:\tstfs    f1,16(r1) */\n/*     cc:\tfsubs   f0,f1,f0 */\n/*     d0:\tstfs    f0,16(r1) */\n/*     d4:\tb       f8 <eNight15Moon_GetNowMoonPos+0xf8> */\n/*     d8:\tcmplwi  r6,18 */\n/*     dc:\tbge-    e8 <eNight15Moon_GetNowMoonPos+0xe8> */\n/*     e0:\tstfs    f5,16(r1) */\n/*     e4:\tb       f8 <eNight15Moon_GetNowMoonPos+0xf8> */\n/*     e8:\tlis     r5,0 */\n/*   \t\t\tea: R_PPC_ADDR16_HA\t@326 */\n/*     ec:\tlfs     f0,0(r5) */\n/*   \t\t\tee: R_PPC_ADDR16_LO\t@326 */\n/*     f0:\tfsubs   f0,f1,f0 */\n/*     f4:\tstfs    f0,16(r1) */\n/*     f8:\tlfs     f0,4(r4) */\n/*     fc:\tlfs     f1,8(r4) */\n/*    100:\tstfs    f0,20(r1) */\n/*    104:\tlwz     r0,16(r1) */\n/*    108:\tstfs    f1,24(r1) */\n/*    10c:\tlwz     r4,20(r1) */\n/*    110:\tstw     r0,0(r3) */\n/*    114:\tlwz     r0,24(r1) */\n/*    118:\tstw     r4,4(r3) */\n/*    11c:\tstw     r0,8(r3) */\n/*    120:\taddi    r1,r1,64 */\n/*    124:\tblr */\nvoid eNight15Moon_GetNowMoonPos(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'eNight15Moon_GetNowMoonPos': a float reaches the integer file or memory (a compare, a conversion or a store), or one enters it as no float op's result (a load, a call), and then whether it returns f1, r3 or nothing is not decided by the bytes — neither holds a value computed only to be returned, and no declaration of its own says\");\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
@@ -2595,7 +2671,7 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'eNight15Moon_GetNowMoonPos': 'lfd' at 0x6c reads the anonymous constant pool entry '@334', as a double, and a double literal read out of read-only data is not built"
+          "lift: cannot lift 'eNight15Moon_GetNowMoonPos': a float reaches the integer file or memory (a compare, a conversion or a store), or one enters it as no float op's result (a load, a call), and then whether i"
         ]
       },
       "m2c": {
@@ -2740,7 +2816,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.27,
+        "rankSeconds": 0.19,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "struct Struct0 { u16 field_0; s32 field_4; s32 field_8; };\nvoid evw_anime_colreg_manual(s32 *a0, u32 a1, struct Struct0 *a2) {\n    u32 v0;\n    u32 v1;\n    v0 = a0[2084];\n    v1 = a2->field_0;\n    evw_color_set((void *)a0, a1, (void *)(a2->field_4 + v0 % v1 * 5), (void *)(a2->field_8 + (v0 % v1 << 2)));\n}\n",
@@ -3073,7 +3149,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.36,
+        "rankSeconds": 0.19,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 lbRk_SeirekiDays(u32 a0, u32 a1) {\n    static u8 t_seiyo_days_tbl[26] = {\n        0, 0x1f, 0x1c, 0x1f, 0x1e, 0x1f, 0x1e, 0x1f,\n        0x1f, 0x1e, 0x1f, 0x1e, 0x1f, 0, 0x1f, 0x1d,\n        0x1f, 0x1e, 0x1f, 0x1e, 0x1f, 0x1f, 0x1e, 0x1f,\n        0x1e, 0x1f,\n    };\n    s32 v0;\n    v0 = 0;\n    if (((a0 << 30) - (a0 >> 31) << 2 | (a0 << 30) - (a0 >> 31) >> 30) + (a0 >> 31) == 0) v0 = 1;\n    return t_seiyo_days_tbl[v0 * 13 + a1];\n}\n",
@@ -3608,7 +3684,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 14.7,
+        "rankSeconds": 0.13,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "float Math3DLengthPlaneAndPos(float nox, float noy, float noz, float odist, u32 pl) {\n    return (float)(double)__fabsf(Math3DSignedLengthPlaneAndPos(nox, noy, noz, odist, (void *)pl));\n}\n",
@@ -3773,16 +3849,16 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'Matrix_MtxtoMtxF' — lift: cannot lift 'Matrix_MtxtoMtxF': 'lfd' at 0x28 reads the anonymous constant pool entry '@91', as a double, and a double literal read out of read-only data is not built */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <Matrix_MtxtoMtxF>: */\n/*      0:\tstwu    r1,-144(r1) */\n/*      4:\tlis     r0,17200 */\n/*      8:\tlis     r5,0 */\n/*   \t\t\ta: R_PPC_ADDR16_HA\t@91 */\n/*      c:\tlhz     r8,0(r3) */\n/*     10:\taddi    r6,r5,0 */\n/*   \t\t\t12: R_PPC_ADDR16_LO\t@91 */\n/*     14:\tlhz     r7,32(r3) */\n/*     18:\tlis     r5,0 */\n/*   \t\t\t1a: R_PPC_ADDR16_HA\t@89 */\n/*     1c:\trlwimi  r7,r8,16,0,15 */\n/*     20:\tstw     r0,8(r1) */\n/*     24:\taddi    r8,r5,0 */\n/*   \t\t\t26: R_PPC_ADDR16_LO\t@89 */\n/*     28:\tlfd     f0,0(r6) */\n/*     2c:\txoris   r5,r7,32768 */\n/*     30:\tlfd     f1,0(r8) */\n/*     34:\tstw     r5,12(r1) */\n/*     38:\tlfd     f2,8(r1) */\n/*     3c:\tstw     r0,16(r1) */\n/*     40:\tfsub    f2,f2,f0 */\n/*     44:\tstw     r0,24(r1) */\n/*     48:\tfmul    f2,f1,f2 */\n/*     4c:\tstw     r0,32(r1) */\n/*     50:\tstw     r0,40(r1) */\n/*     54:\tfrsp    f2,f2 */\n/*     58:\tstw     r0,48(r1) */\n/*     5c:\tstfs    f2,0(r4) */\n/*     60:\tlhz     r6,2(r3) */\n/*     64:\tlhz     r5,34(r3) */\n/*     68:\trlwimi  r5,r6,16,0,15 */\n/*     6c:\txoris   r5,r5,32768 */\n/*     70:\tstw     r5,20(r1) */\n/*     74:\tlfd     f2,16(r1) */\n/*     78:\tfsub    f2,f2,f0 */\n/*     7c:\tfmul    f2,f1,f2 */\n/*     80:\tfrsp    f2,f2 */\n/*     84:\tstfs    f2,4(r4) */\n/*     88:\tlhz     r6,4(r3) */\n/*     8c:\tlhz     r5,36(r3) */\n/*     90:\trlwimi  r5,r6,16,0,15 */\n/*     94:\txoris   r5,r5,32768 */\n/*     98:\tstw     r5,28(r1) */\n/*     9c:\tlfd     f2,24(r1) */\n/*     a0:\tfsub    f2,f2,f0 */\n/*     a4:\tfmul    f2,f1,f2 */\n/*     a8:\tfrsp    f2,f2 */\n/*     ac:\tstfs    f2,8(r4) */\n/*     b0:\tlhz     r6,6(r3) */\n/*     b4:\tlhz     r5,38(r3) */\n/*     b8:\trlwimi  r5,r6,16,0,15 */\n/*     bc:\txoris   r5,r5,32768 */\n/*     c0:\tstw     r5,36(r1) */\n/*     c4:\tlfd     f2,32(r1) */\n/*     c8:\tfsub    f2,f2,f0 */\n/*     cc:\tfmul    f2,f1,f2 */\n/*     d0:\tfrsp    f2,f2 */\n/*     d4:\tstfs    f2,12(r4) */\n/*     d8:\tlhz     r6,8(r3) */\n/*     dc:\tlhz     r5,40(r3) */\n/*     e0:\trlwimi  r5,r6,16,0,15 */\n/*     e4:\txoris   r5,r5,32768 */\n/*     e8:\tstw     r5,44(r1) */\n/*     ec:\tlfd     f2,40(r1) */\n/*     f0:\tfsub    f2,f2,f0 */\n/*     f4:\tfmul    f2,f1,f2 */\n/*     f8:\tfrsp    f2,f2 */\n/*     fc:\tstfs    f2,16(r4) */\n/*    100:\tlhz     r6,10(r3) */\n/*    104:\tlhz     r5,42(r3) */\n/*    108:\trlwimi  r5,r6,16,0,15 */\n/*    10c:\txoris   r5,r5,32768 */\n/*    110:\tstw     r5,52(r1) */\n/*    114:\tlfd     f2,48(r1) */\n/*    118:\tfsub    f2,f2,f0 */\n/*    11c:\tfmul    f2,f1,f2 */\n/*    120:\tfrsp    f2,f2 */\n/*    124:\tstfs    f2,20(r4) */\n/*    128:\tlhz     r6,12(r3) */\n/*    12c:\tlhz     r5,44(r3) */\n/*    130:\trlwimi  r5,r6,16,0,15 */\n/*    134:\tstw     r0,56(r1) */\n/*    138:\txoris   r5,r5,32768 */\n/*    13c:\tstw     r5,60(r1) */\n/*    140:\tlfd     f2,56(r1) */\n/*    144:\tstw     r0,64(r1) */\n/*    148:\tfsub    f2,f2,f0 */\n/*    14c:\tstw     r0,72(r1) */\n/*    150:\tfmul    f2,f1,f2 */\n/*    154:\tstw     r0,80(r1) */\n/*    158:\tstw     r0,88(r1) */\n/*    15c:\tfrsp    f2,f2 */\n/*    160:\tstw     r0,96(r1) */\n/*    164:\tstfs    f2,24(r4) */\n/*    168:\tlhz     r6,14(r3) */\n/*    16c:\tlhz     r5,46(r3) */\n/*    170:\trlwimi  r5,r6,16,0,15 */\n/*    174:\txoris   r5,r5,32768 */\n/*    178:\tstw     r5,68(r1) */\n/*    17c:\tlfd     f2,64(r1) */\n/*    180:\tfsub    f2,f2,f0 */\n/*    184:\tfmul    f2,f1,f2 */\n/*    188:\tfrsp    f2,f2 */\n/*    18c:\tstfs    f2,28(r4) */\n/*    190:\tlhz     r6,16(r3) */\n/*    194:\tlhz     r5,48(r3) */\n/*    198:\trlwimi  r5,r6,16,0,15 */\n/*    19c:\txoris   r5,r5,32768 */\n/*    1a0:\tstw     r5,76(r1) */\n/*    1a4:\tlfd     f2,72(r1) */\n/*    1a8:\tfsub    f2,f2,f0 */\n/*    1ac:\tfmul    f2,f1,f2 */\n/*    1b0:\tfrsp    f2,f2 */\n/*    1b4:\tstfs    f2,32(r4) */\n/*    1b8:\tlhz     r6,18(r3) */\n/*    1bc:\tlhz     r5,50(r3) */\n/*    1c0:\trlwimi  r5,r6,16,0,15 */\n/*    1c4:\txoris   r5,r5,32768 */\n/*    1c8:\tstw     r5,84(r1) */\n/*    1cc:\tlfd     f2,80(r1) */\n/*    1d0:\tfsub    f2,f2,f0 */\n/*    1d4:\tfmul    f2,f1,f2 */\n/*    1d8:\tfrsp    f2,f2 */\n/*    1dc:\tstfs    f2,36(r4) */\n/*    1e0:\tlhz     r6,20(r3) */\n/*    1e4:\tlhz     r5,52(r3) */\n/*    1e8:\trlwimi  r5,r6,16,0,15 */\n/*    1ec:\txoris   r5,r5,32768 */\n/*    1f0:\tstw     r5,92(r1) */\n/*    1f4:\tlfd     f2,88(r1) */\n/*    1f8:\tfsub    f2,f2,f0 */\n/*    1fc:\tfmul    f2,f1,f2 */\n/*    200:\tfrsp    f2,f2 */\n/*    204:\tstfs    f2,40(r4) */\n/*    208:\tlhz     r6,22(r3) */\n/*    20c:\tlhz     r5,54(r3) */\n/*    210:\trlwimi  r5,r6,16,0,15 */\n/*    214:\txoris   r5,r5,32768 */\n/*    218:\tstw     r5,100(r1) */\n/*    21c:\tlfd     f2,96(r1) */\n/*    220:\tfsub    f2,f2,f0 */\n/*    224:\tfmul    f2,f1,f2 */\n/*    228:\tfrsp    f2,f2 */\n/*    22c:\tstfs    f2,44(r4) */\n/*    230:\tlhz     r6,24(r3) */\n/*    234:\tlhz     r5,56(r3) */\n/*    238:\trlwimi  r5,r6,16,0,15 */\n/*    23c:\tstw     r0,104(r1) */\n/*    240:\txoris   r5,r5,32768 */\n/*    244:\tstw     r5,108(r1) */\n/*    248:\tlfd     f2,104(r1) */\n/*    24c:\tstw     r0,112(r1) */\n/*    250:\tfsub    f2,f2,f0 */\n/*    254:\tstw     r0,120(r1) */\n/*    258:\tfmul    f2,f1,f2 */\n/*    25c:\tstw     r0,128(r1) */\n/*    260:\tfrsp    f2,f2 */\n/*    264:\tstfs    f2,48(r4) */\n/*    268:\tlhz     r5,26(r3) */\n/*    26c:\tlhz     r0,58(r3) */\n/*    270:\trlwimi  r0,r5,16,0,15 */\n/*    274:\txoris   r0,r0,32768 */\n/*    278:\tstw     r0,116(r1) */\n/*    27c:\tlfd     f2,112(r1) */\n/*    280:\tfsub    f2,f2,f0 */\n/*    284:\tfmul    f2,f1,f2 */\n/*    288:\tfrsp    f2,f2 */\n/*    28c:\tstfs    f2,52(r4) */\n/*    290:\tlhz     r5,28(r3) */\n/*    294:\tlhz     r0,60(r3) */\n/*    298:\trlwimi  r0,r5,16,0,15 */\n/*    29c:\txoris   r0,r0,32768 */\n/*    2a0:\tstw     r0,124(r1) */\n/*    2a4:\tlfd     f2,120(r1) */\n/*    2a8:\tfsub    f2,f2,f0 */\n/*    2ac:\tfmul    f2,f1,f2 */\n/*    2b0:\tfrsp    f2,f2 */\n/*    2b4:\tstfs    f2,56(r4) */\n/*    2b8:\tlhz     r5,30(r3) */\n/*    2bc:\tlhz     r0,62(r3) */\n/*    2c0:\trlwimi  r0,r5,16,0,15 */\n/*    2c4:\txoris   r0,r0,32768 */\n/*    2c8:\tstw     r0,132(r1) */\n/*    2cc:\tlfd     f2,128(r1) */\n/*    2d0:\tfsub    f0,f2,f0 */\n/*    2d4:\tfmul    f0,f1,f0 */\n/*    2d8:\tfrsp    f0,f0 */\n/*    2dc:\tstfs    f0,60(r4) */\n/*    2e0:\taddi    r1,r1,144 */\n/*    2e4:\tblr */\nvoid Matrix_MtxtoMtxF(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'Matrix_MtxtoMtxF': 'lfd' at 0x28 reads the anonymous constant pool entry '@91', as a double, and a double literal read out of read-only data is not built\");\n}\n",
+        "source": "void Matrix_MtxtoMtxF(u16 *src, float *dest) {\n    s32 v0;\n    s32 v1;\n    s32 v2;\n    s32 v3;\n    s32 v4;\n    s32 v5;\n    s32 v6;\n    s32 v7;\n    s32 v8;\n    s32 v9;\n    s32 v10;\n    s32 v11;\n    s32 v12;\n    s32 v13;\n    s32 v14;\n    s32 v15;\n    v0 = src[0];\n    dest[0] = (float)(0.0000152587890625 * (double)(s32)ASMLIFT_ERROR(\"unmodelled instruction 'rlwimi'\", v0));\n    v1 = src[1];\n    dest[1] = (float)(0.0000152587890625 * (double)(s32)ASMLIFT_ERROR(\"unmodelled instruction 'rlwimi'\", v1));\n    v2 = src[2];\n    dest[2] = (float)(0.0000152587890625 * (double)(s32)ASMLIFT_ERROR(\"unmodelled instruction 'rlwimi'\", v2));\n    v3 = src[3];\n    dest[3] = (float)(0.0000152587890625 * (double)(s32)ASMLIFT_ERROR(\"unmodelled instruction 'rlwimi'\", v3));\n    v4 = src[4];\n    dest[4] = (float)(0.0000152587890625 * (double)(s32)ASMLIFT_ERROR(\"unmodelled instruction 'rlwimi'\", v4));\n    v5 = src[5];\n    dest[5] = (float)(0.0000152587890625 * (double)(s32)ASMLIFT_ERROR(\"unmodelled instruction 'rlwimi'\", v5));\n    v6 = src[6];\n    dest[6] = (float)(0.0000152587890625 * (double)(s32)ASMLIFT_ERROR(\"unmodelled instruction 'rlwimi'\", v6));\n    v7 = src[7];\n    dest[7] = (float)(0.0000152587890625 * (double)(s32)ASMLIFT_ERROR(\"unmodelled instruction 'rlwimi'\", v7));\n    v8 = src[8];\n    dest[8] = (float)(0.0000152587890625 * (double)(s32)ASMLIFT_ERROR(\"unmodelled instruction 'rlwimi'\", v8));\n    v9 = src[9];\n    dest[9] = (float)(0.0000152587890625 * (double)(s32)ASMLIFT_ERROR(\"unmodelled instruction 'rlwimi'\", v9));\n    v10 = src[10];\n    dest[10] = (float)(0.0000152587890625 * (double)(s32)ASMLIFT_ERROR(\"unmodelled instruction 'rlwimi'\", v10));\n    v11 = src[11];\n    dest[11] = (float)(0.0000152587890625 * (double)(s32)ASMLIFT_ERROR(\"unmodelled instruction 'rlwimi'\", v11));\n    v12 = src[12];\n    dest[12] = (float)(0.0000152587890625 * (double)(s32)ASMLIFT_ERROR(\"unmodelled instruction 'rlwimi'\", v12));\n    v13 = src[13];\n    dest[13] = (float)(0.0000152587890625 * (double)(s32)ASMLIFT_ERROR(\"unmodelled instruction 'rlwimi'\", v13));\n    v14 = src[14];\n    dest[14] = (float)(0.0000152587890625 * (double)(s32)ASMLIFT_ERROR(\"unmodelled instruction 'rlwimi'\", v14));\n    v15 = src[15];\n    dest[15] = (float)(0.0000152587890625 * (double)(s32)ASMLIFT_ERROR(\"unmodelled instruction 'rlwimi'\", v15));\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
         "quality": {
-          "score": 88,
-          "lines": 198,
+          "score": 38,
+          "lines": 50,
           "gotos": 0,
-          "casts": 1,
-          "unkGlue": 1,
+          "casts": 48,
+          "unkGlue": 16,
           "rawMem": 0,
           "addrDeref": 0,
           "habits": {
@@ -3803,7 +3879,22 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'Matrix_MtxtoMtxF': 'lfd' at 0x28 reads the anonymous constant pool entry '@91', as a double, and a double literal read out of read-only data is not built"
+          "structure: unmodelled instruction 'rlwimi'",
+          "structure: unmodelled instruction 'rlwimi'",
+          "structure: unmodelled instruction 'rlwimi'",
+          "structure: unmodelled instruction 'rlwimi'",
+          "structure: unmodelled instruction 'rlwimi'",
+          "structure: unmodelled instruction 'rlwimi'",
+          "structure: unmodelled instruction 'rlwimi'",
+          "structure: unmodelled instruction 'rlwimi'",
+          "structure: unmodelled instruction 'rlwimi'",
+          "structure: unmodelled instruction 'rlwimi'",
+          "structure: unmodelled instruction 'rlwimi'",
+          "structure: unmodelled instruction 'rlwimi'",
+          "structure: unmodelled instruction 'rlwimi'",
+          "structure: unmodelled instruction 'rlwimi'",
+          "structure: unmodelled instruction 'rlwimi'",
+          "structure: unmodelled instruction 'rlwimi'"
         ]
       },
       "m2c": {
@@ -3925,7 +4016,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.32,
+        "rankSeconds": 0.2,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "u32 mBGM_check_ignore_collect_insects_volume(u32 a0) {\n    return (a0 & 0xff) == 40;\n}\n",
@@ -4129,7 +4220,7 @@
             "candidates": 6
           }
         },
-        "rankSeconds": 1.75,
+        "rankSeconds": 1.07,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void mCD_set_number_str(u8 *a0, u32 a1) {\n    s32 v3;\n    s32 v2;\n    s32 j;\n    s32 v0;\n    s32 v1;\n    s32 i;\n    u8 sp8[28];\n    bzero((void *)sp8, 12);\n    v0 = a1 & 0xff;\n    v1 = 0;\n    for (i = 3; i != 0; i--) {\n        *(s32 *)((u32)sp8 + v1) = v0 % 10;\n        v0 = v0 / 10;\n        v1 += 4;\n    }\n    v2 = 0;\n    v3 = 8;\n    for (j = 2; j != 0; j--) {\n        if (*(s32 *)((u32)sp8 + v3) > 0 || v2 == 1) {\n            *a0 = *(s32 *)((u32)sp8 + v3) + 48;\n            v2 = 1;\n            a0++;\n        }\n        v3 += -4;\n    }\n    *a0 = *(s32 *)sp8 + 48;\n}\n",
@@ -4295,7 +4386,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.23,
+        "rankSeconds": 0.17,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 mCO_pat_idx_to_idx(s32 a0) {\n    return (a0 + -8) % 12;\n}\n",
@@ -4709,7 +4800,7 @@
             "candidates": 576
           }
         },
-        "rankSeconds": 49.84,
+        "rankSeconds": 38.7,
         "symbolsUsed": [
           {
             "name": "debug_mode"
@@ -4883,17 +4974,56 @@
       "asmlift": {
         "decompiler": "asmlift",
         "symbolMap": true,
-        "outcome": "declined",
-        "source": "/* asmlift could not decompile 'mEnv_ChangeRGBLight' — lift: cannot lift 'mEnv_ChangeRGBLight': 'lfd' at 0x20 reads the anonymous constant pool entry '@353', as a double, and a double literal read out of read-only data is not built */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <mEnv_ChangeRGBLight>: */\n/*      0:\tlis     r8,0 */\n/*   \t\t\t2: R_PPC_ADDR16_HA\tl_mEnv_electric_light */\n/*      4:\tstwu    r1,-64(r1) */\n/*      8:\taddi    r10,r8,0 */\n/*   \t\t\ta: R_PPC_ADDR16_LO\tl_mEnv_electric_light */\n/*      c:\tlis     r9,0 */\n/*   \t\t\te: R_PPC_ADDR16_HA\t@351 */\n/*     10:\tlfs     f0,0(r9) */\n/*   \t\t\t12: R_PPC_ADDR16_LO\t@351 */\n/*     14:\tlis     r8,0 */\n/*   \t\t\t16: R_PPC_ADDR16_HA\t@353 */\n/*     18:\tlfs     f7,16(r10) */\n/*     1c:\tli      r0,3 */\n/*     20:\tlfd     f6,0(r8) */\n/*   \t\t\t22: R_PPC_ADDR16_LO\t@353 */\n/*     24:\tlis     r9,17200 */\n/*     28:\tfsubs   f8,f0,f7 */\n/*     2c:\tmtctr   r0 */\n/*     30:\tlbz     r8,0(r5) */\n/*     34:\taddi    r5,r5,1 */\n/*     38:\tlbz     r11,0(r4) */\n/*     3c:\taddi    r4,r4,1 */\n/*     40:\tstw     r8,20(r1) */\n/*     44:\tlbz     r10,0(r6) */\n/*     48:\taddi    r6,r6,1 */\n/*     4c:\tstw     r9,16(r1) */\n/*     50:\tlbz     r0,0(r7) */\n/*     54:\taddi    r7,r7,1 */\n/*     58:\tlfd     f0,16(r1) */\n/*     5c:\tstw     r11,28(r1) */\n/*     60:\tfsubs   f4,f0,f6 */\n/*     64:\tstw     r9,24(r1) */\n/*     68:\tlfd     f0,24(r1) */\n/*     6c:\tstw     r0,44(r1) */\n/*     70:\tfsubs   f3,f0,f6 */\n/*     74:\tstw     r9,40(r1) */\n/*     78:\tfsubs   f4,f4,f3 */\n/*     7c:\tlfd     f0,40(r1) */\n/*     80:\tstw     r10,52(r1) */\n/*     84:\tfsubs   f3,f0,f6 */\n/*     88:\tstw     r9,48(r1) */\n/*     8c:\tfmuls   f4,f1,f4 */\n/*     90:\tlfd     f0,48(r1) */\n/*     94:\tstw     r11,12(r1) */\n/*     98:\tfsubs   f0,f0,f6 */\n/*     9c:\tstw     r9,8(r1) */\n/*     a0:\tfsubs   f0,f3,f0 */\n/*     a4:\tlfd     f3,8(r1) */\n/*     a8:\tstw     r10,36(r1) */\n/*     ac:\tfsubs   f5,f3,f6 */\n/*     b0:\tstw     r9,32(r1) */\n/*     b4:\tfmuls   f0,f1,f0 */\n/*     b8:\tlfd     f3,32(r1) */\n/*     bc:\tfadds   f4,f5,f4 */\n/*     c0:\tfsubs   f3,f3,f6 */\n/*     c4:\tfmuls   f4,f2,f4 */\n/*     c8:\tfadds   f0,f3,f0 */\n/*     cc:\tfmuls   f3,f7,f4 */\n/*     d0:\tfmuls   f0,f2,f0 */\n/*     d4:\tfmuls   f0,f8,f0 */\n/*     d8:\tfadds   f0,f3,f0 */\n/*     dc:\tfctiwz  f0,f0 */\n/*     e0:\tstfd    f0,56(r1) */\n/*     e4:\tlwz     r0,60(r1) */\n/*     e8:\tstb     r0,0(r3) */\n/*     ec:\taddi    r3,r3,1 */\n/*     f0:\tbdnz+   30 <mEnv_ChangeRGBLight+0x30> */\n/*     f4:\taddi    r1,r1,64 */\n/*     f8:\tblr */\nvoid mEnv_ChangeRGBLight(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'mEnv_ChangeRGBLight': 'lfd' at 0x20 reads the anonymous constant pool entry '@353', as a double, and a double literal read out of read-only data is not built\");\n}\n",
-        "score": null,
-        "maxScore": null,
+        "winnerVariations": [
+          "unsigned",
+          "loop-in-arg",
+          "for-read"
+        ],
+        "fanSize": 8,
+        "fanVariations": {
+          "unsigned": {
+            "candidates": 8
+          },
+          "defsite": {
+            "candidates": 2
+          },
+          "loop-entry": {
+            "candidates": 2
+          },
+          "loop-in-arg": {
+            "candidates": 3
+          },
+          "for-read": {
+            "candidates": 2
+          },
+          "parkfirst": {
+            "candidates": 3
+          }
+        },
+        "rankSeconds": 0.52,
+        "symbolsUsed": [
+          {
+            "name": "l_mEnv_electric_light"
+          }
+        ],
+        "outcome": "nonmatch",
+        "source": "void mEnv_ChangeRGBLight(u8 *a0, u8 *a1, u8 *a2, u8 *a3, u8 *a4, float a5, float a6) {\n    float v0;\n    float v1;\n    float v2;\n    float v3;\n    float v4;\n    s32 i;\n    v0 = ((float *)&l_mEnv_electric_light)[4];\n    for (i = 3; i != 0; i--) {\n        v1 = a5 * ((float)(u32)*a2 - (float)(u32)*a1);\n        v2 = a5 * ((float)(u32)*a4 - (float)(u32)*a3);\n        v3 = v0 * (a6 * ((float)(u32)*a1 + v1));\n        v4 = (1.0f - v0) * (a6 * ((float)(u32)*a3 + v2));\n        *a0 = (s32)(v3 + v4);\n        a2++;\n        a1++;\n        a3++;\n        a4++;\n        a0++;\n    }\n}\n",
+        "score": 4,
+        "maxScore": 63,
         "compileErrors": null,
+        "breakdown": {
+          "insert": 0,
+          "delete": 0,
+          "replace": 0,
+          "opMismatch": 0,
+          "argMismatch": 4
+        },
         "quality": {
           "score": 88,
-          "lines": 77,
+          "lines": 21,
           "gotos": 0,
-          "casts": 1,
-          "unkGlue": 1,
+          "casts": 14,
+          "unkGlue": 0,
           "rawMem": 0,
           "addrDeref": 0,
           "habits": {
@@ -4909,13 +5039,10 @@
             "callNeZero": 0,
             "localGaps": 0,
             "unusedLocals": 0,
-            "placeholderParams": 0,
+            "placeholderParams": 7,
             "genericCounters": 0
           }
-        },
-        "errorMarkers": [
-          "lift: cannot lift 'mEnv_ChangeRGBLight': 'lfd' at 0x20 reads the anonymous constant pool entry '@353', as a double, and a double literal read out of read-only data is not built"
-        ]
+        }
       },
       "m2c": {
         "decompiler": "m2c",
@@ -4958,16 +5085,16 @@
         }
       },
       "gapSize": {
-        "decompiler": "m2c",
-        "score": 46,
-        "maxScore": 70,
-        "ratio": 0.6571428571428571,
+        "decompiler": "asmlift",
+        "score": 4,
+        "maxScore": 63,
+        "ratio": 0.06349206349206349,
         "kinds": {
-          "insert": 7,
-          "delete": 5,
-          "replace": 3,
-          "opMismatch": 1,
-          "argMismatch": 30
+          "insert": 0,
+          "delete": 0,
+          "replace": 0,
+          "opMismatch": 0,
+          "argMismatch": 4
         }
       },
       "scripts": {
@@ -5068,7 +5195,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.43,
+        "rankSeconds": 0.24,
         "symbolsUsed": [
           {
             "name": "event_today"
@@ -5239,7 +5366,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.26,
+        "rankSeconds": 0.14,
         "symbolsUsed": [
           {
             "name": "g_fdinfo"
@@ -5458,7 +5585,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 2.71,
+        "rankSeconds": 0.64,
         "symbolsUsed": [
           {
             "name": "GBAGetStatus",
@@ -5657,7 +5784,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.23,
+        "rankSeconds": 0.16,
         "symbolsUsed": [
           {
             "name": "mISL_ReturnCheckSum",
@@ -5837,7 +5964,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.17,
+        "rankSeconds": 0.12,
         "symbolsUsed": [
           {
             "name": "l_mEnv_electric_light"
@@ -6015,7 +6142,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.57,
+        "rankSeconds": 0.35,
         "symbolsUsed": [
           {
             "name": "mMck_cmp_sep",
@@ -6212,7 +6339,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 1.34,
+        "rankSeconds": 1.15,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 mMck_strlen(u32 a0, u32 a1) {\n    u8 *v1;\n    s32 v0;\n    s32 v2;\n    if (a1 != 0) {\n        v0 = a1;\n        v1 = (u8 *)(a0 + a1);\n        v2 = a1;\n        while (*v1 == 32) {\n            v0--;\n            v1--;\n            v2--;\n            if (v2 == 0) {\n                a1 = v0;\n                v0 = a1 + -1;\n                return v0 + 1;\n            }\n        }\n        v0--;\n    } else {\n        v0 = a1 + -1;\n    }\n    return v0 + 1;\n}\n",
@@ -6721,7 +6848,7 @@
             "candidates": 8
           }
         },
-        "rankSeconds": 1.02,
+        "rankSeconds": 0.76,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void mPr_SetPossessionItem(s32 *priv, u32 idx, u32 item, u32 cond) {\n    switch (item & 0xffff) {\n        case 9500:\n            item = mPr_DummyPresentToTruePresent(priv, idx, item);\n            cond = 1;\n            break;\n        case 9503:\n            item = 8761;\n            cond = 1;\n            break;\n        case 9504:\n            item = 8762;\n            cond = 1;\n            break;\n        case 9505:\n            item = 8763;\n            cond = 1;\n            break;\n        case 9506:\n            item = 8764;\n            cond = 1;\n            break;\n    }\n    ((u16 *)(s32 *)((u8 *)priv + (idx << 1)))[52] = item;\n    priv[34] = priv[34] & ~(3 << (idx << 1)) | cond << (idx << 1);\n    if (cond == 0) mPr_SetItemCollectBit(item);\n}\n",
@@ -7048,7 +7175,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.16,
+        "rankSeconds": 0.11,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void setScissorView(s32 *view, s32 *screen) {\n    s32 v0;\n    s32 v1;\n    v0 = screen[1];\n    view[1] = screen[0];\n    view[2] = v0;\n    v1 = screen[3];\n    view[3] = screen[2];\n    view[4] = v1;\n    view[70] = view[70] | 2;\n}\n",
@@ -7225,7 +7352,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.25,
+        "rankSeconds": 0.18,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void Skin_Matrix_MulMatrix(float *mfA, float *mfB, float *dest) {\n    float v0;\n    float v1;\n    float v2;\n    float v3;\n    float v4;\n    float v5;\n    float v6;\n    float v7;\n    float v8;\n    float v9;\n    float v10;\n    float v11;\n    float v12;\n    float v13;\n    float v14;\n    float v15;\n    float v16;\n    float v17;\n    float v18;\n    float v19;\n    float v20;\n    float v21;\n    float v22;\n    float v23;\n    float v24;\n    float v25;\n    float v26;\n    float v27;\n    float v28;\n    float v29;\n    float v30;\n    float v31;\n    float v32;\n    float v33;\n    float v34;\n    float v35;\n    float v36;\n    float v37;\n    float v38;\n    float v39;\n    float v40;\n    float v41;\n    float v42;\n    float v43;\n    float v44;\n    float v45;\n    float v46;\n    float v47;\n    float v48;\n    float v49;\n    float v50;\n    float v51;\n    float v52;\n    float v53;\n    float v54;\n    float v55;\n    float v56;\n    float v57;\n    float v58;\n    float v59;\n    float v60;\n    float v61;\n    float v62;\n    float v63;\n    float v64;\n    float v65;\n    float v66;\n    float v67;\n    float v68;\n    float v69;\n    float v70;\n    float v71;\n    float v72;\n    float v73;\n    float v74;\n    float v75;\n    float v76;\n    float v77;\n    float v78;\n    float v79;\n    v0 = mfA[0];\n    v1 = mfA[4];\n    v2 = v0 * mfB[0];\n    v3 = mfA[8];\n    v4 = v1 * mfB[1];\n    v5 = mfA[12];\n    v6 = v3 * mfB[2];\n    v7 = v5 * mfB[3];\n    dest[0] = v7 + (v6 + (v2 + v4));\n    v8 = v0 * mfB[4];\n    v9 = v1 * mfB[5];\n    v10 = v3 * mfB[6];\n    v11 = v5 * mfB[7];\n    dest[4] = v11 + (v10 + (v8 + v9));\n    v12 = v0 * mfB[8];\n    v13 = v1 * mfB[9];\n    v14 = v3 * mfB[10];\n    v15 = v5 * mfB[11];\n    dest[8] = v15 + (v14 + (v12 + v13));\n    v16 = v0 * mfB[12];\n    v17 = v1 * mfB[13];\n    v18 = v3 * mfB[14];\n    v19 = v5 * mfB[15];\n    dest[12] = v19 + (v18 + (v16 + v17));\n    v20 = mfA[1];\n    v21 = mfA[5];\n    v22 = v20 * mfB[0];\n    v23 = mfA[9];\n    v24 = v21 * mfB[1];\n    v25 = mfA[13];\n    v26 = v23 * mfB[2];\n    v27 = v25 * mfB[3];\n    dest[1] = v27 + (v26 + (v22 + v24));\n    v28 = v20 * mfB[4];\n    v29 = v21 * mfB[5];\n    v30 = v23 * mfB[6];\n    v31 = v25 * mfB[7];\n    dest[5] = v31 + (v30 + (v28 + v29));\n    v32 = v20 * mfB[8];\n    v33 = v21 * mfB[9];\n    v34 = v23 * mfB[10];\n    v35 = v25 * mfB[11];\n    dest[9] = v35 + (v34 + (v32 + v33));\n    v36 = v20 * mfB[12];\n    v37 = v21 * mfB[13];\n    v38 = v23 * mfB[14];\n    v39 = v25 * mfB[15];\n    dest[13] = v39 + (v38 + (v36 + v37));\n    v40 = mfA[2];\n    v41 = mfA[6];\n    v42 = v40 * mfB[0];\n    v43 = mfA[10];\n    v44 = v41 * mfB[1];\n    v45 = mfA[14];\n    v46 = v43 * mfB[2];\n    v47 = v45 * mfB[3];\n    dest[2] = v47 + (v46 + (v42 + v44));\n    v48 = v40 * mfB[4];\n    v49 = v41 * mfB[5];\n    v50 = v43 * mfB[6];\n    v51 = v45 * mfB[7];\n    dest[6] = v51 + (v50 + (v48 + v49));\n    v52 = v40 * mfB[8];\n    v53 = v41 * mfB[9];\n    v54 = v43 * mfB[10];\n    v55 = v45 * mfB[11];\n    dest[10] = v55 + (v54 + (v52 + v53));\n    v56 = v40 * mfB[12];\n    v57 = v41 * mfB[13];\n    v58 = v43 * mfB[14];\n    v59 = v45 * mfB[15];\n    dest[14] = v59 + (v58 + (v56 + v57));\n    v60 = mfA[3];\n    v61 = mfA[7];\n    v62 = v60 * mfB[0];\n    v63 = mfA[11];\n    v64 = v61 * mfB[1];\n    v65 = mfA[15];\n    v66 = v63 * mfB[2];\n    v67 = v65 * mfB[3];\n    dest[3] = v67 + (v66 + (v62 + v64));\n    v68 = v60 * mfB[4];\n    v69 = v61 * mfB[5];\n    v70 = v63 * mfB[6];\n    v71 = v65 * mfB[7];\n    dest[7] = v71 + (v70 + (v68 + v69));\n    v72 = v60 * mfB[8];\n    v73 = v61 * mfB[9];\n    v74 = v63 * mfB[10];\n    v75 = v65 * mfB[11];\n    dest[11] = v75 + (v74 + (v72 + v73));\n    v76 = v60 * mfB[12];\n    v77 = v61 * mfB[13];\n    v78 = v63 * mfB[14];\n    v79 = v65 * mfB[15];\n    dest[15] = v79 + (v78 + (v76 + v77));\n}\n",

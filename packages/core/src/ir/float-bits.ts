@@ -35,7 +35,7 @@ export function doubleOf(bits: string): number {
  *
  *  THAT IT READS BACK IS A PREMISE ABOUT THE COMPILER, and the one producer of a literal
  *  (`raise/floathelpers.ts`) runs only where the target states it
- *  (`compilerBehaviors.roundTripsDoubleLiterals`, which cites agbcc's source for it). */
+ *  (`compilerBehaviors.roundTripsDoubleLiterals`, `roundTripsDouble`). */
 export function doubleLiteral(bits: string): string {
   const x = doubleOf(bits);
   if (!Number.isFinite(x)) {
@@ -46,6 +46,18 @@ export function doubleLiteral(bits: string): string {
   }
   const s = String(x);
   return /[.e]/.test(s) ? s : `${s}.0`;
+}
+
+/** Whether a compiler whose `compilerBehaviors.roundTripsDoubleLiterals` is `roundTrips` reads the
+ *  double `bits` back from the literal `doubleLiteral` spells: a finite double where it is `true`, and
+ *  only a normal one or a zero where it is `'normal'` (mwcc reads a denormal back as +0.0, or rejects
+ *  it). Undefined is unmeasured, and reads back nothing. */
+export function roundTripsDouble(roundTrips: true | 'normal' | undefined, bits: string): boolean {
+  const x = doubleOf(bits);
+  if (roundTrips === undefined || !Number.isFinite(x)) {
+    return false;
+  }
+  return roundTrips === true || x === 0 || Math.abs(x) >= 2 ** -1022;
 }
 
 // A SINGLE LITERAL. An `fconst` into an `f32` carries the single's own eight hex digits: the f32

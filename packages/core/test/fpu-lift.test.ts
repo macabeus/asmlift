@@ -1932,11 +1932,12 @@ describe('PowerPC: a float literal read out of the constant pool', () => {
     expect(() => ppc('p', objdump('p', body))).toThrow(POOL_REFUSAL);
   });
 
-  test('a double load of an entry refuses as the double literal it is, which is not built', () => {
-    // mwcc_242_81 pools the `1.0` of `double dadd(double x){return x+1.0;}` and loads it so (compiled)
+  test('a double load of a single entry refuses: the load reads past the entry', () => {
+    // mwcc_242_81 pools the `1.0` of `double dadd(double x){return x+1.0;}` as an 8-byte entry and
+    // loads it so (compiled); here `@5` is the 4-byte `1.0f` (ppc-int-to-float.test.ts reads a double one)
     const dadd = '   0:\tlfd     f0,0(0)\n\t\t\t0: R_PPC_EMB_SDA21\t@5\n   4:\tfadd    f1,f0,f1\n   8:\tblr\n';
     expect(() => ppc('p', objdump('p', dadd))).toThrow(
-      /'lfd' at 0x0 reads the anonymous constant pool entry '@5', as a double, and a double literal read out of read-only data is not built/,
+      /'lfd' at 0x0 reads the anonymous constant pool entry '@5', which is 4 bytes, and the access reads 8/,
     );
   });
 
@@ -2041,17 +2042,54 @@ describe('singleLiteral says why a word is no literal', () => {
 describe('constantLiteral reads a float load of a read-only constant as the literal its bytes spell', () => {
   const MWCC = PPC_MWCC.compilerBehaviors;
   test.each([
-    ['a double load', 8, { bits: '3ff0000000000000' }, /as a double, and a double literal .* is not built/],
-    ['bytes the object does not hand over', 4, { refused: 'lies in .data' }, /^which lies in \.data$/],
-    ['a NaN', 4, { bits: '7fc00000' }, /bits 0x7fc00000 are a NaN or an infinity/],
-  ] as const)('%s refuses', (_what, bytes, read, why) => {
-    const literal = constantLiteral(T.f32(), bytes, read, MWCC);
+    [
+      'a double load in a single function',
+      T.f32(),
+      8,
+      { bits: '3ff0000000000000' },
+      MWCC,
+      /as a double in a function that computes in f32/,
+    ],
+    ['bytes the object does not hand over', T.f32(), 4, { refused: 'lies in .data' }, MWCC, /^which lies in \.data$/],
+    ['a NaN', T.f32(), 4, { bits: '7fc00000' }, MWCC, /bits 0x7fc00000 are a NaN or an infinity/],
+    // mwcc reads a denormal double literal back as +0.0, or rejects it (`roundTripsDoubleLiterals: 'normal'`)
+    [
+      'a denormal double',
+      T.f64(),
+      8,
+      { bits: '000fffffffffffff' },
+      MWCC,
+      /bits 0x000fffffffffffff are a double no C literal/,
+    ],
+    [
+      'an infinite double',
+      T.f64(),
+      8,
+      { bits: 'fff0000000000000' },
+      MWCC,
+      /bits 0xfff0000000000000 are a double no C literal/,
+    ],
+    [
+      'a double on a compiler not measured for it',
+      T.f64(),
+      8,
+      { bits: '3ff0000000000000' },
+      MIPS_IDO.compilerBehaviors,
+      /not measured to read a double literal's spelling back/,
+    ],
+  ] as const)('%s refuses', (_what, fpType, bytes, read, behaviors, why) => {
+    const literal = constantLiteral(fpType, bytes, read, behaviors);
     expect('refused' in literal && literal.refused).toMatch(why);
   });
 
-  test('a single in hand is the fconst of exactly its bits', () => {
-    const literal = constantLiteral(T.f32(), 4, { bits: 'bf800000' }, MWCC);
-    expect('op' in literal && literal.op.attrs.bits).toBe('bf800000');
+  test.each([
+    ['a single', T.f32(), 4, 'bf800000'],
+    ['a double', T.f64(), 8, '3fb999999999999a'],
+    ['the least normal double', T.f64(), 8, '0010000000000000'],
+    ['a negative zero double', T.f64(), 8, '8000000000000000'],
+  ] as const)('%s in hand is the fconst of exactly its bits', (_what, fpType, bytes, bits) => {
+    const literal = constantLiteral(fpType, bytes, { bits }, MWCC);
+    expect('op' in literal && literal.op.attrs.bits).toBe(bits);
   });
 });
 

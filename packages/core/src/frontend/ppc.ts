@@ -40,6 +40,7 @@
 // `mtctr`. NOTE mwcc at -O4 aggressively UNROLLS loops into a `bdnz` main loop + a remainder
 // loop; an unrolled loop recovers as the unrolled form (sound, rarely a match).
 import { ownArgumentWordsOn, separateFileParamsOn } from '../aggregate';
+import { constWord, incomingArgs } from '../ir/bits';
 import {
   Block,
   Fn,
@@ -70,7 +71,7 @@ import type { ContextGlobals } from '../proto-context';
 import { registerSaveRoutineOf } from '../runtime-helpers';
 import type { SymbolMap } from '../symbols';
 import type { TargetDescription } from '../target';
-import { type AsmData, readConstantSymbol, readJumpTable } from './asmdata';
+import { type AsmData, type ConstantBits, readConstantSymbol, readJumpTable } from './asmdata';
 import { type CallDeclarations, type ParamClass, callDeclarations } from './call-plan';
 import type { CalleeBodyReaders } from './callee-body';
 import { type Declarations, computedOnlyToReturn, leftInDiscardRegister, unreadPairHalf } from './dead-reads';
@@ -1272,7 +1273,14 @@ function ppcLoadedWordBound(
  *  pass drops (`l3/dce.ts`) unless its value is a read it keeps (`sp8 = *a0`), so `int v; v = x;`
  *  at -O0,p lifts to an empty body and a `volatile` local's stores are lost with it — no code can
  *  observe that word — and only a store at a runtime index stays one, into the frame array. A dead
- *  local alone draws the area only where one lies inside it. */
+ *  local alone draws the area only where one lies inside it.
+ *
+ *  mwcc puts an int->float conversion's two frame words (`biasedLoad`) wherever its temporaries
+ *  go, inside that span too. A pair only its own accesses touch — word stores to its two words and
+ *  8-byte loads of both, all at the frame's own depth, and no capture taken inside it — is carved
+ *  out of the area (`conversionPairs`) and keeps the slot model, so the conversion reads it. What
+ *  a capture below it reaches is the audit's: an object over a slot refuses there, and so does the
+ *  one object where anything but the slot's own accesses may reach it (`keepAsOneObject`). */
 function measurePpcFrame({
   name,
   blocks,
@@ -1293,7 +1301,7 @@ function measurePpcFrame({
   /** `ppcLoadedWordBound`, the one the lift reads */
   loadedWordBound: (depth: number) => number;
   fail: FrontendRefusal;
-}): { area: FrameRange; size: number; outgoingEnd: number } | null {
+}): { area: FrameRange; size: number; outgoingEnd: number; conversionPairs: readonly number[] } | null {
   const code = blocks.flatMap((b) => [...b.body, ...(b.branch ? [b.branch] : [])]);
   const bls = blocks.flatMap((b) => b.body).filter((ins) => ins.mnemonic === 'bl' && !saveRoutineOf(target, ins));
   const frameReg = target.registerSaveRoutines?.frameReg;
@@ -1309,12 +1317,14 @@ function measurePpcFrame({
   };
   const loadedWords = new Set(
     code.flatMap((ins) => {
-      const at = r1Mem(ins) && /^(lwz|lmw)$/.test(ins.mnemonic) ? entryOff(ins) : undefined;
+      const at = r1Mem(ins) && /^(lwz|lmw|lfd)$/.test(ins.mnemonic) ? entryOff(ins) : undefined;
       return at === undefined
         ? []
         : ins.mnemonic === 'lmw'
           ? [...Array(32 - Number(ins.ops[0].slice(1))).keys()].map((k) => at + 4 * k)
-          : [at];
+          : ins.mnemonic === 'lfd'
+            ? [at, at + 4]
+            : [at];
     }),
   );
   const deadStores =
@@ -1394,7 +1404,66 @@ function measurePpcFrame({
   // takes none past the loaded-word bound of the pushed frame, the most its area can reach.
   const undeclared = bls.some((ins) => calls.declaredParams(ins.reloc?.sym ?? '') === null);
   const outgoingEnd = undeclared ? Math.max(PARAM_AREA_AT, loadedWordBound(-size) + size) : PARAM_AREA_AT;
-  return { area, size, outgoingEnd };
+  return { area, size, outgoingEnd, conversionPairs: conversionPairs(code, area, size, r1At, frameReg) };
+}
+
+/** The bytes an r1 access touches, from its post-push offset: a sub-word's, `lmw`/`stmw`'s run of
+ *  words, a word's; any other, a double's, which overstates no access this frontend lifts. */
+function r1AccessWidth(ins: Instr): number {
+  const m = ins.mnemonic;
+  if (m === 'lmw' || m === 'stmw') {
+    return 4 * (32 - Number(ins.ops[0].slice(1)));
+  }
+  return /^(lbz|stb)/.test(m) ? 1 : /^(lh|sth)/.test(m) ? 2 : /^(lwz|stw|lfs|stfs)$/.test(m) ? 4 : 8;
+}
+
+/** THE CONVERSION PAIRS CARVED OUT OF THE LOCAL AREA (`measurePpcFrame`): the post-push offsets
+ *  `p` of the `lfd`s inside `area`, at the frame's own depth, where both words are stored with a
+ *  `stw`, every r1 access that reaches a byte of `[p, p+8)` is a `stw` to `p` or `p+4` or an `lfd`
+ *  of `p`, and no capture is taken inside it. An `lfd` of words no `stw` here stores reads what a
+ *  callee wrote through a capture below, a member of an object, and stays in the area. An r1 access
+ *  at no known depth may be anywhere, and leaves none. */
+function conversionPairs(
+  code: readonly Instr[],
+  area: FrameRange,
+  size: number,
+  r1At: ReadonlyMap<Instr, number | string>,
+  frameReg: string | undefined,
+): number[] {
+  const accesses: { ins: Instr; at: number; width: number }[] = [];
+  for (const ins of code) {
+    const last = ins.ops[ins.ops.length - 1] ?? '';
+    const mem = last.includes('(') && ins.mnemonic !== 'stwu' ? parseMem(last) : undefined;
+    const capture = takesFrameAddress(ins, frameReg);
+    if ((mem === undefined || mem.base !== 'r1') && !capture) {
+      continue;
+    }
+    const depth = r1At.get(ins);
+    if (typeof depth !== 'number') {
+      return [];
+    }
+    accesses.push(
+      capture
+        ? { ins, at: Number(ins.ops[2]) + depth + size, width: 1 }
+        : { ins, at: mem!.off + depth + size, width: r1AccessWidth(ins) },
+    );
+  }
+  const own = (a: (typeof accesses)[number]) => r1At.get(a.ins) === -size;
+  const starts = new Set(accesses.filter((a) => a.ins.mnemonic === 'lfd' && own(a)).map((a) => a.at));
+  const stored = (at: number) => accesses.some((a) => own(a) && a.ins.mnemonic === 'stw' && a.at === at);
+  return [...starts].filter(
+    (p) =>
+      p >= area.from &&
+      p + 8 <= area.to &&
+      stored(p) &&
+      stored(p + 4) &&
+      accesses.every(
+        (a) =>
+          !landsOnArea({ from: p, to: p + 8 }, a.at, a.width) ||
+          (own(a) &&
+            ((a.ins.mnemonic === 'lfd' && a.at === p) || (a.ins.mnemonic === 'stw' && (a.at === p || a.at === p + 4)))),
+      ),
+  );
 }
 
 /** What a call's lowering on this frontend carries out (`CallLowering`): no pair, no stack word, no
@@ -1748,7 +1817,8 @@ function liftOnce(
   const { irBlocks, readVar, writeVar, paramReg } = ssa;
 
   /** Where an r1 access of `width` bytes at `ins` lies in the local area: its post-push offset, or
-   *  undefined for one outside it. An access across the area's edge refuses: half memory and half
+   *  undefined for one outside it or inside a conversion pair carved out of it
+   *  (`conversionPairs`). An access across the area's edge refuses: half memory and half
    *  slot is neither. `measurePpcFrame` refuses a frame where an access at another depth lands in
    *  the area, so one inside it runs at the frame's own depth. */
   const inLocalArea = (ins: Instr, mem: string, width: number): number | undefined => {
@@ -1757,7 +1827,11 @@ function liftOnce(
       return undefined;
     }
     const at = parseMem(mem).off + depth + frame.size;
-    if (at >= frame.area.to || at + width <= frame.area.from) {
+    if (
+      at >= frame.area.to ||
+      at + width <= frame.area.from ||
+      frame.conversionPairs.some((p) => at >= p && at + width <= p + 8)
+    ) {
       return undefined;
     }
     if (at < frame.area.from || at + width > frame.area.to) {
@@ -1924,21 +1998,47 @@ function liftOnce(
    *  - `pool-address`: the address of an anonymous constant pool entry (`isPoolSym`) plus an addend,
    *    formed by the instruction `at`. Its one consumer is an `lfs` that reads the entry as a
    *    literal (`poolLiteral`); any other use names the entry, which no C source can, and one
-   *    nothing took refuses as well. */
+   *    nothing took refuses as well.
+   *  - `int-biased`: the double an `lfd` reads back from two frame words that hold the bias word
+   *    `hi` and an integer word `lo` (`biasedLoad`): 2^52 plus the word read unsigned. Its one
+   *    consumer is the `fsub`/`fsubs` of the bias that leaves the integer converted
+   *    (`convertBiased`); the double itself is no C value, and one nothing took refuses.
+   *  - `named-bias`: the `fconst` an `lfd` of a NAMED read-only double reads where its 8 bytes are
+   *    an int->float bias (`namedBias`). A dtk tree names every pooled constant `lbl_N`, and a
+   *    named read-only float is otherwise no literal (frontend/fpu.ts `refuseFloatLiteralReads`);
+   *    the bias is, because its one reader, the conversion, takes it out of the C. So it may only be
+   *    the bias a conversion subtracts (`proveBiases`) or read by nothing: any other read refuses as
+   *    the named read-only float it is.
+   *  - `call-clobbered`: what a frame word below r1, or the word 4 bytes above it, holds past the
+   *    `bl` at `addr`: the callee's `stwu` pushes its frame over the words below, and it saves the
+   *    link register to the other. A reload of it refuses (`callClobbered`). */
   type NonValue =
     | { kind: 'frame-address'; off: number | string; addr: number }
     | { kind: 'restored'; reg: string; addr: number }
     | { kind: 'return-address'; addr: number }
     | { kind: 'fctiwz-high'; addr: number }
-    | { kind: 'pool-address'; sym: string; addend: number; at: Instr };
+    | { kind: 'pool-address'; sym: string; addend: number; at: Instr }
+    | { kind: 'int-biased'; hi: Value; lo: Value; addr: number }
+    | { kind: 'named-bias'; sym: string; addr: number }
+    | { kind: 'call-clobbered'; addr: number };
   const NON_VALUE_RULES: Record<NonValue['kind'], { refuseAtRead: boolean; mustBeConsumed: boolean }> = {
     'frame-address': { refuseAtRead: true, mustBeConsumed: true },
     restored: { refuseAtRead: true, mustBeConsumed: false },
     'return-address': { refuseAtRead: false, mustBeConsumed: false },
     'fctiwz-high': { refuseAtRead: true, mustBeConsumed: false },
     'pool-address': { refuseAtRead: true, mustBeConsumed: true },
+    'int-biased': { refuseAtRead: true, mustBeConsumed: true },
+    'named-bias': { refuseAtRead: false, mustBeConsumed: false },
+    'call-clobbered': { refuseAtRead: true, mustBeConsumed: false },
   };
   const nonValues = new Map<Value, NonValue>();
+  /** Each int->float conversion read off its bias (`convertBiased`): the bias word the `lfd` read,
+   *  the integer word beside it, the constant the `fsub` took away, the conversion op and the
+   *  `fsub`. The values may be joins whose incoming values are wired only once every block is
+   *  filled, so the conversion is decided then (`proveBiases`). */
+  const biases: Bias[] = [];
+  /** The words those `lfd`s read: the machine read each, and no op says so (`readWithoutOp`). */
+  const biasWords = new Set<Value>();
   /** The non-values their consumer took (`mustBeConsumed`: a `frame-address` and a `pool-address`). */
   const consumedNonValues = new Set<Value>();
   /** The non-value of kind `k` that `v` stands for, or undefined. */
@@ -1967,6 +2067,25 @@ function liftOnce(
         );
       case 'pool-address':
         return refusePool(nv.at);
+      case 'int-biased':
+        return fail(
+          `cannot lift '${name}': the double the 'lfd' at 0x${nv.addr.toString(16)} reads back from the frame ` +
+            'words an integer was stored to is used other than by the one subtraction of the bias that converts ' +
+            'the integer — not modelled',
+        );
+      case 'named-bias':
+        return fail(
+          `cannot lift '${name}': the 'lfd' at 0x${nv.addr.toString(16)} reads '${nv.sym}', a named read-only ` +
+            'double, and it is used other than as the bias an int->float conversion subtracts — a literal read ' +
+            'from memory by name is not modelled',
+        );
+      case 'call-clobbered':
+        return fail(
+          `cannot lift '${name}': local stack frames not supported — a frame word below r1, or the link ` +
+            "register's save word 4 bytes above it, is " +
+            `reloaded past the 'bl' at 0x${nv.addr.toString(16)}, whose callee pushes its frame and saves its ` +
+            'return address over those words',
+        );
     }
   };
   /** Checked on the finished function, after `finish` pruned the joins nothing reads. */
@@ -2040,6 +2159,43 @@ function liftOnce(
     number,
     { addr: number; mem: string; read: boolean; stored: { v: Value; at: number }[] }
   >();
+  // Every frame word an r1 access names, from the entry r1: the words a call may clobber (`callClobbers`).
+  const r1Words = new Set(
+    reached.flatMap((ins) => {
+      const last = ins.ops[ins.ops.length - 1] ?? '';
+      const depth = r1At.get(ins);
+      if (!last.includes('(') || parseMem(last).base !== 'r1' || typeof depth !== 'number') {
+        return [];
+      }
+      const at = parseMem(last).off + depth;
+      return [at, at + 4];
+    }),
+  );
+  /** A CALL CLOBBERS THE FRAME WORDS BELOW r1 and the word 4 bytes above it: the callee's `stwu`
+   *  pushes its frame over the first, and it saves the link register to the second. No compiler
+   *  keeps a value there across a call; each such word holds `call-clobbered` past the `bl`, and a
+   *  reload of it refuses (`callClobbered`). */
+  const callClobbers = (ins: Instr, bi: number): void => {
+    const depth = r1At.get(ins);
+    if (typeof depth !== 'number') {
+      return;
+    }
+    for (const off of r1Words) {
+      if (off < depth || off === depth + 4) {
+        const v = mkValue(T.unk(32));
+        nonValues.set(v, { kind: 'call-clobbered', addr: ins.addr });
+        writeVar(stackSlotKey(off), bi, v);
+      }
+    }
+  };
+  /** Refuses a reload of a slot that holds what a call clobbered on some path (`callClobbers`). */
+  const callClobbered = (off: number, bi: number): void => {
+    const clobbered = (v: Value) => nonValueOf(v, 'call-clobbered') !== undefined;
+    if (ssa.hasReachingDef(stackSlotKey(off), bi, clobbered)) {
+      const held = nonValues.get(readVar(stackSlotKey(off), bi));
+      refuseNonValue(held ?? [...nonValues.values()].find((n) => n.kind === 'call-clobbered')!);
+    }
+  };
   // What each `mfcr` copied: the fields the condition register held, by the value the copy stands
   // for. Nothing defines that value — it is no integer — and only an extract of one bit of a float
   // compare's field reads it (`crBitValue`); anything else that does refuses once the SSA is finished.
@@ -2456,6 +2612,7 @@ function liftOnce(
           `cannot lift '${name}': reload of a stack local ('${mem}') — local stack frames not supported`,
         );
       }
+      callClobbered(off, bi);
       slot.read = true;
       write(dstReg, readVar(stackSlotKey(off), bi));
       return true;
@@ -2783,16 +2940,15 @@ function liftOnce(
       consumedNonValues.add(held);
       return { sym: nv.sym, off: nv.addend + off };
     };
-    /** AN `lfs` OF A WHOLE CONSTANT POOL ENTRY is the single literal its bytes spell, an `fconst`
-     *  (frontend/fpu.ts `constantLiteral`): mwcc puts every float constant a function reads in the
-     *  pool and loads it, so the entry's bytes ARE the constant the source wrote. What is PowerPC's
-     *  own is refused here: a load of a byte into the entry and not the entry itself, an object whose
-     *  data this lift was not given. The rest is `constantLiteral`'s: the object hands the bytes over
-     *  whole (frontend/asmdata.ts `readConstantSymbol`: an entry in read-only data, with no
-     *  relocation in it), the load is a single (an `lfd` refuses: mwcc pools ordinary double
-     *  literals, `x + 1.0`, and is not measured for `roundTripsDoubleLiterals`), the function computes
-     *  in single precision or is typed value by value, the compiler reads the literal's spelling back
-     *  as the same single, and the single is finite. Every case refuses naming why. */
+    /** AN `lfs` OR `lfd` OF A WHOLE CONSTANT POOL ENTRY is the single or double literal its bytes
+     *  spell, an `fconst` (frontend/fpu.ts `constantLiteral`): mwcc puts every float constant a
+     *  function reads in the pool and loads it, so the entry's bytes ARE the constant the source
+     *  wrote. What is PowerPC's own is refused here: a load of a byte into the entry and not the entry
+     *  itself, an object whose data this lift was not given. The rest is `constantLiteral`'s: the
+     *  object hands the bytes over whole (frontend/asmdata.ts `readConstantSymbol`: an entry of the
+     *  load's size in read-only data, with no relocation in it), the load's precision is the
+     *  function's or, typed value by value, its own, and the compiler reads the literal's spelling
+     *  back as the same float. Every case refuses naming why. */
     const poolLiteral = (ins: Instr, entry: { sym: string; off: number }, bytes: 4 | 8): Value => {
       const at = `${relocSite(ins)} reads the anonymous constant pool entry '${entry.sym}'`;
       if (entry.off !== 0) {
@@ -2801,7 +2957,10 @@ function liftOnce(
       if (asmData === undefined) {
         fail(`${at}, whose bytes are in the object's data, which this lift was not given`);
       }
-      const read = readConstantSymbol(asmData!, entry.sym, bytes);
+      return literalOf(at, readConstantSymbol(asmData!, entry.sym, bytes), bytes);
+    };
+    /** The `fconst` of the bits `read` handed over, at the load's precision (`poolLiteral`). */
+    const literalOf = (at: string, read: ConstantBits, bytes: 4 | 8): Value => {
       const literal = constantLiteral(
         mixed ? (bytes === 8 ? T.f64() : T.f32()) : fpType,
         bytes,
@@ -2813,6 +2972,26 @@ function liftOnce(
       }
       ops.push(literal.op);
       return literal.op.results[0];
+    };
+    /** AN `lfd` OF A NAMED READ-ONLY DOUBLE WHOSE BYTES ARE AN INT->FLOAT BIAS (`INT_TO_FLOAT_BIASES`),
+     *  read as that bias, the non-value `named-bias`, or undefined where it is not one. A dtk tree
+     *  names mwcc's pooled bias `lbl_N` (marioparty4's `GetStickX` loads `lbl_2_rodata_C0` by
+     *  `lis;addi;lfd`), so the conversion through the frame (`biasedLoad`) reads it by its bytes,
+     *  wherever they lie: the whole 8-byte object at the address, in read-only data with no
+     *  relocation in it (frontend/asmdata.ts `readConstantSymbol`). */
+    const namedBias = (ins: Instr, base: Value, off: number): Value | undefined => {
+      const g = irBlocks.flatMap((b) => b.ops).find((o) => o.results[0] === base);
+      if (g?.opcode !== 'gaddr' || off !== 0 || asmData === undefined) {
+        return undefined;
+      }
+      const sym = g.attrs.sym as string;
+      const read = readConstantSymbol(asmData, sym, 8);
+      if (!('bits' in read) || INT_TO_FLOAT_BIASES[read.bits] === undefined) {
+        return undefined;
+      }
+      const v = literalOf(`${relocSite(ins)} reads '${sym}'`, read, 8);
+      nonValues.set(v, { kind: 'named-bias', sym, addr: ins.addr });
+      return v;
     };
     /** `addi rD,rHi,SYM@l` completing the base of a jump table a dispatch reads from outside its
      *  block: the pair is proven as `pairLoHalf` proves it, and rD holds the table base. */
@@ -2933,10 +3112,73 @@ function liftOnce(
         precisionDefaulted(def.operands[0])
       );
     };
+    /** AN INTEGER CONVERTED TO A FLOAT THROUGH THE FRAME. PowerPC has no instruction that does it,
+     *  and mwcc (every build, COMPILED) spells `(double)i` for an `int i` as
+     *  `xoris rT,ri,0x8000; lis rH,0x4330; stw rH,8(r1); stw rT,12(r1); lfd fA,8(r1); lfd fB,@N;
+     *  fsub fD,fA,fB`, with `@N` the double 0x4330000080000000: the two words are the double 2^52 +
+     *  2^31 + i, exactly, and taking 2^52 + 2^31 away leaves i, exactly. An `unsigned` is stored
+     *  as it is, against 0x4330000000000000, and `fsubs` rounds the exact difference once to a
+     *  single, which is `(float)i`. This is the `lfd` half: an 8-byte load of two value slots
+     *  (`frameStore`) both of which some path stored, read as the non-value `int-biased`. Whether
+     *  the high word is the bias, and which bias the subtraction takes away — the one fact that
+     *  says how the integer word is read — is proven once every block is filled (`proveBiases`),
+     *  since mwcc hoists the `lis`, its store and the pool load above a loop and shares them between
+     *  conversions. An `lfd` of any other frame words is no conversion, and keeps the frame-slot
+     *  refusal. */
+    const biasedLoad = (ins: Instr, d: string, mem: string): boolean => {
+      if (parseMem(mem).base !== 'r1' || inLocalArea(ins, mem, 8) !== undefined) {
+        return false;
+      }
+      const off = entryOffset(ins, mem);
+      const words = [off, off + 4];
+      if (!words.every((o) => valueSlots.has(o) && ssa.hasReachingDef(stackSlotKey(o), bi))) {
+        return false;
+      }
+      for (const o of words) {
+        callClobbered(o, bi);
+      }
+      const [hi, lo] = words.map((o) => readVar(stackSlotKey(o), bi));
+      for (const o of words) {
+        valueSlots.get(o)!.read = true;
+      }
+      biasWords.add(hi).add(lo);
+      const v = mkValue(T.f64());
+      nonValues.set(v, {
+        kind: 'int-biased',
+        hi,
+        lo,
+        addr: ins.addr,
+      });
+      writeVar(d, bi, v);
+      return true;
+    };
+    /** The `fsub`/`fsubs` half of an integer converted through the frame (`biasedLoad`): `fD = fA -
+     *  fB` with fA the `int-biased` double is the integer converted to the instruction's precision,
+     *  `sitofp`/`uitofp` (exact to a double, rounded once to a single), where fB is a bias, whose
+     *  value decides which (`proveBiases`). False where fA holds no such double; the double in fB, or as
+     *  any other operand, is no conversion and refuses at its read. */
+    const convertBiased = (ins: Instr, dst: string, a: string, b: string, width: 32 | 64): boolean => {
+      const held = readVar(a, bi);
+      const nv = nonValueOf(held, 'int-biased');
+      if (nv === undefined) {
+        return false;
+      }
+      consumedNonValues.add(held);
+      const v = mkValue(width === 64 ? T.f64() : T.f32());
+      // the word read unsigned until the bias says it was stored signed (`proveBiases`)
+      const op = mkOp('uitofp', { operands: [nv.lo], results: [v] });
+      ops.push(op);
+      biases.push({ hi: nv.hi, lo: nv.lo, bias: readFloat(ins, b), op, at: ins });
+      writeVar(dst, bi, v);
+      return true;
+    };
     const fpMemory = (ins: Instr, mnem: string, d: string, s: string): void => {
       const m = FP_MEMORY[mnem];
       if (fpu === undefined || !isFpKey(d)) {
         emitOpaqueDest(ins);
+        return;
+      }
+      if (mnem === 'lfd' && biasedLoad(ins, d, s)) {
         return;
       }
       if (parseMem(s).base === 'r1' && inLocalArea(ins, s, m.bytes) === undefined) {
@@ -2988,6 +3230,11 @@ function liftOnce(
         );
         return;
       }
+      const bias = m.bytes === 8 ? namedBias(ins, base, off) : undefined;
+      if (bias !== undefined) {
+        writeVar(d, bi, bias);
+        return;
+      }
       literalReads.push({
         site: `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)}`,
         address: base,
@@ -3036,9 +3283,22 @@ function liftOnce(
         ops.push(mkOp('fpext', { operands: [v], results: [wide] }));
         return wide;
       }
+      // A double read out of the local area may be mwcc's int->float pair (`biasedLoad`) the area
+      // kept, because more than its own accesses touch its bytes (`conversionPairs`): the one
+      // local-area load `v` is on every path in, through the joins the blocks filled so far wire.
+      const site = `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)} computes in single precision on`;
+      const defs = new Map(irBlocks.flatMap((b) => b.ops.flatMap((o) => o.results.map((r) => [r, o] as const))));
+      const local = onEveryPath(v, defs, incomingArgs(irBlocks), (def) =>
+        def.opcode === 'load' ? (laddrAt.get(def.operands[0]) ?? null) : null,
+      );
+      if (local !== null && local !== undefined) {
+        throw new PpcUnsupportedError(
+          `${site} the double an 'lfd' reads out of the local area at [sp,#${local}), which is read as an ` +
+            'int->float conversion only where its two word stores and that load alone touch those bytes — not modelled',
+        );
+      }
       throw new PpcUnsupportedError(
-        `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)} computes in single precision on ` +
-          `a ${typeToString(v.type)}, which rounds once where C's conversion and single op round twice — not modelled`,
+        `${site} a ${typeToString(v.type)}, which rounds once where C's conversion and single op round twice — not modelled`,
       );
     };
     // A CALLEE-SAVED FPR'S SAVE AND RESTORE, through the one save model (`saveInto`/`restoreFrom`). A
@@ -3239,6 +3499,7 @@ function liftOnce(
             );
           }
           const sym = ins.reloc.sym;
+          callClobbers(ins, bi);
           calls.lower({
             callee: sym,
             ssa,
@@ -3759,6 +4020,9 @@ function liftOnce(
         case 'xori':
           emitBin('xor', d, read(s), constVal(parseImm(t)));
           break;
+        case 'xoris':
+          emitBin('xor', d, read(s), constVal((parseImm(t) << 16) >> 0));
+          break;
         case 'not':
           emitUn('not', d, read(s));
           break; // nor rD,rS,rS
@@ -4109,6 +4373,9 @@ function liftOnce(
             writeVar(dst, bi, readFloat(ins, srcs[0]));
             break;
           }
+          if (op === 'fsub' && convertBiased(ins, dst, srcs[0], srcs[1], FP_ARITH[mnem].width === 64 ? 64 : 32)) {
+            break;
+          }
           // typed value by value: the ops of no precision take their operand's, below; the rest
           // compute in their mnemonic's, over operands converted to it (`asOperand`)
           const width = FP_ARITH[mnem].width;
@@ -4313,6 +4580,7 @@ function liftOnce(
     fillBlock(b, bi);
     ssa.markFilled(bi);
   });
+  proveBiases(name, irBlocks, biases);
   // a function-scope static reached a `gaddr` only through `spellableSym`, which read its definition
   refuseFloatLiteralReads(
     irBlocks,
@@ -4484,7 +4752,20 @@ function liftOnce(
   refuseFpWordCrossings(name, ssa.fn, mixed);
   // Asked once the lift is done, so a refusal the stream meets first keeps its own reason.
   if (fpu) {
-    settleReturnHome(name, ssa.fn, homeRule, returns, homes, reading!, fpu, RET);
+    // The conversion op names neither the bias words its `lfd` read nor the bias its `fsub` took
+    // away, and mwcc leaves a bias it hoisted above a loop loaded where the conversion it was for
+    // is gone (pikmin's `GeneratorCache::dump`, whose `PRINT`s compile to nothing, keeps it in f1).
+    // A literal is found here by its bits, not its role, so a source's `return 4503599627370496.0;`
+    // is in the set too: each may be no value of the source, so none proves a return home.
+    const maybeBiases = new Set([
+      ...biasWords,
+      ...irBlocks
+        .flatMap((b) =>
+          b.ops.filter((o) => o.opcode === 'fconst' && INT_TO_FLOAT_BIASES[o.attrs.bits as string] !== undefined),
+        )
+        .map((o) => o.results[0]),
+    ]);
+    settleReturnHome(name, ssa.fn, homeRule, returns, homes, reading!, fpu, RET, { readWithoutOp: maybeBiases });
   }
   if (mixed) {
     settleReturnPrecision(name, ssa.fn, declaredReturnPrecision(ownFp), true);
@@ -4702,6 +4983,106 @@ function computedPairHalf(
   );
 }
 
+/** THE ONE THING `v` IS ON EVERY PATH, through joins: `leaf` of the op defining each value a join
+ *  is fed, where every one answers the same. Null where some answers null, two disagree, or a join
+ *  has an in-edge that passes nothing or none at all (an entry parameter); undefined where only a
+ *  cycle feeds it, which says nothing. */
+function onEveryPath<T>(
+  v: Value,
+  defs: ReadonlyMap<Value, Op>,
+  incoming: ReadonlyMap<Value, readonly (Value | undefined)[]>,
+  leaf: (def: Op) => T | null,
+  seen: Set<Value> = new Set(),
+): T | null | undefined {
+  const def = defs.get(v);
+  if (def !== undefined) {
+    return leaf(def);
+  }
+  const from = incoming.get(v);
+  if (from === undefined || from.length === 0) {
+    return null;
+  }
+  if (seen.has(v)) {
+    return undefined;
+  }
+  seen.add(v);
+  let one: T | undefined;
+  for (const x of from) {
+    const each = x === undefined ? null : onEveryPath(x, defs, incoming, leaf, seen);
+    if (each === null || (each !== undefined && one !== undefined && each !== one)) {
+      return null;
+    }
+    one ??= each;
+  }
+  return one;
+}
+
+/** THE TWO BIASES of mwcc's int->float conversion through the frame (`biasedLoad`), by the bits of
+ *  the double: 2^52 + 2^31, taken away from a word stored signed (`xoris` flipped its sign bit), and
+ *  2^52, from a word stored as it is. */
+const INT_TO_FLOAT_BIASES: Readonly<Record<string, 'signed' | 'unsigned'>> = {
+  '4330000080000000': 'signed',
+  '4330000000000000': 'unsigned',
+};
+
+/** An int->float conversion through the frame as `convertBiased` read it, awaiting `proveBiases`. */
+type Bias = { hi: Value; lo: Value; bias: Value; op: Op; at: Instr };
+
+/** THE BIASES OF THE INTEGERS CONVERTED THROUGH THE FRAME (`biasedLoad`, `convertBiased`), proven
+ *  once every block is filled and before `ssa.finish`, while each join is still a parameter with
+ *  its incoming values wired. The high word the `lfd` read is 0x43300000 on every path
+ *  (`constWord`), so the double is 2^52 plus the low word `lo` read unsigned, and the double the
+ *  `fsub` took away is one bias on every path (`INT_TO_FLOAT_BIASES`, an `fconst` of the pool or a
+ *  named read-only double, `namedBias`). That bias alone decides the arithmetic: 2^52 leaves `lo`
+ *  read unsigned, `uitofp(lo)`, which is what `convertBiased` built; 2^52 + 2^31 leaves `lo ^
+ *  0x80000000` read signed, which is `sitofp(x)` where `lo` is `x ^ 0x80000000` — the `xoris`
+ *  mwcc stores. Anything else is a double read back from two words and a subtraction that is no
+ *  conversion modelled here, and refuses: a signed bias under a word no `xor` of the sign bit
+ *  made (a source building the double in a union), a bias that differs between paths, or another
+ *  double. */
+function proveBiases(name: string, blocks: readonly Block[], biases: readonly Bias[]): void {
+  if (biases.length === 0) {
+    return;
+  }
+  const defs = new Map(blocks.flatMap((b) => b.ops.flatMap((o) => o.results.map((r) => [r, o] as const))));
+  const incoming = incomingArgs(blocks);
+  const ctx = { defs, incoming };
+  const biasOf = (def: Op) =>
+    def.opcode === 'fconst' ? (INT_TO_FLOAT_BIASES[def.attrs.bits as string] ?? null) : null;
+  for (const { hi, lo, bias, op, at } of biases) {
+    const site = `cannot lift '${name}': '${at.mnemonic}' at 0x${at.addr.toString(16)}`;
+    if (constWord(ctx, hi) !== 0x43300000) {
+      throw new PpcUnsupportedError(
+        `${site} subtracts from a double read back from frame words whose high word is not the bias 0x43300000 ` +
+          'on every path, so it converts no integer — not modelled',
+      );
+    }
+    const sign = onEveryPath(bias, defs, incoming, biasOf);
+    if (sign === null || sign === undefined) {
+      throw new PpcUnsupportedError(
+        `${site} subtracts from an integer read back through the frame a double that is not one int->float bias ` +
+          '(0x4330000080000000 or 0x4330000000000000) on every path, so it converts no integer — not modelled',
+      );
+    }
+    if (sign === 'unsigned') {
+      continue;
+    }
+    const flip = defs.get(lo);
+    const x =
+      flip?.opcode === 'xor' && flip.operands.length === 2
+        ? flip.operands.find((_, i) => (constWord(ctx, flip.operands[1 - i]) ?? 0) >>> 0 === 0x80000000)
+        : undefined;
+    if (x === undefined) {
+      throw new PpcUnsupportedError(
+        `${site} subtracts the signed bias 0x4330000080000000 from a word no exclusive or of the sign bit ` +
+          "('xoris') made, which is no conversion of an integer modelled here",
+      );
+    }
+    op.opcode = 'sitofp';
+    op.operands = [x];
+  }
+}
+
 /** Settle each `subfze rD,rA` whose rA came in through a join (the `subfze` decode): where every
  *  path brings the same constant K — the join's incoming values followed back, each a `const` or a
  *  join of its own, a cycle adding nothing — the `~rA + CA` becomes `~K + CA`, which is CA itself
@@ -4728,33 +5109,10 @@ function resolveJoinedCarryConsts(
       }
     }
   }
-  // The one constant `v` is on every path, `null` where it is none, `undefined` where only a cycle
-  // brings it (which says nothing).
-  const constantOf = (v: Value, seen: Set<Value>): number | null | undefined => {
-    const def = defs.get(v);
-    if (def !== undefined) {
-      return def.opcode === 'const' && typeof def.attrs.value === 'number' ? def.attrs.value | 0 : null;
-    }
-    const ins = incoming.get(v);
-    if (ins === undefined) {
-      return null; // an entry parameter
-    }
-    if (seen.has(v)) {
-      return undefined;
-    }
-    seen.add(v);
-    let k: number | undefined;
-    for (const a of ins) {
-      const c = constantOf(a, seen);
-      if (c === null || (c !== undefined && k !== undefined && c !== k)) {
-        return null;
-      }
-      k ??= c;
-    }
-    return k ?? null;
-  };
+  const constantOf = (def: Op) =>
+    def.opcode === 'const' && typeof def.attrs.value === 'number' ? def.attrs.value | 0 : null;
   for (const { ins, not, add, ca } of pending) {
-    const k = constantOf(not.operands[0], new Set());
+    const k = onEveryPath(not.operands[0], defs, incoming, constantOf);
     if (k === null || k === undefined) {
       throw new PpcUnsupportedError(
         `cannot lift '${name}': unmodelled instruction '${ins.mnemonic}' at 0x${ins.addr.toString(16)} — it reads ` +

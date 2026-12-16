@@ -560,13 +560,56 @@ literal in an FPU argument register ahead of an undeclared call refuse, each nam
 (`frontend/reloc-symbol.ts`): the `lis` of an entry and the address an `addi` or `li @sda21` completes
 are placeholders only that `lfs` consumes, so a store into an entry, an integer load of one, its
 address passed, returned or joined, and one nothing reads still refuse with the naming policy's
-sentence. An `lfd` of an entry refuses as the double literal it reads, which is the open case here:
-a double literal read out of the pool is not built. mwcc pools ordinary double literals (`x + 1.0`
-loads its `1.0` with `lfd f0,@5@sda21`) as well as its int-to-float conversion's magic constant
-(`0x4330000080000000`), and it is not measured to read a double literal's spelling back
-(`roundTripsDoubleLiterals`), which the build would start from.
+sentence. An `lfd` of a whole 8-byte entry is the double literal its bytes spell, under the same
+rules at double precision (the function computes in double, or the load is typed value by value):
+mwcc pools ordinary double literals (`x + 1.5` loads its `1.5` with `lfd f0,@5@sda21`), and reads
+a double literal's shortest spelling back as the same double for every normal double and the zeros
+(`roundTripsDoubleLiterals: 'normal'`, measured on all three builds: 598 patterns, 598/598) but no
+denormal, which 2.4.2 and 2.4.7 read back as +0.0 and 2.3.3 rejects, so a denormal entry refuses.
 Rows: `flitret`, `flitk`, `flitz`, `flitst` on the three mwcc builds, `flitlis` (small data off) on
-mwcc_242_81, and `flitstr`, a pooled string's address, which declines. Real: marioparty4
+mwcc_242_81, and `flitstr`, a pooled string's address, which declines; `dlit`, `flitd` (`x * 0.5`)
+and `drnd` (`f + 0.5`) on the three builds. The 8-byte read is PowerPC's alone so far: MIPS refuses
+an `ldc1` of a `.rodata` double before it reaches it (`double dlit(double x){ return x * 1.1; }` on
+KMC and IDO 7.1: "loads a float from the section '.rodata' … a literal read from memory is not
+modelled"), and no MIPS compiler has a measured `roundTripsDoubleLiterals`. Reading it is open.
+
+**An integer converted to a float goes through the frame on PowerPC.** The ISA has no instruction
+for it, and every mwcc build spells `(double)i` for an `int i` as `xoris rT,ri,0x8000; lis
+rH,0x4330; stw rH,8(r1); stw rT,12(r1); lfd fA,8(r1); lfd fB,@N; fsub fD,fA,fB`, with `@N` the
+pooled double 0x4330000080000000: the two words are the double 2^52 + 2^31 + i exactly, and the
+subtraction leaves i exactly. An `unsigned` is stored as it is, against 0x4330000000000000; a
+narrower integer is extended first (`extsh`, `clrlwi`), and `(float)i` is the same with `fsubs`,
+which rounds the exact difference once, as C's conversion does. The `lfd` of two frame words that
+some path stored is read as a non-value (`frontend/ppc.ts` `biasedLoad`, `int-biased`), and the
+`fsub`/`fsubs` of it against the bias is a conversion of the integer word (`convertBiased`). mwcc
+hoists the `lis`, its store and the pool load above a loop and shares them between conversions, so
+the conversion is decided once every block is filled (`proveBiases`): the high word is 0x43300000
+on every path, and the bias, one of the two on every path, alone says how the word is read — 2^52
+takes `uitofp` of the word, and 2^52 + 2^31 `sitofp` of the integer an `xor` with the sign bit
+(`xoris`) flipped. So `(float)a0`, `(double)(u32)a0`, and `(float)(u32)(a0 ^ -2147483648)` for
+`(float)(unsigned)(a ^ 0x80000000)`, which is the `xoris` listing against the unsigned bias. Anything
+else refuses: another high word, another double, the signed bias under a word no `xoris` made (a
+double built in a union), the biased double used any other way, or a slot only one word of which was
+stored. A dtk tree names the pooled bias `lbl_N` in `.rodata`/`.sdata2` and not `@N`; the bias is
+read by its bytes wherever they lie (`namedBias`: a whole 8-byte object in read-only data), since
+the conversion takes it out of the C, and the named double read any other way refuses as the named
+read-only float it is. No bias is a value of the source, but a literal with a bias's bits may be one
+(`return 4503599627370496.0;`), and the bytes do not tell them apart: the bias words and every literal
+with a bias's bits prove no return home, and an undecided function with one in f1 at a return refuses
+(`settleReturnHome`'s `readWithoutOp`), saying it may be a bias — mwcc keeps a bias it hoisted above a
+loop loaded where the conversion compiled to nothing (pikmin's `GeneratorCache::dump`, `void`, whose
+`PRINT`s are empty), and `double k(void){ return 4503599627370496.0; }` is the same `lfd f1; blr`; its
+declaration decides it. mwcc puts the two words wherever its temporaries go, inside the local area
+too, which a byte read or an address-taken local draws over the frame: a pair there that only its
+two word stores and its `lfd` touch is carved out of the area and kept as slots (`conversionPairs`),
+and the frame-object audit refuses an object over it. Where the area is kept as one object, the pair
+lies inside it and is read only where no frame address escapes and no runtime index or other access
+may reach its bytes (`keepAsOneObject`): a callee handed `&k` may reach any byte of the frame, so
+`int k; usei(&k); return (float)i;` declines. A frame word below r1, or the word 4 bytes above it,
+holds no value past a call, whose callee pushes its frame and saves the link register there. The
+implicit conversion of an assignment, a return or an argument compiles to the same instructions.
+Rows: `i2f`, `u2f`, `u2d`, `s2f`, `uc2f`, `i2ftwo` and `i2fmix` on the three builds, `i2d` on the
+three. `(unsigned)f` calls the undeclared runtime helper `__cvt_fp2unsigned`. Real: marioparty4
 `BoardCharWheelSpeedSet` matches. ac-decomp `check_percent_abs` lifts, and its lift compiles to the
 target's instructions in the unit's context with the function's own prototype removed, but the bench
 records it nonmatch 10/39 for a context reason, not a lift one. Its row is assembled, and it is scored in the bare-typedef context.
@@ -587,8 +630,8 @@ parameter by its declared type where that is a C keyword type of the same width 
 scale, int shift_by_min)`, which compiles in the unit with its prototype kept. Rows: `fpdorder`,
 `fpdmix` and `fpdlong` on the three mwcc builds, each compiled in its own declaration.
 Still declined behind a pool
-literal: a float member of a struct-array element (marioparty4 `fn_1_5D3C`, `fn_1_67A4`), the
-magic-constant conversion, and `lfsx`.
+literal: a float member of a struct-array element (marioparty4 `fn_1_5D3C`, `fn_1_67A4`) and
+`lfsx`.
 
 **A C++ member's own declaration decides its return home too.** A C++ function is named by its
 mangled symbol, which no plain context table keys, so the context's own entry is found by that
@@ -696,11 +739,12 @@ float-returning call destroys r3, and past it on every path the function returns
 
 **The crossings on an FPU.** The MIPS frontend decodes `trunc.w.{s,d}`, `cvt.{s,d}.w`, `mfc1`/`mtc1` of
 an integer word and `c.{eq,lt,le}.{s,d}` with `bc1t`/`bc1f`; PowerPC decodes `fcmpo`/`fcmpu` with the
-branches, `cror` and `mfcr` extracts that read their field, and `fctiwz` through its frame round trip.
+branches, `cror` and `mfcr` extracts that read their field, `fctiwz` through its frame round trip,
+and the int->float conversion through its frame words and pooled bias (above).
 Every relation, its negation and both conversion directions are rows on all seven toolchains
 (`fcmplt` … `i2d`). Still declined: the unsigned conversions (IDO's `cfc1`/`ctc1` rounding-mode
-sequence, GCC's compare against 2^31, mwcc's `__cvt_fp2unsigned` call), a float literal other than MIPS's constant word (above), mwcc's `(float)i` (an `lfd` of an SDA21 anonymous constant)
-and a float in a general register moved into the file. IDO's value form of a compare lifts as correct
+sequence, GCC's compare against 2^31, mwcc's `__cvt_fp2unsigned` call), a MIPS float literal other
+than a constant word (above) and a float in a general register moved into the file. IDO's value form of a compare lifts as correct
 C that recompiles to another schedule than the bare `return a > b;`, which no candidate spells.
 
 **A float's absolute value is an op of its own, spelled as each compiler's intrinsic.** C has no
