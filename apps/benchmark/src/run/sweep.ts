@@ -75,7 +75,8 @@ import { MAP_MODES, type RecordClass, type SweepSelection, TREE_MODULES } from '
  *  closed on purpose: a sweep whose payload each round extends is a rig with a stable filename,
  *  and the diff below has to know every field to compare it. */
 export interface SweepRecord {
-  /** `project:sym:toolchain` for a row, or `asm:<path relative to --asm-dir>` for a file */
+  /** `project:sym:toolchain` for a row, `asm:<path relative to --asm-dir>` for a file, or
+   *  `dtk:<unit>:<sym>` for a function of a `--dtk` project's unit object */
   id: string;
   /** `harness` = the row's own configuration (`rankOptionsFor`); `nomap` = the same minus the
    *  symbol map. Both, because a symbol-fed row and the same row without one take different paths
