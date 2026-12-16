@@ -375,7 +375,7 @@ describe('PowerPC: a conversion pair inside the local area', () => {
   test('stays in the area where another access touches its bytes', () => {
     const body = E4.replace('lbz     r3,10(r1)', 'lbz     r3,17(r1)');
     expect(() => lift('e4', body, [['@6', SIGNED]])).toThrow(
-      /reads out of the local area at \[sp,#16\), whose bytes another access or a capture also reaches/,
+      /reads out of the local area at \[sp,#16\), which is read as an int->float conversion only where/,
     );
   });
 

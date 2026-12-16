@@ -1279,7 +1279,8 @@ function ppcLoadedWordBound(
  *  go, inside that span too. A pair only its own accesses touch — word stores to its two words and
  *  8-byte loads of both, all at the frame's own depth, and no capture taken inside it — is carved
  *  out of the area (`conversionPairs`) and keeps the slot model, so the conversion reads it. What
- *  a capture below it reaches is the audit's: an object over a slot refuses there. */
+ *  a capture below it reaches is the audit's: an object over a slot refuses there, and so does the
+ *  one object where anything but the slot's own accesses may reach it (`keepAsOneObject`). */
 function measurePpcFrame({
   name,
   blocks,
@@ -3281,16 +3282,16 @@ function liftOnce(
         ops.push(mkOp('fpext', { operands: [v], results: [wide] }));
         return wide;
       }
-      // A double read out of the local area is mwcc's int->float pair (`biasedLoad`) wherever the
-      // area keeps it: something else touches its bytes (`conversionPairs`), so no conversion reads it.
+      // A double read out of the local area may be mwcc's int->float pair (`biasedLoad`) the area
+      // kept, because more than its own accesses touch its bytes (`conversionPairs`).
       const load = ops.find((o) => o.results[0] === v && o.opcode === 'load');
       const local = load === undefined ? undefined : laddrAt.get(load.operands[0]);
       throw new PpcUnsupportedError(
         `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)} computes in single precision on ` +
           (local === undefined
             ? `a ${typeToString(v.type)}, which rounds once where C's conversion and single op round twice — not modelled`
-            : `the double an 'lfd' reads out of the local area at [sp,#${local}), whose bytes another access or a ` +
-              'capture also reaches, so no int->float conversion through the frame is read there — not modelled'),
+            : `the double an 'lfd' reads out of the local area at [sp,#${local}), which is read as an int->float ` +
+              'conversion only where its two word stores and that load alone touch those bytes — not modelled'),
       );
     };
     // A CALLEE-SAVED FPR'S SAVE AND RESTORE, through the one save model (`saveInto`/`restoreFrom`). A
