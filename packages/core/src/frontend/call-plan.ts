@@ -32,6 +32,8 @@ import {
   type Block,
   FLOATS_ATTR,
   type Op,
+  POINTER_PARAMS,
+  POINTER_TYPE,
   REGISTER_STRUCT,
   UNDECLARED_CALLEE,
   type Value,
@@ -92,6 +94,13 @@ export interface CallLowering {
    *  free (`jalr a0` passing $f12 and a1), and a 64-bit argument's even pair leaves a1 empty
    *  (`jalr a1` passing a0, a2 and a3) — so a lowering that does not state it guesses. */
   readonly argRegisterBoundsArity: boolean;
+  /** a call through a register that no declaration types lifts only where its guessed arity is
+   *  proven: every argument register past the count, and every FPU argument register, has been
+   *  destroyed by a call on every path into it, so nothing there can be an argument the call is
+   *  handed (`void f(int a, int b, void (*g)()) { g(a); }` and `g(a, b)` are the same bytes, and only
+   *  a declaration tells them apart). A lowering that does not state it keeps the guess, gated as a
+   *  named callee's is (agbcc, which reads `_call_via_rN` through `argRegisterBoundsArity`). */
+  readonly provesIndirectArity?: boolean;
 }
 
 /** A call's struct return through memory: the declared struct, laid out on this target. */
@@ -343,14 +352,31 @@ export interface CallSite {
   readonly asksEveryCut?: () => boolean;
 }
 
-/** A call through a register. It names no callee, so no declaration plans it: an argument
- *  register holding the address bounds its arity where the lowering states it
- *  (`CallLowering.argRegisterBoundsArity`), and otherwise it is guessed. */
+/** A call through a register. It names no callee, so no name's declaration plans it: the type of
+ *  the declared object its address was loaded from does, where one is proven (`declared`,
+ *  frontend/indirect-callee.ts). Otherwise an argument register holding the address bounds its
+ *  arity where the lowering states it (`CallLowering.argRegisterBoundsArity`), and the arity is
+ *  guessed — on a lowering that states `provesIndirectArity`, only where nothing above the guess
+ *  can be an argument. */
 export interface IndirectCallee {
   readonly address: Value;
   /** the register the address is in */
   readonly reg: string;
+  /** the function type the address is declared with: the call is planned exactly as a call to a
+   *  callee declared `proto`, and printed through a cast to `spelling`, the pointer type */
+  readonly declared?: DeclaredPointer;
 }
+
+/** A function-pointer type a declaration states: what it reads as a prototype, and how C spells
+ *  the pointer type (a typedef name, or `R (*)(P…)`). */
+export interface DeclaredPointer {
+  readonly proto: FnProto;
+  readonly spelling: string;
+}
+
+/** The name a call through a pointer of a declared type is planned under (`IndirectCallee.declared`):
+ *  no identifier spells it, so it never meets a project's entry, and a refusal names the register. */
+const pointerKey = (reg: string): string => `(*${reg})`;
 
 /** How many argument words a call through register `reg` passes where its lowering states that
  *  register bounds the arity (`CallLowering.argRegisterBoundsArity`): its index among the argument
@@ -435,6 +461,14 @@ export function callDeclarations(
   // emits is a compiler fact, and reading one table for every ISA is how a scan for `__*di3`
   // reports zero on a compiler whose runtime spells them `__ll_*`.
   const helperProtos = helperPrototypes(target);
+  // A CALL THROUGH A POINTER WHOSE TYPE IS DECLARED (`IndirectCallee.declared`) is planned as a
+  // named callee declared with that type: its entry is keyed here under a name no identifier can
+  // spell (`pointerKey`), so every question a declaration answers for a named callee — widths,
+  // floats and their homes, the return, void — reads it through the one lookup below.
+  const pointerEntries = new Map<string, FnProto>();
+  /** the entry the project's table, or a declared pointer's type, gives `callee` */
+  const entryOf = (callee: string): FnProto | undefined =>
+    pointerEntries.get(callee) ?? (Object.hasOwn(prototypes, callee) ? prototypes[callee] : undefined);
   const wideHelper = (callee: string) => {
     // Through the table's one reader (`lookupHelper`): a bare index answers with a member of
     // `Object.prototype` for a callee named `toString`, which is truthy and has no `params` for
@@ -452,7 +486,7 @@ export function callDeclarations(
     // table's helper it would contradict the header, and as an ordinary call it becomes the
     // pass-through that MATCHES for free. So no pair is built and `raise/widehelpers.ts` gaps the
     // call, at whichever arity was declared.
-    if (declaresParams(prototypes[callee])) {
+    if (declaresParams(entryOf(callee))) {
       return null;
     }
     return h;
@@ -484,17 +518,14 @@ export function callDeclarations(
   const returnsPair = (callee: string): boolean => {
     const wide = wideHelper(callee);
     return (
-      (wide
-        ? wide.returns
-        : isRuntimeHelperName(callee)
-          ? undefined
-          : declaredReturnWidth(prototypes[callee], target)) === 64
+      (wide ? wide.returns : isRuntimeHelperName(callee) ? undefined : declaredReturnWidth(entryOf(callee), target)) ===
+      64
     );
   };
   // A callee the project declares to return a struct in registers, asked where `declaredCall` has
   // no arity to answer with: the return is the declaration's, and needs none.
   const registerStructReturn = (callee: string | undefined): 'register' | undefined => {
-    const own = callee !== undefined && Object.hasOwn(prototypes, callee) ? prototypes[callee] : undefined;
+    const own = callee !== undefined ? entryOf(callee) : undefined;
     return declaresAggregateReturn(own) && structReturnOf(name, target, callee!, own!, fail) === 'register'
       ? 'register'
       : undefined;
@@ -531,10 +562,11 @@ export function callDeclarations(
   // A frontend that places the widths before it lowers the call runs this over every call, so a
   // refusal thrown here reaches the caller ahead of every other slot-model refusal, which is right
   // because it is the most specific thing that was seen.
-  const known = (t: Prototypes, callee: string) => (Object.hasOwn(t, callee) ? t[callee] : undefined);
   /** the declaration a callee is read at: the project's, then the runtime table's, then the C
-   *  standard's (`proto.ts` `calleeDeclaration`; `declaredCall` gives the reasons for the order) */
-  const declarationOf = (callee: string): FnProto | undefined => calleeDeclaration(callee, prototypes, helperProtos);
+   *  standard's (`proto.ts` `calleeDeclaration`; `declaredCall` gives the reasons for the order) —
+   *  or, for a call through a pointer whose type is declared, that type (`pointerEntries`) */
+  const declarationOf = (callee: string): FnProto | undefined =>
+    pointerEntries.get(callee) ?? calleeDeclaration(callee, prototypes, helperProtos);
   const fpuPrecisions = (callee: string): FpuCallPrecisions | undefined => {
     const declaration = declarationOf(callee);
     if (target.fpu === undefined || isRuntimeHelperName(callee) || declaration === undefined) {
@@ -579,7 +611,7 @@ export function callDeclarations(
   // a `double` into words. Its parameters are the project's fact, read off its own entry,
   // which `declarationOf` reads past because it states no `params`.
   const refuseUnplacedByValue = (callee: string, hidden: number): void => {
-    const own = known(prototypes, callee);
+    const own = entryOf(callee);
     const fixed = variadicRefusal(own);
     if (fixed !== undefined) {
       const spelling = own!.variadicParams![fixed.param];
@@ -635,7 +667,7 @@ export function callDeclarations(
     //
     // `Object.hasOwn` on all three tables: a callee named `toString` or `valueOf` would otherwise
     // read a `Function` off `Object.prototype` as its prototype entry.
-    const own = known(prototypes, callee);
+    const own = entryOf(callee);
     const returned = declaresAggregateReturn(own) ? structReturnOf(name, target, callee, own!, fail) : undefined;
     const hidden = returned === undefined || returned === 'register' ? 0 : 1;
     // A FLOAT THE TARGET'S FPU PASSES takes no general word, or only one its leading floats shadow
@@ -726,7 +758,7 @@ export function callDeclarations(
   // then the runtime helper, whose signature is its compiler's, so no declaration is asked for one;
   // the declaration's own refusals come next, then the return.
   const plan = (callee: string): CallPlan => {
-    const own = Object.hasOwn(prototypes, callee) ? prototypes[callee] : undefined;
+    const own = entryOf(callee);
     // One returned through memory is handed a hidden pointer in argument 0, with every argument one
     // register up. One returned in registers takes its arguments where they are declared.
     if (
@@ -814,7 +846,7 @@ export function callDeclarations(
     // a runtime helper's return is its table's, whatever a project declares on its name
     const declaredVoid = !isRuntimeHelperName(callee) && declaresVoidReturn(own);
     const voided = lowering.voidReturn && declaredVoid;
-    const image = returned === 'register' && registerStructLocal(known(prototypes, callee), target) !== undefined;
+    const image = returned === 'register' && registerStructLocal(entryOf(callee), target) !== undefined;
     // A FLOAT RETURNED WITHOUT AN FPU IS BITS IN THE RETURN REGISTER. The candidate prints the call
     // against the declaration, so `v = f()` into anything but a float converts the value (agbcc:
     // `bl f; bl __fixsfsi`), where the bytes moved the bits. The call names the type, and
@@ -869,7 +901,7 @@ export function callDeclarations(
   // holding an UNSIZED spelling states no such words — the one may be two — and gets no floor; a
   // fixed parameter known not to be one word refuses (`refuseUnplacedByValue`, in `declaredCall`).
   const variadicFloor = (callee: string | undefined): number => {
-    const own = callee === undefined ? undefined : known(prototypes, callee);
+    const own = callee === undefined ? undefined : entryOf(callee);
     const fixed = own?.params === undefined ? own?.variadicParams : undefined;
     return fixed !== undefined && fixed.every((_, k) => paramClassOf(own!, fixed, k) === 'word') ? fixed.length : 0;
   };
@@ -889,7 +921,7 @@ export function callDeclarations(
       return;
     }
     const p = declarationOf(callee);
-    const own = known(prototypes, callee);
+    const own = entryOf(callee);
     const stated = Array.isArray(p?.params)
       ? { n: p.params.length, what: 'parameters' }
       : own?.variadicParams !== undefined && own.params === undefined
@@ -1092,11 +1124,22 @@ export function callDeclarations(
     // still holds a live temp, and a pointer that arrived as an argument stays where it arrived
     // (`void f(int x, void (*g)(void)) { g(); }` calls through r1, the bytes `g(x)` compiles to), so
     // the registers in between read as arguments the source never passed. Only the pointer's
-    // declared type decides the arity, and nothing reads one.
-    const bound = indirect === undefined ? -1 : argRegisterBound(lowering, target, indirect.reg);
+    // declared type decides the arity, and it is read only for a word loaded from a declared object
+    // (below): a pointer that arrived as a parameter, or a member a pointer reaches, is not typed.
+    //
+    // A POINTER WHOSE TYPE IS DECLARED (`IndirectCallee.declared`) decides it as a declaration does: the
+    // call is planned under its type, keyed as no name is (`pointerKey`), and neither bound nor guess
+    // is asked.
+    const declaredPointer = indirect?.declared;
+    const planned = callee ?? (declaredPointer === undefined ? undefined : pointerKey(indirect!.reg));
+    if (declaredPointer !== undefined) {
+      pointerEntries.set(planned!, declaredPointer.proto);
+    }
+    const bound =
+      indirect === undefined || declaredPointer !== undefined ? -1 : argRegisterBound(lowering, target, indirect.reg);
     const p: CallPlan =
-      indirect === undefined
-        ? plan(callee!)
+      planned !== undefined
+        ? plan(planned)
         : {
             widths: bound < 0 ? null : Array.from({ length: bound }, () => 32),
             floats: new Map(),
@@ -1104,6 +1147,18 @@ export function callDeclarations(
             clobbers: callClobbers,
             declaredVoid: false,
           };
+    // …and only as a scalar call: a struct returned or passed by value is read off the callee's
+    // name by the passes that fold it (`foldByValueArgs`, the struct-return readers), which a call
+    // through a pointer has none of
+    if (
+      declaredPointer !== undefined &&
+      (p.byValue !== undefined || !['word', 'void', 'float'].includes(p.returns.kind))
+    ) {
+      fail(
+        `cannot lift '${name}': the pointer called through ${indirect!.reg} is declared '${declaredPointer.spelling}', ` +
+          'which passes or returns a struct by value — a struct crossing a call through a pointer is not modelled',
+      );
+    }
     // A CALL WHOSE DECLARATION DOES NOT STATE THE FLOATING-POINT REGISTERS IT READS (`fpuDecided`)
     // refuses where a float may be its argument: a value this function or an earlier call put in an
     // FPU argument register, or — in a function that names the FPU's file or whose own declaration
@@ -1155,7 +1210,7 @@ export function callDeclarations(
     // `declaredCallArgs`), so `widths` is null for it and this falls to the guess below —
     // the same answer the callee would get with no prototype at all.
     // the leading arguments a variadic declaration states, where the rest is guessed
-    const floor = p.widths === null ? variadicFloor(callee) : 0;
+    const floor = p.widths === null ? variadicFloor(planned) : 0;
     // WHAT THE CALLEE'S OWN BODY READS, where it is in the input and nothing lays the call out
     // (frontend/callee-body.ts): at most `bodyWords()` argument words. It answers only a refusal
     // about registers at or past it — the gap rule's (`fallbackArgc`'s `bound`) and the dispatch
@@ -1169,7 +1224,7 @@ export function callDeclarations(
     // states parameters the call must be handed (`refuseShortOfDeclared`). The one count it caps is
     // a call inside a BODY lift that is taken at every incoming register (`entryWords` below): there
     // the count is no call the output spells but an upper bound on what that body reads.
-    const stated = callee === undefined ? undefined : known(prototypes, callee);
+    const stated = callee === undefined ? undefined : entryOf(callee);
     const unstated = callee !== undefined && p.widths === null && asksCalleeBody(stated);
     let bodyMemo: { words: number | undefined } | undefined;
     const bodyWords = (): number | undefined =>
@@ -1407,8 +1462,50 @@ export function callDeclarations(
       if (leftIncoming !== undefined) {
         open(leftIncoming, "which the count leaves out below a dispatch's register, holds its incoming value");
       }
+      // A CALL THROUGH A REGISTER NOTHING TYPES, on a lowering that proves its arity
+      // (`CallLowering.provesIndirectArity`): every argument register past the count, and every FPU
+      // one, must have been destroyed by a call on every path here. A value one still holds — a
+      // temp, an incoming argument left untouched, a float — may be an argument nothing can tell
+      // from a leftover, as no declaration bounds the call.
+      if (indirect !== undefined && lowering.provesIndirectArity === true) {
+        const destroyed = (r: string) =>
+          ssa.writtenOnEveryPath(r, bi, () => false) && !ssa.holdsValue(r, bi, (v) => mayPass(v, r));
+        const open = [...target.argRegs.slice(argc), ...(target.fpu?.argRegs ?? [])].find((r) => !destroyed(r));
+        // …and none the count takes may hold a step of the address's own computation (`lwz r0,72(r31);
+        // slwi r5,r0,2; add r4,rT,r5; lwz r12,0(r4)` leaves the element's address in r4 and its
+        // offset in r5): `tbl[i](p)` and `tbl[i](p, &tbl[i], i * 4)` are the same bytes. The steps
+        // are the address and the values computed for it from what it reads: a load's result, an
+        // incoming value or a join's is no step, since `q = p->q; q->fn(q)` hands the call the very
+        // pointer its address is loaded through.
+        const steps = new Set<Value>([indirect.address]);
+        const defOf = (v: Value) => ssa.irBlocks.flatMap((b) => b.ops).find((o) => o.results.includes(v));
+        const walk = (v: Value): void => {
+          const d = defOf(v);
+          if (steps.has(v) || d === undefined || d.opcode === 'load') {
+            return;
+          }
+          steps.add(v);
+          d.operands.forEach(walk);
+        };
+        defOf(indirect.address)?.operands.forEach(walk);
+        const step = target.argRegs.slice(floor, argc).find((r) => ssa.holdsValue(r, bi, (v) => steps.has(v)));
+        if (step !== undefined) {
+          fail(
+            `cannot lift '${name}': the call through ${indirect.reg} ${call} has no declared type, and ${step}, which ` +
+              "the arity guess counts, holds a step of the call's own address — a call handed it and one that is not " +
+              'compile to the same bytes, so the argument count is not decidable',
+          );
+        }
+        if (open !== undefined) {
+          fail(
+            `cannot lift '${name}': the call through ${indirect.reg} ${call} has no declared type, and ${open} may ` +
+              `hold an argument of it past the ${argc} the arity guess counts — no call destroyed it on every path ` +
+              "there, so which registers the call reads is not known without the pointer's declared type",
+          );
+        }
+      }
       guess.refuse?.(argc);
-      refuseShortOfDeclared(callee, argc);
+      refuseShortOfDeclared(planned, argc);
       if (decided.length > 0 && decidedCallRefusal(ssa, bi, argc, site)) {
         decided[0].refuse();
       }
@@ -1484,13 +1581,13 @@ export function callDeclarations(
     const fpuValue = (t: IrType, precision: 'float' | 'double', what: string): void => {
       if (t.kind !== 'float') {
         fail(
-          `cannot lift '${name}': ${what} of '${callee}' is declared ${precision}, and its register holds an integer word`,
+          `cannot lift '${name}': ${what} of '${planned}' is declared ${precision}, and its register holds an integer word`,
         );
         return;
       }
       if (t.width !== (precision === 'double' ? 64 : 32) && !(t.width === null && precision === 'float')) {
         fail(
-          `cannot lift '${name}': ${what} of '${callee}' is declared ${precision}, and this function computes in ` +
+          `cannot lift '${name}': ${what} of '${planned}' is declared ${precision}, and this function computes in ` +
             `${t.width === null ? 'no stated precision' : t.width === 64 ? 'double' : 'float'} — a conversion between the precisions is not modelled`,
         );
       }
@@ -1510,7 +1607,7 @@ export function callDeclarations(
         return site.fpu.widen(v);
       }
       fail(
-        `cannot lift '${name}': ${what} of '${callee}' is declared ${precision}, and its register holds a ` +
+        `cannot lift '${name}': ${what} of '${planned}' is declared ${precision}, and its register holds a ` +
           `${v.type.width === 64 ? 'double' : 'single'} no instruction converted — a conversion between the precisions ` +
           'is not modelled',
       );
@@ -1639,7 +1736,7 @@ export function callDeclarations(
     // a declaration of the name, and this leaves it alone.
     const undeclared =
       callee !== undefined &&
-      known(prototypes, callee) === undefined &&
+      entryOf(callee) === undefined &&
       declarationOf(callee) === undefined &&
       !isRuntimeHelperName(callee);
     const call = mkOp('call', {
@@ -1647,6 +1744,10 @@ export function callDeclarations(
       results: [res],
       attrs: {
         ...(callee !== undefined ? { target: callee } : { indirect: true }),
+        ...(declaredPointer === undefined ? {} : { [POINTER_TYPE]: declaredPointer.spelling }),
+        ...(Array.isArray(declaredPointer?.proto.params)
+          ? { [POINTER_PARAMS]: JSON.stringify(declaredPointer.proto.params) }
+          : {}),
         ...(bound >= 0 ? { [ARGS_BOUND_BY_ADDRESS]: true } : {}),
         ...(sret === undefined ? {} : { sret: true }),
         ...(returns.kind === 'register-struct' && returns.image ? { [REGISTER_STRUCT]: true } : {}),

@@ -11,6 +11,7 @@ import { T } from '../src/ir/types';
 import { VerifyError, verify } from '../src/ir/verify';
 import { decompile } from '../src/pipeline';
 import type { Prototypes } from '../src/proto';
+import { globalsFromContext } from '../src/proto-context';
 import { compareScored, enumerateCandidates } from '../src/rank';
 import { ARMV4T_AGBCC } from '../src/target';
 
@@ -455,5 +456,45 @@ describe('a pair argument to a call through a register', () => {
     })();
     expect(thrown).toContain('argument 1 of the call through r4 is the low half of a 64-bit value');
     expect(thrown).not.toContain('prototype');
+  });
+});
+
+// A pointer whose type the context declares plans the call as that type says (frontend/call-plan.ts
+// `IndirectCallee.declared`), whichever register the address landed in, and prints it through a cast
+// to the type. agbcc -O2: `extern void (*gOne)(void); extern void (*gTbl[4])(int);
+// void s(int a, int b, int c) { gOne(); gTbl[a](b); }`
+describe('a call through a pointer the context declares', () => {
+  const S = [
+    's:',
+    '\tpush\t{r4, r5, lr}',
+    '\tadd\tr4, r0, #0',
+    '\tadd\tr5, r1, #0',
+    '\tldr\tr0, .L9',
+    '\tldr\tr0, [r0]',
+    '\tbl\t_call_via_r0',
+    '\tldr\tr0, .L9+4',
+    '\tlsl\tr4, r4, #2',
+    '\tadd\tr4, r4, r0',
+    '\tldr\tr1, [r4]',
+    '\tadd\tr0, r5, #0',
+    '\tbl\t_call_via_r1',
+    '\tpop\t{r4, r5}',
+    '\tpop\t{r0}',
+    '\tbx\tr0',
+    '.L9:',
+    '\t.word\tgOne',
+    '\t.word\tgTbl',
+    '',
+  ].join('\n');
+  test('is planned and spelled by its declared type', () => {
+    const contextGlobals = globalsFromContext('extern void (*gOne)(void); extern void (*gTbl[4])(int);', 'c');
+    const src = decompile('s', S, ARMV4T_AGBCC, { contextGlobals }).source;
+    expect(src).toContain('((void (*)(void))gOne)();');
+    expect(src).toMatch(/\(\(void \(\*\)\(int\)\)[^;]*gTbl[^;]*\)\(a1\);/);
+  });
+  test('…and with nothing declaring it, by the register bound, unprototyped', () => {
+    const src = decompile('s', S, ARMV4T_AGBCC).source;
+    expect(src).toMatch(/\(\(s32 \(\*\)\(\)\)[^;]*gOne[^;]*\)\(\);/);
+    expect(src).toMatch(/\(\(s32 \(\*\)\(\)\)[^;]*\)\(a1\);/);
   });
 });

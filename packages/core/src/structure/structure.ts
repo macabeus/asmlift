@@ -82,6 +82,8 @@ import {
   Fn,
   OWN_RETURN_OBJECT,
   Op,
+  POINTER_PARAMS,
+  POINTER_TYPE,
   RETURNS_OBJECT,
   Successor,
   Value,
@@ -4946,6 +4948,10 @@ function structureRanked(
         ...(d.attrs.sret !== true && d.results[0]?.type.kind === 'struct' ? { returns: d.results[0].type } : {}),
         ...(byValue.length > 0 ? { byValue } : {}),
         ...(fitted === undefined ? {} : { fitted }),
+        ...(typeof d.attrs[POINTER_TYPE] === 'string' ? { pointerType: d.attrs[POINTER_TYPE] } : {}),
+        ...(typeof d.attrs[POINTER_PARAMS] === 'string'
+          ? { pointerParams: JSON.parse(d.attrs[POINTER_PARAMS]) as string[] }
+          : {}),
       };
     }
     if (d.opcode === 'laddr') {

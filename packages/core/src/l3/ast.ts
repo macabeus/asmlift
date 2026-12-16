@@ -117,6 +117,11 @@ export type Expr =
       returns?: IrType;
       byValue?: readonly { readonly at: number; readonly param: number; readonly type: IrType }[];
       fitted?: { readonly params: readonly string[] | null; readonly returns: 'float' | 'int' };
+      /** for an indirect call, the declared pointer type it calls through (frontend/call-plan.ts
+       *  `IndirectCallee.declared`), which the callee expression is printed cast to */
+      pointerType?: string;
+      /** …and the parameter types that pointer type declares, which the arguments convert to */
+      pointerParams?: readonly string[];
     }
   // The ADDRESS of a named global, `&gSym` (agbcc pool `.word gSym`, frontend `gaddr` op). A
   // DEREF of it collapses to the bare global: memAccess/arrayAccess spell `*(&gSym)` as `gSym`

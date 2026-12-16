@@ -373,7 +373,10 @@ function printExpr(e: Expr, parentPrec: number, vt: PrintEnv, leaf?: LeafHook): 
       return parentPrec < 2 ? `(${g})` : g;
     }
     case 'call': {
-      if (typeof e.fn !== 'string') {
+      // Through the pointer type the address is declared with, where one is proven: the arguments
+      // convert as that prototype says, as a named callee's declaration converts them.
+      const through = typeof e.fn !== 'string' && e.pointerType !== undefined ? e.pointerType : undefined;
+      if (typeof e.fn !== 'string' && through === undefined) {
         // An unprototyped pointer to a function returning the call's own rank: C passes each
         // argument as its promoted self, which is what a call with no declaration passes.
         const ret = cType(T.int(e.wide64 ? 64 : 32, true));
@@ -382,8 +385,9 @@ function printExpr(e: Expr, parentPrec: number, vt: PrintEnv, leaf?: LeafHook): 
       if (e.sret !== undefined) {
         throw new Error(`the call to '${e.fn}' returns a struct through memory and is spelled only as a statement`);
       }
-      const declared = vt.declaredArgs(e.fn);
-      return `${e.fn}(${e.args
+      const declared = typeof e.fn === 'string' ? vt.declaredArgs(e.fn) : vt.pointerArgs(e.pointerParams ?? []);
+      const fn = typeof e.fn === 'string' ? e.fn : `((${through})${rec(e.fn, 2)})`;
+      return `${fn}(${e.args
         .map((a, i) => {
           const to = declared?.[i];
           // A parameter type this cannot spell is an object pointer (target.ts `declaredArgTypes`),
