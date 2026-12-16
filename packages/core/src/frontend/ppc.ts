@@ -1273,7 +1273,13 @@ function ppcLoadedWordBound(
  *  pass drops (`l3/dce.ts`) unless its value is a read it keeps (`sp8 = *a0`), so `int v; v = x;`
  *  at -O0,p lifts to an empty body and a `volatile` local's stores are lost with it — no code can
  *  observe that word — and only a store at a runtime index stays one, into the frame array. A dead
- *  local alone draws the area only where one lies inside it. */
+ *  local alone draws the area only where one lies inside it.
+ *
+ *  mwcc puts an int->float conversion's two frame words (`biasedLoad`) wherever its temporaries
+ *  go, inside that span too. A pair only its own accesses touch — word stores to its two words and
+ *  8-byte loads of both, all at the frame's own depth, and no capture taken inside it — is carved
+ *  out of the area (`conversionPairs`) and keeps the slot model, so the conversion reads it. What
+ *  a capture below it reaches is the audit's: an object over a slot refuses there. */
 function measurePpcFrame({
   name,
   blocks,
@@ -1294,7 +1300,7 @@ function measurePpcFrame({
   /** `ppcLoadedWordBound`, the one the lift reads */
   loadedWordBound: (depth: number) => number;
   fail: FrontendRefusal;
-}): { area: FrameRange; size: number; outgoingEnd: number } | null {
+}): { area: FrameRange; size: number; outgoingEnd: number; conversionPairs: readonly number[] } | null {
   const code = blocks.flatMap((b) => [...b.body, ...(b.branch ? [b.branch] : [])]);
   const bls = blocks.flatMap((b) => b.body).filter((ins) => ins.mnemonic === 'bl' && !saveRoutineOf(target, ins));
   const frameReg = target.registerSaveRoutines?.frameReg;
@@ -1397,7 +1403,67 @@ function measurePpcFrame({
   // takes none past the loaded-word bound of the pushed frame, the most its area can reach.
   const undeclared = bls.some((ins) => calls.declaredParams(ins.reloc?.sym ?? '') === null);
   const outgoingEnd = undeclared ? Math.max(PARAM_AREA_AT, loadedWordBound(-size) + size) : PARAM_AREA_AT;
-  return { area, size, outgoingEnd };
+  return { area, size, outgoingEnd, conversionPairs: conversionPairs(code, area, size, r1At, frameReg) };
+}
+
+/** The bytes an r1 access touches, from its post-push offset: a sub-word's, `lmw`/`stmw`'s run of
+ *  words, a word's; any other, a double's, which overstates no access this frontend lifts. */
+function r1AccessWidth(ins: Instr): number {
+  const m = ins.mnemonic;
+  if (m === 'lmw' || m === 'stmw') {
+    return 4 * (32 - Number(ins.ops[0].slice(1)));
+  }
+  return /^(lbz|stb)/.test(m) ? 1 : /^(lh|sth)/.test(m) ? 2 : /^(lwz|stw|lfs|stfs)$/.test(m) ? 4 : 8;
+}
+
+/** THE CONVERSION PAIRS CARVED OUT OF THE LOCAL AREA (`measurePpcFrame`): the post-push offsets
+ *  `p` of the `lfd`s inside `area`, at the frame's own depth, where both words are stored with a
+ *  `stw`, every r1 access that reaches a byte of `[p, p+8)` is a `stw` to `p` or `p+4` or an `lfd`
+ *  of `p`, and no capture is taken inside it. An `lfd` of words no `stw` here stores reads what a
+ *  callee wrote through a capture below, a member of an object, and stays in the area. An r1 access
+ *  at no known depth may be anywhere, and leaves none. */
+function conversionPairs(
+  code: readonly Instr[],
+  area: FrameRange,
+  size: number,
+  r1At: ReadonlyMap<Instr, number | string>,
+  frameReg: string | undefined,
+): number[] {
+  const accesses: { ins: Instr; at: number; width: number }[] = [];
+  for (const ins of code) {
+    const last = ins.ops[ins.ops.length - 1] ?? '';
+    const mem = last.includes('(') && ins.mnemonic !== 'stwu' ? parseMem(last) : undefined;
+    const capture = takesFrameAddress(ins, frameReg);
+    if ((mem === undefined || mem.base !== 'r1') && !capture) {
+      continue;
+    }
+    const depth = r1At.get(ins);
+    if (typeof depth !== 'number') {
+      return [];
+    }
+    accesses.push(
+      capture
+        ? { ins, at: Number(ins.ops[2]) + depth + size, width: 1 }
+        : { ins, at: mem!.off + depth + size, width: r1AccessWidth(ins) },
+    );
+  }
+  const own = (a: (typeof accesses)[number]) => r1At.get(a.ins) === -size;
+  const starts = new Set(accesses.filter((a) => a.ins.mnemonic === 'lfd' && own(a)).map((a) => a.at));
+  const stored = (at: number) => accesses.some((a) => own(a) && a.ins.mnemonic === 'stw' && a.at === at);
+  return [...starts].filter(
+    (p) =>
+      p >= area.from &&
+      p + 8 <= area.to &&
+      stored(p) &&
+      stored(p + 4) &&
+      accesses.every(
+        (a) =>
+          !landsOnArea({ from: p, to: p + 8 }, a.at, a.width) ||
+          (own(a) &&
+            ((a.ins.mnemonic === 'lfd' && a.at === p) ||
+              (a.ins.mnemonic === 'stw' && (a.at === p || a.at === p + 4)))),
+      ),
+  );
 }
 
 /** What a call's lowering on this frontend carries out (`CallLowering`): no pair, no stack word, no
@@ -1751,7 +1817,8 @@ function liftOnce(
   const { irBlocks, readVar, writeVar, paramReg } = ssa;
 
   /** Where an r1 access of `width` bytes at `ins` lies in the local area: its post-push offset, or
-   *  undefined for one outside it. An access across the area's edge refuses: half memory and half
+   *  undefined for one outside it or inside a conversion pair carved out of it
+   *  (`conversionPairs`). An access across the area's edge refuses: half memory and half
    *  slot is neither. `measurePpcFrame` refuses a frame where an access at another depth lands in
    *  the area, so one inside it runs at the frame's own depth. */
   const inLocalArea = (ins: Instr, mem: string, width: number): number | undefined => {
@@ -1760,7 +1827,11 @@ function liftOnce(
       return undefined;
     }
     const at = parseMem(mem).off + depth + frame.size;
-    if (at >= frame.area.to || at + width <= frame.area.from) {
+    if (
+      at >= frame.area.to ||
+      at + width <= frame.area.from ||
+      frame.conversionPairs.some((p) => at >= p && at + width <= p + 8)
+    ) {
       return undefined;
     }
     if (at < frame.area.from || at + width > frame.area.to) {
@@ -3211,9 +3282,16 @@ function liftOnce(
         ops.push(mkOp('fpext', { operands: [v], results: [wide] }));
         return wide;
       }
+      // A double read out of the local area is mwcc's int->float pair (`biasedLoad`) wherever the
+      // area keeps it: something else touches its bytes (`conversionPairs`), so no conversion reads it.
+      const load = ops.find((o) => o.results[0] === v && o.opcode === 'load');
+      const local = load === undefined ? undefined : laddrAt.get(load.operands[0]);
       throw new PpcUnsupportedError(
         `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)} computes in single precision on ` +
-          `a ${typeToString(v.type)}, which rounds once where C's conversion and single op round twice — not modelled`,
+          (local === undefined
+            ? `a ${typeToString(v.type)}, which rounds once where C's conversion and single op round twice — not modelled`
+            : `the double an 'lfd' reads out of the local area at [sp,#${local}), whose bytes another access or a ` +
+              'capture also reaches, so no int->float conversion through the frame is read there — not modelled'),
       );
     };
     // A CALLEE-SAVED FPR'S SAVE AND RESTORE, through the one save model (`saveInto`/`restoreFrom`). A

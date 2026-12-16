@@ -354,6 +354,48 @@ test('PowerPC: a double read back from halfword stores refuses as a union no vie
   );
 });
 
+describe('PowerPC: a conversion pair inside the local area', () => {
+  // typedef struct { unsigned char a, b, c, d; unsigned char e, f, g, h; } T; extern T gt;
+  // float e4(float x){ T t = gt; return x * (float)(int)(t.c - 18); }
+  // The byte read of `t` draws the local area over the whole frame, and mwcc puts the conversion's
+  // pair at 16(r1), inside it, beside the object at 8(r1).
+  const E4 =
+    '   0:\tstwu    r1,-32(r1)\n   4:\tlis     r0,17200\n   8:\tlfd     f2,0(0)\n\t\t\t8: R_PPC_EMB_SDA21\t@6\n' +
+    '   c:\tlwz     r3,0(0)\n\t\t\tc: R_PPC_EMB_SDA21\tgt\n  10:\tlwz     r4,0(0)\n\t\t\t10: R_PPC_EMB_SDA21\tgt+0x4\n' +
+    '  14:\tstw     r3,8(r1)\n  18:\tlbz     r3,10(r1)\n  1c:\tstw     r0,16(r1)\n  20:\taddi    r0,r3,-18\n' +
+    '  24:\txoris   r0,r0,32768\n  28:\tstw     r4,12(r1)\n  2c:\tstw     r0,20(r1)\n  30:\tlfd     f0,16(r1)\n' +
+    '  34:\tfsubs   f0,f0,f2\n  38:\tfmuls   f1,f1,f0\n  3c:\taddi    r1,r1,32\n  40:\tblr\n';
+
+  test('is read as the conversion where only its own stores and load touch it', () => {
+    const { source } = lift('e4', E4, [['@6', SIGNED]]);
+    expect(source).toContain('(float)(((u8 *)sp8)[2] + -18)');
+  });
+
+  // EDITED: a byte of the pair read as well, so the pair is the area's memory and no conversion
+  test('stays in the area where another access touches its bytes', () => {
+    const body = E4.replace('lbz     r3,10(r1)', 'lbz     r3,17(r1)');
+    expect(() => lift('e4', body, [['@6', SIGNED]])).toThrow(
+      /reads out of the local area at \[sp,#16\), whose bytes another access or a capture also reaches/,
+    );
+  });
+
+  // extern void usei(int *p); float loc2(int i){ int k; usei(&k); return (float)i; }
+  // `usei` may reach any byte of the frame from `&k`, so the pair at 16(r1) is the one object's
+  test('stays memory of the one object where a frame address escapes', () => {
+    const body =
+      '   0:\tstwu    r1,-32(r1)\n   4:\tmflr    r0\n   8:\tstw     r0,36(r1)\n   c:\tstw     r31,28(r1)\n' +
+      '  10:\tmr      r31,r3\n  14:\taddi    r3,r1,8\n  18:\tbl      18 <loc2+0x18>\n\t\t\t18: R_PPC_REL24\tusei\n' +
+      '  1c:\txoris   r3,r31,32768\n  20:\tlis     r0,17200\n  24:\tstw     r3,20(r1)\n' +
+      '  28:\tlfd     f1,0(0)\n\t\t\t28: R_PPC_EMB_SDA21\t@6\n  2c:\tstw     r0,16(r1)\n  30:\tlfd     f0,16(r1)\n' +
+      '  34:\tfsubs   f1,f0,f1\n  38:\tlwz     r31,28(r1)\n  3c:\tlwz     r0,36(r1)\n  40:\tmtlr    r0\n' +
+      '  44:\taddi    r1,r1,32\n  48:\tblr\n';
+    const prototypes = prototypesFromContext('void usei(int *p);', 'c');
+    expect(() =>
+      decompile('loc2', objdump('loc2', body), PPC_MWCC, { prototypes, asmData: sdata2([['@6', SIGNED]]) }),
+    ).toThrow(/the SSA slot at \[sp,#20\] lies inside the bytes \[sp,#8\) to \[sp,#28\) kept as one object/);
+  });
+});
+
 // EDITED: no compiler keeps a value below r1, or in the word 4 bytes above it, across a call. The
 // callee's `stwu` pushes its frame over the first and its `stw r0,4(r1)` saves the link register to
 // the second.

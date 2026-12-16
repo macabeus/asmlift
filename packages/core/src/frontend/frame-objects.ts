@@ -3452,8 +3452,19 @@ function keepAsOneObject({
       fail(`the object at [sp,#${off}) lies outside ${kept}`);
     }
   }
+  // A slot inside the bytes is no byte of the object where nothing but its own accesses reaches it:
+  // no address of the frame escapes or is spilled, no runtime index may touch it, and no access
+  // the audit books and no object start overlaps it. The object's C then never names those bytes,
+  // and the slot's word is what the machine stored there (mwcc's int->float pair, frontend/ppc.ts
+  // `conversionPairs`, which only its own stores and load touch).
+  const sealed = uses.escaped.size === 0 && uses.spilledInto.size === 0;
+  const reached = (slot: number) =>
+    !sealed ||
+    [...uses.indexed.values()].some((xs) => xs.some((x) => mayTouch(x.reach, slot, 4))) ||
+    uses.fixed.some((f) => overlaps(f.at, f.width, slot, 4)) ||
+    [...objects.keys()].some((o) => overlaps(o, 1, slot, 4));
   for (const slot of usedSlotOffsets) {
-    if (overlaps(slot, 4, from, to - from)) {
+    if (overlaps(slot, 4, from, to - from) && reached(slot)) {
       fail(`the SSA slot at [sp,#${slot}] lies inside ${kept} — one byte, two models`);
     }
   }

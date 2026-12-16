@@ -599,7 +599,14 @@ with a bias's bits prove no return home, and an undecided function with one in f
 (`settleReturnHome`'s `readWithoutOp`), saying it may be a bias — mwcc keeps a bias it hoisted above a
 loop loaded where the conversion compiled to nothing (pikmin's `GeneratorCache::dump`, `void`, whose
 `PRINT`s are empty), and `double k(void){ return 4503599627370496.0; }` is the same `lfd f1; blr`; its
-declaration decides it. The
+declaration decides it. mwcc puts the two words wherever its temporaries go, inside the local area
+too, which a byte read or an address-taken local draws over the frame: a pair there that only its
+two word stores and its `lfd` touch is carved out of the area and kept as slots (`conversionPairs`),
+and the frame-object audit refuses an object over it. Where the area is kept as one object, the pair
+lies inside it and is read only where no frame address escapes and no runtime index or other access
+may reach its bytes (`keepAsOneObject`): a callee handed `&k` may reach any byte of the frame, so
+`int k; usei(&k); return (float)i;` declines. A frame word below r1, or the word 4 bytes above it,
+holds no value past a call, whose callee pushes its frame and saves the link register there. The
 implicit conversion of an assignment, a return or an argument compiles to the same instructions.
 Rows: `i2f`, `u2f`, `u2d`, `s2f`, `uc2f`, `i2ftwo` and `i2fmix` on the three builds, `i2d` on the
 three. `(unsigned)f` calls the undeclared runtime helper `__cvt_fp2unsigned`. Real: marioparty4
