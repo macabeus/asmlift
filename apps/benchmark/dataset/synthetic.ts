@@ -3617,7 +3617,7 @@ export const SYNTHETIC: SynthSpec[] = [
           ];
     }),
   ),
-  // mwcc'S INT->FLOAT CONVERSION AND ITS DOUBLE POOL LITERAL (core frontend/ppc.ts `biasedLoad`,
+  // MWCC'S INT->FLOAT CONVERSION AND ITS DOUBLE POOL LITERAL (core frontend/ppc.ts `biasedLoad`,
   // `convertBiased`; frontend/fpu.ts `constantLiteral`): the integer and the bias word 0x43300000
   // stored to two frame words, read back as one double and the pooled bias subtracted, signed through
   // `xoris` against 0x4330000080000000 (`i2f`, `s2f`) and unsigned against 0x4330000000000000

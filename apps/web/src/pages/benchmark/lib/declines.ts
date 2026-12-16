@@ -339,14 +339,14 @@ export const DECLINE_CLASSES: DeclineClass[] = [
     // cannot pair (frontend/ppc.ts `saveFpr`, frontend/mips.ts `emitFpMemory`); a float that may be
     // the argument of a call nothing declares, a float a declaration places in general words or with
     // no FPU home, and a float argument or return of the other precision (frontend/call-plan.ts
-    // `lower`, proto.ts `fpuCallArgs`); a float load from where a compiler keeps its literals (`.rodata`, `.sdata2`, or a
-    // symbol no table places), which may be a literal no C object names; PowerPC's int->float
-    // conversion through two frame words whose words or subtracted bias are not the conversion's,
-    // or whose biased double, or a named bias, is used otherwise (frontend/ppc.ts `proveBiases`,
-    // `int-biased`, `named-bias`); a
-    // single-precision op on a double, which rounds once where C rounds twice (frontend/ppc.ts); and the verifier
-    // refusing a float element of an array whose element is no such float (ir/verify.ts
-    // `verifyFloatElement`: a member of a struct-array element).
+    // `lower`, proto.ts `fpuCallArgs`); a float load from where a compiler keeps its literals
+    // (`.rodata`, `.sdata2`, or a symbol no table places), which may be a literal no C object names;
+    // PowerPC's int->float conversion through two frame words whose words or subtracted bias are not
+    // the conversion's, or whose biased double, or a named bias, is used otherwise (frontend/ppc.ts
+    // `proveBiases`, `int-biased`, `named-bias`); a single-precision op on a double, which rounds
+    // once where C rounds twice (frontend/ppc.ts); and the verifier refusing a float element of an
+    // array whose element is no such float (ir/verify.ts `verifyFloatElement`: a member of a
+    // struct-array element).
     pattern:
       /a float in a frame slot is not modelled|saves the callee-saved |loads a float from |as no element of a f(32|64) array|unmodelled floating-point instruction|-byte float in a function that computes in|stores an FPU register that holds|hands back as bits in a general register|returns a float on one path|floating-point argument|may hold a float argument of|is declared so that|has no floating-point (return )?home here|is declared to take a float, and a parameter beside it|a conversion between the precisions is not modelled|and its register holds an integer word|converted on only some of its paths|and it holds (an integer word|a float)|is handed (an integer word|a float)|an FPU register holds a float or an integer word|a float reaches the integer file|the float return register|condition code no compare|a compare in its delay slot|'cror' at|copy of the condition register|operands of an 'fcmpu'|'fctiwz' leaves that half|so it converts no integer|subtraction of the bias that converts|no conversion of an integer modelled here|used other than as the bias an int->float conversion subtracts|round twice — not modelled/,
   },

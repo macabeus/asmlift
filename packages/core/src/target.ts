@@ -54,8 +54,9 @@
 //     lowers a `bl` to one as a call through its register), `farJumpRelay` (frontend/thumb.ts,
 //     which declines a marked `bl` to a label outside the function's code; the far jump itself,
 //     marked or not, is lowered by a proof on the text), `roundTripsDoubleLiterals`
-//     (raise/floathelpers.ts, and frontend/fpu.ts `constantLiteral`), `roundTripsFloatLiterals` (frontend/fpu.ts `singleLiteral`, as
-//     frontend/mips.ts lowers an `mtc1`), `leavesNoUnreadFloatReturnWrite` (frontend/fpu.ts
+//     (raise/floathelpers.ts, and frontend/fpu.ts `constantLiteral`), `roundTripsFloatLiterals`
+//     (frontend/fpu.ts `singleLiteral`, as frontend/mips.ts lowers an `mtc1`),
+//     `leavesNoUnreadFloatReturnWrite` (frontend/fpu.ts
 //     `readFloatHome`, as frontend/mips.ts settles the return home),
 //     `volatileReadsExtendInRegister` (frontend/device-pins.ts, and
 //     raise/declared-volatile.ts through liftStamped and the offset-name pass), and
