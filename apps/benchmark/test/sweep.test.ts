@@ -569,11 +569,10 @@ describe('the sweep refusals', () => {
       join(unbuilt, 'objdiff.json'),
       JSON.stringify({ units: [{ name: 'u', scratch: { platform: 'gc_wii' } }] }),
     );
-    expect(dtkProjectRefusal(unbuilt, {})).toMatch(/no PowerPC objdump/);
-    expect(dtkProjectRefusal(unbuilt, { ASMLIFT_PPC_OBJDUMP: '/x/objdump' })).toBeUndefined();
+    expect(dtkProjectRefusal(unbuilt)).toMatch(/no PowerPC objdump/);
     // a file that is no objdiff project is refused, never thrown
     writeFileSync(join(unbuilt, 'objdiff.json'), '{"units":');
-    expect(dtkProjectRefusal(unbuilt, {})).toMatch(/JSON|Unexpected/);
+    expect(dtkProjectRefusal(unbuilt)).toMatch(/JSON|Unexpected/);
   });
 
   it('refuses an --asm-dir that does not exist', () => {

@@ -50,6 +50,7 @@ import {
   emptyDtkCensus,
   extentReason,
   listingExtent,
+  nameRefusal,
   objectFunctions,
   readDtkUnits,
   sectionPlan,
@@ -605,7 +606,7 @@ async function collectDtk(
   const objdump = dtkObjdump(project);
   if (objdump === undefined) {
     throw new Error(
-      `--dtk ${project}: no PowerPC objdump — the project has no build/binutils/powerpc-eabi-objdump (run its configure.py and ninja once) and ASMLIFT_PPC_OBJDUMP is unset`,
+      `--dtk ${project}: no PowerPC objdump — the project has no build/binutils/powerpc-eabi-objdump (run its configure.py and ninja once)`,
     );
   }
   for (const p of DTK_TREE_MODULES) {
@@ -700,6 +701,11 @@ async function collectDtk(
         }
         const text = execFileSync(objdump, [...DTK_DISASM_FLAGS, obj], { encoding: 'utf8', maxBuffer: 1 << 28 });
         for (const { fn: f, id } of read.functions) {
+          const refused = nameRefusal(f.name);
+          if (refused !== undefined) {
+            unlifted(id, { cls: 'input-shape', reason: refused });
+            continue;
+          }
           let asm: string;
           let extent: ListingExtent;
           try {

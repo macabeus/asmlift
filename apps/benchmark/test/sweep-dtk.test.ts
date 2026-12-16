@@ -14,6 +14,7 @@ import {
   dtkObjdump,
   extentReason,
   listingExtent,
+  nameRefusal,
   objectFunctions,
   readDtkUnits,
   sectionPlan,
@@ -218,16 +219,52 @@ describe('how a dtk project is disassembled', () => {
     expect([...DTK_DISASM_FLAGS]).toEqual(PPC_DISASM_FLAGS);
   });
 
-  it('with ASMLIFT_PPC_OBJDUMP where set, else the binutils dtk put in the project’s build', () => {
+  it('with the binutils dtk put in the project’s build, and never ASMLIFT_PPC_OBJDUMP', () => {
+    // that name is also what the asmData dump runs INSIDE the image, where a host path fails and the
+    // lift silently reads no relocations; and a set-but-missing one crashed the sweep at exit 1
     const root = processScratchDir('sweep-dtk-od-');
-    expect(dtkObjdump(root, {})).toBeUndefined();
-    mkdirSync(join(root, 'build', 'binutils'), { recursive: true });
-    writeFileSync(join(root, 'build', 'binutils', 'powerpc-eabi-objdump'), '');
-    expect(dtkObjdump(root, {})).toBe(join(root, 'build', 'binutils', 'powerpc-eabi-objdump'));
-    expect(dtkObjdump(root, { ASMLIFT_PPC_OBJDUMP: '/opt/od' })).toBe('/opt/od');
+    const before = process.env.ASMLIFT_PPC_OBJDUMP;
+    process.env.ASMLIFT_PPC_OBJDUMP = '/nonexistent/powerpc-eabi-objdump';
+    try {
+      expect(dtkObjdump(root)).toBeUndefined();
+      mkdirSync(join(root, 'build', 'binutils'), { recursive: true });
+      writeFileSync(join(root, 'build', 'binutils', 'powerpc-eabi-objdump'), '');
+      expect(dtkObjdump(root)).toBe(join(root, 'build', 'binutils', 'powerpc-eabi-objdump'));
+    } finally {
+      if (before === undefined) {
+        delete process.env.ASMLIFT_PPC_OBJDUMP;
+      } else {
+        process.env.ASMLIFT_PPC_OBJDUMP = before;
+      }
+    }
   });
 
   it('names a function by its unit, since REL modules repeat names', () => {
     expect(dtkId('REL/m401Dll/main', 'ObjectSetup')).toBe('dtk:REL/m401Dll/main:ObjectSetup');
+  });
+});
+
+describe('which dtk functions the sweep lifts by name', () => {
+  it('exactly the names the CLI takes for --name, so a template instance is not counted lifted', async () => {
+    // MEASURED: pikmin `animMgr` holds `size__7Parm<f>Fv`; the sweep recorded it lifted, as
+    // `s32 size__7Parm<f>Fv(void)`, which is not C, while `asmlift animMgr.o --name …` exits 64
+    const { runCli } = await import('@asmlift/cli/main');
+    const names = [
+      'size__7Parm<f>Fv',
+      'size__13Parm<6String>Fv',
+      '__ct__7AnimMgrFv',
+      'a.b',
+      '$x',
+      '_',
+      '1f',
+      'a-b',
+      '',
+    ];
+    for (const name of names) {
+      const { code, stderr } = await runCli(['/nonexistent/u.o', '--target', 'mwcc_233_163n', '--name', name]);
+      const cliRefuses = code === 64 && /--name must be a non-empty identifier/.test(stderr);
+      expect({ name, sweepRefuses: nameRefusal(name) !== undefined }).toEqual({ name, sweepRefuses: cliRefuses });
+    }
+    expect(nameRefusal('size__7Parm<f>Fv')).toMatch(/the CLI refuses --name "size__7Parm<f>Fv"/);
   });
 });

@@ -25,6 +25,19 @@ import { join } from 'node:path';
  *  save reads as a VSX compare. */
 export const DTK_DISASM_FLAGS = ['-d', '-r', '-M', 'gekko', '--no-show-raw-insn'] as const;
 
+/** The names the CLI lifts by `--name` (cli main.ts `IDENT`, which a test pins this against through
+ *  `runCli`): the emitted C declares the function under its symbol, so a C++ template instance
+ *  (`size__7Parm<f>Fv`) would come back as C that does not compile, and the CLI refuses the name
+ *  instead. A sweep that reads as the CLI reads records such a function `input-shape`, not lifted. */
+export const CLI_SYMBOL_NAME = /^[A-Za-z_$][A-Za-z0-9_$.]*$/;
+
+/** Why the CLI would not lift a function of this name, or undefined when it would. */
+export function nameRefusal(name: string): string | undefined {
+  return CLI_SYMBOL_NAME.test(name)
+    ? undefined
+    : `the CLI refuses --name ${JSON.stringify(name)}: not an identifier, so the C emitted under it would not compile`;
+}
+
 /** One `objdiff.json` unit, as far as a sweep reads it: every unit, built from source or not, since
  *  a function with no flags to lift it at is still counted. (cli dtk-unit.ts `DtkUnit` is the narrower
  *  shape the CLI looks a symbol's unit up in: units WITH a compiler and flags.) */
@@ -91,7 +104,7 @@ export const DTK_PLATFORM = 'gc_wii';
  *  code: a root with no readable `objdiff.json`, a project none of whose units is a GameCube/Wii
  *  one (an agbcc project's `objdiff.json` reads as well as a dtk one's, and its objects are no
  *  PowerPC), and a project with no PowerPC objdump to disassemble its objects with. */
-export function dtkProjectRefusal(root: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+export function dtkProjectRefusal(root: string): string | undefined {
   let units: UnitEntry[];
   try {
     units = readDtkUnits(root);
@@ -102,8 +115,8 @@ export function dtkProjectRefusal(root: string, env: NodeJS.ProcessEnv = process
     const platforms = [...new Set(units.map((u) => u.platform ?? '(none)'))].join(', ');
     return `--dtk ${root}: no unit of its objdiff.json is a ${DTK_PLATFORM} (GameCube/Wii) one — its units name platform ${platforms || '(no units)'}. --dtk sweeps a decomp-toolkit PowerPC project; another project is swept with --asm-dir, or as dataset rows.`;
   }
-  if (dtkObjdump(root, env) === undefined) {
-    return `--dtk ${root}: no PowerPC objdump — the project has no build/binutils/powerpc-eabi-objdump, which its configure.py and a first ninja build download, and ASMLIFT_PPC_OBJDUMP is unset`;
+  if (dtkObjdump(root) === undefined) {
+    return `--dtk ${root}: no PowerPC objdump — the project has no build/binutils/powerpc-eabi-objdump, which its configure.py and a first ninja build download (with the unit objects --dtk reads)`;
   }
   return undefined;
 }
@@ -192,13 +205,26 @@ export function extentReason(extent: Exclude<ListingExtent, 'whole'>, size: numb
   return `${what}: ${decline}`;
 }
 
-/** The objdump a `--dtk` sweep disassembles with: `ASMLIFT_PPC_OBJDUMP` where set (the name the CLI
- *  and the toolchains package read), else the binutils dtk downloads into the project's own build
- *  (`build/binutils/powerpc-eabi-objdump`). Undefined when neither exists — refused by the caller. */
-export function dtkObjdump(root: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  if (env.ASMLIFT_PPC_OBJDUMP) {
-    return env.ASMLIFT_PPC_OBJDUMP;
-  }
+/** The objdump a `--dtk` sweep disassembles with: the binutils dtk downloads into the project's own
+ *  build (`build/binutils/powerpc-eabi-objdump`, GNU Binutils 2.42), which the same ninja build that
+ *  writes the unit objects fetches, and which the real tier already reads a dtk project's vendored
+ *  callee bodies with (`projectObjdump`). Undefined where the build has not fetched it — refused by
+ *  `dtkProjectRefusal`, before any lift.
+ *
+ *  NOT `ASMLIFT_PPC_OBJDUMP`. The toolchains package reads that name too, for the asmData dump every
+ *  lift reads, and runs it INSIDE the asmlift-ppc image: a host path there fails, and the lift reads
+ *  no relocations or jump tables without a word. A sweep that honoured it for its listing invited the
+ *  setting that silently degrades every lift it makes.
+ *
+ *  NOT THE IMAGE'S objdump (2.40), which the real tier lists a row with and the asmData dump runs.
+ *  Measured on 32 unit objects across the three projects, the two versions' `-s -r -t` dumps (what
+ *  asmData parses) are byte-identical, and over 180 sampled listings they differ only where
+ *  `mftb`/`mftbu` sit: 2.42 decodes them and 2.40 prints `.long 0x7cac42e6`. Each project's `OSTime`
+ *  holds four. Today every function holding one declines under either listing (`OSGetTick` at the
+ *  `mftb`, the rest at a carry read or the retry loop: mp4 and ac-decomp, whose `OSTime` is lifted),
+ *  so only decline text can move. A lane that models them would see them lift here, as a dtk user's
+ *  CLI reading the project's objdump would, and not on a real-tier row that holds one. */
+export function dtkObjdump(root: string): string | undefined {
   const own = join(root, 'build', 'binutils', 'powerpc-eabi-objdump');
   return existsSync(own) ? own : undefined;
 }

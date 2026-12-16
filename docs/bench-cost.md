@@ -143,12 +143,17 @@ main && echo clean`.** An empty selection — a typo'd `--only`/`--project`/`--a
   was an input-shape stub on both trees, over pikmin, ac-decomp and marioparty4 alike.
 
   **The PowerPC held-out population is `--dtk <project root>`.** It reads `objdiff.json`,
-  disassembles every unit object with the project's own binutils, reads a multi-`.text` object one
+  disassembles every unit object with the project's own binutils (`build/binutils`, 2.42, never
+  `ASMLIFT_PPC_OBJDUMP`: the asmData dump runs that name inside the asmlift-ppc image, where a host
+  path fails and every lift silently reads no relocations; the image's 2.40 lists the same text
+  save `mftb`, which only 2.42 decodes), reads a multi-`.text` object one
   code section at a time, slices each function as the CLI does for `--name`, and lifts it at its
   unit's compiler and flags through the tree's own `rankOptionsFor`. Where that slice is not the
   symbol's extent — a split object's alignment zeros after a function, or a global label inside
   one — the census line counts it, and a decline there is recorded `unsplit`, not as the
-  decompiler's. A unit compiler asmlift has
+  decompiler's. A function whose name the CLI refuses as `--name` (a C++ template instance,
+  `size__7Parm<f>Fv`, whose C would not compile) is recorded `input-shape` with the CLI's reason,
+  never lifted. A unit compiler asmlift has
   no target for is counted, never mapped; `--asm-dir` under a build with no canonical flags
   (`mwcc_233_163n`, `mwcc_247_107`) is refused, where it used to die in `parseFlags`. `--dtk` on
   a project none of whose units is `gc_wii` (an agbcc project's `objdiff.json`), on one with no
