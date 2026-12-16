@@ -3284,15 +3284,21 @@ function liftOnce(
         return wide;
       }
       // A double read out of the local area may be mwcc's int->float pair (`biasedLoad`) the area
-      // kept, because more than its own accesses touch its bytes (`conversionPairs`).
-      const load = ops.find((o) => o.results[0] === v && o.opcode === 'load');
-      const local = load === undefined ? undefined : laddrAt.get(load.operands[0]);
+      // kept, because more than its own accesses touch its bytes (`conversionPairs`): the one
+      // local-area load `v` is on every path in, through the joins the blocks filled so far wire.
+      const site = `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)} computes in single precision on`;
+      const defs = new Map(irBlocks.flatMap((b) => b.ops.flatMap((o) => o.results.map((r) => [r, o] as const))));
+      const local = onEveryPath(v, defs, incomingArgs(irBlocks), (def) =>
+        def.opcode === 'load' ? (laddrAt.get(def.operands[0]) ?? null) : null,
+      );
+      if (local !== null && local !== undefined) {
+        throw new PpcUnsupportedError(
+          `${site} the double an 'lfd' reads out of the local area at [sp,#${local}), which is read as an ` +
+            'int->float conversion only where its two word stores and that load alone touch those bytes — not modelled',
+        );
+      }
       throw new PpcUnsupportedError(
-        `cannot lift '${name}': '${ins.mnemonic}' at 0x${ins.addr.toString(16)} computes in single precision on ` +
-          (local === undefined
-            ? `a ${typeToString(v.type)}, which rounds once where C's conversion and single op round twice — not modelled`
-            : `the double an 'lfd' reads out of the local area at [sp,#${local}), which is read as an int->float ` +
-              'conversion only where its two word stores and that load alone touch those bytes — not modelled'),
+        `${site} a ${typeToString(v.type)}, which rounds once where C's conversion and single op round twice — not modelled`,
       );
     };
     // A CALLEE-SAVED FPR'S SAVE AND RESTORE, through the one save model (`saveInto`/`restoreFrom`). A

@@ -379,6 +379,19 @@ describe('PowerPC: a conversion pair inside the local area', () => {
     );
   });
 
+  // EDITED: a halfword of the pair read after the lfd, in a block the fsubs reaches through a join,
+  // so the double the fsubs takes is the area's load on every path into it
+  test('says the area kept the pair where its load reaches the fsubs through a join', () => {
+    const body = E4.replace(
+      '  34:\tfsubs   f0,f0,f2\n  38:\tfmuls   f1,f1,f0\n  3c:\taddi    r1,r1,32\n  40:\tblr\n',
+      '  34:\tcmpwi   r3,0\n  38:\tbeq-    40 <e4+0x40>\n  3c:\tlha     r3,18(r1)\n' +
+        '  40:\tfsubs   f0,f0,f2\n  44:\tfmuls   f1,f1,f0\n  48:\taddi    r1,r1,32\n  4c:\tblr\n',
+    );
+    expect(() => lift('e4', body, [['@6', SIGNED]])).toThrow(
+      /reads out of the local area at \[sp,#16\), which is read as an int->float conversion only where/,
+    );
+  });
+
   // extern void usei(int *p); float loc2(int i){ int k; usei(&k); return (float)i; }
   // `usei` may reach any byte of the frame from `&k`, so the pair at 16(r1) is the one object's
   test('stays memory of the one object where a frame address escapes', () => {
