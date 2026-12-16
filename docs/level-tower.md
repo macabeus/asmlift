@@ -1131,7 +1131,8 @@ type, agbcc keeps the register bound and the guess above. PowerPC (`mtctr; bctrl
 and MIPS (`jalr`) lift such a call only at a proven arity (`CallLowering.provesIndirectArity`):
 every argument register past the guessed count, and every FPU argument register, was destroyed by
 an earlier call on every path, and no register the count takes holds a step of the call's own
-address, since `tbl[i](p)` and `tbl[i](p, &tbl[i], i * 4)` are the same bytes. A word loaded from
+address, since `tbl[i](p)` and `tbl[i](p, &tbl[i], i * 4)` are the same bytes, nor does the last one
+hold the pointer the address is loaded through, since `q->fn()` with q left in r3 and `q->fn(q)` are too. A word loaded from
 a word loaded from memory in a C++ function is a vtable slot and declines as a virtual dispatch,
 and a declared type passing or returning a struct declines too.
 
