@@ -1217,12 +1217,10 @@ describe('a sweep that measured no decompiler is refused, and says what it found
         'D_800A6D4C_A794C.s': SPLAT_RODATA('D_800A6D4C_A794C').join('\n'),
       });
       expect(await sweep(mips(data))).toBe(2);
-      expect(err.mock.calls.flat().join('\n')).toMatch(
-        /VACUOUS on this tree: 3 of 3 file\(s\) define no function named after them/,
-      );
+      expect(err.mock.calls.flat().join('\n')).toMatch(/VACUOUS on this tree: all 3 file\(s\) define no function/);
       expect(err.mock.calls.flat().join('\n')).toMatch(/Point --asm-dir at the tree of functions/);
       expect(out.mock.calls.flat().join('\n')).toMatch(
-        /set asm \(nomap\): 0 function\(s\), 0 lifted; 3 file\(s\) define no function named after them, not counted/,
+        /set asm \(nomap\): 0 function\(s\), 0 lifted; 3 file\(s\) define no function, not counted/,
       );
     } finally {
       err.mockRestore();
@@ -1242,9 +1240,59 @@ describe('a sweep that measured no decompiler is refused, and says what it found
     const data = recs.find((r) => r.id === 'asm:D_800A6D4C_A794C.s')!;
     expect(data).toMatchObject({ cls: 'no-function' });
     expect(data.src).toBeUndefined();
-    expect(data.reason).toMatch(/defines no function named D_800A6D4C_A794C/);
+    expect(data.reason).toMatch(/defines no function \(/);
     expect(recs.find((r) => r.id === 'asm:func_80000000.s')!.cls).not.toBe('no-function');
     expect(setCounts(recs, 'nomap')[0]).toMatchObject({ functions: 1, noFunction: 1 });
+  });
+
+  it('counts a file of functions none named after it as an input-shape function, not as no function', async () => {
+    // mp3's asm/2.0L/gu/mtxidentf.s holds `glabel guMtxIdentF`; a dtk unit's .s holds many `.fn`
+    const { collect } = await import('../src/run/sweep-driver');
+    const { REPO_ROOT } = await import('../src/config');
+    const { setCounts } = await import('../src/run/sweep');
+    const root = tree({
+      'mtxidentf.s': SPLAT_FN('guMtxIdentF').join('\n'),
+      'D_800A6D4C_A794C.s': SPLAT_RODATA('D_800A6D4C_A794C').join('\n'),
+    });
+    const recs = await collect(REPO_ROOT, mips(root));
+    const misnamed = recs.find((r) => r.id === 'asm:mtxidentf.s')!;
+    expect(misnamed).toMatchObject({ cls: 'input-shape' });
+    expect(misnamed.reason).toMatch(/defines function\(s\) guMtxIdentF, none named mtxidentf/);
+    expect(setCounts(recs, 'nomap')[0]).toMatchObject({ functions: 1, noFunction: 1 });
+  });
+
+  it('measures a Splat subtree of two functions beside a hundred rodata files, and sends a dtk unit tree to --dtk', async () => {
+    // mp3 asm/nonmatchings/overlays/meschk: 2 functions, 101 rodata D_*.s files
+    const { sweep } = await import('../src/run/sweep');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const files: Record<string, string> = {
+        'func_80000000.s': SPLAT_FN('func_80000000').join('\n'),
+        'func_80000010.s': SPLAT_FN('func_80000010').join('\n'),
+      };
+      for (let i = 0; i < 101; i++) {
+        files[`D_8010${i}.s`] = SPLAT_RODATA(`D_8010${i}`).join('\n');
+      }
+      expect(await sweep(mips(tree(files)))).not.toBe(2);
+      expect(err.mock.calls.flat().join('\n')).not.toMatch(/VACUOUS/);
+      expect(out.mock.calls.flat().join('\n')).toMatch(
+        /set asm \(nomap\): 2 function\(s\).*101 file\(s\) define no function/,
+      );
+      err.mockClear();
+      // `--asm-dir` over a dtk build/<ver>/asm: unit files of many `.fn`, none named after its file
+      const unit = (fns: string[]) =>
+        fns.map((f) => `.fn ${f}, global\n/* 0 0 4E 80 00 20 */\tblr\n.endfn ${f}\n`).join('\n');
+      const dtk = tree({ 'abort_exit.s': unit(['exit', 'abort']), 'ctype.s': unit(['tolower']), 'data.s': '.data\n' });
+      expect(await sweep({ ...mips(dtk), toolchain: 'mwcc_242_81' })).toBe(2);
+      const said = err.mock.calls.flat().join('\n');
+      expect(said).toMatch(/2 of 2 function\(s\) were refused as input-shape/);
+      expect(said).toMatch(/swept with --dtk <project root>/);
+      expect(said).not.toMatch(/Point --asm-dir at the tree of functions/);
+    } finally {
+      err.mockRestore();
+      out.mockRestore();
+    }
   });
 
   it('knows a function label in every format --asm-dir reads, and a data label from one', async () => {
@@ -1264,6 +1312,14 @@ describe('a sweep that measured no decompiler is refused, and says what it found
     // a regex metacharacter in a file's name is a literal
     expect(definesFunction('glabel a.b\n', 'a.b')).toBe(true);
     expect(definesFunction('glabel axb\n', 'a.b')).toBe(false);
+  });
+
+  it('keeps a no-function file out of the population, and is vacuous only when every file is one', async () => {
+    const { vacuity } = await import('../src/run/sweep');
+    const r = (id: string, cls: SweepRecord['cls']): SweepRecord => ({ id, mapMode: 'nomap', cls, reason: 'x' });
+    const data = Array.from({ length: 101 }, (_, i) => r(`asm:D_${i}.s`, 'no-function'));
+    expect(vacuity([r('asm:a', 'lifted'), r('asm:b', 'decline'), ...data], 'nomap')).toBeUndefined();
+    expect(vacuity(data, 'nomap')).toMatch(/^all 101 file\(s\) define no function/);
   });
 
   it('reads one tree at a time, over the measured records of one map mode', async () => {

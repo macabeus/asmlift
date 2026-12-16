@@ -188,7 +188,7 @@ export interface SetCounts {
   /** records of this map mode: one per function (or row) the sweep found, save `no-function` ones */
   functions: number;
   lifted: number;
-  /** `--asm-dir` files that define no function named after them (`no-function`): not functions,
+  /** `--asm-dir` files that define no function at all (`no-function`): not functions,
    *  so not in `functions` and not in `byClass` */
   noFunction: number;
   byClass: Partial<Record<RecordClass | 'unclassed', number>>;
@@ -241,21 +241,17 @@ export function setCountLines(
     const baseLifted =
       b !== undefined && (b.byClass.unclassed ?? 0) > 0 ? 'unknown (its records carry no cls)' : `${b?.lifted ?? 0}`;
     const lifted = base === undefined ? `${c.lifted} lifted` : `lifted ${baseLifted} on the base, ${c.lifted} here`;
-    const apart = c.noFunction > 0 ? `; ${c.noFunction} file(s) define no function named after them, not counted` : '';
+    const apart = c.noFunction > 0 ? `; ${c.noFunction} file(s) define no function, not counted` : '';
     return `asmlift: [sweep] set ${c.set} (${mapMode}): ${c.functions} function(s), ${lifted}${notLifted ? `; not lifted here: ${notLifted}` : ''}${apart}`;
   });
 }
 
 /** The classes that say the SWEEP failed to hand the decompiler the function — its input's shape, a
- *  compiler asmlift has no target for, an object it could not cut, a file holding no function — as
- *  opposed to the decompiler declining it. A population made of these measures no decompiler,
- *  whatever it compares. */
-export const STRUCTURAL_CLASSES: readonly RecordClass[] = [
-  'input-shape',
-  'unit-compiler-unknown',
-  'unsplit',
-  'no-function',
-];
+ *  compiler asmlift has no target for, an object it could not cut — as opposed to the decompiler
+ *  declining it. A population made of these measures no decompiler, whatever it compares. A
+ *  `no-function` file is not among them: it is no function at all, so it is kept out of the
+ *  population (`vacuity`) as it is kept out of the counts (`setCounts`). */
+export const STRUCTURAL_CLASSES: readonly RecordClass[] = ['input-shape', 'unit-compiler-unknown', 'unsplit'];
 
 /** At or above this share of one structural class, a population is vacuous. Not 1: a population of
  *  GNU-as files still holds the odd file the format check calls `unknown` and lets through. */
@@ -278,7 +274,13 @@ export const VACUOUS_SHARE = 0.95;
  *
  *  Records written before `cls` existed (an old `--json` side) carry none, and say nothing here. */
 export function vacuity(records: readonly SweepRecord[], mapMode: string): string | undefined {
-  const mine = records.filter((r) => r.mapMode === mapMode);
+  const all = records.filter((r) => r.mapMode === mapMode);
+  // a file defining no function is no function: out of the population whatever its share, and
+  // vacuous only when it is ALL there is (a Splat subtree of rodata beside two functions is not)
+  const mine = all.filter((r) => r.cls !== 'no-function');
+  if (all.length > 0 && mine.length === 0) {
+    return `all ${all.length} file(s) define no function, so no decompiler read them (e.g. ${all[0].id}: ${all[0].reason})`;
+  }
   const measured = mine.filter((r) => !unmeasured(r) && r.cls !== 'unmeasured');
   if (measured.length === 0 && mine.length > 0) {
     // whatever `--allow-unmeasured` says: it keeps the REST of an answer, and here there is none
@@ -290,10 +292,7 @@ export function vacuity(records: readonly SweepRecord[], mapMode: string): strin
   for (const cls of STRUCTURAL_CLASSES) {
     const hit = measured.filter((r) => r.cls === cls);
     if (hit.length >= VACUOUS_SHARE * measured.length) {
-      const what =
-        cls === 'no-function'
-          ? `${hit.length} of ${measured.length} file(s) define no function named after them`
-          : `${hit.length} of ${measured.length} function(s) were refused as ${cls}`;
+      const what = `${hit.length} of ${measured.length} function(s) were refused as ${cls}`;
       return `${what}, so no decompiler read them${hit[0].reason ? ` (e.g. ${hit[0].id}: ${hit[0].reason})` : ''}`;
     }
   }

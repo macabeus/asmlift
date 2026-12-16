@@ -104,13 +104,16 @@ export interface SweepSelection {
  *    why: a code section it cannot scope, or a symbol objdump prints no label for), or a decline of
  *    a slice asmlift cut to other than its symbol's extent (sweep-dtk.ts `listingExtent`).
  *  - `unmeasured`: nothing was lifted here; `skipped` says why (toolchain, build).
- *  - `no-function`: an `--asm-dir` file that defines no function named after it (`definesFunction`),
- *    such as a Splat data or rodata file. Never lifted, and counted apart from the functions,
- *    because it is not one.
+ *  - `no-function`: an `--asm-dir` file that defines no function at all (`definesFunction`,
+ *    `functionsDefined`), such as a Splat data or rodata file. Never lifted, and counted apart from
+ *    the functions, because it is not one.
  *
  *  `input-shape` also holds a dtk function whose name the CLI refuses as `--name` (a C++ template
  *  instance, `size__7Parm<f>Fv`): a function, but no user is answered for it, and the C the
- *  decompiler would emit under that name is not C. */
+ *  decompiler would emit under that name is not C. And it holds an `--asm-dir` file that defines
+ *  functions, none named after it (a dtk unit's `.s` of many `.fn`, a Splat file whose `glabel`
+ *  names another symbol): `--asm-dir` asks for the file-named symbol, so its code is in the tree
+ *  and the sweep did not hand it to a decompiler. */
 export type RecordClass =
   'lifted' | 'input-shape' | 'decline' | 'threw' | 'unit-compiler-unknown' | 'unsplit' | 'unmeasured' | 'no-function';
 
@@ -422,6 +425,15 @@ export function asmFilesUnder(dir: string): string[] {
   return out;
 }
 
+const FUNCTION_START = String.raw`(?:glabel|\.fn|(?:non_word_aligned_)?thumb_func_start|arm_func_start|\.ent)`;
+
+/** The functions a `.s` file starts with a function-start directive (`definesFunction`'s list),
+ *  whatever their names. Measured on mp3 and sbk2: no Splat data or rodata file starts one
+ *  (Splat labels data with `dlabel`). */
+export function functionsDefined(text: string): string[] {
+  return [...text.matchAll(new RegExp(String.raw`^[ \t]*${FUNCTION_START}[ \t]+([\w$.]+)`, 'gm'))].map((m) => m[1]);
+}
+
 /** Whether a `.s` file defines a FUNCTION named `sym` — what `--asm-dir` lifts it as — read off the
  *  file's structure, never off a frontend's decline text: a function-start directive naming it
  *  (Splat's `glabel`, dtk's `.fn`, agbcc's `thumb_func_start`/`arm_func_start`, IDO's `.ent`), a
@@ -435,7 +447,7 @@ export function asmFilesUnder(dir: string): string[] {
 export function definesFunction(text: string, sym: string): boolean {
   const name = sym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(
-    `^[ \\t]*(?:(?:glabel|\\.fn|(?:non_word_aligned_)?thumb_func_start|arm_func_start|\\.ent)[ \\t]+${name}(?![\\w$.])|${name}[ \\t]*:|[0-9a-fA-F]+[ \\t]+<${name}>:)`,
+    `^[ \\t]*(?:${FUNCTION_START}[ \\t]+${name}(?![\\w$.])|${name}[ \\t]*:|[0-9a-fA-F]+[ \\t]+<${name}>:)`,
     'm',
   ).test(text);
 }
@@ -533,14 +545,24 @@ export async function collect(root: string, sel: SweepSelection): Promise<SweepR
         .replace(/\.(s|inc)$/, '');
       const text = readFileSync(file, 'utf8');
       if (!definesFunction(text, sym)) {
-        // counted apart from the functions, never lifted: there is no function here to measure
+        // never lifted. A file of functions none named after it is code the sweep did not hand a
+        // decompiler — input-shape, a function counted; a file of none is counted apart
+        const others = [...new Set(functionsDefined(text))];
+        const shown = others.slice(0, 3).join(', ') + (others.length > 3 ? `, … (${others.length})` : '');
         for (const mapMode of sel.mapModes) {
           out.push({
             id: `asm:${relative(sel.asmDir, file)}`,
             mapMode,
             asm: sha(text),
-            cls: 'no-function',
-            reason: `the file defines no function named ${sym} (no glabel/.fn/thumb_func_start/arm_func_start/.ent line or '${sym}:' label)`,
+            ...(others.length > 0
+              ? {
+                  cls: 'input-shape' as const,
+                  reason: `the file defines function(s) ${shown}, none named ${sym}, and --asm-dir lifts the symbol named after its file`,
+                }
+              : {
+                  cls: 'no-function' as const,
+                  reason: `the file defines no function (no glabel/.fn/thumb_func_start/arm_func_start/.ent line or '${sym}:' label)`,
+                }),
           });
         }
         continue;

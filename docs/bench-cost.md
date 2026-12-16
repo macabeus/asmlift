@@ -129,14 +129,19 @@ main && echo clean`.** An empty selection — a typo'd `--only`/`--project`/`--a
   **A third: a VACUOUS sweep.** Each record says what kind of answer it is (`cls`: lifted,
   input-shape, decline, threw, unit-compiler-unknown, unsplit, unmeasured, no-function) and why
   (`reason`), and each sweep prints one line per population — functions found, lifted on the base
-  and here, the rest by class. An `--asm-dir` file that defines no function named after it (no
-  `glabel`/`.fn`/`thumb_func_start`/`arm_func_start`/`.ent` line or label for it: a Splat data or
+  and here, the rest by class. An `--asm-dir` file that defines no function (no
+  `glabel`/`.fn`/`thumb_func_start`/`arm_func_start`/`.ent` line or label: a Splat data or
   rodata file) is decided from the file's structure, never lifted, and counted apart as
-  `no-function`, not as a function. Before, the MIPS frontend's refusals of such files read as
+  `no-function`, not as a function, and kept out of the population the vacuity test reads: a
+  subtree of two functions beside 101 rodata files (mp3 `overlays/meschk`) is measured. A file
+  whose functions are none named after it (mp3's `gu/mtxidentf.s` holds `guMtxIdentF`, 33 such in
+  mp3 and 1 in sbk2; every unit `.s` of a dtk `build/<ver>/asm`) is code the sweep did not hand a
+  decompiler, so it is counted as one `input-shape` function. Before, the MIPS frontend's refusals of such files read as
   decompiler declines, so `--asm-dir marioparty3/asm/data` (276 files, no function) passed at
   exit 0 and mp3's denominator counted 2,211 non-functions. When no decompiler answered on any
   tree — not one record lifted or declined, over more than one function — or 95% of the measured
-  records on every tree share one structural refusal, it exits 2 naming the cause. A selection the decompiler read and declined whole is an
+  records on every tree share one structural refusal, or every file defines no function, it exits
+  2 naming the cause. A selection the decompiler read and declined whole is an
   answer and exits as any other (`--only fcund` is one declined row per toolchain). The codes are
   the node process's: `pnpm bench` reports every non-zero exit of its script as 1, this command's
   "rows moved" code, so a script that must tell a refusal from a move runs the command `bench`
@@ -187,8 +192,9 @@ main && echo clean`.** An empty selection — a typo'd `--only`/`--project`/`--a
   pikmin's and 10 of ac-decomp's were counted lifted, as C that does not compile. Wall and peak are
   the cold-cache first measurement; warm, the three sweeps took 53 s, 115 s and 246 s.
   The splat and agbcc sets by `--asm-dir`, same day and core, functions / lifted / declined / files
-  defining no function: marioparty3 (`asm`, gcc2.7.2, nomap) 10,058 / 3,997 / 6,061 / 2,211; snowboardkids2
-  (`asm`, gcc2.7.2kmc) 2,759 / 2,163 / 596 / 387; af (`asm/jp/nonmatchings`, ido7.1,
+  defining no function: marioparty3 (`asm`, gcc2.7.2, nomap) 10,091 / 3,997 / 6,061 / 2,178, the
+  other 33 functions `input-shape` (files whose function is named otherwise); snowboardkids2
+  (`asm`, gcc2.7.2kmc) 2,760 / 2,163 / 596 / 386, 1 `input-shape`; af (`asm/jp/nonmatchings`, ido7.1,
   `--asm-project af`) 6,804 / 2,898 / 3,906 / 2; kl2dct (`asm/nonmatchings`, agbcc) 511 / 402 / 109 / 0.
   Every function-holding record of mp3 and sbk2 is identical to the sweep before files were
   classed, so the class moved no lift.
