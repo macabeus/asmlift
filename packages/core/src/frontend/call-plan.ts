@@ -98,8 +98,10 @@ export interface CallLowering {
    *  proven: every argument register past the count, and every FPU argument register, has been
    *  destroyed by a call on every path into it, so nothing there can be an argument the call is
    *  handed (`void f(int a, int b, void (*g)()) { g(a); }` and `g(a, b)` are the same bytes, and only
-   *  a declaration tells them apart). A lowering that does not state it keeps the guess, gated as a
-   *  named callee's is (agbcc, which reads `_call_via_rN` through `argRegisterBoundsArity`). */
+   *  a declaration tells them apart), and every register the count takes holds a value written for
+   *  this call (`lower`'s `writtenForCall`), so none is a temp or an earlier call's result left there.
+   *  A lowering that does not state it keeps the guess, gated as a named callee's is (agbcc, which
+   *  reads `_call_via_rN` through `argRegisterBoundsArity`). */
   readonly provesIndirectArity?: boolean;
 }
 
@@ -1114,6 +1116,26 @@ export function callDeclarations(
     }
     const indirect = typeof site.callee === 'string' ? undefined : site.callee;
     const callee = typeof site.callee === 'string' ? site.callee : undefined;
+    const defOf = (v: Value) => ssa.irBlocks.flatMap((b) => b.ops).find((o) => o.results.includes(v));
+    // THE STEPS OF A CALL'S ADDRESS: the address, and the values computed for it from what it reads
+    // (`lwz r0,72(r31); slwi r5,r0,2; add r4,rT,r5; lwz r12,0(r4)` leaves the element's address in r4
+    // and its offset in r5). A load's result, an incoming value or a join's is no step, since `q =
+    // p->q; q->fn(q)` hands the call the very pointer its address is loaded through. `root` is the
+    // address's own definition.
+    const addressSteps = (via: IndirectCallee): { steps: Set<Value>; root: Op | undefined } => {
+      const steps = new Set<Value>([via.address]);
+      const walk = (v: Value): void => {
+        const d = defOf(v);
+        if (steps.has(v) || d === undefined || d.opcode === 'load') {
+          return;
+        }
+        steps.add(v);
+        d.operands.forEach(walk);
+      };
+      const root = defOf(via.address);
+      root?.operands.forEach(walk);
+      return { steps, root };
+    };
     // A CALL THROUGH ARGUMENT REGISTER rN PASSES r0..r(N-1) where the lowering states it
     // (`CallLowering.argRegisterBoundsArity`): N bounds the arity, and reading every register below
     // it passes what the machine passes. An untouched one is this function's own argument passed
@@ -1365,6 +1387,9 @@ export function callDeclarations(
     const resultOwed: Array<() => void> = [];
     // how many argument words the decided gaps put beyond doubt
     let decidedWords = 0;
+    // the values that prove a call through a register nothing types takes the words it is counted
+    // (`provesIndirectArity`, below), each owed a sole reader once the call is lowered
+    const indirectProofs: Array<{ value: Value; reg: string }> = [];
     // whether this ABI may leave argument register `r` empty below one a call fills (`argRegisterHoles`)
     const maySkip = (r: string) => holes.skippable.has(r) || holes.floatShadowed.has(r);
     // the lowest argument register past the stated ones that some path filled so far brings a
@@ -1471,24 +1496,9 @@ export function callDeclarations(
         const destroyed = (r: string) =>
           ssa.writtenOnEveryPath(r, bi, () => false) && !ssa.holdsValue(r, bi, (v) => mayPass(v, r));
         const open = [...target.argRegs.slice(argc), ...(target.fpu?.argRegs ?? [])].find((r) => !destroyed(r));
-        // …and none the count takes may hold a step of the address's own computation (`lwz r0,72(r31);
-        // slwi r5,r0,2; add r4,rT,r5; lwz r12,0(r4)` leaves the element's address in r4 and its
-        // offset in r5): `tbl[i](p)` and `tbl[i](p, &tbl[i], i * 4)` are the same bytes. The steps
-        // are the address and the values computed for it from what it reads: a load's result, an
-        // incoming value or a join's is no step, since `q = p->q; q->fn(q)` hands the call the very
-        // pointer its address is loaded through.
-        const steps = new Set<Value>([indirect.address]);
-        const defOf = (v: Value) => ssa.irBlocks.flatMap((b) => b.ops).find((o) => o.results.includes(v));
-        const walk = (v: Value): void => {
-          const d = defOf(v);
-          if (steps.has(v) || d === undefined || d.opcode === 'load') {
-            return;
-          }
-          steps.add(v);
-          d.operands.forEach(walk);
-        };
-        const root = defOf(indirect.address);
-        root?.operands.forEach(walk);
+        // …and none the count takes may hold a step of the address's own computation (`addressSteps`):
+        // `tbl[i](p)` and `tbl[i](p, &tbl[i], i * 4)` are the same bytes.
+        const { steps, root } = addressSteps(indirect);
         // The pointer the address is loaded through is no step: it is handed on as often as not. But
         // in the LAST register the count takes it is undecidable too — `q->fn()` with q left in r3 and
         // `q->fn(q)` are the same bytes, as is `clip->f(a, b)` with clip loaded into r5 — while one
@@ -1511,6 +1521,67 @@ export function callDeclarations(
             `cannot lift '${name}': the call through ${indirect.reg} ${call} has no declared type, and ${open} may ` +
               `hold an argument of it past the ${argc} the arity guess counts — no call destroyed it on every path ` +
               "there, so which registers the call reads is not known without the pointer's declared type",
+          );
+        }
+        // …AND EVERY REGISTER THE COUNT TAKES MUST HOLD A VALUE WRITTEN FOR THIS CALL. The guess counts
+        // whatever reaches a register, and past an earlier call that is as often a temp the function
+        // computed for something else (`Type[chan]`'s `slwi r5,r28,2`, left in r5 for
+        // `(*callback)(chan, type)`), or the earlier call's result where it left it (`gi(); fp();` is
+        // the bytes of `fp(gi())`), as an argument. Argument words fill in order, so a register the
+        // call is surely handed makes every one below it an argument too: the highest register the
+        // count takes is proven, and each one the ABI may leave empty below a filled one
+        // (`argRegisterHoles`) is proven on its own. A register is proven where:
+        //   - the call's own block wrote it since its last call (`writtenSinceCall`): an earlier
+        //     call's result, an incoming value and a write in another block are not;
+        //   - no lowered op read what it holds since that write (`leftover`): `s->a = s->b * s->c +
+        //     s->d; s->fn0()` leaves the product and the sum in r3/r4 after their store;
+        //   - its value is no step of the address (above), no instruction's side effect, and no
+        //     effect's, branch's or call's result;
+        //   - it is no memory read where a discarded read may land in an argument register
+        //     (`compilerBehaviors.discardedReadMayFillArgRegister`, the gap rule's clause in
+        //     `decideGap`);
+        //   - a value the block computed is read by nothing but the call (`requireSoleReader`); a copy
+        //     of a value computed elsewhere (`mr r4,r30`, a home copied back after a call) is made for
+        //     the call, which is why the block wrote the register at all.
+        const readsRefuse = target.compilerBehaviors.discardedReadMayFillArgRegister !== false;
+        const writtenForCall = (r: string): boolean => {
+          if (!ssa.writtenSinceCall(r, bi) || leftover(r)) {
+            return false;
+          }
+          const v = ssa.readGuessedArg(r, bi);
+          if (!mayPass(v, r) || ssa.isIncidentalWrite(v) || steps.has(v)) {
+            return false;
+          }
+          const def = defOf(v);
+          if (def === undefined) {
+            return true;
+          }
+          const sig = OPCODES[def.opcode as keyof typeof OPCODES] as OpSig | undefined;
+          if (
+            sig === undefined ||
+            sig.effects ||
+            sig.terminator ||
+            def.opcode === 'undef' ||
+            def.opcode === 'call' ||
+            (sig.reads && readsRefuse)
+          ) {
+            return false;
+          }
+          if (ssa.irBlocks[bi].ops.includes(def)) {
+            indirectProofs.push({ value: v, reg: r });
+          }
+          return true;
+        };
+        const unproven = target.argRegs
+          .slice(floor, argc)
+          .filter((r, k, counted) => k === counted.length - 1 || holes.skippable.has(r))
+          .find((r) => !writtenForCall(r));
+        if (unproven !== undefined) {
+          fail(
+            `cannot lift '${name}': the call through ${indirect.reg} ${call} has no declared type, and ${unproven}, ` +
+              'which the arity guess counts, holds no value written for this call — a temp, an incoming value ' +
+              "or an earlier call's result left there and an argument compile to the same bytes, so the argument " +
+              'count is not decidable',
           );
         }
       }
@@ -1771,6 +1842,15 @@ export function callDeclarations(
     ssa.irBlocks[bi].ops.push(call);
     for (const d of decided) {
       ssa.requireSoleReader(d.value, call, d.refuse);
+    }
+    for (const { value, reg } of indirectProofs) {
+      ssa.requireSoleReader(value, call, () =>
+        fail(
+          `cannot lift '${name}': the call through ${indirect!.reg} has no declared type, and ${reg}, which the ` +
+            'arity guess counts, holds a value something else reads too — a call handed it and one that is not ' +
+            'compile to the same bytes, so the argument count is not decidable',
+        ),
+      );
     }
     for (const refuse of resultOwed) {
       if (returns.kind === 'word') {

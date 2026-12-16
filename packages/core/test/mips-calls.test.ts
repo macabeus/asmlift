@@ -810,3 +810,37 @@ describe('a jalr through a declared pointer', () => {
     expect(lift(body, rs)).toThrow(/the call through v0 at 0x10 has no declared type, and a1 may hold an argument/);
   });
 });
+
+// IDO 7.1: `void q2(S *s, int x) { gw(); s->a = s->b * s->c + s->d; s->fn0(); }`, `fn0` taking nothing.
+// IDO reloads s into a0 for the member loads, and nothing since the call wrote a1 for this one: no
+// register the guess counts is one written for the call, so `s->fn0()` and `s->fn0(s)` are the same
+// bytes (frontend/call-plan.ts `provesIndirectArity`).
+describe('a jalr whose counted registers hold nothing written for it', () => {
+  const body = [
+    '0:\taddiu\tsp,sp,-24',
+    '4:\tsw\tra,20(sp)',
+    '8:\tsw\ta1,28(sp)',
+    'c:\tjal\t0 <f>',
+    '10:\tsw\ta0,24(sp)',
+    '14:\tlw\ta0,24(sp)',
+    '18:\tlw\tt6,4(a0)',
+    '1c:\tlw\tt7,8(a0)',
+    '20:\tlw\tt9,12(a0)',
+    '24:\tmultu\tt6,t7',
+    '28:\tmflo\tt8',
+    '2c:\taddu\tt0,t8,t9',
+    '30:\tlw\tt9,20(a0)',
+    '34:\tsw\tt0,0(a0)',
+    '38:\tjalr\tt9',
+    '3c:\tnop',
+    '40:\tlw\tra,20(sp)',
+    '44:\taddiu\tsp,sp,24',
+    '48:\tjr\tra',
+    '4c:\tnop',
+  ];
+  test('refuses rather than pass the member base as an argument', () => {
+    expect(lift(body, [[0xc, 'R_MIPS_26', 'gw']], {}, MIPS_IDO)).toThrow(
+      /the call through t9 at 0x38 has no declared type, and a\d, which the arity guess counts, holds no value written for this call/,
+    );
+  });
+});

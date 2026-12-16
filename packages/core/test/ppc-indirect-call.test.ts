@@ -131,6 +131,77 @@ const TOP_BASE = [
   '',
 ].join('\n');
 
+// mwcc 2.4.2: `void q2(S *s, int x) { gw(); s->a = s->b * s->c + s->d; s->fn0(); }`, `fn0` taking nothing:
+// the product's loads are left in r3/r4, and the guess would count both as arguments.
+const AFTER_STORE = [
+  '00000000 <q2>:',
+  '   0:\tstwu    r1,-16(r1)',
+  '   4:\tmflr    r0',
+  '   8:\tstw     r0,20(r1)',
+  '   c:\tstw     r31,12(r1)',
+  '  10:\tmr      r31,r3',
+  '  14:\tbl      14 <q2+0x14>',
+  '\t\t\t14: R_PPC_REL24\tgw',
+  '  18:\tlwz     r3,4(r31)',
+  '  1c:\tlwz     r0,8(r31)',
+  '  20:\tlwz     r4,12(r31)',
+  '  24:\tmullw   r0,r3,r0',
+  '  28:\tadd     r0,r4,r0',
+  '  2c:\tstw     r0,0(r31)',
+  '  30:\tlwz     r12,20(r31)',
+  '  34:\tmtctr   r12',
+  '  38:\tbctrl',
+  '  3c:\tlwz     r0,20(r1)',
+  '  40:\tlwz     r31,12(r1)',
+  '  44:\tmtlr    r0',
+  '  48:\taddi    r1,r1,16',
+  '  4c:\tblr',
+  '',
+].join('\n');
+
+// mwcc 2.4.2: `void c3(void) { gfp(gi()); }`, the bytes of `gi(); gfp();` too.
+const AFTER_RESULT = [
+  '00000050 <c3>:',
+  '  50:\tstwu    r1,-16(r1)',
+  '  54:\tmflr    r0',
+  '  58:\tstw     r0,20(r1)',
+  '  5c:\tbl      5c <c3+0xc>',
+  '\t\t\t5c: R_PPC_REL24\tgi',
+  '  60:\tlwz     r12,0(0)',
+  '\t\t\t60: R_PPC_EMB_SDA21\tgfp',
+  '  64:\tmtctr   r12',
+  '  68:\tbctrl',
+  '  6c:\tlwz     r0,20(r1)',
+  '  70:\tmtlr    r0',
+  '  74:\taddi    r1,r1,16',
+  '  78:\tblr',
+  '',
+].join('\n');
+
+// mwcc 2.4.2: `void c6(int x) { gw(); gfp(x + 1, 7); }`: r4's 7 is written for the call alone.
+const SET_UP = [
+  '0000007c <c6>:',
+  '  7c:\tstwu    r1,-16(r1)',
+  '  80:\tmflr    r0',
+  '  84:\tstw     r0,20(r1)',
+  '  88:\tstw     r31,12(r1)',
+  '  8c:\tmr      r31,r3',
+  '  90:\tbl      90 <c6+0x14>',
+  '\t\t\t90: R_PPC_REL24\tgw',
+  '  94:\tlwz     r12,0(0)',
+  '\t\t\t94: R_PPC_EMB_SDA21\tgfp',
+  '  98:\taddi    r3,r31,1',
+  '  9c:\tli      r4,7',
+  '  a0:\tmtctr   r12',
+  '  a4:\tbctrl',
+  '  a8:\tlwz     r0,20(r1)',
+  '  ac:\tlwz     r31,12(r1)',
+  '  b0:\tmtlr    r0',
+  '  b4:\taddi    r1,r1,16',
+  '  b8:\tblr',
+  '',
+].join('\n');
+
 const lift = (sym: string, asm: string, ctx?: string, prototypes?: Prototypes) =>
   decompile(sym, asm, PPC_MWCC, {
     ...(ctx === undefined ? {} : { contextGlobals: globalsFromContext(ctx, 'c') }),
@@ -176,6 +247,19 @@ describe('a call through CTR or LR', () => {
   });
   test('a C++ virtual dispatch declines with its own message', () => {
     expect(() => lift('readByte__6StreamFv', VIRTUAL)).toThrow(/is a C\+\+ virtual dispatch/);
+  });
+  test('a register the guess counts that holds a temp an earlier op read declines', () => {
+    expect(() => lift('q2', AFTER_STORE)).toThrow(
+      /r4, which the arity guess counts, holds no value written for this call/,
+    );
+  });
+  test("…and one that holds an earlier call's result where that call left it declines", () => {
+    expect(() => lift('c3', AFTER_RESULT)).toThrow(
+      /r3, which the arity guess counts, holds no value written for this call/,
+    );
+  });
+  test('…while registers the block wrote for the call alone lift at their count', () => {
+    expect(lift('c6', SET_UP)).toMatch(/\(a0 \+ 1, 7\);/);
   });
   test('an mtctr in another block, or with a call between, sets no address this reads', () => {
     const split = FLOATS.replace(
