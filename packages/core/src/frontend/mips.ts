@@ -407,13 +407,12 @@ const STACK_ARGS_AT = 16;
 /** Every load whose last operand is `off(base)`: integer, unaligned and FPU
  *  (`outgoing-area-probes.test.ts` classifies every memory mnemonic of the committed probes against it). */
 export const MIPS_FRAME_LOAD = /^(lb|lbu|lh|lhu|lw|lwl|lwr|lwu|ll|ld|ldl|ldr|lwc1|ldc1)$/;
-// Every store: integer, unaligned, conditional and FPU.
-const MIPS_STORE = /^(sb|sh|sw|swl|swr|sc|sd|sdl|sdr|swc1|sdc1)$/;
 // An FPU register token naming an ODD register, which holds a word or a double's other half.
 const isOddFpr = (tok: string) => MIPS_FP_REG.test(tok) && mipsEvenFpKey(tok) === null;
 
-// The bytes each store may write, from its address: an unaligned half (`swl`/`swr`, `sdl`/`sdr`) as
-// the whole span either half of its pair could reach.
+// Every store: integer, unaligned, conditional and FPU, with the bytes each may write from its
+// address: an unaligned half (`swl`/`swr`, `sdl`/`sdr`) as the whole span either half of its pair
+// could reach. The one list: `MIPS_STORE` is its names.
 const STORE_SPAN: Readonly<Record<string, readonly [number, number]>> = {
   sb: [0, 1],
   sh: [0, 2],
@@ -427,6 +426,7 @@ const STORE_SPAN: Readonly<Record<string, readonly [number, number]>> = {
   sdl: [-7, 8],
   sdr: [-7, 8],
 };
+const MIPS_STORE = new RegExp(`^(${Object.keys(STORE_SPAN).join('|')})$`, 'i');
 // Every load and store by its primary opcode, the top six bits of its word.
 const MEMORY_OPCODES: Readonly<Record<number, string>> = {
   0x1a: 'ldl',
@@ -3235,7 +3235,7 @@ function liftOnce(
         // predicate can tell from an integer one. `ctc1`'s first operand is its SOURCE, so this
         // also stops an opaque being fabricated on a register the instruction only reads.
         fpControl: /^(cfc1|ctc1)$/i,
-        storeClass: /^(sb|sh|sw|swl|swr|sc|sd|sdl|sdr|swc1|sdc1)$/i,
+        storeClass: MIPS_STORE,
         skipSafe: /^(nop|ssnop|break)$/i,
         context: `${name} @0x${ins.addr.toString(16)}`,
       });
