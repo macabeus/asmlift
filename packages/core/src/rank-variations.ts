@@ -55,10 +55,12 @@ import {
 import {
   edgeCopyOrdersDiffer,
   hasClobberedCopyRead,
+  hasGuardedMultiBlockLoop,
   hasParamRootedMerge,
   hasSecondCounterLoop,
 } from './structure/structure';
 import type { TrackedOption } from './structure/tracked-settings';
+import type { CompilerBehaviors } from './target';
 import type { VariationName } from './variation-tokens';
 
 /** The STRUCTURE VARIATIONS — the boolean candidate dimensions crossed into every enumeration
@@ -116,6 +118,9 @@ export interface StructureVariation {
    *  option (rank.ts THE READ-SET SKIP). A variation with none is always structured. */
   tracked?: TrackedOption;
   sharedGate?: (sharedLift: Fn, defs: Map<Value, Op>) => boolean;
+  /** Gates the enumeration on the target's compiler behaviours, ahead of `sharedGate`: a variation
+   *  whose option is inert on a compiler is never crossed into its settings there. */
+  behaviorGate?: (behaviors: CompilerBehaviors) => boolean;
   perLiftGate?: (fn: Fn) => boolean;
   offWitness?:
     | 'onTailFallerKept'
@@ -585,8 +590,13 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
   // `do-while`), while pokeemerald's `StringLength` and 55 synthetic rows match from the `do-while`.
   // So the differ referees it per row.
   //
-  // Gated EXACTLY, by its OFF sibling's structuring (`offWitness`): the option changes only a loop
-  // `readsAsTopTested` admits, and the OFF sibling reports meeting one (`onTopTestOffered`). A loop it
+  // Gated on the target (`behaviorGate`, `topTestedLoopsDiffer`) and on the shared lift holding a
+  // multi-block loop with a guard and a bottom test at all (`hasGuardedMultiBlockLoop`), so a
+  // function without one carries no `/top-test` setting: a setting the witness skips is still held
+  // in the cross, and a skipped twin of every setting ran `kleod:PauseMenuScreenHandler:agbcc`'s
+  // enumeration (69,440 settings, at the heap's edge) out of heap. Past those, gated EXACTLY, by its
+  // OFF sibling's structuring (`offWitness`): the option changes only a loop `readsAsTopTested`
+  // admits, and the OFF sibling reports meeting one (`onTopTestOffered`). A loop it
   // admits that `forPlanAt` then refuses declines the setting loud. In the strip closure, and reset
   // by `assertDefaultAccepts`: the `while (1)` reading it hands the loop to can structure a function
   // the default refuses.
@@ -594,6 +604,8 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
     flag: 'topTest',
     name: 'top-test',
     options: (on) => ({ readGuardedLoopsAsFor: on }),
+    behaviorGate: (behaviors) => behaviors.topTestedLoopsDiffer === true,
+    sharedGate: (sharedLift) => hasGuardedMultiBlockLoop(sharedLift),
     offWitness: 'onTopTestOffered',
     strip: true,
   },

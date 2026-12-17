@@ -327,6 +327,40 @@ export function hasSecondCounterLoop(fn: Fn): boolean {
   );
 }
 
+/** Whether any loop could be read as the `for` its guard and latch are (`readGuardedLoopsAsFor`,
+ *  `readsAsTopTested`) — what `rank.ts` gates enumeration of `/top-test` on, so a function with no
+ *  such loop carries no `/top-test` setting at all, not one the OFF witness skips: a skipped setting
+ *  is still held in the cross, and on `kleod:PauseMenuScreenHandler:agbcc`, a fan at the heap's
+ *  edge, holding a skipped twin of every setting ran the enumeration out of heap. Asks the shape
+ *  alone: a loop of more than one block with one latch whose `cond_br` goes back to the header and
+ *  out of the loop, entered from one block outside it that ends in a `cond_br` with one edge out of
+ *  the loop, directly or through one `br` preheader. An OVER-approximation: the guard's test and the
+ *  rules of `FOR_PLAN_GATES` are asked by the structuring. */
+export function hasGuardedMultiBlockLoop(fn: Fn): boolean {
+  const dom = dominators(fn);
+  const preds = new Map<Block, Block[]>();
+  for (const b of fn.blocks) {
+    for (const s of successorsOf(b)) {
+      preds.set(s, [...(preds.get(s) ?? []), b]);
+    }
+  }
+  const leaves = (b: Block, body: ReadonlySet<Block>): boolean => {
+    const t = b.ops[b.ops.length - 1];
+    return t.opcode === 'cond_br' && t.successors.some((sx) => !body.has(sx.block));
+  };
+  return [...analyzeLoops(fn, dom).byHeader.values()].some((nl) => {
+    if (nl.selfLoop || nl.latches.length !== 1 || nl.forwardPreds.length !== 1) {
+      return false;
+    }
+    const latch = nl.latches[0];
+    const into = nl.forwardPreds[0];
+    const intoTerm = into.ops[into.ops.length - 1];
+    const intoPreds = preds.get(into) ?? [];
+    const g = intoTerm.opcode === 'br' && intoPreds.length === 1 ? intoPreds[0] : into;
+    return leaves(latch, nl.body) && leaves(g, nl.body);
+  });
+}
+
 /** THE COPY BUDGET: how many times one structuring may enter a region, per block of the function,
  *  before `structure()` stops it. A region both arms of an `if` reach with no join between them is
  *  written into each arm, and a chain of such `if`s doubles it per link — sub_0800D188 entered

@@ -1157,7 +1157,10 @@ export function enumerateCandidates(
       );
     }
     enumerated.add(variation.flag);
-    if (variation.sharedGate !== undefined && !variation.sharedGate(sharedLift, sharedLiftDefs)) {
+    if (
+      (variation.behaviorGate !== undefined && !variation.behaviorGate(target.compilerBehaviors)) ||
+      (variation.sharedGate !== undefined && !variation.sharedGate(sharedLift, sharedLiftDefs))
+    ) {
       opts.onVariationGated?.(variation.name);
       continue;
     }

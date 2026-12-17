@@ -17,7 +17,7 @@ import { parse } from '../src/ir/parse';
 import { verify } from '../src/ir/verify';
 import { readabilityRewrites } from '../src/pipeline';
 import { recoverTypes } from '../src/raise/recover';
-import { StructureError, structure } from '../src/structure/structure';
+import { StructureError, hasGuardedMultiBlockLoop, structure } from '../src/structure/structure';
 import { ARMV4T_AGBCC, MIPS_GCC, MIPS_IDO, PPC_MWCC, structureOptionsFor } from '../src/target';
 import { irAgreement } from './helpers';
 
@@ -229,4 +229,51 @@ test('the gate: offered on agbcc, gcc 2.7.2 and KMC, and mwcc, not on IDO', () =
   const on = lifted(paramBound(), { ...ido, readGuardedLoopsAsFor: true });
   expect(on.offered).toBe(0);
   expect(on.src).toContain('do {');
+});
+
+test('/top-test is enumerated only where a multi-block loop has a guard and a bottom test', () => {
+  const gateOn = (ir: string): boolean => {
+    const fn = parse(ir);
+    verify(fn);
+    return hasGuardedMultiBlockLoop(fn);
+  };
+  expect(gateOn(paramBound())).toBe(true);
+  expect(gateOn(memBound())).toBe(true);
+  // a single-block self-loop is the guard fusion's
+  expect(
+    gateOn(`fn ts {
+^bb0(%0: s32, %1: s32):
+  %2: u32 = icmp_slt %0, %1
+  cond_br %2, ^bb1(%0), ^bb2()
+^bb1(%3: s32):
+  %8: s32 = const {value=1}
+  %9: s32 = add %3, %8
+  %10: u32 = icmp_slt %9, %1
+  cond_br %10, ^bb1(%9), ^bb2()
+^bb2():
+  ret
+}`),
+  ).toBe(false);
+  // no guard: the loop is entered by a plain `br` from a block with one way out
+  expect(
+    gateOn(`fn tn {
+^bb0(%0: s32, %1: s32):
+  br ^bb1(%0)
+^bb1(%3: s32):
+  %4: s32 = call %3 {target="f"}
+  %5: s32 = const {value=0}
+  %6: u32 = icmp_eq %4, %5
+  cond_br %6, ^bb3(), ^bb2()
+^bb2():
+  %7: s32 = call %3 {target="k"}
+  br ^bb3()
+^bb3():
+  %8: s32 = const {value=1}
+  %9: s32 = add %3, %8
+  %10: u32 = icmp_slt %9, %1
+  cond_br %10, ^bb1(%9), ^bb4()
+^bb4():
+  ret
+}`),
+  ).toBe(false);
 });
