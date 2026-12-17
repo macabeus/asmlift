@@ -314,15 +314,64 @@ function fpPairKey(tok: string): string | null {
   return MIPS_FP_REG.test(tok) ? mipsEvenFpKey(tok.replace(/f$/i, '')) : null;
 }
 
+/** A DOUBLE LOADED AS ITS TWO WORDS: gcc 2.7.2 at Mario Party 3's flags moves a double from memory
+ *  with two `lwc1`, the high word (first, big-endian) into the pair's odd register and the low into
+ *  its even one (`lwc1 $f5,%lo(D)($at)`; `lwc1 $f4,%lo(D+4)($at)`, func_8008DDDC_8E9DC). Each such
+ *  pair, the two loads one after the other in one block's body (neither a delay slot, nothing
+ *  between them), both `%lo` halves of one symbol through one base register, the odd register's 4
+ *  bytes below the even's, neither an integer word (`wordMoves`), maps its first load to `first`
+ *  and its second to `second`: together they are one double load (`mipsFpAccess`), which only the
+ *  literal reader reads (`rodataLiteral`), and a pair it does not read refuses. A big-endian target
+ *  only. */
+function doubleWordPairs(blocks: readonly MipsBlock[], words: ReadonlySet<Instr>): Map<Instr, 'first' | 'second'> {
+  const pairs = new Map<Instr, 'first' | 'second'>();
+  for (const { body } of blocks) {
+    for (let i = 0; i + 1 < body.length; i++) {
+      const [a, b] = [body[i], body[i + 1]];
+      if (
+        a.mnemonic !== 'lwc1' ||
+        b.mnemonic !== 'lwc1' ||
+        pairs.has(a) ||
+        words.has(a) ||
+        words.has(b) ||
+        a.reloc?.type !== 'R_MIPS_LO16' ||
+        b.reloc?.type !== 'R_MIPS_LO16' ||
+        a.reloc.sym !== b.reloc.sym ||
+        fpPairKey(a.ops[0] ?? '') === null ||
+        fpPairKey(a.ops[0] ?? '') !== fpPairKey(b.ops[0] ?? '') ||
+        isOddFpr(a.ops[0] ?? '') === isOddFpr(b.ops[0] ?? '')
+      ) {
+        continue;
+      }
+      const [high, low] = isOddFpr(a.ops[0] ?? '') ? [a, b] : [b, a];
+      const [h, l] = [parseMem(high.ops[1] ?? ''), parseMem(low.ops[1] ?? '')];
+      if (h.base === l.base && h.off + 4 === l.off) {
+        pairs.set(a, 'first');
+        pairs.set(b, 'second');
+      }
+    }
+  }
+  return pairs;
+}
+
 /** The FPU registers an instruction reads and writes, each in the precision its mnemonic names
  *  (frontend/fpu.ts `FpAccessOf`): a word in none (`mfc1`, `cvt.s.w`'s source, a word load or store
  *  of `wordMoves`), an `mtc1` writes a single (`movedInPrecision`), `trunc.w` an integer word, and
  *  an instruction no decode reads writes something no float decode types. */
-function mipsFpAccess(ins: Instr, words: ReadonlySet<Instr>): FpAccessOf {
+function mipsFpAccess(
+  ins: Instr,
+  words: ReadonlySet<Instr>,
+  pairs: ReadonlyMap<Instr, 'first' | 'second'>,
+): FpAccessOf {
   const m = ins.mnemonic;
   const keys = ins.ops.map((o) => fpPairKey(o));
   const at = (k: string | null | undefined, width: 32 | 64 | null) =>
     k === null || k === undefined ? [] : [{ key: k, width }];
+  // a double's two word loads write the pair once, as a double, at the second (`doubleWordPairs`)
+  const half = pairs.get(ins);
+  if (half !== undefined) {
+    return { reads: [], writes: half === 'first' ? [] : at(keys[0], 64) };
+  }
   if (FP_COMPARE[m] !== undefined) {
     return { reads: [...at(keys[0], FP_COMPARE[m].width), ...at(keys[1], FP_COMPARE[m].width)], writes: [] };
   }
@@ -2016,6 +2065,10 @@ function liftOnce(
   // bounds the argument registers (`ownArgumentWordsOn`): KMC and gcc 2.7.2 home a local in a2/a3
   // past a two-parameter one.
   const fpWords = wordMoves(instrs);
+  const wordPairs =
+    target.fpu === undefined || target.capabilities.endianness !== 'big'
+      ? new Map<Instr, 'first' | 'second'>()
+      : doubleWordPairs(blocks, fpWords);
   // A precision the instructions state that the own declaration contradicts puts the function in
   // both (frontend/fpu.ts `declaredPrecision`): `float w(double x, float a){ return a + a; }` states
   // only single precision, and a function-wide single would type the declared double `float`. A
@@ -2031,20 +2084,26 @@ function liftOnce(
     ),
   );
   const fpAccess = (ins: Instr): FpAccessOf =>
-    callPrecisions.has(ins) ? callFpAccess(target.fpu!, callPrecisions.get(ins)) : mipsFpAccess(ins, fpWords);
+    callPrecisions.has(ins)
+      ? callFpAccess(target.fpu!, callPrecisions.get(ins))
+      : mipsFpAccess(ins, fpWords, wordPairs);
   const stated = movedInPrecision(
     fpPrecision(
-      instrs.filter((ins) => statesPrecision(ins, fpWords)),
+      instrs.filter((ins) => statesPrecision(ins, fpWords) && !wordPairs.has(ins)),
       (m) =>
         FP_ARITH[m]?.width ??
         FP_CONVERT[m]?.width ??
         FP_COMPARE[m]?.width ??
         FP_MEMORY[m]?.width ??
         (FP_RESIZE[m] === undefined ? undefined : 'both'),
-      [...callPrecisions.values()].flatMap((c) => [
-        ...(c?.args ?? []).map((a) => a.width),
-        ...(c?.returns === undefined ? [] : [c.returns]),
-      ]),
+      [
+        ...[...callPrecisions.values()].flatMap((c) => [
+          ...(c?.args ?? []).map((a) => a.width),
+          ...(c?.returns === undefined ? [] : [c.returns]),
+        ]),
+        // a double's two word loads state a double (`doubleWordPairs`)
+        ...(wordPairs.size > 0 ? [64 as const] : []),
+      ],
     ),
     instrs,
   );
@@ -3426,9 +3485,11 @@ function liftOnce(
      *     object, nothing anywhere in it writes the entry or forms an address that may reach it
      *     (`readOnlyEntryEscapes`: IDO lists no symbol for a file-scope `static const` table, so its
      *     entries are told from literals only by their other uses);
-     *   - a single's destination is no half of a register pair another `lwc1` fills: a double moved
-     *     as two words (`lwc1 $f5,%lo(.rodata)`; `lwc1 $f4,%lo(.rodata+4)`, IDO below `-mips2`) is
-     *     no single, and its word halves keep the refusal.
+     *   - a single's destination is no half of a register pair whose odd register the function
+     *     names anywhere (`mtc1 zero,$f5`, a word moved into the other half): that pair may hold a
+     *     double, and its even word is no single. A double moved as two words from one entry
+     *     (`lwc1 $f5,%lo(D)`; `lwc1 $f4,%lo(D+4)`, gcc 2.7.2) is read here as the double, once
+     *     (`doubleWordPairs`, `emitDoubleWords`).
      *  Past those, the entry IS a literal, and what refuses it is named: bytes the object does not
      *  hand over whole and unrelocated (`readConstant`), a precision or a value no literal spells
      *  (`constantLiteral`). A Splat tree's read-only entry is read the same way where it is the file's
@@ -3476,10 +3537,11 @@ function liftOnce(
         : asmData === undefined || splat
           ? undefined
           : anonymousLiteral(asmData, ins, sym, g.off, bytes);
+      const pair = fpPairKey(ins.ops[0] ?? '');
       if (
         read === undefined ||
         instrs.some((o) => o.reloc?.sym === sym && MIPS_STORE.test(o.mnemonic)) ||
-        (bytes === 4 && instrs.some((o) => o.mnemonic === 'lwc1' && isOddFpr(o.ops[0] ?? '')))
+        (bytes === 4 && instrs.some((o) => o.ops.some((t) => isOddFpr(t) && fpPairKey(t) === pair)))
       ) {
         return undefined;
       }
@@ -3490,6 +3552,21 @@ function liftOnce(
       }
       ops.push(literal.op);
       return literal.op.results[0];
+    };
+    /** The second of a double's two word loads (`doubleWordPairs`; the first emitted nothing): the
+     *  double literal the entry holds, read from the odd register's word, written to the pair. A pair
+     *  the literal reader does not read refuses, as a word into an odd register always has. */
+    const emitDoubleWords = (ins: Instr) => {
+      const g = globalBase(ins, ins.ops[1] ?? '');
+      const highOff = (g?.off ?? 0) - (isOddFpr(ins.ops[0] ?? '') ? 0 : 4);
+      const literal =
+        g === null ? undefined : rodataLiteral(ins, { base: g.base, off: highOff }, 8, mixed ? widthType(64) : fpType!);
+      if (literal === undefined) {
+        throw new FrontendUnsupportedError(
+          `${site(ins)} and the 'lwc1' beside it load the two words of a double from '${ins.reloc?.sym}', which is no literal this reads — a double moved as two words is not modelled`,
+        );
+      }
+      write(fpPairKey(ins.ops[0] ?? '')!, literal);
     };
     const fpAddress = (
       ins: Instr,
@@ -3529,6 +3606,16 @@ function liftOnce(
       return { base: held, off };
     };
     const emitFpMemory = (ins: Instr) => {
+      const half = fpu === undefined ? undefined : wordPairs.get(ins);
+      if (half !== undefined) {
+        if (half === 'second') {
+          emitDoubleWords(ins);
+        } else {
+          // the first word's `%lo` pairs with its `%hi` as any does; the second reads the entry
+          globalBase(ins, ins.ops[1] ?? '');
+        }
+        return;
+      }
       const m = FP_MEMORY[ins.mnemonic];
       const key = mipsEvenFpKey(ins.ops[0] ?? '');
       if (fpu === undefined || key === null) {

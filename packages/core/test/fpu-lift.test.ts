@@ -2344,6 +2344,42 @@ describe('MIPS: the float loads and stores', () => {
     }
   });
 
+  // A DOUBLE MOVED AS ITS TWO WORDS: at `-mips1`, IDO 7.1, gcc 2.7.2 and KMC load a double literal
+  // with two `lwc1`, the high word into the pair's odd register (COMPILED, `double f(double a){
+  // return a * 57.29577951308232; }`), as Mario Party 3's gcc does at its own flags
+  // (func_8008DDDC_8E9DC). The pair is read once, as the double, where both halves name one entry.
+  test('a double loaded as two words of one entry is the double literal', () => {
+    const W2 = (high: string, low: string) =>
+      `   0:\tlui\tat,0x0\n   4:\tlwc1\t$f5,${high}(at)\n   8:\tlwc1\t$f4,${low}(at)\n   c:\tjr\tra\n  10:\tmul.d\t$f0,$f12,$f4\n`;
+    const data = (symbols = '') =>
+      parseAsmData(
+        'Contents of section .rodata:\n 0000 404ca5dc 1a63c1f8  ........\n',
+        'RELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n' +
+          '00000000 R_MIPS_HI16       .rodata\n00000004 R_MIPS_LO16       .rodata\n00000008 R_MIPS_LO16       .rodata\n',
+        `SYMBOL TABLE:\n00000000 l    d  .rodata\t00000010 .rodata\n00000000 g     F .text\t00000014 d\n${symbols}`,
+        true,
+      );
+    const proto = { prototypes: { d: { returns: 'double', params: ['double'] } } };
+    for (const target of [MIPS_IDO, MIPS_GCC]) {
+      expect(mipsAt('d', W2('0', '4'), target, { ...proto, asmData: data() })).toBe(
+        'double d(double a0) {\n    return a0 * 57.29577951308232;\n}\n',
+      );
+    }
+    // the low word loaded first, into the even register, is the same pair
+    const lowFirst = W2('0', '4')
+      .replace('lwc1\t$f5,0(at)', 'lwc1\t$f4,4(at)')
+      .replace('lwc1\t$f4,4(at)\n   c', 'lwc1\t$f5,0(at)\n   c');
+    expect(mipsAt('d', lowFirst, MIPS_GCC, { ...proto, asmData: data() })).toBe(
+      'double d(double a0) {\n    return a0 * 57.29577951308232;\n}\n',
+    );
+    // a pair under a named object is no literal, and refuses as one word into an odd register does
+    expect(() =>
+      mipsAt('d', W2('0', '4'), MIPS_GCC, { ...proto, asmData: data('00000000 g     O .rodata\t00000008 gk\n') }),
+    ).toThrow(
+      /'lwc1' at 0x8 and the 'lwc1' beside it load the two words of a double from '\.rodata', which is no literal/,
+    );
+  });
+
   // A NAMED OBJECT AT THE ADDRESS IS THE SOURCE'S, NOT A LITERAL: gcc 2.7.2 reads a global
   // `const float gk` through a `.rodata` relocation the symbol `gk` covers (COMPILED). Such a load,
   // one in a function that stores through the same symbol, and a Splat name no table places keep the
