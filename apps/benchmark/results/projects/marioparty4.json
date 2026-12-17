@@ -2566,7 +2566,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.26,
+        "rankSeconds": 0.28,
         "symbolsUsed": [
           {
             "name": "BoardRandMod",
@@ -3009,7 +3009,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.24,
+        "rankSeconds": 0.21,
         "symbolsUsed": [
           {
             "name": "charSelProhibitF"
@@ -3382,7 +3382,7 @@
         },
         "fanNotCompiled": 3,
         "fanNotCompiledDigest": "9f65780d7adeb5f0",
-        "rankSeconds": 0.41,
+        "rankSeconds": 0.37,
         "source": "void ExecState(s32 *object) {\n    s32 *v0;\n    s32 v1;\n    v0 = (s32 *)object[23];\n    switch (object[4]) {\n        case 0:\n            object[4] = 1;\n        case 1:\n            WipeCreate(1, -1, 60);\n            object[4] = 2;\n            return;\n        case 2:\n            if ((WipeStatGet() & 0xff) != 0 || ((s32 *)v0[0])[8] != 0) break;\n            OptionRoomExecModeSet(optionRoom, 1);\n            object[4] = 3;\n        case 3:\n            if (OptionRoomExecModeGet(optionRoom)) break;\n            object[4] = 4;\n        case 4:\n            OptionWinAnimIn((void *)v0[0]);\n            OptionWinMesSet((void *)v0[0], 3080359);\n            object[4] = 5;\n        case 5:\n            if (((s32 *)v0[0])[8] != 0) break;\n            OptionWinChoiceSet((void *)v0[0], 1);\n            object[4] = 6;\n        case 6:\n            if (((s32 *)v0[0])[8] == 0) {\n                OptionWinAnimOut((void *)v0[0]);\n                if (((s32 *)v0[0])[7] == 0) {\n                    v0[1] = 0;\n                    object[4] = 7;\n                    return;\n                } else {\n                    object[4] = 2;\n                    return;\n                }\n            }\n            break;\n        case 7:\n            object[4] = 8;\n            v0[1] = 0;\n        case 8:\n            if (((s32 *)v0[0])[8] == 0) {\n                v1 = v0[1];\n                v0[1] = v1 + 1;\n                if (v1 >= 60) {\n                    omSysExitReq = 1;\n                    return;\n                }\n            }\n            break;\n    }\n}\n",
         "score": null,
         "maxScore": null,
@@ -4620,7 +4620,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.24,
+        "rankSeconds": 0.22,
         "symbolsUsed": [
           {
             "name": "lbl_1_bss_160"
@@ -6149,17 +6149,39 @@
       "asmlift": {
         "decompiler": "asmlift",
         "symbolMap": true,
-        "outcome": "declined",
-        "source": "/* asmlift could not decompile 'fn_1_1F14' — lift: cannot lift 'fn_1_1F14': unmodelled control transfer 'bctrl' at 0x3c0 (an indirect call — a virtual dispatch or a call through a pointer — is not yet supported) */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000388 <fn_1_1F14>: */\n/*    388:\tstwu    r1,-16(r1) */\n/*    38c:\tmflr    r0 */\n/*    390:\tstw     r0,20(r1) */\n/*    394:\tstw     r31,12(r1) */\n/*    398:\tbl      398 <fn_1_1F14+0x10> */\n/*   \t\t\t398: R_PPC_REL24\tHuPrcCurrentGet */\n/*    39c:\tlwz     r31,300(r3) */\n/*    3a0:\tmr      r3,r31 */\n/*    3a4:\tlwz     r0,72(r31) */\n/*    3a8:\tslwi    r5,r0,2 */\n/*    3ac:\tlis     r4,0 */\n/*   \t\t\t3ae: R_PPC_ADDR16_HA\tlbl_1_data_EC */\n/*    3b0:\taddi    r0,r4,0 */\n/*   \t\t\t3b2: R_PPC_ADDR16_LO\tlbl_1_data_EC */\n/*    3b4:\tadd     r4,r0,r5 */\n/*    3b8:\tlwz     r12,0(r4) */\n/*    3bc:\tmtctr   r12 */\n/*    3c0:\tbctrl */\n/*    3c4:\tb       3a0 <fn_1_1F14+0x18> */\nvoid fn_1_1F14(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'fn_1_1F14': unmodelled control transfer 'bctrl' at 0x3c0 (an indirect call — a virtual dispatch or a call through a pointer — is not yet supported)\");\n}\n",
-        "score": null,
-        "maxScore": null,
+        "winnerVariations": [
+          "unsigned"
+        ],
+        "fanSize": 1,
+        "fanVariations": {
+          "unsigned": {
+            "candidates": 1
+          }
+        },
+        "rankSeconds": 0.1,
+        "symbolsUsed": [
+          {
+            "name": "lbl_1_data_EC"
+          }
+        ],
+        "outcome": "match",
+        "source": "void fn_1_1F14(void) {\n    s32 *v0;\n    v0 = (s32 *)((s32 *)HuPrcCurrentGet())[75];\n    while (1) {\n        ((M420DllUnkFunc)((s32 *)&lbl_1_data_EC)[v0[18]])((void *)v0);\n    }\n}\n",
+        "score": 0,
+        "maxScore": 16,
         "compileErrors": null,
+        "breakdown": {
+          "insert": 0,
+          "delete": 0,
+          "replace": 0,
+          "opMismatch": 0,
+          "argMismatch": 0
+        },
         "quality": {
-          "score": 88,
-          "lines": 27,
+          "score": 94,
+          "lines": 7,
           "gotos": 0,
-          "casts": 1,
-          "unkGlue": 1,
+          "casts": 5,
+          "unkGlue": 0,
           "rawMem": 0,
           "addrDeref": 0,
           "habits": {
@@ -6178,10 +6200,7 @@
             "placeholderParams": 0,
             "genericCounters": 0
           }
-        },
-        "errorMarkers": [
-          "lift: cannot lift 'fn_1_1F14': unmodelled control transfer 'bctrl' at 0x3c0 (an indirect call — a virtual dispatch or a call through a pointer — is not yet supported)"
-        ]
+        }
       },
       "m2c": {
         "decompiler": "m2c",
@@ -6437,7 +6456,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.53,
+        "rankSeconds": 0.49,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void fn_1_1F84(u8 *a0, s32 a1, s32 a2) {\n    s32 i;\n    u8 *v0;\n    if (a2 > 0) {\n        i = a2;\n        v0 = a0;\n        while (i != 0) {\n            *v0 = a1 & 0xff;\n            i = i + -1;\n            v0 = v0 + 1;\n        }\n    }\n    return;\n}\n",
@@ -6960,7 +6979,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.14,
+        "rankSeconds": 0.13,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 fn_1_233C(s16 *arg0) {\n    s32 i;\n    i = 0;\n    while (i < *arg0) {\n        if (*(s32 *)(s16 *)((u8 *)arg0 + ((i << 2) + 80)) != 0 && ((u32)*(u8 *)(*(s32 *)(s16 *)((u8 *)arg0 + ((i << 2) + 80)) + 76) >> 5 & 1 & 0xff) != 0) {\n            return 0;\n        } else {\n            i = i + 1;\n        }\n    }\n    return 1;\n}\n",
@@ -7785,7 +7804,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.23,
+        "rankSeconds": 0.17,
         "symbolsUsed": [
           {
             "name": "lbl_1_bss_158"
@@ -7986,7 +8005,7 @@
             "candidates": 3
           }
         },
-        "rankSeconds": 0.22,
+        "rankSeconds": 0.35,
         "symbolsUsed": [
           {
             "name": "lbl_1_bss_28"
@@ -17311,7 +17330,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.03,
+        "rankSeconds": 0.04,
         "symbolsUsed": [
           {
             "name": "lbl_1_data_268"
@@ -23732,7 +23751,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.14,
+        "rankSeconds": 0.15,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void fn_2_E66C(s32 *a0, s32 *a1) {\n    s32 *v0;\n    s32 v1;\n    v0 = (s32 *)a0[23];\n    v1 = a1[1];\n    v0[1] = a1[0];\n    v0[2] = v1;\n    v0[3] = a1[2];\n}\n",
@@ -24317,7 +24336,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.26,
+        "rankSeconds": 0.27,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 GetDigit(s32 value, s32 place) {\n    s32 v0;\n    v0 = 1;\n    while (place != 0) {\n        place = place + -1;\n        v0 = v0 * 10;\n    }\n    return value % (v0 * 10) / v0;\n}\n",
@@ -24692,7 +24711,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.21,
+        "rankSeconds": 0.22,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "float GetStickX(u32 a0) {\n    if ((s8)a0 > 69) {\n        a0 = 69;\n    } else {\n        if ((s8)a0 < -69) a0 = -69;\n    }\n    return (float)(s8)a0 / 69.0f;\n}\n",
@@ -25630,7 +25649,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.19,
+        "rankSeconds": 0.18,
         "symbolsUsed": [
           {
             "name": "hostPos"
@@ -30872,7 +30891,7 @@
         },
         "fanNotCompiled": 1,
         "fanNotCompiledDigest": "8f7eb492adcb7cf8",
-        "rankSeconds": 0.25,
+        "rankSeconds": 0.3,
         "source": "void SceneMain(s32 *arg0) {\n    switch (arg0[4]) {\n        case 0:\n            arg0[4] = 1;\n        case 1:\n            if (omSysExitReq == 0) return;\n            arg0[4] = 2;\n        case 2:\n            WipeCreate(2, 0, 60);\n            HuAudFadeOut(1000);\n            arg0[4] = 3;\n            break;\n        case 3:\n            break;\n        default:\n            return;\n    }\n    if ((WipeStatGet() & 0xff) == 0) {\n        OptionStateKill(optionState);\n        if (rumbleF != (s8)((u8 *)&GWGameStat)[4]) {\n            omSysExitReq = 0;\n            KillScene();\n        }\n        omOvlReturnEx(1, 1);\n    }\n}\n",
         "score": null,
         "maxScore": null,
@@ -31397,7 +31416,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.37,
+        "rankSeconds": 0.45,
         "symbolsUsed": [
           {
             "name": "CARDGetSerialNo",
