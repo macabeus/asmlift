@@ -294,16 +294,60 @@ enddlabel D_80010008`;
     }
   });
 
-  test('the side table lists each whole entry by name, its bytes big-endian', () => {
+  test('the side table lists each whole entry by name, its bytes big-endian and its lines', () => {
     const data = splatReadOnlyFloats(
       `${lateFloat}\n.section .rodata\ndlabel D_1\n    /* 0 0 3FF0000000000000 */ .double 1\n` +
         '    /* 8 8 40000000 */ .float 2\nenddlabel D_1\n',
     );
-    expect([...data.symbols].map(([n, s]) => [n, s.section, s.value, s.size])).toEqual([
-      ['RO_FLT_80010000', '.late_rodata', 0, 4],
-      ['D_1', '.rodata', 0, 12],
+    expect([...data].map(([n, e]) => [n, e.section, [...e.bytes], e.lines])).toEqual([
+      ['RO_FLT_80010000', '.late_rodata', [0x3e, 0x4c, 0xcc, 0xcd], [4]],
+      ['D_1', '.rodata', [0x3f, 0xf0, 0, 0, 0, 0, 0, 0, 0x40, 0, 0, 0], [8, 4]],
     ]);
-    expect([...data.sections.get('.rodata')!]).toEqual([0x3f, 0xf0, 0, 0, 0, 0, 0, 0, 0x40, 0, 0, 0]);
+  });
+
+  // SPIMDISASM FOLDS ALIGNMENT PADDING INTO THE LABEL BEFORE IT: af's `RO_FLT_80916E58_jp` is
+  // `.float 0.009999999776` then `.float 0` (IDO's `.late_rodata` padded to 8), and Mario Party 3's
+  // `D_800A89F0_A95F0` a `.double` then `.double 0` (16). Where nothing in the function reads past the
+  // access, the zero lines after it are padding, and the entry's first lines are the literal.
+  test('an entry the access reads up to zero padding nothing reads is the literal of its first lines', () => {
+    const padded = lateFloat.replace(
+      '.float 0.200000003',
+      '.float 0.200000003\n    /* 7EF1C8 80010004 00000000 */ .float 0',
+    );
+    expect(decompile('lit', file(padded, 'RO_FLT_80010000'), MIPS_IDO, proto('float', ['float'])).source).toBe(
+      'float lit(float a0) {\n    return a0 * 0.2f;\n}\n',
+    );
+    const dbl = `dlabel D_80010008
+    /* A8EC0 80010008 40D0000000000000 */ .double 16384
+    /* A8EC8 80010010 0000000000000000 */ .double 0
+enddlabel D_80010008`;
+    const src = file(dbl, 'D_80010008', 'mul.d      $fv0, $fa0, $ft0').replace('lwc1       $ft0', 'ldc1       $ft0');
+    expect(decompile('lit', src, MIPS_GCC, proto('double', ['double'])).source).toBe(
+      'double lit(double a0) {\n    return a0 * 16384.0;\n}\n',
+    );
+    // a nonzero line past the access, an access ending inside a line, and a load past the access
+    // keep the refusal
+    const refusal =
+      /loads the read-only entry 'RO_FLT_80010000' of this file, which is 8 bytes, and the access reads 4/;
+    const nonzero = lateFloat.replace(
+      '.float 0.200000003',
+      '.float 0.200000003\n    /* 0 80010004 3F000000 */ .float 0.5',
+    );
+    expect(() => decompile('lit', file(nonzero, 'RO_FLT_80010000'), MIPS_IDO, proto('float', ['float']))).toThrow(
+      refusal,
+    );
+    const half = `dlabel RO_FLT_80010000
+    /* A8EC0 80010008 40D0000000000000 */ .double 16384
+enddlabel RO_FLT_80010000`;
+    expect(() => decompile('lit', file(half, 'RO_FLT_80010000'), MIPS_IDO, proto('float', ['float']))).toThrow(refusal);
+    const readsPast = file(padded, 'RO_FLT_80010000')
+      .replace('/* 10C 8000010C 46000000 */ ', '/* 110 80000110 46000000 */ ')
+      .replace(
+        '    /* 108 80000108 03E00008 */  jr         $ra',
+        '    /* 108 80000108 C4260004 */  lwc1       $ft1, %lo(RO_FLT_80010000 + 4)($at)\n' +
+          '    /* 10C 8000010C 03E00008 */  jr         $ra',
+      );
+    expect(() => decompile('lit', readsPast, MIPS_IDO, proto('float', ['float']))).toThrow(refusal);
   });
 });
 

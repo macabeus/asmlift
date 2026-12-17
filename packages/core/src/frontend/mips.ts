@@ -34,7 +34,6 @@ import {
   type ConstantBits,
   dataSectionKind,
   readAnonymousConstant,
-  readConstantSymbol,
   readJumpTable,
   readU32,
   textRelocAt,
@@ -112,7 +111,15 @@ import {
   scaledIndexIn,
 } from './jump-table';
 import { opaqueDest } from './opaque';
-import { MIPS_FP_REG, O32_GPR_NAME, isSplatMips, mipsEvenFpKey, parseSplatMips, splatReadOnlyFloats } from './splat';
+import {
+  MIPS_FP_REG,
+  O32_GPR_NAME,
+  isSplatMips,
+  mipsEvenFpKey,
+  parseSplatMips,
+  readSplatFloat,
+  splatReadOnlyFloats,
+} from './splat';
 import {
   type ArgSlots,
   incomingStackArgKey,
@@ -3425,7 +3432,8 @@ function liftOnce(
      *  Past those, the entry IS a literal, and what refuses it is named: bytes the object does not
      *  hand over whole and unrelocated (`readConstant`), a precision or a value no literal spells
      *  (`constantLiteral`). A Splat tree's read-only entry is read the same way where it is the file's
-     *  own (`splatFloats`, frontend/splat.ts `splatReadOnlyFloats`), whole and by its name. */
+     *  own (`splatFloats`, frontend/splat.ts `splatReadOnlyFloats`), by its name, whole or up to
+     *  zero padding nothing here reads (`readsOnlyWithin`). */
     /** `readAnonymousConstant`'s answer, refused where the entry is an object the object writes or
      *  takes the address of (`readOnlyEntryEscapes`). */
     const anonymousLiteral = (ad: AsmData, ins: Instr, sym: string, off: number, bytes: 4 | 8) => {
@@ -3436,6 +3444,20 @@ function liftOnce(
           : readOnlyEntryEscapes(ad, sym, (ad.symbols.get(sym)?.value ?? 0) + off, bytes, ins, instrs);
       return escapes === undefined ? read : { refused: `${escapes}, so it is an object and not a literal` };
     };
+    /** Whether every use of `sym` in this function but its `%hi` is a float load inside its first
+     *  `bytes` bytes, so no instruction here reads past them, or forms an address that could: what
+     *  lets a Splat entry longer than the access be read where the rest is zero padding
+     *  (frontend/splat.ts `readSplatFloat`). The entry is this file's own, and this function its one
+     *  reader (`splatReadOnlyFloats`). */
+    const readsOnlyWithin = (sym: string, bytes: number) =>
+      instrs.every(
+        (o) =>
+          o.reloc?.sym !== sym ||
+          o.reloc.type === 'R_MIPS_HI16' ||
+          (FP_MEMORY[o.mnemonic]?.kind === 'load' &&
+            parseMem(o.ops[1] ?? '').off >= 0 &&
+            parseMem(o.ops[1] ?? '').off + FP_MEMORY[o.mnemonic].bytes <= bytes),
+      );
     const rodataLiteral = (
       ins: Instr,
       g: { base: Value; off: number },
@@ -3447,9 +3469,9 @@ function liftOnce(
         return undefined;
       }
       const sym = def.attrs.sym as string;
-      const read: ConstantBits | undefined = splatFloats?.symbols.has(sym)
+      const read: ConstantBits | undefined = splatFloats?.has(sym)
         ? g.off === 0
-          ? readConstantSymbol(splatFloats, sym, bytes)
+          ? readSplatFloat(splatFloats.get(sym)!, bytes, readsOnlyWithin(sym, bytes))
           : { refused: `is read at byte ${g.off}, not whole — a literal is read whole` }
         : asmData === undefined || splat
           ? undefined
@@ -3461,7 +3483,7 @@ function liftOnce(
       ) {
         return undefined;
       }
-      const entry = splatFloats?.symbols.has(sym) ? `'${sym}' of this file` : `at ${sym}+0x${g.off.toString(16)}`;
+      const entry = splatFloats?.has(sym) ? `'${sym}' of this file` : `at ${sym}+0x${g.off.toString(16)}`;
       const literal = constantLiteral(accessType, bytes, read, target.compilerBehaviors);
       if ('refused' in literal) {
         throw new FrontendUnsupportedError(`${site(ins)} loads the read-only entry ${entry}, ${literal.refused}`);

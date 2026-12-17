@@ -39,7 +39,8 @@
 // addressed `nop` lifts as the instruction while gas expands the macro. The CLI resolves only what
 // gas finds with no `-I` (packages/cli/src/asm-includes.ts), and real projects' `macro.inc` is found
 // only through the build's `-I include`, so those keep this reading.
-import { type AsmData, type AsmSymbol, dataSectionKind } from './asmdata';
+import { singleBits } from '../ir/float-bits';
+import { type ConstantBits, dataSectionKind, readU32 } from './asmdata';
 import { CONTROL_BYTE, asciiTrim, isNonAscii } from './control-byte';
 import type { DisasmInstr, DisasmReloc } from './disasm';
 import { FrontendUnsupportedError } from './errors';
@@ -296,28 +297,33 @@ function directiveBits(directive: 'float' | 'double', value: number): string {
   return Array.from(new Uint8Array(view.buffer, 0, n), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** THE INPUT FILE'S OWN READ-ONLY FLOAT CONSTANTS, as the `AsmData` the literal reader takes
- *  (frontend/mips.ts `rodataLiteral`): spimdisasm migrates a read-only entry into a function's own
- *  `.s` file only when that function is its one reader (an IDO float pool entry in `.late_rodata`,
- *  `dlabel RO_FLT_808F5B14_jp` / `.float 0.200000003`; a gcc or KMC double in `.rodata`,
- *  `dlabel D_800A82C0_A8EC0` / `.double 16384`), so the entry is the literal that function's
- *  source wrote, and its bytes are in the file. Each `dlabel NAME` … `enddlabel NAME` under a
- *  section `dataSectionKind` places as read-only data is an entry, its bytes the ROM bytes of the
- *  instruction-comment prefix, big-endian, its size their count, where every line of it is one
- *  `.float` or `.double` whose value gas assembles to exactly those bytes. An entry with any other
- *  line (a `.word` gas may relocate, an `.asciz`), a value the bytes do not spell (a hand-edited
- *  line), a section switch or a second definition of its name inside or around it, or no
- *  `enddlabel`, is left out, and a load of it keeps its refusal. Only the text given is read, never
- *  an included file. The entries are laid out one after another in their section, in file order,
- *  so a symbol's `value` is its place in that run and not its address: a reader takes a whole entry
- *  by name (`readConstantSymbol`), never an address past one. No relocation is listed: a line that
- *  could carry one is no entry. */
-export function splatReadOnlyFloats(asm: string): AsmData {
-  const sections = new Map<string, number[]>();
-  const symbols = new Map<string, AsmSymbol>();
+/** One read-only float entry of a Splat file (`splatReadOnlyFloats`): its bytes, big-endian, and the
+ *  byte length of each `.float`/`.double` line, in order. */
+export interface SplatFloatEntry {
+  section: string;
+  bytes: Uint8Array;
+  lines: readonly number[];
+}
+
+/** THE INPUT FILE'S OWN READ-ONLY FLOAT CONSTANTS, by name, which only the literal reader reads
+ *  (frontend/mips.ts `rodataLiteral`, through `readSplatFloat`): spimdisasm migrates a read-only
+ *  entry into a function's own `.s` file only when that function is its one reader (an IDO float
+ *  pool entry in `.late_rodata`, `dlabel RO_FLT_808F5B14_jp` / `.float 0.200000003`; a gcc or KMC
+ *  double in `.rodata`, `dlabel D_800A82C0_A8EC0` / `.double 16384`), so the entry is the literal
+ *  that function's source wrote, and its bytes are in the file. Each `dlabel NAME` … `enddlabel
+ *  NAME` under a section `dataSectionKind` places as read-only data is an entry, its bytes the ROM
+ *  bytes of the instruction-comment prefix, big-endian, where every line of it is one `.float` or
+ *  `.double` whose value gas assembles to exactly those bytes. An entry with any other line (a
+ *  `.word` gas may relocate, an `.asciz`), a value the bytes do not spell (a hand-edited line), a
+ *  section switch or a second definition of its name inside or around it, or no `enddlabel`, is
+ *  left out, and a load of it keeps its refusal. Only the text given is read, never an included
+ *  file. An entry has no address here, only its bytes: a reader takes it by name, never by an
+ *  address past one. */
+export function splatReadOnlyFloats(asm: string): ReadonlyMap<string, SplatFloatEntry> {
+  const entries = new Map<string, SplatFloatEntry>();
   const seen = new Set<string>();
   let section: string | undefined;
-  let entry: { name: string; section: string; bytes: number[]; ok: boolean } | undefined;
+  let entry: { name: string; section: string; bytes: number[]; lines: number[]; ok: boolean } | undefined;
   for (const raw of asm.split('\n')) {
     const line = asciiTrim(raw);
     const sw = line.match(SECTION_SWITCH);
@@ -340,22 +346,20 @@ export function splatReadOnlyFloats(asm: string): AsmData {
     const label = line.match(/^(dlabel|enddlabel|glabel|jlabel|alabel)[ \t\r]+([^ \t\r]+)/);
     if (label?.[1] === 'dlabel') {
       if (seen.has(label[2])) {
-        symbols.delete(label[2]);
+        entries.delete(label[2]);
         entry = undefined;
         continue;
       }
       seen.add(label[2]);
       entry =
         section !== undefined && dataSectionKind(section) === 'rodata'
-          ? { name: label[2], section, bytes: [], ok: true }
+          ? { name: label[2], section, bytes: [], lines: [], ok: true }
           : undefined;
       continue;
     }
     if (label?.[1] === 'enddlabel' && entry !== undefined && label[2] === entry.name) {
       if (entry.ok && entry.bytes.length > 0) {
-        const run = sections.get(entry.section) ?? [];
-        symbols.set(entry.name, { section: entry.section, value: run.length, size: entry.bytes.length, index: 0 });
-        sections.set(entry.section, [...run, ...entry.bytes]);
+        entries.set(entry.name, { section: entry.section, bytes: Uint8Array.from(entry.bytes), lines: entry.lines });
       }
       entry = undefined;
       continue;
@@ -378,18 +382,33 @@ export function splatReadOnlyFloats(asm: string): AsmData {
     for (let i = 0; i < data[1].length; i += 2) {
       entry.bytes.push(Number.parseInt(data[1].slice(i, i + 2), 16));
     }
+    entry.lines.push(data[1].length / 2);
   }
-  let index = 0;
-  for (const s of symbols.values()) {
-    s.index = ++index;
+  return entries;
+}
+
+/** The constant a Splat entry holds, read from its start: the access reads it whole, or, where the
+ *  caller has proven nothing in the function reads past the access (`zeroPadded`), its first lines,
+ *  if every line after them is zero. That is alignment padding spimdisasm folded into the label
+ *  before it: it ends an IDO `.late_rodata` single at 8 bytes (af `RO_FLT_80916E58_jp`, `.float
+ *  0.009999999776` then `.float 0`), and a gcc double in Mario Party 3's `.rodata` at 16 (`.double
+ *  57.29…` then `.double 0`). An access ending inside a line (a `lwc1` of a `.double`) reads no
+ *  constant the source wrote, and refuses. */
+export function readSplatFloat(entry: SplatFloatEntry, bytes: 4 | 8, zeroPadded: boolean): ConstantBits {
+  const size = entry.bytes.length;
+  let covered = 0;
+  for (const n of entry.lines) {
+    if (covered >= bytes) {
+      break;
+    }
+    covered += n;
   }
-  return {
-    sections: new Map([...sections].map(([name, bytes]) => [name, Uint8Array.from(bytes)])),
-    relocs: [],
-    symbols,
-    symbolCount: symbols.size,
-    bigEndian: true,
-  };
+  const padding = covered === bytes && zeroPadded && entry.bytes.subarray(bytes).every((b) => b === 0);
+  if (size !== bytes && !padding) {
+    return { refused: `is ${size} bytes, and the access reads ${bytes}` };
+  }
+  const word = (k: number) => singleBits(readU32(entry.bytes, k, true));
+  return { bits: bytes === 4 ? word(0) : word(0) + word(4) };
 }
 
 /** Parse Splat-dialect text into one function's `DisasmInstr[]`. When `glabel` markers are present
