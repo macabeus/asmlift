@@ -19,8 +19,8 @@
 //     `memberPathOffset`): the object's own declaration types the word, so no pointer needs proving;
 //   - the value an argument register holds on entry, where the function's own declaration types that
 //     parameter as a function pointer (`ContextGlobals.functionPointerTypes`) and every parameter up
-//     to it is one word, so that the k-th one is in the k-th argument register: `cb(x)` in
-//     `void f(CB cb, int x)`.
+//     to it is one word, and surely no struct-return pointer or `this` comes ahead of them, so that
+//     the k-th one is in the k-th argument register: `cb(x)` in `void f(CB cb, int x)`.
 // Anything else answers nothing, and the call stays one nothing declares: a value merged at a join
 // (one path may bring a pointer of another type), a load at a byte offset inside an element, an
 // address computed by anything but adding a constant or a scaled index to the object's address, a
@@ -28,7 +28,7 @@
 // (`p->fn(…)`) is not read: the pointer's own type would have to be proven first.
 import { aggregateSize, memberPathOffset } from '../aggregate';
 import type { Op, Value } from '../ir/core';
-import { type AggregateLayout, type FnProto, declaresAggregateReturn, paramClassOf } from '../proto';
+import { type AggregateLayout, type FnProto, ownParamsComeFirst, paramClassOf } from '../proto';
 import type { ContextGlobals } from '../proto-context';
 import type { TargetDescription } from '../target';
 import type { DeclaredPointer } from './call-plan';
@@ -44,10 +44,12 @@ export type PointerContext = Pick<
 >;
 
 /** The incoming argument registers, and the own declaration that types them: `own` only where it
- *  binds the body and may prove a reading (frontend/frontend.ts `OwnDeclaration.proves`). */
+ *  binds the body and may prove a reading (frontend/frontend.ts `OwnDeclaration.proves`), `name` the
+ *  function's symbol, which says whether a `this` may come ahead of them. */
 export interface EntryParams {
   readonly paramReg: ReadonlyMap<Value, string>;
   readonly own: FnProto | undefined;
+  readonly name: string;
 }
 
 /** The declared pointer the call through `address` calls, where the address is a word loaded from
@@ -62,7 +64,7 @@ export function declaredPointerOf(
 ): DeclaredPointer | undefined {
   const param = entry?.paramReg.get(address);
   if (param !== undefined) {
-    return entryPointer(param, entry!.own, context, target);
+    return entryPointer(param, entry!.name, entry!.own, context, target);
   }
   if ((context?.functionPointers?.size ?? 0) === 0 && (context?.functionPointerMembers?.size ?? 0) === 0) {
     return undefined;
@@ -182,9 +184,12 @@ function aggregateStride(layout: AggregateLayout, target: TargetDescription): nu
 
 /** The pointer an incoming argument register `reg` holds, where `own` types the parameter it
  *  carries as a function pointer: the k-th argument register carries the k-th parameter where every
- *  parameter up to it is one word, and no struct returned by value takes a register ahead of them. */
+ *  parameter up to it is one word, and surely nothing takes a register ahead of them (`proto.ts`
+ *  `ownParamsComeFirst`): neither a struct return's hidden pointer, a typedef'd return's included,
+ *  nor the `this` a symbol `name` that may name a member is handed. */
 function entryPointer(
   reg: string,
+  name: string,
   own: FnProto | undefined,
   context: PointerContext | undefined,
   target: TargetDescription,
@@ -195,7 +200,7 @@ function entryPointer(
     own === undefined ||
     !Array.isArray(params) ||
     own.variadicParams !== undefined ||
-    declaresAggregateReturn(own) ||
+    !ownParamsComeFirst(name, own) ||
     k < 0 ||
     k >= params.length ||
     params.slice(0, k + 1).some((_, i) => paramClassOf(own, params, i) !== 'word')

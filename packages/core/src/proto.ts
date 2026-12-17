@@ -640,12 +640,7 @@ function ownArguments(
   if (typeof p?.params === 'number') {
     return undefined;
   }
-  // a declaration that says whether it takes `this` (`FnProto.memberThis`) makes the "may" sure; a
-  // constructor's or destructor's flag stays unbounded
-  // (only where the symbol may name a member: a plain C name takes no `this` whatever an entry says)
-  const mangled = implicitArgumentWords(name);
-  const stated = mangled === 1 ? p?.memberThis : undefined;
-  const implicit = stated === undefined ? mangled : stated ? 1 : 0;
+  const { implicit, stated } = implicitWords(name, p);
   const widths = ownParamWidths(name, p ?? undefined, target);
   if (widths === undefined) {
     return undefined;
@@ -655,6 +650,31 @@ function ownArguments(
     hidden: implicit === undefined ? undefined : (registerReturn || showsScalarReturn(p) ? 0 : 1) + implicit,
     passesThis: implicit === undefined ? true : stated !== undefined ? stated : implicit === 0 ? false : undefined,
   };
+}
+
+/** The `this` word the symbol `name` may be handed ahead of its own declaration `p`'s parameters:
+ *  `implicit` 1 where it surely or may be (`mangle.ts` `implicitArgumentWords`, unless `p` states
+ *  `FnProto.memberThis`), 0 where it surely is not, undefined where a constructor's or destructor's
+ *  flag leaves it unbounded; `stated`, what `p` says, read only where the symbol may name a member
+ *  (a plain C name takes no `this` whatever an entry says). */
+function implicitWords(
+  name: string,
+  p: FnProto | undefined,
+): { implicit: 0 | 1 | undefined; stated: boolean | undefined } {
+  const mangled = implicitArgumentWords(name);
+  const stated = mangled === 1 ? p?.memberThis : undefined;
+  return { implicit: stated === undefined ? mangled : stated ? 1 : 0, stated };
+}
+
+/** WHETHER NOTHING COMES AHEAD OF THE OWN DECLARATION'S PARAMETERS, so its k-th one-word parameter
+ *  surely arrives in the k-th argument register: the hidden words {@link ownArgumentWords} adds are
+ *  surely none — no `this` (`implicitWords` 0) and a return shown to be a scalar or `void`, so no
+ *  struct pointer is handed in first. A project typedef'd return (`Pt`) and a symbol that may name a
+ *  member answer false. Its reader types an incoming parameter as a function pointer
+ *  (frontend/indirect-callee.ts `entryPointer`), where one register too far types the call through
+ *  the next parameter's pointer. */
+export function ownParamsComeFirst(name: string, p: FnProto | undefined): boolean {
+  return implicitWords(name, p).implicit === 0 && showsScalarReturn(p);
 }
 
 /** Whether a declaration shows its return is a scalar or `void`, so no struct pointer is handed

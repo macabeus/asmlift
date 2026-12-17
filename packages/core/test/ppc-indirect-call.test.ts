@@ -397,6 +397,28 @@ const OWN_PARAM = [
   '  90:\tblr',
   '',
 ].join('\n');
+// mwcc 2.4.2 -O4,p: `Pt f(FA a, FB b) { a(1, 2); gI = 5; }`, cut down to the call: the struct `Pt`
+// comes back through a pointer in r3, so `a` arrives in r4, which the call moves to r12
+const HIDDEN_FIRST = [
+  '00000000 <SYM>:',
+  '   0:\tstwu    r1,-16(r1)',
+  '   4:\tmflr    r0',
+  '   8:\tmr      r12,r4',
+  '   c:\tli      r3,1',
+  '  10:\tli      r4,2',
+  '  14:\tstw     r0,20(r1)',
+  '  18:\tmtctr   r12',
+  '  1c:\tbctrl',
+  '  20:\tlwz     r0,20(r1)',
+  '  24:\tmtlr    r0',
+  '  28:\taddi    r1,r1,16',
+  '  2c:\tblr',
+  '',
+].join('\n');
+const HIDDEN_CTX =
+  'typedef void (*FA)(int, int); typedef void (*FB)(int); typedef struct Pt { int a, b, c; } Pt; ' +
+  'Pt f(FA a, FB b); void m__1CFPFii_vPFi_v(FA a, FB b);';
+const PAIR = ['void (*)(int, int)', 'void (*)(int)'];
 const MEMBER_CTX = 'typedef void (*F)(int); typedef struct P { char pad[8]; F fn; } P; extern P gS; extern P gP[4];';
 const OWN_CTX = 'typedef void (*CB)(int); void f(CB cb, int x);';
 const OWN_F: Prototypes = { f: { returnsVoid: true, params: ['void (*)(int)', 'int'] } };
@@ -518,6 +540,23 @@ describe('a call through a pointer a declaration types other than as a whole obj
   });
   test('a parameter the own declaration types as a function pointer, still held on entry', () => {
     expect(lift('f', OWN_PARAM, OWN_CTX, OWN_F)).toMatch(/\(\(void \(\*\)\(int\)\)a0\)\(a1\);/);
+  });
+  test('…but not where a word the declaration does not state may come first: a struct return, or `this`', () => {
+    // r4 holds `a`, behind the struct-return pointer in r3: typing it as the second parameter called
+    // `b` and dropped the 2
+    const typedefReturn: Prototypes = { f: { returns: 'Pt', params: PAIR } };
+    expect(() => lift('f', HIDDEN_FIRST.replace('SYM', 'f'), HIDDEN_CTX, typedefReturn)).toThrow(
+      /has no declared type stating its parameters/,
+    );
+    const m = 'm__1CFPFii_vPFi_v';
+    const asm = HIDDEN_FIRST.replace('SYM', m);
+    expect(() => lift(m, asm, HIDDEN_CTX, { [m]: { returnsVoid: true, params: PAIR } })).toThrow(
+      /has no declared type stating its parameters/,
+    );
+    // …and where the declaration says no `this` is passed, r4 is the second parameter
+    expect(lift(m, asm, HIDDEN_CTX, { [m]: { returnsVoid: true, memberThis: false, params: PAIR } })).toMatch(
+      /\(\(void \(\*\)\(int\)\)a1\)\(1\);/,
+    );
   });
   test('…and with no own declaration, or one the context does not type, it is guessed and declines', () => {
     expect(() => lift('f', OWN_PARAM, OWN_CTX)).toThrow(/has no declared type stating its parameters/);

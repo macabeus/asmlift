@@ -3559,6 +3559,7 @@ function liftOnce(
         const own = ownDeclarationOf(name, prototypes, options.contextOwnProto);
         const declared = declaredPointerOf(ssa.irBlocks, through.address, context, target, {
           paramReg: ssa.paramReg,
+          name,
           own: own?.proves === true ? own.proto : undefined,
         });
         lowerCall(ins, at, wordsHere, { ...through, ...(declared === undefined ? {} : { declared }) });

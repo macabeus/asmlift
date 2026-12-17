@@ -8398,6 +8398,7 @@ function lowerCall(fill: ThumbFill, cur: BlockCursor, ins: Instr): void {
       ? undefined
       : declaredPointerOf(ssa.irBlocks, address, fill.context, target, {
           paramReg: ssa.paramReg,
+          name,
           own: own?.proves === true ? own.proto : undefined,
         });
   calls.lower({

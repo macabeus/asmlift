@@ -3468,6 +3468,7 @@ function liftOnce(
       const address = readReg(via === 'mtctr' ? 'ctr' : 'lr', bi);
       const declared = declaredPointerOf(ssa.irBlocks, address, declarations.context, target, {
         paramReg: ssa.paramReg,
+        name,
         own: ownFp?.proves === true ? ownFp.proto : undefined,
       });
       // the precision pre-pass read this call's floats off the pointer it saw loaded (`pointerAt`)
