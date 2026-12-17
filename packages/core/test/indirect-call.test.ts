@@ -508,6 +508,41 @@ describe('a call through a pointer the context declares', () => {
   });
 });
 
+// A pointer that arrived as a parameter stays where it arrived, above the ones before it: agbcc -O2,
+// `void h5(int a, void (*g)(void)) { g(); }` and `int h6(I2 g, int a, int b) { return g(b, a) + 1; }`
+// with `typedef int (*I2)(int, int);`. The bound counts every register below the address's.
+describe('a call through a parameter the own declaration types as a function pointer', () => {
+  const H5 = ['h5:', '\tpush\t{lr}', '\tbl\t_call_via_r1', '\tpop\t{r0}', '\tbx\tr0', ''].join('\n');
+  const H6 = [
+    'h6:',
+    '\tpush\t{lr}',
+    '\tadd\tr3, r0, #0',
+    '\tadd\tr0, r2, #0',
+    '\tbl\t_call_via_r3',
+    '\tadd\tr0, r0, #1',
+    '\tpop\t{r1}',
+    '\tbx\tr1',
+    '',
+  ].join('\n');
+  const ctx = 'typedef int (*I2)(int, int); void h5(int a, void (*g)(void)); int h6(I2 g, int a, int b);';
+  const prototypes: Prototypes = {
+    h5: { returnsVoid: true, params: ['int', 'void (*)(void)'] },
+    h6: { returns: 'int', params: ['int (*)(int, int)', 'int', 'int'] },
+  };
+  const lift = (sym: string, asm: string, typed: boolean) =>
+    decompile(sym, asm, ARMV4T_AGBCC, {
+      contextGlobals: globalsFromContext(ctx, 'c'),
+      ...(typed ? { prototypes } : {}),
+    }).source;
+  test('takes the arguments its type declares, not the registers below the one it goes through', () => {
+    expect(lift('h5', H5, true)).toContain('((void (*)(void))a1)();');
+    expect(lift('h6', H6, true)).toMatch(/return \(\(int \(\*\)\(int, int\)\)a0\)\(a2, a1\) \+ 1;/);
+  });
+  test('…and with no own declaration, by the register bound', () => {
+    expect(lift('h5', H5, false)).toMatch(/\(\(s32 \(\*\)\(\)\)a1\)\(a0\);/);
+  });
+});
+
 // A declared type that states no parameter list (K&R) or only a variadic one's fixed head lays out no
 // call, so the register bound still states the arity: agbcc -O2, `extern int (*gKi)();
 // int k3(int a, int b, int c) { return gKi(b, a); }`, and `extern int (*gV2)(int, int, ...);

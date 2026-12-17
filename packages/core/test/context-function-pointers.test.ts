@@ -45,3 +45,39 @@ describe('the context declares function-pointer objects (functionPointers)', () 
     expect(g.has('gData')).toBe(false);
   });
 });
+
+describe('the function pointers a struct object holds, and the ones a parameter is declared as', () => {
+  const g = globalsFromContext(
+    `typedef void (*F)(int);
+    typedef struct In { int k; float (*fl)(float); } In;
+    typedef struct P { char pad[8]; F fn; In in; F arr[2]; int n; } P;
+    extern P gS;
+    extern P gP[4];
+    extern struct { int a; } gPlain;
+    void f(F cb, int x);
+    void h(void (*cb)(int), int x);
+    void k(int (*q)(void));
+    void m(int (*q)(int));`,
+    'c',
+  );
+  test('each function-pointer member by its path, nested ones too, an array member passed over', () => {
+    const held = g.functionPointerMembers!.get('gS')!;
+    expect(held.elements).toBeUndefined();
+    expect(held.members).toEqual([
+      { path: ['fn'], proto: { returnsVoid: true, params: ['int'] }, spelling: 'F' },
+      { path: ['in', 'fl'], proto: { returns: 'float', params: ['float'] }, spelling: 'float (*)(float)' },
+    ]);
+    expect(g.functionPointerMembers!.get('gP')!.elements).toBe(4);
+    expect(g.functionPointerMembers!.has('gPlain')).toBe(false);
+  });
+  test('a parameter type keyed as a declaration spells it', () => {
+    expect(g.functionPointerTypes!.get('void (*)(int)')).toEqual({
+      proto: { returnsVoid: true, params: ['int'] },
+      spelling: 'void (*)(int)',
+    });
+    expect(g.functionPointerTypes!.get('int (*)(void)')).toEqual({
+      proto: { returns: 'int', params: [] },
+      spelling: 'int (*)(void)',
+    });
+  });
+});

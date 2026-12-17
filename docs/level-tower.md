@@ -1123,10 +1123,13 @@ r0's `a`. Stopping there would drop the `a` that rd1 reads.
 A call through a register has no body to bound it, and its arity is the pointer's type. Where the
 address is a word loaded from an object the context declares as a function pointer, or a whole
 element of an array of them (`proto-context.ts` `functionPointers`, `frontend/indirect-callee.ts`),
-the call is planned as a callee declared with that type, and it prints through a cast to it:
+or at a function-pointer member's offset of a declared struct object or of a whole element of an
+array of them (`functionPointerMembers`, laid out on the target), or where it is a parameter the
+function's own declaration types as a function pointer and still holds on entry
+(`functionPointerTypes`), the call is planned as a callee declared with that type, and it prints through a cast to it:
 `((M420DllUnkFunc)tbl[i])(p)` on mwcc, whose C refuses an argument not converted to the declared
 parameter. mwcc compiles a bare call through the object and one cast to its own type to the same
-bytes. A pointer that arrived as a parameter, or a member a pointer reaches, is not typed. With no
+bytes. A member a pointer reaches is not typed: the pointer's own type would need proving first. With no
 type, agbcc keeps the register bound and the guess above. PowerPC (`mtctr; bctrl`, `mtlr; blrl`)
 and MIPS (`jalr`) lift such a call only at a proven arity (`CallLowering.provesIndirectArity`):
 every argument register past the guessed count, and every FPU argument register, was destroyed by

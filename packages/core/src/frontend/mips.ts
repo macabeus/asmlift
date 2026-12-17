@@ -3556,7 +3556,11 @@ function liftOnce(
       // this block's outgoing words as the call is reached, before it takes any
       const wordsHere = new Map(outgoingWordState[bi]);
       if (through !== undefined) {
-        const declared = declaredPointerOf(ssa.irBlocks, through.address, context);
+        const own = ownDeclarationOf(name, prototypes, options.contextOwnProto);
+        const declared = declaredPointerOf(ssa.irBlocks, through.address, context, target, {
+          paramReg: ssa.paramReg,
+          own: own?.proves === true ? own.proto : undefined,
+        });
         lowerCall(ins, at, wordsHere, { ...through, ...(declared === undefined ? {} : { declared }) });
         return;
       }

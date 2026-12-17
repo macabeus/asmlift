@@ -7105,6 +7105,8 @@ interface ThumbFill {
   readonly symbols: SymbolMap | undefined;
   /** the declarations a context states, read for the type of a pointer a call goes through */
   readonly context: ContextGlobals | undefined;
+  /** the function's own declaration, read for the type of a parameter a call goes through */
+  readonly own: OwnDeclaration | undefined;
   readonly text: ThumbText;
   readonly cfg: ThumbCfg;
   readonly calls: CallDeclarations;
@@ -7273,6 +7275,7 @@ function thumbFillOf(
     target,
     symbols,
     context,
+    own: ownDeclarationOf(name, prototypes, contextOwnProto),
     text,
     cfg,
     calls,
@@ -8389,7 +8392,14 @@ function lowerCall(fill: ThumbFill, cur: BlockCursor, ins: Instr): void {
   // …planned through the pointer's declared type where one is proven (frontend/indirect-callee.ts):
   // the declaration, not the register the address landed in, states the arity
   const address = through === null ? undefined : readData(through, bi);
-  const declared = address === undefined ? undefined : declaredPointerOf(ssa.irBlocks, address, fill.context);
+  const { own } = fill;
+  const declared =
+    address === undefined
+      ? undefined
+      : declaredPointerOf(ssa.irBlocks, address, fill.context, target, {
+          paramReg: ssa.paramReg,
+          own: own?.proves === true ? own.proto : undefined,
+        });
   calls.lower({
     callee:
       through === null ? callee : { address: address!, reg: through, ...(declared === undefined ? {} : { declared }) },

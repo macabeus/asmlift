@@ -101,7 +101,13 @@ export interface CallLowering {
    *  a declaration tells them apart), and every register the count takes holds a value written for
    *  this call (`lower`'s `writtenForCall`), so none is a temp or an earlier call's result left there.
    *  A lowering that does not state it keeps the guess, gated as a named callee's is (agbcc, which
-   *  reads `_call_via_rN` through `argRegisterBoundsArity`). */
+   *  reads `_call_via_rN` through `argRegisterBoundsArity`).
+   *
+   *  KNOWN GAP: the second proof is one of the register state, not of the callee, yet a named
+   *  callee nothing declares, and an agbcc call through a register, keep the guess without it:
+   *  `gw(); s->a = s->b * s->c + s->d; fn0x();` lifts `fn0x(v0, v1)` on mwcc. Those lifts predate the
+   *  indirect calls, and the over-count compiles to the same bytes, so asking it of them trades
+   *  byte-identical lifts for declines; the call through a register, new here, starts proven. */
   readonly provesIndirectArity?: boolean;
 }
 
@@ -1151,8 +1157,9 @@ export function callDeclarations(
     // still holds a live temp, and a pointer that arrived as an argument stays where it arrived
     // (`void f(int x, void (*g)(void)) { g(); }` calls through r1, the bytes `g(x)` compiles to), so
     // the registers in between read as arguments the source never passed. Only the pointer's
-    // declared type decides the arity, and it is read only for a word loaded from a declared object
-    // (below): a pointer that arrived as a parameter, or a member a pointer reaches, is not typed.
+    // declared type decides the arity (below): a word loaded where a declared object holds a
+    // function pointer, or a parameter the own declaration types as one (frontend/indirect-callee.ts).
+    // A member a pointer reaches is not typed.
     //
     // A POINTER WHOSE TYPE IS DECLARED (`IndirectCallee.declared`) decides it as a declaration does: the
     // call is planned under its type, keyed as no name is (`pointerKey`), and neither bound nor guess

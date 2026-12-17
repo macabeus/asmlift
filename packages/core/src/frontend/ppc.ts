@@ -67,12 +67,18 @@ import {
   ownFirstArgumentPassed,
   wordsOf,
 } from '../proto';
-import type { ContextGlobals, DeclaredFunctionPointer } from '../proto-context';
+import type { ContextGlobals } from '../proto-context';
 import { registerSaveRoutineOf } from '../runtime-helpers';
 import type { SymbolMap } from '../symbols';
 import type { TargetDescription } from '../target';
 import { type AsmData, type ConstantBits, readConstantSymbol, readJumpTable } from './asmdata';
-import { type CallDeclarations, type IndirectCallee, type ParamClass, callDeclarations } from './call-plan';
+import {
+  type CallDeclarations,
+  type DeclaredPointer,
+  type IndirectCallee,
+  type ParamClass,
+  callDeclarations,
+} from './call-plan';
 import type { CalleeBodyReaders } from './callee-body';
 import { type Declarations, computedOnlyToReturn, leftInDiscardRegister, unreadPairHalf } from './dead-reads';
 import { type DisasmInstr, parseDisasm as parseSharedDisasm, parseMem as parseSharedMem, sliceSymbol } from './disasm';
@@ -123,7 +129,7 @@ import {
 } from './frontend';
 import { gasIntLiteral } from './gas-int';
 import { type HighHalfInfo, makeHighHalves } from './high-half';
-import { declaredPointerOf } from './indirect-callee';
+import { declaredPointerAt, declaredPointerOf } from './indirect-callee';
 import {
   type HoistedDispatch,
   type IdiomLeft,
@@ -1760,10 +1766,11 @@ function liftOnce(
   // pre-pass below, which runs before any value exists to read it off (`indirectCallee` reads it off
   // the address's SSA provenance, frontend/indirect-callee.ts). Only the narrowest shape: in the
   // call's block, with no call between, the `mtctr` / `mtlr` of a register the block last wrote with
-  // a `lwz` relocated against an object the context declares as one function pointer, at no addend
-  // (`lwz r12,gD@sda21(r13)`, `lis r4,gD@ha; lwz r12,gD@l(r4)`). `indirectCallee` holds the lift to it:
-  // a call this reads a pointer at that the SSA reading does not prove refuses there.
-  const pointerAt = new Map<Instr, DeclaredFunctionPointer>();
+  // a `lwz` relocated against an object at an addend where the context declares a function pointer
+  // (`declaredPointerAt`: `lwz r12,gD@sda21(r13)`, `lis r4,gS@ha; lwz r12,gS+8@l(r4)`).
+  // `indirectCallee` holds the lift to it: a call this reads a pointer at that the SSA reading does
+  // not prove refuses there.
+  const pointerAt = new Map<Instr, DeclaredPointer>();
   for (const b of blocks) {
     for (const [k, ins] of b.body.entries()) {
       const via = INDIRECT_SOURCE[ins.mnemonic];
@@ -1777,13 +1784,12 @@ function liftOnce(
         continue;
       }
       const write = before.slice(before.indexOf(set!) + 1).find((i) => i.ops[0] === reg || isCall(i));
-      const sym = write?.mnemonic === 'lwz' && write.reloc?.addend === 0 ? write.reloc.sym : undefined;
-      const entry = sym === undefined ? undefined : declarations.context?.functionPointers?.get(sym);
-      if (
-        entry !== undefined &&
-        entry.elements === undefined &&
-        (write!.reloc!.type === 'R_PPC_EMB_SDA21' || write!.reloc!.type === 'R_PPC_ADDR16_LO')
-      ) {
+      const reloc = write?.mnemonic === 'lwz' ? write.reloc : undefined;
+      const entry =
+        reloc !== undefined && (reloc.type === 'R_PPC_EMB_SDA21' || reloc.type === 'R_PPC_ADDR16_LO')
+          ? declaredPointerAt(declarations.context, target, reloc.sym, reloc.addend ?? 0)
+          : undefined;
+      if (entry !== undefined) {
         pointerAt.set(ins, entry);
       }
     }
@@ -3460,10 +3466,13 @@ function liftOnce(
         );
       }
       const address = readReg(via === 'mtctr' ? 'ctr' : 'lr', bi);
-      const declared = declaredPointerOf(ssa.irBlocks, address, declarations.context);
+      const declared = declaredPointerOf(ssa.irBlocks, address, declarations.context, target, {
+        paramReg: ssa.paramReg,
+        own: ownFp?.proves === true ? ownFp.proto : undefined,
+      });
       // the precision pre-pass read this call's floats off the pointer it saw loaded (`pointerAt`)
       const early = pointerAt.get(ins);
-      if (early !== undefined && early.proto !== declared?.proto) {
+      if (early !== undefined && (declared === undefined || JSON.stringify(early) !== JSON.stringify(declared))) {
         throw new PpcUnsupportedError(
           `cannot lift '${name}': the '${ins.mnemonic}' at 0x${ins.addr.toString(16)} calls a word its block loads ` +
             `from an object declared '${early.spelling}', which the address it calls is not proven to be — the precisions ` +

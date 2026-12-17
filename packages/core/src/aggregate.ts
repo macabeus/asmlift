@@ -37,6 +37,32 @@ export function aggregateSize(
   return placed && { size: placed.size, align: placed.align };
 }
 
+/** The byte offset of the member `path` names inside `layout` on `target`, each step a member of
+ *  the struct or union the step before it names, and none of them an array or a bitfield: what
+ *  `aggregateSize`'s walk places it at. Undefined where the walk places nothing, or a step names no
+ *  member or more than one. */
+export function memberPathOffset(
+  layout: AggregateLayout,
+  path: readonly string[],
+  target: TargetDescription,
+): number | undefined {
+  const placed = place(layout, target);
+  const [first, ...rest] = path;
+  const at = layout.members?.flatMap((m, i) => (m.name === first ? [i] : [])) ?? [];
+  if (placed === undefined || at.length !== 1) {
+    return undefined;
+  }
+  const m = layout.members![at[0]];
+  if (m.dims !== undefined || m.bits !== undefined) {
+    return undefined;
+  }
+  if (rest.length === 0) {
+    return placed.offsets[at[0]];
+  }
+  const inner = typeof m.type === 'string' ? undefined : memberPathOffset(m.type, rest, target);
+  return inner === undefined ? undefined : placed.offsets[at[0]] + inner;
+}
+
 /** Each member's offset — a bitfield's is the byte its first bit is in — with the aggregate's size
  *  and alignment: `aggregateSize`'s walk. The cursor is in bits, since a bitfield can end
  *  mid-byte. */

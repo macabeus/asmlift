@@ -340,6 +340,66 @@ const VIRTUAL_EXTERN_C = [
   '',
 ].join('\n');
 
+// mwcc 2.4.2 -O4,p over `typedef void (*F)(int); typedef struct P { char pad[8]; F fn; } P;
+// extern P gS; extern P gP[4];`: `void hs(int i) { gS.fn(i); }`, `void hp(int i) { gP[i].fn(i); }`,
+// and `typedef void (*CB)(int); void f(CB cb, int x) { cb(x); }`.
+const MEMBER_OF_GLOBAL = [
+  '00000000 <hs>:',
+  '   0:\tstwu    r1,-16(r1)',
+  '   4:\tmflr    r0',
+  '   8:\tlis     r4,0',
+  '\t\t\ta: R_PPC_ADDR16_HA\tgS',
+  '   c:\tstw     r0,20(r1)',
+  '  10:\taddi    r4,r4,0',
+  '\t\t\t12: R_PPC_ADDR16_LO\tgS',
+  '  14:\tlwz     r12,8(r4)',
+  '  18:\tmtctr   r12',
+  '  1c:\tbctrl',
+  '  20:\tlwz     r0,20(r1)',
+  '  24:\tmtlr    r0',
+  '  28:\taddi    r1,r1,16',
+  '  2c:\tblr',
+  '',
+].join('\n');
+const MEMBER_OF_ELEMENT = [
+  '00000030 <hp>:',
+  '  30:\tstwu    r1,-16(r1)',
+  '  34:\tmflr    r0',
+  '  38:\tlis     r4,0',
+  '\t\t\t3a: R_PPC_ADDR16_HA\tgP',
+  '  3c:\tstw     r0,20(r1)',
+  '  40:\tmulli   r0,r3,12',
+  '  44:\taddi    r4,r4,0',
+  '\t\t\t46: R_PPC_ADDR16_LO\tgP',
+  '  48:\tadd     r4,r4,r0',
+  '  4c:\tlwz     r12,8(r4)',
+  '  50:\tmtctr   r12',
+  '  54:\tbctrl',
+  '  58:\tlwz     r0,20(r1)',
+  '  5c:\tmtlr    r0',
+  '  60:\taddi    r1,r1,16',
+  '  64:\tblr',
+  '',
+].join('\n');
+const OWN_PARAM = [
+  '00000068 <f>:',
+  '  68:\tstwu    r1,-16(r1)',
+  '  6c:\tmflr    r0',
+  '  70:\tmr      r12,r3',
+  '  74:\tmr      r3,r4',
+  '  78:\tstw     r0,20(r1)',
+  '  7c:\tmtctr   r12',
+  '  80:\tbctrl',
+  '  84:\tlwz     r0,20(r1)',
+  '  88:\tmtlr    r0',
+  '  8c:\taddi    r1,r1,16',
+  '  90:\tblr',
+  '',
+].join('\n');
+const MEMBER_CTX = 'typedef void (*F)(int); typedef struct P { char pad[8]; F fn; } P; extern P gS; extern P gP[4];';
+const OWN_CTX = 'typedef void (*CB)(int); void f(CB cb, int x);';
+const OWN_F: Prototypes = { f: { returnsVoid: true, params: ['void (*)(int)', 'int'] } };
+
 const lift = (sym: string, asm: string, ctx?: string, prototypes?: Prototypes, cxx = false) =>
   decompile(sym, asm, cxx ? { ...PPC_MWCC, dialect: 'c++' } : PPC_MWCC, {
     ...(ctx === undefined ? {} : { contextGlobals: globalsFromContext(ctx, cxx ? 'c++' : 'c') }),
@@ -437,5 +497,29 @@ describe('a call through CTR or LR', () => {
     expect(() => lift('fpt', split, 'extern float (*gFp)(int, float); void g(void);')).toThrow(
       /calls through CTR, which no 'mtctr' in its block set since the last call/,
     );
+  });
+});
+
+describe('a call through a pointer a declaration types other than as a whole object', () => {
+  test("a declared global struct's function-pointer member, at its offset on the target", () => {
+    expect(lift('hs', MEMBER_OF_GLOBAL, MEMBER_CTX)).toMatch(/\(\(F\)[^;]*\)\(a0\);/);
+    expect(() => lift('hs', MEMBER_OF_GLOBAL)).toThrow(/has no declared type stating its parameters/);
+  });
+  test('…and of a whole element of an array of them, by an index scaled by the element size', () => {
+    expect(lift('hp', MEMBER_OF_ELEMENT, MEMBER_CTX)).toMatch(/\(\(F\)[^;]*\)\(a0\);/);
+  });
+  test('a word the layout places no function pointer at, or two of different types share, types nothing', () => {
+    const shifted = 'typedef void (*F)(int); typedef struct P { char pad[4]; F fn; int z; } P; extern P gP[4];';
+    expect(() => lift('hp', MEMBER_OF_ELEMENT, shifted)).toThrow(/has no declared type stating its parameters/);
+    const shared =
+      'typedef void (*F)(int); typedef void (*G)(int, int); typedef struct P { char pad[8]; union { F f; G g; } u; } P; extern P gS;';
+    expect(() => lift('hs', MEMBER_OF_GLOBAL, shared)).toThrow(/has no declared type stating its parameters/);
+  });
+  test('a parameter the own declaration types as a function pointer, still held on entry', () => {
+    expect(lift('f', OWN_PARAM, OWN_CTX, OWN_F)).toMatch(/\(\(void \(\*\)\(int\)\)a0\)\(a1\);/);
+  });
+  test('…and with no own declaration, or one the context does not type, it is guessed and declines', () => {
+    expect(() => lift('f', OWN_PARAM, OWN_CTX)).toThrow(/has no declared type stating its parameters/);
+    expect(() => lift('f', OWN_PARAM, undefined, OWN_F)).toThrow(/has no declared type stating its parameters/);
   });
 });

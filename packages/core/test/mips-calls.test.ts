@@ -815,6 +815,54 @@ describe('a jalr through a declared pointer', () => {
   });
 });
 
+// IDO 7.1 -O2 over `typedef void (*F)(int); typedef struct P { char pad[8]; F fn; } P; extern P gS;
+// typedef void (*CB)(int);`: `void f(int i) { gS.fn(i); }`, and `void f(CB cb, int x) { cb(x); }`,
+// whose cb IDO moves to a2 and calls there.
+describe('a jalr through a struct member or a parameter a declaration types', () => {
+  const member = [
+    '0:\tlui\tt9,0x0',
+    '4:\tlw\tt9,8(t9)',
+    '8:\taddiu\tsp,sp,-24',
+    'c:\tsw\tra,20(sp)',
+    '10:\tjalr\tt9',
+    '14:\tnop',
+    '18:\tlw\tra,20(sp)',
+    '1c:\taddiu\tsp,sp,24',
+    '20:\tjr\tra',
+    '24:\tnop',
+  ];
+  const param = [
+    '0:\taddiu\tsp,sp,-24',
+    '4:\tsw\tra,20(sp)',
+    '8:\tmove\ta2,a0',
+    'c:\tjalr\ta2',
+    '10:\tmove\ta0,a1',
+    '14:\tlw\tra,20(sp)',
+    '18:\taddiu\tsp,sp,24',
+    '1c:\tjr\tra',
+    '20:\tnop',
+  ];
+  const rs: [number, string, string][] = [
+    [0, 'R_MIPS_HI16', 'gS'],
+    [4, 'R_MIPS_LO16', 'gS'],
+  ];
+  const ctx =
+    'typedef void (*F)(int); typedef struct P { char pad[8]; F fn; } P; extern P gS; typedef void (*CB)(int);';
+  const typed = (lines: string[], r: [number, string, string][], prototypes: Prototypes) =>
+    decompile('f', obj(lines), MIPS_IDO, {
+      asmData: relocs(r),
+      prototypes,
+      contextGlobals: globalsFromContext(`${ctx} void f(CB cb, int x);`, 'c'),
+    }).source;
+  test("a declared global struct's member takes the arguments its type declares", () => {
+    expect(typed(member, rs, { f: { returnsVoid: true, params: ['int'] } })).toMatch(/\(\(F\)[^;]*\)\(a0\);/);
+  });
+  test("a parameter the own declaration types as one, still held on entry, takes its type's", () => {
+    const own = { f: { returnsVoid: true, params: ['void (*)(int)', 'int'] } };
+    expect(typed(param, [], own)).toMatch(/\(\(void \(\*\)\(int\)\)a0\)\(a1\);/);
+  });
+});
+
 // IDO 7.1: `void q2(S *s, int x) { gw(); s->a = s->b * s->c + s->d; s->fn0(); }`, `fn0` taking nothing.
 // IDO reloads s into a0 for the member loads, and nothing since the call wrote a1 for this one: no
 // register the guess counts is one written for the call, so `s->fn0()` and `s->fn0(s)` are the same
