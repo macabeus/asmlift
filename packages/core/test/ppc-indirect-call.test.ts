@@ -423,6 +423,35 @@ const MEMBER_CTX = 'typedef void (*F)(int); typedef struct P { char pad[8]; F fn
 const OWN_CTX = 'typedef void (*CB)(int); void f(CB cb, int x);';
 const OWN_F: Prototypes = { f: { returnsVoid: true, params: ['void (*)(int)', 'int'] } };
 
+// Hand-written: a `bdnz` loop counted by the CTR a call through it destroyed. No compiler keeps CTR
+// across a call, so its count is no value the source wrote.
+const CTR_PAST_CALL = (call: 'bctrl' | 'blrl' | 'bl') =>
+  [
+    '00000000 <cl>:',
+    '   0:\tstwu    r1,-16(r1)',
+    '   4:\tmflr    r0',
+    '   8:\tstw     r0,20(r1)',
+    ...(call === 'bl'
+      ? ['   c:\tli      r12,5', '  10:\tmtctr   r12', '  14:\tbl      14 <cl+0x14>', '\t\t\t14: R_PPC_REL24\tg']
+      : [
+          '   c:\tlwz     r12,0(0)',
+          '\t\t\te: R_PPC_EMB_SDA21\tgfp',
+          `  10:\t${call === 'bctrl' ? 'mtctr' : 'mtlr '}   r12`,
+          `  14:\t${call}`,
+        ]),
+    '  18:\tlwz     r3,0(0)',
+    '\t\t\t1a: R_PPC_EMB_SDA21\tgX',
+    '  1c:\taddi    r3,r3,1',
+    '  20:\tstw     r3,0(0)',
+    '\t\t\t22: R_PPC_EMB_SDA21\tgX',
+    '  24:\tbdnz    18 <cl+0x18>',
+    '  28:\tlwz     r0,20(r1)',
+    '  2c:\tmtlr    r0',
+    '  30:\taddi    r1,r1,16',
+    '  34:\tblr',
+    '',
+  ].join('\n');
+
 const lift = (sym: string, asm: string, ctx?: string, prototypes?: Prototypes, cxx = false) =>
   decompile(sym, asm, cxx ? { ...PPC_MWCC, dialect: 'c++' } : PPC_MWCC, {
     ...(ctx === undefined ? {} : { contextGlobals: globalsFromContext(ctx, cxx ? 'c++' : 'c') }),
@@ -520,6 +549,14 @@ describe('a call through CTR or LR', () => {
     expect(() => lift('fpt', split, 'extern float (*gFp)(int, float); void g(void);')).toThrow(
       /calls through CTR, which no 'mtctr' in its block set since the last call/,
     );
+  });
+  test('a `bdnz` counted by the CTR a call destroyed declines (hand-written: bctrl, blrl and bl alike)', () => {
+    const ctx = 'extern void (*gfp)(void); extern int gX; void g(void);';
+    for (const call of ['bctrl', 'blrl', 'bl'] as const) {
+      expect(() => lift('cl', CTR_PAST_CALL(call), ctx)).toThrow(
+        new RegExp(`'bdnz' at 0x24 counts down the CTR the '${call}' at 0x14 destroyed`),
+      );
+    }
   });
 });
 

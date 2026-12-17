@@ -2236,6 +2236,9 @@ function liftOnce(
       }
     }
   };
+  /** What CTR holds past each call, by the call that destroyed it: no value, and a `bdnz` counting
+   *  it down refuses. */
+  const ctrDestroyedBy = new Map<Value, Instr>();
   /** Refuses a reload of a slot that holds what a call clobbered on some path (`callClobbers`). */
   const callClobbered = (off: number, bi: number): void => {
     const clobbered = (v: Value) => nonValueOf(v, 'call-clobbered') !== undefined;
@@ -3613,6 +3616,10 @@ function liftOnce(
           }
           const sym = typeof callee === 'string' ? callee : `the pointer in ${callee.reg}`;
           callClobbers(ins, bi);
+          // CTR is caller-saved: past the call it holds what the callee left there (`bdnz`)
+          const destroyed = mkValue(T.unk(32));
+          ctrDestroyedBy.set(destroyed, ins);
+          writeVar('ctr', bi, destroyed);
           calls.lower({
             callee,
             ssa,
@@ -4638,6 +4645,15 @@ function liftOnce(
               `which clobbers CTR (loop trip count not recoverable)`,
           );
         }
+      }
+      // ...and a call before the loop, with no `mtctr` after it, leaves the count no value either
+      const destroyed = [...ctrDestroyedBy].find(([v]) => ssa.hasReachingDef('ctr', bi, (d) => d === v));
+      if (destroyed !== undefined) {
+        const call = destroyed[1];
+        throw new PpcUnsupportedError(
+          `cannot lift '${name}': 'bdnz' at 0x${br.addr.toString(16)} counts down the CTR the '${call.mnemonic}' ` +
+            `at 0x${call.addr.toString(16)} destroyed, with no 'mtctr' between (CTR loop count not recoverable)`,
+        );
       }
       const dec = mkValue(T.unk(32));
       ops.push(mkOp('sub', { operands: [readReg('ctr', bi), constVal(1)], results: [dec] }));
