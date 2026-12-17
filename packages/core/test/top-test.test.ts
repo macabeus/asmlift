@@ -231,6 +231,19 @@ test('the gate: offered on agbcc, gcc 2.7.2 and KMC, and mwcc, not on IDO', () =
   expect(on.src).toContain('do {');
 });
 
+/** `paramBound` with the latch testing the counter BEFORE its step, `i < a1` beside `i + 1` on the
+ *  back edge: the next trip's top reads `i + 1`, so the guard `a0 < a1` is no top test of it. */
+const preStepTest = paramBound().replace('icmp_slt %9, %1', 'icmp_slt %3, %1');
+
+test('a latch that tests the counter before its step is no top test, and nothing is offered', () => {
+  const off = lifted(preStepTest, { topTestedLoopsDiffer: true });
+  expect(off.offered).toBe(0);
+  const on = lifted(preStepTest, ON);
+  expect(on.src).toBe(off.src);
+  expect(on.src).toContain('do {');
+  expect(on.agreement.disagree).toBe(0);
+});
+
 test('/top-test is enumerated only where a multi-block loop has a guard and a bottom test', () => {
   const gateOn = (ir: string): boolean => {
     const fn = parse(ir);
@@ -239,6 +252,8 @@ test('/top-test is enumerated only where a multi-block loop has a guard and a bo
   };
   expect(gateOn(paramBound())).toBe(true);
   expect(gateOn(memBound())).toBe(true);
+  // the counter tested before its step: the gate asks `readsAsTopTested`'s own guard rule
+  expect(gateOn(preStepTest)).toBe(false);
   // a guard that is not the latch's test on the entry values
   expect(gateOn(paramBound({ guard: 'icmp_slt %0, %0' }))).toBe(false);
   // the latch's test reads a value the body computes (`test-reads-body`, kleod sub_0803F68C)
@@ -316,4 +331,27 @@ test('/top-test is enumerated only where a multi-block loop has a guard and a bo
   ret
 }`),
   ).toBe(false);
+});
+
+test('the gate admits every loop the structurer offers', () => {
+  // `hasGuardedMultiBlockLoop` over-approximates `readsAsTopTested`: a fixture the OFF witness fires
+  // on is never gated out
+  const fixtures = [
+    paramBound(),
+    paramBound({ exitArg: '%0' }),
+    paramBound({ exitArg: '%1' }),
+    paramBound({ guard: 'icmp_slt %0, %0' }),
+    preStepTest,
+    memBound(),
+    memBound({ guardTail: '%30: s32 = const {value=0}\n  store %30, %2 {off=8, width=4}\n  ' }),
+  ];
+  for (const ir of fixtures) {
+    const fn = parse(ir);
+    verify(fn);
+    const gate = hasGuardedMultiBlockLoop(fn);
+    recoverTypes(fn);
+    let offered = 0;
+    structure(fn, { topTestedLoopsDiffer: true }, { onTopTestOffered: () => offered++ });
+    expect(gate || offered === 0).toBe(true);
+  }
 });

@@ -327,19 +327,97 @@ export function hasSecondCounterLoop(fn: Fn): boolean {
   );
 }
 
+/** Where a value is defined: the block of its op, or of the block param it is. */
+type BlockOf = (v: Value) => Block | undefined;
+
+/** `FOR_PLAN_GATES`' `test-reads-body` and `update-reads-body`, inverted: does `v` read only the
+ *  latch, pure header values on the back edge, the header's params and values from outside the loop?
+ *  `pure`: below a back-edge value the header computes, where only pure ops may be read. Asked by
+ *  `forPlanCandidate` and by `hasGuardedMultiBlockLoop`, which reads the shared lift. */
+function readsOnlyLatchAndHeader(
+  v: Value,
+  loop: { defs: ReadonlyMap<Value, Op>; blockOf: BlockOf; body: ReadonlySet<Block>; header: Block; latch: Block },
+  backArgs: ReadonlySet<Value>,
+  pure = false,
+  seen = new Set<Value>(),
+): boolean {
+  if (seen.has(v)) {
+    return true;
+  }
+  seen.add(v);
+  const d = loop.defs.get(v);
+  const at = loop.blockOf(v);
+  if (at === undefined || !loop.body.has(at) || (d === undefined && at === loop.header)) {
+    return true;
+  }
+  if (d === undefined || (pure && (effectful(d) || orderSensitive(d)))) {
+    return false;
+  }
+  const inHeader = at === loop.header && (pure || backArgs.has(v)) && !effectful(d) && !orderSensitive(d);
+  return (
+    (at === loop.latch || inHeader) &&
+    d.operands.every((o) => readsOnlyLatchAndHeader(o, loop, backArgs, pure || inHeader, seen))
+  );
+}
+
+/** Is the guard `g`'s test the latch's test `cond` read on the loop's entry values (`sameAtEntry`)?
+ *  The values the latch hands the header on its back edge are read as the ones `initEdge` hands it:
+ *  the values the top of the next trip reads, which a `for`'s test reads at the top of the first.
+ *  A test that reads a header param the back edge replaces (the counter before its step) is no
+ *  top test, and is not read as one; `withHeaderParams` reads those params as their init too, which
+ *  is `forPlanAt`'s own reading, its `for` refusing such a test by the clobbered names it renders.
+ *  A load is read through only where the guard reads it with no effect after it, or the latch does.
+ *  `contIsTaken`: the latch continues on its taken edge. Asked by `forPlanAt`, `readsAsTopTested` and
+ *  `hasGuardedMultiBlockLoop`. */
+function guardIsTestAtEntry(q: {
+  defs: ReadonlyMap<Value, Op>;
+  g: Block;
+  pre: Block | undefined;
+  header: Block;
+  latch: Block;
+  initEdge: Successor;
+  back: Successor;
+  cond: Value;
+  contIsTaken: boolean;
+  placeOf: (o: Op) => { block: Block; index: number } | undefined;
+  withHeaderParams?: boolean;
+}): boolean {
+  const { defs, g, header: h, latch, initEdge, back } = q;
+  const gterm = g.ops[g.ops.length - 1];
+  const entry = new Map<Value, Value>();
+  if (q.withHeaderParams === true) {
+    h.params.forEach((p, i) => entry.set(p, initEdge.args[i] as Value));
+  }
+  h.params.forEach((_, i) => entry.set(back.args[i] as Value, initEdge.args[i] as Value));
+  const through = (v: Value): boolean => {
+    const d = defs.get(v);
+    if (d === undefined || !orderSensitive(d)) {
+      return true;
+    }
+    const where = q.placeOf(d);
+    return (
+      where !== undefined &&
+      (where.block === latch || (where.block === g && !g.ops.slice(where.index + 1).some(effectful)))
+    );
+  };
+  const enterIsTaken = gterm.successors[0].block === (q.pre ?? h);
+  return sameAtEntryRead(defs, q.cond, gterm.operands[0], { entry, through }, enterIsTaken !== q.contIsTaken);
+}
+
 /** Whether any loop could be read as the `for` its guard and latch are (`readGuardedLoopsAsFor`,
  *  `readsAsTopTested`) — what `rank.ts` gates enumeration of `/top-test` on, so a function with no
  *  such loop carries no `/top-test` setting at all, not one the OFF witness skips: a skipped setting
  *  is still held in the cross, and on the two kleod fans at the heap's edge
  *  (`PauseMenuScreenHandler`, `sub_0803F68C`) holding a skipped twin of every setting ran the
- *  enumeration out of heap. Asks what `readsAsTopTested` asks of the IR alone, on the shared lift: a
- *  loop of more than one block with one latch ending in a `cond_br`, entered from one block, directly
- *  or through one `br` preheader, whose guard ends in a `cond_br` that is the latch's test on the
- *  entry values (`sameAtEntry`), and whose test reads nothing the body computes (`FOR_PLAN_GATES`
- *  `test-reads-body`, the rule that refuses `sub_0803F68C`'s loop in every setting). The shared lift
- *  is taken before `foldEmptyLatches` (raise/latch.ts), so a latch that is an empty `br` is read as
- *  the fold leaves it: its one predecessor tests, and the back edge carries the `br`'s arguments.
- *  An OVER-approximation: the rest of `forShapeOf` and `FOR_PLAN_GATES` is asked by the structuring. */
+ *  enumeration out of heap. Asks what `readsAsTopTested` asks of the IR alone, on the shared lift,
+ *  through the same two rules (`readsOnlyLatchAndHeader`, `guardIsTestAtEntry`): a loop of more than
+ *  one block with one latch ending in a `cond_br`, entered from one block, directly or through one
+ *  `br` preheader, whose guard ends in a `cond_br` that is the latch's test on the entry values, and
+ *  whose test reads nothing the body computes (`FOR_PLAN_GATES` `test-reads-body`, the rule that
+ *  refuses `sub_0803F68C`'s loop in every setting). The shared lift is taken before
+ *  `foldEmptyLatches` (raise/latch.ts), so a latch that is an empty `br` is read as the fold leaves
+ *  it: its one predecessor tests, and the back edge carries the `br`'s arguments. An
+ *  OVER-approximation: the rest of `forShapeOf` and `FOR_PLAN_GATES` is asked by the structuring. */
 export function hasGuardedMultiBlockLoop(fn: Fn): boolean {
   const dom = dominators(fn);
   const preds = new Map<Block, Block[]>();
@@ -355,6 +433,10 @@ export function hasGuardedMultiBlockLoop(fn: Fn): boolean {
     b.ops.forEach((o, index) => at.set(o, { block: b, index }));
     b.params.forEach((p) => paramAt.set(p, b));
   }
+  const blockOf: BlockOf = (v) => {
+    const d = defs.get(v);
+    return d === undefined ? paramAt.get(v) : at.get(d)?.block;
+  };
   return [...analyzeLoops(fn, dom).byHeader.values()].some((nl) => {
     if (nl.selfLoop || nl.latches.length !== 1 || nl.forwardPreds.length !== 1) {
       return false;
@@ -383,53 +465,22 @@ export function hasGuardedMultiBlockLoop(fn: Fn): boolean {
     ) {
       return false;
     }
-    const backArgs = new Set<Value>(back.args);
-    // `forPlanCandidate`'s `closed`: the test reads only the latch, pure header values on the back
-    // edge, the header's params and values from outside the loop
-    const closed = (v: Value, pure = false, seen = new Set<Value>()): boolean => {
-      if (seen.has(v)) {
-        return true;
-      }
-      seen.add(v);
-      const d = defs.get(v);
-      const blk = d === undefined ? paramAt.get(v) : at.get(d)?.block;
-      if (blk === undefined || !nl.body.has(blk) || (d === undefined && blk === h)) {
-        return true;
-      }
-      if (d === undefined || (pure && (effectful(d) || orderSensitive(d)))) {
-        return false;
-      }
-      const inHeader = blk === h && (pure || backArgs.has(v)) && !effectful(d) && !orderSensitive(d);
-      return (blk === latch || inHeader) && d.operands.every((o) => closed(o, pure || inHeader, seen));
-    };
-    if (!closed(lterm.operands[0])) {
-      return false;
-    }
-    const entryVals = new Map<Value, Value>();
-    h.params.forEach((p, i) => {
-      entryVals.set(p, initEdge.args[i] as Value);
-      entryVals.set(back.args[i] as Value, initEdge.args[i] as Value);
-    });
-    const atTest = (v: Value): boolean => {
-      const d = defs.get(v);
-      if (d === undefined || !orderSensitive(d)) {
-        return true;
-      }
-      const where = at.get(d);
-      return (
-        where !== undefined &&
-        (where.block === latch || (where.block === g && !g.ops.slice(where.index + 1).some(effectful)))
-      );
-    };
-    const enterIsTaken = gterm.successors[0].block === (pre ?? h);
-    // the empty latch the fold splices out stands for the header
-    const contIsTaken = [h, nl.latches[0]].includes(lterm.successors[0].block);
-    return sameAtEntryRead(
-      defs,
-      lterm.operands[0],
-      gterm.operands[0],
-      { entry: entryVals, through: atTest },
-      enterIsTaken !== contIsTaken,
+    const cond = lterm.operands[0];
+    return (
+      readsOnlyLatchAndHeader(cond, { defs, blockOf, body: nl.body, header: h, latch }, new Set(back.args)) &&
+      guardIsTestAtEntry({
+        defs,
+        g,
+        pre,
+        header: h,
+        latch,
+        initEdge,
+        back,
+        cond,
+        // the empty latch the fold splices out stands for the header
+        contIsTaken: [h, nl.latches[0]].includes(lterm.successors[0].block),
+        placeOf: (o) => at.get(o),
+      })
     );
   });
 }
@@ -2131,6 +2182,14 @@ function structureRanked(
       paramBlock.set(pv, blk);
     }
   }
+  const valueBlock: BlockOf = (v) => {
+    const d = defs.get(v);
+    return d === undefined ? paramBlock.get(v) : opBlock.get(d);
+  };
+  const opPlace = (o: Op): { block: Block; index: number } | undefined => {
+    const block = opBlock.get(o);
+    return block === undefined ? undefined : { block, index: opIndex.get(o)! };
+  };
   // THE LOOP AS A `for`'S SHAPE (the argument is at `forPlanAt`): the guard `g` (or, with no guard,
   // the header's one way in), a pure preheader `pre` between them where there is one, the one latch,
   // and the edges the `for` is read from — the init (`pre ?? g` into the header), the back edge, the
@@ -2221,23 +2280,8 @@ function structureRanked(
     const effectFree = (o: Op): boolean => !effectful(o) && !orderSensitive(o) && !qualified(o);
     const traps = (o: Op): boolean => opSig(o.opcode)?.traps === true;
     const backArgs = new Set<Value>(back.args);
-    // `pure`: below a back-edge value the header computes, where only pure ops may be read
-    const closed = (v: Value, pure = false, seen = new Set<Value>()): boolean => {
-      if (seen.has(v)) {
-        return true;
-      }
-      seen.add(v);
-      const d = defs.get(v);
-      const at = d === undefined ? paramBlock.get(v) : opBlock.get(d);
-      if (at === undefined || !fl.body.has(at) || (d === undefined && at === h)) {
-        return true;
-      }
-      if (d === undefined || (pure && (effectful(d) || orderSensitive(d)))) {
-        return false;
-      }
-      const inHeader = at === h && (pure || backArgs.has(v)) && !effectful(d) && !orderSensitive(d);
-      return (at === latch || inHeader) && d.operands.every((o) => closed(o, pure || inHeader, seen));
-    };
+    const loop = { defs, blockOf: valueBlock, body: fl.body, header: h, latch };
+    const closed = (v: Value): boolean => readsOnlyLatchAndHeader(v, loop, backArgs);
     const cond = lterm.operands[0];
     const preOps = pre?.ops.slice(0, -1) ?? [];
     const latchOps = latch.ops.slice(0, -1);
@@ -2336,28 +2380,18 @@ function structureRanked(
     ) {
       return false;
     }
-    const entryVals = new Map<Value, Value>();
-    nl.header.params.forEach((p, i) => {
-      entryVals.set(p, shape.initEdge.args[i] as Value);
-      entryVals.set(shape.back.args[i] as Value, shape.initEdge.args[i] as Value);
-    });
-    const atTest = (v: Value): boolean => {
-      const d = defs.get(v);
-      if (d === undefined || !orderSensitive(d)) {
-        return true;
-      }
-      const at = opBlock.get(d);
-      return at === latch || (at === g && !g.ops.slice(opIndex.get(d)! + 1).some(effectful));
-    };
-    const enterIsTaken = gterm.successors[0].block === (pre ?? nl.header);
-    const contIsTaken = lterm.successors[0].block === nl.header;
-    return sameAtEntryRead(
+    return guardIsTestAtEntry({
       defs,
-      lterm.operands[0],
-      gterm.operands[0],
-      { entry: entryVals, through: atTest },
-      enterIsTaken !== contIsTaken,
-    );
+      g,
+      pre,
+      header: nl.header,
+      latch,
+      initEdge: shape.initEdge,
+      back: shape.back,
+      cond: lterm.operands[0],
+      contIsTaken: lterm.successors[0].block === nl.header,
+      placeOf: opPlace,
+    });
   };
   const whileLoops = new Map<Block, WhileLoopInfo>();
   const doWhileLoops = new Map<Block, DoWhileInfo>();
@@ -9011,14 +9045,6 @@ function structureRanked(
     const entryVals = new Map<Value, Value>();
     h.params.forEach((p, i) => entryVals.set(p, initEdge.args[i] as Value));
     h.params.forEach((_, i) => entryVals.set(back.args[i] as Value, initEdge.args[i] as Value));
-    const atTest = (v: Value): boolean => {
-      const d = defs.get(v);
-      if (d === undefined || !orderSensitive(d)) {
-        return true;
-      }
-      const at = opBlock.get(d);
-      return at === latch || (at === g && !g.ops.slice(opIndex.get(d)! + 1).some(effectful));
-    };
     const contIsTaken = lterm.successors[0].block === h;
     // the test on the entry values, where it folds: each leaf a constant, each op one `evalIntPair` reads
     const atEntry = (v0: Value): number | null => {
@@ -9118,8 +9144,19 @@ function structureRanked(
       }
       try {
         if (guarded) {
-          const enterIsTaken = gterm.successors[0].block === (pre ?? h);
-          return !sameAtEntry(t.cond, gterm.operands[0], entryVals, enterIsTaken !== t.contIsTaken, atTest);
+          return !guardIsTestAtEntry({
+            defs,
+            g,
+            pre,
+            header: h,
+            latch,
+            initEdge,
+            back,
+            cond: t.cond,
+            contIsTaken: t.contIsTaken,
+            placeOf: opPlace,
+            withHeaderParams: true,
+          });
         }
         const first = atEntry(t.cond);
         return first === null || (first !== 0) !== t.contIsTaken;
