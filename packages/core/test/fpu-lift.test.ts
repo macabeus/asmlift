@@ -2304,6 +2304,46 @@ describe('MIPS: the float loads and stores', () => {
     }
   });
 
+  // …nor does it list one for a file-scope `static const` table, which IDO reads by `.rodata`'s own
+  // symbol as it does a literal (COMPILED): only another use of the entry tells them apart.
+  // `static const float tbl[2]; void g(float a){ *(float *)&tbl[1] = a; }` stores `swc1
+  // $f12,%lo(.rodata+4)`, and `w(tbl)` forms the table's address, `addiu a0,a0,%lo(.rodata)`.
+  test('an anonymous .rodata entry the object writes, or reaches by an address, is an object and refuses', () => {
+    // k's four words, then one more instruction at 0x10 another function holds, naming `.rodata`
+    const withWord = (word: string, data = '') =>
+      parseAsmData(
+        `Contents of section .text:\n 0000 3c010000 c4240000 03e00008 46046002  ................\n 0010 ${word}  ....\n` +
+          'Contents of section .rodata:\n 0000 3dcccccd 3fc00000  ........\n' +
+          data,
+        'RELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n' +
+          '00000000 R_MIPS_HI16       .rodata\n00000004 R_MIPS_LO16       .rodata\n00000010 R_MIPS_LO16       .rodata\n' +
+          (data === ''
+            ? ''
+            : 'RELOCATION RECORDS FOR [.data]:\nOFFSET   TYPE              VALUE\n00000000 R_MIPS_32         .rodata\n'),
+        'SYMBOL TABLE:\n00000000 l    d  .rodata\t00000010 .rodata\n00000000 g     F .text\t00000010 k\n',
+        true,
+      );
+    const lifts = 'float k(float a0) {\n    return a0 * 0.1f;\n}\n';
+    // swc1 $f12,0(at): the entry itself, written elsewhere
+    expect(() => mipsAt('k', K, MIPS_IDO, { asmData: withWord('e42c0000') })).toThrow(
+      /'lwc1' at 0x4 loads the read-only entry at \.rodata\+0x0, which is written by the 'swc1' at \.text\+0x10, so it is an object and not a literal/,
+    );
+    // addiu a0,a0,0: the address of the entry, or of an object starting there
+    expect(() => mipsAt('k', K, MIPS_IDO, { asmData: withWord('24840000') })).toThrow(
+      /may be reached through the address the instruction at \.text\+0x10 forms/,
+    );
+    // a pointer `.data` holds to it
+    expect(() =>
+      mipsAt('k', K, MIPS_IDO, {
+        asmData: withWord('c4240004', 'Contents of section .data:\n 0000 00000000  ....\n'),
+      }),
+    ).toThrow(/may be reached through an address '\.data' holds/);
+    // a load of it, a store to the next word and an address past it leave the entry a literal
+    for (const word of ['c4240000', 'e42c0004', '24840004']) {
+      expect(mipsAt('k', K, MIPS_IDO, { asmData: withWord(word) })).toBe(lifts);
+    }
+  });
+
   // A NAMED OBJECT AT THE ADDRESS IS THE SOURCE'S, NOT A LITERAL: gcc 2.7.2 reads a global
   // `const float gk` through a `.rodata` relocation the symbol `gk` covers (COMPILED). Such a load,
   // one in a function that stores through the same symbol, and a Splat name no table places keep the
