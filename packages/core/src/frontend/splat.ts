@@ -434,7 +434,7 @@ const SPLAT_INCLUDE_LINE =
 // The directives spimdisasm writes in a Splat file that place, mark or hold data, and leave the
 // section and the symbols where they are.
 const SPLAT_OWN_DIRECTIVE =
-  /^(?:\.set[ \t\r]+(?:noat|at|noreorder|reorder|gp=\d+|fp=\d+|mips\d+(?:r\d+)?)|\.(?:align|balign|p2align)[ \t\r]+[1-9]\d*|\.late_rodata_alignment[ \t\r]+\d+|\.(?:globl|global|local|weak|type|size|ent|end|aent|frame|mask|fmask|file|ident|option|abicalls|gnu_attribute)\b.*|\.include[ \t\r]+"[^"\\]*"|(?:endlabel|enddlabel)[ \t\r]+[^ \t\r,]+)$/i;
+  /^(?:\.set[ \t\r]+(?:noat|at|noreorder|reorder|gp=\d+|fp=\d+|mips\d+(?:r\d+)?)|\.(?:align|balign|p2align)[ \t\r]+[1-9]|\.late_rodata_alignment[ \t\r]+\d+|\.(?:globl|global|local|weak|type|size|ent|end|aent|frame|mask|fmask|file|ident|option|abicalls|gnu_attribute)\b.*|\.include[ \t\r]+"[^"\\]*"|(?:endlabel|enddlabel)[ \t\r]+[^ \t\r,]+)$/i;
 // A Splat label macro's header, as Splat's `macro.inc` writes it: the label, and the default
 // visibility or size its body spells.
 const SPLAT_MACRO_HEADER = /^\.macro[ \t\r]+(\w+)[ \t\r]+label(?:[ \t\r]*,[ \t\r]*(?:visibility=global|size=1))?$/i;
