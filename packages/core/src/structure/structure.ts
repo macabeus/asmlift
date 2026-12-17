@@ -113,7 +113,6 @@ import {
 import { sameAtEntry as sameAtEntryRead } from '../ir/entry';
 import { type NaturalLoop, analyzeLoops } from '../ir/loops';
 import { CAST_WIDTHS, FLOAT_RESIZE, FLOAT_TO_INT, INT_TO_FLOAT, NEGATED_FCMP, WIDE_BITS, opSig } from '../ir/opcodes';
-import { inEdgesOf } from '../ir/simplify';
 import {
   type IrType,
   type StructField,
@@ -165,7 +164,7 @@ import { stampDeclaredVolatile } from '../raise/declared-volatile';
 import { returnType } from '../raise/recover';
 import { storeSigned } from '../raise/storesign';
 import { collectStructs } from '../raise/structs';
-import { type StrideDerived, strideDerivedParams, survivesParamRecompute } from '../raise/unpre';
+import { type StrideDerived, strideDerivedParams } from '../raise/unpre';
 import { type SymbolInfo, declaredFields, declaredPlainThroughout, symbolFieldType } from '../symbols';
 import { shortCircuitGuardedValues } from './analysis';
 import { ARITH_TO_BIN, CMP_TO_BIN, COMMUTATIVE_BIN, FCMP_TO_BIN, FLOAT_TO_BIN } from './arith-ops';
@@ -429,12 +428,16 @@ function guardAndPreheaderOf(
  *  one block with one latch ending in a `cond_br`, entered from one block, directly or through one
  *  `br` preheader, whose guard ends in a `cond_br` that is the latch's test on the entry values, and
  *  whose test reads nothing the body computes (`FOR_PLAN_GATES` `test-reads-body`, the rule that
- *  refuses `sub_0803F68C`'s loop in every setting), and whose latch takes no parameter the
- *  pre-structure folds keep (`latch-params`: a join in the body, unpre.ts `survivesParamRecompute`,
- *  sa3 `VramGetTotalAllocatedTiles`'s loop). The shared lift is taken before `foldEmptyLatches`
- *  (raise/latch.ts), so a latch that is a chain of empty `br`s is read as the fold leaves it: the
- *  block ahead of the chain tests, and the back edge carries the last `br`'s arguments. An
- *  OVER-approximation: the rest of `forShapeOf` and `FOR_PLAN_GATES` is asked by the structuring. */
+ *  refuses `sub_0803F68C`'s loop in every setting). The shared lift is taken before
+ *  `PRE_STRUCTURE_FOLDS` (raise/pre-structure.ts), and the gate models one fold of them, where
+ *  `hasSecondCounterLoop` models none: a latch that is a chain of empty `br`s is read as
+ *  `foldEmptyLatches` (raise/latch.ts) leaves it, the block ahead of the chain testing and the back
+ *  edge carrying the last `br`'s arguments. A latch parameter, which unpre's recomputes may retire, is read as closed, and the
+ *  rest of `forShapeOf` and `FOR_PLAN_GATES` is asked by the structuring. It is no exact model of
+ *  the other folds: one that gave a loop a guard or a bottom test the shared lift does not show
+ *  would leave it unread here, and no OFF witness reports the loss, since rank.ts installs one only
+ *  on an admitted variation. `top-test.test.ts` runs the folds ahead of the structurer on its
+ *  fixtures and checks the gate admits every loop offered there. */
 export function hasGuardedMultiBlockLoop(fn: Fn): boolean {
   const dom = dominators(fn);
   const preds = new Map<Block, Block[]>();
@@ -454,7 +457,6 @@ export function hasGuardedMultiBlockLoop(fn: Fn): boolean {
     const d = defs.get(v);
     return d === undefined ? paramAt.get(v) : at.get(d)?.block;
   };
-  const inEdges = inEdgesOf(fn);
   return [...analyzeLoops(fn, dom).byHeader.values()].some((nl) => {
     if (nl.selfLoop || nl.latches.length !== 1 || nl.forwardPreds.length !== 1) {
       return false;
@@ -493,14 +495,11 @@ export function hasGuardedMultiBlockLoop(fn: Fn): boolean {
       return false;
     }
     const cond = lterm.operands[0];
-    const latchIns = (inEdges.get(latch) ?? []).map((e) => e.succ);
-    if (latch.params.some((p, k) => survivesParamRecompute(defs, latchIns, k, p))) {
-      return false;
-    }
-    // a param the folds retire is recomputed in the latch from what its in-edges read: read as
-    // closed, an over-reading the structuring settles
-    const retired = new Set<Value>(latch.params);
-    const closedBlockOf: BlockOf = (v) => (retired.has(v) ? undefined : blockOf(v));
+    // a latch param is read as closed: the pre-structure folds may retire it (raise/unpre.ts
+    // recomputes it in the latch from what its in-edges read), and one they keep is refused by the
+    // structuring's `latch-params`, an over-reading in the safe direction
+    const latchParams = new Set<Value>(latch.params);
+    const closedBlockOf: BlockOf = (v) => (latchParams.has(v) ? undefined : blockOf(v));
     return (
       readsOnlyLatchAndHeader(
         cond,

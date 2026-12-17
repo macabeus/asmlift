@@ -1310,7 +1310,7 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       note: 'the bound is read behind a pointer at the top of every trip in the `for`, and at the bottom in the `do-while`',
     },
     implementedIn: STRUCTURE,
-    seeAlso: ['for-continue'],
+    seeAlso: ['for-continue', 'for-read'],
   },
 
   // ── respell ─────────────────────────────────────────────────────────────────────────────────

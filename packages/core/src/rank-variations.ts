@@ -586,6 +586,14 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
   // `do-while`), while pokeemerald's `StringLength` and 55 synthetic rows match from the `do-while`.
   // So the differ referees it per row.
   //
+  // Two siblings answer the same `do`-`while`-or-`for` question. `/for-read` (l3/forread.ts) reads an
+  // unguarded `do`-`while` whose first test folds on literals as a `for`, a tree respell. raise/reroll.ts
+  // `restoreTopTest` (with `entryGuard`) top-tests a loop where agbcc's peeled copy of the exit test
+  // says the source tested at the top, a decided rewrite. Here no peel says which the source wrote, so
+  // it is ranked. It is a structure variation, not a respell, because the `for` `forPlanAt` spells
+  // reads a stride as G of the counter (A SIBLING'S STRIDE): `sub_08014184`'s winner walks
+  // `v0 += 12` as `i * 12`, which the default tree's second variable keeps out of a respell's reach.
+  //
   // Gated on the target (the `top-test` token's target gate, `topTestedLoopsDiffer`) and on the
   // shared lift holding a multi-block loop with a guard and a bottom test at all
   // (`hasGuardedMultiBlockLoop`), so a function without one carries no `/top-test` setting: a setting the witness skips is still held

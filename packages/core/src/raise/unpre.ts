@@ -177,38 +177,6 @@ function sameLinearForm(defs: ReadonlyMap<Value, Op>, a: Value, b: Value): boole
   return true;
 }
 
-/** structural congruence: one pure expression over the same leaves — or, failing that, one word
- *  (LINEAR CONGRUENCE, the header's) */
-function congruentOver(defs: ReadonlyMap<Value, Op>): (a: Value, b: Value) => boolean {
-  const through = (v: Value) => {
-    const d = defs.get(v);
-    return d !== undefined && clonable(d);
-  };
-  return (a, b) => sameAtEntry(defs, a, b, { entry: new Map(), through }) || sameLinearForm(defs, a, b);
-}
-
-/** Does parameter `k` of a block survive both recomputes below, whatever their gates? The derived
- *  one (`recomputeDerivedParams`) retires only a parameter every in-edge hands a `clonable` op, and
- *  the redundant one (`recomputeRedundantParams`) only one whose in-edges hand it congruent values,
- *  the first of them a `clonable` op's. Asked of the shared lift by structure.ts
- *  `hasGuardedMultiBlockLoop`, ahead of both folds: a latch parameter this keeps is one the
- *  structurer's `latch-params` rule reads. An under-reading of what the folds may retire, never an
- *  over-reading: a parameter the redundant fold could reach only through another it retired first
- *  (its sweep to a fixpoint) is read as kept. */
-export function survivesParamRecompute(
-  defs: ReadonlyMap<Value, Op>,
-  incoming: readonly Successor[],
-  k: number,
-  param: Value,
-): boolean {
-  const isClonable = (v: Value | undefined): boolean => {
-    const d = v === undefined ? undefined : defs.get(v);
-    return d !== undefined && clonable(d);
-  };
-  const first = trivialPhiValue(incoming, k, param, congruentOver(defs));
-  return !incoming.every((s) => isClonable(s.args[k])) && (first === null || !isClonable(first));
-}
-
 /** A parameter the precondition admits: every in-edge (but a back edge handing the parameter itself)
  *  hands it one pure expression over leaves that strictly dominate the block. */
 export interface RedundantParam {
@@ -270,7 +238,14 @@ export function recomputeRedundantParams(fn: Fn, gates: readonly Gate<RedundantP
   };
   /** a block holding a back edge: a successor that dominates it is the header of a loop it closes */
   const latchJoin = (b: Block): boolean => b.ops[b.ops.length - 1].successors.some((s) => dom.get(b)!.has(s.block));
-  const congruent = congruentOver(defs);
+  const through = (v: Value) => {
+    const d = defs.get(v);
+    return d !== undefined && clonable(d);
+  };
+  /** structural congruence: one pure expression over the same leaves — or, failing that, one word
+   *  (LINEAR CONGRUENCE, the header's) */
+  const congruent = (a: Value, b: Value) =>
+    sameAtEntry(defs, a, b, { entry: new Map(), through }) || sameLinearForm(defs, a, b);
   /** the edge ops a fold stopped reading, swept once no sweep removes anything */
   const orphaned: Op[] = [];
   let removed = 0;
