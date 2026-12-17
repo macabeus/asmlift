@@ -498,6 +498,11 @@ const MEMORY_OPCODES: Readonly<Record<number, string>> = {
   0x3f: 'sd',
 };
 
+// The sections an object's debug and bookkeeping data live in: what they address is never read or
+// written by the program. Every other section's relocation (`.init` code, a `.mydata` word) may reach
+// the entry.
+const BOOKKEEPING_SECTION =
+  /^\.(?:debug|zdebug|mdebug|pdr|comment|reginfo|options|gnu\.attributes|MIPS\.|note|line|stab|gptab)/;
 /** WHY AN ANONYMOUS READ-ONLY ENTRY IS AN OBJECT AND NOT A LITERAL, read off every relocation in the
  *  object that names its section, or undefined where every one of them only loads. IDO 7.1 lists no
  *  symbol for a file-scope static, so `static const float tbl[2]` is read by the `.rodata` section
@@ -520,10 +525,10 @@ function readOnlyEntryEscapes(ad: AsmData, sym: string, self: Instr, instrs: rea
       continue;
     }
     if (r.section !== '.text' && !r.section.startsWith('.text.')) {
-      if (dataSectionKind(r.section) === undefined) {
-        continue; // a debug or bookkeeping section addresses nothing the program runs
+      if (BOOKKEEPING_SECTION.test(r.section)) {
+        continue; // debug and bookkeeping data addresses nothing the program runs
       }
-      return r.type === 'R_MIPS_32'
+      return r.type === 'R_MIPS_32' && dataSectionKind(r.section) !== undefined
         ? `may be reached through an address '${r.section}' holds`
         : `is named by a '${r.type}' relocation in '${r.section}' this reader does not place`;
     }

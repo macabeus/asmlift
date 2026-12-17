@@ -490,6 +490,50 @@ endlabel lit
         );
       }
     }
+    // text gas expands or may skip: a section switch inside `.if`, a user macro, a repeat, an
+    // include whose text is not in hand, and a section no table places all leave the neighbour
+    // unplaced, so it counts as read-only
+    const placed = (definition: string) =>
+      below(definition).replaceAll('.section .text\n', '.section .text\n.set noreorder\n');
+    for (const [definition, why] of [
+      ['.if 0\n.section .data\n.endif\nRO_FLT_80010004:', /by the neighbouring entry 'RO_FLT_80010004'/],
+      ['.section .data\n.include "ro.inc"\nRO_FLT_80010004:', /by the neighbouring entry 'RO_FLT_80010004'/],
+      ['.section .rodata.cst4\nRO_FLT_80010004:', /by the neighbouring entry 'RO_FLT_80010004'/],
+      [
+        '.macro ro\n.section .late_rodata\n.endm\n.section .text\nro\nRO_FLT_80010004:',
+        /may be reached by text gas expands, which this reader does not follow: the file defines the macro 'ro'/,
+      ],
+      [
+        '.irp x,RO_FLT_80010004\n\\x:\n.endr',
+        /may be reached by text gas expands, which this reader does not follow: the file repeats text with '\.irp'/,
+      ],
+    ] as const) {
+      expect(() => decompile('lit', placed(definition), MIPS_IDO, proto)).toThrow(why);
+    }
+    // an address no symbol names, built near the entry: `lui $a1, 0x8001; swc1 $fa0, 0($a1)`
+    const raw = below('RO_FLT_80010004:')
+      .replace('%hi(RO_FLT_80010004)', '0x8001')
+      .replace('addiu      $a1, $a1, %lo(RO_FLT_80010004)', 'nop')
+      .replace('-0x4($a1)', '0x0($a1)');
+    expect(() => decompile('lit', raw, MIPS_IDO, proto)).toThrow(
+      /may be reached through the address 'lui +\$a1, 0x8001' forms, which names no symbol, so it is an object and not a literal/,
+    );
+    // Splat's own label macros, included, are read as the definitions they are, and the literal lifts
+    const macros =
+      '.ifndef _MACRO_INC_GUARD\n.set _MACRO_INC_GUARD, 1\n' +
+      '.macro glabel label\n    .global \\label\n    \\label:\n.endm\n.macro endlabel label\n.endm\n' +
+      '.macro dlabel label\n    .global \\label\n    \\label:\n.endm\n.macro enddlabel label\n.endm\n.endif\n';
+    expect(
+      decompile(
+        'lit',
+        `.include "macro.inc"\n${file(lateFloat, 'RO_FLT_80010000').replace('glabel lit', '.set noreorder\nglabel lit')}`,
+        MIPS_IDO,
+        {
+          ...proto,
+          asmIncludes: new Map([['macro.inc', macros]]),
+        },
+      ).source,
+    ).toBe('float lit(float a0) {\n    return a0 * 0.2f;\n}\n');
     // another function that reads the entry makes it no file's one-reader literal
     const reader = writer.replace('swc1      $fa0, %lo(RO_FLT_80010000)', 'lwc1      $fv0, %lo(RO_FLT_80010000)');
     expect(() => decompile('lit', reader, MIPS_IDO, proto)).toThrow(

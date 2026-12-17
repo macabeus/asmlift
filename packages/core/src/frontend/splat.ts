@@ -334,9 +334,11 @@ export function splatReadOnlyFloats(
   includes?: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, SplatFloatEntry> {
   const entries = new Map<string, Omit<SplatFloatEntry, 'readOnly' | 'escapes'>>();
+  const vrams = new Map<string, number>();
   const seen = new Set<string>();
   let section: string | undefined;
-  let entry: { name: string; section: string; bytes: number[]; lines: number[]; ok: boolean } | undefined;
+  let entry:
+    { name: string; section: string; bytes: number[]; lines: number[]; ok: boolean; vram?: number } | undefined;
   for (const raw of asm.split('\n')) {
     const line = asciiTrim(raw);
     const sw = line.match(SECTION_SWITCH);
@@ -373,6 +375,7 @@ export function splatReadOnlyFloats(
     if (label?.[1] === 'enddlabel' && entry !== undefined && label[2] === entry.name) {
       if (entry.ok && entry.bytes.length > 0) {
         entries.set(entry.name, { section: entry.section, bytes: Uint8Array.from(entry.bytes), lines: entry.lines });
+        vrams.set(entry.name, entry.vram!);
       }
       entry = undefined;
       continue;
@@ -392,6 +395,8 @@ export function splatReadOnlyFloats(
       entry.ok = false;
       continue;
     }
+    // the instruction-comment prefix is `/* ROM VRAM BYTES */`: the entry's address is its first VRAM
+    entry.vram ??= Number.parseInt(line.match(/^\/\*[ \t\r]*[0-9A-Fa-f]+[ \t\r]+([0-9A-Fa-f]+)/)![1], 16);
     for (let i = 0; i < data[1].length; i += 2) {
       entry.bytes.push(Number.parseInt(data[1].slice(i, i + 2), 16));
     }
@@ -400,10 +405,21 @@ export function splatReadOnlyFloats(
   if (entries.size === 0) {
     return new Map();
   }
-  const { readOnly, escapes } = readOnlyUsesOutside(expandIncludes(name, asm, includes), name, entries);
+  const { readOnly, escapes } = readOnlyUsesOutside(expandIncludes(name, asm, includes), name, vrams);
   return new Map([...entries].map(([n, e]) => [n, { ...e, readOnly, escapes: escapes.get(n) }]));
 }
 
+// The label macros of Splat's own `macro.inc`, whose bodies only define and mark the label they name
+// (`glabel`, `dlabel`, …): an invocation is read as that definition.
+const SPLAT_MACROS = /^(?:glabel|endlabel|alabel|ehlabel|jlabel|dlabel|enddlabel|nonmatching)$/i;
+/** Whether a section may hold read-only data at a neighbour's address: one `dataSectionKind` places
+ *  as read-only, or one it does not place at all (`.rodata.cst4`) that is no code section. */
+const mayHoldReadOnly = (section: string): boolean => {
+  const kind = dataSectionKind(section);
+  return kind === 'rodata' || (kind === undefined && !/^\.text(?:\.|$)/.test(section));
+};
+// A `lui` of a plain number, which no symbol names: an absolute address, where it lands near an entry.
+const RAW_LUI = /^lui[ \t\r]+[^ \t\r,]+[ \t\r]*,[ \t\r]*(0x[0-9A-Fa-f]+|\d+)$/i;
 // A statement naming a symbol only to mark or describe it, never to read or write its bytes.
 const MARKS_SYMBOL = /^(?:dlabel|enddlabel|nonmatching|\.size|\.type|\.globl|\.global)\b/i;
 // A statement that only defines a label where it stands: it names the symbol, and reads or writes
@@ -422,34 +438,70 @@ const SPLAT_LOAD = /^(?:lui|lb|lbu|lh|lhu|lw|lwl|lwr|lwu|ld|ldl|ldr|lwc1|ldc1)$/
  *  (`MARKS_SYMBOL`), or where any statement outside the function's instructions names any symbol the
  *  text defines in read-only data (a `dlabel`, a plain label, an `=`; where `.popsection` or
  *  `.previous` leaves the section unknown, every symbol defined there) other than by a mark or, in
- *  another function, a load or `%hi`: an address
+ *  another function, a load or `%hi`; or where the file holds text gas expands that this does not
+ *  follow (a user `.macro`, a repeat), or a `lui` of a plain number near the entry's address: an address
  *  formed from a neighbour, or a `.word` holding one, may reach the entry at an offset. The
  *  function's own instructions are the reader's to check (frontend/mips.ts `splatEntryEscapes`). */
 function readOnlyUsesOutside(
   expanded: readonly SplatLine[],
   name: string,
-  entries: ReadonlyMap<string, unknown>,
+  entries: ReadonlyMap<string, number>,
 ): { readOnly: ReadonlySet<string>; escapes: ReadonlyMap<string, string> } {
   const lines = expanded.map((l) => l.text);
   const readOnly = new Set<string>();
   // gas's section state: the current section, the one `.previous` returns to, and the
   // `.pushsection` stack. A state this does not follow (a `.popsection` with nothing pushed, a
-  // `.previous` with no earlier section) is UNKNOWN, and a symbol defined there counts as read-only.
+  // `.previous` with no earlier section, a switch inside a conditional gas may skip, an `.include`
+  // whose text is not in hand) is UNKNOWN, and a symbol defined there counts as read-only. Text gas
+  // expands into more text (a macro other than Splat's own label macros, a repeat) is not followed
+  // at all, and makes every entry of the file an object (`opaque`).
   const TEXT = '.text';
   let cur: string | null = TEXT;
   let prev: string | null = null;
-  const pushed: [string | null, string | null][] = [];
+  let pushed: [string | null, string | null][] = [];
+  const blocks: ('if' | 'macro' | 'repeat')[] = [];
+  let opaque: string | undefined;
+  const unknown = () => {
+    [cur, prev] = [null, null];
+    pushed = [];
+  };
   for (const raw of lines) {
     const sts = CONTROL_BYTE.test(raw) ? null : splatStatements(raw);
     for (const st of sts ?? [raw]) {
       const line = bareStatement(st);
+      const block = line.match(LINE_DIRECTIVE)?.[1].toLowerCase();
+      if (block !== undefined) {
+        if (/^if/.test(block)) {
+          blocks.push('if');
+        } else if (block === 'macro') {
+          const macro = line.split(/[ \t\r,]+/)[1] ?? '';
+          if (!SPLAT_MACROS.test(macro)) {
+            opaque ??= `defines the macro '${macro}'`;
+          }
+          blocks.push('macro');
+        } else if (/^(?:rept|irpc?)$/.test(block)) {
+          opaque ??= `repeats text with '.${block}'`;
+          blocks.push('repeat');
+        } else if (/^(?:endif|endm|endr)$/.test(block)) {
+          blocks.pop();
+        }
+        continue;
+      }
+      if (INCLUDE_STATEMENT.test(line) || /^\.include\b/i.test(line)) {
+        unknown(); // its text is not in hand
+        continue;
+      }
       const sw = line.match(SECTION_SWITCH);
       if (sw) {
         const kind = sw[1].toLowerCase();
         const arg = asciiTrim(sw[2])
           .split(/[ \t\r,]/)[0]
           .replace(/^"|"$/g, '');
-        if (kind === 'popsection') {
+        if (blocks.includes('macro') || blocks.includes('repeat')) {
+          opaque ??= 'switches sections inside a macro or repeated body';
+        } else if (blocks.includes('if')) {
+          unknown(); // gas may skip it
+        } else if (kind === 'popsection') {
           [cur, prev] = pushed.pop() ?? [null, null];
         } else if (kind === 'previous') {
           [cur, prev] = [prev, cur];
@@ -461,13 +513,16 @@ function readOnlyUsesOutside(
         }
         continue;
       }
+      if (blocks.includes('macro') || blocks.includes('repeat')) {
+        continue; // a body defines nothing until it is expanded
+      }
       // every symbol a statement defines: a Splat label macro, a `NAME:` label, `NAME = …`,
       // `.set NAME, …` or `.equ NAME, …`
       const defined =
-        line.match(/^(?:dlabel|glabel|jlabel|alabel)[ \t\r]+([^ \t\r]+)/)?.[1] ??
+        line.match(/^(?:dlabel|glabel|jlabel|alabel|ehlabel)[ \t\r]+([^ \t\r,]+)/)?.[1] ??
         line.match(/^([A-Za-z_.$][\w.$]*)[ \t\r]*(?::|=(?!=))/)?.[1] ??
         line.match(/^\.(?:set|equ|equiv)[ \t\r]+([A-Za-z_.$][\w.$]*)[ \t\r]*,/i)?.[1];
-      if (defined !== undefined && (cur === null || dataSectionKind(cur) === 'rodata')) {
+      if (defined !== undefined && (cur === null || mayHoldReadOnly(cur))) {
         readOnly.add(defined);
       }
     }
@@ -511,9 +566,31 @@ function readOnlyUsesOutside(
       }
     }
   }
+  all ??=
+    opaque === undefined
+      ? undefined
+      : `may be reached by text gas expands, which this reader does not follow: the file ${opaque}`;
   if (all !== undefined) {
     for (const n of entries.keys()) {
       escapes.set(n, all);
+    }
+  }
+  // An address built from a plain number (`lui $a1, 0x8001`) names no symbol, and reaches the entry
+  // where its upper half and two 16-bit offsets can: spimdisasm names every address it resolves, so
+  // only hand-written text spells one, and the entry it may reach is an object.
+  for (const raw of lines) {
+    for (const st of (CONTROL_BYTE.test(raw) ? null : splatStatements(raw)) ?? [raw]) {
+      const t = bareStatement(st);
+      const imm = t.match(RAW_LUI)?.[1];
+      if (imm === undefined) {
+        continue;
+      }
+      const high = (Number(imm) & 0xffff) * 0x10000;
+      for (const [n, vram] of entries) {
+        if (!escapes.has(n) && Math.abs(high - vram) <= 0x10000) {
+          escapes.set(n, `may be reached through the address '${t}' forms, which names no symbol`);
+        }
+      }
     }
   }
   return { readOnly, escapes };

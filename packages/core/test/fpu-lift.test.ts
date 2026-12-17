@@ -2386,6 +2386,25 @@ describe('MIPS: the float loads and stores', () => {
         asmData: withNamed('c4240000', 'Contents of section .data:\n 0000 00000000  ....\n'),
       }),
     ).toThrow(/may be reached through an address '\.data' holds/);
+    // a relocation in a section no table places is no debug record: `.init` code, a `.mydata` word
+    for (const [sec, type] of [
+      ['.init', 'R_MIPS_LO16'],
+      ['.mydata', 'R_MIPS_32'],
+    ]) {
+      const ad = parseAsmData(
+        'Contents of section .text:\n 0000 3c010000 c4240000 03e00008 46046002  ................\n' +
+          `Contents of section .rodata:\n 0000 3dcccccd 3f800000  ........\nContents of section ${sec}:\n 0000 24a50000  ....\n`,
+        'RELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n' +
+          '00000000 R_MIPS_HI16       .rodata\n00000004 R_MIPS_LO16       .rodata\n' +
+          `RELOCATION RECORDS FOR [${sec}]:\nOFFSET   TYPE              VALUE\n00000000 ${type.padEnd(17)} RO_B\n`,
+        'SYMBOL TABLE:\n00000000 l    d  .rodata\t00000010 .rodata\n00000004 g     O .rodata\t00000004 RO_B\n' +
+          '00000000 g     F .text\t00000010 k\n',
+        true,
+      );
+      expect(() => mipsAt('k', K, MIPS_IDO, { asmData: ad })).toThrow(
+        new RegExp(`is named by a '${type}' relocation in '\\${sec}' this reader does not place`),
+      );
+    }
     expect(mipsAt('k', K, MIPS_IDO, { asmData: withNamed('c4240000') })).toBe(
       'float k(float a0) {\n    return a0 * 0.1f;\n}\n',
     );
