@@ -2041,6 +2041,7 @@ describe('singleLiteral says why a word is no literal', () => {
 
 describe('constantLiteral reads a float load of a read-only constant as the literal its bytes spell', () => {
   const MWCC = PPC_MWCC.compilerBehaviors;
+  const { roundTripsDoubleLiterals: _measured, ...UNMEASURED } = MWCC;
   test.each([
     [
       'a double load in a single function',
@@ -2074,7 +2075,7 @@ describe('constantLiteral reads a float load of a read-only constant as the lite
       T.f64(),
       8,
       { bits: '3ff0000000000000' },
-      MIPS_IDO.compilerBehaviors,
+      UNMEASURED,
       /not measured to read a double literal's spelling back/,
     ],
   ] as const)('%s refuses', (_what, fpType, bytes, read, behaviors, why) => {
@@ -2227,21 +2228,255 @@ describe('MIPS: the float loads and stores', () => {
     );
   });
 
-  // A `%lo` FLOAT LOAD FROM WHERE A COMPILER KEEPS ITS LITERALS refuses. IDO 7.1's
-  // `float k(float a){ return a * 2.7f; }` loads the literal from the `.rodata` section symbol; a
-  // Splat tree names the same word with a plain `D_` name no symbol table places.
-  test('a float loaded from .rodata, or from a symbol no table places, may be a literal and refuses', () => {
-    const k = '   0:\tlui\tat,0x0\n   4:\tlwc1\t$f4,0(at)\n   8:\tjr\tra\n   c:\tmul.s\t$f0,$f12,$f4\n';
-    const asmData = parseAsmData(
-      '',
+  // A `%lo` FLOAT LOAD OF A COMPILER'S LITERAL is the `fconst` its bytes spell (frontend/mips.ts
+  // `rodataLiteral`). IDO 7.1's `float k(float a){ return a * 0.1f; }` loads the literal from an
+  // anonymous `.rodata` entry by the section symbol (COMPILED, `-mips2 -O2 -G0`), and gcc 2.7.2's and
+  // KMC's `double d(double a){ return a * 1.1; }` the double the same way.
+  const K = '   0:\tlui\tat,0x0\n   4:\tlwc1\t$f4,0(at)\n   8:\tjr\tra\n   c:\tmul.s\t$f0,$f12,$f4\n';
+  const D = '   0:\tlui\tat,0x0\n   4:\tldc1\t$f4,0(at)\n   8:\tjr\tra\n   c:\tmul.d\t$f0,$f12,$f4\n';
+  const rodataOf = (fn: string, words: string | undefined, symbols: string[] = [], relocs: string[] = []) =>
+    parseAsmData(
+      words === undefined ? '' : `Contents of section .rodata:\n 0000 ${words}  ................\n`,
       'RELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n' +
-        '00000000 R_MIPS_HI16       .rodata\n00000004 R_MIPS_LO16       .rodata\n',
-      'SYMBOL TABLE:\n00000000 l    d  .rodata\t00000010 .rodata\n00000000 g     F .text\t00000010 k\n',
+        '00000000 R_MIPS_HI16       .rodata\n00000004 R_MIPS_LO16       .rodata\n' +
+        (relocs.length === 0
+          ? ''
+          : `RELOCATION RECORDS FOR [.rodata]:\nOFFSET   TYPE              VALUE\n${relocs.join('\n')}\n`),
+      [
+        'SYMBOL TABLE:',
+        '00000000 l    d  .rodata\t00000010 .rodata',
+        `00000000 g     F .text\t00000010 ${fn}`,
+        ...symbols,
+      ].join('\n'),
       true,
     );
-    expect(() => mipsAt('k', k, MIPS_IDO, { asmData })).toThrow(
-      /'lwc1' at 0x4 loads a float from the section '\.rodata': it may be a compiler's float literal/,
+  test('a float or double loaded from an anonymous .rodata entry is the literal its bytes spell', () => {
+    const proto = (fn: string, t: 'float' | 'double') => ({ prototypes: { [fn]: { returns: t, params: [t] } } });
+    expect(mipsAt('k', K, MIPS_IDO, { asmData: rodataOf('k', '3dcccccd 00000000') })).toBe(
+      'float k(float a0) {\n    return a0 * 0.1f;\n}\n',
     );
+    // gcc 2.7.2 and KMC build most singles with `mtc1`, and load the rest (-0.0f, the least
+    // denormal) from `.rodata` too: `float k(float a){ return a * 1e-45f; }` (COMPILED)
+    expect(mipsAt('k', K, MIPS_GCC, { asmData: rodataOf('k', '00000001') })).toBe(
+      'float k(float a0) {\n    return a0 * 1e-45f;\n}\n',
+    );
+    for (const target of [MIPS_IDO, MIPS_GCC]) {
+      expect(mipsAt('d', D, target, { ...proto('d', 'double'), asmData: rodataOf('d', '3ff19999 9999999a') })).toBe(
+        'double d(double a0) {\n    return a0 * 1.1;\n}\n',
+      );
+      // every MIPS compiler here reads a denormal double literal back (`roundTripsDoubleLiterals`)
+      expect(mipsAt('d', D, target, { ...proto('d', 'double'), asmData: rodataOf('d', '00000000 00000001') })).toBe(
+        'double d(double a0) {\n    return a0 * 5e-324;\n}\n',
+      );
+    }
+  });
+
+  test('a literal load whose bytes or value spell no literal refuses, naming why', () => {
+    expect(() => mipsAt('k', K, MIPS_IDO, { asmData: rodataOf('k', undefined) })).toThrow(
+      /'lwc1' at 0x4 loads the read-only entry at \.rodata\+0x0, which lies in '\.rodata', whose bytes are not in the object data/,
+    );
+    expect(() =>
+      mipsAt('k', K, MIPS_IDO, { asmData: rodataOf('k', '3dcccccd', [], ['00000000 R_MIPS_32         gx']) }),
+    ).toThrow(/holds a relocation against 'gx'/);
+    expect(() => mipsAt('k', K, MIPS_IDO, { asmData: rodataOf('k', '7fc00000') })).toThrow(
+      /bits 0x7fc00000 are a NaN or an infinity/,
+    );
+  });
+
+  // IDO 7.1 LISTS NO SYMBOL FOR A FILE-SCOPE STATIC: `static float s; float f(float a){ return s + a; }`
+  // reads `s` by the `.bss` section symbol, and `static float s = 2.5f` by `.data`'s (COMPILED). That
+  // load is the object's, so the literal reader leaves it to the memory path.
+  test('a float loaded by a writable section symbol is no literal, and stays memory', () => {
+    for (const [section, words] of [
+      ['.bss', undefined],
+      ['.data', '40200000'],
+    ] as const) {
+      const asmData = parseAsmData(
+        words === undefined ? '' : `Contents of section ${section}:\n 0000 ${words}  ....\n`,
+        'RELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n' +
+          `00000000 R_MIPS_HI16       ${section}\n00000004 R_MIPS_LO16       ${section}\n`,
+        `SYMBOL TABLE:\n00000000 l    d  ${section}\t00000010 ${section}\n00000000 g     F .text\t00000010 k\n`,
+        true,
+      );
+      expect(mipsAt('k', K, MIPS_IDO, { asmData })).toBe(
+        `float k(float a0) {\n    return a0 * *(float *)&${section};\n}\n`,
+      );
+    }
+  });
+
+  // …nor does it list one for a file-scope `static const` table, which IDO reads by `.rodata`'s own
+  // symbol as it does a literal (COMPILED): only another use of the entry tells them apart.
+  // `static const float tbl[2]; void g(float a){ *(float *)&tbl[1] = a; }` stores `swc1
+  // $f12,%lo(.rodata+4)`, and `w(tbl)` forms the table's address, `addiu a0,a0,%lo(.rodata)`.
+  // Neither is placed by its offset, so any store or formed address in the section refuses.
+  test('an anonymous .rodata entry the object writes, or reaches by an address, is an object and refuses', () => {
+    // k's four words, then one more instruction at 0x10 another function holds, naming `.rodata`
+    const withWord = (word: string, data = '') =>
+      parseAsmData(
+        `Contents of section .text:\n 0000 3c010000 c4240000 03e00008 46046002  ................\n 0010 ${word}  ....\n` +
+          'Contents of section .rodata:\n 0000 3dcccccd 3fc00000  ........\n' +
+          data,
+        'RELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n' +
+          '00000000 R_MIPS_HI16       .rodata\n00000004 R_MIPS_LO16       .rodata\n00000010 R_MIPS_LO16       .rodata\n' +
+          (data === ''
+            ? ''
+            : 'RELOCATION RECORDS FOR [.data]:\nOFFSET   TYPE              VALUE\n00000000 R_MIPS_32         .rodata\n'),
+        'SYMBOL TABLE:\n00000000 l    d  .rodata\t00000010 .rodata\n00000000 g     F .text\t00000010 k\n',
+        true,
+      );
+    const lifts = 'float k(float a0) {\n    return a0 * 0.1f;\n}\n';
+    // swc1 $f12,0(at): the entry itself, written elsewhere
+    expect(() => mipsAt('k', K, MIPS_IDO, { asmData: withWord('e42c0000') })).toThrow(
+      /'lwc1' at 0x4 loads the read-only entry at \.rodata\+0x0, which is written by the 'swc1' at \.text\+0x10, so it is an object and not a literal/,
+    );
+    // addiu a0,a0,0: the address of the entry, or of an object starting there
+    expect(() => mipsAt('k', K, MIPS_IDO, { asmData: withWord('24840000') })).toThrow(
+      /may be reached through the address the instruction at \.text\+0x10 forms/,
+    );
+    // a pointer `.data` holds to it
+    expect(() =>
+      mipsAt('k', K, MIPS_IDO, {
+        asmData: withWord('c4240004', 'Contents of section .data:\n 0000 00000000  ....\n'),
+      }),
+    ).toThrow(/may be reached through an address '\.data' holds/);
+    // a store or an address at any other offset: an indexed store carries its index in the `%hi`
+    // half (`addu at,at,t6; swc1 $f12,%lo(.rodata)(at)` for `((float *)tbl)[i] = v`), and an address
+    // past the entry reaches back below it (`p = (float *)&tbl[2]; p[i] = a` with `i = -1`)
+    expect(() => mipsAt('k', K, MIPS_IDO, { asmData: withWord('e42c0004') })).toThrow(
+      /is written by the 'swc1' at \.text\+0x10, so it is an object and not a literal/,
+    );
+    expect(() => mipsAt('k', K, MIPS_IDO, { asmData: withWord('24840004') })).toThrow(
+      /may be reached through the address the instruction at \.text\+0x10 forms/,
+    );
+    // a load elsewhere, of the entry or past it, only reads the bytes, and leaves the entry a literal
+    for (const word of ['c4240000', 'c4240004']) {
+      expect(mipsAt('k', K, MIPS_IDO, { asmData: withWord(word) })).toBe(lifts);
+    }
+  });
+
+  // A NAMED SYMBOL OF THE SECTION forms an address in it as the section symbol does: `RO_B` placed
+  // after the literal, `addiu a1,%lo(RO_B); swc1 $f12,-4(a1)`, writes the literal (hand-built:
+  // compiled C reaches it only by writing below a `const` object), and so may a `.data` word holding
+  // `RO_B`. A load of `RO_B` only reads, and leaves the literal.
+  test('an address formed from a named symbol of the section may reach the entry, and refuses', () => {
+    const withNamed = (word: string, data = '') =>
+      parseAsmData(
+        `Contents of section .text:\n 0000 3c010000 c4240000 03e00008 46046002  ................\n 0010 ${word}  ....\n` +
+          'Contents of section .rodata:\n 0000 3dcccccd 3f800000  ........\n' +
+          data,
+        'RELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n' +
+          '00000000 R_MIPS_HI16       .rodata\n00000004 R_MIPS_LO16       .rodata\n00000010 R_MIPS_LO16       RO_B\n' +
+          (data === ''
+            ? ''
+            : 'RELOCATION RECORDS FOR [.data]:\nOFFSET   TYPE              VALUE\n00000000 R_MIPS_32         RO_B\n'),
+        'SYMBOL TABLE:\n00000000 l    d  .rodata\t00000010 .rodata\n00000004 g     O .rodata\t00000004 RO_B\n' +
+          '00000000 g     F .text\t00000010 k\n',
+        true,
+      );
+    // addiu a1,a1,0 (%lo(RO_B)), which `swc1 $f12,-4(a1)` may write through
+    expect(() => mipsAt('k', K, MIPS_IDO, { asmData: withNamed('24a50000') })).toThrow(
+      /may be reached through the address the instruction at \.text\+0x10 forms, so it is an object and not a literal/,
+    );
+    // swc1 $f12,0(at) (%lo(RO_B)): a store into the section
+    expect(() => mipsAt('k', K, MIPS_IDO, { asmData: withNamed('e42c0000') })).toThrow(
+      /is written by the 'swc1' at \.text\+0x10/,
+    );
+    expect(() =>
+      mipsAt('k', K, MIPS_IDO, {
+        asmData: withNamed('c4240000', 'Contents of section .data:\n 0000 00000000  ....\n'),
+      }),
+    ).toThrow(/may be reached through an address '\.data' holds/);
+    // a relocation in a section no table places is no debug record: `.init` code, a `.mydata` word,
+    // and a section whose name only begins like a debug section's (`.notes`, `.lineinfo`); a debug
+    // section's own record (gcc 2.7.2's `-g` `.debug` and `.line`) addresses nothing the program runs
+    const named = (sec: string, type: string) =>
+      parseAsmData(
+        'Contents of section .text:\n 0000 3c010000 c4240000 03e00008 46046002  ................\n' +
+          `Contents of section .rodata:\n 0000 3dcccccd 3f800000  ........\nContents of section ${sec}:\n 0000 24a50000  ....\n`,
+        'RELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n' +
+          '00000000 R_MIPS_HI16       .rodata\n00000004 R_MIPS_LO16       .rodata\n' +
+          `RELOCATION RECORDS FOR [${sec}]:\nOFFSET   TYPE              VALUE\n00000000 ${type.padEnd(17)} RO_B\n`,
+        'SYMBOL TABLE:\n00000000 l    d  .rodata\t00000010 .rodata\n00000004 g     O .rodata\t00000004 RO_B\n' +
+          '00000000 g     F .text\t00000010 k\n',
+        true,
+      );
+    for (const [sec, type] of [
+      ['.init', 'R_MIPS_LO16'],
+      ['.mydata', 'R_MIPS_32'],
+      ['.notes', 'R_MIPS_32'],
+      ['.lineinfo', 'R_MIPS_32'],
+    ]) {
+      expect(() => mipsAt('k', K, MIPS_IDO, { asmData: named(sec, type) })).toThrow(
+        new RegExp(`is named by a '${type}' relocation in '\\${sec}' this reader does not place`),
+      );
+    }
+    for (const sec of ['.debug', '.line', '.debug_info']) {
+      expect(mipsAt('k', K, MIPS_IDO, { asmData: named(sec, 'R_MIPS_32') })).toBe(
+        'float k(float a0) {\n    return a0 * 0.1f;\n}\n',
+      );
+    }
+    expect(mipsAt('k', K, MIPS_IDO, { asmData: withNamed('c4240000') })).toBe(
+      'float k(float a0) {\n    return a0 * 0.1f;\n}\n',
+    );
+  });
+
+  // A DOUBLE MOVED AS ITS TWO WORDS: at `-mips1`, IDO 7.1, gcc 2.7.2 and KMC load a double literal
+  // with two `lwc1`, the high word into the pair's odd register (COMPILED, `double f(double a){
+  // return a * 57.29577951308232; }`), as Mario Party 3's gcc does at its own flags
+  // (func_8008DDDC_8E9DC). The pair is read once, as the double, where both halves name one entry.
+  test('a double loaded as two words of one entry is the double literal', () => {
+    const W2 = (high: string, low: string) =>
+      `   0:\tlui\tat,0x0\n   4:\tlwc1\t$f5,${high}(at)\n   8:\tlwc1\t$f4,${low}(at)\n   c:\tjr\tra\n  10:\tmul.d\t$f0,$f12,$f4\n`;
+    const data = (symbols = '') =>
+      parseAsmData(
+        'Contents of section .rodata:\n 0000 404ca5dc 1a63c1f8  ........\n',
+        'RELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n' +
+          '00000000 R_MIPS_HI16       .rodata\n00000004 R_MIPS_LO16       .rodata\n00000008 R_MIPS_LO16       .rodata\n',
+        `SYMBOL TABLE:\n00000000 l    d  .rodata\t00000010 .rodata\n00000000 g     F .text\t00000014 d\n${symbols}`,
+        true,
+      );
+    const proto = { prototypes: { d: { returns: 'double', params: ['double'] } } };
+    for (const target of [MIPS_IDO, MIPS_GCC]) {
+      expect(mipsAt('d', W2('0', '4'), target, { ...proto, asmData: data() })).toBe(
+        'double d(double a0) {\n    return a0 * 57.29577951308232;\n}\n',
+      );
+    }
+    // the low word loaded first, into the even register, is the same pair
+    const lowFirst = W2('0', '4')
+      .replace('lwc1\t$f5,0(at)', 'lwc1\t$f4,4(at)')
+      .replace('lwc1\t$f4,4(at)\n   c', 'lwc1\t$f5,0(at)\n   c');
+    expect(mipsAt('d', lowFirst, MIPS_GCC, { ...proto, asmData: data() })).toBe(
+      'double d(double a0) {\n    return a0 * 57.29577951308232;\n}\n',
+    );
+    // a pair under a named object is no literal, and refuses as one word into an odd register does
+    expect(() =>
+      mipsAt('d', W2('0', '4'), MIPS_GCC, { ...proto, asmData: data('00000000 g     O .rodata\t00000008 gk\n') }),
+    ).toThrow(
+      /'lwc1' at 0x8 and the 'lwc1' beside it load the two words of a double at '\.rodata', which is no literal/,
+    );
+  });
+
+  // A NAMED OBJECT AT THE ADDRESS IS THE SOURCE'S, NOT A LITERAL: gcc 2.7.2 reads a global
+  // `const float gk` through a `.rodata` relocation the symbol `gk` covers (COMPILED). Such a load,
+  // one in a function that stores through the same symbol, and a Splat name no table places keep the
+  // literal refusal.
+  test('a float loaded from .rodata under a named symbol, or from a symbol no table places, refuses', () => {
+    const refusal = /'lwc1' at 0x4 loads a float from the section '\.rodata': it may be a compiler's float literal/;
+    for (const symbol of ['00000000 g     O .rodata\t00000004 gk', '00000000 l     O .rodata\t00000000 lbl']) {
+      expect(() => mipsAt('k', K, MIPS_IDO, { asmData: rodataOf('k', '3dcccccd', [symbol]) })).toThrow(refusal);
+    }
+    const stores = K.replace('   8:\tjr\tra\n', '   8:\tsw\tzero,0(at)\n   c:\tjr\tra\n').replace(
+      '   c:\tmul.s',
+      '  10:\tmul.s',
+    );
+    const storeData = parseAsmData(
+      'Contents of section .rodata:\n 0000 3dcccccd  ....\n',
+      'RELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n' +
+        '00000000 R_MIPS_HI16       .rodata\n00000004 R_MIPS_LO16       .rodata\n00000008 R_MIPS_LO16       .rodata\n',
+      'SYMBOL TABLE:\n00000000 l    d  .rodata\t00000010 .rodata\n00000000 g     F .text\t00000014 k\n',
+      true,
+    );
+    expect(() => mipsAt('k', stores, MIPS_IDO, { asmData: storeData })).toThrow(/'lwc1' at 0x4 loads a float from/);
     const lit = splat('kl', [
       'lui         $at, %hi(D_80001000)',
       'lwc1        $ft0, %lo(D_80001000)($at)',

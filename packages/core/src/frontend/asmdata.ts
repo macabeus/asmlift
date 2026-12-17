@@ -192,11 +192,19 @@ export function textRelocAt(ad: AsmData, insnAddr: number): Reloc | null {
 }
 
 /** The sections a compiler puts CONSTANTS in, which a running program never writes: `.rodata`
- *  (every compiler here), mwcc's small read-only data `.sdata2`, and the MIPS literal pools `.rdata`,
- *  `.lit4` and `.lit8`. A word in any other section (`.data`, `.sdata`, `.bss`) may be written before
- *  the read, so its bytes in the object are an initial value, not the value read. The one table:
+ *  (every compiler here), mwcc's small read-only data `.sdata2`, the MIPS literal pools `.rdata`,
+ *  `.lit4` and `.lit8`, and `.late_rodata`, where a Splat tree of IDO code puts IDO's float pool
+ *  entries (asm-processor's name for the `.rodata` IDO emits after a function's code). A word in any
+ *  other section (`.data`, `.sdata`, `.bss`) may be written before the read, so its bytes in the object are an initial value, not the value read. The one table:
  *  `dataSectionKind` answers by it, for `readConstant` and frontend/local-object.ts. */
-export const READ_ONLY_DATA_SECTIONS: ReadonlySet<string> = new Set(['.rodata', '.sdata2', '.rdata', '.lit4', '.lit8']);
+export const READ_ONLY_DATA_SECTIONS: ReadonlySet<string> = new Set([
+  '.rodata',
+  '.sdata2',
+  '.rdata',
+  '.lit4',
+  '.lit8',
+  '.late_rodata',
+]);
 
 /** What a data section holds: constants (`rodata`), initialised writable data (`data`) or zeroed
  *  writable data (`bss`). */
@@ -221,9 +229,8 @@ export type ConstantBits = { bits: string } | { refused: string };
 
 /** THE BYTES OF A CONSTANT, read out of the object: the `bytes` (4 or 8) at `offset` of `section`, in
  *  the object's byte order. ISA-neutral: a frontend locates the constant (PowerPC by its pool
- *  symbol, `readConstantSymbol`; a MIPS `.rodata` literal, which frontend/fpu.ts
- *  `refuseFloatLiteralReads` still refuses, would be by a section-relative `%lo`), and this answers
- *  what it holds.
+ *  symbol, `readConstantSymbol`; a MIPS `.rodata` literal by its section symbol's `%lo`,
+ *  `readAnonymousConstant`), and this answers what it holds.
  *  Fail-closed, so a value it returns is the one the program reads:
  *   - the section is read-only data (`READ_ONLY_DATA_SECTIONS`), and its bytes are in hand; a section
  *     `dataSectionKind` does not place refuses as unknown, not as writable;
@@ -255,6 +262,38 @@ export function readConstant(ad: AsmData, section: string, offset: number, bytes
   }
   // the high word is the first in a big-endian object and the second in a little-endian one
   return { bits: ad.bigEndian ? word(0) + word(4) : word(4) + word(0) };
+}
+
+/** THE CONSTANT AT `off` BYTES PAST A READ-ONLY SECTION'S OWN SYMBOL, where no named symbol covers
+ *  it: an anonymous entry, which is where a compiler puts the literal it loads (IDO 7.1 loads `0.1f`
+ *  and every double literal from `.rodata` by the section symbol, gcc 2.7.2 and KMC a double literal
+ *  and the few singles they do not build with `mtc1`; COMPILED, frontend/mips.ts `rodataLiteral`). Undefined where the address is no such
+ *  entry, and the read is not this reader's to answer:
+ *   - `sym` is no section's own symbol (a section symbol is listed in its own section, or, absent
+ *     from the table, is spelled as a section is);
+ *   - that section is no read-only data (`dataSectionKind`): IDO 7.1 lists no symbol for a file-scope
+ *     static, so `static float s` is read by `.bss`'s own symbol and `static float s = 2.5f` by
+ *     `.data`'s (COMPILED), an object whose load is memory, not a literal this reader refuses;
+ *   - a symbol with a name of its own covers a byte of the access, or sits inside it: gcc 2.7.2
+ *     reads a global `const float gk` by a `.rodata` relocation the symbol `gk` covers, and that is
+ *     the source's object, not a literal. A zero-sized symbol counts as covering its one byte.
+ *  Otherwise the bytes are `readConstant`'s answer, which refuses bytes not in hand, an access past
+ *  the section and a relocation inside the entry. */
+export function readAnonymousConstant(ad: AsmData, sym: string, off: number, bytes: 4 | 8): ConstantBits | undefined {
+  const s = ad.symbols.get(sym);
+  if (s === undefined ? !sym.startsWith('.') : s.section !== sym) {
+    return undefined;
+  }
+  if (dataSectionKind(sym) !== 'rodata') {
+    return undefined;
+  }
+  const at = (s?.value ?? 0) + off;
+  for (const [name, t] of ad.symbols) {
+    if (name !== t.section && t.section === sym && t.value < at + bytes && at < t.value + Math.max(t.size, 1)) {
+      return undefined;
+    }
+  }
+  return readConstant(ad, sym, at, bytes);
 }
 
 /** The constant a symbol names, read whole: the symbol must be in the object's table and exactly
