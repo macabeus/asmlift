@@ -484,16 +484,17 @@ endlabel lit
         /may be reached through the address the 'addiu' at 0x800000f4 forms by the neighbouring entry 'RO_FLT_80010004', so it is an object and not a literal/,
       );
     }
-    // a neighbour placed where this reader cannot see, behind an include whose text is not in hand
-    // or in a section no table places, counts as read-only
     const placed = (definition: string) =>
       below(definition).replaceAll('.section .text\n', '.section .text\n.set noreorder\n');
+    // a neighbour placed where this reader cannot see, behind an include whose text is not in hand
+    // or in a section no table places: its data may be an instruction too, and the file is unread
     for (const definition of [
       '.section .data\n.include "ro.inc"\nRO_FLT_80010004:',
       '.section .rodata.cst4\nRO_FLT_80010004:',
+      '.section .data, "awx"\nRO_FLT_80010004:',
     ]) {
       expect(() => decompile('lit', placed(definition), MIPS_IDO, proto)).toThrow(
-        /by the neighbouring entry 'RO_FLT_80010004'/,
+        /the file holds '\.float 1' outside a data section, which may be an instruction this reader does not see/,
       );
     }
     // text spimdisasm never writes, which may place a symbol or switch a section unseen (a
@@ -552,7 +553,7 @@ endlabel lit
       ['lui        $a1, %hi(0x80010000)', /'lui +\$a1, %hi\(0x80010000\)' builds/],
       ['lui        $a1, 0b1000000000000001', /'lui +\$a1, 0b1000000000000001' builds/],
       ['la         $a1, 0x80010000($zero)', /'la +\$a1, 0x80010000\(\$zero\)' builds/],
-      ['.word 0x3C058001', /holds '\.word 0x3C058001' among its code/],
+      ['.word 0x3C058001', /holds '\.word 0x3C058001' outside a data section/],
     ] as const) {
       expect(() => decompile('lit', elsewhere('', insn), MIPS_IDO, proto)).toThrow(why);
     }
@@ -582,6 +583,48 @@ endlabel lit
         asmIncludes: new Map([['macro.inc', '.set RO_ADDR, 2147549188\n']]),
       }),
     ).toThrow("the file includes '.set RO_ADDR, 2147549188'");
+    // a load or store macro spelling an address past 16 bits is gas's `lui at` and the access
+    for (const insn of ['swc1       $fa0, 0x80010000', 'sw         $a0, 0x80010000($zero)']) {
+      expect(() => decompile('lit', elsewhere('', insn), MIPS_IDO, proto)).toThrow(/0x80010000.* builds/);
+    }
+    // a data word holding the entry's address as a number, or bytes the text does not hold
+    const data = (directive: string) =>
+      `${elsewhere('0x3f80')}\n.section .data\ndlabel D_80020000\n    /* 1000 80020000 80010000 */ ${directive}\nenddlabel D_80020000\n`;
+    expect(() => decompile('lit', data('.word 0x80010000'), MIPS_IDO, proto)).toThrow(
+      /'\.word 0x80010000' builds, which names no symbol/,
+    );
+    expect(() => decompile('lit', data('.incbin "ptr.bin"'), MIPS_IDO, proto)).toThrow(
+      `the file holds '.incbin "ptr.bin"', whose bytes are not in the text`,
+    );
+    // a prefixed `name :` is a label, not an instruction
+    expect(() => decompile('lit', placed('    /* 7EF1C8 80010004 0 */ ron :'), MIPS_IDO, proto)).toThrow(
+      /the file holds 'ron :'/,
+    );
+    // the include guard is an absolute symbol (`*ABS* 1`): an address built from it names no entry
+    const guard = '.ifndef _MACRO_INC_GUARD\n.set _MACRO_INC_GUARD, 1\n.endif\n';
+    expect(() =>
+      decompile('lit', `.include "macro.inc"\n${elsewhere('%hi(_MACRO_INC_GUARD + 0x8000FFFF)')}`, MIPS_IDO, {
+        ...proto,
+        asmIncludes: new Map([['macro.inc', guard]]),
+      }),
+    ).toThrow(/names the include guard, an absolute symbol/);
+    // an included alias is a register's, never a symbol's
+    expect(() =>
+      decompile('lit', `.include "macro.inc"\n${placed('$RO_N:')}`, MIPS_IDO, {
+        ...proto,
+        asmIncludes: new Map([['macro.inc', '.set ALIAS, $RO_N\n']]),
+      }),
+    ).toThrow("the file includes '.set ALIAS, $RO_N'");
+    // a Splat-named macro whose header is not Splat's (a visibility default its body spells as a
+    // directive) is a user macro
+    expect(() =>
+      decompile('lit', `.include "macro.inc"\n${placed('jlabel 0\ndlabel RO_FLT_80010004')}`, MIPS_IDO, {
+        ...proto,
+        asmIncludes: new Map([
+          ['macro.inc', '.macro jlabel label, visibility=rdata\n    .\\visibility \\label\n    \\label:\n.endm\n'],
+        ]),
+      }),
+    ).toThrow("the file includes '.macro jlabel label, visibility=rdata'");
     // an included file other than Splat's own macros may define anything
     expect(() =>
       decompile('lit', `.include "ro2.inc"\n${placed('RO_FLT_80010004:')}`, MIPS_IDO, {
