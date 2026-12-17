@@ -271,14 +271,20 @@ export function readConstant(ad: AsmData, section: string, offset: number, bytes
  *  entry, and the read is not this reader's to answer:
  *   - `sym` is no section's own symbol (a section symbol is listed in its own section, or, absent
  *     from the table, is spelled as a section is);
+ *   - that section is no read-only data (`dataSectionKind`): IDO 7.1 lists no symbol for a file-scope
+ *     static, so `static float s` is read by `.bss`'s own symbol and `static float s = 2.5f` by
+ *     `.data`'s (COMPILED), an object whose load is memory, not a literal this reader refuses;
  *   - a symbol with a name of its own covers a byte of the access, or sits inside it: gcc 2.7.2
  *     reads a global `const float gk` by a `.rodata` relocation the symbol `gk` covers, and that is
  *     the source's object, not a literal. A zero-sized symbol counts as covering its one byte.
- *  Otherwise the bytes are `readConstant`'s answer, which refuses a writable section, bytes not in
- *  hand, an access past the section and a relocation inside the entry. */
+ *  Otherwise the bytes are `readConstant`'s answer, which refuses bytes not in hand, an access past
+ *  the section and a relocation inside the entry. */
 export function readAnonymousConstant(ad: AsmData, sym: string, off: number, bytes: 4 | 8): ConstantBits | undefined {
   const s = ad.symbols.get(sym);
   if (s === undefined ? !sym.startsWith('.') : s.section !== sym) {
+    return undefined;
+  }
+  if (dataSectionKind(sym) !== 'rodata') {
     return undefined;
   }
   const at = (s?.value ?? 0) + off;

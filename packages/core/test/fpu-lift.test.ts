@@ -2283,6 +2283,27 @@ describe('MIPS: the float loads and stores', () => {
     );
   });
 
+  // IDO 7.1 LISTS NO SYMBOL FOR A FILE-SCOPE STATIC: `static float s; float f(float a){ return s + a; }`
+  // reads `s` by the `.bss` section symbol, and `static float s = 2.5f` by `.data`'s (COMPILED). That
+  // load is the object's, so the literal reader leaves it to the memory path, as before it existed.
+  test('a float loaded by a writable section symbol is no literal, and stays memory', () => {
+    for (const [section, words] of [
+      ['.bss', undefined],
+      ['.data', '40200000'],
+    ] as const) {
+      const asmData = parseAsmData(
+        words === undefined ? '' : `Contents of section ${section}:\n 0000 ${words}  ....\n`,
+        'RELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n' +
+          `00000000 R_MIPS_HI16       ${section}\n00000004 R_MIPS_LO16       ${section}\n`,
+        `SYMBOL TABLE:\n00000000 l    d  ${section}\t00000010 ${section}\n00000000 g     F .text\t00000010 k\n`,
+        true,
+      );
+      expect(mipsAt('k', K, MIPS_IDO, { asmData })).toBe(
+        `float k(float a0) {\n    return a0 * *(float *)&${section};\n}\n`,
+      );
+    }
+  });
+
   // A NAMED OBJECT AT THE ADDRESS IS THE SOURCE'S, NOT A LITERAL: gcc 2.7.2 reads a global
   // `const float gk` through a `.rodata` relocation the symbol `gk` covers (COMPILED). Such a load,
   // one in a function that stores through the same symbol, and a Splat name no table places keep the
