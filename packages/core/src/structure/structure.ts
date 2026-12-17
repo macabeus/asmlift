@@ -330,12 +330,16 @@ export function hasSecondCounterLoop(fn: Fn): boolean {
 /** Whether any loop could be read as the `for` its guard and latch are (`readGuardedLoopsAsFor`,
  *  `readsAsTopTested`) — what `rank.ts` gates enumeration of `/top-test` on, so a function with no
  *  such loop carries no `/top-test` setting at all, not one the OFF witness skips: a skipped setting
- *  is still held in the cross, and on `kleod:PauseMenuScreenHandler:agbcc`, a fan at the heap's
- *  edge, holding a skipped twin of every setting ran the enumeration out of heap. Asks the shape
- *  alone: a loop of more than one block with one latch whose `cond_br` goes back to the header and
- *  out of the loop, entered from one block outside it that ends in a `cond_br` with one edge out of
- *  the loop, directly or through one `br` preheader. An OVER-approximation: the guard's test and the
- *  rules of `FOR_PLAN_GATES` are asked by the structuring. */
+ *  is still held in the cross, and on the two kleod fans at the heap's edge
+ *  (`PauseMenuScreenHandler`, `sub_0803F68C`) holding a skipped twin of every setting ran the
+ *  enumeration out of heap. Asks what `readsAsTopTested` asks of the IR alone, on the shared lift: a
+ *  loop of more than one block with one latch ending in a `cond_br`, entered from one block, directly
+ *  or through one `br` preheader, whose guard ends in a `cond_br` that is the latch's test on the
+ *  entry values (`sameAtEntry`), and whose test reads nothing the body computes (`FOR_PLAN_GATES`
+ *  `test-reads-body`, the rule that refuses `sub_0803F68C`'s loop in every setting). The shared lift
+ *  is taken before `foldEmptyLatches` (raise/latch.ts), so a latch that is an empty `br` is read as
+ *  the fold leaves it: its one predecessor tests, and the back edge carries the `br`'s arguments.
+ *  An OVER-approximation: the rest of `forShapeOf` and `FOR_PLAN_GATES` is asked by the structuring. */
 export function hasGuardedMultiBlockLoop(fn: Fn): boolean {
   const dom = dominators(fn);
   const preds = new Map<Block, Block[]>();
@@ -344,20 +348,89 @@ export function hasGuardedMultiBlockLoop(fn: Fn): boolean {
       preds.set(s, [...(preds.get(s) ?? []), b]);
     }
   }
-  const leaves = (b: Block, body: ReadonlySet<Block>): boolean => {
-    const t = b.ops[b.ops.length - 1];
-    return t.opcode === 'cond_br' && t.successors.some((sx) => !body.has(sx.block));
-  };
+  const defs = defOpMap(fn);
+  const at = new Map<Op, { block: Block; index: number }>();
+  const paramAt = new Map<Value, Block>();
+  for (const b of fn.blocks) {
+    b.ops.forEach((o, index) => at.set(o, { block: b, index }));
+    b.params.forEach((p) => paramAt.set(p, b));
+  }
   return [...analyzeLoops(fn, dom).byHeader.values()].some((nl) => {
     if (nl.selfLoop || nl.latches.length !== 1 || nl.forwardPreds.length !== 1) {
       return false;
     }
-    const latch = nl.latches[0];
+    const h = nl.header;
+    let latch = nl.latches[0];
+    const back = successorTo(latch, h);
+    const latchPreds = preds.get(latch) ?? [];
+    if (latch.ops.length === 1 && latch.ops[0].opcode === 'br' && latchPreds.length === 1) {
+      latch = latchPreds[0];
+    }
     const into = nl.forwardPreds[0];
     const intoTerm = into.ops[into.ops.length - 1];
     const intoPreds = preds.get(into) ?? [];
-    const g = intoTerm.opcode === 'br' && intoPreds.length === 1 ? intoPreds[0] : into;
-    return leaves(latch, nl.body) && leaves(g, nl.body);
+    const pre = intoTerm.opcode === 'br' && intoPreds.length === 1 ? into : undefined;
+    const g = pre === undefined ? into : intoPreds[0];
+    const gterm = g.ops[g.ops.length - 1];
+    const lterm = latch.ops[latch.ops.length - 1];
+    const initEdge = successorTo(into, h);
+    if (
+      gterm.opcode !== 'cond_br' ||
+      lterm.opcode !== 'cond_br' ||
+      latch === h ||
+      initEdge === undefined ||
+      back === undefined
+    ) {
+      return false;
+    }
+    const backArgs = new Set<Value>(back.args);
+    // `forPlanCandidate`'s `closed`: the test reads only the latch, pure header values on the back
+    // edge, the header's params and values from outside the loop
+    const closed = (v: Value, pure = false, seen = new Set<Value>()): boolean => {
+      if (seen.has(v)) {
+        return true;
+      }
+      seen.add(v);
+      const d = defs.get(v);
+      const blk = d === undefined ? paramAt.get(v) : at.get(d)?.block;
+      if (blk === undefined || !nl.body.has(blk) || (d === undefined && blk === h)) {
+        return true;
+      }
+      if (d === undefined || (pure && (effectful(d) || orderSensitive(d)))) {
+        return false;
+      }
+      const inHeader = blk === h && (pure || backArgs.has(v)) && !effectful(d) && !orderSensitive(d);
+      return (blk === latch || inHeader) && d.operands.every((o) => closed(o, pure || inHeader, seen));
+    };
+    if (!closed(lterm.operands[0])) {
+      return false;
+    }
+    const entryVals = new Map<Value, Value>();
+    h.params.forEach((p, i) => {
+      entryVals.set(p, initEdge.args[i] as Value);
+      entryVals.set(back.args[i] as Value, initEdge.args[i] as Value);
+    });
+    const atTest = (v: Value): boolean => {
+      const d = defs.get(v);
+      if (d === undefined || !orderSensitive(d)) {
+        return true;
+      }
+      const where = at.get(d);
+      return (
+        where !== undefined &&
+        (where.block === latch || (where.block === g && !g.ops.slice(where.index + 1).some(effectful)))
+      );
+    };
+    const enterIsTaken = gterm.successors[0].block === (pre ?? h);
+    // the empty latch the fold splices out stands for the header
+    const contIsTaken = [h, nl.latches[0]].includes(lterm.successors[0].block);
+    return sameAtEntryRead(
+      defs,
+      lterm.operands[0],
+      gterm.operands[0],
+      { entry: entryVals, through: atTest },
+      enterIsTaken !== contIsTaken,
+    );
   });
 }
 

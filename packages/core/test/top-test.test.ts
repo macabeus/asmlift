@@ -239,6 +239,46 @@ test('/top-test is enumerated only where a multi-block loop has a guard and a bo
   };
   expect(gateOn(paramBound())).toBe(true);
   expect(gateOn(memBound())).toBe(true);
+  // a guard that is not the latch's test on the entry values
+  expect(gateOn(paramBound({ guard: 'icmp_slt %0, %0' }))).toBe(false);
+  // the latch's test reads a value the body computes (`test-reads-body`, kleod sub_0803F68C)
+  expect(
+    gateOn(`fn tb {
+^bb0(%0: s32, %1: s32):
+  %2: u32 = icmp_slt %0, %1
+  cond_br %2, ^bb1(%0), ^bb3()
+^bb1(%3: s32):
+  %4: s32 = call %3 {target="f"}
+  br ^bb2()
+^bb2():
+  %8: s32 = const {value=1}
+  %9: s32 = add %3, %8
+  %10: u32 = icmp_slt %9, %4
+  cond_br %10, ^bb1(%9), ^bb3()
+^bb3():
+  ret
+}`),
+  ).toBe(false);
+  // the shared lift comes before `foldEmptyLatches`: an empty `br` latch stands for its predecessor
+  expect(
+    gateOn(`fn te {
+^bb0(%0: s32, %1: s32):
+  %2: u32 = icmp_slt %0, %1
+  cond_br %2, ^bb1(%0), ^bb4()
+^bb1(%3: s32):
+  %4: s32 = call %3 {target="f"}
+  br ^bb2()
+^bb2():
+  %8: s32 = const {value=1}
+  %9: s32 = add %3, %8
+  %10: u32 = icmp_slt %9, %1
+  cond_br %10, ^bb3(), ^bb4()
+^bb3():
+  br ^bb1(%9)
+^bb4():
+  ret
+}`),
+  ).toBe(true);
   // a single-block self-loop is the guard fusion's
   expect(
     gateOn(`fn ts {
