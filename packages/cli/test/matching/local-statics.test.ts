@@ -305,7 +305,7 @@ const ADDRESS_CASES: {
     spelled: /static const u32 tbl\[3\] = \{ \(u32\)&h1, \(u32\)&h2, \(u32\)&h3 \};/,
     // mwcc calls through it with `bctrl` (2.3.3: `blrl`) and a table nothing here declares as one of
     // function pointers, so the arity is guessed, and the incoming r6 may still be an argument of it
-    mwccDeclines: /has no declared type, and r\d+ may hold an argument of it/,
+    mwccDeclines: /has no declared type stating its parameters, and r\d+ may hold an argument of it/,
   },
   {
     sym: 'dptab',
