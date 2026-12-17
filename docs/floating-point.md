@@ -589,19 +589,33 @@ function computes in (or, typed value by value, the load's own), a value the com
 denormals and -0 included, so no hex-float spelling is needed). What keeps the refusal: a named
 symbol covering the entry (gcc reads a global `const float gk` through a `.rodata` relocation the
 symbol `gk` covers, and it is the source's object), a store through the same symbol, a single
-loaded beside an `lwc1` into an odd register (a double moved as two words, IDO below `-mips2`), and a
+whose register pair has its odd register named anywhere in the function (`mtc1 zero,$f5`), and a
 runtime index. IDO puts a
-`static const float k` and a global `const float gk` in `.data`, so neither is read here; a
-`static const float t[3]` it puts in `.rodata` with no symbol, so its `t[1]` read is the value
-`0.2f`, correct C that recompiles to another entry offset. A Splat tree names the entry: spimdisasm
+`static const float k` and a global `const float gk` in `.data`, so neither is read here (IDO lists
+no symbol for a file-scope static, so that load is by the `.data` or `.bss` section symbol, and it
+stays memory); a `static const float t[3]` it puts in `.rodata` with no symbol, read by the section
+symbol as a literal is, so only its other uses tell it from one (`frontend/mips.ts`
+`readOnlyEntryEscapes`): any relocation of the section in the object that stores over the entry
+(`*(float *)&t[1] = a` in another function), forms an address at or below its end (`w(t)`), or is
+held in a data section refuses, naming which. That also refuses a literal after a string the unit
+passes by address (`w("hi")` puts the string first in `.rodata`), since nothing tells a string from
+a table without a symbol; and a `t[1]` read with no other use is the value `0.2f`, correct C that
+recompiles to another entry offset. A double moved as two words, `lwc1 $f5,%lo(D)` then `lwc1
+$f4,%lo(D+4)` (IDO, gcc 2.7.2 and KMC at `-mips1`, and Mario Party 3's gcc at its own flags), is one
+double load where the two are adjacent in one block over one base and one entry
+(`doubleWordPairs`): read once, as the double, by the same reader; a pair it does not read refuses. A Splat tree names the entry: spimdisasm
 moves a read-only entry into a function's own `.s` file only when that function is its one reader
 (af's IDO pool in `.late_rodata`, `dlabel RO_FLT_808F5B14_jp` / `.float 0.200000003`; mp3's and
 sbk2's gcc and KMC doubles in `.rodata`), so the Splat reader hands the file's own entries to the
 same reader (`frontend/splat.ts` `splatReadOnlyFloats`: each `dlabel`…`enddlabel` under a read-only
 section whose every line is a `.float` or `.double` gas assembles to the ROM bytes of its prefix), and
-a load of one whole entry by name is its literal. `.late_rodata` is read-only data
-(`READ_ONLY_DATA_SECTIONS`). An entry read other than whole, at an offset, or of a size the access
-does not read refuses naming why; a name the file does not define (mp3's singles read by several
+a load of one whole entry by name is its literal (`readSplatFloat`). spimdisasm folds alignment
+padding into the label before it (af's `RO_FLT_80916E58_jp` is `.float 0.009999999776` then `.float
+0`; Mario Party 3's doubles are padded to 16 bytes), so an entry is also read where the access
+covers its first lines, every line after them is zero, and every use of the name in the function is
+a float load inside the access. `.late_rodata` is read-only data
+(`READ_ONLY_DATA_SECTIONS`). An entry read at an offset, ending inside a line, or with a nonzero line
+past the access refuses naming why; a name the file does not define (mp3's singles read by several
 functions, a source object or an entry a unit's functions share, which the file does not tell
 apart) keeps the "no symbol table places" refusal. Rows: `flitk`, `fsumk`,
 `dlitk`, `fmixk`, `fcmplitk`, `floopk` on the three MIPS toolchains.
