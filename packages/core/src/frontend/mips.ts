@@ -502,7 +502,7 @@ const MEMORY_OPCODES: Readonly<Record<number, string>> = {
 // written by the program. Every other section's relocation (`.init` code, a `.mydata` word) may reach
 // the entry.
 const BOOKKEEPING_SECTION =
-  /^\.(?:debug|zdebug|mdebug|pdr|comment|reginfo|options|gnu\.attributes|MIPS\.|note|line|stab|gptab)/;
+  /^\.(?:z?debug(?:_\w+)?|mdebug(?:\.\w+)?|pdr|comment|reginfo|options|gnu\.attributes|MIPS\.(?:abiflags|options)|note(?:\.[\w.]+)?|line|stab|stabstr|gptab\.\w+)$/;
 /** WHY AN ANONYMOUS READ-ONLY ENTRY IS AN OBJECT AND NOT A LITERAL, read off every relocation in the
  *  object that names its section, or undefined where every one of them only loads. IDO 7.1 lists no
  *  symbol for a file-scope static, so `static const float tbl[2]` is read by the `.rodata` section

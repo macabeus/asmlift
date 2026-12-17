@@ -2386,12 +2386,11 @@ describe('MIPS: the float loads and stores', () => {
         asmData: withNamed('c4240000', 'Contents of section .data:\n 0000 00000000  ....\n'),
       }),
     ).toThrow(/may be reached through an address '\.data' holds/);
-    // a relocation in a section no table places is no debug record: `.init` code, a `.mydata` word
-    for (const [sec, type] of [
-      ['.init', 'R_MIPS_LO16'],
-      ['.mydata', 'R_MIPS_32'],
-    ]) {
-      const ad = parseAsmData(
+    // a relocation in a section no table places is no debug record: `.init` code, a `.mydata` word,
+    // and a section whose name only begins like a debug section's (`.notes`, `.lineinfo`); a debug
+    // section's own record (gcc 2.7.2's `-g` `.debug` and `.line`) addresses nothing the program runs
+    const named = (sec: string, type: string) =>
+      parseAsmData(
         'Contents of section .text:\n 0000 3c010000 c4240000 03e00008 46046002  ................\n' +
           `Contents of section .rodata:\n 0000 3dcccccd 3f800000  ........\nContents of section ${sec}:\n 0000 24a50000  ....\n`,
         'RELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n' +
@@ -2401,8 +2400,19 @@ describe('MIPS: the float loads and stores', () => {
           '00000000 g     F .text\t00000010 k\n',
         true,
       );
-      expect(() => mipsAt('k', K, MIPS_IDO, { asmData: ad })).toThrow(
+    for (const [sec, type] of [
+      ['.init', 'R_MIPS_LO16'],
+      ['.mydata', 'R_MIPS_32'],
+      ['.notes', 'R_MIPS_32'],
+      ['.lineinfo', 'R_MIPS_32'],
+    ]) {
+      expect(() => mipsAt('k', K, MIPS_IDO, { asmData: named(sec, type) })).toThrow(
         new RegExp(`is named by a '${type}' relocation in '\\${sec}' this reader does not place`),
+      );
+    }
+    for (const sec of ['.debug', '.line', '.debug_info']) {
+      expect(mipsAt('k', K, MIPS_IDO, { asmData: named(sec, 'R_MIPS_32') })).toBe(
+        'float k(float a0) {\n    return a0 * 0.1f;\n}\n',
       );
     }
     expect(mipsAt('k', K, MIPS_IDO, { asmData: withNamed('c4240000') })).toBe(

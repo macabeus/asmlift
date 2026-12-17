@@ -479,45 +479,85 @@ glabel lit
     /* 108 80000108 46000000 */   mul.s      $fv0, $fa0, $ft0
 endlabel lit
 `;
-    for (const definition of [
-      'RO_FLT_80010004:',
-      '.pushsection .data\n.popsection\ndlabel RO_FLT_80010004',
-      '.section .data\n.previous\ndlabel RO_FLT_80010004',
-    ]) {
-      for (const target of [MIPS_IDO, MIPS_GCC]) {
-        expect(() => decompile('lit', below(definition), target, proto)).toThrow(
-          /may be reached through the address the 'addiu' at 0x800000f4 forms by the neighbouring entry 'RO_FLT_80010004', so it is an object and not a literal/,
-        );
-      }
+    for (const target of [MIPS_IDO, MIPS_GCC]) {
+      expect(() => decompile('lit', below('RO_FLT_80010004:'), target, proto)).toThrow(
+        /may be reached through the address the 'addiu' at 0x800000f4 forms by the neighbouring entry 'RO_FLT_80010004', so it is an object and not a literal/,
+      );
     }
-    // text gas expands or may skip: a section switch inside `.if`, a user macro, a repeat, an
-    // include whose text is not in hand, and a section no table places all leave the neighbour
-    // unplaced, so it counts as read-only
+    // a neighbour placed where this reader cannot see, behind an include whose text is not in hand
+    // or in a section no table places, counts as read-only
     const placed = (definition: string) =>
       below(definition).replaceAll('.section .text\n', '.section .text\n.set noreorder\n');
-    for (const [definition, why] of [
-      ['.if 0\n.section .data\n.endif\nRO_FLT_80010004:', /by the neighbouring entry 'RO_FLT_80010004'/],
-      ['.section .data\n.include "ro.inc"\nRO_FLT_80010004:', /by the neighbouring entry 'RO_FLT_80010004'/],
-      ['.section .rodata.cst4\nRO_FLT_80010004:', /by the neighbouring entry 'RO_FLT_80010004'/],
-      [
-        '.macro ro\n.section .late_rodata\n.endm\n.section .text\nro\nRO_FLT_80010004:',
-        /may be reached by text gas expands, which this reader does not follow: the file defines the macro 'ro'/,
-      ],
-      [
-        '.irp x,RO_FLT_80010004\n\\x:\n.endr',
-        /may be reached by text gas expands, which this reader does not follow: the file repeats text with '\.irp'/,
-      ],
-    ] as const) {
-      expect(() => decompile('lit', placed(definition), MIPS_IDO, proto)).toThrow(why);
+    for (const definition of [
+      '.section .data\n.include "ro.inc"\nRO_FLT_80010004:',
+      '.section .rodata.cst4\nRO_FLT_80010004:',
+    ]) {
+      expect(() => decompile('lit', placed(definition), MIPS_IDO, proto)).toThrow(
+        /by the neighbouring entry 'RO_FLT_80010004'/,
+      );
     }
-    // an address no symbol names, built near the entry: `lui $a1, 0x8001; swc1 $fa0, 0($a1)`
-    const raw = below('RO_FLT_80010004:')
-      .replace('%hi(RO_FLT_80010004)', '0x8001')
-      .replace('addiu      $a1, $a1, %lo(RO_FLT_80010004)', 'nop')
-      .replace('-0x4($a1)', '0x0($a1)');
-    expect(() => decompile('lit', raw, MIPS_IDO, proto)).toThrow(
-      /may be reached through the address 'lui +\$a1, 0x8001' forms, which names no symbol, so it is an object and not a literal/,
+    // text spimdisasm never writes, which may place a symbol or switch a section unseen (a
+    // conditional, a user macro or its call, a repeat, a section stack, a symbol set to a value),
+    // makes every entry of the file an object
+    for (const [definition, holds] of [
+      ['.if 0\n.section .data\n.endif\nRO_FLT_80010004:', "holds '.if 0'"],
+      ['.macro ro\n.section .late_rodata\n.endm\n.section .text\nro\nRO_FLT_80010004:', "holds '.macro ro'"],
+      ['.macro alabel label\n\\label:\nRO_FLT_80010004:\n.endm\nalabel RO_X', "holds '.macro alabel label'"],
+      ['.irp x,RO_FLT_80010004\n\\x:\n.endr', "holds '.irp x,RO_FLT_80010004'"],
+      ['.pushsection .data\n.popsection\ndlabel RO_FLT_80010004', "holds '.pushsection .data'"],
+      ['.section .data\n.previous\ndlabel RO_FLT_80010004', "holds '.previous'"],
+      ['.set RO_FLT_80010004, 0x80010004', "holds '.set RO_FLT_80010004, 0x80010004'"],
+      ['.struct 0x80010004\nRO_FLT_80010004:', "holds '.struct 0x80010004'"],
+    ] as const) {
+      expect(() => decompile('lit', placed(definition), MIPS_IDO, proto)).toThrow(
+        `may be placed or reached by text this reader does not follow: the file ${holds}`,
+      );
+    }
+    // an address no symbol names, built near the entry: `lui $a1, 0x8001; swc1 $fa0, 0($a1)`,
+    // however gas spells the number, or one gas spells past this reader
+    for (const [operand, why] of [
+      ['0x8001', /'lui +\$a1, 0x8001' builds, which names no symbol, so it is an object and not a literal/],
+      ['(0x80010000 >> 16)', /'lui +\$a1, \(0x80010000 >> 16\)' builds/],
+      ['+0x8001', /'lui +\$a1, \+0x8001' builds/],
+    ] as const) {
+      const raw = below('RO_FLT_80010004:')
+        .replace('%hi(RO_FLT_80010004)', operand)
+        .replace('addiu      $a1, $a1, %lo(RO_FLT_80010004)', 'nop')
+        .replace('-0x4($a1)', '0x0($a1)');
+      expect(() => decompile('lit', raw, MIPS_IDO, proto)).toThrow(why);
+    }
+    // …in another function of the text too, where a spelling this one would refuse is read: an
+    // octal number, and an expression this reader does not evaluate refuses every entry
+    const elsewhere = (operand: string) => `${lateFloat}
+
+.section .text
+.set noreorder
+
+glabel w
+    /* F0 800000F0 3C058001 */  lui        $a1, ${operand}
+    /* F4 800000F4 03E00008 */  jr         $ra
+    /* F8 800000F8 E4AC0000 */   swc1      $fa0, 0x0($a1)
+endlabel w
+
+glabel lit
+    /* 100 80000100 3C018001 */  lui        $at, %hi(RO_FLT_80010000)
+    /* 104 80000104 C4240000 */  lwc1       $ft0, %lo(RO_FLT_80010000)($at)
+    /* 108 80000108 03E00008 */  jr         $ra
+    /* 10C 8000010C 46000000 */   mul.s      $fv0, $fa0, $ft0
+endlabel lit
+`;
+    expect(() => decompile('lit', elsewhere('0100001'), MIPS_IDO, proto)).toThrow(/'lui +\$a1, 0100001' builds/);
+    expect(() => decompile('lit', elsewhere('0x8001 * 1'), MIPS_IDO, proto)).toThrow(/'lui +\$a1, 0x8001 \* 1' builds/);
+    expect(decompile('lit', elsewhere('0x3f80'), MIPS_IDO, proto).source).toBe(
+      'float lit(float a0) {\n    return a0 * 0.2f;\n}\n',
     );
+    // an included file other than Splat's own macros may define anything
+    expect(() =>
+      decompile('lit', `.include "ro2.inc"\n${placed('RO_FLT_80010004:')}`, MIPS_IDO, {
+        ...proto,
+        asmIncludes: new Map([['ro2.inc', '.macro ro\n.section .late_rodata\n.endm\n']]),
+      }),
+    ).toThrow("the file includes '.macro ro'");
     // Splat's own label macros, included, are read as the definitions they are, and the literal lifts
     const macros =
       '.ifndef _MACRO_INC_GUARD\n.set _MACRO_INC_GUARD, 1\n' +
