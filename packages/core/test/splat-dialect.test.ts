@@ -401,6 +401,80 @@ endlabel lit
       );
     }
   });
+
+  // A NEIGHBOUR'S ADDRESS REACHES THE ENTRY AT AN OFFSET, AND THE TEXT MAY HOLD OTHER USES: an
+  // address formed from the entry before it (`addiu v0,%lo(RO_FLT_8000FFFC)`; `swc1 $fa0,4(v0)`),
+  // another function of the same text that writes the entry, or a `.data` word pointing at it, each
+  // makes the entry an object. The object path refuses all three by its section-wide relocation
+  // scan (`readOnlyEntryEscapes`); here `splatEntryEscapes` and frontend/splat.ts
+  // `readOnlyUsesOutside`. Hand-built: compiled C writes no read-only data.
+  test('an entry that the address of a neighbour, another function, or a data word may reach refuses', () => {
+    const proto = { prototypes: { lit: { returns: 'float', params: ['float'] } } };
+    const neighbour = `.section .late_rodata
+dlabel RO_FLT_8000FFFC
+    /* 7EF1C0 8000FFFC 3F800000 */ .float 1
+enddlabel RO_FLT_8000FFFC
+${lateFloat}
+
+.section .text
+
+glabel lit
+    /* 100 80000100 3C028001 */  lui        $v0, %hi(RO_FLT_8000FFFC)
+    /* 104 80000104 2442FFFC */  addiu      $v0, $v0, %lo(RO_FLT_8000FFFC)
+    /* 108 80000108 E44C0004 */  swc1       $fa0, 0x4($v0)
+    /* 10C 8000010C 3C018001 */  lui        $at, %hi(RO_FLT_80010000)
+    /* 110 80000110 03E00008 */  jr         $ra
+    /* 114 80000114 C4200000 */   lwc1      $fv0, %lo(RO_FLT_80010000)($at)
+endlabel lit
+`;
+    const writer = `${lateFloat}
+
+.section .text
+
+glabel g
+    /* 0F0 800000F0 3C018001 */  lui        $at, %hi(RO_FLT_80010000)
+    /* 0F4 800000F4 03E00008 */  jr         $ra
+    /* 0F8 800000F8 E42C0000 */   swc1      $fa0, %lo(RO_FLT_80010000)($at)
+endlabel g
+
+glabel lit
+    /* 100 80000100 3C018001 */  lui        $at, %hi(RO_FLT_80010000)
+    /* 104 80000104 C4240000 */  lwc1       $ft0, %lo(RO_FLT_80010000)($at)
+    /* 108 80000108 03E00008 */  jr         $ra
+    /* 10C 8000010C 46000000 */   mul.s      $fv0, $fa0, $ft0
+endlabel lit
+`;
+    const pointer = `${file(lateFloat, 'RO_FLT_80010000')}
+.section .data
+dlabel D_80020000
+    /* 1000 80020000 80010000 */ .word RO_FLT_80010000
+enddlabel D_80020000
+`;
+    for (const target of [MIPS_IDO, MIPS_GCC]) {
+      expect(() => decompile('lit', neighbour, target, proto)).toThrow(
+        /loads the read-only entry 'RO_FLT_80010000' of this file, which may be reached through the address the 'addiu' at 0x80000104 forms by the neighbouring entry 'RO_FLT_8000FFFC', so it is an object and not a literal/,
+      );
+      expect(() => decompile('lit', writer, target, proto)).toThrow(
+        /loads the read-only entry 'RO_FLT_80010000' of this file, which may be reached through 'swc1 +\$fa0, %lo\(RO_FLT_80010000\)\(\$at\)', which names the read-only entry 'RO_FLT_80010000' of this file other than by a load/,
+      );
+      expect(() => decompile('lit', pointer, target, proto)).toThrow(
+        /which may be reached through '\.word RO_FLT_80010000', which names the read-only entry 'RO_FLT_80010000' of this file other than by a load/,
+      );
+    }
+    // another function that reads the entry makes it no file's one-reader literal
+    const reader = writer.replace('swc1      $fa0, %lo(RO_FLT_80010000)', 'lwc1      $fv0, %lo(RO_FLT_80010000)');
+    expect(() => decompile('lit', reader, MIPS_IDO, proto)).toThrow(
+      /'RO_FLT_80010000' of this file, which is named outside the function by 'lui +\$at, %hi\(RO_FLT_80010000\)'/,
+    );
+    // another function's load of its own read-only entry, beside this one's, leaves the literal
+    const other = `.section .late_rodata
+dlabel RO_FLT_8000FFFC
+    /* 7EF1C0 8000FFFC 3F800000 */ .float 1
+enddlabel RO_FLT_8000FFFC
+${writer.replace('swc1      $fa0, %lo(RO_FLT_80010000)', 'lwc1      $fv0, %lo(RO_FLT_8000FFFC)').replace('lui        $at, %hi(RO_FLT_80010000)\n    /* 0F4', 'lui        $at, %hi(RO_FLT_8000FFFC)\n    /* 0F4')}`;
+    expect(other).toContain('lwc1      $fv0, %lo(RO_FLT_8000FFFC)');
+    expect(decompile('lit', other, MIPS_IDO, proto).source).toBe('float lit(float a0) {\n    return a0 * 0.2f;\n}\n');
+  });
 });
 
 test('splat: an unpaired %lo (no matching %hi in scope) declines loud, never a fabricated base', () => {

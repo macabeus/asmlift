@@ -1839,7 +1839,7 @@ function liftOnce(
   const sliced = splat ? asm : sliceSymbol(asm, name);
   const instrs = splat ? parseSplatMips(asm, name, options.asmIncludes) : parseDisasm(sliced);
   // a Splat file's own read-only float entries, which only the literal reader reads (`rodataLiteral`)
-  const splatFloats = splat ? splatReadOnlyFloats(asm) : undefined;
+  const splatFloats = splat ? splatReadOnlyFloats(asm, name, options.asmIncludes) : undefined;
   if (instrs.length === 0) {
     throw new FrontendUnsupportedError(`cannot lift '${name}': no instructions found in the input text`);
   }
@@ -3444,26 +3444,33 @@ function liftOnce(
             parseMem(o.ops[1] ?? '').off >= 0 &&
             parseMem(o.ops[1] ?? '').off + FP_MEMORY[o.mnemonic].bytes <= bytes),
       );
-    /** The first instruction here that names `sym` by other than its `%hi` and is no load: a store
-     *  through the name, or an address formed from it (`addiu a0,v0,%lo(D)`) that a store or a callee
-     *  may write through. A Splat entry has no other readers or writers in the tree
-     *  (`splatReadOnlyFloats`), so these are all its uses: the object's `readOnlyEntryEscapes`
-     *  without the relocations of other functions. */
+    /** The first instruction here that names `sym`, or any other read-only entry of the file, by
+     *  other than its `%hi` and is no load: a store through the name, or an address formed from it
+     *  (`addiu a0,v0,%lo(D)`) that a store or a callee may write through. A neighbour's address
+     *  reaches the entry at an offset (`addiu v0,%lo(E)`; `swc1 $f12,4(v0)`), as the object's
+     *  `readOnlyEntryEscapes` refuses any address in the section. The lines outside this function
+     *  are read by frontend/splat.ts `readOnlyUsesOutside` (the entry's `escapes`). */
     const splatEntryEscapes = (sym: string) => {
+      const { readOnly } = splatFloats!.get(sym)!;
       const o = instrs.find(
-        (i) => i.reloc?.sym === sym && i.reloc.type !== 'R_MIPS_HI16' && !MIPS_FRAME_LOAD.test(i.mnemonic),
+        (i) =>
+          i.reloc !== undefined &&
+          readOnly.has(i.reloc.sym) &&
+          i.reloc.type !== 'R_MIPS_HI16' &&
+          !MIPS_FRAME_LOAD.test(i.mnemonic),
       );
       if (o === undefined) {
         return undefined;
       }
       const at = `'${o.mnemonic}' at 0x${o.addr.toString(16)}`;
-      return MIPS_STORE.test(o.mnemonic)
+      const by = o.reloc!.sym === sym ? '' : ` by the neighbouring entry '${o.reloc!.sym}'`;
+      return MIPS_STORE.test(o.mnemonic) && by === ''
         ? `is written by the ${at}`
-        : `may be reached through the address the ${at} forms`;
+        : `may be reached through the address the ${at} forms${by}`;
     };
     /** A Splat entry's bits for a load at byte `off` of `bytes`, or the reason it is no literal. */
     const splatLiteral = (sym: string, off: number, bytes: 4 | 8): ConstantBits => {
-      const escapes = splatEntryEscapes(sym);
+      const escapes = splatFloats!.get(sym)!.escapes ?? splatEntryEscapes(sym);
       return escapes !== undefined
         ? { refused: `${escapes}, so it is an object and not a literal` }
         : off !== 0
@@ -3495,9 +3502,11 @@ function liftOnce(
      *  hand over whole and unrelocated (`readConstant`), a precision or a value no literal spells
      *  (`constantLiteral`). A Splat tree's read-only entry is read the same way where it is the file's
      *  own (`splatFloats`, frontend/splat.ts `splatReadOnlyFloats`), by its name, whole or up to
-     *  zero padding nothing here reads (`readsOnlyWithin`), where every use of the name here but its
-     *  `%hi` is a load (`splatEntryEscapes`: an address formed with `addiu` may be stored through or
-     *  handed to a callee). */
+     *  zero padding nothing here reads (`readsOnlyWithin`), where every use here of the name, or of
+     *  any read-only neighbour, but its `%hi` is a load (`splatEntryEscapes`: an address formed with
+     *  `addiu` may be stored through or handed to a callee), and nothing outside this function names
+     *  it, or writes or forms an address in the file's read-only data (frontend/splat.ts
+     *  `readOnlyUsesOutside`). */
     const rodataLiteral = (
       ins: Instr,
       g: { base: Value; off: number },

@@ -303,6 +303,12 @@ export interface SplatFloatEntry {
   section: string;
   bytes: Uint8Array;
   lines: readonly number[];
+  /** Every read-only `dlabel` of the text, this entry's included: an address formed from any of them
+   *  may reach this entry at an offset, so the reader's own uses are checked against them all. */
+  readOnly: ReadonlySet<string>;
+  /** Why the entry is an object and not a literal, from a line outside the function read
+   *  (`readOnlyUsesOutside`), or undefined where no such line names it or a read-only neighbour. */
+  escapes?: string;
 }
 
 /** THE INPUT FILE'S OWN READ-ONLY FLOAT CONSTANTS, by name, which only the literal reader reads
@@ -318,9 +324,15 @@ export interface SplatFloatEntry {
  *  section switch or a second definition of its name inside or around it, or no `enddlabel`, is
  *  left out, and a load of it keeps its refusal. Only the text given is read, never an included
  *  file. An entry has no address here, only its bytes: a reader takes it by name, never by an
- *  address past one. */
-export function splatReadOnlyFloats(asm: string): ReadonlyMap<string, SplatFloatEntry> {
-  const entries = new Map<string, SplatFloatEntry>();
+ *  address past one. That premise is the tree's, not the text's: what the text handed in does with
+ *  the entry outside the function `name` is read too (`readOnlyUsesOutside`, which `includes`
+ *  feeds), and an entry it may write is marked so (`escapes`). */
+export function splatReadOnlyFloats(
+  asm: string,
+  name = '',
+  includes?: ReadonlyMap<string, string>,
+): ReadonlyMap<string, SplatFloatEntry> {
+  const entries = new Map<string, Omit<SplatFloatEntry, 'readOnly' | 'escapes'>>();
   const seen = new Set<string>();
   let section: string | undefined;
   let entry: { name: string; section: string; bytes: number[]; lines: number[]; ok: boolean } | undefined;
@@ -384,8 +396,103 @@ export function splatReadOnlyFloats(asm: string): ReadonlyMap<string, SplatFloat
     }
     entry.lines.push(data[1].length / 2);
   }
-  return entries;
+  if (entries.size === 0) {
+    return new Map();
+  }
+  const { readOnly, escapes } = readOnlyUsesOutside(expandIncludes(name, asm, includes), name, entries);
+  return new Map([...entries].map(([n, e]) => [n, { ...e, readOnly, escapes: escapes.get(n) }]));
 }
+
+// A statement naming a symbol only to mark or describe it, never to read or write its bytes.
+const MARKS_SYMBOL = /^(?:dlabel|enddlabel|nonmatching|\.size|\.type|\.globl|\.global)\b/i;
+// The loads by which another function may name a read-only neighbour of the entry: they read bytes,
+// and form no address the text keeps.
+const SPLAT_LOAD = /^(?:lui|lb|lbu|lh|lhu|lw|lwl|lwr|lwu|ld|ldl|ldr|lwc1|ldc1)$/i;
+
+/** WHAT THE LINES OUTSIDE THE FUNCTION READ DO WITH ITS READ-ONLY ENTRIES. spimdisasm migrates an
+ *  entry into a function's file only when that function is its one reader, but the text handed in
+ *  may hold more than one function (`--name` picks one) or data that points at the entry, and then
+ *  the entry is an object something else may write. So an entry is no literal where any statement
+ *  outside the function's slice (`glabel NAME` to its `endlabel` or the next `glabel`, as
+ *  `parseSplatMips` slices it; the whole text when there is none) names it other than to mark it
+ *  (`MARKS_SYMBOL`), or where any statement outside the function's instructions names any read-only
+ *  `dlabel` of the text other than by a mark or, in another function, a load or `%hi`: an address
+ *  formed from a neighbour, or a `.word` holding one, may reach the entry at an offset. The
+ *  function's own instructions are the reader's to check (frontend/mips.ts `splatEntryEscapes`). */
+function readOnlyUsesOutside(
+  expanded: readonly SplatLine[],
+  name: string,
+  entries: ReadonlyMap<string, unknown>,
+): { readOnly: ReadonlySet<string>; escapes: ReadonlyMap<string, string> } {
+  const lines = expanded.map((l) => l.text);
+  const readOnly = new Set<string>();
+  let section: string | undefined;
+  for (const raw of lines) {
+    const line = asciiTrim(raw);
+    const sw = line.match(SECTION_SWITCH);
+    if (sw) {
+      const kind = sw[1].toLowerCase();
+      section =
+        kind === 'section'
+          ? asciiTrim(sw[2])
+              .split(/[ \t\r,]/)[0]
+              .replace(/^"|"$/g, '')
+          : `.${kind}`;
+      continue;
+    }
+    const d = line.match(/^dlabel[ \t\r]+([^ \t\r]+)/);
+    if (d && section !== undefined && dataSectionKind(section) === 'rodata') {
+      readOnly.add(d[1]);
+    }
+  }
+  const glabel = lines.findIndex((l) =>
+    new RegExp(`^[ \t\r]*glabel[ \t\r]+${escapeRegExp(name)}(?:[ \t\r]|$)`).test(l),
+  );
+  const anyGlabel = lines.some((l) => /^[ \t\r]*glabel\b/.test(l));
+  let end = lines.length;
+  for (let i = glabel + 1; glabel !== -1 && i < lines.length; i++) {
+    if (/^[ \t\r]*(endlabel|glabel)\b/.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  const inSlice = (i: number) => (anyGlabel ? glabel !== -1 && i > glabel && i < end : true);
+  const escapes = new Map<string, string>();
+  let all: string | undefined;
+  for (let i = 0; i < lines.length && all === undefined; i++) {
+    const sts = CONTROL_BYTE.test(lines[i]) ? null : splatStatements(lines[i]);
+    for (const st of sts ?? [lines[i]]) {
+      const t = bareStatement(st);
+      const named = t.split(/[^A-Za-z0-9_.$]+/).filter((w) => readOnly.has(w));
+      if (named.length === 0 || MARKS_SYMBOL.test(t)) {
+        continue;
+      }
+      // an instruction is a statement led by a mnemonic: no directive, no label
+      const mnemonic = t.includes(':') ? undefined : t.match(/^([A-Za-z][\w.]*)(?:[ \t\r]|$)/)?.[1];
+      if (mnemonic !== undefined && inSlice(i)) {
+        continue;
+      }
+      const why = `is named outside the function by '${t}'`;
+      for (const n of named) {
+        if (entries.has(n) && !escapes.has(n)) {
+          escapes.set(n, why);
+        }
+      }
+      if (mnemonic === undefined || !SPLAT_LOAD.test(mnemonic)) {
+        all = `may be reached through '${t}', which names the read-only entry '${named[0]}' of this file other than by a load`;
+        break;
+      }
+    }
+  }
+  if (all !== undefined) {
+    for (const n of entries.keys()) {
+      escapes.set(n, all);
+    }
+  }
+  return { readOnly, escapes };
+}
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** The constant a Splat entry holds, read from its start: the access reads it whole, or, where the
  *  caller has proven nothing in the function reads past the access (`zeroPadded`), its first lines,
