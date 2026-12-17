@@ -3054,14 +3054,23 @@ function declaredArgTypes(
   const out: Record<string, readonly (ParamType | undefined)[]> = {};
   for (const [name, p] of Object.entries(prototypes)) {
     if (Array.isArray(p.params)) {
-      out[name] = p.params.map((t) =>
-        (spellableType(t) && declaredWidth(t) !== undefined) || (opaquePointers && objectPointerType(t))
-          ? t
-          : undefined,
-      );
+      out[name] = declaredArgSpellings(p.params, opaquePointers);
     }
   }
   return out;
+}
+
+/** Each declared parameter type a call converts its argument to, `undefined` for one the printer
+ *  cannot spell (`declaredArgTypes`); `opaquePointers` keeps an object pointer it cannot spell,
+ *  which the argument is converted to through `void *`. A call through a declared pointer reads the
+ *  pointer type's own list through this too (l3/ast.ts `pointerParams`). */
+export function declaredArgSpellings(
+  params: readonly ParamType[],
+  opaquePointers: boolean,
+): readonly (ParamType | undefined)[] {
+  return params.map((t) =>
+    (spellableType(t) && declaredWidth(t) !== undefined) || (opaquePointers && objectPointerType(t)) ? t : undefined,
+  );
 }
 
 /** A pointer to an object, a pointer to a function excluded: `void *` converts to it implicitly in

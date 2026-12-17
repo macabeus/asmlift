@@ -5748,6 +5748,69 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'extern void (*gfp2)(int, int);\nextern void take(u16 *);\nvoid callvia_frame(int a, int b, u16 c);',
     proto: { callvia_frame: { returnsVoid: true }, take: { params: ['u16 *'], returnsVoid: true } },
   },
+  // A CALL THROUGH A POINTER A DECLARATION TYPES (frontend/indirect-callee.ts): its arguments and
+  // return are the type's, read off where the address comes from. mwcc calls through CTR (2.4.2,
+  // 2.4.7) or LR (2.3.3), IDO through `jalr`, agbcc through `_call_via_rN`. `icall_param` calls a
+  // parameter its own declaration types, held where it arrived (agbcc's r0, below the registers its
+  // bound would count), and uses the result; `icall_member` a member of a declared struct object, with
+  // a float argument and return; `icall_table` a whole element of a declared array, the float after
+  // an int (no o32 row: a float there travels in a general register, not modelled); `icall_float` a
+  // single declared pointer, whose float precision the PowerPC pre-pass reads off the `lwz` that
+  // loads it (frontend/ppc.ts `pointerAt`). Each is a `_ppc` row on the three mwcc builds at -O4,p, and
+  // a row on the other toolchains where the shape lifts.
+  ...(
+    [
+      [
+        'icall_param',
+        'int @(int (*cb)(int, int), int a, int b)',
+        '\n{\n    return cb(b, a) + 1;\n}',
+        '',
+        ['fnptr'],
+        ['ido7.1', 'agbcc'],
+      ],
+      [
+        'icall_member',
+        'float @(float x)',
+        '\n{\n    return gOps.scale(x, gOps.n);\n}',
+        'typedef float (*Scale)(float, int);\ntypedef struct Ops { int n; Scale scale; } Ops;\nextern Ops gOps;\n',
+        ['fnptr', 'struct', 'float'],
+        ['ido7.1', 'agbcc'],
+      ],
+      [
+        'icall_table',
+        'void @(int i, float v)',
+        '\n{\n    gHandlers[i & 3](i, v);\n}',
+        'extern void (*gHandlers[4])(int, float);\n',
+        ['fnptr', 'array', 'float'],
+        ['agbcc'],
+      ],
+      [
+        'icall_float',
+        'float @(float x)',
+        '\n{\n    return gFp(3, x);\n}',
+        'extern float (*gFp)(int, float);\n',
+        ['fnptr', 'float'],
+        ['agbcc'],
+      ],
+    ] as const
+  ).flatMap(([base, decl, body, decls, features, others]): SynthSpec[] =>
+    (
+      [
+        [`${base}_ppc`, ['mwcc_242_81', 'mwcc_233_163n', 'mwcc_247_107'], MWCC_O4P],
+        [base, others, undefined],
+      ] as const
+    ).map(([sym, toolchains, cflags]) => ({
+      sym,
+      src: `${decls}${decl.replace('@', sym)}${body}`,
+      features: [...features],
+      toolchains: [...toolchains],
+      ...(cflags === undefined ? {} : { cflags }),
+      ctx: `${decls}${decl.replace('@', sym)};`,
+      // the pointer types the lift's casts name, as a real row's unit declares them
+      ...(decls === '' ? {} : { candidateContext: decls }),
+      ...(decl.startsWith('void ') ? { proto: { [sym]: { returnsVoid: true } } } : {}),
+    })),
+  ),
   // A CALLEE'S BODY PROVES IT TAKES NO HIDDEN STRUCT-RETURN POINTER (frontend/callee-body.ts
   // `CalleeReturnsNoHiddenPointer`). An out-parameter at argument 0 and a struct returned through
   // memory are the same caller bytes, so with `g` undeclared the frame audit declines on `b`

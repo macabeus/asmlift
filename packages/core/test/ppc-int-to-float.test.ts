@@ -10,7 +10,7 @@ import { describe, expect, test } from 'vitest';
 
 import { parseAsmData } from '../src/frontend/asmdata';
 import { decompile } from '../src/pipeline';
-import { prototypesFromContext } from '../src/proto-context';
+import { globalsFromContext, prototypesFromContext } from '../src/proto-context';
 import { PPC_MWCC } from '../src/target';
 import { run } from './float-interp';
 
@@ -424,6 +424,18 @@ describe('PowerPC: a frame word a call clobbers', () => {
   ])('%s refuses at its reload past the call', (_, store, load) => {
     expect(() => decompile('f', objdump('f', across(store, load)), PPC_MWCC, ctx)).toThrow(
       /is reloaded past the 'bl' at 0x10, whose callee pushes its frame and saves its return address/,
+    );
+  });
+
+  test('a call through CTR clobbers them as a `bl` does', () => {
+    const body =
+      '   0:\tstwu    r1,-16(r1)\n   4:\tmflr    r0\n   8:\tstw     r0,20(r1)\n   c:\tstw     r3,-8(r1)\n' +
+      '  10:\tlwz     r12,0(0)\n\t\t\t10: R_PPC_EMB_SDA21\tgfp\n  14:\tmtctr   r12\n  18:\tbctrl\n' +
+      '  1c:\tlwz     r3,-8(r1)\n  20:\tlwz     r0,20(r1)\n  24:\tmtlr    r0\n  28:\taddi    r1,r1,16\n  2c:\tblr\n';
+    const decl = 'extern void (*gfp)(void);';
+    const options = { prototypes: prototypesFromContext(decl, 'c'), contextGlobals: globalsFromContext(decl, 'c') };
+    expect(() => decompile('f', objdump('f', body), PPC_MWCC, options)).toThrow(
+      /is reloaded past the 'bctrl' at 0x18, whose callee pushes its frame/,
     );
   });
 

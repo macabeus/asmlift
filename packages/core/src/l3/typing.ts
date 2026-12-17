@@ -19,6 +19,7 @@
 // as "not provably wrong" (no error).
 import { isSingleBits } from '../ir/float-bits';
 import { IrType, T, isCastView, memberOf, scalarTypeForAccess, typeEquals } from '../ir/types';
+import { declaredArgSpellings } from '../target';
 import { type BinOp, type Expr, type SFn, exprChildren, walkExprs } from './ast';
 
 /** The declared type of a printed variable — the env `exprCType` judges rendered C against.
@@ -68,6 +69,9 @@ export interface PrintEnv {
    *  conversions: compiled as C++ (`SFn.dialect`), or by a C front end that refuses them too
    *  (`SFn.strictConversions`) (`SFn.declaredArgs`) */
   readonly declaredArgs: (callee: string) => readonly (string | undefined)[] | undefined;
+  /** {@link declaredArgs} for a call through a pointer of a declared type: its parameter types,
+   *  read off the type's own list (l3/ast.ts `pointerParams`) under the same condition */
+  readonly pointerArgs: (params: readonly string[]) => readonly (string | undefined)[] | undefined;
   /** a function-scope static this function defines `const` (`SFn.statics`) */
   readonly constStatic: (name: string) => boolean;
 }
@@ -87,6 +91,10 @@ export function printEnv(fn: SFn): PrintEnv {
       fn.declaredArgs &&
       Object.hasOwn(fn.declaredArgs, callee)
         ? fn.declaredArgs[callee]
+        : undefined,
+    pointerArgs: (params) =>
+      fn.dialect === 'c++' || fn.strictConversions === true
+        ? declaredArgSpellings(params, fn.dialect !== 'c++')
         : undefined,
     constStatic: (n) => constStatics.has(n),
   };

@@ -8,6 +8,7 @@ import { describe, expect, test } from 'vitest';
 import type { AsmData } from '../src/frontend/asmdata';
 import { decompile } from '../src/pipeline';
 import type { Prototypes } from '../src/proto';
+import { globalsFromContext } from '../src/proto-context';
 import { MIPS_GCC, MIPS_IDO, type TargetDescription } from '../src/target';
 import { obj, relocs } from './helpers';
 
@@ -617,9 +618,17 @@ describe('what this lowering cannot carry out refuses', () => {
     );
   });
 
-  test('a jalr keeps its refusal', () => {
+  // a call through a register nothing types lifts only at a proven arity (test/ppc-indirect-call.test.ts
+  // has the shapes that lift): here every argument register still holds its incoming value
+  test('a jalr through a pointer nothing types, with the incoming argument registers untouched, refuses', () => {
     const body = ['0:\taddiu\tsp,sp,-24', '4:\tsw\tra,16(sp)', '8:\tjalr\tt9', 'c:\tnop'];
-    expect(lift(body, [])).toThrow(/function call 'jalr' at 0x8/);
+    expect(lift(body, [])).toThrow(
+      /the call through t9 at 0x8 has no declared type stating its parameters, and a0 may hold an argument/,
+    );
+  });
+  test('a jalr linking into another register than ra refuses', () => {
+    const body = ['0:\taddiu\tsp,sp,-24', '4:\tsw\tra,16(sp)', '8:\tjalr\tt0,t9', 'c:\tnop'];
+    expect(lift(body, [])).toThrow(/'jalr t0,t9' at 0x8 links into t0, not ra/);
   });
 });
 
@@ -768,6 +777,153 @@ describe('a callee declared void hands nothing back', () => {
     const body = [...DELAY_ARG];
     expect(lift(body, [[8, 'R_MIPS_26', 'g']], { g: { params: ['s32'], returnsVoid: true } })).toThrow(
       /v0 is read on a path where a call has destroyed it/,
+    );
+  });
+});
+
+// A `jalr` through a word loaded from a pointer the context declares is planned as its type says
+// (frontend/indirect-callee.ts), its delay slot run first. marioparty3 `HuMemAllocTag`'s call (gcc
+// 2.7.2), cut down: `extern HuAllocFunc gMallocFunc; … gMallocFunc(n + 24)`.
+describe('a jalr through a declared pointer', () => {
+  const body = [
+    '0:\taddiu\tsp,sp,-24',
+    '4:\tsw\tra,16(sp)',
+    '8:\tlui\tv0,0x0',
+    'c:\tlw\tv0,0(v0)',
+    '10:\tjalr\tv0',
+    '14:\taddiu\ta0,a0,24',
+    '18:\tlw\tra,16(sp)',
+    '1c:\tjr\tra',
+    '20:\taddiu\tsp,sp,24',
+  ];
+  const rs: [number, string, string][] = [
+    [8, 'R_MIPS_HI16', 'gMallocFunc'],
+    [0xc, 'R_MIPS_LO16', 'gMallocFunc'],
+  ];
+  const ctx = 'typedef void *(*HuAllocFunc)(int size); extern HuAllocFunc gMallocFunc;';
+  test('takes the arguments its type declares, through a cast to it', () => {
+    const out = decompile('f', obj(body), MIPS_GCC, {
+      asmData: relocs(rs),
+      contextGlobals: globalsFromContext(ctx, 'c'),
+    }).source;
+    expect(out).toMatch(/return \(\(HuAllocFunc\)gMallocFunc\)\(a0 \+ 24\);/);
+  });
+  test('…and with nothing declaring it, a1..a3 still hold incoming values: refuses', () => {
+    expect(lift(body, rs)).toThrow(
+      /the call through v0 at 0x10 has no declared type stating its parameters, and a1 may hold an argument/,
+    );
+  });
+});
+
+// IDO 7.1 -O2 over `typedef void (*F)(int); typedef struct P { char pad[8]; F fn; } P; extern P gS;
+// typedef void (*CB)(int);`: `void f(int i) { gS.fn(i); }`, and `void f(CB cb, int x) { cb(x); }`,
+// whose cb IDO moves to a2 and calls there.
+describe('a jalr through a struct member or a parameter a declaration types', () => {
+  const member = [
+    '0:\tlui\tt9,0x0',
+    '4:\tlw\tt9,8(t9)',
+    '8:\taddiu\tsp,sp,-24',
+    'c:\tsw\tra,20(sp)',
+    '10:\tjalr\tt9',
+    '14:\tnop',
+    '18:\tlw\tra,20(sp)',
+    '1c:\taddiu\tsp,sp,24',
+    '20:\tjr\tra',
+    '24:\tnop',
+  ];
+  const param = [
+    '0:\taddiu\tsp,sp,-24',
+    '4:\tsw\tra,20(sp)',
+    '8:\tmove\ta2,a0',
+    'c:\tjalr\ta2',
+    '10:\tmove\ta0,a1',
+    '14:\tlw\tra,20(sp)',
+    '18:\taddiu\tsp,sp,24',
+    '1c:\tjr\tra',
+    '20:\tnop',
+  ];
+  const rs: [number, string, string][] = [
+    [0, 'R_MIPS_HI16', 'gS'],
+    [4, 'R_MIPS_LO16', 'gS'],
+  ];
+  const ctx =
+    'typedef void (*F)(int); typedef struct P { char pad[8]; F fn; } P; extern P gS; typedef void (*CB)(int);';
+  const typed = (lines: string[], r: [number, string, string][], prototypes: Prototypes) =>
+    decompile('f', obj(lines), MIPS_IDO, {
+      asmData: relocs(r),
+      prototypes,
+      contextGlobals: globalsFromContext(`${ctx} void f(CB cb, int x);`, 'c'),
+    }).source;
+  test("a declared global struct's member takes the arguments its type declares", () => {
+    expect(typed(member, rs, { f: { returnsVoid: true, params: ['int'] } })).toMatch(/\(\(F\)[^;]*\)\(a0\);/);
+  });
+  test("a parameter the own declaration types as one, still held on entry, takes its type's", () => {
+    const own = { f: { returnsVoid: true, params: ['void (*)(int)', 'int'] } };
+    expect(typed(param, [], own)).toMatch(/\(\(void \(\*\)\(int\)\)a0\)\(a1\);/);
+  });
+});
+
+// IDO 7.1: `void q2(S *s, int x) { gw(); s->a = s->b * s->c + s->d; s->fn0(); }`, `fn0` taking nothing.
+// IDO reloads s into a0 for the member loads, and nothing since the call wrote a1 for this one: no
+// register the guess counts is one written for the call, so `s->fn0()` and `s->fn0(s)` are the same
+// bytes (frontend/call-plan.ts `provesIndirectArity`).
+describe('a jalr whose counted registers hold nothing written for it', () => {
+  const body = [
+    '0:\taddiu\tsp,sp,-24',
+    '4:\tsw\tra,20(sp)',
+    '8:\tsw\ta1,28(sp)',
+    'c:\tjal\t0 <f>',
+    '10:\tsw\ta0,24(sp)',
+    '14:\tlw\ta0,24(sp)',
+    '18:\tlw\tt6,4(a0)',
+    '1c:\tlw\tt7,8(a0)',
+    '20:\tlw\tt9,12(a0)',
+    '24:\tmultu\tt6,t7',
+    '28:\tmflo\tt8',
+    '2c:\taddu\tt0,t8,t9',
+    '30:\tlw\tt9,20(a0)',
+    '34:\tsw\tt0,0(a0)',
+    '38:\tjalr\tt9',
+    '3c:\tnop',
+    '40:\tlw\tra,20(sp)',
+    '44:\taddiu\tsp,sp,24',
+    '48:\tjr\tra',
+    '4c:\tnop',
+  ];
+  test('refuses rather than pass the member base as an argument', () => {
+    expect(lift(body, [[0xc, 'R_MIPS_26', 'gw']], {}, MIPS_IDO)).toThrow(
+      /the call through t9 at 0x38 has no declared type stating its parameters, and a\d, which the arity guess counts, holds no value written for this call/,
+    );
+  });
+});
+
+// IDO 7.1: `struct S { int pad; void (*fl)(int, long long); }; void e1(struct S *s, int a, long long b)
+// { g(); s->fl(a, b); }`. a1 is the pair's hole, which g destroyed, and a2:a3 hold b, reloaded for the
+// call: the trim would cut the count at a1 and drop them (frontend/call-plan.ts `provesIndirectArity`).
+describe('a jalr whose counted registers above one an earlier call destroyed still hold values', () => {
+  const body = [
+    '0:\taddiu\tsp,sp,-24',
+    '4:\tsw\tra,20(sp)',
+    '8:\tsw\ta0,24(sp)',
+    'c:\tsw\ta1,28(sp)',
+    '10:\tsw\ta2,32(sp)',
+    '14:\tjal\t0 <f>',
+    '18:\tsw\ta3,36(sp)',
+    '1c:\tlw\tt6,24(sp)',
+    '20:\tlw\ta0,28(sp)',
+    '24:\tlw\ta2,32(sp)',
+    '28:\tlw\tt9,4(t6)',
+    '2c:\tlw\ta3,36(sp)',
+    '30:\tjalr\tt9',
+    '34:\tnop',
+    '38:\tlw\tra,20(sp)',
+    '3c:\taddiu\tsp,sp,24',
+    '40:\tjr\tra',
+    '44:\tnop',
+  ];
+  test('refuses rather than drop them', () => {
+    expect(lift(body, [[0x14, 'R_MIPS_26', 'g']], {}, MIPS_IDO)).toThrow(
+      /a2 holds a value above a1, which an earlier call destroyed/,
     );
   });
 });

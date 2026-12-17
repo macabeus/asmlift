@@ -56,7 +56,7 @@ import {
 import { deletableWhenDead } from '../ir/discipline';
 import { FCMP_TRUTH, NEGATED_FCMP, type Opcode, fcmpOfTruth } from '../ir/opcodes';
 import { T, typeEquals, typeToString } from '../ir/types';
-import { implicitArgumentWords } from '../mangle';
+import { demangledName, implicitArgumentWords } from '../mangle';
 import {
   type FnProto,
   type Prototypes,
@@ -72,7 +72,13 @@ import { registerSaveRoutineOf } from '../runtime-helpers';
 import type { SymbolMap } from '../symbols';
 import type { TargetDescription } from '../target';
 import { type AsmData, type ConstantBits, readConstantSymbol, readJumpTable } from './asmdata';
-import { type CallDeclarations, type ParamClass, callDeclarations } from './call-plan';
+import {
+  type CallDeclarations,
+  type DeclaredPointer,
+  type IndirectCallee,
+  type ParamClass,
+  callDeclarations,
+} from './call-plan';
 import type { CalleeBodyReaders } from './callee-body';
 import { type Declarations, computedOnlyToReturn, leftInDiscardRegister, unreadPairHalf } from './dead-reads';
 import { type DisasmInstr, parseDisasm as parseSharedDisasm, parseMem as parseSharedMem, sliceSymbol } from './disasm';
@@ -123,6 +129,7 @@ import {
 } from './frontend';
 import { gasIntLiteral } from './gas-int';
 import { type HighHalfInfo, makeHighHalves } from './high-half';
+import { declaredPointerAt, declaredPointerOf } from './indirect-callee';
 import {
   type HoistedDispatch,
   type IdiomLeft,
@@ -203,7 +210,12 @@ const isCtrLoop = (ins: Instr) => ins.mnemonic === 'bdnz' && ins.target !== unde
 const isXfer = (ins: Instr) => isReturn(ins) || isUncond(ins) || isCond(ins) || isCondReturn(ins) || isCtrLoop(ins);
 // `bl` is a CALL (mid-block, control returns), not a block transfer, so it is modelled but not in
 // isXfer. Every other `b*` mnemonic is a branch we can lower iff it is one of these forms.
-const isModeledBranch = (ins: Instr) => isXfer(ins) || ins.mnemonic === 'bl';
+const isModeledBranch = (ins: Instr) => isXfer(ins) || isCall(ins);
+/** A call: `bl` to a symbol, or `bctrl` / `blrl` through the address an `mtctr` / `mtlr` put in CTR /
+ *  LR. Each writes the link register and returns to the next instruction. */
+const isCall = (ins: Instr) => ins.mnemonic === 'bl' || ins.mnemonic === 'bctrl' || ins.mnemonic === 'blrl';
+/** The move into the special register an indirect call goes through (`isCall`). */
+const INDIRECT_SOURCE: Readonly<Record<string, string>> = { bctrl: 'mtctr', blrl: 'mtlr' };
 
 const isReg = (s: string | undefined): s is string => /^r\d+$/.test(s ?? '');
 
@@ -1056,11 +1068,11 @@ function linkRegisterProof(
       const [d, s] = ins.ops;
       if (
         record &&
-        ((mn === 'mflr' && lr?.mnemonic === 'bl') || ((isReturn(ins) || isCondReturn(ins)) && lr !== null))
+        ((mn === 'mflr' && lr !== null && isCall(lr)) || ((isReturn(ins) || isCondReturn(ins)) && lr !== null))
       ) {
         at.set(ins, lr!);
       }
-      if (mn === 'bl') {
+      if (isCall(ins)) {
         const routine = saveRoutineOf(target, ins);
         lr = ins;
         if (routine) {
@@ -1303,7 +1315,9 @@ function measurePpcFrame({
   fail: FrontendRefusal;
 }): { area: FrameRange; size: number; outgoingEnd: number; conversionPairs: readonly number[] } | null {
   const code = blocks.flatMap((b) => [...b.body, ...(b.branch ? [b.branch] : [])]);
-  const bls = blocks.flatMap((b) => b.body).filter((ins) => ins.mnemonic === 'bl' && !saveRoutineOf(target, ins));
+  // the calls, an indirect one (`bctrl`, `blrl`) read as one nothing declares: its type is proven
+  // only once the lift reads where its address came from
+  const bls = blocks.flatMap((b) => b.body).filter((ins) => isCall(ins) && !saveRoutineOf(target, ins));
   const frameReg = target.registerSaveRoutines?.frameReg;
   const r1Mem = (ins: Instr) => {
     const last = ins.ops[ins.ops.length - 1] ?? '';
@@ -1474,6 +1488,7 @@ const PPC_CALL_LOWERING = {
   stackArgs: false,
   voidReturn: false,
   argRegisterBoundsArity: false,
+  provesIndirectArity: true,
 } as const;
 
 /** This frontend's refusal, for the shared code that refuses on its behalf. */
@@ -1505,9 +1520,7 @@ function liftPrelude(
       } // recovered switch dispatch
       throw new PpcUnsupportedError(
         `cannot lift '${name}': unmodelled control transfer '${ins.mnemonic}' at 0x${ins.addr.toString(16)} ` +
-          (ins.mnemonic === 'blrl' || ins.mnemonic === 'bctrl'
-            ? `(an indirect call — a virtual dispatch or a call through a pointer — is not yet supported)`
-            : `(CTR-counted loop or indirect branch — mwcc -O4 loop unrolling is not yet supported)`),
+          `(CTR-counted loop or indirect branch — mwcc -O4 loop unrolling is not yet supported)`,
       );
     }
   }
@@ -1749,13 +1762,48 @@ function liftOnce(
     ),
   );
   const restoresFpr = (ins: Instr) => ins.mnemonic === 'lfd' && fprSaveOperands.has(`${ins.ops[0]} ${ins.ops[1]}`);
+  // THE DECLARED POINTER A `bctrl` / `blrl` CALLS, read off its instructions for the precision
+  // pre-pass below, which runs before any value exists to read it off (`indirectCallee` reads it off
+  // the address's SSA provenance, frontend/indirect-callee.ts). Only the narrowest shape: in the
+  // call's block, with no call between, the `mtctr` / `mtlr` of a register the block last wrote with
+  // a `lwz` relocated against an object at an addend where the context declares a function pointer
+  // (`declaredPointerAt`: `lwz r12,gD@sda21(r13)`, `lis r4,gS@ha; lwz r12,gS+8@l(r4)`).
+  // `indirectCallee` holds the lift to it: a call this reads a pointer at that the SSA reading does
+  // not prove refuses there.
+  const pointerAt = new Map<Instr, DeclaredPointer>();
+  for (const b of blocks) {
+    for (const [k, ins] of b.body.entries()) {
+      const via = INDIRECT_SOURCE[ins.mnemonic];
+      if (via === undefined) {
+        continue;
+      }
+      const before = b.body.slice(0, k).reverse();
+      const set = before.find((i) => isCall(i) || i.mnemonic === via);
+      const reg = set?.mnemonic === via ? set.ops[0] : undefined;
+      if (reg === undefined || !isReg(reg)) {
+        continue;
+      }
+      const write = before.slice(before.indexOf(set!) + 1).find((i) => i.ops[0] === reg || isCall(i));
+      const reloc = write?.mnemonic === 'lwz' ? write.reloc : undefined;
+      const entry =
+        reloc !== undefined && (reloc.type === 'R_PPC_EMB_SDA21' || reloc.type === 'R_PPC_ADDR16_LO')
+          ? declaredPointerAt(declarations.context, target, reloc.sym, reloc.addend ?? 0)
+          : undefined;
+      if (entry !== undefined) {
+        pointerAt.set(ins, entry);
+      }
+    }
+  }
   // EACH CALL STATES THE PRECISIONS ITS CALLEE'S DECLARATION GIVES ITS FLOATS (frontend/call-plan.ts
-  // `fpuPrecisions`), and destroys the caller-saved FPRs (`callFpAccess`). A save routine is no call.
+  // `fpuPrecisions`), a call through a declared pointer its type's (`pointerAt`), and destroys the
+  // caller-saved FPRs (`callFpAccess`). A save routine is no call.
   const callPrecisions = new Map(
     reached.flatMap((ins) =>
       fpu !== undefined && ins.mnemonic === 'bl' && ins.reloc?.type === 'R_PPC_REL24' && !saveRoutineOf(target, ins)
         ? [[ins, calls.fpuPrecisions(ins.reloc.sym)] as const]
-        : [],
+        : fpu !== undefined && isCall(ins) && ins.mnemonic !== 'bl'
+          ? [[ins, calls.pointerPrecisions(pointerAt.get(ins)?.proto)] as const]
+          : [],
     ),
   );
   const fpAccess = (ins: Instr): FpAccessOf =>
@@ -1956,7 +2004,7 @@ function liftOnce(
           `with no 'mtlr' since — the return address is lost there`,
       );
     }
-    if (by.mnemonic === 'bl') {
+    if (isCall(by)) {
       fail(
         `cannot lift '${name}': the ${at(ins)} may not return through the caller's link register — the ` +
           `${at(by)} overwrote it on some path, and no 'mtlr' put the saved return address back`,
@@ -2020,7 +2068,7 @@ function liftOnce(
     | { kind: 'pool-address'; sym: string; addend: number; at: Instr }
     | { kind: 'int-biased'; hi: Value; lo: Value; addr: number }
     | { kind: 'named-bias'; sym: string; addr: number }
-    | { kind: 'call-clobbered'; addr: number };
+    | { kind: 'call-clobbered'; addr: number; call: string };
   const NON_VALUE_RULES: Record<NonValue['kind'], { refuseAtRead: boolean; mustBeConsumed: boolean }> = {
     'frame-address': { refuseAtRead: true, mustBeConsumed: true },
     restored: { refuseAtRead: true, mustBeConsumed: false },
@@ -2083,7 +2131,7 @@ function liftOnce(
         return fail(
           `cannot lift '${name}': local stack frames not supported — a frame word below r1, or the link ` +
             "register's save word 4 bytes above it, is " +
-            `reloaded past the 'bl' at 0x${nv.addr.toString(16)}, whose callee pushes its frame and saves its ` +
+            `reloaded past the '${nv.call}' at 0x${nv.addr.toString(16)}, whose callee pushes its frame and saves its ` +
             'return address over those words',
         );
     }
@@ -2173,7 +2221,7 @@ function liftOnce(
   );
   /** A CALL CLOBBERS THE FRAME WORDS BELOW r1 and the word 4 bytes above it: the callee's `stwu`
    *  pushes its frame over the first, and it saves the link register to the second. No compiler
-   *  keeps a value there across a call; each such word holds `call-clobbered` past the `bl`, and a
+   *  keeps a value there across a call; each such word holds `call-clobbered` past the call, and a
    *  reload of it refuses (`callClobbered`). */
   const callClobbers = (ins: Instr, bi: number): void => {
     const depth = r1At.get(ins);
@@ -2183,11 +2231,14 @@ function liftOnce(
     for (const off of r1Words) {
       if (off < depth || off === depth + 4) {
         const v = mkValue(T.unk(32));
-        nonValues.set(v, { kind: 'call-clobbered', addr: ins.addr });
+        nonValues.set(v, { kind: 'call-clobbered', addr: ins.addr, call: ins.mnemonic });
         writeVar(stackSlotKey(off), bi, v);
       }
     }
   };
+  /** What CTR holds past each call, by the call that destroyed it: no value, and a `bdnz` counting
+   *  it down refuses. */
+  const ctrDestroyedBy = new Map<Value, Instr>();
   /** Refuses a reload of a slot that holds what a call clobbered on some path (`callClobbers`). */
   const callClobbered = (off: number, bi: number): void => {
     const clobbered = (v: Value) => nonValueOf(v, 'call-clobbered') !== undefined;
@@ -3395,6 +3446,59 @@ function liftOnce(
       return def?.opcode === 'const' ? (def.attrs.value as number) : undefined;
     };
 
+    /** THE ADDRESS A `bctrl` / `blrl` CALLS: what the `mtctr` / `mtlr` ahead of it in its block put in
+     *  CTR / LR, with no call between (a call destroys both, so one set elsewhere is no address this
+     *  reads), and the declared pointer it was loaded from where one is proven
+     *  (frontend/indirect-callee.ts). A C++ VIRTUAL DISPATCH — in a C++ unit (`target.dialect`, which an
+     *  `extern "C"` or dtk `fn_` name in it does not leave) or a function the compiler mangled, the
+     *  address a word loaded from the vtable pointer loaded from the very object the call is handed in
+     *  r3 as `this` (`lwz r12,V(r3); lwz r12,K(r12)`) — declines: the slot's type is the class's
+     *  vtable layout, which nothing here models. A member pointer reached through a loaded pointer
+     *  (`gQ->fn(7)`, `(*gPP)(7)`) is no vtable slot, and goes on as any call through a register. */
+    const indirectCallee = (ins: Instr): IndirectCallee => {
+      const body = blocks[bi].body;
+      const via = INDIRECT_SOURCE[ins.mnemonic];
+      const set = body
+        .slice(0, body.indexOf(ins))
+        .reverse()
+        .find((i) => isCall(i) || i.mnemonic === via);
+      if (set?.mnemonic !== via || !isReg(set.ops[0])) {
+        throw new PpcUnsupportedError(
+          `cannot lift '${name}': the '${ins.mnemonic}' at 0x${ins.addr.toString(16)} calls through ` +
+            `${via === 'mtctr' ? 'CTR' : 'LR'}, which no '${via}' in its block set since the last call`,
+        );
+      }
+      const address = readReg(via === 'mtctr' ? 'ctr' : 'lr', bi);
+      const declared = declaredPointerOf(ssa.irBlocks, address, declarations.context, target, {
+        paramReg: ssa.paramReg,
+        name,
+        own: ownFp?.proves === true ? ownFp.proto : undefined,
+      });
+      // the precision pre-pass read this call's floats off the pointer it saw loaded (`pointerAt`)
+      const early = pointerAt.get(ins);
+      if (early !== undefined && (declared === undefined || JSON.stringify(early) !== JSON.stringify(declared))) {
+        throw new PpcUnsupportedError(
+          `cannot lift '${name}': the '${ins.mnemonic}' at 0x${ins.addr.toString(16)} calls a word its block loads ` +
+            `from an object declared '${early.spelling}', which the address it calls is not proven to be — the precisions ` +
+            'its floats were read at are not the ones it is lifted with',
+        );
+      }
+      if (declared === undefined && (target.dialect === 'c++' || demangledName(name) !== null)) {
+        const defOf = (v: Value) => ssa.irBlocks.flatMap((b) => b.ops).find((o) => o.results.includes(v));
+        const slot = defOf(address);
+        const vptr = slot?.opcode === 'load' ? defOf(slot.operands[0]) : undefined;
+        // the object the vtable pointer is loaded from is the one handed to the call as `this`, in r3
+        if (vptr?.opcode === 'load' && ssa.holdsValue('r3', bi, (v) => v === vptr.operands[0])) {
+          throw new PpcUnsupportedError(
+            `cannot lift '${name}': the '${ins.mnemonic}' at 0x${ins.addr.toString(16)} is a C++ virtual dispatch — ` +
+              'it calls a word loaded from a word loaded from an object, a slot of its vtable, whose type is the ' +
+              "class's layout, which is not modelled",
+          );
+        }
+      }
+      return { address, reg: set.ops[0], ...(declared === undefined ? {} : { declared }) };
+    };
+
     const decode = (ins: Instr) => {
       decoding = ins;
       const [d, s, t] = ins.ops;
@@ -3483,25 +3587,41 @@ function liftOnce(
         // callee symbol comes from the relocation (ins.reloc), and the caller-saved set is recorded
         // as destroyed (`calls.lower`) — a read of one past here names bytes the callee overwrote,
         // and it has a reaching definition all the same.
+        // `bctrl` / `blrl`: a call through the address an `mtctr` / `mtlr` put in CTR / LR
+        // (`indirectCallee`), lowered as `bl` is, through the pointer's declared type where one is
+        // proven (frontend/indirect-callee.ts) and otherwise at a proven arity
+        // (`CallLowering.provesIndirectArity`).
+        case 'bctrl':
+        case 'blrl':
         case 'bl': {
-          relocTaken = ins.reloc?.type === 'R_PPC_REL24';
-          const routine = saveRoutineOf(target, ins);
-          if (routine) {
-            saveRoutine(ins, routine);
-            break;
+          let callee: string | IndirectCallee;
+          if (mnem === 'bl') {
+            relocTaken = ins.reloc?.type === 'R_PPC_REL24';
+            const routine = saveRoutineOf(target, ins);
+            if (routine) {
+              saveRoutine(ins, routine);
+              break;
+            }
+            // A `bl` no relocation names is a call the assembler resolved to an offset in this
+            // section — into this function's own body, or to a neighbour — and has no name to call.
+            if (ins.reloc?.type !== 'R_PPC_REL24') {
+              throw new PpcUnsupportedError(
+                `cannot lift '${name}': the 'bl' at 0x${ins.addr.toString(16)} has no callee symbol — no ` +
+                  `R_PPC_REL24 relocation names it, so it calls an offset in this section, which has no name to call it by`,
+              );
+            }
+            callee = ins.reloc.sym;
+          } else {
+            callee = indirectCallee(ins);
           }
-          // A `bl` no relocation names is a call the assembler resolved to an offset in this
-          // section — into this function's own body, or to a neighbour — and has no name to call.
-          if (ins.reloc?.type !== 'R_PPC_REL24') {
-            throw new PpcUnsupportedError(
-              `cannot lift '${name}': the 'bl' at 0x${ins.addr.toString(16)} has no callee symbol — no ` +
-                `R_PPC_REL24 relocation names it, so it calls an offset in this section, which has no name to call it by`,
-            );
-          }
-          const sym = ins.reloc.sym;
+          const sym = typeof callee === 'string' ? callee : `the pointer in ${callee.reg}`;
           callClobbers(ins, bi);
+          // CTR is caller-saved: past the call it holds what the callee left there (`bdnz`)
+          const destroyed = mkValue(T.unk(32));
+          ctrDestroyedBy.set(destroyed, ins);
+          writeVar('ctr', bi, destroyed);
           calls.lower({
-            callee: sym,
+            callee,
             ssa,
             bi,
             read,
@@ -3563,7 +3683,7 @@ function liftOnce(
                   (r1At.get(ins) !== -frame.size || frame.outgoingEnd > frame.area.from)
                 ) {
                   fail(
-                    `cannot lift '${name}': outgoing stack arguments not modelled — nothing declares '${sym}', called at ` +
+                    `cannot lift '${name}': outgoing stack arguments not modelled — nothing declares ${typeof callee === 'string' ? `'${sym}'` : sym}, called at ` +
                       `0x${ins.addr.toString(16)} with ${argc} argument registers filled, so whether it takes stack words ` +
                       `is unknown, and this compiler's local area starts past them`,
                   );
@@ -3587,7 +3707,7 @@ function liftOnce(
                 if (passed !== undefined) {
                   const slot = valueSlots.get(passed)!;
                   throw new PpcUnsupportedError(
-                    `cannot lift '${name}': outgoing stack arguments not modelled — the undeclared call to '${sym}' at ` +
+                    `cannot lift '${name}': outgoing stack arguments not modelled — the undeclared call to ${typeof callee === 'string' ? `'${sym}'` : sym} at ` +
                       `0x${ins.addr.toString(16)} fills ${argc} argument registers, and the value ` +
                       `stored to '${slot.mem}' at 0x${slot.addr.toString(16)} reaches it in the callee's ` +
                       `parameter area, where an argument past the registers travels`,
@@ -3636,8 +3756,16 @@ function liftOnce(
           write(d, lr);
           break;
         }
-        case 'mtlr':
+        // …and `mtlr rS` ahead of a `blrl` in its block, with no call between, puts the address that
+        // call goes through in LR (`indirectCallee`)
+        case 'mtlr': {
+          const body = blocks[bi].body;
+          const next = body.slice(body.indexOf(ins) + 1).find((i) => isCall(i) || i.mnemonic === 'mtlr');
+          if (next?.mnemonic === 'blrl') {
+            writeVar('lr', bi, read(d));
+          }
           break;
+        }
         // `mtctr rS` initialises the CTR loop counter — track it as the `ctr` pseudo-register so
         // the `bdnz` back-branch reads/decrements it. (A recovered switch dispatch's mtctr block is
         // elided; a leftover mtctr is inert if nothing reads `ctr`.) `mfctr` (CTR→GPR, rare) stays
@@ -4510,13 +4638,22 @@ function liftOnce(
         }
       }
       for (const n of body) {
-        const bad = blocks[n].body.find((i) => i.mnemonic === 'bl' || i.mnemonic === 'bctrl' || i.mnemonic === 'mtctr');
+        const bad = blocks[n].body.find((i) => isCall(i) || i.mnemonic === 'mtctr');
         if (bad) {
           throw new PpcUnsupportedError(
             `cannot lift '${name}': CTR loop body contains '${bad.mnemonic}' at 0x${bad.addr.toString(16)} ` +
               `which clobbers CTR (loop trip count not recoverable)`,
           );
         }
+      }
+      // ...and a call before the loop, with no `mtctr` after it, leaves the count no value either
+      const destroyed = [...ctrDestroyedBy].find(([v]) => ssa.hasReachingDef('ctr', bi, (d) => d === v));
+      if (destroyed !== undefined) {
+        const call = destroyed[1];
+        throw new PpcUnsupportedError(
+          `cannot lift '${name}': 'bdnz' at 0x${br.addr.toString(16)} counts down the CTR the '${call.mnemonic}' ` +
+            `at 0x${call.addr.toString(16)} destroyed, with no 'mtctr' between (CTR loop count not recoverable)`,
+        );
       }
       const dec = mkValue(T.unk(32));
       ops.push(mkOp('sub', { operands: [readReg('ctr', bi), constVal(1)], results: [dec] }));

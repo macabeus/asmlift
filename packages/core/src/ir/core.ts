@@ -388,6 +388,14 @@ export const FLOATS_ATTR = 'floats';
  *  `raise/floathelpers.ts` fits a float to it ({@link FITTED_FLOATS}). */
 export const UNDECLARED_CALLEE = 'undeclared';
 
+/** The `call` attribute of L1 on an INDIRECT call through a pointer whose type a declaration states
+ *  (frontend/call-plan.ts `IndirectCallee.declared`): the pointer type as C spells it. The call was
+ *  planned as that type's prototype says, and C calls it through a cast to it (l3/ast.ts `pointerType`). */
+export const POINTER_TYPE = 'pointerType';
+/** …and the parameter types that pointer type declares, where it states a list ({@link POINTER_TYPE}),
+ *  as a JSON array of spellings: an attribute holds no list of strings */
+export const POINTER_PARAMS = 'pointerParams';
+
 /** The `call` attribute `raise/floathelpers.ts` sets on an {@link UNDECLARED_CALLEE} call it hands a
  *  `float` parameter ({@link FLOATS_ATTR}) or whose result it reads as a `float` (`floatReturn`):
  *  those are the bytes of a declared `float`, where an implicit declaration would promote the
