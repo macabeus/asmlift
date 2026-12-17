@@ -1266,6 +1266,38 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
     implementedIn: STRUCTURE,
     seeAlso: ['fresh-merge'],
   },
+  'top-test': {
+    title: 'Guarded loop spelled as a `for`',
+    summary: 'an `if` around a `do-while` that tests the same thing is written as one `for`',
+    detail:
+      'A loop whose test sits at the bottom, entered through an `if` that makes the same test on the values ' +
+      'the loop starts from, is written by default as `if (test) { do { … } while (test); }`. This writes it ' +
+      'as `for (i = init; test; i++) { … }` instead, the `if` read as the first test of the `for`. Only a loop ' +
+      'entered through that one `if`, whose last block does nothing but step its counter and test it, is ' +
+      'written this way, so the loop runs the same number of times and leaves the counter holding the same ' +
+      'value.',
+    compilerBehavior:
+      'agbcc, gcc 2.7.2, KMC GCC and CodeWarrior (mwcc) lay both spellings out as a test, the body and a test ' +
+      'at the bottom, but where the test reads memory (a bound behind a pointer, a global) or the loop counts ' +
+      'up to a parameter, the two compile to different instructions. IDO compiles both spellings alike, so it ' +
+      'is never offered this.',
+    offeredWhen: {
+      when: 'Structuring this lift without it wrote an `if` around a `do-while` whose test the `if` repeats.',
+      decidedBy: { symbol: 'STRUCTURE_VARIATIONS', file: RANK_VARIATIONS },
+    },
+    example: {
+      compiler: 'agbcc',
+      unit:
+        'struct E { u16 a; u16 b; }; struct S { u16 n; u16 lo; struct E *e; }; extern struct S *gS;\n' +
+        's32 example(s32 x) { u32 i; @ }',
+      before:
+        'i = gS->lo; if (i < gS->n) { do { if (gS->e[i].a == x) return gS->e[i].b; i++; } while (i < gS->n); } return -1;',
+      after: 'for (i = gS->lo; i < gS->n; i++) { if (gS->e[i].a == x) return gS->e[i].b; } return -1;',
+      note: 'the bound is read behind a pointer at the top of every trip in the `for`, and at the bottom in the `do-while`',
+    },
+    implementedIn: STRUCTURE,
+    seeAlso: ['for-continue'],
+  },
 
   // ── respell ─────────────────────────────────────────────────────────────────────────────────
   unmerge: {

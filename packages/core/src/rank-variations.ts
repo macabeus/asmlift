@@ -106,7 +106,8 @@ export interface StructureVariation {
     | 'forContinue'
     | 'forSteps'
     | 'caseGoto'
-    | 'loopInArg';
+    | 'loopInArg'
+    | 'topTest';
   name: VariationName;
   options: (on: boolean) => Parameters<typeof structureChecked>[1];
   /** The READ-TRACKED variations: this one is the tracked option named here
@@ -116,7 +117,13 @@ export interface StructureVariation {
   tracked?: TrackedOption;
   sharedGate?: (sharedLift: Fn, defs: Map<Value, Op>) => boolean;
   perLiftGate?: (fn: Fn) => boolean;
-  offWitness?: 'onTailFallerKept' | 'onForOffered' | 'onForStepsOffered' | 'onCaseCopied' | 'onLoopInitCopied';
+  offWitness?:
+    | 'onTailFallerKept'
+    | 'onForOffered'
+    | 'onForStepsOffered'
+    | 'onCaseCopied'
+    | 'onLoopInitCopied'
+    | 'onTopTestOffered';
   beside?: StructureVariation['flag'];
   strip: boolean;
 }
@@ -566,6 +573,28 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
     name: 'loop-in-arg',
     options: (on) => ({ adoptLoopInitNames: on }),
     offWitness: 'onLoopInitCopied',
+    strip: true,
+  },
+  // `/top-test` — A GUARDED MULTI-BLOCK LOOP AS THE `for` ITS GUARD AND LATCH ARE (structure.ts
+  // `readGuardedLoopsAsFor`, `readsAsTopTested`, `forPlanAt`). The default reads a guard into a loop
+  // whose test sits at its latch as `if (c) { do { .. } while (c); }`; on a compiler where a
+  // top-tested loop compiles to other code than that (`topTestedLoopsDiffer`: agbcc, gcc 2.7.2, KMC,
+  // mwcc, and not IDO, which compiles every probed pair alike), this reads the guard as the `for`'s
+  // own first test and spells `for (i = init; c; i++)`. Neither wins everywhere: kleod's
+  // `sub_08014184` recompiles from the `while` its source wrote (16 objdump lines off as the guarded
+  // `do-while`), while pokeemerald's `StringLength` and 55 synthetic rows match from the `do-while`.
+  // So the differ referees it per row.
+  //
+  // Gated EXACTLY, by its OFF sibling's structuring (`offWitness`): the option changes only a loop
+  // `readsAsTopTested` admits, and the OFF sibling reports meeting one (`onTopTestOffered`). A loop it
+  // admits that `forPlanAt` then refuses declines the setting loud. In the strip closure, and reset
+  // by `assertDefaultAccepts`: the `while (1)` reading it hands the loop to can structure a function
+  // the default refuses.
+  {
+    flag: 'topTest',
+    name: 'top-test',
+    options: (on) => ({ readGuardedLoopsAsFor: on }),
+    offWitness: 'onTopTestOffered',
     strip: true,
   },
 ];

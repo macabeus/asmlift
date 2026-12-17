@@ -18,6 +18,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     deletesRedundantStores: true,
     // ControlFlowBehaviors
     coalesceLoopInit: false,
+    topTestedLoopsDiffer: true,
     preserveDivergentBranchSense: true,
     orderArgCopiesByWriteOrder: true,
     hoistsSingleSetArm: true,
@@ -124,6 +125,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     buildsLocalBoundApart: true,
     // ControlFlowBehaviors
     coalesceLoopInit: true,
+    topTestedLoopsDiffer: true,
     preserveDivergentBranchSense: true,
     orderArgCopiesByWriteOrder: true,
     switchRequiresFrontLoadedTests: true,
@@ -164,6 +166,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     keepsInvariantReadsBesideStores: true,
     // ControlFlowBehaviors
     coalesceLoopInit: false,
+    topTestedLoopsDiffer: true,
     preserveDivergentBranchSense: true,
     orderArgCopiesByWriteOrder: true,
     switchBoundCase: 'either',
@@ -205,6 +208,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     keepsInvariantReadsBesideStores: true,
     // ControlFlowBehaviors
     coalesceLoopInit: false,
+    topTestedLoopsDiffer: true,
     preserveDivergentBranchSense: true,
     orderArgCopiesByWriteOrder: true,
     switchBoundCase: 'either',
@@ -246,6 +250,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     keepsInvariantReadsBesideStores: true,
     // ControlFlowBehaviors
     coalesceLoopInit: false,
+    topTestedLoopsDiffer: true,
     preserveDivergentBranchSense: true,
     orderArgCopiesByWriteOrder: true,
     switchBoundCase: 'either',

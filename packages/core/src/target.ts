@@ -516,6 +516,16 @@ export interface ControlFlowBehaviors {
   // copy to a fresh local. IDO -O2 and KMC GCC -O2 reuse the arg register (true); agbcc
   // allocates fresh (false).
   coalesceLoopInit?: boolean;
+  // A counted loop written top-tested (`for (i = lo; i < p->n; i++)`, `while`) compiles to other code
+  // than the same loop written as a guarded `do-while` (`if (lo < p->n) do { .. } while (++i < p->n);`),
+  // so the structurer may offer the top-tested reading of a guarded loop (structure.ts
+  // `readGuardedLoopsAsFor`, rank.ts `/top-test`). COMPILED, four shapes, for against guarded
+  // do-while, objdump lines between the pair: a pointer-member bound with a multi-block body differs
+  // on agbcc (10), KMC (10), gcc 2.7.2 (14) and mwcc_242_81 (25); a global bound differs on gcc 2.7.2
+  // (3) and mwcc (45); a parameter bound on agbcc (26) and mwcc (47). IDO 7.1 compiles all four
+  // pairs byte-identical, and leaves it off: the variation would add candidates the differ cannot
+  // tell apart. Absent ⇒ false.
+  topTestedLoopsDiffer?: boolean;
   // Divergent-if (both arms terminate, no join): reproduce the source branch DIRECTION by
   // emitting the forward-branch-on-negated-condition (taken arm as `else`). IDO/MIPS preserves
   // source direction so this must be on to be byte-exact; agbcc/GCC canonicalize either way so
@@ -2006,6 +2016,8 @@ export const ARMV4T_AGBCC: TargetDescription = {
     // at `-O1` and `-O2`; cleared at `-O0` (`deletesRedundantStoresAt`)
     deletesRedundantStores: true,
     coalesceLoopInit: false,
+    // COMPILED: the for / guarded do-while pairs at the field
+    topTestedLoopsDiffer: true,
     preserveDivergentBranchSense: true,
     orderArgCopiesByWriteOrder: true,
     nearBaseSpan: 255,
@@ -2388,6 +2400,8 @@ export const MIPS_GCC: TargetDescription = {
     // (`leavesNoUnreadFloatReturnWriteAt`)
     leavesNoUnreadFloatReturnWrite: true,
     coalesceLoopInit: true,
+    // COMPILED on both toolchains this description serves: the for / guarded do-while pairs at the field
+    topTestedLoopsDiffer: true,
     preserveDivergentBranchSense: true,
     orderArgCopiesByWriteOrder: true,
     // DECLARED ON A PAIR FROM EACH TOOLCHAIN THIS DESCRIPTION SERVES, never inherited from agbcc's
@@ -2560,6 +2574,8 @@ export const PPC_MWCC: TargetDescription = {
     // `u32` and `s32 *` parameter each fail to compile, and each compiles once cast (see the field).
     strictPointerConversions: true,
     coalesceLoopInit: false,
+    // COMPILED on mwcc_242_81: the for / guarded do-while pairs at the field
+    topTestedLoopsDiffer: true,
     preserveDivergentBranchSense: true,
     orderArgCopiesByWriteOrder: true,
     // MEASURED — one load of `p[1]` for every local spelling of the pair at the field, the value

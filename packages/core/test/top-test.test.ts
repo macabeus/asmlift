@@ -18,6 +18,7 @@ import { verify } from '../src/ir/verify';
 import { readabilityRewrites } from '../src/pipeline';
 import { recoverTypes } from '../src/raise/recover';
 import { StructureError, structure } from '../src/structure/structure';
+import { ARMV4T_AGBCC, MIPS_GCC, MIPS_IDO, PPC_MWCC, structureOptionsFor } from '../src/target';
 import { irAgreement } from './helpers';
 
 const SEEDS = Array.from({ length: 2000 }, (_, i) => i + 1);
@@ -216,4 +217,16 @@ test('an effect between the guard’s read of the bound and its test keeps the g
   expect(on.offered).toBe(0);
   expect(on.src).toContain('do {');
   expect(on.src).not.toContain('for (');
+});
+
+test('the gate: offered on agbcc, gcc 2.7.2 and KMC, and mwcc, not on IDO', () => {
+  expect(structureOptionsFor(ARMV4T_AGBCC, false).topTestedLoopsDiffer).toBe(true);
+  expect(structureOptionsFor(MIPS_GCC, false).topTestedLoopsDiffer).toBe(true);
+  expect(structureOptionsFor(PPC_MWCC, false).topTestedLoopsDiffer).toBe(true);
+  expect(structureOptionsFor(MIPS_IDO, false).topTestedLoopsDiffer).toBeUndefined();
+  // IDO's options leave the reading inert on the agbcc-shaped fixture
+  const ido = structureOptionsFor(MIPS_IDO, false);
+  const on = lifted(paramBound(), { ...ido, readGuardedLoopsAsFor: true });
+  expect(on.offered).toBe(0);
+  expect(on.src).toContain('do {');
 });
