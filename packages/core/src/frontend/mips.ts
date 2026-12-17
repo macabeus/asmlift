@@ -3452,7 +3452,9 @@ function liftOnce(
      *  hand over whole and unrelocated (`readConstant`), a precision or a value no literal spells
      *  (`constantLiteral`). A Splat tree's read-only entry is read the same way where it is the file's
      *  own (`splatFloats`, frontend/splat.ts `splatReadOnlyFloats`), by its name, whole or up to
-     *  zero padding nothing here reads (`readsOnlyWithin`). */
+     *  zero padding nothing here reads (`readsOnlyWithin`), where every use of the name here but its
+     *  `%hi` is a load (`splatEntryEscapes`: an address formed with `addiu` may be stored through or
+     *  handed to a callee). */
     /** `readAnonymousConstant`'s answer, refused where the entry is an object the object writes or
      *  takes the address of (`readOnlyEntryEscapes`). */
     const anonymousLiteral = (ad: AsmData, ins: Instr, sym: string, off: number, bytes: 4 | 8) => {
@@ -3474,6 +3476,32 @@ function liftOnce(
             parseMem(o.ops[1] ?? '').off >= 0 &&
             parseMem(o.ops[1] ?? '').off + FP_MEMORY[o.mnemonic].bytes <= bytes),
       );
+    /** The first instruction here that names `sym` by other than its `%hi` and is no load: a store
+     *  through the name, or an address formed from it (`addiu a0,v0,%lo(D)`) that a store or a callee
+     *  may write through. A Splat entry has no other readers or writers in the tree
+     *  (`splatReadOnlyFloats`), so these are all its uses: the object's `readOnlyEntryEscapes`
+     *  without the relocations of other functions. */
+    const splatEntryEscapes = (sym: string) => {
+      const o = instrs.find(
+        (i) => i.reloc?.sym === sym && i.reloc.type !== 'R_MIPS_HI16' && !MIPS_FRAME_LOAD.test(i.mnemonic),
+      );
+      if (o === undefined) {
+        return undefined;
+      }
+      const at = `'${o.mnemonic}' at 0x${o.addr.toString(16)}`;
+      return MIPS_STORE.test(o.mnemonic)
+        ? `is written by the ${at}`
+        : `may be reached through the address the ${at} forms`;
+    };
+    /** A Splat entry's bits for a load at byte `off` of `bytes`, or the reason it is no literal. */
+    const splatLiteral = (sym: string, off: number, bytes: 4 | 8): ConstantBits => {
+      const escapes = splatEntryEscapes(sym);
+      return escapes !== undefined
+        ? { refused: `${escapes}, so it is an object and not a literal` }
+        : off !== 0
+          ? { refused: `is read at byte ${off}, not whole — a literal is read whole` }
+          : readSplatFloat(splatFloats!.get(sym)!, bytes, readsOnlyWithin(sym, bytes));
+    };
     const rodataLiteral = (
       ins: Instr,
       g: { base: Value; off: number },
@@ -3486,9 +3514,7 @@ function liftOnce(
       }
       const sym = def.attrs.sym as string;
       const read: ConstantBits | undefined = splatFloats?.has(sym)
-        ? g.off === 0
-          ? readSplatFloat(splatFloats.get(sym)!, bytes, readsOnlyWithin(sym, bytes))
-          : { refused: `is read at byte ${g.off}, not whole — a literal is read whole` }
+        ? splatLiteral(sym, g.off, bytes)
         : asmData === undefined || splat
           ? undefined
           : anonymousLiteral(asmData, ins, sym, g.off, bytes);

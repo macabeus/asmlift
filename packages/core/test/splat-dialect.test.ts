@@ -349,6 +349,58 @@ enddlabel RO_FLT_80010000`;
       );
     expect(() => decompile('lit', readsPast, MIPS_IDO, proto('float', ['float']))).toThrow(refusal);
   });
+
+  // AN ENTRY WHOSE ADDRESS THE FUNCTION FORMS IS AN OBJECT: a store through that address, or a callee
+  // handed it, may change the bytes before the load, so every use of the name but its `%hi` must be a
+  // load (the Splat side of the object's `readOnlyEntryEscapes`). Hand-built: no af, mp3 or sbk2
+  // function forms the address of a float entry it loads.
+  test('an entry whose address the function forms, stored through or passed to a callee, refuses', () => {
+    const formed = (body: string) => `${lateFloat}
+
+.section .text
+
+glabel lit
+    /* 100 80000100 3C028001 */  lui        $v0, %hi(RO_FLT_80010000)
+${body}
+    /* 10C 8000010C 3C018001 */  lui        $at, %hi(RO_FLT_80010000)
+    /* 110 80000110 C4200000 */  lwc1       $fv0, %lo(RO_FLT_80010000)($at)
+    /* 114 80000114 03E00008 */  jr         $ra
+    /* 118 80000118 00000000 */   nop
+endlabel lit
+`;
+    const stored = formed(
+      '    /* 104 80000104 24420000 */  addiu      $v0, $v0, %lo(RO_FLT_80010000)\n' +
+        '    /* 108 80000108 E44C0000 */  swc1       $fa0, 0x0($v0)',
+    );
+    const passed = `${lateFloat}
+
+.section .text
+
+glabel lit
+    /* 0F8 800000F8 27BDFFE8 */  addiu      $sp, $sp, -0x18
+    /* 0FC 800000FC AFBF0010 */  sw         $ra, 0x10($sp)
+    /* 100 80000100 3C028001 */  lui        $v0, %hi(RO_FLT_80010000)
+    /* 104 80000104 0C000000 */  jal        func_80000000
+    /* 108 80000108 24440000 */   addiu     $a0, $v0, %lo(RO_FLT_80010000)
+    /* 10C 8000010C 3C018001 */  lui        $at, %hi(RO_FLT_80010000)
+    /* 110 80000110 C4200000 */  lwc1       $fv0, %lo(RO_FLT_80010000)($at)
+    /* 114 80000114 8FBF0010 */  lw         $ra, 0x10($sp)
+    /* 118 80000118 03E00008 */  jr         $ra
+    /* 11C 8000011C 27BD0018 */   addiu     $sp, $sp, 0x18
+endlabel lit
+`;
+    const withCallee = {
+      prototypes: {
+        lit: { returns: 'float', params: ['float'] },
+        func_80000000: { returns: 'void', params: ['void *'] },
+      },
+    };
+    for (const src of [stored, passed]) {
+      expect(() => decompile('lit', src, MIPS_GCC, withCallee)).toThrow(
+        /loads the read-only entry 'RO_FLT_80010000' of this file, which may be reached through the address the 'addiu' at 0x8000010[48] forms, so it is an object and not a literal/,
+      );
+    }
+  });
 });
 
 test('splat: an unpaired %lo (no matching %hi in scope) declines loud, never a fabricated base', () => {
