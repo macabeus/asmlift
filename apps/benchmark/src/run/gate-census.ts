@@ -25,15 +25,16 @@
 // NOT sufficient — `git grep -lE "gates\??: readonly Gate<" packages/core/src` lists the files
 // that do, and carrying the count here instead would be the smallest possible copy of that list.
 // The census also needs a CALLER-SIDE SEAM a process outside core can reach: a MUTABLE RECORD
-// holding the call. Sixteen passes have one — `unmergeJoins` and `jumpToCaseEnds` in `rank-variations.ts`'s `PRE_RESPELL_VARIATIONS`, seven passes in
+// holding the call. Seventeen passes have one — `unmergeJoins`, `jumpToCaseEnds` and
+// `foldPreIncrements` in `rank-variations.ts`'s `PRE_RESPELL_VARIATIONS`, seven passes in
 // `raise/pre-recovery.ts`'s `PRE_RECOVERY_PASSES`: the branch short-circuit fold (this file's
 // `arm-reread` and `shared-value`, one entry per table), `truncload`, `member-arrays`, `narrowlocal`, `paramwidth`, `displaced` and
 // `structs` (the member walks it seats, pass id `member-walks`), the five folds
 // in `raise/pre-structure.ts`'s `PRE_STRUCTURE_FOLDS` (`latchfold`, `trampoline`, `unthread`, `reroll`, `unpre`), whose
 // entries a script outside core swaps and the driver then calls, and `nameOffsetAddresses` and the
 // frame-object audit, whose records stand alone (`OFFSET_NAME_PASS`,
-// `FRAME_OBJECT_AUDIT`) because each has one seat rather than a position in a list. All sixteen
-// have a driver below, seventeen pass ids in all, because the branch fold has one per table. A
+// `FRAME_OBJECT_AUDIT`) because each has one seat rather than a position in a list. All seventeen
+// have a driver below, eighteen pass ids in all, because the branch fold has one per table. A
 // LIST is not what makes a pass censusable; a record is. Being in `raise/` is not the seam either —
 // `raise/retsink.ts` is not in any of them — and a pass reached through a static import binding has
 // none, because the binding is a read-only module-namespace property — measured, not argued:
@@ -64,6 +65,7 @@ import type { Fn } from '@asmlift/core/ir/core';
 import { type CaseEndSite, jumpToCaseEnds } from '@asmlift/core/l3/caseendgoto';
 import type { Gate } from '@asmlift/core/l3/gates';
 import { tallying } from '@asmlift/core/l3/gates';
+import { type PreIncrSite, foldPreIncrements } from '@asmlift/core/l3/preincr';
 import type { UnmergeGates } from '@asmlift/core/l3/unmerge';
 import { unmergeJoins } from '@asmlift/core/l3/unmerge';
 import { declaresVoidReturn } from '@asmlift/core/proto';
@@ -175,6 +177,24 @@ const DRIVERS: Record<string, CensusDriver> = {
       }
       const restore = entry.apply;
       entry.apply = (s) => jumpToCaseEnds(s, w[0] as readonly Gate<CaseEndSite>[]);
+      return () => {
+        entry.apply = restore;
+      };
+    },
+  },
+  preincr: {
+    // l3/preincr.ts's `PREINCR_GATES` — which rule keeps a read-modify-write as its two statements
+    // rather than the pre-update in its use. ONE table, asked once per read-modify-write whose next
+    // statement reads the sum, per structured tree the enumeration respells.
+    tables: ['site'],
+    install: (w) => {
+      // BY NAME, never by index, for the reason the `unmerge` entry gives.
+      const entry = PRE_RESPELL_VARIATIONS.find((p) => p.name === 'preincr');
+      if (!entry) {
+        throw new Error("no PRE_RESPELL_VARIATIONS entry 'preincr' — the pass's caller-side seam moved");
+      }
+      const restore = entry.apply;
+      entry.apply = (s) => foldPreIncrements(s, w[0] as readonly Gate<PreIncrSite>[]);
       return () => {
         entry.apply = restore;
       };

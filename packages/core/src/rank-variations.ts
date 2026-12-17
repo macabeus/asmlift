@@ -37,6 +37,7 @@ import {
   narrowReadDeclarations,
 } from './l3/narrowdecl';
 import { pollGuards, pollReads } from './l3/pollguard';
+import { foldPreIncrements } from './l3/preincr';
 import { splitReturnedMerges } from './l3/retsplit';
 import { breakFinalSwitchReturns } from './l3/switchbreak';
 import { unmergeJoins } from './l3/unmerge';
@@ -763,10 +764,18 @@ export const isShapeReading = (v: string): boolean => SHAPE_READING_NAMES.has(v)
  *  rather than among the stacked members because the rest of the respell set must derive from the
  *  goto tree (an `initfirst` or `sinkinit` over a tree that no longer declares the flag), and here
  *  rather than as a structure variation for the cost l3/caseendgoto.ts's header gives. Each entry applies to
- *  the structured tree on its own, so `/unmerge` and `/case-end-goto` never compose. */
+ *  the structured tree on its own, so `/unmerge` and `/case-end-goto` never compose.
+ *
+ *  `/preincr` (l3/preincr.ts) is the third: a read-modify-write of a memory cell whose new value the
+ *  next statement uses, spelled `if (--g[i].a == 255)`. Here because the respell set must derive from
+ *  the folded tree — its row, `kleod:sub_0801DE44:agbcc`, matches with `/inlineconst` over it — and
+ *  because the node it builds writes memory inside an expression, which every respell variation
+ *  already reads through `exprHasEffect` as it reads a call. It fires on no tree without such a
+ *  site, so it costs nothing elsewhere; where it fires, it adds one respell set. */
 export const PRE_RESPELL_VARIATIONS: typeof STACKED_VARIATIONS = [
   { name: 'unmerge', apply: unmergeJoins },
   { name: 'case-end-goto', apply: jumpToCaseEnds },
+  { name: 'preincr', apply: foldPreIncrements },
 ];
 
 /** The stacked members a candidate applies: the table's two dimensions crossed, a shape choice

@@ -110,6 +110,7 @@ const TOKENS = [
   // respell: the structured tree rewritten
   { name: 'unmerge', variationKind: 'respell' },
   { name: 'case-end-goto', variationKind: 'respell' },
+  { name: 'preincr', variationKind: 'respell' },
   { name: 'argbase', variationKind: 'respell' },
   { name: 'zerosub', variationKind: 'respell' },
   { name: 'ret-split', variationKind: 'respell' },
