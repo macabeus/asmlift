@@ -3563,7 +3563,7 @@ function liftOnce(
         g === null ? undefined : rodataLiteral(ins, { base: g.base, off: highOff }, 8, mixed ? widthType(64) : fpType!);
       if (literal === undefined) {
         throw new FrontendUnsupportedError(
-          `${site(ins)} and the 'lwc1' beside it load the two words of a double from '${ins.reloc?.sym}', which is no literal this reads — a double moved as two words is not modelled`,
+          `${site(ins)} and the 'lwc1' beside it load the two words of a double at '${ins.reloc?.sym}', which is no literal this reads — a double moved as two words is not modelled`,
         );
       }
       write(fpPairKey(ins.ops[0] ?? '')!, literal);

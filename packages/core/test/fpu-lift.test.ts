@@ -2376,7 +2376,7 @@ describe('MIPS: the float loads and stores', () => {
     expect(() =>
       mipsAt('d', W2('0', '4'), MIPS_GCC, { ...proto, asmData: data('00000000 g     O .rodata\t00000008 gk\n') }),
     ).toThrow(
-      /'lwc1' at 0x8 and the 'lwc1' beside it load the two words of a double from '\.rodata', which is no literal/,
+      /'lwc1' at 0x8 and the 'lwc1' beside it load the two words of a double at '\.rodata', which is no literal/,
     );
   });
 
