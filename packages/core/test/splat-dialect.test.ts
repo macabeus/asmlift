@@ -591,11 +591,49 @@ endlabel lit
     const data = (directive: string) =>
       `${elsewhere('0x3f80')}\n.section .data\ndlabel D_80020000\n    /* 1000 80020000 80010000 */ ${directive}\nenddlabel D_80020000\n`;
     expect(() => decompile('lit', data('.word 0x80010000'), MIPS_IDO, proto)).toThrow(
-      /'\.word 0x80010000' builds, which names no symbol/,
+      /an address the '\.data' data spells as a number, which names no symbol/,
     );
     expect(() => decompile('lit', data('.incbin "ptr.bin"'), MIPS_IDO, proto)).toThrow(
-      `the file holds '.incbin "ptr.bin"', whose bytes are not in the text`,
+      `the file holds '.incbin "ptr.bin"', whose bytes this reader does not spell`,
     );
+    // however the data spells the number, an aligned word near the entry is its address; an
+    // expression or `.fill` this reader does not spell makes the file unread
+    for (const directive of [
+      '.half 0x8001, 0',
+      '.byte 0x80, 1, 0, 0',
+      '.float -9.183549615799121e-41',
+      '.space 1, 0x80\n.space 1, 1\n.space 2',
+      '.short 0x8001\n.short 0',
+    ]) {
+      expect(() => decompile('lit', data(directive), MIPS_IDO, proto)).toThrow(/data spells as a number/);
+    }
+    for (const directive of ['.word 0x80010000 + 0', '.word 0x8001 << 16', '.fill 1, 4, 0x80010000']) {
+      expect(() => decompile('lit', data(directive), MIPS_IDO, proto)).toThrow(
+        /whose bytes this reader does not spell/,
+      );
+    }
+    // a word that is no address near the entry, `1.0f`'s bits beside it included, leaves the literal
+    expect(decompile('lit', data('.float 1\n.word 0x3E4CCCCD'), MIPS_IDO, proto).source).toBe(
+      'float lit(float a0) {\n    return a0 * 0.2f;\n}\n',
+    );
+    // an instruction operand spelled as an expression this reader does not evaluate
+    for (const insn of ['swc1       $fa0, 0x8001 << 16', 'swc1       $fa0, 0x40008000+0x40008000']) {
+      expect(() => decompile('lit', elsewhere('', insn), MIPS_IDO, proto)).toThrow(/builds, which names no symbol/);
+    }
+    // a call into data runs bytes no line here decodes
+    expect(() =>
+      decompile(
+        'lit',
+        `${elsewhere('', 'jal        D_80020000')}\n.section .data\ndlabel D_80020000\n    /* 1000 80020000 3C058001 */ .word 0x3C058001\nenddlabel D_80020000\n`,
+        MIPS_IDO,
+        proto,
+      ),
+    ).toThrow(/runs in a data section, which this reader does not decode/);
+    // Splat's whole-file header `.section .text, "ax"` is code, and its labels are no neighbours
+    expect(
+      decompile('lit', elsewhere('0x3f80').replaceAll('.section .text\n', '.section .text, "ax"\n'), MIPS_IDO, proto)
+        .source,
+    ).toBe('float lit(float a0) {\n    return a0 * 0.2f;\n}\n');
     // a prefixed `name :` is a label, not an instruction
     expect(() => decompile('lit', placed('    /* 7EF1C8 80010004 0 */ ron :'), MIPS_IDO, proto)).toThrow(
       /the file holds 'ron :'/,

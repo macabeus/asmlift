@@ -438,16 +438,24 @@ const SPLAT_OWN_DIRECTIVE =
 // A Splat label macro's header, as Splat's `macro.inc` writes it: the label, and the default
 // visibility or size its body spells.
 const SPLAT_MACRO_HEADER = /^\.macro[ \t\r]+(\w+)[ \t\r]+label(?:[ \t\r]*,[ \t\r]*(?:visibility=global|size=1))?$/i;
+// The mark on a section a `.section` flags executable (`"ax"`), which holds code whatever its name.
+const CODE = ' (code)';
 /** Whether a section may hold read-only data at a neighbour's address: one `dataSectionKind` places
  *  as read-only, or one it does not place at all (`.rodata.cst4`) that is no code section. */
 const mayHoldReadOnly = (section: string): boolean => {
   const kind = dataSectionKind(section);
-  return kind === 'rodata' || (kind === undefined && !/^\.text(?:\.|$)/.test(section));
+  return kind === 'rodata' || (kind === undefined && !/^\.text(?:\.|$)/.test(section) && !section.endsWith(CODE));
 };
 /** A number as gas reads one: hex, octal or decimal, signed, in parentheses or shifted right
- *  (spimdisasm's `(0x80010000 >> 16)`), or undefined for any other spelling. */
+ *  (spimdisasm's `(0x80010000 >> 16)`) or masked (`(0x80010698 & 0xFFFF)`), or undefined for any
+ *  other spelling. */
 function gasNumber(text: string): number | undefined {
   const t = text.replace(/[ \t\r]/g, '');
+  const mask = t.match(/^(.+)&(0x[0-9a-f]+|\d+)$/i);
+  if (mask !== null) {
+    const v = gasNumber(mask[1]);
+    return v === undefined ? undefined : Number(BigInt(v) & BigInt(gasNumber(mask[2])!));
+  }
   const shift = t.match(/^(.+)>>(\d+)$/);
   if (shift !== null) {
     const v = gasNumber(shift[1]);
@@ -470,34 +478,179 @@ function gasNumber(text: string): number | undefined {
           : parseInt(m[5], 10);
   return m[1] === '-' ? -v : v;
 }
-/** The address an instruction builds from a number, no symbol named: the upper half a `lui` sets, or
- *  the whole word an `li`/`la` loads; `'unknown'` for a numeric operand spelled past `gasNumber`, and
- *  undefined for any other instruction or an operand that names a symbol. */
-function rawAddress(statement: string): number | 'unknown' | undefined {
-  const m = statement.match(/^(lui|d?li|d?la)[ \t\r]+[^ \t\r,]+[ \t\r]*,[ \t\r]*(.+)$/i);
-  if (m === null) {
-    // any other instruction spelling a number no 16-bit field holds is a macro gas expands with the
-    // number's upper half (`swc1 $f12, 0x80010000` is `lui at, 0x8001` and the store)
-    for (const n of statement.replace(/^\S+/, '').match(/(?<![\w$.])[+-]?(?:0x[0-9a-f]+|0b[01]+|\d+)\b/gi) ?? []) {
-      const v = gasNumber(n);
-      if (v === undefined || v < -0x8000 || v > 0xffff) {
-        return v === undefined ? 'unknown' : v >>> 0;
+// A symbol, plus or minus a number: an operand that names an address, which the neighbour checks read.
+const NAMED = /^[A-Za-z_.$][\w.$]*(?:[ \t\r]*[+-][ \t\r]*(?:0x[0-9a-f]+|\d+))?$/i;
+/** A statement's operands, split at the commas outside parentheses and quotes. */
+function operandsOf(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let quoted = false;
+  let cur = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      quoted = !(c === '"' && text[i - 1] !== '\\');
+    } else if (c === '"') {
+      quoted = true;
+    } else if (c === '(') {
+      depth++;
+    } else if (c === ')') {
+      depth--;
+    } else if (c === ',' && depth === 0) {
+      out.push(asciiTrim(cur));
+      cur = '';
+      continue;
+    }
+    cur += c;
+  }
+  return [...out, asciiTrim(cur)].filter((o) => o !== '');
+}
+/** THE ADDRESSES AN INSTRUCTION BUILDS FROM NUMBERS, no symbol named: the upper half a `lui` sets,
+ *  the word an `li`/`la` loads, a `%hi`/`%lo` of a number, and a number no 16-bit field holds,
+ *  which gas expands with its upper half (`swc1 $f12, 0x80010000` is `lui at, 0x8001` and the
+ *  store); `'unknown'` where an operand is spelled past what this reads (`0x8001 << 16`). */
+function rawAddress(statement: string): number[] | 'unknown' {
+  const m = statement.match(/^(\S+)(?:[ \t\r]+(.*))?$/);
+  const mnemonic = (m?.[1] ?? '').toLowerCase();
+  const out: number[] = [];
+  for (const o of operandsOf(m?.[2] ?? '')) {
+    if (/^\$\w+$/.test(o)) {
+      continue; // a register
+    }
+    const rel = o.match(/^%(hi|lo)\((.*?)\)(?:[ \t\r]*\([ \t\r]*\$\w+[ \t\r]*\))?$/i);
+    if (rel !== null) {
+      if (NAMED.test(asciiTrim(rel[2]))) {
+        continue;
+      }
+      const v = gasNumber(rel[2]);
+      if (v === undefined) {
+        return 'unknown';
+      }
+      out.push(v >>> 0);
+      continue;
+    }
+    const based = o.match(/^(.*?)\([ \t\r]*\$\w+[ \t\r]*\)$/);
+    const n = asciiTrim(based?.[1] ?? o);
+    if (n === '' || NAMED.test(n)) {
+      continue;
+    }
+    const v = gasNumber(n);
+    if (v === undefined) {
+      return 'unknown';
+    }
+    if (mnemonic === 'lui') {
+      out.push((v & 0xffff) * 0x10000);
+    } else if (/^d?l[ia]$/.test(mnemonic) || v < -0x8000 || v > 0xffff) {
+      out.push(v >>> 0);
+    }
+  }
+  return out;
+}
+// The byte width of each data directive that emits numbers or names.
+const DATA_WIDTH: Readonly<Record<string, number>> = {
+  byte: 1,
+  half: 2,
+  hword: 2,
+  short: 2,
+  '2byte': 2,
+  word: 4,
+  '4byte': 4,
+  long: 4,
+  dword: 8,
+  '8byte': 8,
+  quad: 8,
+};
+// In a data stream: a byte of a word the linker writes.
+const LINKED = -1;
+/** THE BYTES A DATA DIRECTIVE EMITS, big-endian, where every operand is a plain number, a name, a
+ *  float or a string: a name's bytes are the linker's (`LINKED`). `'unknown'` for anything else (an
+ *  expression, `.fill`, a `.space` past 64 KiB). */
+function dataBytes(line: string): number[] | 'unknown' {
+  const m = line.match(/^\.(\w+)(?:[ \t\r]+(.*))?$/);
+  const kind = (m?.[1] ?? '').toLowerCase();
+  const ops = operandsOf(m?.[2] ?? '');
+  const width = DATA_WIDTH[kind];
+  const out: number[] = [];
+  if (width !== undefined) {
+    for (const o of ops) {
+      if (NAMED.test(o)) {
+        out.push(...Array<number>(width).fill(LINKED));
+        continue;
+      }
+      const v = gasNumber(o);
+      if (v === undefined || !Number.isSafeInteger(v) || Math.abs(v) >= 2 ** Math.min(8 * width, 53)) {
+        return 'unknown';
+      }
+      let big = BigInt.asUintN(8 * width, BigInt(v));
+      const bytes: number[] = [];
+      for (let k = 0; k < width; k++, big >>= 8n) {
+        bytes.unshift(Number(big & 0xffn));
+      }
+      out.push(...bytes);
+    }
+    return out;
+  }
+  if (kind === 'float' || kind === 'double') {
+    for (const o of ops) {
+      const v = Number(o);
+      if (!/^[+-]?(?:\d|\.\d)/.test(o) || !Number.isFinite(v)) {
+        return 'unknown';
+      }
+      const hex = directiveBits(kind, v);
+      for (let i = 0; i < hex.length; i += 2) {
+        out.push(Number.parseInt(hex.slice(i, i + 2), 16));
       }
     }
-    return undefined;
+    return out;
   }
-  // `%hi(N)` / `%lo(N)` of a number is that number's half; `N($zero)` is N
-  const rel = m[2].match(/^%(hi|lo)\((.*)\)$/i);
-  const operand = (rel?.[2] ?? m[2]).replace(/\([ \t\r]*\$(?:zero|0)[ \t\r]*\)[ \t\r]*$/i, '');
-  if (/[A-Za-z_$%]/.test(operand.replace(/0x[0-9a-f]+|0b[01]+/gi, ''))) {
-    return undefined; // it names a symbol
+  if (/^(?:ascii|asciz|asciiz|string)$/.test(kind)) {
+    for (const o of ops) {
+      const str = o.match(/^"((?:[^"\\]|\\.)*)"$/);
+      if (str === null) {
+        return 'unknown';
+      }
+      const body = str[1].replace(/\\([0-7]{1,3}|x[0-9a-f]{1,2}|.)/gi, (_, e: string) => {
+        const c = /^[0-7]/.test(e)
+          ? Number.parseInt(e, 8) & 0xff
+          : /^x/i.test(e)
+            ? Number.parseInt(e.slice(1), 16)
+            : ({ n: 10, t: 9, r: 13, b: 8, f: 12, '\\': 92, '"': 34, "'": 39 } as Record<string, number>)[e];
+        return c === undefined ? '￿' : String.fromCharCode(c);
+      });
+      if (body.includes('￿') || [...body].some((c) => c.charCodeAt(0) > 0xff)) {
+        return 'unknown';
+      }
+      out.push(...[...body].map((c) => c.charCodeAt(0)), ...(kind === 'ascii' ? [] : [0]));
+    }
+    return out;
   }
-  const v = gasNumber(operand);
-  if (v === undefined) {
-    return 'unknown';
+  if (/^(?:space|skip|zero)$/.test(kind)) {
+    const n = gasNumber(ops[0] ?? '');
+    const fill = ops[1] === undefined ? 0 : gasNumber(ops[1]);
+    if (n === undefined || fill === undefined || ops.length > 2 || n < 0 || n > 0x10000) {
+      return 'unknown';
+    }
+    return Array<number>(n).fill(fill & 0xff);
   }
-  const address = rel !== null ? v >>> 0 : m[1].toLowerCase() === 'lui' ? (v & 0xffff) * 0x10000 : v >>> 0;
-  return address;
+  return 'unknown';
+}
+/** A data section's bytes as this file emits them, from offset 0 of its part of the section, which
+ *  the linker places word-aligned: zero bytes are left out. */
+interface DataStream {
+  off: number;
+  bytes: Map<number, number>;
+}
+/** Whether an aligned word of a data stream spells a number near `vram`: an address of the entry
+ *  that names no symbol. A word the linker writes holds a name, which the neighbour checks read. */
+function streamReaches(stream: DataStream, vram: number): boolean {
+  const words = new Set([...stream.bytes.keys()].map((o) => o - (o % 4)));
+  for (const w of words) {
+    const bytes = [0, 1, 2, 3].map((k) => stream.bytes.get(w + k) ?? 0);
+    if (!bytes.includes(LINKED) && Math.abs(bytes.reduce((a, b) => a * 0x100 + b, 0) - vram) <= 0x10000) {
+      return true;
+    }
+  }
+  return false;
 }
 // A statement naming a symbol only to mark or describe it, never to read or write its bytes.
 const MARKS_SYMBOL = /^(?:dlabel|enddlabel|nonmatching|\.size|\.type|\.globl|\.global)\b/i;
@@ -545,7 +698,9 @@ function readOnlyUsesOutside(
   let guarded = false;
   let opaque: string | undefined;
   const raws: string[] = [];
-  const words: [string, number][] = [];
+  // each data section's bytes, as `dataBytes` spells them, and the symbols data sections define
+  const streams = new Map<string, DataStream>();
+  const dataSymbols = new Set<string>();
   for (const { text: raw, from } of expanded) {
     const sts = CONTROL_BYTE.test(raw) ? null : splatStatements(raw);
     for (const st of sts ?? [raw]) {
@@ -571,6 +726,10 @@ function readOnlyUsesOutside(
         }
         continue;
       }
+      if (guarded && /\b_MACRO_INC_GUARD\b/.test(line)) {
+        opaque = `holds '${line}', which names the include guard, an absolute symbol`;
+        continue;
+      }
       // an instruction: a prefixed line led by a mnemonic, which defines nothing (`/* … */ RO_N:` and
       // `/* … */ dlabel RO_N` are definitions however they are prefixed)
       const insn = asciiTrim(st).match(INSN_LINE);
@@ -580,10 +739,6 @@ function readOnlyUsesOutside(
         !SPLAT_MACROS.test(insn[2]) &&
         !/^[=:]/.test(asciiTrim(insn[3]))
       ) {
-        if (guarded && /\b_MACRO_INC_GUARD\b/.test(line)) {
-          opaque = `holds '${line}', which names the include guard, an absolute symbol`;
-          continue;
-        }
         raws.push(line);
         continue;
       }
@@ -598,7 +753,7 @@ function readOnlyUsesOutside(
             .replace(/^"|"$/g, '');
           // a section flagged executable (`"ax"`, `"awx"`) holds code whatever its name
           const code = kind === 'section' && /,[ \t\r]*"[^"]*x[^"]*"/i.test(sw[2]);
-          cur = kind === 'section' ? (code ? `${arg} (code)` : arg) : `.${kind}`;
+          cur = kind === 'section' ? (code ? `${arg}${CODE}` : arg) : `.${kind}`;
         }
         continue;
       }
@@ -623,24 +778,35 @@ function readOnlyUsesOutside(
               ? `${label[2]}.NON_MATCHING`
               : undefined;
       if (DATA_DIRECTIVE.test(line)) {
-        if (/^\.incbin\b/i.test(line)) {
-          opaque = `holds '${line}', whose bytes are not in the text`;
-        } else if (cur === null || dataSectionKind(cur) === undefined) {
+        const bytes = cur === null || dataSectionKind(cur) === undefined ? undefined : dataBytes(line);
+        if (bytes === undefined) {
           opaque = `holds '${line}' outside a data section, which may be an instruction this reader does not see`;
-        } else if (/^\.(?:word|4byte|long|dword|8byte|quad)\b/i.test(line)) {
-          // a data word holding a number near an entry is its address, which names no symbol
-          for (const n of line.replace(/^\S+/, '').split(',')) {
-            const v = /[A-Za-z_$]/.test(n.replace(/0x[0-9a-f]+|0b[01]+/gi, '')) ? undefined : gasNumber(n);
-            if (v !== undefined && (v < -0x8000 || v > 0xffff)) {
-              words.push([line, v >>> 0]);
-            }
-          }
+        } else if (bytes === 'unknown') {
+          opaque = `holds '${line}', whose bytes this reader does not spell`;
+        } else {
+          const stream = streams.get(cur!) ?? { off: 0, bytes: new Map<number, number>() };
+          bytes.forEach((b, k) => b !== 0 && stream.bytes.set(stream.off + k, b));
+          stream.off += bytes.length;
+          streams.set(cur!, stream);
         }
         continue;
+      }
+      const align = line.match(/^\.(align|balign|p2align)(?:[ \t\r]+(\d+))?/i);
+      if (align !== null && cur !== null && streams.has(cur)) {
+        // gas's `.align n` on MIPS, like `.p2align n`, is to 2^n bytes; `.balign n` to n
+        const to = Math.max(
+          align[1].toLowerCase() === 'balign' ? Number(align[2] ?? 1) : 2 ** Number(align[2] ?? 0),
+          1,
+        );
+        const stream = streams.get(cur)!;
+        stream.off = Math.ceil(stream.off / to) * to;
       }
       if (defined !== undefined) {
         if (cur === null || mayHoldReadOnly(cur)) {
           readOnly.add(defined);
+        }
+        if (cur === null || dataSectionKind(cur) !== undefined) {
+          dataSymbols.add(defined);
         }
       } else if (!SPLAT_OWN_DIRECTIVE.test(line)) {
         opaque = `holds '${line}'`;
@@ -700,13 +866,32 @@ function readOnlyUsesOutside(
   // hand-written text spells one near an entry, and the entry it may reach is an object. An address
   // built by arithmetic (`lui 0x4000; ori 0x8000; sll 1`), like a store through a pointer the
   // function is handed, is bounded by no reader here: only that premise rules it out.
-  for (const [t, at] of [...raws.map((r) => [r, rawAddress(r)] as const), ...words]) {
-    if (at === undefined) {
-      continue;
-    }
+  for (const t of raws) {
+    const at = rawAddress(t);
+    // a jump into data runs bytes no line here decodes as instructions
+    const mnemonic = t.match(/^\S+/)![0].toLowerCase();
+    const intoData =
+      /^(?:j|jal|b[a-z]*)$/.test(mnemonic) &&
+      mnemonic !== 'break' &&
+      operandsOf(t.slice(mnemonic.length)).some((o) => dataSymbols.has(o));
     for (const [n, vram] of entries) {
-      if (!escapes.has(n) && (at === 'unknown' || Math.abs(at - vram) <= 0x10000)) {
+      if (escapes.has(n)) {
+        continue;
+      }
+      if (intoData) {
+        escapes.set(n, `may be reached by code '${t}' runs in a data section, which this reader does not decode`);
+      } else if (at === 'unknown' || at.some((a) => Math.abs(a - vram) <= 0x10000)) {
         escapes.set(n, `may be reached through the address '${t}' builds, which names no symbol`);
+      }
+    }
+  }
+  for (const [section, stream] of streams) {
+    for (const [n, vram] of entries) {
+      if (!escapes.has(n) && streamReaches(stream, vram)) {
+        escapes.set(
+          n,
+          `may be reached through an address the '${section}' data spells as a number, which names no symbol`,
+        );
       }
     }
   }
