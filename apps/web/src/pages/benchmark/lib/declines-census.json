@@ -1,7 +1,7 @@
 {
   "generatedBy": "pnpm regen:declines-census (scripts/regen-decline-census.ts) — do not hand-edit",
-  "distinctMessages": 395,
-  "residueTotal": 173,
+  "distinctMessages": 408,
+  "residueTotal": 174,
   "residueByFile": [
     {
       "file": "frontend/thumb.ts",
@@ -90,6 +90,35 @@
       ]
     },
     {
+      "file": "frontend/ppc.ts",
+      "count": 23,
+      "messages": [
+        "X X",
+        "X at byte X, not the entry itself — a literal is read whole",
+        "X carries a relocation ('X') on a stack-pointer adjust — an address built in r1 is not a shape this frontend models",
+        "X reads the jump table 'X' through a displacement, which only its dispatch is modelled to read",
+        "X, X",
+        "X, whose bytes are in the object's data, which this lift was not given",
+        "cannot lift 'X': 'X X' at 0xX is a X with update not modelled — X",
+        "cannot lift 'X': 'X' at 0xX stores a X as a single, which cuts its bits without the rounding a C conversion does — not modelled",
+        "cannot lift 'X': 'bdnz' at 0xX counts down the CTR the 'X' at 0xX destroyed, with no 'mtctr' between (CTR loop count not recoverable)",
+        "cannot lift 'X': X does not find one frame address ('addi X,r1,N') in X on every path",
+        "cannot lift 'X': X is read after the restore at 0xX put the caller's X back — no C value names it",
+        "cannot lift 'X': X is saved only by a paired single's 'psq_st', which keeps the caller's double rounded to single — no double save of X beside it",
+        "cannot lift 'X': X names no register save routine of the runtime",
+        "cannot lift 'X': X saves X after this function wrote it, so 'X' holds a value, not the caller's Xcannot lift 'X': X saves X after this function read it — a value handed over in a register no argument is passed in, which a compiled prologue saves before any use",
+        "cannot lift 'X': X saves X over 'X', a word that already holds the caller's XX, so one of the two comes back with a word it never held",
+        "cannot lift 'X': X saves below the frame address formed at 0xX, where the stack pointer's offset from its entry value is not known: X",
+        "cannot lift 'X': conditional branch 'X' has no reaching compare (X): X",
+        "cannot lift 'X': conditional branch 'X' tests X, but X",
+        "cannot lift 'X': control falls off the end (the block at 0xX has no terminator and no successorX)",
+        "cannot lift 'X': operand 'X' X as a register — it names no PowerPC register",
+        "cannot lift 'X': the 'X' at 0xX leaves the function for 'X' — a tail call is not modelled",
+        "cannot lift 'X': the X reads the link register the X overwrote on some path, with no 'mtlr' since — the return address is lost there",
+        "cannot lift 'X': the store to 'X' at 0xX is not the link register's save — X"
+      ]
+    },
+    {
       "file": "structure/structure.ts",
       "count": 23,
       "messages": [
@@ -116,34 +145,6 @@
         "cannot structure 'X': the kept guard's condition reads a name the loop initialisation overwrites",
         "cannot structure 'X': the merge copy into 'X' was suppressed from its edge for a def-site anchor that no rendered position emitted",
         "cannot structure 'X': unsupported terminator 'X' in block #X (only ret / br / cond_br / switch_br are structured today)"
-      ]
-    },
-    {
-      "file": "frontend/ppc.ts",
-      "count": 22,
-      "messages": [
-        "X X",
-        "X at byte X, not the entry itself — a literal is read whole",
-        "X carries a relocation ('X') on a stack-pointer adjust — an address built in r1 is not a shape this frontend models",
-        "X reads the jump table 'X' through a displacement, which only its dispatch is modelled to read",
-        "X, X",
-        "X, whose bytes are in the object's data, which this lift was not given",
-        "cannot lift 'X': 'X X' at 0xX is a X with update not modelled — X",
-        "cannot lift 'X': 'X' at 0xX stores a X as a single, which cuts its bits without the rounding a C conversion does — not modelled",
-        "cannot lift 'X': X does not find one frame address ('addi X,r1,N') in X on every path",
-        "cannot lift 'X': X is read after the restore at 0xX put the caller's X back — no C value names it",
-        "cannot lift 'X': X is saved only by a paired single's 'psq_st', which keeps the caller's double rounded to single — no double save of X beside it",
-        "cannot lift 'X': X names no register save routine of the runtime",
-        "cannot lift 'X': X saves X after this function wrote it, so 'X' holds a value, not the caller's Xcannot lift 'X': X saves X after this function read it — a value handed over in a register no argument is passed in, which a compiled prologue saves before any use",
-        "cannot lift 'X': X saves X over 'X', a word that already holds the caller's XX, so one of the two comes back with a word it never held",
-        "cannot lift 'X': X saves below the frame address formed at 0xX, where the stack pointer's offset from its entry value is not known: X",
-        "cannot lift 'X': conditional branch 'X' has no reaching compare (X): X",
-        "cannot lift 'X': conditional branch 'X' tests X, but X",
-        "cannot lift 'X': control falls off the end (the block at 0xX has no terminator and no successorX)",
-        "cannot lift 'X': operand 'X' X as a register — it names no PowerPC register",
-        "cannot lift 'X': the 'X' at 0xX leaves the function for 'X' — a tail call is not modelled",
-        "cannot lift 'X': the X reads the link register the X overwrote on some path, with no 'mtlr' since — the return address is lost there",
-        "cannot lift 'X': the store to 'X' at 0xX is not the link register's save — X"
       ]
     },
     {

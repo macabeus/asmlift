@@ -46,6 +46,7 @@ import { assertInputFormat } from './format';
 import { type FrameObjectAudit, type FrameObjectRelift, type FrameRange, liftWithRelift } from './frame-objects';
 import { type Frontend, type LiftOptions, type OwnDeclaration, ownDeclarationOf } from './frontend';
 import { gasIntLiteral } from './gas-int';
+import { declaredPointerOf } from './indirect-callee';
 import {
   type CaseEntry,
   type IdiomLeft,
@@ -3539,7 +3540,7 @@ function liftOnce(
     | 'asmIncludes'
   >,
 ): Fn | FrameObjectRelift {
-  const fill = thumbFillOf(name, asm, target, prototypes, symbols, oneObject, options, homesReleased);
+  const fill = thumbFillOf(name, asm, target, prototypes, symbols, context, oneObject, options, homesReleased);
   const { cfg, frame, ssa, pairs, statics } = fill;
   const { irBlocks } = ssa;
 
@@ -7102,6 +7103,10 @@ interface ThumbFill {
   readonly name: string;
   readonly target: TargetDescription;
   readonly symbols: SymbolMap | undefined;
+  /** the declarations a context states, read for the type of a pointer a call goes through */
+  readonly context: ContextGlobals | undefined;
+  /** the function's own declaration, read for the type of a parameter a call goes through */
+  readonly own: OwnDeclaration | undefined;
   readonly text: ThumbText;
   readonly cfg: ThumbCfg;
   readonly calls: CallDeclarations;
@@ -7142,6 +7147,7 @@ function thumbFillOf(
   target: TargetDescription,
   prototypes: Prototypes,
   symbols: SymbolMap | undefined,
+  context: ContextGlobals | undefined,
   oneObject: FrameRange | undefined,
   {
     contextOwnWords,
@@ -7268,6 +7274,8 @@ function thumbFillOf(
     name,
     target,
     symbols,
+    context,
+    own: ownDeclarationOf(name, prototypes, contextOwnProto),
     text,
     cfg,
     calls,
@@ -8381,8 +8389,21 @@ function lowerCall(fill: ThumbFill, cur: BlockCursor, ins: Instr): void {
       `cannot lift '${name}': '${ins.mnemonic} ${callee}' calls through a register that holds no function's address — not modelled`,
     );
   }
+  // …planned through the pointer's declared type where one is proven (frontend/indirect-callee.ts):
+  // the declaration, not the register the address landed in, states the arity
+  const address = through === null ? undefined : readData(through, bi);
+  const { own } = fill;
+  const declared =
+    address === undefined
+      ? undefined
+      : declaredPointerOf(ssa.irBlocks, address, fill.context, target, {
+          paramReg: ssa.paramReg,
+          name,
+          own: own?.proves === true ? own.proto : undefined,
+        });
   calls.lower({
-    callee: through === null ? callee : { address: readData(through, bi), reg: through },
+    callee:
+      through === null ? callee : { address: address!, reg: through, ...(declared === undefined ? {} : { declared }) },
     ssa,
     bi,
     // what an elided or kept dispatch left in an argument register is no argument

@@ -30,7 +30,7 @@ import type { ContextGlobals } from '../proto-context';
 import type { SymbolMap } from '../symbols';
 import { O32_REGISTER_ALIASES, type TargetDescription } from '../target';
 import { type AsmData, readJumpTable, readU32, textRelocAt } from './asmdata';
-import { callDeclarations } from './call-plan';
+import { type IndirectCallee, callDeclarations } from './call-plan';
 import { asksCalleeBody } from './callee-body';
 import {
   type DisasmInstr,
@@ -84,6 +84,7 @@ import {
 import { type Frontend, type LiftOptions, ownDeclarationOf, ownFpuArgumentBound } from './frontend';
 import { gasIntLiteral } from './gas-int';
 import { makeHighHalves } from './high-half';
+import { declaredPointerOf } from './indirect-callee';
 import {
   type HoistedDispatch,
   type IdiomLeft,
@@ -1761,14 +1762,16 @@ function liftOnce(
     attachMipsRelocs(name, instrs, asmData, freedSlots);
   }
   // TRUSTWORTHINESS: fail LOUD on a control transfer this frontend cannot model — the `opaque`
-  // path cannot catch these (implicit or no register destination). A `jalr` clobbers `v0`
-  // implicitly, so dropping it fabricates `v0` from a stale value, and the callee it reaches is a
-  // register's value; a `jr` to anything but `ra` (jump table / computed goto) is not a plain
-  // return. `jal` is lowered where its block is filled (`lowerJal`).
+  // path cannot catch these (implicit or no register destination). A `jr` to anything but `ra` (jump
+  // table / computed goto) is not a plain return. `jal` and `jalr` are lowered where their block is
+  // filled (`lowerJal`).
   for (const ins of instrs) {
-    if (ins.mnemonic === 'jalr') {
+    // `jalr rs` calls through rs and links into ra (`lowerJal`); a link register named otherwise
+    // writes it where nothing reads a return address
+    if (ins.mnemonic === 'jalr' && !(ins.ops.length === 1 || (ins.ops.length === 2 && ins.ops[0] === 'ra'))) {
       throw new FrontendUnsupportedError(
-        `cannot lift '${name}': function call '${ins.mnemonic}' at 0x${ins.addr.toString(16)} — MIPS calls not yet modelled`,
+        `cannot lift '${name}': 'jalr ${ins.ops.join(',')}' at 0x${ins.addr.toString(16)} links into ` +
+          `${ins.ops[0]}, not ra — a call that leaves its return address elsewhere is not modelled`,
       );
     }
     // A `j` relocated against a symbol leaves this section's code for another function's, which is
@@ -1841,7 +1844,14 @@ function liftOnce(
     name,
     target,
     prototypes,
-    { pairs: false, memoryReturn: true, stackArgs: true, voidReturn: true, argRegisterBoundsArity: false },
+    {
+      pairs: false,
+      memoryReturn: true,
+      stackArgs: true,
+      voidReturn: true,
+      argRegisterBoundsArity: false,
+      provesIndirectArity: true,
+    },
     fail,
     () => ownDeclarationOf(name, prototypes, options.contextOwnProto),
     options.calleeBody,
@@ -3254,9 +3264,10 @@ function liftOnce(
     //
     // A CALL BESIDE ONE reads a float argument in `$f12`/`$f14` and defines `$f0` only as its callee's
     // declaration says (frontend/call-plan.ts `lower`), and destroys every caller-saved FPR; a `jal`
-    // whose callee states no FPRs refuses where a float may be its argument, and `jalr` and a tail `j`
-    // refuse function-wide, so a float loaded into `$f12` as an argument, or stored from `$f0` as a
-    // result, never lifts as a dropped or a minted value.
+    // whose callee states no FPRs refuses where a float may be its argument, a `jalr` through a pointer
+    // nothing types lifts only where a call destroyed every FPU argument register on every path
+    // (`CallLowering.provesIndirectArity`), and a tail `j` refuses function-wide, so a float loaded into
+    // `$f12` as an argument, or stored from `$f0` as a result, never lifts as a dropped or a minted value.
     //
     // A FLOAT LOAD MAY READ A COMPILER'S LITERAL, which is no C object: every load's address is asked
     // of the gate once every block is filled (frontend/fpu.ts `refuseFloatLiteralReads`, which says
@@ -3536,10 +3547,24 @@ function liftOnce(
     // entered, so it can set an argument up (KMC stores argument 5 there). The plan answers what
     // the callee's declaration says (`frontend/call-plan.ts`); what is O32's alone is here: where
     // argument k ≥ 4 lives, and the guess that cannot see past a3.
-    const lowerJal = (ins: Instr) => {
+    //
+    // A `jalr` is the same call through the address `through` holds — read before its delay slot runs,
+    // as the jump reads it — planned through the pointer's declared type where one is proven
+    // (frontend/indirect-callee.ts), and otherwise at a proven arity (`CallLowering.provesIndirectArity`).
+    const lowerJal = (ins: Instr, through?: { address: Value; reg: string }) => {
       const at = `0x${ins.addr.toString(16)}`;
       // this block's outgoing words as the call is reached, before it takes any
       const wordsHere = new Map(outgoingWordState[bi]);
+      if (through !== undefined) {
+        const own = ownDeclarationOf(name, prototypes, options.contextOwnProto);
+        const declared = declaredPointerOf(ssa.irBlocks, through.address, context, target, {
+          paramReg: ssa.paramReg,
+          name,
+          own: own?.proves === true ? own.proto : undefined,
+        });
+        lowerCall(ins, at, wordsHere, { ...through, ...(declared === undefined ? {} : { declared }) });
+        return;
+      }
       const callee = jalCallee(ins, splat);
       if (callee?.startsWith('.')) {
         throw new FrontendUnsupportedError(
@@ -3553,6 +3578,16 @@ function liftOnce(
             `'${ins.ops[0] ?? ''}' is not a name`,
         );
       }
+      lowerCall(ins, at, wordsHere, callee);
+    };
+    const lowerCall = (
+      ins: Instr,
+      at: string,
+      wordsHere: Map<number, 'stored' | 'taken'>,
+      callee: string | IndirectCallee,
+    ) => {
+      // how a refusal names the callee: its name, or the register a call through one goes through
+      const named = typeof callee === 'string' ? callee : `(*${callee.reg})`;
       if (frameSize === undefined) {
         throw new FrontendUnsupportedError(
           `cannot lift '${name}': the call at ${at} is made in a frame that is not one 'addiu sp,sp,-N', so ` +
@@ -3592,7 +3627,11 @@ function liftOnce(
       // The callee owns the home words `[0, 16)` of its incoming area, and IDO stores a0..a3 there,
       // but no staged argument lives there, so they bear on no licence.
       const licensedStackWords = (): number | undefined => {
-        if (frame !== null || !asksCalleeBody(Object.hasOwn(prototypes, callee) ? prototypes[callee] : undefined)) {
+        if (
+          typeof callee !== 'string' ||
+          frame !== null ||
+          !asksCalleeBody(Object.hasOwn(prototypes, callee) ? prototypes[callee] : undefined)
+        ) {
           return undefined;
         }
         const reaching = [...valueSlots].filter(
@@ -3691,20 +3730,20 @@ function liftOnce(
           const off = STACK_ARGS_AT + 4 * (k - ARG_REGS.length);
           if (off >= frameSize) {
             throw new FrontendUnsupportedError(
-              `cannot lift '${name}': outgoing stack argument ${k + 1} of '${callee}' at ${at} travels in ` +
+              `cannot lift '${name}': outgoing stack argument ${k + 1} of '${named}' at ${at} travels in ` +
                 `${off}(sp), past the ${frameSize}-byte frame this function pushed`,
             );
           }
           if (!valueSlots.has(off) || !ssa.hasReachingDef(stackSlot(off), bi)) {
             throw new FrontendUnsupportedError(
-              `cannot lift '${name}': outgoing stack argument ${k + 1} of '${callee}' at ${at} travels in ` +
+              `cannot lift '${name}': outgoing stack argument ${k + 1} of '${named}' at ${at} travels in ` +
                 `${off}(sp), and no value stored there reaches the call`,
             );
           }
           // a word an earlier call took is the earlier callee's, not the value stored there, on the
           // blocks filled so far; the rest are judged once every block is (`declaredTakes`)
           if (outgoingWordReaches(off, bi, 'taken', wordsHere)) {
-            refuseTakenWord(callee, ins.addr, off);
+            refuseTakenWord(named, ins.addr, off);
           }
           took.push(off);
           outgoingWordState[bi].set(off, 'taken');
@@ -3730,7 +3769,7 @@ function liftOnce(
             if (frame !== null) {
               if (argc >= ARG_REGS.length && loadedWordBound > frame.area.from) {
                 throw new FrontendUnsupportedError(
-                  `cannot lift '${name}': outgoing stack arguments not modelled — the undeclared call to '${callee}' ` +
+                  `cannot lift '${name}': outgoing stack arguments not modelled — the undeclared call to '${named}' ` +
                     `at ${at} fills a0..a3 in a frame whose local area holds a captured address, so where its ` +
                     'stack words end is not known',
                 );
@@ -3747,7 +3786,7 @@ function liftOnce(
               if (staged !== undefined) {
                 throw new FrontendUnsupportedError(
                   `cannot lift '${name}': outgoing stack arguments not modelled — the word stored to ${staged}(sp), ` +
-                    `below the local area, reaches the undeclared call to '${callee}' at ${at}, where a stack ` +
+                    `below the local area, reaches the undeclared call to '${named}' at ${at}, where a stack ` +
                     'argument travels',
                 );
               }
@@ -3771,6 +3810,7 @@ function liftOnce(
             // them. Judged again once every block is filled, as a licence of no words
             // (`bodyLicences`), so a path not filled yet that brings one in stored refuses.
             if (
+              typeof callee === 'string' &&
               frame === null &&
               reaching.length > 0 &&
               reaching.every((off) => !outgoingWordReaches(off, bi, 'stored', wordsHere)) &&
@@ -3789,7 +3829,7 @@ function liftOnce(
                     ? 'a0'
                     : `a0..${ARG_REGS[Math.min(argc, ARG_REGS.length) - 1]}`;
               throw new FrontendUnsupportedError(
-                `cannot lift '${name}': outgoing stack arguments not modelled — the undeclared call to '${callee}' ` +
+                `cannot lift '${name}': outgoing stack arguments not modelled — the undeclared call to '${named}' ` +
                   `at ${at} fills ${filled}, ` +
                   `and the word stored to ${passed}(sp) reaches it where an argument past the registers travels`,
               );
@@ -3798,7 +3838,7 @@ function liftOnce(
         },
       });
       if (took.length > 0 && !bodyLicences.has(ins)) {
-        declaredTakes.set(ins, { bi, here: wordsHere, offs: took, callee });
+        declaredTakes.set(ins, { bi, here: wordsHere, offs: took, callee: named });
       }
       // hi and lo are the callee's to overwrite
       divState = null;
@@ -3806,10 +3846,12 @@ function liftOnce(
     };
     for (let i = 0; i < b.body.length; i++) {
       const ins = b.body[i];
-      if (ins.mnemonic !== 'jal') {
+      if (ins.mnemonic !== 'jal' && ins.mnemonic !== 'jalr') {
         decode(ins);
         continue;
       }
+      const reg = ins.ops[ins.ops.length - 1];
+      const through = ins.mnemonic === 'jalr' ? { address: read(reg), reg } : undefined;
       const slot = b.body[i + 1];
       if (slot?.addr !== ins.addr + 4) {
         throw new FrontendUnsupportedError(
@@ -3819,7 +3861,7 @@ function liftOnce(
       }
       decode(slot);
       i++;
-      lowerJal(ins);
+      lowerJal(ins, through);
     }
 
     // Terminator. For a conditional branch, capture the comparison operands from the register
@@ -4484,8 +4526,8 @@ function condValue(
  *  (`Frontend.liftsIncomingStackAsParams`). A word load at a measured depth at or past entry + 16 is
  *  the parameter `@sarg<k>` (`incomingStackKey`), and every other access there by `sp` refuses or is
  *  absent: a narrow one turns the slot model off and then reads `sp` as data (`spSlotSafe`), a word
- *  load at an unproven depth that nothing stored refuses, and a `jal` in a function that pushed no
- *  single frame, a `jalr`, a tail `j`, a `jr` that is no return and sp rising above its entry value
+ *  load at an unproven depth that nothing stored refuses, and a `jal` or a `jalr` in a function that
+ *  pushed no single frame, a tail `j`, a `jr` that is no return and sp rising above its entry value
  *  each refuse. A store there is the parameter's own assignment, which IDO makes in place, and reads
  *  nothing. The home words `[0, 16)` beneath them are the callee's to write too, and hold no staged
  *  argument (a0..a3 travel in registers), so they say nothing either way.

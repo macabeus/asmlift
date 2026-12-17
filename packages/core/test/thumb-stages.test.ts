@@ -12,7 +12,7 @@ const { readThumbText, thumbCfg, assertScratchRegsPartitioned, thumbFillOf, open
 
 // Every stage up to the fill, as the lift runs them: what `fillThumbBlock` reads.
 const fillOf = (asm: string, prototypes: Prototypes = {}) =>
-  thumbFillOf('f', asm, ARMV4T_AGBCC, prototypes, undefined, undefined);
+  thumbFillOf('f', asm, ARMV4T_AGBCC, prototypes, undefined, undefined, undefined);
 const measure = (asm: string, prototypes: Prototypes = {}) => fillOf(asm, prototypes).frame;
 const labels = (blocks: readonly { label: string }[]) => blocks.map((b) => b.label);
 

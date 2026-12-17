@@ -303,8 +303,9 @@ const ADDRESS_CASES: {
     context: 'u8 h1(u8);\nu8 h2(u8);\nu8 h3(u8);\n',
     c: 's32 fptab(s32 i, u8 x) { static u8 (*const tbl[3])(u8) = { h1, h2, h3 }; return tbl[i](x); }',
     spelled: /static const u32 tbl\[3\] = \{ \(u32\)&h1, \(u32\)&h2, \(u32\)&h3 \};/,
-    // mwcc calls through it with `bctrl` (2.3.3: `blrl`), which its frontend does not model
-    mwccDeclines: /unmodelled control transfer '(bctrl|blrl)'/,
+    // mwcc calls through it with `bctrl` (2.3.3: `blrl`) and a table nothing here declares as one of
+    // function pointers, so the arity is guessed, and the incoming r6 may still be an argument of it
+    mwccDeclines: /has no declared type stating its parameters, and r\d+ may hold an argument of it/,
   },
   {
     sym: 'dptab',

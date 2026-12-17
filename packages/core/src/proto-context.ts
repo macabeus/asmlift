@@ -166,6 +166,52 @@ export interface ContextGlobals {
    *  element stated: `extern struct E *gArr[N];` contradicts an integer element as plainly. Absent
    *  reads as empty: a context read by an older reader states no element. */
   arrayElementStorage?: ReadonlyMap<string, DeclaredArrayStorage>;
+  /** The objects declared as a FUNCTION POINTER, or as an array of them, with the function type it
+   *  points at read as a prototype (`proto`) and the pointer type as C spells it (`spelling`: the
+   *  typedef name it is declared through, or `R (*)(P…)` as written). A call through a word loaded
+   *  from such an object calls a function of that type (frontend/indirect-callee.ts), so its
+   *  arguments and return are what the type says. `elements` is how many elements an array holds
+   *  (`null` where unsized or not a constant this reads), and absent for a single pointer. A pointer
+   *  `const` itself, or one through an array typedef, is left out. Absent reads as empty. */
+  functionPointers?: ReadonlyMap<string, DeclaredFunctionPointer>;
+  /** The objects declared as a struct or union, or an array of them, that hold a FUNCTION POINTER
+   *  member, at any depth of nested struct or union members that are no array: each such member by
+   *  its path of member names, with its type read as `functionPointers` reads an object's. A word
+   *  loaded at that member's offset of a whole element is a pointer of that type, as the object's own
+   *  declaration states it; the offsets are the target's (aggregate.ts `memberPathOffset`), so they are
+   *  laid out where the call is read. An array member is not read. Absent reads as empty. */
+  functionPointerMembers?: ReadonlyMap<string, DeclaredFunctionPointerMembers>;
+  /** The function-pointer types the context's function declarations give a PARAMETER, keyed by the
+   *  type as a declaration's `params` spell it (`void (*)(int)`, `Fn *`), each read as
+   *  `functionPointers` reads an object's. The function's own declaration types its incoming
+   *  argument registers, so a call through one it still holds is a call through a pointer of that
+   *  type (frontend/indirect-callee.ts). A spelling two declarations read as different types is left
+   *  out. Absent reads as empty. */
+  functionPointerTypes?: ReadonlyMap<string, DeclaredPointerType>;
+}
+
+/** A function-pointer type a declaration states: the function type read as a prototype, and the
+ *  pointer type as C spells it. */
+export interface DeclaredPointerType {
+  proto: FnProto;
+  spelling: string;
+}
+
+/** The function-pointer members of one struct or union object, or of each element of an array of
+ *  them ({@link ContextGlobals.functionPointerMembers}): the element's layout, how many elements an
+ *  array holds (as {@link DeclaredFunctionPointer.elements}), and each member's path and type. */
+export interface DeclaredFunctionPointerMembers {
+  layout: AggregateLayout;
+  elements?: number | null;
+  members: readonly ({ path: readonly string[] } & DeclaredPointerType)[];
+}
+
+/** One object a context declares as a function pointer or an array of them
+ *  ({@link ContextGlobals.functionPointers}). */
+export interface DeclaredFunctionPointer {
+  proto: FnProto;
+  spelling: string;
+  elements?: number | null;
 }
 
 /** One element of an array a context declares, and its extents ({@link ContextGlobals.arrayElementStorage}). */
@@ -252,6 +298,11 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
   const storage = new Map<string, DeclaredStorage>();
   const pointers = new Set<string>();
   const arrayElementStorage = new Map<string, DeclaredArrayStorage>();
+  const functionPointers = new Map<string, DeclaredFunctionPointer>();
+  const functionPointerMembers = new Map<string, DeclaredFunctionPointerMembers>();
+  const functionPointerTypes = new Map<string, DeclaredPointerType | null>();
+  const fnTypedefs = functionTypedefs(ctx);
+  const pointerOf = (t: DeclaredType) => declaredFunctionPointer(t, ctx, table, scope.typedefs, fnTypedefs, layoutOf);
   for (const d of ctx.declarations) {
     if (d.specifiers.typedef || d.body !== undefined) {
       continue;
@@ -273,6 +324,18 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
       if (t.derivations[0]?.kind !== 'function') {
         declared.add(x.name);
       }
+      const fn = t.derivations[0];
+      for (const p of fn?.kind === 'function' && !fn.variadic ? (fn.params ?? []) : []) {
+        const pt = asParameter(declaredType(p.specifiers, p.declarator.derivations));
+        const read = pointerOf(pt);
+        if (read !== undefined && read.elements === undefined) {
+          const key = spellType(resolve(pt, table.typedefs, ctx.tokens), ctx.tokens);
+          const seen = functionPointerTypes.get(key);
+          const same =
+            seen === undefined || (seen !== null && JSON.stringify(seen.proto) === JSON.stringify(read.proto));
+          functionPointerTypes.set(key, same ? { proto: read.proto, spelling: key } : null);
+        }
+      }
       if (t.derivations.length === 0) {
         objectTypes.set(x.name, t.spelling);
       }
@@ -291,6 +354,15 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
         if (declaresPointer(t, table, scope.typedefs, ctx.tokens)) {
           pointers.add(x.name);
         }
+      }
+      const pointed = pointerOf(t);
+      if (pointed !== undefined) {
+        functionPointers.set(x.name, pointed);
+      }
+      const held =
+        t.derivations[0]?.kind === 'function' ? undefined : pointerMembersOf(t, ctx, table, layoutOf, pointerOf);
+      if (held !== undefined) {
+        functionPointerMembers.set(x.name, held);
       }
       if (hasQualifiedStorage(t, scope, 0)) {
         volatiles.add(x.name);
@@ -319,7 +391,168 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
     arrayElements,
     pointers,
     arrayElementStorage,
+    functionPointers,
+    functionPointerMembers,
+    functionPointerTypes: new Map(
+      [...functionPointerTypes].flatMap(([k, v]): [string, DeclaredPointerType][] => (v === null ? [] : [[k, v]])),
+    ),
   };
+}
+
+/** The function-pointer members an object of type `t` holds ({@link ContextGlobals.functionPointerMembers}):
+ *  `t` a struct or union, or an array of one, whose body this lays out. Each member that is a
+ *  function pointer as `pointerOf` reads one, and each one inside a nested struct or union member, to
+ *  the depth the layout reads; an array member, and a member of no name, are passed over, and so is
+ *  every member of a union that also holds anything but a function pointer. Undefined where it holds
+ *  none. */
+function pointerMembersOf(
+  t: DeclaredType,
+  ctx: ParsedContext,
+  table: TypeTable,
+  layoutOf: LayoutOf,
+  pointerOf: (t: DeclaredType) => DeclaredFunctionPointer | undefined,
+): DeclaredFunctionPointerMembers | undefined {
+  let k = 0;
+  let elements: number | null = 1;
+  for (; t.derivations[k]?.kind === 'array'; k++) {
+    const d = t.derivations[k];
+    const n = d.kind === 'array' && d.size !== undefined ? constantValue(ctx.tokens, d.size) : undefined;
+    elements = n === undefined || elements === null ? null : elements * n;
+  }
+  const element: DeclaredType = { ...t, derivations: t.derivations.slice(k) };
+  const layout = element.derivations.length === 0 ? layoutOf(element, 0) : undefined;
+  if (layout?.members === undefined) {
+    return undefined;
+  }
+  // the body a struct or union type names, as the layout reader finds it
+  const bodyOf = (x: DeclaredType): Range | undefined => {
+    if (x.type.kind === 'tag' && x.type.body !== undefined) {
+      return x.type.keyword === 'struct' || x.type.keyword === 'union' ? x.type.body : undefined;
+    }
+    const keyword = x.type.kind === 'tag' ? x.type.keyword : undefined;
+    const tag = keyword === 'struct' || keyword === 'union' ? tagOf(x) : undefined;
+    const name = tag ?? nameOf(x);
+    return name === undefined ? undefined : tag !== undefined ? table.tagged.get(tag) : table.named.get(name)?.body;
+  };
+  const isUnion = (x: DeclaredType): boolean =>
+    x.type.kind === 'tag' ? x.type.keyword === 'union' : table.named.get(nameOf(x) ?? '')?.kind === 'union';
+  // A UNION ANY OF WHOSE MEMBERS IS NO FUNCTION POINTER types none of its words: the source may call
+  // through that other member under a cast (`((void (*)(int, int))gU.p)(x, 2)`), and the word
+  // read is the same (two function pointers of different types are refused where they are read,
+  // frontend/indirect-callee.ts `declaredPointerAt`).
+  const holdsData = (body: Range): boolean => {
+    const declared = memberDeclarations(ctx, body);
+    return (
+      declared === undefined ||
+      declared.some(
+        (m) =>
+          !m.specifiers.typedef &&
+          m.specifiers.storage.length === 0 &&
+          (m.declarators.length === 0 ||
+            m.declarators.some((d) => {
+              const p = d.bits === undefined ? pointerOf(declaredType(m.specifiers, d.derivations)) : undefined;
+              return p === undefined || p.elements !== undefined;
+            })),
+      )
+    );
+  };
+  const members: ({ path: readonly string[] } & DeclaredPointerType)[] = [];
+  const walk = (body: Range, union: boolean, path: readonly string[], depth: number): void => {
+    if (union && holdsData(body)) {
+      return;
+    }
+    for (const m of depth > 8 ? [] : (memberDeclarations(ctx, body) ?? [])) {
+      if (m.specifiers.typedef || m.specifiers.storage.length > 0) {
+        continue;
+      }
+      for (const d of m.declarators) {
+        if (d.name === undefined || !WORD.test(d.name) || d.bits !== undefined) {
+          continue;
+        }
+        const mt = declaredType(m.specifiers, d.derivations);
+        const pointed = pointerOf(mt);
+        if (pointed !== undefined) {
+          if (pointed.elements === undefined) {
+            members.push({ path: [...path, d.name], proto: pointed.proto, spelling: pointed.spelling });
+          }
+          continue;
+        }
+        const nested = mt.derivations.length === 0 ? bodyOf(mt) : undefined;
+        if (nested !== undefined) {
+          walk(nested, isUnion(mt), [...path, d.name], depth + 1);
+        }
+      }
+    }
+  };
+  const body = bodyOf(element);
+  if (body !== undefined) {
+    walk(body, isUnion(element), [], 0);
+  }
+  return members.length === 0 ? undefined : { layout, members, ...(k === 0 ? {} : { elements }) };
+}
+
+/** What an object of type `t` declares as a function pointer, or an array of them, states
+ *  ({@link ContextGlobals.functionPointers}): the leading extents are the array's, and the element is
+ *  a pointer to a function written out (`void (*)(s32)`), named through typedefs
+ *  (`typedef void (*F)(s32); F gTbl[4];`), or a pointer to a function typedef
+ *  (`typedef void Fn(s32); Fn *gP;`). Undefined for anything else, a pointer qualified itself
+ *  (`void (*const gP)(s32)`) included, and for a type whose prototype does not validate. */
+function declaredFunctionPointer(
+  t: DeclaredType,
+  ctx: ParsedContext,
+  table: TypeTable,
+  written: ReadonlyMap<string, DeclaredType>,
+  fnTypedefs: ReadonlyMap<string, DeclaredType>,
+  layoutOf: LayoutOf,
+): DeclaredFunctionPointer | undefined {
+  let k = 0;
+  let elements: number | null = 1;
+  for (; t.derivations[k]?.kind === 'array'; k++) {
+    const d = t.derivations[k];
+    const n = d.kind === 'array' && d.size !== undefined ? constantValue(ctx.tokens, d.size) : undefined;
+    elements = n === undefined || elements === null ? null : elements * n;
+  }
+  const element: DeclaredType = { ...t, derivations: t.derivations.slice(k) };
+  let cur = element;
+  for (let hops = 0; hops < 16; hops++) {
+    if (cur.derivations.length > 0) {
+      const returns = functionPointer(cur.derivations);
+      const viaTypedef =
+        returns === undefined &&
+        cur.derivations.length === 1 &&
+        cur.derivations[0].kind === 'pointer' &&
+        isPointer(cur.derivations[0]) &&
+        cur.derivations[0].qualifiers.length === 0
+          ? fnTypedefs.get(nameOf({ ...cur, derivations: [] }) ?? '')
+          : undefined;
+      const [fn, ...rets] = viaTypedef?.derivations ?? cur.derivations.slice(1);
+      const ret = returns ?? (viaTypedef === undefined ? undefined : rets);
+      if (fn?.kind !== 'function' || ret === undefined || !ret.every(isPointer)) {
+        return undefined;
+      }
+      const proto = admissible(
+        '(*)',
+        readSignature(
+          { ...(viaTypedef ?? cur), derivations: ret },
+          fn,
+          ctx,
+          table.typedefs,
+          (x) => layoutOf(x, 0),
+          (x) => passingOf(x, table, written),
+        ),
+      );
+      return proto === undefined
+        ? undefined
+        : { proto, spelling: spellType(element, ctx.tokens), ...(k === 0 ? {} : { elements }) };
+    }
+    const name = nameOf(cur);
+    const next = name === undefined ? undefined : written.get(name);
+    if (next === undefined || nameOf(next) === name) {
+      return undefined;
+    }
+    cur = next;
+  }
+  return undefined;
 }
 
 /** Whether `t` is named by the type of an expression (GNU's `__typeof__(gObj)`), which the

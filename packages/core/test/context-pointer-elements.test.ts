@@ -315,8 +315,8 @@ describe('an element of an array the context declares of pointers', () => {
     }
   });
 
-  test('that points at a function is called through the integer', () => {
-    expect(lift('q_call', Q_CALL)).toMatch(/\(\(s32 \(\*\)\(\)\)\(s32\)gFns\[a0\]\)\(a1/);
+  test('that points at a function is called through the integer, cast to its declared type', () => {
+    expect(lift('q_call', Q_CALL)).toMatch(/\(\(void \(\*\)\(int\)\)\(s32\)gFns\[a0\]\)\(a1\);/);
   });
 
   test('is never read bare by any candidate, with the map or with the shape the assembly evidences', () => {

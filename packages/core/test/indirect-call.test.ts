@@ -11,6 +11,7 @@ import { T } from '../src/ir/types';
 import { VerifyError, verify } from '../src/ir/verify';
 import { decompile } from '../src/pipeline';
 import type { Prototypes } from '../src/proto';
+import { globalsFromContext } from '../src/proto-context';
 import { compareScored, enumerateCandidates } from '../src/rank';
 import { ARMV4T_AGBCC } from '../src/target';
 
@@ -333,6 +334,15 @@ describe('a call through argument register rN takes r0..r(N-1)', () => {
     );
   });
 
+  // the context declares the table's element with a third parameter, which agbcc would put in r2,
+  // where the address is: the source called it through a cast to another type
+  test("a declared type whose arguments take the address's own register declines", () => {
+    const contextGlobals = globalsFromContext('typedef unsigned char (*F)(int, int, int); extern F tbl[];', 'c');
+    expect(() => decompile('passthru', PASSTHRU, ARMV4T_AGBCC, { contextGlobals })).toThrow(
+      /whose arguments take r2, and r2 holds the call's own address/,
+    );
+  });
+
   test('one a call destroyed names no value, and the lift declines', () => {
     // Hand-written: agbcc puts a pointer computed after a call in r0 (`h(); getP()();`), so no
     // source reaches this shape, and the refusal is pinned for asm it did not write.
@@ -455,5 +465,124 @@ describe('a pair argument to a call through a register', () => {
     })();
     expect(thrown).toContain('argument 1 of the call through r4 is the low half of a 64-bit value');
     expect(thrown).not.toContain('prototype');
+  });
+});
+
+// A pointer whose type the context declares plans the call as that type says (frontend/call-plan.ts
+// `IndirectCallee.declared`), whichever register the address landed in, and prints it through a cast
+// to the type. agbcc -O2: `extern void (*gOne)(void); extern void (*gTbl[4])(int);
+// void s(int a, int b, int c) { gOne(); gTbl[a](b); }`
+describe('a call through a pointer the context declares', () => {
+  const S = [
+    's:',
+    '\tpush\t{r4, r5, lr}',
+    '\tadd\tr4, r0, #0',
+    '\tadd\tr5, r1, #0',
+    '\tldr\tr0, .L9',
+    '\tldr\tr0, [r0]',
+    '\tbl\t_call_via_r0',
+    '\tldr\tr0, .L9+4',
+    '\tlsl\tr4, r4, #2',
+    '\tadd\tr4, r4, r0',
+    '\tldr\tr1, [r4]',
+    '\tadd\tr0, r5, #0',
+    '\tbl\t_call_via_r1',
+    '\tpop\t{r4, r5}',
+    '\tpop\t{r0}',
+    '\tbx\tr0',
+    '.L9:',
+    '\t.word\tgOne',
+    '\t.word\tgTbl',
+    '',
+  ].join('\n');
+  test('is planned and spelled by its declared type', () => {
+    const contextGlobals = globalsFromContext('extern void (*gOne)(void); extern void (*gTbl[4])(int);', 'c');
+    const src = decompile('s', S, ARMV4T_AGBCC, { contextGlobals }).source;
+    expect(src).toContain('((void (*)(void))gOne)();');
+    expect(src).toMatch(/\(\(void \(\*\)\(int\)\)[^;]*gTbl[^;]*\)\(a1\);/);
+  });
+  test('…and with nothing declaring it, by the register bound, unprototyped', () => {
+    const src = decompile('s', S, ARMV4T_AGBCC).source;
+    expect(src).toMatch(/\(\(s32 \(\*\)\(\)\)[^;]*gOne[^;]*\)\(\);/);
+    expect(src).toMatch(/\(\(s32 \(\*\)\(\)\)[^;]*\)\(a1\);/);
+  });
+});
+
+// A pointer that arrived as a parameter stays where it arrived, above the ones before it: agbcc -O2,
+// `void h5(int a, void (*g)(void)) { g(); }` and `int h6(I2 g, int a, int b) { return g(b, a) + 1; }`
+// with `typedef int (*I2)(int, int);`. The bound counts every register below the address's.
+describe('a call through a parameter the own declaration types as a function pointer', () => {
+  const H5 = ['h5:', '\tpush\t{lr}', '\tbl\t_call_via_r1', '\tpop\t{r0}', '\tbx\tr0', ''].join('\n');
+  const H6 = [
+    'h6:',
+    '\tpush\t{lr}',
+    '\tadd\tr3, r0, #0',
+    '\tadd\tr0, r2, #0',
+    '\tbl\t_call_via_r3',
+    '\tadd\tr0, r0, #1',
+    '\tpop\t{r1}',
+    '\tbx\tr1',
+    '',
+  ].join('\n');
+  const ctx = 'typedef int (*I2)(int, int); void h5(int a, void (*g)(void)); int h6(I2 g, int a, int b);';
+  const prototypes: Prototypes = {
+    h5: { returnsVoid: true, params: ['int', 'void (*)(void)'] },
+    h6: { returns: 'int', params: ['int (*)(int, int)', 'int', 'int'] },
+  };
+  const lift = (sym: string, asm: string, typed: boolean) =>
+    decompile(sym, asm, ARMV4T_AGBCC, {
+      contextGlobals: globalsFromContext(ctx, 'c'),
+      ...(typed ? { prototypes } : {}),
+    }).source;
+  test('takes the arguments its type declares, not the registers below the one it goes through', () => {
+    expect(lift('h5', H5, true)).toContain('((void (*)(void))a1)();');
+    expect(lift('h6', H6, true)).toMatch(/return \(\(int \(\*\)\(int, int\)\)a0\)\(a2, a1\) \+ 1;/);
+  });
+  test('…and with no own declaration, by the register bound', () => {
+    expect(lift('h5', H5, false)).toMatch(/\(\(s32 \(\*\)\(\)\)a1\)\(a0\);/);
+  });
+});
+
+// A declared type that states no parameter list (K&R) or only a variadic one's fixed head lays out no
+// call, so the register bound still states the arity: agbcc -O2, `extern int (*gKi)();
+// int k3(int a, int b, int c) { return gKi(b, a); }`, and `extern int (*gV2)(int, int, ...);
+// int v2(int a, int b) { return ((int (*)(int))gV2)(a); }`.
+describe('a call through a pointer declared with no parameter list', () => {
+  const K3 = [
+    'k3:',
+    '\tpush\t{lr}',
+    '\tadd\tr3, r0, #0',
+    '\tadd\tr0, r1, #0',
+    '\tldr\tr1, .L9',
+    '\tldr\tr2, [r1]',
+    '\tadd\tr1, r3, #0',
+    '\tbl\t_call_via_r2',
+    '\tpop\t{r1}',
+    '\tbx\tr1',
+    '.L9:',
+    '\t.word\tgKi',
+    '',
+  ].join('\n');
+  const V2 = [
+    'v2:',
+    '\tpush\t{lr}',
+    '\tldr\tr1, .L6',
+    '\tldr\tr1, [r1]',
+    '\tbl\t_call_via_r1',
+    '\tpop\t{r1}',
+    '\tbx\tr1',
+    '.L6:',
+    '\t.word\tgV2',
+    '',
+  ].join('\n');
+  test('takes the registers below the one it goes through, and the return its type states', () => {
+    const contextGlobals = globalsFromContext('extern int (*gKi)();', 'c');
+    expect(decompile('k3', K3, ARMV4T_AGBCC, { contextGlobals }).source).toContain('((int (*)())gKi)(a1, a0)');
+  });
+  test("a variadic type whose fixed head reaches the address's register declines", () => {
+    const contextGlobals = globalsFromContext('extern int (*gV2)(int, int, ...);', 'c');
+    expect(() => decompile('v2', V2, ARMV4T_AGBCC, { contextGlobals })).toThrow(
+      /whose fixed parameters take r1, the register holding the call's own address/,
+    );
   });
 });
