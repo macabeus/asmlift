@@ -501,19 +501,15 @@ const MEMORY_OPCODES: Readonly<Record<number, string>> = {
  *  object that names its section, or undefined where every one of them only loads. IDO 7.1 lists no
  *  symbol for a file-scope static, so `static const float tbl[2]` is read by the `.rodata` section
  *  symbol exactly as a literal is (COMPILED, `-mips2 -O2 -G0`), and only its other uses tell it from
- *  one: `*(float *)&tbl[1] = a` in another function is `swc1 $f12,%lo(.rodata+4)`, and
- *  `w((float *)tbl)` is `addiu a0,a0,%lo(.rodata)`, after either of which the program reads what was
- *  written. Neither can be placed by its offset: an indexed store carries the index in the `%hi`
- *  half (`lui at,%hi(.rodata); addu at,at,t6; swc1 $f12,%lo(.rodata)(at)`, COMPILED for
- *  `((float *)tbl)[i] = v`), and an address formed past the entry reaches back below it
- *  (`float *p = (float *)&tbl[2]; p[i] = a` stores at `%lo(.rodata+8)`, and `i = -1` writes `tbl[1]`).
- *  So the entry is the literal only where every relocation of the section in the object, but its own
- *  load and the `%hi` halves, is a LOAD: a store, an address formed anywhere in the section, a word
- *  of a data section pointing into it, or a relocation of a kind this reader does not place refuses.
- *  A load only reads the bytes, which are the literal's. Compiled C never stores into read-only data,
- *  so what this costs is a literal sharing its section with an object the unit takes the address of
- *  (a string it passes, a table it indexes by pointer). A relocation in this function is read off its
- *  instruction, one elsewhere off the code bytes, and refuses without them. */
+ *  one: `*(float *)&tbl[1] = a` elsewhere is `swc1 $f12,%lo(.rodata+4)`, and `w((float *)tbl)` is
+ *  `addiu a0,a0,%lo(.rodata)`. Neither is placed by its offset: an indexed store carries the index in
+ *  the `%hi` half (`addu at,at,t6; swc1 $f12,%lo(.rodata)(at)` for `((float *)tbl)[i] = v`), and an
+ *  address formed past the entry reaches back below it (`p = (float *)&tbl[2]; p[i] = a`, `i = -1`).
+ *  So every relocation of the section in the object, but this load and the `%hi` halves, must be a
+ *  LOAD: a store, an address formed anywhere in the section, a data-section word pointing into it,
+ *  or a relocation kind this reader does not place refuses. That costs a literal sharing its section
+ *  with an object the unit takes the address of (a string it passes). A relocation in this function
+ *  is read off its instruction, one elsewhere off the code bytes, and refuses without them. */
 function readOnlyEntryEscapes(ad: AsmData, sym: string, self: Instr, instrs: readonly Instr[]): string | undefined {
   for (const r of ad.relocs) {
     if (r.sym !== sym || r.type === 'R_MIPS_HI16' || (r.section === '.text' && r.offset === self.addr)) {

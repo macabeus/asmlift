@@ -2285,7 +2285,7 @@ describe('MIPS: the float loads and stores', () => {
 
   // IDO 7.1 LISTS NO SYMBOL FOR A FILE-SCOPE STATIC: `static float s; float f(float a){ return s + a; }`
   // reads `s` by the `.bss` section symbol, and `static float s = 2.5f` by `.data`'s (COMPILED). That
-  // load is the object's, so the literal reader leaves it to the memory path, as before it existed.
+  // load is the object's, so the literal reader leaves it to the memory path.
   test('a float loaded by a writable section symbol is no literal, and stays memory', () => {
     for (const [section, words] of [
       ['.bss', undefined],

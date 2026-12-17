@@ -193,9 +193,9 @@ export function textRelocAt(ad: AsmData, insnAddr: number): Reloc | null {
 
 /** The sections a compiler puts CONSTANTS in, which a running program never writes: `.rodata`
  *  (every compiler here), mwcc's small read-only data `.sdata2`, the MIPS literal pools `.rdata`,
- *  `.lit4` and `.lit8`, and `.late_rodata`, the section a Splat tree of IDO code puts IDO's float
- *  pool entries in (asm-processor's name for the `.rodata` IDO emits after a function's code). A word in any other section (`.data`, `.sdata`, `.bss`) may be written before
- *  the read, so its bytes in the object are an initial value, not the value read. The one table:
+ *  `.lit4` and `.lit8`, and `.late_rodata`, where a Splat tree of IDO code puts IDO's float pool
+ *  entries (asm-processor's name for the `.rodata` IDO emits after a function's code). A word in any
+ *  other section (`.data`, `.sdata`, `.bss`) may be written before the read, so its bytes in the object are an initial value, not the value read. The one table:
  *  `dataSectionKind` answers by it, for `readConstant` and frontend/local-object.ts. */
 export const READ_ONLY_DATA_SECTIONS: ReadonlySet<string> = new Set([
   '.rodata',
@@ -266,8 +266,8 @@ export function readConstant(ad: AsmData, section: string, offset: number, bytes
 
 /** THE CONSTANT AT `off` BYTES PAST A READ-ONLY SECTION'S OWN SYMBOL, where no named symbol covers
  *  it: an anonymous entry, which is where a compiler puts the literal it loads (IDO 7.1 loads `0.1f`
- *  and every double literal from `.rodata` by the section symbol, gcc 2.7.2 and KMC a double
- *  literal; COMPILED, frontend/mips.ts `rodataLiteral`). Undefined where the address is no such
+ *  and every double literal from `.rodata` by the section symbol, gcc 2.7.2 and KMC a double literal
+ *  and the few singles they do not build with `mtc1`; COMPILED, frontend/mips.ts `rodataLiteral`). Undefined where the address is no such
  *  entry, and the read is not this reader's to answer:
  *   - `sym` is no section's own symbol (a section symbol is listed in its own section, or, absent
  *     from the table, is spelled as a section is);

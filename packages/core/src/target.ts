@@ -1798,8 +1798,8 @@ export interface SpellingBehaviors {
   // `doubleLiteral` in a `double tbl[]` initializer, each read back from `.data` bit for bit, 598/598
   // on all three; 2.4.2 and 2.4.7 read the least and the largest denormal back as +0.0, and 2.3.3
   // rejects `5e-324` as out of range. `true` on ido7.1 (`-mips2 -O2 -G0`), gcc2.7.2 and
-  // gcc2.7.2kmc: COMPILED the same way over 600 doubles (those 598 kinds plus the least and the
-  // largest denormal, and -least denormal), 600/600 on all three, denormals and -0 included.
+  // gcc2.7.2kmc: COMPILED the same way over 600 doubles, the least and the largest denormal, the
+  // least negative one and -0 among them, 600/600 on all three.
   //
   // ABSENT ⇒ unmeasured, and a literal declines.
   roundTripsDoubleLiterals?: true | 'normal';
