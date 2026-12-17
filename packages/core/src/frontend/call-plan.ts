@@ -105,9 +105,8 @@ export interface CallLowering {
    *
    *  KNOWN GAP: the second proof is one of the register state, not of the callee, yet a named
    *  callee nothing declares, and an agbcc call through a register, keep the guess without it:
-   *  `gw(); s->a = s->b * s->c + s->d; fn0x();` lifts `fn0x(v0, v1)` on mwcc. Those lifts predate the
-   *  indirect calls, and the over-count compiles to the same bytes, so asking it of them trades
-   *  byte-identical lifts for declines; the call through a register, new here, starts proven. */
+   *  `gw(); s->a = s->b * s->c + s->d; fn0x();` lifts `fn0x(v0, v1)` on mwcc. The over-count compiles
+   *  to the same bytes, so asking the proof of them turns byte-identical lifts into declines. */
   readonly provesIndirectArity?: boolean;
 }
 
@@ -1169,7 +1168,6 @@ export function callDeclarations(
     if (declaredPointer !== undefined) {
       pointerEntries.set(planned!, declaredPointer.proto);
     }
-    //
     // A DECLARED TYPE THAT STATES NO PARAMETER LIST (K&R `int (*)()`) or only a variadic one's fixed
     // head plans no widths, and decides nothing the bound does not: there the bound still states the
     // arity, as it does for a pointer nothing types, and the type states the return. A variadic type

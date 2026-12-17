@@ -85,9 +85,9 @@ const globals = new Map<string, ContextGlobals | undefined>();
  *  (`globalsFromContext`) — or undefined where it states none of that. One reading per `name`, which
  *  stands for the text and is shared by every row that reads it: the real tier names a vendored
  *  context by its file, the synthetic tier a row's ctx by its text. A function-pointer type a
- *  declaration gives a parameter is stated too: it types the call through that parameter. A context that declares only
- *  scalars states their storage, which the CLI's `--context` lift reads too: without it a row
- *  whose ctx is `extern s32 gN;` would be lifted as if `gN` were undeclared. */
+ *  declaration gives a parameter is stated too: it types the call through that parameter. A context
+ *  that declares only scalars states their storage, which the CLI's `--context` lift reads too:
+ *  without it a row whose ctx is `extern s32 gN;` would be lifted as if `gN` were undeclared. */
 export function contextGlobalsNamed(name: string, text: string, language: 'c' | 'c++'): ContextGlobals | undefined {
   if (text === '') {
     return undefined;

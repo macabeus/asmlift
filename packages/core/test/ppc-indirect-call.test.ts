@@ -1,9 +1,10 @@
 // A CALL THROUGH A REGISTER ON POWERPC: `mtctr rN; bctrl` and `mtlr rN; blrl` (frontend/ppc.ts
 // `indirectCallee`). Where the address is a word loaded from an object the context declares as a
-// function pointer or an array of them (proto-context.ts `functionPointers`, frontend/indirect-callee.ts
-// `declaredPointerOf`), the call is planned as that type's prototype says (frontend/call-plan.ts
-// `IndirectCallee.declared`) and printed through a cast to it. Otherwise its arity is guessed, and
-// lifts only where it is proven (`CallLowering.provesIndirectArity`). A C++ virtual dispatch declines.
+// function pointer, an array of them or a struct holding one, or a parameter the own declaration
+// types as one (frontend/indirect-callee.ts `declaredPointerOf`), the call is planned as that type's
+// prototype says (frontend/call-plan.ts `IndirectCallee.declared`) and printed through a cast to it.
+// Otherwise its arity is guessed, and lifts only where it is proven (`CallLowering.provesIndirectArity`).
+// A C++ virtual dispatch declines.
 // Every listing is the compiler's own (mwcc, the row's flags), save those marked hand-edited.
 // Toolchain-free.
 import { describe, expect, test } from 'vitest';

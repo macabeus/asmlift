@@ -976,8 +976,9 @@ describe('THE ANCHOR — the committed artifact leaves nothing unclassified', ()
   // 69 rows whose attribution rested on this file's line order. It is absent now, and that is the
   // measurable half of core naming the register file: `unmodelled floating-point instruction` is
   // matched by no other class, so the ordering is no longer load-bearing for any of them. The
-  // indirect-call pair left too: a call through a register declines on its own message, which
-  // names no control transfer. `mips.ts`'s sp-as-data refusal names both an address-taken local and local stack frames.
+  // indirect-call pair is absent too: a call through a register declines on its own message, which
+  // names no control transfer. `mips.ts`'s sp-as-data refusal names both an address-taken local and
+  // local stack frames.
   //
   // THE STACK PAIR IS ONE THROW, and `stack-frames` says why it loses: an sp-as-data refusal is
   // keyed on the throw, and its `why` is what names a capability. All nine markers are
