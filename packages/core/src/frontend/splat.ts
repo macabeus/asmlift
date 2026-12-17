@@ -303,7 +303,8 @@ export interface SplatFloatEntry {
   section: string;
   bytes: Uint8Array;
   lines: readonly number[];
-  /** Every read-only `dlabel` of the text, this entry's included: an address formed from any of them
+  /** Every symbol the text defines in read-only data (a `dlabel`, a plain `NAME:` label, `NAME = …`),
+   *  or where it cannot follow the section, this entry's included: an address formed from any of them
    *  may reach this entry at an offset, so the reader's own uses are checked against them all. */
   readOnly: ReadonlySet<string>;
   /** Why the entry is an object and not a literal, from a line outside the function read
@@ -405,6 +406,9 @@ export function splatReadOnlyFloats(
 
 // A statement naming a symbol only to mark or describe it, never to read or write its bytes.
 const MARKS_SYMBOL = /^(?:dlabel|enddlabel|nonmatching|\.size|\.type|\.globl|\.global)\b/i;
+// A statement that only defines a label where it stands: it names the symbol, and reads or writes
+// nothing.
+const DEFINES_LABEL = /^(?:(?:glabel|jlabel|alabel)[ \t\r]+[^ \t\r]+|[A-Za-z_.$][\w.$]*:)$/i;
 // The loads by which another function may name a read-only neighbour of the entry: they read bytes,
 // and form no address the text keeps.
 const SPLAT_LOAD = /^(?:lui|lb|lbu|lh|lhu|lw|lwl|lwr|lwu|ld|ldl|ldr|lwc1|ldc1)$/i;
@@ -415,8 +419,10 @@ const SPLAT_LOAD = /^(?:lui|lb|lbu|lh|lhu|lw|lwl|lwr|lwu|ld|ldl|ldr|lwc1|ldc1)$/
  *  the entry is an object something else may write. So an entry is no literal where any statement
  *  outside the function's slice (`glabel NAME` to its `endlabel` or the next `glabel`, as
  *  `parseSplatMips` slices it; the whole text when there is none) names it other than to mark it
- *  (`MARKS_SYMBOL`), or where any statement outside the function's instructions names any read-only
- *  `dlabel` of the text other than by a mark or, in another function, a load or `%hi`: an address
+ *  (`MARKS_SYMBOL`), or where any statement outside the function's instructions names any symbol the
+ *  text defines in read-only data (a `dlabel`, a plain label, an `=`; where `.popsection` or
+ *  `.previous` leaves the section unknown, every symbol defined there) other than by a mark or, in
+ *  another function, a load or `%hi`: an address
  *  formed from a neighbour, or a `.word` holding one, may reach the entry at an offset. The
  *  function's own instructions are the reader's to check (frontend/mips.ts `splatEntryEscapes`). */
 function readOnlyUsesOutside(
@@ -426,23 +432,44 @@ function readOnlyUsesOutside(
 ): { readOnly: ReadonlySet<string>; escapes: ReadonlyMap<string, string> } {
   const lines = expanded.map((l) => l.text);
   const readOnly = new Set<string>();
-  let section: string | undefined;
+  // gas's section state: the current section, the one `.previous` returns to, and the
+  // `.pushsection` stack. A state this does not follow (a `.popsection` with nothing pushed, a
+  // `.previous` with no earlier section) is UNKNOWN, and a symbol defined there counts as read-only.
+  const TEXT = '.text';
+  let cur: string | null = TEXT;
+  let prev: string | null = null;
+  const pushed: [string | null, string | null][] = [];
   for (const raw of lines) {
-    const line = asciiTrim(raw);
-    const sw = line.match(SECTION_SWITCH);
-    if (sw) {
-      const kind = sw[1].toLowerCase();
-      section =
-        kind === 'section'
-          ? asciiTrim(sw[2])
-              .split(/[ \t\r,]/)[0]
-              .replace(/^"|"$/g, '')
-          : `.${kind}`;
-      continue;
-    }
-    const d = line.match(/^dlabel[ \t\r]+([^ \t\r]+)/);
-    if (d && section !== undefined && dataSectionKind(section) === 'rodata') {
-      readOnly.add(d[1]);
+    const sts = CONTROL_BYTE.test(raw) ? null : splatStatements(raw);
+    for (const st of sts ?? [raw]) {
+      const line = bareStatement(st);
+      const sw = line.match(SECTION_SWITCH);
+      if (sw) {
+        const kind = sw[1].toLowerCase();
+        const arg = asciiTrim(sw[2])
+          .split(/[ \t\r,]/)[0]
+          .replace(/^"|"$/g, '');
+        if (kind === 'popsection') {
+          [cur, prev] = pushed.pop() ?? [null, null];
+        } else if (kind === 'previous') {
+          [cur, prev] = [prev, cur];
+        } else if (kind === 'pushsection') {
+          pushed.push([cur, prev]);
+          [cur, prev] = [arg === '' ? null : arg, cur];
+        } else if (kind !== 'subsection') {
+          [cur, prev] = [kind === 'section' ? arg : `.${kind}`, cur];
+        }
+        continue;
+      }
+      // every symbol a statement defines: a Splat label macro, a `NAME:` label, `NAME = …`,
+      // `.set NAME, …` or `.equ NAME, …`
+      const defined =
+        line.match(/^(?:dlabel|glabel|jlabel|alabel)[ \t\r]+([^ \t\r]+)/)?.[1] ??
+        line.match(/^([A-Za-z_.$][\w.$]*)[ \t\r]*(?::|=(?!=))/)?.[1] ??
+        line.match(/^\.(?:set|equ|equiv)[ \t\r]+([A-Za-z_.$][\w.$]*)[ \t\r]*,/i)?.[1];
+      if (defined !== undefined && (cur === null || dataSectionKind(cur) === 'rodata')) {
+        readOnly.add(defined);
+      }
     }
   }
   const glabel = lines.findIndex((l) =>
@@ -464,7 +491,7 @@ function readOnlyUsesOutside(
     for (const st of sts ?? [lines[i]]) {
       const t = bareStatement(st);
       const named = t.split(/[^A-Za-z0-9_.$]+/).filter((w) => readOnly.has(w));
-      if (named.length === 0 || MARKS_SYMBOL.test(t)) {
+      if (named.length === 0 || MARKS_SYMBOL.test(t) || DEFINES_LABEL.test(t)) {
         continue;
       }
       // an instruction is a statement led by a mnemonic: no directive, no label

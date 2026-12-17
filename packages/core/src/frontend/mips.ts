@@ -506,14 +506,17 @@ const MEMORY_OPCODES: Readonly<Record<number, string>> = {
  *  `addiu a0,a0,%lo(.rodata)`. Neither is placed by its offset: an indexed store carries the index in
  *  the `%hi` half (`addu at,at,t6; swc1 $f12,%lo(.rodata)(at)` for `((float *)tbl)[i] = v`), and an
  *  address formed past the entry reaches back below it (`p = (float *)&tbl[2]; p[i] = a`, `i = -1`).
- *  So every relocation of the section in the object, but this load and the `%hi` halves, must be a
- *  LOAD: a store, an address formed anywhere in the section, a data-section word pointing into it,
+ *  So every relocation of the section in the object, against its section symbol or a symbol it holds,
+ *  but this load and the `%hi` halves, must be a LOAD: a store, an address formed anywhere in the section, a data-section word pointing into it,
  *  or a relocation kind this reader does not place refuses. That costs a literal sharing its section
  *  with an object the unit takes the address of (a string it passes). A relocation in this function
  *  is read off its instruction, one elsewhere off the code bytes, and refuses without them. */
 function readOnlyEntryEscapes(ad: AsmData, sym: string, self: Instr, instrs: readonly Instr[]): string | undefined {
   for (const r of ad.relocs) {
-    if (r.sym !== sym || r.type === 'R_MIPS_HI16' || (r.section === '.text' && r.offset === self.addr)) {
+    // a symbol the section holds (`RO_B`, a named `const` object beside the entry) forms an address
+    // in it as the section symbol does: `addiu a1,%lo(RO_B); swc1 $f12,-4(a1)` writes the entry
+    const inSection = r.sym === sym || ad.symbols.get(r.sym)?.section === sym;
+    if (!inSection || r.type === 'R_MIPS_HI16' || (r.section === '.text' && r.offset === self.addr)) {
       continue;
     }
     if (r.section !== '.text' && !r.section.startsWith('.text.')) {

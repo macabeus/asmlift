@@ -2354,6 +2354,43 @@ describe('MIPS: the float loads and stores', () => {
     }
   });
 
+  // A NAMED SYMBOL OF THE SECTION forms an address in it as the section symbol does: `RO_B` placed
+  // after the literal, `addiu a1,%lo(RO_B); swc1 $f12,-4(a1)`, writes the literal (hand-built:
+  // compiled C reaches it only by writing below a `const` object), and so may a `.data` word holding
+  // `RO_B`. A load of `RO_B` only reads, and leaves the literal.
+  test('an address formed from a named symbol of the section may reach the entry, and refuses', () => {
+    const withNamed = (word: string, data = '') =>
+      parseAsmData(
+        `Contents of section .text:\n 0000 3c010000 c4240000 03e00008 46046002  ................\n 0010 ${word}  ....\n` +
+          'Contents of section .rodata:\n 0000 3dcccccd 3f800000  ........\n' +
+          data,
+        'RELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n' +
+          '00000000 R_MIPS_HI16       .rodata\n00000004 R_MIPS_LO16       .rodata\n00000010 R_MIPS_LO16       RO_B\n' +
+          (data === ''
+            ? ''
+            : 'RELOCATION RECORDS FOR [.data]:\nOFFSET   TYPE              VALUE\n00000000 R_MIPS_32         RO_B\n'),
+        'SYMBOL TABLE:\n00000000 l    d  .rodata\t00000010 .rodata\n00000004 g     O .rodata\t00000004 RO_B\n' +
+          '00000000 g     F .text\t00000010 k\n',
+        true,
+      );
+    // addiu a1,a1,0 (%lo(RO_B)), which `swc1 $f12,-4(a1)` may write through
+    expect(() => mipsAt('k', K, MIPS_IDO, { asmData: withNamed('24a50000') })).toThrow(
+      /may be reached through the address the instruction at \.text\+0x10 forms, so it is an object and not a literal/,
+    );
+    // swc1 $f12,0(at) (%lo(RO_B)): a store into the section
+    expect(() => mipsAt('k', K, MIPS_IDO, { asmData: withNamed('e42c0000') })).toThrow(
+      /is written by the 'swc1' at \.text\+0x10/,
+    );
+    expect(() =>
+      mipsAt('k', K, MIPS_IDO, {
+        asmData: withNamed('c4240000', 'Contents of section .data:\n 0000 00000000  ....\n'),
+      }),
+    ).toThrow(/may be reached through an address '\.data' holds/);
+    expect(mipsAt('k', K, MIPS_IDO, { asmData: withNamed('c4240000') })).toBe(
+      'float k(float a0) {\n    return a0 * 0.1f;\n}\n',
+    );
+  });
+
   // A DOUBLE MOVED AS ITS TWO WORDS: at `-mips1`, IDO 7.1, gcc 2.7.2 and KMC load a double literal
   // with two `lwc1`, the high word into the pair's odd register (COMPILED, `double f(double a){
   // return a * 57.29577951308232; }`), as Mario Party 3's gcc does at its own flags

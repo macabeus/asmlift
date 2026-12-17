@@ -461,6 +461,35 @@ enddlabel D_80020000
         /which may be reached through '\.word RO_FLT_80010000', which names the read-only entry 'RO_FLT_80010000' of this file other than by a load/,
       );
     }
+    // a neighbour defined by a plain label, or by a `dlabel` gas places in `.late_rodata` again
+    // through `.pushsection`/`.popsection`, is a neighbour all the same
+    const below = (definition: string) => `${lateFloat}
+${definition}
+    /* 7EF1C8 80010004 3F800000 */ .float 1
+
+.section .text
+
+glabel lit
+    /* F0 800000F0 3C058001 */  lui        $a1, %hi(RO_FLT_80010004)
+    /* F4 800000F4 24A50004 */  addiu      $a1, $a1, %lo(RO_FLT_80010004)
+    /* F8 800000F8 E4ACFFFC */  swc1       $fa0, -0x4($a1)
+    /* FC 800000FC 3C018001 */  lui        $at, %hi(RO_FLT_80010000)
+    /* 100 80000100 C4240000 */  lwc1       $ft0, %lo(RO_FLT_80010000)($at)
+    /* 104 80000104 03E00008 */  jr         $ra
+    /* 108 80000108 46000000 */   mul.s      $fv0, $fa0, $ft0
+endlabel lit
+`;
+    for (const definition of [
+      'RO_FLT_80010004:',
+      '.pushsection .data\n.popsection\ndlabel RO_FLT_80010004',
+      '.section .data\n.previous\ndlabel RO_FLT_80010004',
+    ]) {
+      for (const target of [MIPS_IDO, MIPS_GCC]) {
+        expect(() => decompile('lit', below(definition), target, proto)).toThrow(
+          /may be reached through the address the 'addiu' at 0x800000f4 forms by the neighbouring entry 'RO_FLT_80010004', so it is an object and not a literal/,
+        );
+      }
+    }
     // another function that reads the entry makes it no file's one-reader literal
     const reader = writer.replace('swc1      $fa0, %lo(RO_FLT_80010000)', 'lwc1      $fv0, %lo(RO_FLT_80010000)');
     expect(() => decompile('lit', reader, MIPS_IDO, proto)).toThrow(
