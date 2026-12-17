@@ -537,6 +537,12 @@ describe('a call through a pointer a declaration types other than as a whole obj
     const shared =
       'typedef void (*F)(int); typedef void (*G)(int, int); typedef struct P { char pad[8]; union { F f; G g; } u; } P; extern P gS;';
     expect(() => lift('hs', MEMBER_OF_GLOBAL, shared)).toThrow(/has no declared type stating its parameters/);
+    // …and a word a union shares with a member that is no function pointer, which the source may
+    // call through under a cast (`((void (*)(int, int))gS.u.p)(x, 2)`)
+    const data = 'typedef void (*F)(int); typedef struct P { char pad[8]; union { F f; void *p; } u; } P; extern P gS;';
+    expect(() => lift('hs', MEMBER_OF_GLOBAL, data)).toThrow(/has no declared type stating its parameters/);
+    const alone = 'typedef void (*F)(int); typedef struct P { char pad[8]; union { F f; } u; } P; extern P gS;';
+    expect(lift('hs', MEMBER_OF_GLOBAL, alone)).toMatch(/\(\(F\)[^;]*\)\(a0\);/);
   });
   test('a parameter the own declaration types as a function pointer, still held on entry', () => {
     expect(lift('f', OWN_PARAM, OWN_CTX, OWN_F)).toMatch(/\(\(void \(\*\)\(int\)\)a0\)\(a1\);/);

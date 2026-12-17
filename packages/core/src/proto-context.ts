@@ -402,8 +402,9 @@ export function globalsFromContext(src: string, language: Language): ContextGlob
 /** The function-pointer members an object of type `t` holds ({@link ContextGlobals.functionPointerMembers}):
  *  `t` a struct or union, or an array of one, whose body this lays out. Each member that is a
  *  function pointer as `pointerOf` reads one, and each one inside a nested struct or union member, to
- *  the depth the layout reads; an array member, and a member of no name, are passed over. Undefined
- *  where it holds none. */
+ *  the depth the layout reads; an array member, and a member of no name, are passed over, and so is
+ *  every member of a union that also holds anything but a function pointer. Undefined where it holds
+ *  none. */
 function pointerMembersOf(
   t: DeclaredType,
   ctx: ParsedContext,
@@ -433,8 +434,33 @@ function pointerMembersOf(
     const name = tag ?? nameOf(x);
     return name === undefined ? undefined : tag !== undefined ? table.tagged.get(tag) : table.named.get(name)?.body;
   };
+  const isUnion = (x: DeclaredType): boolean =>
+    x.type.kind === 'tag' ? x.type.keyword === 'union' : table.named.get(nameOf(x) ?? '')?.kind === 'union';
+  // A UNION ANY OF WHOSE MEMBERS IS NO FUNCTION POINTER types none of its words: the source may call
+  // through that other member under a cast (`((void (*)(int, int))gU.p)(x, 2)`), and the word
+  // read is the same (two function pointers of different types are refused where they are read,
+  // frontend/indirect-callee.ts `declaredPointerAt`).
+  const holdsData = (body: Range): boolean => {
+    const declared = memberDeclarations(ctx, body);
+    return (
+      declared === undefined ||
+      declared.some(
+        (m) =>
+          !m.specifiers.typedef &&
+          m.specifiers.storage.length === 0 &&
+          (m.declarators.length === 0 ||
+            m.declarators.some((d) => {
+              const p = d.bits === undefined ? pointerOf(declaredType(m.specifiers, d.derivations)) : undefined;
+              return p === undefined || p.elements !== undefined;
+            })),
+      )
+    );
+  };
   const members: ({ path: readonly string[] } & DeclaredPointerType)[] = [];
-  const walk = (body: Range, path: readonly string[], depth: number): void => {
+  const walk = (body: Range, union: boolean, path: readonly string[], depth: number): void => {
+    if (union && holdsData(body)) {
+      return;
+    }
     for (const m of depth > 8 ? [] : (memberDeclarations(ctx, body) ?? [])) {
       if (m.specifiers.typedef || m.specifiers.storage.length > 0) {
         continue;
@@ -453,14 +479,14 @@ function pointerMembersOf(
         }
         const nested = mt.derivations.length === 0 ? bodyOf(mt) : undefined;
         if (nested !== undefined) {
-          walk(nested, [...path, d.name], depth + 1);
+          walk(nested, isUnion(mt), [...path, d.name], depth + 1);
         }
       }
     }
   };
   const body = bodyOf(element);
   if (body !== undefined) {
-    walk(body, [], 0);
+    walk(body, isUnion(element), [], 0);
   }
   return members.length === 0 ? undefined : { layout, members, ...(k === 0 ? {} : { elements }) };
 }
