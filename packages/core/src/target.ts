@@ -1807,7 +1807,9 @@ export interface SpellingBehaviors {
   // 2^-16, the two int->float bias constants and 590 random finite normal patterns) spelled by
   // `doubleLiteral` in a `double tbl[]` initializer, each read back from `.data` bit for bit, 598/598
   // on all three; 2.4.2 and 2.4.7 read the least and the largest denormal back as +0.0, and 2.3.3
-  // rejects `5e-324` as out of range.
+  // rejects `5e-324` as out of range. `true` on ido7.1 (`-mips2 -O2 -G0`), gcc2.7.2 and
+  // gcc2.7.2kmc: COMPILED the same way over 600 doubles, the least and the largest denormal, the
+  // least negative one and -0 among them, 600/600 on all three.
   //
   // ABSENT ⇒ unmeasured, and a literal declines.
   roundTripsDoubleLiterals?: true | 'normal';
@@ -2248,6 +2250,8 @@ export const MIPS_IDO: TargetDescription = {
     contractsFloatProducts: false,
     // COMPILED: the 1000 single patterns at the field
     roundTripsFloatLiterals: true,
+    // COMPILED: the 600 double patterns at the field, denormals included
+    roundTripsDoubleLiterals: true,
     // at `-O1` and `-O2` (the field); cleared at `-O0` (`leavesNoUnreadFloatReturnWriteAt`)
     leavesNoUnreadFloatReturnWrite: true,
     coalesceLoopInit: true,
@@ -2396,6 +2400,8 @@ export const MIPS_GCC: TargetDescription = {
     contractsFloatProducts: false,
     // COMPILED on both toolchains this description serves: the 1000 single patterns at the field
     roundTripsFloatLiterals: true,
+    // COMPILED on both: the 600 double patterns at the field, denormals included
+    roundTripsDoubleLiterals: true,
     // KMC at `-O2` and gcc 2.7.2 at `-O1` (the field); cleared at `-O0`
     // (`leavesNoUnreadFloatReturnWriteAt`)
     leavesNoUnreadFloatReturnWrite: true,

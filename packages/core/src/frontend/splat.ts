@@ -39,6 +39,8 @@
 // addressed `nop` lifts as the instruction while gas expands the macro. The CLI resolves only what
 // gas finds with no `-I` (packages/cli/src/asm-includes.ts), and real projects' `macro.inc` is found
 // only through the build's `-I include`, so those keep this reading.
+import { singleBits } from '../ir/float-bits';
+import { type ConstantBits, dataSectionKind, readU32 } from './asmdata';
 import { CONTROL_BYTE, asciiTrim, isNonAscii } from './control-byte';
 import type { DisasmInstr, DisasmReloc } from './disasm';
 import { FrontendUnsupportedError } from './errors';
@@ -277,6 +279,692 @@ function expandIncludes(name: string, asm: string, includes: ReadonlyMap<string,
   };
   visit(lines, []);
   return out;
+}
+
+// One data line of a float constant: `/* ROM VRAM BYTES */ .float 0.200000003` or `.double 16384`.
+const FLOAT_DATA_LINE =
+  /^\/\*[ \t\r]*[0-9A-Fa-f]+[ \t\r]+[0-9A-Fa-f]+[ \t\r]+([0-9A-Fa-f]+)[ \t\r]*\*\/[ \t\r]*\.(float|double)[ \t\r]+([^ \t\r]+)[ \t\r]*$/i;
+
+/** The big-endian bits of `value` as gas assembles `.float`/`.double` of it, in hex digits. */
+function directiveBits(directive: 'float' | 'double', value: number): string {
+  const view = new DataView(new ArrayBuffer(8));
+  if (directive === 'float') {
+    view.setFloat32(0, value);
+  } else {
+    view.setFloat64(0, value);
+  }
+  const n = directive === 'float' ? 4 : 8;
+  return Array.from(new Uint8Array(view.buffer, 0, n), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** One read-only float entry of a Splat file (`splatReadOnlyFloats`): its bytes, big-endian, and the
+ *  byte length of each `.float`/`.double` line, in order. */
+export interface SplatFloatEntry {
+  section: string;
+  bytes: Uint8Array;
+  lines: readonly number[];
+  /** Every symbol the text defines in read-only data (a `dlabel`, a plain `NAME:` label, `NAME = …`),
+   *  or where it cannot follow the section, this entry's included: an address formed from any of them
+   *  may reach this entry at an offset, so the reader's own uses are checked against them all. */
+  readOnly: ReadonlySet<string>;
+  /** Why the entry is an object and not a literal, from a line outside the function read
+   *  (`readOnlyUsesOutside`), or undefined where no such line names it or a read-only neighbour. */
+  escapes?: string;
+}
+
+/** THE INPUT FILE'S OWN READ-ONLY FLOAT CONSTANTS, by name, which only the literal reader reads
+ *  (frontend/mips.ts `rodataLiteral`, through `readSplatFloat`): spimdisasm migrates a read-only
+ *  entry into a function's own `.s` file only when that function is its one reader (an IDO float
+ *  pool entry in `.late_rodata`, `dlabel RO_FLT_808F5B14_jp` / `.float 0.200000003`; a gcc or KMC
+ *  double in `.rodata`, `dlabel D_800A82C0_A8EC0` / `.double 16384`), so the entry is the literal
+ *  that function's source wrote, and its bytes are in the file. Each `dlabel NAME` … `enddlabel
+ *  NAME` under a section `dataSectionKind` places as read-only data is an entry, its bytes the ROM
+ *  bytes of the instruction-comment prefix, big-endian, where every line of it is one `.float` or
+ *  `.double` whose value gas assembles to exactly those bytes. An entry with any other line (a
+ *  `.word` gas may relocate, an `.asciz`), a value the bytes do not spell (a hand-edited line), a
+ *  section switch or a second definition of its name inside or around it, or no `enddlabel`, is
+ *  left out, and a load of it keeps its refusal. Only the text given is read, never an included
+ *  file. An entry has no address here, only its bytes: a reader takes it by name, never by an
+ *  address past one. That premise is the tree's, not the text's: what the text handed in does with
+ *  the entry outside the function `name` is read too (`readOnlyUsesOutside`, which `includes`
+ *  feeds), and an entry it may write is marked so (`escapes`). */
+export function splatReadOnlyFloats(
+  asm: string,
+  name = '',
+  includes?: ReadonlyMap<string, string>,
+): ReadonlyMap<string, SplatFloatEntry> {
+  const entries = new Map<string, Omit<SplatFloatEntry, 'readOnly' | 'escapes'>>();
+  const vrams = new Map<string, number>();
+  const seen = new Set<string>();
+  let section: string | undefined;
+  let entry:
+    { name: string; section: string; bytes: number[]; lines: number[]; ok: boolean; vram?: number } | undefined;
+  for (const raw of asm.split('\n')) {
+    const line = asciiTrim(raw);
+    const sw = line.match(SECTION_SWITCH);
+    if (sw) {
+      const kind = sw[1].toLowerCase();
+      const arg = asciiTrim(sw[2])
+        .split(/[ \t\r,]/)[0]
+        .replace(/^"|"$/g, '');
+      section =
+        kind === 'section'
+          ? arg
+          : /^(?:pushsection|popsection|previous|subsection)$/.test(kind)
+            ? undefined
+            : `.${kind}`;
+      if (entry !== undefined) {
+        entry.ok = false;
+      }
+      continue;
+    }
+    const label = line.match(/^(dlabel|enddlabel|glabel|jlabel|alabel)[ \t\r]+([^ \t\r,]+)/);
+    if (label?.[1] === 'dlabel') {
+      if (seen.has(label[2])) {
+        entries.delete(label[2]);
+        entry = undefined;
+        continue;
+      }
+      seen.add(label[2]);
+      entry =
+        section !== undefined && dataSectionKind(section) === 'rodata'
+          ? { name: label[2], section, bytes: [], lines: [], ok: true }
+          : undefined;
+      continue;
+    }
+    if (label?.[1] === 'enddlabel' && entry !== undefined && label[2] === entry.name) {
+      if (entry.ok && entry.bytes.length > 0) {
+        entries.set(entry.name, { section: entry.section, bytes: Uint8Array.from(entry.bytes), lines: entry.lines });
+        vrams.set(entry.name, entry.vram!);
+      }
+      entry = undefined;
+      continue;
+    }
+    if (entry === undefined || line === '') {
+      continue;
+    }
+    const data = line.match(FLOAT_DATA_LINE);
+    const directive = data?.[2].toLowerCase() as 'float' | 'double' | undefined;
+    const value = data === null ? Number.NaN : Number(data[3]);
+    if (
+      data === null ||
+      directive === undefined ||
+      !Number.isFinite(value) ||
+      directiveBits(directive, value) !== data[1].toLowerCase()
+    ) {
+      entry.ok = false;
+      continue;
+    }
+    // the instruction-comment prefix is `/* ROM VRAM BYTES */`: the entry's address is its first VRAM
+    entry.vram ??= Number.parseInt(line.match(/^\/\*[ \t\r]*[0-9A-Fa-f]+[ \t\r]+([0-9A-Fa-f]+)/)![1], 16);
+    for (let i = 0; i < data[1].length; i += 2) {
+      entry.bytes.push(Number.parseInt(data[1].slice(i, i + 2), 16));
+    }
+    entry.lines.push(data[1].length / 2);
+  }
+  if (entries.size === 0) {
+    return new Map();
+  }
+  const { readOnly, escapes } = readOnlyUsesOutside(expandIncludes(name, asm, includes), name, vrams);
+  return new Map([...entries].map(([n, e]) => [n, { ...e, readOnly, escapes: escapes.get(n) }]));
+}
+
+// The label macros of Splat's own `macro.inc`, whose bodies only define and mark the label they name
+// (`glabel`, `dlabel`, …): an invocation is read as that definition.
+const SPLAT_MACROS = /^(?:glabel|endlabel|alabel|ehlabel|jlabel|dlabel|enddlabel|nonmatching)$/i;
+// What a Splat-named macro's body may hold, as Splat's `macro.inc` writes it: the label's visibility,
+// marks and definition, nothing that switches a section or defines another symbol.
+const SPLAT_MACRO_BODY =
+  /^(?:\.\\visibility[ \t\r]+\\label|\.(?:type|ent|aent|end|size|global|globl)[ \t\r]+\\label\b.*)$/;
+// The label a Splat macro's body defines, as Splat writes it: `\label:` in the macros that define
+// their argument, `\label\().NON_MATCHING:` in `nonmatching`, which defines `NAME.NON_MATCHING`.
+const SPLAT_MACRO_LABEL: Readonly<Record<string, string>> = {
+  glabel: '\\label:',
+  alabel: '\\label:',
+  ehlabel: '\\label:',
+  jlabel: '\\label:',
+  dlabel: '\\label:',
+  nonmatching: '\\label\\().NON_MATCHING:',
+};
+// The visibility argument a Splat label macro takes, which its body spells as a directive.
+const SPLAT_VISIBILITY = '(?:global|local|weak|hidden|internal|protected)';
+// What else an included `macro.inc` holds: its include guard and register aliases.
+const SPLAT_INCLUDE_LINE =
+  /^(?:\.ifndef[ \t\r]+[\w.$]+|\.endif|\.internal[ \t\r]+[\w.$]+|\.set[ \t\r]+_MACRO_INC_GUARD[ \t\r]*,[ \t\r]*1|\.set[ \t\r]+[\w.$]+[ \t\r]*,[ \t\r]*\$f?\d+)$/i;
+// The directives spimdisasm writes in a Splat file that place, mark or hold data, and leave the
+// section and the symbols where they are.
+const SPLAT_OWN_DIRECTIVE =
+  /^(?:\.set[ \t\r]+(?:noat|at|noreorder|reorder|gp=\d+|fp=\d+|mips\d+(?:r\d+)?)|\.(?:align|balign|p2align)[ \t\r]+[1-9]|\.late_rodata_alignment[ \t\r]+\d+|\.(?:globl|global|local|weak|type|size|ent|end|aent|frame|mask|fmask|file|ident|option|abicalls|gnu_attribute)\b.*|\.include[ \t\r]+"[^"\\]*"|(?:endlabel|enddlabel)[ \t\r]+[^ \t\r,]+)$/i;
+// A Splat label macro's header, as Splat's `macro.inc` writes it: the label, and the default
+// visibility or size its body spells.
+const SPLAT_MACRO_HEADER = /^\.macro[ \t\r]+(\w+)[ \t\r]+label(?:[ \t\r]*,[ \t\r]*(?:visibility=global|size=1))?$/i;
+/** Whether a section may hold read-only data at a neighbour's address: one `dataSectionKind` places
+ *  as read-only, or one it does not place at all (`.rodata.cst4`) that is no code section. */
+const mayHoldReadOnly = (section: string): boolean => {
+  const kind = dataSectionKind(section);
+  return kind === 'rodata' || (kind === undefined && !/^\.text(?:\.|$)/.test(section));
+};
+/** A number as gas reads one: hex, octal or decimal, signed, in parentheses or shifted right
+ *  (spimdisasm's `(0x80010000 >> 16)`) or masked (`(0x80010698 & 0xFFFF)`), or undefined for any
+ *  other spelling, a safe integer's only. Two operators outside parentheses are undefined: gas's
+ *  precedence among them is not modelled. */
+function gasNumber(text: string): number | undefined {
+  const t = text.replace(/[ \t\r]/g, '');
+  if ((t.replace(/\([^()]*\)/g, '').match(/&|>>/g) ?? []).length > 1) {
+    return undefined;
+  }
+  const mask = t.match(/^(.+)&(0x[0-9a-f]+|\d+)$/i);
+  if (mask !== null) {
+    const v = gasNumber(mask[1]);
+    const m = gasNumber(mask[2]);
+    return v === undefined || m === undefined ? undefined : Number(BigInt(v) & BigInt(m));
+  }
+  const shift = t.match(/^(.+)>>(\d+)$/);
+  if (shift !== null) {
+    const v = gasNumber(shift[1]);
+    return v === undefined ? undefined : Math.floor(v / 2 ** Number(shift[2]));
+  }
+  if (t.startsWith('(') && t.endsWith(')')) {
+    return gasNumber(t.slice(1, -1));
+  }
+  const m = t.match(/^([+-]?)(?:0x([0-9a-f]+)|0b([01]+)|(0[0-7]*)|([1-9]\d*))$/i);
+  if (m === null) {
+    return undefined;
+  }
+  const v: number =
+    m[2] !== undefined
+      ? parseInt(m[2], 16)
+      : m[3] !== undefined
+        ? parseInt(m[3], 2)
+        : m[4] !== undefined
+          ? parseInt(m[4], 8)
+          : parseInt(m[5], 10);
+  return Number.isSafeInteger(v) ? (m[1] === '-' ? -v : v) : undefined;
+}
+// A symbol, plus or minus a number: an operand that names an address, which the neighbour checks read.
+const NAMED = /^[A-Za-z_.$][\w.$]*(?:[ \t\r]*[+-][ \t\r]*(?:0x[0-9a-f]+|\d+))?$/i;
+/** A statement's operands, split at the commas outside parentheses and quotes. */
+function operandsOf(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let quoted = false;
+  let cur = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      quoted = !(c === '"' && text[i - 1] !== '\\');
+    } else if (c === '"') {
+      quoted = true;
+    } else if (c === '(') {
+      depth++;
+    } else if (c === ')') {
+      depth--;
+    } else if (c === ',' && depth === 0) {
+      out.push(asciiTrim(cur));
+      cur = '';
+      continue;
+    }
+    cur += c;
+  }
+  return [...out, asciiTrim(cur)].filter((o) => o !== '');
+}
+/** THE ADDRESSES AN INSTRUCTION BUILDS FROM NUMBERS, no symbol named: the upper half a `lui` sets,
+ *  the word an `li`/`la` loads, a `%hi`/`%lo` of a number, and a number no 16-bit field holds,
+ *  which gas expands with its upper half (`swc1 $f12, 0x80010000` is `lui at, 0x8001` and the
+ *  store); `'unknown'` where an operand is spelled past what this reads (`0x8001 << 16`). */
+function rawAddress(statement: string): number[] | 'unknown' {
+  const m = statement.match(/^(\S+)(?:[ \t\r]+(.*))?$/);
+  const mnemonic = (m?.[1] ?? '').toLowerCase();
+  const out: number[] = [];
+  for (const o of operandsOf(m?.[2] ?? '')) {
+    if (/^\$\w+$/.test(o)) {
+      continue; // a register
+    }
+    const rel = o.match(/^%(hi|lo)\((.*?)\)(?:[ \t\r]*\([ \t\r]*\$\w+[ \t\r]*\))?$/i);
+    if (rel !== null) {
+      if (NAMED.test(asciiTrim(rel[2]))) {
+        continue;
+      }
+      const v = gasNumber(rel[2]);
+      if (v === undefined) {
+        return 'unknown';
+      }
+      out.push(v >>> 0);
+      continue;
+    }
+    const based = o.match(/^(.*?)\([ \t\r]*\$\w+[ \t\r]*\)$/);
+    const n = asciiTrim(based?.[1] ?? o);
+    if (n === '' || NAMED.test(n)) {
+      continue;
+    }
+    const v = gasNumber(n);
+    if (v === undefined) {
+      return 'unknown';
+    }
+    if (mnemonic === 'lui') {
+      out.push((v & 0xffff) * 0x10000);
+    } else if (/^d?l[ia]$/.test(mnemonic) || v < -0x8000 || v > 0xffff) {
+      out.push(v >>> 0);
+    }
+  }
+  return out;
+}
+// The byte width of each data directive that emits numbers or names.
+const DATA_WIDTH: Readonly<Record<string, number>> = {
+  byte: 1,
+  half: 2,
+  hword: 2,
+  short: 2,
+  '2byte': 2,
+  word: 4,
+  '4byte': 4,
+  long: 4,
+  dword: 8,
+  '8byte': 8,
+  quad: 8,
+};
+// The directives gas on MIPS aligns to their width before their first operand (`.2byte` and its
+// kin are never aligned).
+const AUTO_ALIGN: Readonly<Record<string, number>> = {
+  half: 2,
+  hword: 2,
+  short: 2,
+  word: 4,
+  long: 4,
+  float: 4,
+  dword: 8,
+  quad: 8,
+  double: 8,
+};
+// In a data stream: a byte of a word the linker writes.
+const LINKED = -1;
+// The most data bytes a file may spell before this reader stops reading it.
+const MAX_STREAM_BYTES = 1 << 20;
+/** THE BYTES A DATA DIRECTIVE EMITS, big-endian, where every operand is a plain number, a name, a
+ *  float or a string: a name's bytes are the linker's (`LINKED`). `'unknown'` for anything else (an
+ *  expression, `.fill`, a `.space` past 64 KiB). */
+function dataBytes(line: string): number[] | 'unknown' {
+  const m = line.match(/^\.(\w+)(?:[ \t\r]+(.*))?$/);
+  const kind = (m?.[1] ?? '').toLowerCase();
+  const ops = operandsOf(m?.[2] ?? '');
+  const width = DATA_WIDTH[kind];
+  const out: number[] = [];
+  if (width !== undefined) {
+    for (const o of ops) {
+      if (NAMED.test(o)) {
+        out.push(LINKED, ...Array<number>(width - 1).fill(LINKED));
+        continue;
+      }
+      const v = gasNumber(o);
+      if (v === undefined || !Number.isSafeInteger(v) || Math.abs(v) >= 2 ** Math.min(8 * width, 53)) {
+        return 'unknown';
+      }
+      let big = BigInt.asUintN(8 * width, BigInt(v));
+      const bytes: number[] = [];
+      for (let k = 0; k < width; k++, big >>= 8n) {
+        bytes.unshift(Number(big & 0xffn));
+      }
+      out.push(...bytes);
+    }
+    return out;
+  }
+  if (kind === 'float' || kind === 'double') {
+    for (const o of ops) {
+      const v = Number(o);
+      if (!/^[+-]?(?:\d|\.\d)/.test(o) || !Number.isFinite(v)) {
+        return 'unknown';
+      }
+      const hex = directiveBits(kind, v);
+      for (let i = 0; i < hex.length; i += 2) {
+        out.push(Number.parseInt(hex.slice(i, i + 2), 16));
+      }
+    }
+    return out;
+  }
+  if (/^(?:ascii|asciz|asciiz|string)$/.test(kind)) {
+    for (const o of ops) {
+      const str = o.match(/^"((?:[^"\\]|\\.)*)"$/);
+      if (str === null) {
+        return 'unknown';
+      }
+      const body = str[1].replace(/\\([0-7]{1,3}|x[0-9a-f]{1,2}|.)/gi, (_, e: string) => {
+        const c = /^[0-7]/.test(e)
+          ? Number.parseInt(e, 8) & 0xff
+          : /^x/i.test(e)
+            ? Number.parseInt(e.slice(1), 16)
+            : ({ n: 10, t: 9, r: 13, b: 8, f: 12, '\\': 92, '"': 34, "'": 39 } as Record<string, number>)[e];
+        return c === undefined ? '￿' : String.fromCharCode(c);
+      });
+      if (body.includes('￿') || [...body].some((c) => c.charCodeAt(0) > 0xff)) {
+        return 'unknown';
+      }
+      for (const c of body) {
+        out.push(c.charCodeAt(0));
+      }
+      if (kind !== 'ascii') {
+        out.push(0);
+      }
+    }
+    return out;
+  }
+  if (/^(?:space|skip|zero)$/.test(kind)) {
+    const n = gasNumber(ops[0] ?? '');
+    const fill = ops[1] === undefined ? 0 : gasNumber(ops[1]);
+    if (n === undefined || fill === undefined || ops.length > 2 || n < 0 || n > 0x10000) {
+      return 'unknown';
+    }
+    return Array<number>(n).fill(fill & 0xff);
+  }
+  return 'unknown';
+}
+/** A data section's bytes as this file emits them, from offset 0 of its part of the section, which
+ *  the linker places word-aligned: zero bytes are left out. */
+interface DataStream {
+  off: number;
+  bytes: Map<number, number>;
+}
+/** The numbers the aligned words of a data stream spell, each a possible address that names no
+ *  symbol. A word the linker writes holds a name, which the neighbour checks read. */
+function streamNumbers(stream: DataStream): number[] {
+  const words = new Set([...stream.bytes.keys()].map((o) => o - (o % 4)));
+  const out: number[] = [];
+  for (const w of words) {
+    const bytes = [0, 1, 2, 3].map((k) => stream.bytes.get(w + k) ?? 0);
+    if (!bytes.includes(LINKED)) {
+      out.push(bytes.reduce((a, b) => a * 0x100 + b, 0));
+    }
+  }
+  return out;
+}
+// A statement naming a symbol only to mark or describe it, never to read or write its bytes.
+const MARKS_SYMBOL = /^(?:dlabel|enddlabel|nonmatching|\.size|\.type|\.globl|\.global)\b/i;
+// A statement that only defines a label where it stands: it names the symbol, and reads or writes
+// nothing.
+const DEFINES_LABEL = /^(?:(?:glabel|jlabel|alabel)[ \t\r]+[^ \t\r]+|[A-Za-z_.$][\w.$]*:)$/i;
+// The loads by which another function may name a read-only neighbour of the entry: they read bytes,
+// and form no address the text keeps.
+const SPLAT_LOAD = /^(?:lui|lb|lbu|lh|lhu|lw|lwl|lwr|lwu|ld|ldl|ldr|lwc1|ldc1)$/i;
+
+/** WHAT THE LINES OUTSIDE THE FUNCTION READ DO WITH ITS READ-ONLY ENTRIES. spimdisasm migrates an
+ *  entry into a function's file only when that function is its one reader, but the text handed in
+ *  may hold more than one function (`--name` picks one) or data that points at the entry, and then
+ *  the entry is an object something else may write. So an entry is no literal where any statement
+ *  outside the function's slice (`glabel NAME` to its `endlabel` or the next `glabel`, as
+ *  `parseSplatMips` slices it; the whole text when there is none) names it other than to mark it
+ *  (`MARKS_SYMBOL`), or where any statement outside the function's instructions names any symbol the
+ *  text defines in read-only data (a `dlabel`, a plain label, an `=`; where `.popsection` or
+ *  `.previous` leaves the section unknown, every symbol defined there) other than by a mark or, in
+ *  another function, a load or `%hi`; or where the file holds text spimdisasm does not write (a
+ *  conditional, a user macro, a repeat, a section stack, a symbol set to a value), or an address
+ *  built from a number near the entry (`rawAddress`): an address
+ *  formed from a neighbour, or a `.word` holding one, may reach the entry at an offset. The
+ *  function's own instructions are the reader's to check (frontend/mips.ts `splatEntryEscapes`). */
+function readOnlyUsesOutside(
+  expanded: readonly SplatLine[],
+  name: string,
+  entries: ReadonlyMap<string, number>,
+): { readOnly: ReadonlySet<string>; escapes: ReadonlyMap<string, string> } {
+  const lines = expanded.map((l) => l.text);
+  const readOnly = new Set<string>();
+  // THE TEXT MUST BE AS SPIMDISASM WRITES IT for its sections and symbols to be read off its lines:
+  // instructions and data under the instruction-comment prefix, Splat's label macros, `NAME:`
+  // labels, `.section` switches and the directives that place or mark data (`SPLAT_OWN_DIRECTIVE`),
+  // and an included `macro.inc` that defines only Splat's macros as Splat writes them. Anything else
+  // (a conditional, a user macro or its call, a repeat, `.pushsection`, a symbol set to a value)
+  // may place a symbol or switch a section where this reader cannot see, and makes every entry of
+  // the file an object (`opaque`). An `.include` whose text is not in hand leaves the section
+  // unknown until the next switch, and a symbol defined there counts as read-only; what such a file
+  // itself defines (a macro shadowing a mnemonic, a symbol alias) is the gap frontend/splat.ts
+  // already names for an unread include, and is not read here.
+  let cur: string | null = '.text';
+  let inMacro: string | undefined;
+  // whether an include defined Splat's guard, an absolute symbol the file must not name
+  let guarded = false;
+  let opaque: string | undefined;
+  const raws: string[] = [];
+  // each data section's bytes, as `dataBytes` spells them, and the symbols data sections define
+  const streams = new Map<string, DataStream>();
+  const dataSymbols = new Set<string>();
+  let spelled = 0;
+  for (const { text: raw, from } of expanded) {
+    const sts = CONTROL_BYTE.test(raw) ? null : splatStatements(raw);
+    for (const st of sts ?? [raw]) {
+      const line = bareStatement(st);
+      if (line === '' || opaque !== undefined) {
+        continue;
+      }
+      if (from !== undefined) {
+        const macro = line.match(SPLAT_MACRO_HEADER)?.[1];
+        if (/^\.(?:set|ifndef|internal)[ \t\r]+_MACRO_INC_GUARD\b/i.test(line)) {
+          guarded = true;
+        }
+        if (macro !== undefined && inMacro === undefined && SPLAT_MACROS.test(macro)) {
+          inMacro = macro.toLowerCase();
+        } else if (/^\.endm$/i.test(line) && inMacro !== undefined) {
+          inMacro = undefined;
+        } else if (
+          inMacro !== undefined
+            ? !SPLAT_MACRO_BODY.test(line) && SPLAT_MACRO_LABEL[inMacro] !== line
+            : !SPLAT_INCLUDE_LINE.test(line)
+        ) {
+          opaque = `includes '${line}'`;
+        }
+        continue;
+      }
+      if (guarded && /\b_MACRO_INC_GUARD\b/.test(line)) {
+        opaque = `holds '${line}', which names the include guard, an absolute symbol`;
+        continue;
+      }
+      // an instruction: a prefixed line led by a mnemonic, which defines nothing (`/* … */ RO_N:` and
+      // `/* … */ dlabel RO_N` are definitions however they are prefixed)
+      const insn = asciiTrim(st).match(INSN_LINE);
+      if (
+        insn !== null &&
+        /^[a-z][a-z0-9.]*$/i.test(insn[2]) &&
+        !SPLAT_MACROS.test(insn[2]) &&
+        !/^[=:]/.test(asciiTrim(insn[3]))
+      ) {
+        raws.push(line);
+        continue;
+      }
+      const sw = line.match(SECTION_SWITCH);
+      if (sw !== null) {
+        const kind = sw[1].toLowerCase();
+        if (/^(?:pushsection|popsection|previous|subsection)$/.test(kind)) {
+          opaque = `holds '${line}'`;
+        } else {
+          const arg = asciiTrim(sw[2])
+            .split(/[ \t\r,]/)[0]
+            .replace(/^"|"$/g, '');
+          // a section flagged executable (`"ax"`) holds code whatever its name: Splat flags only `.text`
+          if (kind === 'section' && /,[ \t\r]*"[^"]*x[^"]*"/i.test(sw[2]) && !/^\.text(?:\.|$)/.test(arg)) {
+            opaque = `holds '${line}'`;
+          }
+          cur = kind === 'section' ? arg : `.${kind}`;
+        }
+        continue;
+      }
+      if (INCLUDE_STATEMENT.test(line)) {
+        cur = null; // its text is not in hand
+        continue;
+      }
+      const label = line.match(
+        new RegExp(
+          `^(dlabel|glabel|jlabel|alabel|ehlabel|nonmatching)[ \\t\\r]+([^ \\t\\r,]+)(?:[ \\t\\r]*,[ \\t\\r]*(\\w+))?$`,
+        ),
+      );
+      const visible = label?.[3] === undefined || new RegExp(`^${SPLAT_VISIBILITY}$`).test(label[3]);
+      const defined =
+        label === null
+          ? line.match(/^([A-Za-z_.$][\w.$]*):$/)?.[1]
+          : label[1] !== 'nonmatching'
+            ? visible
+              ? label[2]
+              : undefined
+            : /^(?:0x[0-9a-f]+|\d+)?$/i.test(label[3] ?? '')
+              ? `${label[2]}.NON_MATCHING`
+              : undefined;
+      if (DATA_DIRECTIVE.test(line)) {
+        const bytes =
+          cur === null || dataSectionKind(cur) === undefined
+            ? undefined
+            : line.length > MAX_STREAM_BYTES
+              ? 'unknown'
+              : dataBytes(line);
+        if (bytes === undefined) {
+          opaque = `holds '${line}' outside a data section, which may be an instruction this reader does not see`;
+        } else if (bytes === 'unknown') {
+          opaque = `holds '${line}', whose bytes this reader does not spell`;
+        } else {
+          const stream = streams.get(cur!) ?? { off: 0, bytes: new Map<number, number>() };
+          const to = AUTO_ALIGN[line.match(/^\.(\w+)/)![1].toLowerCase()] ?? 1;
+          stream.off = Math.ceil(stream.off / to) * to;
+          if ((spelled += bytes.length) > MAX_STREAM_BYTES) {
+            opaque = `holds more than ${MAX_STREAM_BYTES} bytes of data, more than this reader spells`;
+            continue;
+          }
+          for (const [k, b] of bytes.entries()) {
+            if (b !== 0) {
+              stream.bytes.set(stream.off + k, b);
+            }
+          }
+          stream.off += bytes.length;
+          streams.set(cur!, stream);
+        }
+        continue;
+      }
+      const align = line.match(/^\.(align|balign|p2align)(?:[ \t\r]+(\d+))?/i);
+      if (align !== null && cur !== null && streams.has(cur)) {
+        // gas's `.align n` on MIPS, like `.p2align n`, is to 2^n bytes; `.balign n` to n
+        const to = Math.max(
+          align[1].toLowerCase() === 'balign' ? Number(align[2] ?? 1) : 2 ** Number(align[2] ?? 0),
+          1,
+        );
+        const stream = streams.get(cur)!;
+        stream.off = Math.ceil(stream.off / to) * to;
+      }
+      if (defined !== undefined) {
+        if (cur === null || mayHoldReadOnly(cur)) {
+          readOnly.add(defined);
+        }
+        if (cur === null || dataSectionKind(cur) !== undefined) {
+          dataSymbols.add(defined);
+        }
+      } else if (!SPLAT_OWN_DIRECTIVE.test(line)) {
+        opaque = `holds '${line}'`;
+      }
+    }
+  }
+  const glabel = lines.findIndex((l) =>
+    new RegExp(`^[ \t\r]*glabel[ \t\r]+${escapeRegExp(name)}(?:[ \t\r]|$)`).test(l),
+  );
+  const anyGlabel = lines.some((l) => /^[ \t\r]*glabel\b/.test(l));
+  let end = lines.length;
+  for (let i = glabel + 1; glabel !== -1 && i < lines.length; i++) {
+    if (/^[ \t\r]*(endlabel|glabel)\b/.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  const inSlice = (i: number) => (anyGlabel ? glabel !== -1 && i > glabel && i < end : true);
+  const escapes = new Map<string, string>();
+  let all: string | undefined;
+  for (let i = 0; i < lines.length && all === undefined; i++) {
+    const sts = CONTROL_BYTE.test(lines[i]) ? null : splatStatements(lines[i]);
+    for (const st of sts ?? [lines[i]]) {
+      const t = bareStatement(st);
+      const named = t.split(/[^A-Za-z0-9_.$]+/).filter((w) => readOnly.has(w));
+      if (named.length === 0 || MARKS_SYMBOL.test(t) || DEFINES_LABEL.test(t)) {
+        continue;
+      }
+      // an instruction is a statement led by a mnemonic: no directive, no label
+      const mnemonic = t.includes(':') ? undefined : t.match(/^([A-Za-z][\w.]*)(?:[ \t\r]|$)/)?.[1];
+      if (mnemonic !== undefined && inSlice(i)) {
+        continue;
+      }
+      const why = `is named outside the function by '${t}'`;
+      for (const n of named) {
+        if (entries.has(n) && !escapes.has(n)) {
+          escapes.set(n, why);
+        }
+      }
+      if (mnemonic === undefined || !SPLAT_LOAD.test(mnemonic)) {
+        all = `may be reached through '${t}', which names the read-only entry '${named[0]}' of this file other than by a load`;
+        break;
+      }
+    }
+  }
+  all ??=
+    opaque === undefined
+      ? undefined
+      : `may be placed or reached by text this reader does not follow: the file ${opaque}`;
+  if (all !== undefined) {
+    for (const n of entries.keys()) {
+      escapes.set(n, all);
+    }
+  }
+  // An address built from a number (`lui $a1, 0x8001`) names no symbol, and reaches the entry where
+  // its upper half and two 16-bit offsets can: spimdisasm names every address it resolves, so only
+  // hand-written text spells one near an entry, and the entry it may reach is an object. An address
+  // built by arithmetic (`lui 0x4000; ori 0x8000; sll 1`), like a store through a pointer the
+  // function is handed, is bounded by no reader here: only that premise rules it out.
+  for (const t of raws) {
+    const at = rawAddress(t);
+    // a jump into data runs bytes no line here decodes as instructions
+    const mnemonic = t.match(/^\S+/)![0].toLowerCase();
+    const intoData =
+      /^(?:j|jal|b[a-z]*)$/.test(mnemonic) &&
+      mnemonic !== 'break' &&
+      operandsOf(t.slice(mnemonic.length)).some((o) => dataSymbols.has(o));
+    for (const [n, vram] of entries) {
+      if (escapes.has(n)) {
+        continue;
+      }
+      if (intoData) {
+        escapes.set(n, `may be reached by code '${t}' runs in a data section, which this reader does not decode`);
+      } else if (at === 'unknown' || at.some((a) => Math.abs(a - vram) <= 0x10000)) {
+        escapes.set(n, `may be reached through the address '${t}' builds, which names no symbol`);
+      }
+    }
+  }
+  for (const [section, stream] of streams) {
+    const numbers = streamNumbers(stream);
+    for (const [n, vram] of entries) {
+      if (!escapes.has(n) && numbers.some((v) => Math.abs(v - vram) <= 0x10000)) {
+        escapes.set(
+          n,
+          `may be reached through an address the '${section}' data spells as a number, which names no symbol`,
+        );
+      }
+    }
+  }
+  return { readOnly, escapes };
+}
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The constant a Splat entry holds, read from its start: the access reads it whole, or, where the
+ *  caller has proven nothing in the function reads past the access (`zeroPadded`), its first lines,
+ *  if every line after them is zero. That is alignment padding spimdisasm folded into the label
+ *  before it: it ends an IDO `.late_rodata` single at 8 bytes (af `RO_FLT_80916E58_jp`, `.float
+ *  0.009999999776` then `.float 0`), and a gcc double in Mario Party 3's `.rodata` at 16 (`.double
+ *  57.29…` then `.double 0`). An access ending inside a line (a `lwc1` of a `.double`) reads no
+ *  constant the source wrote, and refuses. */
+export function readSplatFloat(entry: SplatFloatEntry, bytes: 4 | 8, zeroPadded: boolean): ConstantBits {
+  const size = entry.bytes.length;
+  let covered = 0;
+  for (const n of entry.lines) {
+    if (covered >= bytes) {
+      break;
+    }
+    covered += n;
+  }
+  const padding = covered === bytes && zeroPadded && entry.bytes.subarray(bytes).every((b) => b === 0);
+  if (size !== bytes && !padding) {
+    return { refused: `is ${size} bytes, and the access reads ${bytes}` };
+  }
+  const word = (k: number) => singleBits(readU32(entry.bytes, k, true));
+  return { bits: bytes === 4 ? word(0) : word(0) + word(4) };
 }
 
 /** Parse Splat-dialect text into one function's `DisasmInstr[]`. When `glabel` markers are present

@@ -468,7 +468,10 @@ export function fpMemoryOp(name: string, fpType: IrType, access: FpAccess): Op {
  *  `lwc1 $f4,%lo(.rodata)(at)` (the section symbol), and a Splat tree names the same word
  *  `D_800A8980_A9580` or `RO_FLT_80116EE4_jp`, a plain name only its section tells from a global.
  *  Read as memory, it prints `*(float *)&.rodata` or a read of a global the source never declared.
- *  This refuses every such load in `reads` (each a site, `cannot lift 'f': 'mnemonic' at 0x…`, and
+ *  The literal a frontend proves is read as one first and never reaches this (PowerPC's pool entry,
+ *  `constantLiteral`; MIPS's anonymous `.rodata` entry or a Splat file's own entry,
+ *  frontend/mips.ts `rodataLiteral`).
+ *  This refuses every other such load in `reads` (each a site, `cannot lift 'f': 'mnemonic' at 0x…`, and
  *  the address it loads from), asked once every block is filled, over the IR alone, so it is no
  *  ISA's.
  *

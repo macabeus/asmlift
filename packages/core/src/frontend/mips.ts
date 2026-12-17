@@ -29,7 +29,15 @@ import { type Prototypes, declaresVoidReturn, ownReturnWidth, wordsOf } from '..
 import type { ContextGlobals } from '../proto-context';
 import type { SymbolMap } from '../symbols';
 import { O32_REGISTER_ALIASES, type TargetDescription } from '../target';
-import { type AsmData, readJumpTable, readU32, textRelocAt } from './asmdata';
+import {
+  type AsmData,
+  type ConstantBits,
+  dataSectionKind,
+  readAnonymousConstant,
+  readJumpTable,
+  readU32,
+  textRelocAt,
+} from './asmdata';
 import { type IndirectCallee, callDeclarations } from './call-plan';
 import { asksCalleeBody } from './callee-body';
 import {
@@ -53,6 +61,7 @@ import {
   argumentDemands,
   callFpAccess,
   carryFloatHome,
+  constantLiteral,
   declaredArgumentPrecisions,
   declaredPrecision,
   declaredReturnPrecision,
@@ -103,7 +112,15 @@ import {
   scaledIndexIn,
 } from './jump-table';
 import { opaqueDest } from './opaque';
-import { MIPS_FP_REG, O32_GPR_NAME, isSplatMips, mipsEvenFpKey, parseSplatMips } from './splat';
+import {
+  MIPS_FP_REG,
+  O32_GPR_NAME,
+  isSplatMips,
+  mipsEvenFpKey,
+  parseSplatMips,
+  readSplatFloat,
+  splatReadOnlyFloats,
+} from './splat';
 import {
   type ArgSlots,
   incomingStackArgKey,
@@ -298,15 +315,64 @@ function fpPairKey(tok: string): string | null {
   return MIPS_FP_REG.test(tok) ? mipsEvenFpKey(tok.replace(/f$/i, '')) : null;
 }
 
+/** A DOUBLE LOADED AS ITS TWO WORDS: gcc 2.7.2 at Mario Party 3's flags moves a double from memory
+ *  with two `lwc1`, the high word (first, big-endian) into the pair's odd register and the low into
+ *  its even one (`lwc1 $f5,%lo(D)($at)`; `lwc1 $f4,%lo(D+4)($at)`, func_8008DDDC_8E9DC). Each such
+ *  pair, the two loads one after the other in one block's body (neither a delay slot, nothing
+ *  between them), both `%lo` halves of one symbol through one base register, the odd register's 4
+ *  bytes below the even's, neither an integer word (`wordMoves`), maps its first load to `first`
+ *  and its second to `second`: together they are one double load (`mipsFpAccess`), which only the
+ *  literal reader reads (`rodataLiteral`), and a pair it does not read refuses. A big-endian target
+ *  only. */
+function doubleWordPairs(blocks: readonly MipsBlock[], words: ReadonlySet<Instr>): Map<Instr, 'first' | 'second'> {
+  const pairs = new Map<Instr, 'first' | 'second'>();
+  for (const { body } of blocks) {
+    for (let i = 0; i + 1 < body.length; i++) {
+      const [a, b] = [body[i], body[i + 1]];
+      if (
+        a.mnemonic !== 'lwc1' ||
+        b.mnemonic !== 'lwc1' ||
+        pairs.has(a) ||
+        words.has(a) ||
+        words.has(b) ||
+        a.reloc?.type !== 'R_MIPS_LO16' ||
+        b.reloc?.type !== 'R_MIPS_LO16' ||
+        a.reloc.sym !== b.reloc.sym ||
+        fpPairKey(a.ops[0] ?? '') === null ||
+        fpPairKey(a.ops[0] ?? '') !== fpPairKey(b.ops[0] ?? '') ||
+        isOddFpr(a.ops[0] ?? '') === isOddFpr(b.ops[0] ?? '')
+      ) {
+        continue;
+      }
+      const [high, low] = isOddFpr(a.ops[0] ?? '') ? [a, b] : [b, a];
+      const [h, l] = [parseMem(high.ops[1] ?? ''), parseMem(low.ops[1] ?? '')];
+      if (h.base === l.base && h.off + 4 === l.off) {
+        pairs.set(a, 'first');
+        pairs.set(b, 'second');
+      }
+    }
+  }
+  return pairs;
+}
+
 /** The FPU registers an instruction reads and writes, each in the precision its mnemonic names
  *  (frontend/fpu.ts `FpAccessOf`): a word in none (`mfc1`, `cvt.s.w`'s source, a word load or store
  *  of `wordMoves`), an `mtc1` writes a single (`movedInPrecision`), `trunc.w` an integer word, and
  *  an instruction no decode reads writes something no float decode types. */
-function mipsFpAccess(ins: Instr, words: ReadonlySet<Instr>): FpAccessOf {
+function mipsFpAccess(
+  ins: Instr,
+  words: ReadonlySet<Instr>,
+  pairs: ReadonlyMap<Instr, 'first' | 'second'>,
+): FpAccessOf {
   const m = ins.mnemonic;
   const keys = ins.ops.map((o) => fpPairKey(o));
   const at = (k: string | null | undefined, width: 32 | 64 | null) =>
     k === null || k === undefined ? [] : [{ key: k, width }];
+  // a double's two word loads write the pair once, as a double, at the second (`doubleWordPairs`)
+  const half = pairs.get(ins);
+  if (half !== undefined) {
+    return { reads: [], writes: half === 'first' ? [] : at(keys[0], 64) };
+  }
   if (FP_COMPARE[m] !== undefined) {
     return { reads: [...at(keys[0], FP_COMPARE[m].width), ...at(keys[1], FP_COMPARE[m].width)], writes: [] };
   }
@@ -398,6 +464,97 @@ const STACK_ARGS_AT = 16;
 /** Every load whose last operand is `off(base)`: integer, unaligned and FPU
  *  (`outgoing-area-probes.test.ts` classifies every memory mnemonic of the committed probes against it). */
 export const MIPS_FRAME_LOAD = /^(lb|lbu|lh|lhu|lw|lwl|lwr|lwu|ll|ld|ldl|ldr|lwc1|ldc1)$/;
+// An FPU register token naming an ODD register, which holds a word or a double's other half.
+const isOddFpr = (tok: string) => MIPS_FP_REG.test(tok) && mipsEvenFpKey(tok) === null;
+
+// Every store: integer, unaligned, conditional and FPU.
+const MIPS_STORE = /^(sb|sh|sw|sc|swc1|swl|swr|sd|sdc1|sdl|sdr)$/i;
+// Every load and store by its primary opcode, the top six bits of its word.
+const MEMORY_OPCODES: Readonly<Record<number, string>> = {
+  0x1a: 'ldl',
+  0x1b: 'ldr',
+  0x20: 'lb',
+  0x21: 'lh',
+  0x22: 'lwl',
+  0x23: 'lw',
+  0x24: 'lbu',
+  0x25: 'lhu',
+  0x26: 'lwr',
+  0x27: 'lwu',
+  0x28: 'sb',
+  0x29: 'sh',
+  0x2a: 'swl',
+  0x2b: 'sw',
+  0x2c: 'sdl',
+  0x2d: 'sdr',
+  0x2e: 'swr',
+  0x30: 'll',
+  0x31: 'lwc1',
+  0x35: 'ldc1',
+  0x37: 'ld',
+  0x38: 'sc',
+  0x39: 'swc1',
+  0x3d: 'sdc1',
+  0x3f: 'sd',
+};
+
+// The sections an object's debug and bookkeeping data live in: what they address is never read or
+// written by the program. Every other section's relocation (`.init` code, a `.mydata` word) may reach
+// the entry.
+const BOOKKEEPING_SECTION =
+  /^\.(?:z?debug(?:_\w+)?|mdebug(?:\.\w+)?|pdr|comment|reginfo|options|gnu\.attributes|MIPS\.(?:abiflags|options)|note(?:\.[\w.]+)?|line|stab|stabstr|gptab\.\w+)$/;
+/** WHY AN ANONYMOUS READ-ONLY ENTRY IS AN OBJECT AND NOT A LITERAL, read off every relocation in the
+ *  object that names its section, or undefined where every one of them only loads. IDO 7.1 lists no
+ *  symbol for a file-scope static, so `static const float tbl[2]` is read by the `.rodata` section
+ *  symbol exactly as a literal is (COMPILED, `-mips2 -O2 -G0`), and only its other uses tell it from
+ *  one: `*(float *)&tbl[1] = a` elsewhere is `swc1 $f12,%lo(.rodata+4)`, and `w((float *)tbl)` is
+ *  `addiu a0,a0,%lo(.rodata)`. Neither is placed by its offset: an indexed store carries the index in
+ *  the `%hi` half (`addu at,at,t6; swc1 $f12,%lo(.rodata)(at)` for `((float *)tbl)[i] = v`), and an
+ *  address formed past the entry reaches back below it (`p = (float *)&tbl[2]; p[i] = a`, `i = -1`).
+ *  So every relocation of the section in the object, against its section symbol or a symbol it holds,
+ *  but this load and the `%hi` halves, must be a LOAD: a store, an address formed anywhere in the section, a data-section word pointing into it,
+ *  or a relocation kind this reader does not place refuses. That costs a literal sharing its section
+ *  with an object the unit takes the address of (a string it passes). A relocation in this function
+ *  is read off its instruction, one elsewhere off the code bytes, and refuses without them. */
+function readOnlyEntryEscapes(ad: AsmData, sym: string, self: Instr, instrs: readonly Instr[]): string | undefined {
+  for (const r of ad.relocs) {
+    // a symbol the section holds (`RO_B`, a named `const` object beside the entry) forms an address
+    // in it as the section symbol does: `addiu a1,%lo(RO_B); swc1 $f12,-4(a1)` writes the entry
+    const inSection = r.sym === sym || ad.symbols.get(r.sym)?.section === sym;
+    if (!inSection || r.type === 'R_MIPS_HI16' || (r.section === '.text' && r.offset === self.addr)) {
+      continue;
+    }
+    if (r.section !== '.text' && !r.section.startsWith('.text.')) {
+      if (BOOKKEEPING_SECTION.test(r.section)) {
+        continue; // debug and bookkeeping data addresses nothing the program runs
+      }
+      return r.type === 'R_MIPS_32' && dataSectionKind(r.section) !== undefined
+        ? `may be reached through an address '${r.section}' holds`
+        : `is named by a '${r.type}' relocation in '${r.section}' this reader does not place`;
+    }
+    if (r.type !== 'R_MIPS_LO16') {
+      return `is named by a '${r.type}' relocation this reader does not place`;
+    }
+    const own = r.section === '.text' ? instrs.find((o) => o.addr === r.offset) : undefined;
+    let mnemonic: string;
+    if (own !== undefined) {
+      mnemonic = own.mnemonic.toLowerCase();
+    } else {
+      const text = ad.sections.get(r.section);
+      if (text === undefined || r.offset + 4 > text.length) {
+        return `is named at ${r.section}+0x${r.offset.toString(16)}, whose code bytes are not in hand`;
+      }
+      mnemonic = MEMORY_OPCODES[readU32(text, r.offset, ad.bigEndian) >>> 26] ?? 'an address';
+    }
+    if (MIPS_STORE.test(mnemonic)) {
+      return `is written by the '${mnemonic}' at ${r.section}+0x${r.offset.toString(16)}`;
+    }
+    if (!MIPS_FRAME_LOAD.test(mnemonic)) {
+      return `may be reached through the address the instruction at ${r.section}+0x${r.offset.toString(16)} forms`;
+    }
+  }
+  return undefined;
+}
 // SSA-variable name for the stack slot at a constant `sp`-offset. Distinct namespace from the
 // register names (which are alphabetic / `$N`), so it never collides with a real register var.
 const stackSlot = stackSlotKey; // shared spelling: frontend/ssa.ts
@@ -1690,6 +1847,8 @@ function liftOnce(
   // ONE function only — an absent symbol declines loud (either dialect's slicer enforces this).
   const sliced = splat ? asm : sliceSymbol(asm, name);
   const instrs = splat ? parseSplatMips(asm, name, options.asmIncludes) : parseDisasm(sliced);
+  // a Splat file's own read-only float entries, which only the literal reader reads (`rodataLiteral`)
+  const splatFloats = splat ? splatReadOnlyFloats(asm, name, options.asmIncludes) : undefined;
   if (instrs.length === 0) {
     throw new FrontendUnsupportedError(`cannot lift '${name}': no instructions found in the input text`);
   }
@@ -1878,6 +2037,10 @@ function liftOnce(
   // bounds the argument registers (`ownArgumentWordsOn`): KMC and gcc 2.7.2 home a local in a2/a3
   // past a two-parameter one.
   const fpWords = wordMoves(instrs);
+  const wordPairs =
+    target.fpu === undefined || target.capabilities.endianness !== 'big'
+      ? new Map<Instr, 'first' | 'second'>()
+      : doubleWordPairs(blocks, fpWords);
   // A precision the instructions state that the own declaration contradicts puts the function in
   // both (frontend/fpu.ts `declaredPrecision`): `float w(double x, float a){ return a + a; }` states
   // only single precision, and a function-wide single would type the declared double `float`. A
@@ -1893,20 +2056,26 @@ function liftOnce(
     ),
   );
   const fpAccess = (ins: Instr): FpAccessOf =>
-    callPrecisions.has(ins) ? callFpAccess(target.fpu!, callPrecisions.get(ins)) : mipsFpAccess(ins, fpWords);
+    callPrecisions.has(ins)
+      ? callFpAccess(target.fpu!, callPrecisions.get(ins))
+      : mipsFpAccess(ins, fpWords, wordPairs);
   const stated = movedInPrecision(
     fpPrecision(
-      instrs.filter((ins) => statesPrecision(ins, fpWords)),
+      instrs.filter((ins) => statesPrecision(ins, fpWords) && !wordPairs.has(ins)),
       (m) =>
         FP_ARITH[m]?.width ??
         FP_CONVERT[m]?.width ??
         FP_COMPARE[m]?.width ??
         FP_MEMORY[m]?.width ??
         (FP_RESIZE[m] === undefined ? undefined : 'both'),
-      [...callPrecisions.values()].flatMap((c) => [
-        ...(c?.args ?? []).map((a) => a.width),
-        ...(c?.returns === undefined ? [] : [c.returns]),
-      ]),
+      [
+        ...[...callPrecisions.values()].flatMap((c) => [
+          ...(c?.args ?? []).map((a) => a.width),
+          ...(c?.returns === undefined ? [] : [c.returns]),
+        ]),
+        // a double's two word loads state a double (`doubleWordPairs`)
+        ...(wordPairs.size > 0 ? [64 as const] : []),
+      ],
     ),
     instrs,
   );
@@ -3104,7 +3273,7 @@ function liftOnce(
         // predicate can tell from an integer one. `ctc1`'s first operand is its SOURCE, so this
         // also stops an opaque being fabricated on a register the instruction only reads.
         fpControl: /^(cfc1|ctc1)$/i,
-        storeClass: /^(sb|sh|sw|swl|swr|sc|sd|sdl|sdr|swc1|sdc1)$/i,
+        storeClass: MIPS_STORE,
         skipSafe: /^(nop|ssnop|break)$/i,
         context: `${name} @0x${ins.addr.toString(16)}`,
       });
@@ -3269,15 +3438,156 @@ function liftOnce(
     // (`CallLowering.provesIndirectArity`), and a tail `j` refuses function-wide, so a float loaded into
     // `$f12` as an argument, or stored from `$f0` as a result, never lifts as a dropped or a minted value.
     //
-    // A FLOAT LOAD MAY READ A COMPILER'S LITERAL, which is no C object: every load's address is asked
+    // A FLOAT LOAD MAY READ A COMPILER'S LITERAL, which is no C object: one whose `%lo` proves the
+    // entry is read as the literal (`rodataLiteral`), and every other load's address is asked
     // of the gate once every block is filled (frontend/fpu.ts `refuseFloatLiteralReads`, which says
     // why), so an address a loop carries is read with its back edge in place.
-    const fpAddress = (ins: Instr, bytes: number, key: string): { base: Value; off: number } => {
+    /** `readAnonymousConstant`'s answer, refused where the entry is an object the object writes or
+     *  takes the address of (`readOnlyEntryEscapes`). */
+    const anonymousLiteral = (ad: AsmData, ins: Instr, sym: string, off: number, bytes: 4 | 8) => {
+      const read = readAnonymousConstant(ad, sym, off, bytes);
+      const escapes = read === undefined ? undefined : readOnlyEntryEscapes(ad, sym, ins, instrs);
+      return escapes === undefined ? read : { refused: `${escapes}, so it is an object and not a literal` };
+    };
+    /** Whether every use of `sym` in this function but its `%hi` is a float load inside its first
+     *  `bytes` bytes, so no instruction here reads past them, or forms an address that could: what
+     *  lets a Splat entry longer than the access be read where the rest is zero padding
+     *  (frontend/splat.ts `readSplatFloat`). The entry is this file's own, and this function its one
+     *  reader (`splatReadOnlyFloats`). */
+    const readsOnlyWithin = (sym: string, bytes: number) =>
+      instrs.every(
+        (o) =>
+          o.reloc?.sym !== sym ||
+          o.reloc.type === 'R_MIPS_HI16' ||
+          (FP_MEMORY[o.mnemonic]?.kind === 'load' &&
+            parseMem(o.ops[1] ?? '').off >= 0 &&
+            parseMem(o.ops[1] ?? '').off + FP_MEMORY[o.mnemonic].bytes <= bytes),
+      );
+    /** The first instruction here that names `sym`, or any other read-only entry of the file, by
+     *  other than its `%hi` and is no load: a store through the name, or an address formed from it
+     *  (`addiu a0,v0,%lo(D)`) that a store or a callee may write through. A neighbour's address
+     *  reaches the entry at an offset (`addiu v0,%lo(E)`; `swc1 $f12,4(v0)`), as the object's
+     *  `readOnlyEntryEscapes` refuses any address in the section. The lines outside this function
+     *  are read by frontend/splat.ts `readOnlyUsesOutside` (the entry's `escapes`). */
+    const splatEntryEscapes = (sym: string) => {
+      const { readOnly } = splatFloats!.get(sym)!;
+      const o = instrs.find(
+        (i) =>
+          i.reloc !== undefined &&
+          readOnly.has(i.reloc.sym) &&
+          i.reloc.type !== 'R_MIPS_HI16' &&
+          !MIPS_FRAME_LOAD.test(i.mnemonic),
+      );
+      if (o === undefined) {
+        return undefined;
+      }
+      const at = `'${o.mnemonic}' at 0x${o.addr.toString(16)}`;
+      const by = o.reloc!.sym === sym ? '' : ` by the neighbouring entry '${o.reloc!.sym}'`;
+      return MIPS_STORE.test(o.mnemonic) && by === ''
+        ? `is written by the ${at}`
+        : `may be reached through the address the ${at} forms${by}`;
+    };
+    /** A Splat entry's bits for a load at byte `off` of `bytes`, or the reason it is no literal. */
+    const splatLiteral = (sym: string, off: number, bytes: 4 | 8): ConstantBits => {
+      const escapes = splatFloats!.get(sym)!.escapes ?? splatEntryEscapes(sym);
+      return escapes !== undefined
+        ? { refused: `${escapes}, so it is an object and not a literal` }
+        : off !== 0
+          ? { refused: `is read at byte ${off}, not whole — a literal is read whole` }
+          : readSplatFloat(splatFloats!.get(sym)!, bytes, readsOnlyWithin(sym, bytes));
+    };
+    /** A FLOAT LOAD OF A COMPILER'S LITERAL, as the `fconst` its bytes spell (frontend/fpu.ts
+     *  `constantLiteral`, which PowerPC's pool entry shares), or undefined where the address names no
+     *  literal and the load stays memory under `refuseFloatLiteralReads`. IDO 7.1 loads `0.1f` (a
+     *  single whose low half is nonzero) and every double literal from an anonymous `.rodata` entry
+     *  by the section symbol, one entry per use (`lui at,%hi(.rodata); lwc1 $f4,%lo(.rodata)(at)`),
+     *  and gcc 2.7.2 and KMC every double literal and the few singles they do not build with `mtc1`
+     *  (-0.0f, the least denormals, `FLT_MAX`: 8 of 300 patterns; COMPILED at canonical flags), so
+     *  the entry's bytes ARE the constant the source wrote. It is one where all of these hold:
+     *   - the `%lo` completes a CONSTANT address under one symbol (`g` is that symbol's `gaddr`, no
+     *     index added between the halves), the section's own symbol, at an offset no named symbol
+     *     covers (frontend/asmdata.ts `readAnonymousConstant`: gcc reads a global `const float gk`
+     *     through a `.rodata` relocation the symbol `gk` covers);
+     *   - nothing in this function stores through a relocation against that symbol, and, in an
+     *     object, nothing anywhere in it writes the entry or forms an address that may reach it
+     *     (`readOnlyEntryEscapes`: IDO lists no symbol for a file-scope `static const` table, so its
+     *     entries are told from literals only by their other uses);
+     *   - a single's destination is no half of a register pair whose odd register the function
+     *     names anywhere (`mtc1 zero,$f5`, a word moved into the other half): that pair may hold a
+     *     double, and its even word is no single. A double moved as two words from one entry
+     *     (`lwc1 $f5,%lo(D)`; `lwc1 $f4,%lo(D+4)`, gcc 2.7.2) is read here as the double, once
+     *     (`doubleWordPairs`, `emitDoubleWords`).
+     *  Past those, the entry IS a literal, and what refuses it is named: bytes the object does not
+     *  hand over whole and unrelocated (`readConstant`), a precision or a value no literal spells
+     *  (`constantLiteral`). A Splat tree's read-only entry is read the same way where it is the file's
+     *  own (`splatFloats`, frontend/splat.ts `splatReadOnlyFloats`), by its name, whole or up to
+     *  zero padding nothing here reads (`readsOnlyWithin`), where every use here of the name, or of
+     *  any read-only neighbour, but its `%hi` is a load (`splatEntryEscapes`: an address formed with
+     *  `addiu` may be stored through or handed to a callee), and nothing outside this function names
+     *  it, or writes or forms an address in the file's read-only data (frontend/splat.ts
+     *  `readOnlyUsesOutside`). */
+    const rodataLiteral = (
+      ins: Instr,
+      g: { base: Value; off: number },
+      bytes: 4 | 8,
+      accessType: IrType,
+    ): Value | undefined => {
+      const def = ops.find((o) => o.results[0] === g.base);
+      if (def?.opcode !== 'gaddr') {
+        return undefined;
+      }
+      const sym = def.attrs.sym as string;
+      const read: ConstantBits | undefined = splatFloats?.has(sym)
+        ? splatLiteral(sym, g.off, bytes)
+        : asmData === undefined || splat
+          ? undefined
+          : anonymousLiteral(asmData, ins, sym, g.off, bytes);
+      const pair = fpPairKey(ins.ops[0] ?? '');
+      if (
+        read === undefined ||
+        instrs.some((o) => o.reloc?.sym === sym && MIPS_STORE.test(o.mnemonic)) ||
+        (bytes === 4 && instrs.some((o) => o.ops.some((t) => isOddFpr(t) && fpPairKey(t) === pair)))
+      ) {
+        return undefined;
+      }
+      const entry = splatFloats?.has(sym) ? `'${sym}' of this file` : `at ${sym}+0x${g.off.toString(16)}`;
+      const literal = constantLiteral(accessType, bytes, read, target.compilerBehaviors);
+      if ('refused' in literal) {
+        throw new FrontendUnsupportedError(`${site(ins)} loads the read-only entry ${entry}, ${literal.refused}`);
+      }
+      ops.push(literal.op);
+      return literal.op.results[0];
+    };
+    /** The second of a double's two word loads (`doubleWordPairs`; the first emitted nothing): the
+     *  double literal the entry holds, read from the odd register's word, written to the pair. A pair
+     *  the literal reader does not read refuses, as a word into an odd register always has. */
+    const emitDoubleWords = (ins: Instr) => {
+      const g = globalBase(ins, ins.ops[1] ?? '');
+      const highOff = (g?.off ?? 0) - (isOddFpr(ins.ops[0] ?? '') ? 0 : 4);
+      const literal =
+        g === null ? undefined : rodataLiteral(ins, { base: g.base, off: highOff }, 8, mixed ? widthType(64) : fpType!);
+      if (literal === undefined) {
+        throw new FrontendUnsupportedError(
+          `${site(ins)} and the 'lwc1' beside it load the two words of a double at '${ins.reloc?.sym}', which is no literal this reads — a double moved as two words is not modelled`,
+        );
+      }
+      write(fpPairKey(ins.ops[0] ?? '')!, literal);
+    };
+    const fpAddress = (
+      ins: Instr,
+      bytes: 4 | 8,
+      key: string,
+      accessType: IrType,
+    ): { base: Value; off: number } | { literal: Value } => {
       const mem = ins.ops[1] ?? '';
       const load = FP_MEMORY[ins.mnemonic].kind === 'load';
       const g = globalBase(ins, mem);
       if (g) {
         if (load) {
+          const literal = rodataLiteral(ins, g, bytes, accessType);
+          if (literal !== undefined) {
+            return { literal };
+          }
           literalReads.push({ site: site(ins), address: g.base });
         }
         return g;
@@ -3301,6 +3611,16 @@ function liftOnce(
       return { base: held, off };
     };
     const emitFpMemory = (ins: Instr) => {
+      const half = fpu === undefined ? undefined : wordPairs.get(ins);
+      if (half !== undefined) {
+        if (half === 'second') {
+          emitDoubleWords(ins);
+        } else {
+          // the first word's `%lo` pairs with its `%hi` as any does; the second reads the entry
+          globalBase(ins, ins.ops[1] ?? '');
+        }
+        return;
+      }
       const m = FP_MEMORY[ins.mnemonic];
       const key = mipsEvenFpKey(ins.ops[0] ?? '');
       if (fpu === undefined || key === null) {
@@ -3346,10 +3666,15 @@ function liftOnce(
         }
         return;
       }
-      const { base, off } = fpAddress(ins, m.bytes, key);
-      const access = { kind: m.kind, mnemonic: ins.mnemonic, bytes: m.bytes, base, off };
       // typed value by value, an access is of its own precision, and a store of the other refuses
       const accessType = mixed ? widthType(m.width) : fpType!;
+      const at = fpAddress(ins, m.bytes, key, accessType);
+      if ('literal' in at) {
+        write(key, at.literal);
+        return;
+      }
+      const { base, off } = at;
+      const access = { kind: m.kind, mnemonic: ins.mnemonic, bytes: m.bytes, base, off };
       if (m.kind === 'store') {
         ops.push(fpMemoryOp(name, accessType, { ...access, value: read(key) }));
         return;
