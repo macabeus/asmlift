@@ -113,6 +113,7 @@ import {
 import { sameAtEntry as sameAtEntryRead } from '../ir/entry';
 import { type NaturalLoop, analyzeLoops } from '../ir/loops';
 import { CAST_WIDTHS, FLOAT_RESIZE, FLOAT_TO_INT, INT_TO_FLOAT, NEGATED_FCMP, WIDE_BITS, opSig } from '../ir/opcodes';
+import { inEdgesOf } from '../ir/simplify';
 import {
   type IrType,
   type StructField,
@@ -164,7 +165,7 @@ import { stampDeclaredVolatile } from '../raise/declared-volatile';
 import { returnType } from '../raise/recover';
 import { storeSigned } from '../raise/storesign';
 import { collectStructs } from '../raise/structs';
-import { type StrideDerived, strideDerivedParams } from '../raise/unpre';
+import { type StrideDerived, strideDerivedParams, survivesParamRecompute } from '../raise/unpre';
 import { type SymbolInfo, declaredFields, declaredPlainThroughout, symbolFieldType } from '../symbols';
 import { shortCircuitGuardedValues } from './analysis';
 import { ARITH_TO_BIN, CMP_TO_BIN, COMMUTATIVE_BIN, FCMP_TO_BIN, FLOAT_TO_BIN } from './arith-ops';
@@ -404,6 +405,20 @@ function guardIsTestAtEntry(q: {
   return sameAtEntryRead(defs, q.cond, gterm.operands[0], { entry, through }, enterIsTaken !== q.contIsTaken);
 }
 
+/** A loop's guard `g` and its `br` preheader `pre`, from `into`, the header's one way in: `into`
+ *  itself, or, where `into` is a plain `br` with one predecessor, that predecessor through `into`
+ *  (A STRENGTH-REDUCED COUNTED LOOP, at `forPlanAt`). The one reading `readsAsTopTested` and
+ *  `hasGuardedMultiBlockLoop` share, so the gate cannot drift from what it over-approximates. */
+function guardAndPreheaderOf(
+  into: Block,
+  preds: ReadonlyMap<Block, readonly Block[]>,
+): { g: Block; pre: Block | undefined } {
+  const intoTerm = into.ops[into.ops.length - 1];
+  const intoPreds = preds.get(into) ?? [];
+  const pre = intoTerm.opcode === 'br' && intoPreds.length === 1 ? into : undefined;
+  return { g: pre === undefined ? into : intoPreds[0], pre };
+}
+
 /** Whether any loop could be read as the `for` its guard and latch are (`readGuardedLoopsAsFor`,
  *  `readsAsTopTested`) — what `rank.ts` gates enumeration of `/top-test` on, so a function with no
  *  such loop carries no `/top-test` setting at all, not one the OFF witness skips: a skipped setting
@@ -414,9 +429,11 @@ function guardIsTestAtEntry(q: {
  *  one block with one latch ending in a `cond_br`, entered from one block, directly or through one
  *  `br` preheader, whose guard ends in a `cond_br` that is the latch's test on the entry values, and
  *  whose test reads nothing the body computes (`FOR_PLAN_GATES` `test-reads-body`, the rule that
- *  refuses `sub_0803F68C`'s loop in every setting). The shared lift is taken before
- *  `foldEmptyLatches` (raise/latch.ts), so a latch that is an empty `br` is read as the fold leaves
- *  it: its one predecessor tests, and the back edge carries the `br`'s arguments. An
+ *  refuses `sub_0803F68C`'s loop in every setting), and whose latch takes no parameter the
+ *  pre-structure folds keep (`latch-params`: a join in the body, unpre.ts `survivesParamRecompute`,
+ *  sa3 `VramGetTotalAllocatedTiles`'s loop). The shared lift is taken before `foldEmptyLatches`
+ *  (raise/latch.ts), so a latch that is a chain of empty `br`s is read as the fold leaves it: the
+ *  block ahead of the chain tests, and the back edge carries the last `br`'s arguments. An
  *  OVER-approximation: the rest of `forShapeOf` and `FOR_PLAN_GATES` is asked by the structuring. */
 export function hasGuardedMultiBlockLoop(fn: Fn): boolean {
   const dom = dominators(fn);
@@ -437,6 +454,7 @@ export function hasGuardedMultiBlockLoop(fn: Fn): boolean {
     const d = defs.get(v);
     return d === undefined ? paramAt.get(v) : at.get(d)?.block;
   };
+  const inEdges = inEdgesOf(fn);
   return [...analyzeLoops(fn, dom).byHeader.values()].some((nl) => {
     if (nl.selfLoop || nl.latches.length !== 1 || nl.forwardPreds.length !== 1) {
       return false;
@@ -444,15 +462,24 @@ export function hasGuardedMultiBlockLoop(fn: Fn): boolean {
     const h = nl.header;
     let latch = nl.latches[0];
     const back = successorTo(latch, h);
-    const latchPreds = preds.get(latch) ?? [];
-    if (latch.ops.length === 1 && latch.ops[0].opcode === 'br' && latchPreds.length === 1) {
+    // the empty latches the fold splices out, each standing for the block it is spliced into
+    const folded = new Set<Block>([h]);
+    for (;;) {
+      const latchPreds = preds.get(latch) ?? [];
+      if (
+        latch.ops.length !== 1 ||
+        latch.ops[0].opcode !== 'br' ||
+        latch.params.length > 0 ||
+        latchPreds.length !== 1 ||
+        folded.has(latchPreds[0])
+      ) {
+        break;
+      }
+      folded.add(latch);
       latch = latchPreds[0];
     }
+    const { g, pre } = guardAndPreheaderOf(nl.forwardPreds[0], preds);
     const into = nl.forwardPreds[0];
-    const intoTerm = into.ops[into.ops.length - 1];
-    const intoPreds = preds.get(into) ?? [];
-    const pre = intoTerm.opcode === 'br' && intoPreds.length === 1 ? into : undefined;
-    const g = pre === undefined ? into : intoPreds[0];
     const gterm = g.ops[g.ops.length - 1];
     const lterm = latch.ops[latch.ops.length - 1];
     const initEdge = successorTo(into, h);
@@ -466,8 +493,20 @@ export function hasGuardedMultiBlockLoop(fn: Fn): boolean {
       return false;
     }
     const cond = lterm.operands[0];
+    const latchIns = (inEdges.get(latch) ?? []).map((e) => e.succ);
+    if (latch.params.some((p, k) => survivesParamRecompute(defs, latchIns, k, p))) {
+      return false;
+    }
+    // a param the folds retire is recomputed in the latch from what its in-edges read: read as
+    // closed, an over-reading the structuring settles
+    const retired = new Set<Value>(latch.params);
+    const closedBlockOf: BlockOf = (v) => (retired.has(v) ? undefined : blockOf(v));
     return (
-      readsOnlyLatchAndHeader(cond, { defs, blockOf, body: nl.body, header: h, latch }, new Set(back.args)) &&
+      readsOnlyLatchAndHeader(
+        cond,
+        { defs, blockOf: closedBlockOf, body: nl.body, header: h, latch },
+        new Set(back.args),
+      ) &&
       guardIsTestAtEntry({
         defs,
         g,
@@ -477,8 +516,7 @@ export function hasGuardedMultiBlockLoop(fn: Fn): boolean {
         initEdge,
         back,
         cond,
-        // the empty latch the fold splices out stands for the header
-        contIsTaken: [h, nl.latches[0]].includes(lterm.successors[0].block),
+        contIsTaken: folded.has(lterm.successors[0].block),
         placeOf: (o) => at.get(o),
       })
     );
@@ -2346,12 +2384,7 @@ function structureRanked(
       return false;
     }
     // the guard, or the guard of a `br` preheader the header's one way in is
-    // (A STRENGTH-REDUCED COUNTED LOOP, at `forPlanAt`)
-    const into = nl.forwardPreds[0];
-    const intoTerm = into.ops[into.ops.length - 1];
-    const intoPreds = preds.get(into) ?? [];
-    const pre = intoTerm.opcode === 'br' && intoPreds.length === 1 ? into : undefined;
-    const g = pre === undefined ? into : intoPreds[0];
+    const { g, pre } = guardAndPreheaderOf(nl.forwardPreds[0], preds);
     const gterm = g.ops[g.ops.length - 1];
     const lterm = latch.ops[latch.ops.length - 1];
     if (gterm.opcode !== 'cond_br' || lterm.opcode !== 'cond_br') {

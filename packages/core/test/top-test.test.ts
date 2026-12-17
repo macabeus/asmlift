@@ -16,6 +16,7 @@ import { cBackend } from '../src/backend/c';
 import { parse } from '../src/ir/parse';
 import { verify } from '../src/ir/verify';
 import { readabilityRewrites } from '../src/pipeline';
+import { PRE_STRUCTURE_FOLDS } from '../src/raise/pre-structure';
 import { recoverTypes } from '../src/raise/recover';
 import { StructureError, hasGuardedMultiBlockLoop, structure } from '../src/structure/structure';
 import { ARMV4T_AGBCC, MIPS_GCC, MIPS_IDO, PPC_MWCC } from '../src/target';
@@ -117,9 +118,8 @@ test('the witness reads nothing the tree is built from', () => {
   expect(cBackend.emit(structure(fn, {}))).toBe(lifted(ir).src);
 });
 
-test('a latch that takes params (a join in the body) is not read as a `for`', () => {
-  // `if (f(i) != 0) s += 1;` joins at the latch, which takes the sum as a param
-  const ir = `fn tl {
+/** `if (f(i) != 0) s += 1;` joins at the latch, which takes the sum as a param */
+const latchJoin = `fn tl {
 ^bb0(%0: s32, %1: s32):
   %2: u32 = icmp_slt %0, %1
   %40: s32 = const {value=0}
@@ -141,7 +141,9 @@ test('a latch that takes params (a join in the body) is not read as a `for`', ()
 ^bb4(%20: s32):
   ret %20
 }`;
-  const on = lifted(ir, ON);
+
+test('a latch that takes params (a join in the body) is not read as a `for`', () => {
+  const on = lifted(latchJoin, ON);
   expect(on.offered).toBe(0);
   expect(on.src).not.toContain('for (');
   expect(on.agreement.disagree).toBe(0);
@@ -291,6 +293,12 @@ test('/top-test is enumerated only where a multi-block loop has a guard and a bo
   ret
 }`),
   ).toBe(true);
+  // a chain of empty `br` latches, which the fold splices out one after another
+  expect(gateOn(emptyLatchChain)).toBe(true);
+  // a latch that joins the body's arms (`latch-params`, sa3 VramGetTotalAllocatedTiles)
+  expect(gateOn(latchJoin)).toBe(false);
+  // a latch param every in-edge hands one expression: unpre.ts retires it before the structurer
+  expect(gateOn(latchRecomputed)).toBe(true);
   // a single-block self-loop is the guard fusion's
   expect(
     gateOn(`fn ts {
@@ -330,6 +338,57 @@ test('/top-test is enumerated only where a multi-block loop has a guard and a bo
   ).toBe(false);
 });
 
+/** `paramBound` with its latch reached through two empty `br`s, each holding the back edge's copy */
+const emptyLatchChain = `fn tc {
+^bb0(%0: s32, %1: s32):
+  %2: u32 = icmp_slt %0, %1
+  cond_br %2, ^bb1(%0), ^bb6()
+^bb1(%3: s32):
+  %4: s32 = call %3 {target="f"}
+  %5: s32 = const {value=0}
+  %6: u32 = icmp_eq %4, %5
+  cond_br %6, ^bb3(), ^bb2()
+^bb2():
+  %7: s32 = call %3 {target="k"}
+  br ^bb3()
+^bb3():
+  %8: s32 = const {value=1}
+  %9: s32 = add %3, %8
+  %10: u32 = icmp_slt %9, %1
+  cond_br %10, ^bb4(), ^bb6()
+^bb4():
+  br ^bb5()
+^bb5():
+  br ^bb1(%9)
+^bb6():
+  ret
+}`;
+
+/** `paramBound` whose latch takes `i + 1` as a param both arms hand it, each computing its own (agbcc
+ *  PRE's insertion, raise/unpre.ts): the latch recompute retires it before the structurer reads it */
+const latchRecomputed = `fn tr {
+^bb0(%0: s32, %1: s32):
+  %2: u32 = icmp_slt %0, %1
+  cond_br %2, ^bb1(%0), ^bb4()
+^bb1(%3: s32):
+  %4: s32 = call %3 {target="f"}
+  %5: s32 = const {value=0}
+  %6: u32 = icmp_eq %4, %5
+  %11: s32 = const {value=1}
+  %12: s32 = add %3, %11
+  cond_br %6, ^bb3(%12), ^bb2()
+^bb2():
+  %7: s32 = call %3 {target="k"}
+  %13: s32 = const {value=1}
+  %14: s32 = add %3, %13
+  br ^bb3(%14)
+^bb3(%9: s32):
+  %10: u32 = icmp_slt %9, %1
+  cond_br %10, ^bb1(%9), ^bb4()
+^bb4():
+  ret
+}`;
+
 test('the gate admits every loop the structurer offers', () => {
   // `hasGuardedMultiBlockLoop` over-approximates `readsAsTopTested`: a fixture the OFF witness fires
   // on is never gated out
@@ -341,14 +400,26 @@ test('the gate admits every loop the structurer offers', () => {
     preStepTest,
     memBound(),
     memBound({ guardTail: '%30: s32 = const {value=0}\n  store %30, %2 {off=8, width=4}\n  ' }),
+    latchJoin,
+    emptyLatchChain,
+    latchRecomputed,
   ];
+  const offers: number[] = [];
   for (const ir of fixtures) {
     const fn = parse(ir);
     verify(fn);
     const gate = hasGuardedMultiBlockLoop(fn);
     recoverTypes(fn);
+    // the folds the shared lift is taken ahead of, in the order the raise runs them
+    for (const fold of PRE_STRUCTURE_FOLDS) {
+      fold.run(fn);
+    }
+    verify(fn);
     let offered = 0;
     structure(fn, {}, { onTopTestOffered: () => offered++ });
     expect(gate || offered === 0).toBe(true);
+    offers.push(offered);
   }
+  // the two fixtures the gate reads past the folds are offered, so the check above is not vacuous on them
+  expect(offers.slice(-2)).toEqual([1, 1]);
 });
