@@ -12,6 +12,9 @@ import { T } from '../src/ir/types';
 import type { Expr, SFn, Stmt } from '../src/l3/ast';
 import { without } from '../src/l3/gates';
 import { PREINCR_GATES, foldPreIncrements } from '../src/l3/preincr';
+import { globalsFromContext } from '../src/proto-context';
+import { enumerateCandidates } from '../src/rank';
+import { ARMV4T_AGBCC } from '../src/target';
 import { asg, c, v } from './helpers';
 
 /** `a0[a1]`, a byte cell (unsigned unless said) */
@@ -197,7 +200,60 @@ describe('refuses', () => {
     );
   });
 
+  // agbcc, gcc 2.7.2 and KMC gcc read a volatile cell back after the store of `--cell`
+  test('a cell under a volatile cast is not folded', () => {
+    const vol = cell(false, { k: 'cast', to: T.ptr(T.u(8)), e: v('a0'), volatile: true });
+    refusedBy(fn(tested(vol)), 'cell-not-volatile');
+  });
+
   test('a site inside a loop is not folded', () => {
     refusedBy(fn([{ k: 'while', cond: bin('!=', v('a1'), c(0)), body: tested() }]), 'outside-loops');
+  });
+});
+
+// The compiled member of a struct whose other member is volatile: the source decremented the plain
+// byte, so the asm reads it once, and the declaration context's per-object stamp qualifies every
+// access to `gT` (`((volatile u8 *)&gT)[2]`). `--` over that cell compiles on agbcc with a second
+// `ldrb` after the `strb`, so no candidate folds it. agbcc -O2 -mthumb-interwork -fhex-asm of
+// `void h(void){ if (--gT.b == 255) g(); }`.
+describe('a cell the lift reads as volatile', () => {
+  const CTX = globalsFromContext(
+    'typedef unsigned char u8; typedef unsigned short u16; struct T { volatile u16 a; u8 b; }; extern struct T gT;' +
+      ' void g(void); void h(void);',
+    'c',
+  );
+  const H = [
+    '\t.text',
+    '\t.align\t2, 0',
+    '\t.globl\th',
+    '\t.thumb_func',
+    'h:',
+    '\tpush\t{lr}',
+    '\tldr\tr1, .L4',
+    '\tldrb\tr0, [r1, #0x2]',
+    '\tsub\tr0, r0, #0x1',
+    '\tstrb\tr0, [r1, #0x2]',
+    '\tlsl\tr0, r0, #0x18',
+    '\tlsr\tr0, r0, #0x18',
+    '\tcmp\tr0, #0xff',
+    '\tbne\t.L3\t@cond_branch',
+    '\tbl\tg',
+    '.L3:',
+    '\tpop\t{r0}',
+    '\tbx\tr0',
+    '\t.align\t2, 0',
+    '.L4:',
+    '\t.word\tgT',
+  ].join('\n');
+
+  test('is not folded into a pre-update', () => {
+    const threw: string[] = [];
+    const cands = enumerateCandidates('h', H, ARMV4T_AGBCC, {
+      contextGlobals: CTX,
+      onEnumerationError: (vs, e) => threw.push(`${vs.join('/')}: ${e}`),
+    });
+    expect(cands.some((c) => c.source.includes('(volatile u8 *)&gT'))).toBe(true);
+    expect(cands.filter((c) => c.variations.includes('preincr'))).toEqual([]);
+    expect(threw).toEqual([]);
   });
 });

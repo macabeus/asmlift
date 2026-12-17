@@ -291,7 +291,8 @@ interface TreeContext {
  *  own. `named` marks the base of an access: a `gSym` there is the access's address, counted with
  *  it. `target` marks a store's target, which is a write. A `loopPinned` access (l3/ast.ts
  *  `LoopPinned`) is the plain access the IR makes, and no qualified one. `shallow` counts `e`
- *  alone, none of its sub-expressions: the write of a pre-update, whose address its read counts. */
+ *  alone, none of its sub-expressions: the write of a pre-update and its read back, whose address
+ *  its first read counts. */
 function effectsInExpr(
   e: Expr,
   into: EffectCounts,
@@ -303,9 +304,14 @@ function effectsInExpr(
 ): void {
   const bump = (k: string) => into.set(k, (into.get(k) ?? 0) + 1);
   // `--lv` reads its cell and writes it: the read is its child, walked below like any read, and the
-  // write is the cell alone as a store's target — its address is the read's, evaluated once.
+  // write is the cell alone as a store's target — its address is the read's, evaluated once. The
+  // cell is read a SECOND time, alone: agbcc, gcc 2.7.2 and KMC gcc read a volatile cell back after
+  // the store to give the expression its value. IDO 7.1 and mwcc do not, so there this refuses a
+  // pre-update of a volatile cell the source may have written; l3/preincr.ts offers none. A plain
+  // cell's reads are counted by no key the asm's side checks.
   if (e.k === 'preincr') {
     effectsInExpr(e.lv, into, ctx, false, false, true, true);
+    effectsInExpr(e.lv, into, ctx, false, false, false, true);
   }
   const access = e.k === 'index' || e.k === 'field';
   const loopPinned = access && e.loopPinned === true;

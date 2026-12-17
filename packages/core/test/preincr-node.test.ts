@@ -100,14 +100,16 @@ test('DCE keeps an otherwise dead assignment whose value pre-updates a cell', ()
   expect(JSON.stringify(eliminateDeadStores(sfn).body)).toContain('preincr');
 });
 
-// The effect contract reads `--REG` as the one read AND the one write the source makes of a
-// volatile cell: one of each in the asm licenses it, a missing write refuses it, and two
-// pre-updates are two reads on one path.
-test('the effect contract counts a pre-update of a device register as one read and one write', () => {
+// The effect contract reads `--REG` as the source's accesses on agbcc, gcc 2.7.2 and KMC gcc: a read,
+// the write, and a read back of the cell for the expression's value. The asm's one read and one
+// write refuse it, which is what refuses a fold of a volatile cell the tree does not show qualified.
+test('the effect contract counts a pre-update of a device register as two reads and one write', () => {
   const REG = 0x4000006;
-  const ir = (write: boolean): Fn => {
+  const ir = (write: boolean, readBack = true): Fn => {
     const base = mkValue(T.ptr(T.u(16)));
     const attrs = { off: 0, width: 2, volatile: true };
+    const read = () =>
+      mkOp('load', { operands: [base], results: [mkValue(T.u(16))], attrs: { ...attrs, signed: false } });
     return {
       name: 'F',
       blocks: [
@@ -115,8 +117,9 @@ test('the effect contract counts a pre-update of a device register as one read a
           params: [],
           ops: [
             mkOp('const', { results: [base], attrs: { value: REG } }),
-            mkOp('load', { operands: [base], results: [mkValue(T.u(16))], attrs: { ...attrs, signed: false } }),
+            read(),
             ...(write ? [mkOp('store', { operands: [base, mkValue(T.u(16))], attrs })] : []),
+            ...(readBack ? [read()] : []),
             mkOp('ret', {}),
           ],
         },
@@ -137,9 +140,10 @@ test('the effect contract counts a pre-update of a device register as one read a
   };
   const test1: Stmt = { k: 'if', cond: { k: 'bin', op: '==', l: pre(reg), r: c(0) }, then: [], else: [] };
   const sfn = (body: Stmt[]): SFn => ({ name: 'F', params: [], locals: [], retType: T.void(), body });
-  const check = (write: boolean, body: Stmt[]) =>
-    assertEffectsPreserved(ir(write), sfn(body), { pollStoreMotion: 'sinks' });
+  const check = (write: boolean, body: Stmt[], readBack = true) =>
+    assertEffectsPreserved(ir(write, readBack), sfn(body), { pollStoreMotion: 'sinks' });
   expect(() => check(true, [test1])).not.toThrow();
   expect(() => check(false, [test1])).toThrow(/write/);
-  expect(() => check(true, [test1, test1])).toThrow(/emitted 2 reads of the device register at 0x4000006 on one path/);
+  expect(() => check(true, [test1], false)).toThrow(/emitted 2 reads of the device register at 0x4000006 on one path/);
+  expect(() => check(true, [test1, test1])).toThrow(/emitted 4 reads of the device register at 0x4000006 on one path/);
 });

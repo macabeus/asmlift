@@ -46,12 +46,17 @@
 //   - nothing else in that statement reads memory, calls or names a local whose address is taken,
 //     so no access the update now sits beside can see the cell between the two (C89 3.3: one
 //     write between sequence points, and no other read of the object);
+//   - the cell is reached through no `volatile` the tree spells (a qualified cast, a pointer local to
+//     volatile data): agbcc, gcc 2.7.2 and KMC gcc compile `--vol == K` with a second read of the
+//     cell after the store, where the asm the fold reads made one. IDO 7.1 and mwcc read it once,
+//     and lose nothing measured by the refusal. A cell volatile by its DECLARATION alone, spelled
+//     bare (`gV[i]` under a map or context that qualifies `gV`), shows no qualifier here: the
+//     effect count refuses that one, reading the node's cell as read twice (contracts.ts).
 //   - the site sits in no loop: a loop's moved-store model (contracts.ts `movedWrite`, l3/pollpin.ts)
 //     reads the writes of `store` statements, and this one is inside an expression.
 // The statements that may stand between the read, the store and the use are QUIET: an assignment to
 // a register local (one whose address nothing takes) from registers and literals alone, which no
 // access to memory can see. They stay where they were, ahead of the use; the update moves past them.
-// A volatile cell keeps its one read and one write; the effect count reads the node so.
 import {
   type Expr,
   type SFn,
@@ -59,6 +64,7 @@ import {
   exprChildren,
   exprEquals,
   exprHasEffect,
+  exprReadsVolatile,
   fieldSpellsDot,
   mapExprChildren,
   walkExprs,
@@ -84,6 +90,8 @@ export interface PreIncrSite {
   readonly useNotOnce: boolean;
   /** the rest of the use statement reads memory, has an effect or names an address-taken local */
   readonly useTouchesMore: boolean;
+  /** the cell is reached through a `volatile` qualifier the tree spells */
+  readonly cellVolatile: boolean;
   /** the site is inside a loop */
   readonly inLoop: boolean;
 }
@@ -145,6 +153,13 @@ export const PREINCR_GATES: readonly Gate<PreIncrSite>[] = [
     sound: true,
     guardedBy: 'preincr.test.ts: a use beside a memory read is not folded',
     rejects: (s) => s.useTouchesMore,
+  },
+  {
+    id: 'cell-not-volatile',
+    why: 'agbcc, gcc 2.7.2 and KMC gcc read a volatile cell again after the store of `--lv`',
+    sound: true,
+    guardedBy: 'preincr.test.ts: a cell under a volatile cast is not folded',
+    rejects: (s) => s.cellVolatile,
   },
   {
     id: 'outside-loops',
@@ -365,6 +380,7 @@ export function foldPreIncrements(sfn: SFn, gates: readonly Gate<PreIncrSite>[] 
         found.above.some((x) => x.k === 'bin' && (x.op === '&&' || x.op === '||')) ||
         (use.k === 'assign' && (!plainName(use.name) || namesIn(lv).includes(use.name))),
       useTouchesMore: touches(rest) || !namesIn(rest).every(plainName),
+      cellVolatile: exprReadsVolatile(lv, sfn),
       inLoop,
     });
     if (refused !== null) {
