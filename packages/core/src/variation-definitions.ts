@@ -240,6 +240,20 @@ export const TARGET_BEHAVIOR_READINGS: { readonly [B in GatingBehavior]: TargetB
       compiles: 'different',
     },
   },
+  topTestedLoopsDiffer: {
+    reads: 'builds a counted loop written as a `for` apart from the same loop written as an `if` around a `do-while`',
+    witness: (['agbcc', 'gcc', 'mwcc'] as const).map((compiler) => ({
+      compiler,
+      unit:
+        'struct E { u16 a; u16 b; }; struct S { u16 n; u16 lo; struct E *e; }; extern struct S *gS;\n' +
+        's32 example(s32 x) { u32 i; @ }',
+      spellings: [
+        'for (i = gS->lo; i < gS->n; i++) { if (gS->e[i].a == x) return gS->e[i].b; } return -1;',
+        'i = gS->lo; if (i < gS->n) { do { if (gS->e[i].a == x) return gS->e[i].b; i++; } while (i < gS->n); } return -1;',
+      ] as const,
+      compiles: 'different' as const,
+    })),
+  },
   foldsPointerAdvance: {
     reads: 'folds a stepped pointer back into an offset load',
     witness: {

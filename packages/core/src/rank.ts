@@ -1150,6 +1150,8 @@ export function enumerateCandidates(
   // `beside` doubles only the settings already carrying the variation it names, so that one must come
   // earlier in the table: a reorder would otherwise drop all its candidates without a word.
   const enumerated = new Set<StructureVariation['flag']>();
+  // the variations past their gates: only these have an ON sibling for an OFF witness to skip
+  const admitted = new Set<StructureVariation['flag']>();
   for (const variation of STRUCTURE_VARIATIONS) {
     if (variation.beside !== undefined && !enumerated.has(variation.beside)) {
       throw new Error(
@@ -1157,13 +1159,16 @@ export function enumerateCandidates(
       );
     }
     enumerated.add(variation.flag);
+    // the registry's target gate first (variation-tokens.ts `offeredOn`, the drawer's target line): a
+    // variation withheld on this compiler is never crossed into its settings
     if (
-      (variation.behaviorGate !== undefined && !variation.behaviorGate(target.compilerBehaviors)) ||
+      !offeredOn(target, [variation.name]) ||
       (variation.sharedGate !== undefined && !variation.sharedGate(sharedLift, sharedLiftDefs))
     ) {
       opts.onVariationGated?.(variation.name);
       continue;
     }
+    admitted.add(variation.flag);
     // a variation enumerated only `beside` another doubles only the settings carrying that one
     const besideOf = variation.beside;
     structureSettings = [
@@ -2830,7 +2835,7 @@ export function enumerateCandidates(
             const fired = new Set<NonNullable<StructureVariation['offWitness']>>();
             const witnessHooks = Object.fromEntries(
               STRUCTURE_VARIATIONS.flatMap((variation) =>
-                variation.offWitness !== undefined && !s[variation.flag]
+                variation.offWitness !== undefined && admitted.has(variation.flag) && !s[variation.flag]
                   ? [[variation.offWitness, () => fired.add(variation.offWitness!)]]
                   : [],
               ),

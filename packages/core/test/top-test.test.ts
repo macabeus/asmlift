@@ -8,8 +8,8 @@
 // memory are read as text. It reads a guard into a `br` preheader too, and leaves alone a guard that
 // is another test, a guard whose read an effect follows, a latch that takes params, and a
 // single-block self-loop (the guard fusion's). A loop it routes that `forPlanAt` then refuses (a
-// zero-trip exit value the `for` cannot leave) declines loud. Off `topTestedLoopsDiffer` (IDO) it is
-// inert, and nothing reports it.
+// zero-trip exit value the `for` cannot leave) declines loud. Which compilers it is offered on is the
+// `top-test` token's target gate (`topTestedLoopsDiffer`): withheld on IDO.
 import { expect, test } from 'vitest';
 
 import { cBackend } from '../src/backend/c';
@@ -18,11 +18,12 @@ import { verify } from '../src/ir/verify';
 import { readabilityRewrites } from '../src/pipeline';
 import { recoverTypes } from '../src/raise/recover';
 import { StructureError, hasGuardedMultiBlockLoop, structure } from '../src/structure/structure';
-import { ARMV4T_AGBCC, MIPS_GCC, MIPS_IDO, PPC_MWCC, structureOptionsFor } from '../src/target';
+import { ARMV4T_AGBCC, MIPS_GCC, MIPS_IDO, PPC_MWCC } from '../src/target';
+import { offeredOn } from '../src/variation-tokens';
 import { irAgreement } from './helpers';
 
 const SEEDS = Array.from({ length: 2000 }, (_, i) => i + 1);
-const ON = { readGuardedLoopsAsFor: true, topTestedLoopsDiffer: true };
+const ON = { readGuardedLoopsAsFor: true };
 
 const lifted = (ir: string, opts: Parameters<typeof structure>[1] = {}) => {
   const fn = parse(ir);
@@ -63,7 +64,7 @@ const paramBound = ({ guard = 'icmp_slt %0, %1', exitArg = '' } = {}) => `fn tt 
 
 test('a guarded multi-block loop whose guard is its test lifts as a `for` under the option', () => {
   const ir = paramBound();
-  const off = lifted(ir, { topTestedLoopsDiffer: true });
+  const off = lifted(ir);
   expect(off.src).toContain('do {');
   expect(off.offered).toBeGreaterThan(0);
   const on = lifted(ir, ON);
@@ -93,7 +94,7 @@ test('a zero-trip exit value the `for` cannot leave declines loud', () => {
   recoverTypes(fn);
   expect(() => structure(fn, ON)).toThrow(StructureError);
   // the default still lifts it, as the guarded do-while
-  const off = lifted(ir, { topTestedLoopsDiffer: true });
+  const off = lifted(ir);
   expect(off.src).toContain('do {');
   expect(off.agreement.disagree).toBe(0);
 });
@@ -107,13 +108,13 @@ test('a guard that is another test keeps the `if` and the `do-while`, and nothin
   expect(on.agreement.disagree).toBe(0);
 });
 
-test('off `topTestedLoopsDiffer` the option is inert and nothing is offered', () => {
+test('the witness reads nothing the tree is built from', () => {
+  // asked with the option off only where the OFF witness is installed, and the tree is the same
   const ir = paramBound();
-  const plain = lifted(ir, {});
-  const on = lifted(ir, { readGuardedLoopsAsFor: true });
-  expect(plain.offered).toBe(0);
-  expect(on.offered).toBe(0);
-  expect(on.src).toBe(plain.src);
+  const fn = parse(ir);
+  verify(fn);
+  recoverTypes(fn);
+  expect(cBackend.emit(structure(fn, {}))).toBe(lifted(ir).src);
 });
 
 test('a latch that takes params (a join in the body) is not read as a `for`', () => {
@@ -160,7 +161,7 @@ test('a single-block self-loop is the guard fusion’s, not this reading’s', (
 ^bb2():
   ret
 }`;
-  const off = lifted(ir, { topTestedLoopsDiffer: true });
+  const off = lifted(ir);
   const on = lifted(ir, ON);
   expect(off.offered).toBe(0);
   expect(on.src).toBe(off.src);
@@ -202,7 +203,7 @@ const memBound = ({ guardTail = '' } = {}) => `fn tm {
 }`;
 
 test('a bound read behind a pointer, through a preheader, lifts as the `for` its source wrote', () => {
-  const off = lifted(memBound(), { topTestedLoopsDiffer: true });
+  const off = lifted(memBound());
   expect(off.offered).toBeGreaterThan(0);
   expect(off.src).toContain('do {');
   const on = lifted(memBound(), ON);
@@ -220,15 +221,11 @@ test('an effect between the guard’s read of the bound and its test keeps the g
 });
 
 test('the gate: offered on agbcc, gcc 2.7.2 and KMC, and mwcc, not on IDO', () => {
-  expect(structureOptionsFor(ARMV4T_AGBCC, false).topTestedLoopsDiffer).toBe(true);
-  expect(structureOptionsFor(MIPS_GCC, false).topTestedLoopsDiffer).toBe(true);
-  expect(structureOptionsFor(PPC_MWCC, false).topTestedLoopsDiffer).toBe(true);
-  expect(structureOptionsFor(MIPS_IDO, false).topTestedLoopsDiffer).toBeUndefined();
-  // IDO's options leave the reading inert on the agbcc-shaped fixture
-  const ido = structureOptionsFor(MIPS_IDO, false);
-  const on = lifted(paramBound(), { ...ido, readGuardedLoopsAsFor: true });
-  expect(on.offered).toBe(0);
-  expect(on.src).toContain('do {');
+  // the registry's target gate, the one the drawer's target line reads
+  expect(offeredOn(ARMV4T_AGBCC, ['top-test'])).toBe(true);
+  expect(offeredOn(MIPS_GCC, ['top-test'])).toBe(true);
+  expect(offeredOn(PPC_MWCC, ['top-test'])).toBe(true);
+  expect(offeredOn(MIPS_IDO, ['top-test'])).toBe(false);
 });
 
 /** `paramBound` with the latch testing the counter BEFORE its step, `i < a1` beside `i + 1` on the
@@ -236,7 +233,7 @@ test('the gate: offered on agbcc, gcc 2.7.2 and KMC, and mwcc, not on IDO', () =
 const preStepTest = paramBound().replace('icmp_slt %9, %1', 'icmp_slt %3, %1');
 
 test('a latch that tests the counter before its step is no top test, and nothing is offered', () => {
-  const off = lifted(preStepTest, { topTestedLoopsDiffer: true });
+  const off = lifted(preStepTest);
   expect(off.offered).toBe(0);
   const on = lifted(preStepTest, ON);
   expect(on.src).toBe(off.src);
@@ -351,7 +348,7 @@ test('the gate admits every loop the structurer offers', () => {
     const gate = hasGuardedMultiBlockLoop(fn);
     recoverTypes(fn);
     let offered = 0;
-    structure(fn, { topTestedLoopsDiffer: true }, { onTopTestOffered: () => offered++ });
+    structure(fn, {}, { onTopTestOffered: () => offered++ });
     expect(gate || offered === 0).toBe(true);
   }
 });

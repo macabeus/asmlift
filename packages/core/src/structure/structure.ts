@@ -1166,7 +1166,6 @@ function structureRanked(
     spellCountedLoopsFor = false,
     stepSecondCounters = false,
     readGuardedLoopsAsFor = false,
-    topTestedLoopsDiffer = false,
     switchAllowsNeqCase = true,
     switchBoundCase,
     switchArmsFollowLayout = false,
@@ -2545,7 +2544,12 @@ function structureRanked(
     }
     const { arms, breaks, breakArms, copiesEffect, shared } = read;
     // A GUARDED LOOP READ AS ITS `for`: left to `while (1)`, which `forPlanAt` spells `for`
-    const topTested = kind === 'dowhile' && topTestedLoopsDiffer && readsAsTopTested(nl, latch, exit);
+    // asked only where the option or its OFF witness reads the answer: rank.ts installs the witness
+    // only on a target and a function `/top-test` is enumerated for
+    const topTested =
+      kind === 'dowhile' &&
+      (readGuardedLoopsAsFor || hooks.onTopTestOffered !== undefined) &&
+      readsAsTopTested(nl, latch, exit);
     if (topTested && !readGuardedLoopsAsFor) {
       hooks.onTopTestOffered?.();
     }

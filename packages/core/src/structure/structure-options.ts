@@ -107,12 +107,9 @@ export interface StructureOptions extends ArithCompilerFacts {
    *  the entry values (`if (c) do { .. } while (c);`) as the counted `for` its guard and latch are
    *  (`forPlanAt`), where the default keeps the guard as an `if` around a `do-while`. rank.ts's
    *  `/top-test` variation. A loop it routes that `forPlanAt` then refuses declines the structuring
-   *  loud. Inert where `topTestedLoopsDiffer` is off, and where no loop has that shape. */
+   *  loud. Inert where no loop has that shape. Which compilers it is offered on is rank.ts's question
+   *  (the `top-test` token's target gate, `topTestedLoopsDiffer`), not the structurer's. */
   readGuardedLoopsAsFor?: boolean;
-  /** The compiler compiles a counted loop written top-tested (`for`, `while`) to different code from
-   *  the same loop written as a guarded `do-while`, so which one the source wrote is a question the
-   *  differ can answer (target.ts `ControlFlowBehaviors`). Off, `readGuardedLoopsAsFor` is inert. */
-  topTestedLoopsDiffer?: boolean;
   // Comparison-tree switch recovery: treat an `x != K` test as a case (the EQUAL side is a case
   // body). GCC freely uses `!=`; IDO prefers `==`/`<`. A compiler behavior, not an `arch ==`
   // branch — default true (permissive; the decline path keeps it sound either way).
@@ -570,8 +567,8 @@ export interface StructureHooks {
   onForStepsOffered?: () => void;
   /** Fired each time a multi-block loop the default spells `if (c) do { .. } while (c);` has the
    *  shape `readGuardedLoopsAsFor` reads as a `for` (one guard into the header, its test the latch's
-   *  test on the entry values) and `topTestedLoopsDiffer` holds: the one place that option changes what
-   *  the structurer reads. A structuring with it off that never fires this builds the same tree as
+   *  test on the entry values): the one place that option changes what the structurer reads. Its
+   *  presence is what asks the question with the option off. A structuring with it off that never fires this builds the same tree as
    *  the same options with it on, so rank.ts skips `/top-test` on its sibling. Not fired by
    *  `assertDefaultAccepts`' structuring. */
   onTopTestOffered?: () => void;
