@@ -646,6 +646,11 @@ const STRESS_ARRAY_MAP: SymbolMap = new Map([
   ],
 ]);
 
+/** The declarations the guarded-loop rows (`ttp_*`, `ttg_*`, `tti_for`) share. */
+const TOP_TEST_DECLS =
+  'struct TtE { u16 a; u16 b; }; struct TtS { u16 n; u16 lo; struct TtE *e; };\n' +
+  'extern struct TtS *gS; extern u32 gTtN; extern s32 gTtA[]; void k(s32 x);';
+
 export const SYNTHETIC: SynthSpec[] = [
   // ── baseline ──────────────────────────────────────────────────────────────────────────
   // The control group: a function carrying no other feature. Its body must derive no tag at all
@@ -26425,6 +26430,49 @@ export const SYNTHETIC: SynthSpec[] = [
       loopexit_ifchain: { returnsVoid: true },
     },
   },
+  // A COUNTED LOOP WHOSE SOURCE IS A `for`, entered through a guard that is its own test, with a
+  // multi-block body (rank.ts `/top-test`, structure.ts `readGuardedLoopsAsFor`). The default reads
+  // it as `if (c) { do { .. } while (c); }`. `ttp_*` reads the bound behind a global pointer and
+  // calls in a conditional body (kleod `sub_08014184`'s loop), `tti_for` returns the counter after
+  // the loop, which the guard's zero-trip edge hands the exit as the init, and `ttg_*` reads a
+  // global bound. Each `*_dow` row is the same loop written as the guarded `do-while`, the control
+  // that must keep the score it has. Measured at 06c2765 with `pnpm bench fan`: `ttp_for` and
+  // `tti_for` match from `/top-test` on agbcc and KMC; on gcc 2.7.2 `/top-test` is the best
+  // candidate without matching; `ttp_dow` matches from the default on gcc 2.7.2 and KMC. IDO is
+  // never offered it and is the not-offered control, and `ttg_*` is admitted on agbcc only, where
+  // both spellings compile alike.
+  ...[
+    {
+      sym: 'ttp_for',
+      body: 'void ttp_for(s32 x) { u32 i; for (i = gS->lo; i < gS->n; i++) { if (gS->e[i].a == x) k(gS->e[i].b); } }',
+    },
+    {
+      sym: 'ttp_dow',
+      body: 'void ttp_dow(s32 x) { u32 i; i = gS->lo; if (i < gS->n) { do { if (gS->e[i].a == x) k(gS->e[i].b); i++; } while (i < gS->n); } }',
+    },
+    {
+      sym: 'ttg_for',
+      body: 'void ttg_for(s32 x) { u32 i; for (i = 0; i < gTtN; i++) { if (gTtA[i] == x) k(i); } }',
+    },
+    {
+      sym: 'ttg_dow',
+      body: 'void ttg_dow(s32 x) { u32 i; i = 0; if (i < gTtN) { do { if (gTtA[i] == x) k(i); i++; } while (i < gTtN); } }',
+    },
+    {
+      sym: 'tti_for',
+      body: 'u32 tti_for(s32 x) { u32 i; for (i = gS->lo; i < gS->n; i++) { if (gS->e[i].a == x) k(i); } return i; }',
+    },
+  ].map(({ sym, body }): SynthSpec => ({
+    sym,
+    src: `${TOP_TEST_DECLS}\n${body}`,
+    features: sym.startsWith('ttg') ? ['branch'] : ['struct', 'branch'],
+    toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc', 'mwcc_242_81', 'ido7.1'],
+    ctx: `void k(s32 x);\n${body.slice(0, body.indexOf(' {'))};`,
+    proto: {
+      [sym]: sym === 'tti_for' ? {} : { returnsVoid: true },
+      k: { params: 1, returnsVoid: true },
+    },
+  })),
 ];
 
 // ── C++ (mwcc `.cp` frontend, PPC only) ───────────────────────────────────────────────────
