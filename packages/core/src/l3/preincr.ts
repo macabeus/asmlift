@@ -19,8 +19,16 @@
 //   - gcc 2.7.2 and KMC gcc: a third object on 12 and 7 shapes (a u16 member `== 0`, two updates).
 //   - mwcc: a third object on 8 to 10 shapes (an s8 member `== -1`, `x = --m`, two updates).
 //   - IDO 7.1: the statement spelling on all 21.
-// Not uniform on any toolchain — on each, the pre-update equals the temp spelling on some shapes and
-// is new on others — so it is a RANKED candidate beside the structured tree, never a default.
+// Not uniform on agbcc, gcc 2.7.2, KMC gcc or mwcc — on each it is a new object on some shapes and
+// an existing spelling's on others — so it is a RANKED candidate beside the structured tree, never a
+// default. On IDO 7.1 it is never new: it stands in for the statement spelling, which the default
+// tree, printing the asm's temp, does not offer (`synthetic:sw_jtholeif:ido7.1` matches by it).
+//
+// KNOWN GAP: a scalar global or a register local is updated by an `assign`, not a `store`
+// (`gH = v0 + -1`), and a site inside a loop is refused (`outside-loops`), so neither is folded.
+// On the scalar probes (agbcc u8, gcc 2.7.2 u16) the default temp spelling compiled identical to the
+// pre-update; in a loop agbcc does tell the two apart (a timer `if (--g[i].t != 0) continue;`), and
+// no row isolates what that costs.
 //
 // THE SPELLING IS `--lv` OR `(lv -= k)`, NEVER `(lv = lv - k)`: the two compound forms compiled alike
 // on all seven toolchains, and the plain assignment expression did not — IDO 7.1 builds it
@@ -53,7 +61,8 @@
 //     bare (`gV[i]` under a map or context that qualifies `gV`), shows no qualifier here: the
 //     effect count refuses that one, reading the node's cell as read twice (contracts.ts).
 //   - the site sits in no loop: a loop's moved-store model (contracts.ts `movedWrite`, l3/pollpin.ts)
-//     reads the writes of `store` statements, and this one is inside an expression.
+//     reads the writes of `store` statements, and this one is inside an expression. A reach limit,
+//     not a semantic one: teaching those two the node's write is what would lift it.
 // The statements that may stand between the read, the store and the use are QUIET: an assignment to
 // a register local (one whose address nothing takes) from registers and literals alone, which no
 // access to memory can see. They stay where they were, ahead of the use; the update moves past them.
