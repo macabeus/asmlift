@@ -358,7 +358,7 @@ export function splatReadOnlyFloats(
       }
       continue;
     }
-    const label = line.match(/^(dlabel|enddlabel|glabel|jlabel|alabel)[ \t\r]+([^ \t\r]+)/);
+    const label = line.match(/^(dlabel|enddlabel|glabel|jlabel|alabel)[ \t\r]+([^ \t\r,]+)/);
     if (label?.[1] === 'dlabel') {
       if (seen.has(label[2])) {
         entries.delete(label[2]);
@@ -415,14 +415,26 @@ const SPLAT_MACROS = /^(?:glabel|endlabel|alabel|ehlabel|jlabel|dlabel|enddlabel
 // What a Splat-named macro's body may hold, as Splat's `macro.inc` writes it: the label's visibility,
 // marks and definition, nothing that switches a section or defines another symbol.
 const SPLAT_MACRO_BODY =
-  /^(?:\.\\visibility[ \t\r]+\\label|\.(?:type|ent|aent|end|size|global|globl)[ \t\r]+\\label\b.*|\\label(?:\\\(\))?[\w.]*:)$/;
+  /^(?:\.\\visibility[ \t\r]+\\label|\.(?:type|ent|aent|end|size|global|globl)[ \t\r]+\\label\b.*)$/;
+// The label a Splat macro's body defines, as Splat writes it: `\label:` in the macros that define
+// their argument, `\label\().NON_MATCHING:` in `nonmatching`, which defines `NAME.NON_MATCHING`.
+const SPLAT_MACRO_LABEL: Readonly<Record<string, string>> = {
+  glabel: '\\label:',
+  alabel: '\\label:',
+  ehlabel: '\\label:',
+  jlabel: '\\label:',
+  dlabel: '\\label:',
+  nonmatching: '\\label\\().NON_MATCHING:',
+};
+// The visibility argument a Splat label macro takes, which its body spells as a directive.
+const SPLAT_VISIBILITY = '(?:global|local|weak|hidden|internal|protected)';
 // What else an included `macro.inc` holds: its include guard and register aliases.
 const SPLAT_INCLUDE_LINE =
-  /^(?:\.ifndef[ \t\r]+[\w.$]+|\.endif|\.internal[ \t\r]+[\w.$]+|\.set[ \t\r]+[\w.$]+[ \t\r]*,[ \t\r]*(?:\$\w+|\d+))$/i;
+  /^(?:\.ifndef[ \t\r]+[\w.$]+|\.endif|\.internal[ \t\r]+[\w.$]+|\.set[ \t\r]+_MACRO_INC_GUARD[ \t\r]*,[ \t\r]*1|\.set[ \t\r]+[\w.$]+[ \t\r]*,[ \t\r]*\$\w+)$/i;
 // The directives spimdisasm writes in a Splat file that place, mark or hold data, and leave the
 // section and the symbols where they are.
 const SPLAT_OWN_DIRECTIVE =
-  /^(?:\.set[ \t\r]+(?:noat|at|noreorder|reorder|gp=\d+|fp=\d+|mips\d+(?:r\d+)?)|\.(?:align|balign|p2align)[ \t\r]+\d+(?:[ \t\r]*,.*)?|\.(?:word|half|short|hword|byte|float|double|dword|quad|asciz|ascii|string|space|skip|zero)\b.*|\.(?:globl|global|local|weak|type|size|ent|end|aent|frame|mask|fmask|file|ident|option|abicalls|gnu_attribute)\b.*|\.include[ \t\r]+"[^"\\]*"|(?:endlabel|enddlabel|nonmatching)[ \t\r]+[^ \t\r]+.*)$/i;
+  /^(?:\.set[ \t\r]+(?:noat|at|noreorder|reorder|gp=\d+|fp=\d+|mips\d+(?:r\d+)?)|\.(?:align|balign|p2align)(?:[ \t\r]+\d+(?:[ \t\r]*,.*)?)?|\.late_rodata_alignment[ \t\r]+\d+|\.(?:word|half|short|hword|byte|[248]byte|float|double|dword|quad|asciiz?|asciz|string|space|skip|zero|incbin)\b.*|\.(?:globl|global|local|weak|type|size|ent|end|aent|frame|mask|fmask|file|ident|option|abicalls|gnu_attribute)\b.*|\.include[ \t\r]+"[^"\\]*"|(?:endlabel|enddlabel)[ \t\r]+[^ \t\r,]+)$/i;
 /** Whether a section may hold read-only data at a neighbour's address: one `dataSectionKind` places
  *  as read-only, or one it does not place at all (`.rodata.cst4`) that is no code section. */
 const mayHoldReadOnly = (section: string): boolean => {
@@ -441,23 +453,40 @@ function gasNumber(text: string): number | undefined {
   if (t.startsWith('(') && t.endsWith(')')) {
     return gasNumber(t.slice(1, -1));
   }
-  const m = t.match(/^([+-]?)(?:0x([0-9a-f]+)|(0[0-7]*)|([1-9]\d*))$/i);
+  const m = t.match(/^([+-]?)(?:0x([0-9a-f]+)|0b([01]+)|(0[0-7]*)|([1-9]\d*))$/i);
   if (m === null) {
     return undefined;
   }
-  const v = m[2] !== undefined ? parseInt(m[2], 16) : m[3] !== undefined ? parseInt(m[3], 8) : parseInt(m[4], 10);
+  const v =
+    m[2] !== undefined
+      ? parseInt(m[2], 16)
+      : m[3] !== undefined
+        ? parseInt(m[3], 2)
+        : m[4] !== undefined
+          ? parseInt(m[4], 8)
+          : parseInt(m[5], 10);
   return m[1] === '-' ? -v : v;
 }
 /** The address an instruction builds from a number, no symbol named: the upper half a `lui` sets, or
  *  the whole word an `li`/`la` loads; `'unknown'` for a numeric operand spelled past `gasNumber`, and
  *  undefined for any other instruction or an operand that names a symbol. */
 function rawAddress(statement: string): number | 'unknown' | undefined {
-  const m = statement.match(/^(lui|li|la)[ \t\r]+[^ \t\r,]+[ \t\r]*,[ \t\r]*(.+)$/i);
-  if (m === null || /[A-Za-z_$%]/.test(m[2].replace(/0x[0-9a-f]+/gi, ''))) {
+  const m = statement.match(/^(lui|d?li|d?la)[ \t\r]+[^ \t\r,]+[ \t\r]*,[ \t\r]*(.+)$/i);
+  if (m === null) {
     return undefined;
   }
-  const v = gasNumber(m[2]);
-  return v === undefined ? 'unknown' : m[1].toLowerCase() === 'lui' ? (v & 0xffff) * 0x10000 : v >>> 0;
+  // `%hi(N)` / `%lo(N)` of a number is that number's half; `N($zero)` is N
+  const rel = m[2].match(/^%(hi|lo)\((.*)\)$/i);
+  const operand = (rel?.[2] ?? m[2]).replace(/\([ \t\r]*\$(?:zero|0)[ \t\r]*\)[ \t\r]*$/i, '');
+  if (/[A-Za-z_$%]/.test(operand.replace(/0x[0-9a-f]+|0b[01]+/gi, ''))) {
+    return undefined; // it names a symbol
+  }
+  const v = gasNumber(operand);
+  if (v === undefined) {
+    return 'unknown';
+  }
+  const address = rel !== null ? v >>> 0 : m[1].toLowerCase() === 'lui' ? (v & 0xffff) * 0x10000 : v >>> 0;
+  return address;
 }
 // A statement naming a symbol only to mark or describe it, never to read or write its bytes.
 const MARKS_SYMBOL = /^(?:dlabel|enddlabel|nonmatching|\.size|\.type|\.globl|\.global)\b/i;
@@ -498,7 +527,7 @@ function readOnlyUsesOutside(
   // the file an object (`opaque`). An `.include` whose text is not in hand leaves the section
   // unknown until the next switch, and a symbol defined there counts as read-only.
   let cur: string | null = '.text';
-  let inMacro = false;
+  let inMacro: string | undefined;
   let opaque: string | undefined;
   const raws: string[] = [];
   for (const { text: raw, from } of expanded) {
@@ -510,17 +539,28 @@ function readOnlyUsesOutside(
       }
       if (from !== undefined) {
         const macro = line.match(/^\.macro[ \t\r]+([^ \t\r,]+)/i)?.[1];
-        if (macro !== undefined && !inMacro && SPLAT_MACROS.test(macro)) {
-          inMacro = true;
-        } else if (/^\.endm$/i.test(line) && inMacro) {
-          inMacro = false;
-        } else if (!(inMacro ? SPLAT_MACRO_BODY : SPLAT_INCLUDE_LINE).test(line)) {
+        if (macro !== undefined && inMacro === undefined && SPLAT_MACROS.test(macro)) {
+          inMacro = macro.toLowerCase();
+        } else if (/^\.endm$/i.test(line) && inMacro !== undefined) {
+          inMacro = undefined;
+        } else if (
+          inMacro !== undefined
+            ? !SPLAT_MACRO_BODY.test(line) && SPLAT_MACRO_LABEL[inMacro] !== line
+            : !SPLAT_INCLUDE_LINE.test(line)
+        ) {
           opaque = `includes '${line}'`;
         }
         continue;
       }
+      // an instruction: a prefixed line led by a mnemonic, which defines nothing (`/* … */ RO_N:` and
+      // `/* … */ dlabel RO_N` are definitions however they are prefixed)
       const insn = asciiTrim(st).match(INSN_LINE);
-      if (insn !== null && !insn[2].startsWith('.')) {
+      if (
+        insn !== null &&
+        /^[a-z][a-z0-9.]*$/i.test(insn[2]) &&
+        !SPLAT_MACROS.test(insn[2]) &&
+        !/^=/.test(asciiTrim(insn[3]))
+      ) {
         raws.push(line);
         continue;
       }
@@ -543,9 +583,30 @@ function readOnlyUsesOutside(
         cur = null; // its text is not in hand
         continue;
       }
+      const label = line.match(
+        new RegExp(
+          `^(dlabel|glabel|jlabel|alabel|ehlabel|nonmatching)[ \\t\\r]+([^ \\t\\r,]+)(?:[ \\t\\r]*,[ \\t\\r]*(\\w+))?$`,
+        ),
+      );
+      const visible = label?.[3] === undefined || new RegExp(`^${SPLAT_VISIBILITY}$`).test(label[3]);
       const defined =
-        line.match(/^(?:dlabel|glabel|jlabel|alabel|ehlabel)[ \t\r]+([^ \t\r,]+)(?:[ \t\r]*,[ \t\r]*\w+)?$/)?.[1] ??
-        line.match(/^([A-Za-z_.$][\w.$]*):$/)?.[1];
+        label === null
+          ? line.match(/^([A-Za-z_.$][\w.$]*):$/)?.[1]
+          : label[1] !== 'nonmatching'
+            ? visible
+              ? label[2]
+              : undefined
+            : /^(?:0x[0-9a-f]+|\d+)?$/i.test(label[3] ?? '')
+              ? `${label[2]}.NON_MATCHING`
+              : undefined;
+      if (
+        /^\.(?:word|half|short|hword|byte|[248]byte|dword|quad|incbin)\b/i.test(line) &&
+        cur !== null &&
+        /^\.text(?:\.|$)/.test(cur)
+      ) {
+        opaque = `holds '${line}' among its code, which may be an instruction this reader does not see`;
+        continue;
+      }
       if (defined !== undefined) {
         if (cur === null || mayHoldReadOnly(cur)) {
           readOnly.add(defined);
@@ -605,7 +666,9 @@ function readOnlyUsesOutside(
   }
   // An address built from a number (`lui $a1, 0x8001`) names no symbol, and reaches the entry where
   // its upper half and two 16-bit offsets can: spimdisasm names every address it resolves, so only
-  // hand-written text spells one near an entry, and the entry it may reach is an object.
+  // hand-written text spells one near an entry, and the entry it may reach is an object. An address
+  // built by arithmetic (`lui 0x4000; ori 0x8000; sll 1`), like a store through a pointer the
+  // function is handed, is bounded by no reader here: only that premise rules it out.
   for (const t of raws) {
     const at = rawAddress(t);
     if (at === undefined) {

@@ -528,13 +528,13 @@ endlabel lit
     }
     // …in another function of the text too, where a spelling this one would refuse is read: an
     // octal number, and an expression this reader does not evaluate refuses every entry
-    const elsewhere = (operand: string) => `${lateFloat}
+    const elsewhere = (operand: string, insn = `lui        $a1, ${operand}`) => `${lateFloat}
 
 .section .text
 .set noreorder
 
 glabel w
-    /* F0 800000F0 3C058001 */  lui        $a1, ${operand}
+    /* F0 800000F0 3C058001 */  ${insn}
     /* F4 800000F4 03E00008 */  jr         $ra
     /* F8 800000F8 E4AC0000 */   swc1      $fa0, 0x0($a1)
 endlabel w
@@ -548,9 +548,40 @@ endlabel lit
 `;
     expect(() => decompile('lit', elsewhere('0100001'), MIPS_IDO, proto)).toThrow(/'lui +\$a1, 0100001' builds/);
     expect(() => decompile('lit', elsewhere('0x8001 * 1'), MIPS_IDO, proto)).toThrow(/'lui +\$a1, 0x8001 \* 1' builds/);
+    for (const [insn, why] of [
+      ['lui        $a1, %hi(0x80010000)', /'lui +\$a1, %hi\(0x80010000\)' builds/],
+      ['lui        $a1, 0b1000000000000001', /'lui +\$a1, 0b1000000000000001' builds/],
+      ['la         $a1, 0x80010000($zero)', /'la +\$a1, 0x80010000\(\$zero\)' builds/],
+      ['.word 0x3C058001', /holds '\.word 0x3C058001' among its code/],
+    ] as const) {
+      expect(() => decompile('lit', elsewhere('', insn), MIPS_IDO, proto)).toThrow(why);
+    }
     expect(decompile('lit', elsewhere('0x3f80'), MIPS_IDO, proto).source).toBe(
       'float lit(float a0) {\n    return a0 * 0.2f;\n}\n',
     );
+    // a definition is one however it is prefixed, and `nonmatching NAME` defines `NAME.NON_MATCHING`
+    expect(() => decompile('lit', placed('    /* 7EF1C8 80010004 0 */ RO_FLT_80010004:'), MIPS_IDO, proto)).toThrow(
+      /by the neighbouring entry 'RO_FLT_80010004'/,
+    );
+    expect(() =>
+      decompile(
+        'lit',
+        placed('nonmatching RO_X').replaceAll('(RO_FLT_80010004)', '(RO_X.NON_MATCHING)'),
+        MIPS_IDO,
+        proto,
+      ),
+    ).toThrow(/by the neighbouring entry 'RO_X\.NON_MATCHING'/);
+    // a Splat macro's visibility argument is spelled as a directive by its body: only a visibility
+    expect(() => decompile('lit', placed('jlabel 0, rdata\ndlabel RO_FLT_80010004'), MIPS_IDO, proto)).toThrow(
+      "the file holds 'jlabel 0, rdata'",
+    );
+    // an included symbol set to a number is an address this reader cannot place
+    expect(() =>
+      decompile('lit', `.include "macro.inc"\n${placed('RO_FLT_80010004:')}`, MIPS_IDO, {
+        ...proto,
+        asmIncludes: new Map([['macro.inc', '.set RO_ADDR, 2147549188\n']]),
+      }),
+    ).toThrow("the file includes '.set RO_ADDR, 2147549188'");
     // an included file other than Splat's own macros may define anything
     expect(() =>
       decompile('lit', `.include "ro2.inc"\n${placed('RO_FLT_80010004:')}`, MIPS_IDO, {
