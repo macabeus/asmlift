@@ -622,11 +622,20 @@ endlabel lit
     expect(() => decompile('lit', data('.byte 7\n.word 0x80010000'), MIPS_IDO, proto)).toThrow(
       /data spells as a number/,
     );
+    // `.align 0` stops gas aligning until the next section, so the half below sits at offset 1 and
+    // the word at 0 is the entry's address; an alignment with a fill or a bound pads or not past
+    // what this reads: either makes the file unread, as Splat writes neither
+    for (const directive of ['.align 0\n.byte 0x80\n.half 0x0100\n.byte 0', '.byte 0x80\n.balign 2,,0\n.half 0x0100']) {
+      expect(() => decompile('lit', data(directive), MIPS_IDO, proto)).toThrow(
+        /the file holds '\.(?:align 0|balign 2,,0)'/,
+      );
+    }
     // two operators outside parentheses, a number past 2^53 and data past the bound are not spelled
     for (const directive of [
       '.word 0x80010000 & 0xFFFFFFFF0 >> 4',
       `.word ${'9'.repeat(400)} & 0xFF`,
       Array<string>(400).fill('.space 0x10000, 1').join('\n'),
+      Array<string>(400).fill('.space 0x10000').join('\n'),
     ]) {
       expect(() => decompile('lit', data(directive), MIPS_IDO, proto)).toThrow(
         /whose bytes this reader does not spell|more than this reader spells/,

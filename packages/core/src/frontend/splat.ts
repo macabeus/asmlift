@@ -434,7 +434,7 @@ const SPLAT_INCLUDE_LINE =
 // The directives spimdisasm writes in a Splat file that place, mark or hold data, and leave the
 // section and the symbols where they are.
 const SPLAT_OWN_DIRECTIVE =
-  /^(?:\.set[ \t\r]+(?:noat|at|noreorder|reorder|gp=\d+|fp=\d+|mips\d+(?:r\d+)?)|\.(?:align|balign|p2align)(?:[ \t\r]+\d+(?:[ \t\r]*,.*)?)?|\.late_rodata_alignment[ \t\r]+\d+|\.(?:globl|global|local|weak|type|size|ent|end|aent|frame|mask|fmask|file|ident|option|abicalls|gnu_attribute)\b.*|\.include[ \t\r]+"[^"\\]*"|(?:endlabel|enddlabel)[ \t\r]+[^ \t\r,]+)$/i;
+  /^(?:\.set[ \t\r]+(?:noat|at|noreorder|reorder|gp=\d+|fp=\d+|mips\d+(?:r\d+)?)|\.(?:align|balign|p2align)[ \t\r]+[1-9]\d*|\.late_rodata_alignment[ \t\r]+\d+|\.(?:globl|global|local|weak|type|size|ent|end|aent|frame|mask|fmask|file|ident|option|abicalls|gnu_attribute)\b.*|\.include[ \t\r]+"[^"\\]*"|(?:endlabel|enddlabel)[ \t\r]+[^ \t\r,]+)$/i;
 // A Splat label macro's header, as Splat's `macro.inc` writes it: the label, and the default
 // visibility or size its body spells.
 const SPLAT_MACRO_HEADER = /^\.macro[ \t\r]+(\w+)[ \t\r]+label(?:[ \t\r]*,[ \t\r]*(?:visibility=global|size=1))?$/i;
@@ -578,7 +578,7 @@ const AUTO_ALIGN: Readonly<Record<string, number>> = {
 };
 // In a data stream: a byte of a word the linker writes.
 const LINKED = -1;
-// The most nonzero data bytes a file may spell before this reader stops reading it.
+// The most data bytes a file may spell before this reader stops reading it.
 const MAX_STREAM_BYTES = 1 << 20;
 /** THE BYTES A DATA DIRECTIVE EMITS, big-endian, where every operand is a plain number, a name, a
  *  float or a string: a name's bytes are the linker's (`LINKED`). `'unknown'` for anything else (an
@@ -805,7 +805,12 @@ function readOnlyUsesOutside(
               ? `${label[2]}.NON_MATCHING`
               : undefined;
       if (DATA_DIRECTIVE.test(line)) {
-        const bytes = cur === null || dataSectionKind(cur) === undefined ? undefined : dataBytes(line);
+        const bytes =
+          cur === null || dataSectionKind(cur) === undefined
+            ? undefined
+            : line.length > MAX_STREAM_BYTES
+              ? 'unknown'
+              : dataBytes(line);
         if (bytes === undefined) {
           opaque = `holds '${line}' outside a data section, which may be an instruction this reader does not see`;
         } else if (bytes === 'unknown') {
@@ -814,17 +819,17 @@ function readOnlyUsesOutside(
           const stream = streams.get(cur!) ?? { off: 0, bytes: new Map<number, number>() };
           const to = AUTO_ALIGN[line.match(/^\.(\w+)/)![1].toLowerCase()] ?? 1;
           stream.off = Math.ceil(stream.off / to) * to;
+          if ((spelled += bytes.length) > MAX_STREAM_BYTES) {
+            opaque = `holds more than ${MAX_STREAM_BYTES} bytes of data, more than this reader spells`;
+            continue;
+          }
           for (const [k, b] of bytes.entries()) {
             if (b !== 0) {
               stream.bytes.set(stream.off + k, b);
-              spelled++;
             }
           }
           stream.off += bytes.length;
           streams.set(cur!, stream);
-          if (spelled > MAX_STREAM_BYTES) {
-            opaque = `holds more than ${MAX_STREAM_BYTES} bytes of data, more than this reader spells`;
-          }
         }
         continue;
       }
