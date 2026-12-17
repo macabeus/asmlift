@@ -595,11 +595,13 @@ runtime index. IDO puts a
 no symbol for a file-scope static, so that load is by the `.data` or `.bss` section symbol, and it
 stays memory); a `static const float t[3]` it puts in `.rodata` with no symbol, read by the section
 symbol as a literal is, so only its other uses tell it from one (`frontend/mips.ts`
-`readOnlyEntryEscapes`): any relocation of the section in the object that stores over the entry
-(`*(float *)&t[1] = a` in another function), forms an address at or below its end (`w(t)`), or is
-held in a data section refuses, naming which. That also refuses a literal after a string the unit
-passes by address (`w("hi")` puts the string first in `.rodata`), since nothing tells a string from
-a table without a symbol; and a `t[1]` read with no other use is the value `0.2f`, correct C that
+`readOnlyEntryEscapes`): any relocation of the section in the object but a load refuses, naming
+which: a store (`*(float *)&t[1] = a` in another function), a formed address (`w(t)`) or a word a
+data section holds. Neither is placed by its offset: an indexed store carries the index in the
+`%hi` half (`addu at,at,t6; swc1 $f12,%lo(.rodata)(at)` for `((float *)t)[i] = v`), and an address
+past the entry reaches back below it (`p = (float *)&t[2]; p[-1] = a`). That also refuses a literal
+in a unit that passes a string by address (`w("hi")` puts the string in `.rodata`), since nothing
+tells a string from a table without a symbol; and a `t[1]` read with no other use is the value `0.2f`, correct C that
 recompiles to another entry offset. A double moved as two words, `lwc1 $f5,%lo(D)` then `lwc1
 $f4,%lo(D+4)` (IDO, gcc 2.7.2 and KMC at `-mips1`, and Mario Party 3's gcc at its own flags), is one
 double load where the two are adjacent in one block over one base and one entry

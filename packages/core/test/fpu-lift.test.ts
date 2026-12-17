@@ -2308,6 +2308,7 @@ describe('MIPS: the float loads and stores', () => {
   // symbol as it does a literal (COMPILED): only another use of the entry tells them apart.
   // `static const float tbl[2]; void g(float a){ *(float *)&tbl[1] = a; }` stores `swc1
   // $f12,%lo(.rodata+4)`, and `w(tbl)` forms the table's address, `addiu a0,a0,%lo(.rodata)`.
+  // Neither is placed by its offset, so any store or formed address in the section refuses.
   test('an anonymous .rodata entry the object writes, or reaches by an address, is an object and refuses', () => {
     // k's four words, then one more instruction at 0x10 another function holds, naming `.rodata`
     const withWord = (word: string, data = '') =>
@@ -2338,8 +2339,17 @@ describe('MIPS: the float loads and stores', () => {
         asmData: withWord('c4240004', 'Contents of section .data:\n 0000 00000000  ....\n'),
       }),
     ).toThrow(/may be reached through an address '\.data' holds/);
-    // a load of it, a store to the next word and an address past it leave the entry a literal
-    for (const word of ['c4240000', 'e42c0004', '24840004']) {
+    // a store or an address at any other offset: an indexed store carries its index in the `%hi`
+    // half (`addu at,at,t6; swc1 $f12,%lo(.rodata)(at)` for `((float *)tbl)[i] = v`), and an address
+    // past the entry reaches back below it (`p = (float *)&tbl[2]; p[i] = a` with `i = -1`)
+    expect(() => mipsAt('k', K, MIPS_IDO, { asmData: withWord('e42c0004') })).toThrow(
+      /is written by the 'swc1' at \.text\+0x10, so it is an object and not a literal/,
+    );
+    expect(() => mipsAt('k', K, MIPS_IDO, { asmData: withWord('24840004') })).toThrow(
+      /may be reached through the address the instruction at \.text\+0x10 forms/,
+    );
+    // a load elsewhere, of the entry or past it, only reads the bytes, and leaves the entry a literal
+    for (const word of ['c4240000', 'c4240004']) {
       expect(mipsAt('k', K, MIPS_IDO, { asmData: withWord(word) })).toBe(lifts);
     }
   });

@@ -466,23 +466,8 @@ export const MIPS_FRAME_LOAD = /^(lb|lbu|lh|lhu|lw|lwl|lwr|lwu|ll|ld|ldl|ldr|lwc
 // An FPU register token naming an ODD register, which holds a word or a double's other half.
 const isOddFpr = (tok: string) => MIPS_FP_REG.test(tok) && mipsEvenFpKey(tok) === null;
 
-// Every store: integer, unaligned, conditional and FPU, with the bytes each may write from its
-// address: an unaligned half (`swl`/`swr`, `sdl`/`sdr`) as the whole span either half of its pair
-// could reach. The one list: `MIPS_STORE` is its names.
-const STORE_SPAN: Readonly<Record<string, readonly [number, number]>> = {
-  sb: [0, 1],
-  sh: [0, 2],
-  sw: [0, 4],
-  sc: [0, 4],
-  swc1: [0, 4],
-  swl: [-3, 4],
-  swr: [-3, 4],
-  sd: [0, 8],
-  sdc1: [0, 8],
-  sdl: [-7, 8],
-  sdr: [-7, 8],
-};
-const MIPS_STORE = new RegExp(`^(${Object.keys(STORE_SPAN).join('|')})$`, 'i');
+// Every store: integer, unaligned, conditional and FPU.
+const MIPS_STORE = /^(sb|sh|sw|sc|swc1|swl|swr|sd|sdc1|sdl|sdr)$/i;
 // Every load and store by its primary opcode, the top six bits of its word.
 const MEMORY_OPCODES: Readonly<Record<number, string>> = {
   0x1a: 'ldl',
@@ -513,80 +498,53 @@ const MEMORY_OPCODES: Readonly<Record<number, string>> = {
 };
 
 /** WHY AN ANONYMOUS READ-ONLY ENTRY IS AN OBJECT AND NOT A LITERAL, read off every relocation in the
- *  object that names its section, or undefined where none writes it or takes an address that may
- *  reach it. IDO 7.1 lists no symbol for a file-scope static, so `static const float tbl[2]` is read
- *  by the `.rodata` section symbol exactly as a literal is (COMPILED, `-mips2 -O2 -G0`), and only
- *  its other uses tell it from one: `*(float *)&tbl[1] = a` in another function is `swc1
- *  $f12,%lo(.rodata+4)`, and `w((float *)tbl)` is `addiu a0,a0,%lo(.rodata)`, after either of which
- *  the program reads what was written. So the entry is the literal only where no relocation of the
- *  section in the object is
- *   - a store whose bytes may overlap it;
- *   - an address any other instruction forms at or below the entry's end, which may be the start of
- *     an object holding it (`tbl` for `tbl[1]`), or a word of a data section holding one;
- *   - of a kind this reader does not place.
- *  A load elsewhere only reads the bytes, which are the literal's, and a `%hi` half says nothing its
- *  `%lo` does not. The `%lo`'s offset is the instruction's signed low half (MIPS is REL; a RELA
- *  addend is added), the whole offset in a section of at most 0x8000 bytes; past that a store is
- *  compared modulo 2^16 and any formed address refuses. A relocation in this function is read off
- *  its instruction, one elsewhere off the code bytes, and refuses without them. */
-function readOnlyEntryEscapes(
-  ad: AsmData,
-  sym: string,
-  at: number,
-  bytes: number,
-  self: Instr,
-  instrs: readonly Instr[],
-): string | undefined {
-  const exact = (ad.sections.get(sym)?.length ?? 0) <= 0x8000;
-  const overlaps = (from: number, to: number) =>
-    exact
-      ? from < at + bytes && at < to
-      : Array.from({ length: to - from }, (_, k) => (((from + k - at) % 0x10000) + 0x10000) % 0x10000 < bytes).some(
-          Boolean,
-        );
+ *  object that names its section, or undefined where every one of them only loads. IDO 7.1 lists no
+ *  symbol for a file-scope static, so `static const float tbl[2]` is read by the `.rodata` section
+ *  symbol exactly as a literal is (COMPILED, `-mips2 -O2 -G0`), and only its other uses tell it from
+ *  one: `*(float *)&tbl[1] = a` in another function is `swc1 $f12,%lo(.rodata+4)`, and
+ *  `w((float *)tbl)` is `addiu a0,a0,%lo(.rodata)`, after either of which the program reads what was
+ *  written. Neither can be placed by its offset: an indexed store carries the index in the `%hi`
+ *  half (`lui at,%hi(.rodata); addu at,at,t6; swc1 $f12,%lo(.rodata)(at)`, COMPILED for
+ *  `((float *)tbl)[i] = v`), and an address formed past the entry reaches back below it
+ *  (`float *p = (float *)&tbl[2]; p[i] = a` stores at `%lo(.rodata+8)`, and `i = -1` writes `tbl[1]`).
+ *  So the entry is the literal only where every relocation of the section in the object, but its own
+ *  load and the `%hi` halves, is a LOAD: a store, an address formed anywhere in the section, a word
+ *  of a data section pointing into it, or a relocation of a kind this reader does not place refuses.
+ *  A load only reads the bytes, which are the literal's. Compiled C never stores into read-only data,
+ *  so what this costs is a literal sharing its section with an object the unit takes the address of
+ *  (a string it passes, a table it indexes by pointer). A relocation in this function is read off its
+ *  instruction, one elsewhere off the code bytes, and refuses without them. */
+function readOnlyEntryEscapes(ad: AsmData, sym: string, self: Instr, instrs: readonly Instr[]): string | undefined {
   for (const r of ad.relocs) {
     if (r.sym !== sym || r.type === 'R_MIPS_HI16' || (r.section === '.text' && r.offset === self.addr)) {
       continue;
     }
     if (r.section !== '.text' && !r.section.startsWith('.text.')) {
-      const data = ad.sections.get(r.section);
       if (dataSectionKind(r.section) === undefined) {
         continue; // a debug or bookkeeping section addresses nothing the program runs
       }
-      if (r.type !== 'R_MIPS_32' || data === undefined || r.offset + 4 > data.length) {
-        return `is named by a '${r.type}' relocation in '${r.section}' this reader does not place`;
-      }
-      if (!exact || ((readU32(data, r.offset, ad.bigEndian) + r.addend) | 0) < at + bytes) {
-        return `may be reached through an address '${r.section}' holds`;
-      }
-      continue;
+      return r.type === 'R_MIPS_32'
+        ? `may be reached through an address '${r.section}' holds`
+        : `is named by a '${r.type}' relocation in '${r.section}' this reader does not place`;
     }
     if (r.type !== 'R_MIPS_LO16') {
       return `is named by a '${r.type}' relocation this reader does not place`;
     }
     const own = r.section === '.text' ? instrs.find((o) => o.addr === r.offset) : undefined;
     let mnemonic: string;
-    let offset: number;
     if (own !== undefined) {
-      const last = own.ops[own.ops.length - 1] ?? '';
       mnemonic = own.mnemonic.toLowerCase();
-      offset = last.includes('(') ? parseMem(last).off : parseImm(last);
     } else {
       const text = ad.sections.get(r.section);
       if (text === undefined || r.offset + 4 > text.length) {
         return `is named at ${r.section}+0x${r.offset.toString(16)}, whose code bytes are not in hand`;
       }
-      const word = readU32(text, r.offset, ad.bigEndian);
-      mnemonic = MEMORY_OPCODES[word >>> 26] ?? 'an address';
-      offset = (word << 16) >> 16;
+      mnemonic = MEMORY_OPCODES[readU32(text, r.offset, ad.bigEndian) >>> 26] ?? 'an address';
     }
-    offset = (offset + r.addend) | 0;
-    const span = STORE_SPAN[mnemonic];
-    if (span !== undefined) {
-      if (overlaps(offset + span[0], offset + span[1])) {
-        return `is written by the '${mnemonic}' at ${r.section}+0x${r.offset.toString(16)}`;
-      }
-    } else if (!MIPS_FRAME_LOAD.test(mnemonic) && (!exact || offset < at + bytes)) {
+    if (MIPS_STORE.test(mnemonic)) {
+      return `is written by the '${mnemonic}' at ${r.section}+0x${r.offset.toString(16)}`;
+    }
+    if (!MIPS_FRAME_LOAD.test(mnemonic)) {
       return `may be reached through the address the instruction at ${r.section}+0x${r.offset.toString(16)} forms`;
     }
   }
@@ -3499,10 +3457,7 @@ function liftOnce(
      *  takes the address of (`readOnlyEntryEscapes`). */
     const anonymousLiteral = (ad: AsmData, ins: Instr, sym: string, off: number, bytes: 4 | 8) => {
       const read = readAnonymousConstant(ad, sym, off, bytes);
-      const escapes =
-        read === undefined
-          ? undefined
-          : readOnlyEntryEscapes(ad, sym, (ad.symbols.get(sym)?.value ?? 0) + off, bytes, ins, instrs);
+      const escapes = read === undefined ? undefined : readOnlyEntryEscapes(ad, sym, ins, instrs);
       return escapes === undefined ? read : { refused: `${escapes}, so it is an object and not a literal` };
     };
     /** Whether every use of `sym` in this function but its `%hi` is a float load inside its first
