@@ -106,7 +106,7 @@ const hoistableRead = (
   volatileLocals: ReadonlySet<string>,
   plainGlobals: ReadonlySet<string>,
 ): boolean => {
-  if (e.k === 'call' || e.k === 'marker' || e.k === 'postincr' || e.k === 'addr') {
+  if (e.k === 'call' || e.k === 'marker' || e.k === 'postincr' || e.k === 'preincr' || e.k === 'addr') {
     return false;
   }
   if (e.k === 'var' && !plainGlobals.has(e.name) && (!ownNames.has(e.name) || volatileLocals.has(e.name))) {

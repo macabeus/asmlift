@@ -145,6 +145,8 @@ function makePrinter(vt: VarTypes) {
       // so the update has no place to go — decline LOUD rather than drop it, like the casts below.
       case 'postincr':
         throw new Error(`pascal backend: post-increment of '${e.name}' has no IDO Pascal spelling yet`);
+      case 'preincr':
+        throw new Error('pascal backend: a pre-update of a memory cell has no IDO Pascal spelling');
       // Casts have no faithful IDO-Pascal spelling yet — fail LOUD rather than emit silently-wrong
       // source. Tree-level producers reaching here: the width-narrowing idiom casts (agbcc-gated,
       // so never on this path today), structure.ts's STRUCT-pointer casts (unreachable too — the

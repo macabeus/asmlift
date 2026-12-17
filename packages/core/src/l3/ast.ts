@@ -54,6 +54,27 @@ export type Expr =
   // short-circuit operators decide whether the update happens at all. `PREUPDATE_COND_GATES`
   // (structure/hazards.ts) holds both rules for the one producer.
   | { k: 'postincr'; name: string; by: 1 | -1 }
+  // A PRE-UPDATE of a memory cell, `--lv` / `++lv` (`by` -1 / 1) or `(lv -= k)` / `(lv += k)` for any
+  // other step: the cell's NEW value, read back at the cell's own type, with the read and the write
+  // of the cell as the effect. Where `postincr` updates a register NAME in a loop test, this updates
+  // an lvalue — an `index` or `field` access — in an `if` test, an assignment's value or a `return`,
+  // which is how a source writes `if (--g[i].timer == 0)`. Its one producer is the `/preincr`
+  // respell variation (l3/preincr.ts), and the module states the compiled pairs that earn it.
+  //
+  // `lv` IS A CHILD, the access it names, so every walk that reads the address's names or respells
+  // the access (`exprChildren`, `mapExprChildren`) reaches it, and a mention of a local in the
+  // address is a read like any other. What makes it an lvalue is the PRINTER's to check: the C
+  // family refuses one whose `lv` is no longer an access, and a pass that rewrote an access into a
+  // value would be refused there rather than printed as an update of a temporary.
+  //
+  // It WRITES MEMORY, so `exprHasEffect` answers for it beside `call` and `postincr`: every pass
+  // asking "may I move or duplicate this" already consults that, and a call is the barrier they
+  // already respect for an unseen write. The effect count reads it as one read and one write of its
+  // cell (contracts.ts `effectsInExpr`), which is a volatile cell's access count in the source.
+  //
+  // `(lv = lv - k)` is NEVER the spelling: compiled, it differs from `--lv` on IDO 7.1 and on mwcc
+  // where `(lv -= k)` never does (l3/preincr.ts).
+  | { k: 'preincr'; lv: Expr; by: number }
   // A C-style value cast `(T)e`. Tree-level producers: a width-narrowing cast `(u8)e` (the
   // recovered form of a byte/half extend idiom — zext/sext IR ops), the STRUCT-pointer cast
   // (structure/memory-access.ts memAccess/arrayAccess struct paths — see the note on `field` below), and the
@@ -873,6 +894,10 @@ export function exprEquals(a: Expr, b: Expr): boolean {
       const bb = b as typeof a;
       return a.name === bb.name && a.by === bb.by;
     }
+    case 'preincr':
+      // Narrowed rather than asserted: the kind's literal is also the `/preincr` variation's name,
+      // which no source file may assert a type over (test/variation-mints.test.ts).
+      return b.k === 'preincr' && a.by === b.by && exprEquals(a.lv, b.lv);
     case 'cast': {
       const bb = b as typeof a;
       // `volatile` is part of the SPELLING, compared for the same reason `lead` and `dot` are: a
@@ -1074,6 +1099,8 @@ export function exprChildren(e: Expr): Expr[] {
     case 'un':
     case 'cast':
       return [e.e];
+    case 'preincr':
+      return [e.lv];
     case 'call':
       return typeof e.fn === 'string' ? e.args : [e.fn, ...e.args];
     case 'index':
@@ -1099,6 +1126,8 @@ export function mapExprChildren(e: Expr, f: (c: Expr) => Expr): Expr {
     case 'un':
     case 'cast':
       return { ...e, e: f(e.e) };
+    case 'preincr':
+      return { ...e, lv: f(e.lv) };
     case 'call':
       return { ...e, ...(typeof e.fn === 'string' ? {} : { fn: f(e.fn) }), args: e.args.map(f) };
     case 'index':
@@ -1243,9 +1272,11 @@ export function calleeOf(e: Extract<Expr, { k: 'call' }>): string | undefined {
 }
 
 /** Whether the tree contains a node with an EFFECT no re-ordering may move: a call, a marker
- *  standing in for an unmodelled instruction (annotate mode), or a post-increment's write. */
+ *  standing in for an unmodelled instruction (annotate mode), or a pre- or post-increment's write. */
 export function exprHasEffect(e: Expr): boolean {
-  return e.k === 'call' || e.k === 'marker' || e.k === 'postincr' || exprChildren(e).some(exprHasEffect);
+  return (
+    e.k === 'call' || e.k === 'marker' || e.k === 'postincr' || e.k === 'preincr' || exprChildren(e).some(exprHasEffect)
+  );
 }
 
 /** Whether the tree performs an access to a `volatile` object — the OTHER thing no re-ordering may

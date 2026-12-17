@@ -290,7 +290,8 @@ interface TreeContext {
  *  member selects from: that is a part of the one access the member spells, not an access of its
  *  own. `named` marks the base of an access: a `gSym` there is the access's address, counted with
  *  it. `target` marks a store's target, which is a write. A `loopPinned` access (l3/ast.ts
- *  `LoopPinned`) is the plain access the IR makes, and no qualified one. */
+ *  `LoopPinned`) is the plain access the IR makes, and no qualified one. `shallow` counts `e`
+ *  alone, none of its sub-expressions: the write of a pre-update, whose address its read counts. */
 function effectsInExpr(
   e: Expr,
   into: EffectCounts,
@@ -298,8 +299,14 @@ function effectsInExpr(
   selected = false,
   named = false,
   target = false,
+  shallow = false,
 ): void {
   const bump = (k: string) => into.set(k, (into.get(k) ?? 0) + 1);
+  // `--lv` reads its cell and writes it: the read is its child, walked below like any read, and the
+  // write is the cell alone as a store's target — its address is the read's, evaluated once.
+  if (e.k === 'preincr') {
+    effectsInExpr(e.lv, into, ctx, false, false, true, true);
+  }
   const access = e.k === 'index' || e.k === 'field';
   const loopPinned = access && e.loopPinned === true;
   const inner = access && !selected ? dotSelectedAccess(e) : null;
@@ -332,6 +339,9 @@ function effectsInExpr(
     // A bare name is a read of the object's value unless it spells the address of an access, which
     // counts it: the struct a dot member selects from, or an array's decayed name.
     bump(`${DECLARED}${e.name}`);
+  }
+  if (shallow) {
+    return;
   }
   const partOfThis = e.k === 'field' && fieldSpellsDot(e);
   exprChildren(e).forEach((c) =>
@@ -596,6 +606,7 @@ function invariantReads(
     e.k !== 'index' &&
     e.k !== 'field' &&
     e.k !== 'postincr' &&
+    e.k !== 'preincr' &&
     !(e.k === 'var' && assigned.has(e.name) && !ctx.literalLocals.has(e.name)) &&
     exprChildren(e).every(fixed);
   const targets = new Set<Expr>(everyStmt(stmts).flatMap((st) => (st.k === 'store' ? [st.lval] : [])));
@@ -648,6 +659,7 @@ function sunkStore(
     e.k !== 'index' &&
     e.k !== 'field' &&
     e.k !== 'postincr' &&
+    e.k !== 'preincr' &&
     !(e.k === 'var' && assigned.has(e.name) && !ctx.literalLocals.has(e.name)) &&
     exprChildren(e).every(fixed);
   const accesses = exprs.filter((e): e is Access => e.k === 'index' || e.k === 'field');
@@ -845,6 +857,7 @@ function hoistedStore(stmts: readonly Stmt[], assigned: ReadonlySet<string>, ctx
   const fixed = (e: Expr): boolean =>
     e.k !== 'call' &&
     e.k !== 'postincr' &&
+    e.k !== 'preincr' &&
     !((e.k === 'index' || e.k === 'field') && qualifiedAccessChain(e)) &&
     !(e.k === 'var' && ((assigned.has(e.name) && !ctx.literalLocals.has(e.name)) || ctx.declared.has(e.name))) &&
     exprChildren(e).every(fixed);
@@ -1772,6 +1785,11 @@ export function assertLocalsWritten(sfn: SFn): void {
       read.add(e.name);
       written.add(e.name);
     }
+    // `--ret.a` writes the local struct it updates a member of, as a store to that member does
+    const member = e.k === 'preincr' ? memberOf(e.lv) : undefined;
+    if (member !== undefined && suspect.has(member)) {
+      written.add(member);
+    }
     exprChildren(e).forEach(walkExpr);
   };
   // A store to a member of a local struct (`ret.a = v`) writes that local, and so does a store to
@@ -2052,6 +2070,10 @@ export function frameUnionPointerRefusal(sfn: SFn): string | null {
       others.push({ e, store });
     } else if (e.k === 'postincr' && !own.has(e.name)) {
       others.push({ e, store: true });
+    } else if (e.k === 'preincr') {
+      // a pre-update writes its cell: judged as the store it is (and the read beside it with it)
+      visit(e.lv, true);
+      return;
     }
     exprChildren(e).forEach((x) => visit(x, false));
   };

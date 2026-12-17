@@ -51,6 +51,7 @@ function reads(e: Expr): Set<string> {
  *   - `call` — may write memory/globals (a side effect);
  *   - `marker` — the annotate-mode ASMLIFT_ERROR gap signal, which must survive so the gap stays loud;
  *   - `postincr` — its write is the loop update; deleting the assignment would delete the update;
+ *   - `preincr` — its write is a memory cell's update, deleted with the assignment otherwise;
  *   - the strict-mode `?` unresolved sentinel (`{k:'var', name:'?'}`) — dropping it would let a
  *     value asmlift could NOT lift slip past `assertResolved`, silently downgrading a loud gap;
  *   - a memory load (`index`/`field`) — a deref's volatility is unknowable here, so a possibly-effectful read
@@ -59,7 +60,14 @@ function reads(e: Expr): Set<string> {
  *     observable access the machine performed; deleting the dead assignment would delete the read.
  *  A dead assignment whose value contains any of these is kept. */
 function mustKeep(e: Expr, volatiles: ReadonlySet<string>): boolean {
-  if (e.k === 'call' || e.k === 'marker' || e.k === 'postincr' || e.k === 'index' || e.k === 'field') {
+  if (
+    e.k === 'call' ||
+    e.k === 'marker' ||
+    e.k === 'postincr' ||
+    e.k === 'preincr' ||
+    e.k === 'index' ||
+    e.k === 'field'
+  ) {
     return true;
   }
   if (e.k === 'var' && (e.name === '?' || volatiles.has(e.name))) {
