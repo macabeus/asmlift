@@ -8632,7 +8632,10 @@ function structureRanked(
   //     the parameter itself): the `for` writes the identity `a0 = a0`, which C prints `for (;`;
   //   • a materialized latch op whose every use is in the latch (`i + 1`, named because the back
   //     edge's copies read it twice): the `for` never renders the latch, so the test and the update
-  //     spell it inline.
+  //     spell it inline. Not one the back edge hands its header param under that param's own name
+  //     (`latch-name-carried`): that slot makes no copy, so no step spells it, and the next trip
+  //     would read the name the latch op wrote nowhere — the bound `p->n` the latch reloads, under
+  //     `/merge-names`.
   // The header's `i << 3` beside `i` (a DERIVED IV) is no reading of this one: raise/unpre.ts's
   // `recomputeDerivedParams` reads that param as the op of `i` it is at every entry, before the
   // structurer runs, so the header carries the IV alone and its test may read the op as it reads any.
@@ -9283,6 +9286,18 @@ function structureRanked(
         },
         get strideLeafReread() {
           return strides.some((sd) => !sd.leaves.every(rereadable));
+        },
+        get latchNameCarried() {
+          return h.params.some((p, i) => {
+            const d = defs.get(back.args[i] as Value);
+            return (
+              keep(i) &&
+              d !== undefined &&
+              opBlock.get(d) === latch &&
+              varName.has(p) &&
+              varName.get(back.args[i] as Value) === varName.get(p)
+            );
+          });
         },
         get testReadsUpdate() {
           return clobbered(cond);

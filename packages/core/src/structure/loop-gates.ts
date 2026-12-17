@@ -364,6 +364,9 @@ export interface ForPlanIv {
   readonly strideNameShared: boolean;
   /** a leaf of a stride's G is neither named nor an operand-free op that reads no memory */
   readonly strideLeafReread: boolean;
+  /** a back-edge slot carries a latch op under its header param's own name, so it makes no copy
+   *  (`edgeCopyRecords` drops it as an identity) and no step writes the name */
+  readonly latchNameCarried: boolean;
   /** the test reads a name the update steps (the counter or a second counter), other than through
    *  its back-edge value */
   readonly testReadsUpdate: boolean;
@@ -417,6 +420,15 @@ export const FOR_PLAN_IV_GATES: readonly Gate<ForPlanIv>[] = [
     sound: true,
     guardedBy: 'for-plan-gates.test.ts: without stride-leaf-reread a base loaded once is loaded again on every trip',
     rejects: (c) => c.strideLeafReread,
+  },
+  {
+    // `/merge-names` (namecoalesce.ts) gives a latch load the name of the header param it feeds,
+    // `/inplace` materializes it: `v0 = *a1;` ahead of the latch's test, and no copy on the back edge
+    id: 'latch-name-carried',
+    why: 'the latch is never rendered, so a value it writes under the name the next trip reads would never be written',
+    sound: true,
+    guardedBy: 'top-test.test.ts: without latch-name-carried the latch reload of the bound is never written',
+    rejects: (c) => c.latchNameCarried,
   },
   {
     id: 'test-reads-update',

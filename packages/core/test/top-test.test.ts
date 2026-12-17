@@ -15,10 +15,12 @@ import { expect, test } from 'vitest';
 import { cBackend } from '../src/backend/c';
 import { parse } from '../src/ir/parse';
 import { verify } from '../src/ir/verify';
+import { without } from '../src/l3/gates';
 import { readabilityRewrites } from '../src/pipeline';
 import { PRE_STRUCTURE_FOLDS } from '../src/raise/pre-structure';
 import { recoverTypes } from '../src/raise/recover';
-import { StructureError, hasGuardedMultiBlockLoop, structure } from '../src/structure/structure';
+import { FOR_PLAN_IV_GATES, StructureError, hasGuardedMultiBlockLoop, structure } from '../src/structure/structure';
+import { TrackedSettings } from '../src/structure/tracked-settings';
 import { ARMV4T_AGBCC, MIPS_GCC, MIPS_IDO, PPC_MWCC } from '../src/target';
 import { offeredOn } from '../src/variation-tokens';
 import { irAgreement } from './helpers';
@@ -213,6 +215,54 @@ test('a bound read behind a pointer, through a preheader, lifts as the `for` its
   expect(on.src).not.toContain('do {');
 });
 
+/** `for (i = lo; i < p->n; i++) { if (f(i) != 0) p->n = n - 1; }` as agbcc lays it out: the bound
+ *  is a header param the body reads, and the latch reloads it behind the body's store. */
+const reloadedBound = `fn tt {
+^bb0(%0: s32*, %1: s32):
+  %20: s32 = load %0 {off=0, signed=true, width=4}
+  %2: u32 = icmp_slt %1, %20
+  cond_br %2, ^bb1(%1, %20), ^bb4()
+^bb1(%3: s32, %11: s32):
+  %4: s32 = call %3 {target="f"}
+  %5: s32 = const {value=0}
+  %6: u32 = icmp_eq %4, %5
+  cond_br %6, ^bb3(), ^bb2()
+^bb2():
+  %14: s32 = const {value=1}
+  %15: s32 = sub %11, %14
+  store %0, %15 {off=0, width=4}
+  br ^bb3()
+^bb3():
+  %8: s32 = const {value=1}
+  %9: s32 = add %3, %8
+  %12: s32 = load %0 {off=0, signed=true, width=4}
+  %10: u32 = icmp_slt %9, %12
+  cond_br %10, ^bb1(%9, %12), ^bb4()
+^bb4():
+  ret
+}`;
+
+test('without latch-name-carried the latch reload of the bound is never written', () => {
+  // `/inplace` names the latch's reload, `/merge-names` gives it the bound param's own name, so the
+  // back edge makes no copy of it: the `for` would test the bound the guard read, on every trip
+  const run = (merge: boolean, hooks: Parameters<typeof structure>[2] = {}) => {
+    const fn = parse(reloadedBound);
+    verify(fn);
+    recoverTypes(fn);
+    const opts = {
+      ...ON,
+      materializeJoinFeeds: true,
+      tracked: TrackedSettings.fixed({ coalesceMergeNames: merge }),
+    };
+    return cBackend.emit(structure(fn, opts, hooks));
+  };
+  // with the names apart, the reload is the update's second step
+  expect(run(false)).toMatch(/for \(\w+ = a1; \w+ < \w+; \w+ = \w+ \+ 1, \w+ = \*a0\)/);
+  expect(() => run(true)).toThrow(StructureError);
+  const dropped = run(true, { forPlanIvGates: without(FOR_PLAN_IV_GATES, 'latch-name-carried') });
+  expect(dropped).toMatch(/for \(\w+ = a1; \w+ < \w+; \w+ = \w+ \+ 1\) \{/);
+});
+
 test('an effect between the guard’s read of the bound and its test keeps the guard', () => {
   // a store after the guard's load: the `for`'s first test would read the bound after it
   const ir = memBound({ guardTail: '%30: s32 = const {value=0}\n  store %30, %2 {off=8, width=4}\n  ' });
@@ -401,6 +451,7 @@ test('the gate admits every loop the structurer offers', () => {
     memBound(),
     memBound({ guardTail: '%30: s32 = const {value=0}\n  store %30, %2 {off=8, width=4}\n  ' }),
     latchJoin,
+    reloadedBound,
     emptyLatchChain,
     latchRecomputed,
   ];
