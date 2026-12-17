@@ -1635,12 +1635,19 @@ export function callDeclarations(
         // The count walks through calls, and the trim cuts it back below the first register a call
         // destroyed on every path (`trimClobberedCallArgs`; one it kept would be a stale read, which
         // refuses): only the registers below that one are proven. Every counted register above the cut
-        // must then be destroyed too, as the ones past the count are (`open`): the trim drops them, and
-        // one still holding a value is an argument the call may be handed past a hole an earlier call
-        // destroyed (`g(); s->fl(a, b)` with `b` a pair leaves r4 empty and passes r5:r6).
+        // may still be one: where the cut is a register an 8-aligned pair skips (`argRegisterHoles`
+        // `skippable`; the FPU's are all destroyed by now, so no float shadows one) and both words of
+        // the pair above it hold values, the trim would drop that pair (`g(); s->fl(a, b)` with `b` a
+        // `long long` leaves r4 empty and passes r5:r6). Above any other empty register, or under
+        // a pair with an empty word, no argument word may sit (EXIGetID's r6 above r5).
         const counted = target.argRegs.slice(floor, argc);
         const kept = counted.findIndex(destroyed);
-        const pastCut = kept < 0 ? undefined : counted.slice(kept + 1).find((r) => !destroyed(r));
+        const at = kept < 0 ? -1 : target.argRegs.indexOf(counted[kept]);
+        const pair = at < 0 ? [] : target.argRegs.slice(at + 1, at + 3);
+        const pastCut =
+          at >= 0 && holes.skippable.has(target.argRegs[at]) && pair.length === 2 && !pair.some(destroyed)
+            ? pair[0]
+            : undefined;
         if (pastCut !== undefined) {
           fail(
             `cannot lift '${name}': the call through ${indirect.reg} ${call} has no declared type stating its parameters${declaredAs}, and ${pastCut} ` +
