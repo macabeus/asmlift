@@ -3427,34 +3427,6 @@ function liftOnce(
     // entry is read as the literal (`rodataLiteral`), and every other load's address is asked
     // of the gate once every block is filled (frontend/fpu.ts `refuseFloatLiteralReads`, which says
     // why), so an address a loop carries is read with its back edge in place.
-    /** A FLOAT LOAD OF A COMPILER'S LITERAL, as the `fconst` its bytes spell (frontend/fpu.ts
-     *  `constantLiteral`, which PowerPC's pool entry shares), or undefined where the address names no
-     *  literal and the load stays memory under `refuseFloatLiteralReads`. IDO 7.1 loads `0.1f` (a
-     *  single whose low half is nonzero) and every double literal from an anonymous `.rodata` entry
-     *  by the section symbol, one entry per use (`lui at,%hi(.rodata); lwc1 $f4,%lo(.rodata)(at)`),
-     *  and gcc 2.7.2 and KMC every double literal and the few singles they do not build with `mtc1`
-     *  (-0.0f, the least denormals, `FLT_MAX`: 8 of 300 patterns; COMPILED at canonical flags), so
-     *  the entry's bytes ARE the constant the source wrote. It is one where all of these hold:
-     *   - the `%lo` completes a CONSTANT address under one symbol (`g` is that symbol's `gaddr`, no
-     *     index added between the halves), the section's own symbol, at an offset no named symbol
-     *     covers (frontend/asmdata.ts `readAnonymousConstant`: gcc reads a global `const float gk`
-     *     through a `.rodata` relocation the symbol `gk` covers);
-     *   - nothing in this function stores through a relocation against that symbol, and, in an
-     *     object, nothing anywhere in it writes the entry or forms an address that may reach it
-     *     (`readOnlyEntryEscapes`: IDO lists no symbol for a file-scope `static const` table, so its
-     *     entries are told from literals only by their other uses);
-     *   - a single's destination is no half of a register pair whose odd register the function
-     *     names anywhere (`mtc1 zero,$f5`, a word moved into the other half): that pair may hold a
-     *     double, and its even word is no single. A double moved as two words from one entry
-     *     (`lwc1 $f5,%lo(D)`; `lwc1 $f4,%lo(D+4)`, gcc 2.7.2) is read here as the double, once
-     *     (`doubleWordPairs`, `emitDoubleWords`).
-     *  Past those, the entry IS a literal, and what refuses it is named: bytes the object does not
-     *  hand over whole and unrelocated (`readConstant`), a precision or a value no literal spells
-     *  (`constantLiteral`). A Splat tree's read-only entry is read the same way where it is the file's
-     *  own (`splatFloats`, frontend/splat.ts `splatReadOnlyFloats`), by its name, whole or up to
-     *  zero padding nothing here reads (`readsOnlyWithin`), where every use of the name here but its
-     *  `%hi` is a load (`splatEntryEscapes`: an address formed with `addiu` may be stored through or
-     *  handed to a callee). */
     /** `readAnonymousConstant`'s answer, refused where the entry is an object the object writes or
      *  takes the address of (`readOnlyEntryEscapes`). */
     const anonymousLiteral = (ad: AsmData, ins: Instr, sym: string, off: number, bytes: 4 | 8) => {
@@ -3502,6 +3474,34 @@ function liftOnce(
           ? { refused: `is read at byte ${off}, not whole — a literal is read whole` }
           : readSplatFloat(splatFloats!.get(sym)!, bytes, readsOnlyWithin(sym, bytes));
     };
+    /** A FLOAT LOAD OF A COMPILER'S LITERAL, as the `fconst` its bytes spell (frontend/fpu.ts
+     *  `constantLiteral`, which PowerPC's pool entry shares), or undefined where the address names no
+     *  literal and the load stays memory under `refuseFloatLiteralReads`. IDO 7.1 loads `0.1f` (a
+     *  single whose low half is nonzero) and every double literal from an anonymous `.rodata` entry
+     *  by the section symbol, one entry per use (`lui at,%hi(.rodata); lwc1 $f4,%lo(.rodata)(at)`),
+     *  and gcc 2.7.2 and KMC every double literal and the few singles they do not build with `mtc1`
+     *  (-0.0f, the least denormals, `FLT_MAX`: 8 of 300 patterns; COMPILED at canonical flags), so
+     *  the entry's bytes ARE the constant the source wrote. It is one where all of these hold:
+     *   - the `%lo` completes a CONSTANT address under one symbol (`g` is that symbol's `gaddr`, no
+     *     index added between the halves), the section's own symbol, at an offset no named symbol
+     *     covers (frontend/asmdata.ts `readAnonymousConstant`: gcc reads a global `const float gk`
+     *     through a `.rodata` relocation the symbol `gk` covers);
+     *   - nothing in this function stores through a relocation against that symbol, and, in an
+     *     object, nothing anywhere in it writes the entry or forms an address that may reach it
+     *     (`readOnlyEntryEscapes`: IDO lists no symbol for a file-scope `static const` table, so its
+     *     entries are told from literals only by their other uses);
+     *   - a single's destination is no half of a register pair whose odd register the function
+     *     names anywhere (`mtc1 zero,$f5`, a word moved into the other half): that pair may hold a
+     *     double, and its even word is no single. A double moved as two words from one entry
+     *     (`lwc1 $f5,%lo(D)`; `lwc1 $f4,%lo(D+4)`, gcc 2.7.2) is read here as the double, once
+     *     (`doubleWordPairs`, `emitDoubleWords`).
+     *  Past those, the entry IS a literal, and what refuses it is named: bytes the object does not
+     *  hand over whole and unrelocated (`readConstant`), a precision or a value no literal spells
+     *  (`constantLiteral`). A Splat tree's read-only entry is read the same way where it is the file's
+     *  own (`splatFloats`, frontend/splat.ts `splatReadOnlyFloats`), by its name, whole or up to
+     *  zero padding nothing here reads (`readsOnlyWithin`), where every use of the name here but its
+     *  `%hi` is a load (`splatEntryEscapes`: an address formed with `addiu` may be stored through or
+     *  handed to a callee). */
     const rodataLiteral = (
       ins: Instr,
       g: { base: Value; off: number },
