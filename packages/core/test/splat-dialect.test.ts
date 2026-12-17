@@ -491,10 +491,16 @@ endlabel lit
     for (const definition of [
       '.section .data\n.include "ro.inc"\nRO_FLT_80010004:',
       '.section .rodata.cst4\nRO_FLT_80010004:',
-      '.section .data, "awx"\nRO_FLT_80010004:',
     ]) {
       expect(() => decompile('lit', placed(definition), MIPS_IDO, proto)).toThrow(
         /the file holds '\.float 1' outside a data section, which may be an instruction this reader does not see/,
+      );
+    }
+    // a section other than `.text` flagged executable holds code whatever its name, data its name
+    // places included: Splat flags only `.text`
+    for (const section of ['.data, "awx"', '.late_rodata, "ax"']) {
+      expect(() => decompile('lit', placed(`.section ${section}\nRO_FLT_80010004:`), MIPS_IDO, proto)).toThrow(
+        `the file holds '.section ${section}'`,
       );
     }
     // text spimdisasm never writes, which may place a symbol or switch a section unseen (a
@@ -612,6 +618,24 @@ endlabel lit
         /whose bytes this reader does not spell/,
       );
     }
+    // gas aligns `.half`, `.word` and their kin to their width, so the word after a byte is aligned
+    expect(() => decompile('lit', data('.byte 7\n.word 0x80010000'), MIPS_IDO, proto)).toThrow(
+      /data spells as a number/,
+    );
+    // two operators outside parentheses, a number past 2^53 and data past the bound are not spelled
+    for (const directive of [
+      '.word 0x80010000 & 0xFFFFFFFF0 >> 4',
+      `.word ${'9'.repeat(400)} & 0xFF`,
+      Array<string>(400).fill('.space 0x10000, 1').join('\n'),
+    ]) {
+      expect(() => decompile('lit', data(directive), MIPS_IDO, proto)).toThrow(
+        /whose bytes this reader does not spell|more than this reader spells/,
+      );
+    }
+    // a long string is read whole
+    expect(decompile('lit', data(`.ascii "${'a'.repeat(300_000)}"`), MIPS_IDO, proto).source).toBe(
+      'float lit(float a0) {\n    return a0 * 0.2f;\n}\n',
+    );
     // a word that is no address near the entry, `1.0f`'s bits beside it included, leaves the literal
     expect(decompile('lit', data('.float 1\n.word 0x3E4CCCCD'), MIPS_IDO, proto).source).toBe(
       'float lit(float a0) {\n    return a0 * 0.2f;\n}\n',

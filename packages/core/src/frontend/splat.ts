@@ -438,23 +438,26 @@ const SPLAT_OWN_DIRECTIVE =
 // A Splat label macro's header, as Splat's `macro.inc` writes it: the label, and the default
 // visibility or size its body spells.
 const SPLAT_MACRO_HEADER = /^\.macro[ \t\r]+(\w+)[ \t\r]+label(?:[ \t\r]*,[ \t\r]*(?:visibility=global|size=1))?$/i;
-// The mark on a section a `.section` flags executable (`"ax"`), which holds code whatever its name.
-const CODE = ' (code)';
 /** Whether a section may hold read-only data at a neighbour's address: one `dataSectionKind` places
  *  as read-only, or one it does not place at all (`.rodata.cst4`) that is no code section. */
 const mayHoldReadOnly = (section: string): boolean => {
   const kind = dataSectionKind(section);
-  return kind === 'rodata' || (kind === undefined && !/^\.text(?:\.|$)/.test(section) && !section.endsWith(CODE));
+  return kind === 'rodata' || (kind === undefined && !/^\.text(?:\.|$)/.test(section));
 };
 /** A number as gas reads one: hex, octal or decimal, signed, in parentheses or shifted right
  *  (spimdisasm's `(0x80010000 >> 16)`) or masked (`(0x80010698 & 0xFFFF)`), or undefined for any
- *  other spelling. */
+ *  other spelling, a safe integer's only. Two operators outside parentheses are undefined: gas's
+ *  precedence among them is not modelled. */
 function gasNumber(text: string): number | undefined {
   const t = text.replace(/[ \t\r]/g, '');
+  if ((t.replace(/\([^()]*\)/g, '').match(/&|>>/g) ?? []).length > 1) {
+    return undefined;
+  }
   const mask = t.match(/^(.+)&(0x[0-9a-f]+|\d+)$/i);
   if (mask !== null) {
     const v = gasNumber(mask[1]);
-    return v === undefined ? undefined : Number(BigInt(v) & BigInt(gasNumber(mask[2])!));
+    const m = gasNumber(mask[2]);
+    return v === undefined || m === undefined ? undefined : Number(BigInt(v) & BigInt(m));
   }
   const shift = t.match(/^(.+)>>(\d+)$/);
   if (shift !== null) {
@@ -468,7 +471,7 @@ function gasNumber(text: string): number | undefined {
   if (m === null) {
     return undefined;
   }
-  const v =
+  const v: number =
     m[2] !== undefined
       ? parseInt(m[2], 16)
       : m[3] !== undefined
@@ -476,7 +479,7 @@ function gasNumber(text: string): number | undefined {
         : m[4] !== undefined
           ? parseInt(m[4], 8)
           : parseInt(m[5], 10);
-  return m[1] === '-' ? -v : v;
+  return Number.isSafeInteger(v) ? (m[1] === '-' ? -v : v) : undefined;
 }
 // A symbol, plus or minus a number: an operand that names an address, which the neighbour checks read.
 const NAMED = /^[A-Za-z_.$][\w.$]*(?:[ \t\r]*[+-][ \t\r]*(?:0x[0-9a-f]+|\d+))?$/i;
@@ -560,8 +563,23 @@ const DATA_WIDTH: Readonly<Record<string, number>> = {
   '8byte': 8,
   quad: 8,
 };
+// The directives gas on MIPS aligns to their width before their first operand (`.2byte` and its
+// kin are never aligned).
+const AUTO_ALIGN: Readonly<Record<string, number>> = {
+  half: 2,
+  hword: 2,
+  short: 2,
+  word: 4,
+  long: 4,
+  float: 4,
+  dword: 8,
+  quad: 8,
+  double: 8,
+};
 // In a data stream: a byte of a word the linker writes.
 const LINKED = -1;
+// The most nonzero data bytes a file may spell before this reader stops reading it.
+const MAX_STREAM_BYTES = 1 << 20;
 /** THE BYTES A DATA DIRECTIVE EMITS, big-endian, where every operand is a plain number, a name, a
  *  float or a string: a name's bytes are the linker's (`LINKED`). `'unknown'` for anything else (an
  *  expression, `.fill`, a `.space` past 64 KiB). */
@@ -574,7 +592,7 @@ function dataBytes(line: string): number[] | 'unknown' {
   if (width !== undefined) {
     for (const o of ops) {
       if (NAMED.test(o)) {
-        out.push(...Array<number>(width).fill(LINKED));
+        out.push(LINKED, ...Array<number>(width - 1).fill(LINKED));
         continue;
       }
       const v = gasNumber(o);
@@ -620,7 +638,12 @@ function dataBytes(line: string): number[] | 'unknown' {
       if (body.includes('￿') || [...body].some((c) => c.charCodeAt(0) > 0xff)) {
         return 'unknown';
       }
-      out.push(...[...body].map((c) => c.charCodeAt(0)), ...(kind === 'ascii' ? [] : [0]));
+      for (const c of body) {
+        out.push(c.charCodeAt(0));
+      }
+      if (kind !== 'ascii') {
+        out.push(0);
+      }
     }
     return out;
   }
@@ -640,17 +663,18 @@ interface DataStream {
   off: number;
   bytes: Map<number, number>;
 }
-/** Whether an aligned word of a data stream spells a number near `vram`: an address of the entry
- *  that names no symbol. A word the linker writes holds a name, which the neighbour checks read. */
-function streamReaches(stream: DataStream, vram: number): boolean {
+/** The numbers the aligned words of a data stream spell, each a possible address that names no
+ *  symbol. A word the linker writes holds a name, which the neighbour checks read. */
+function streamNumbers(stream: DataStream): number[] {
   const words = new Set([...stream.bytes.keys()].map((o) => o - (o % 4)));
+  const out: number[] = [];
   for (const w of words) {
     const bytes = [0, 1, 2, 3].map((k) => stream.bytes.get(w + k) ?? 0);
-    if (!bytes.includes(LINKED) && Math.abs(bytes.reduce((a, b) => a * 0x100 + b, 0) - vram) <= 0x10000) {
-      return true;
+    if (!bytes.includes(LINKED)) {
+      out.push(bytes.reduce((a, b) => a * 0x100 + b, 0));
     }
   }
-  return false;
+  return out;
 }
 // A statement naming a symbol only to mark or describe it, never to read or write its bytes.
 const MARKS_SYMBOL = /^(?:dlabel|enddlabel|nonmatching|\.size|\.type|\.globl|\.global)\b/i;
@@ -701,6 +725,7 @@ function readOnlyUsesOutside(
   // each data section's bytes, as `dataBytes` spells them, and the symbols data sections define
   const streams = new Map<string, DataStream>();
   const dataSymbols = new Set<string>();
+  let spelled = 0;
   for (const { text: raw, from } of expanded) {
     const sts = CONTROL_BYTE.test(raw) ? null : splatStatements(raw);
     for (const st of sts ?? [raw]) {
@@ -751,9 +776,11 @@ function readOnlyUsesOutside(
           const arg = asciiTrim(sw[2])
             .split(/[ \t\r,]/)[0]
             .replace(/^"|"$/g, '');
-          // a section flagged executable (`"ax"`, `"awx"`) holds code whatever its name
-          const code = kind === 'section' && /,[ \t\r]*"[^"]*x[^"]*"/i.test(sw[2]);
-          cur = kind === 'section' ? (code ? `${arg}${CODE}` : arg) : `.${kind}`;
+          // a section flagged executable (`"ax"`) holds code whatever its name: Splat flags only `.text`
+          if (kind === 'section' && /,[ \t\r]*"[^"]*x[^"]*"/i.test(sw[2]) && !/^\.text(?:\.|$)/.test(arg)) {
+            opaque = `holds '${line}'`;
+          }
+          cur = kind === 'section' ? arg : `.${kind}`;
         }
         continue;
       }
@@ -785,9 +812,19 @@ function readOnlyUsesOutside(
           opaque = `holds '${line}', whose bytes this reader does not spell`;
         } else {
           const stream = streams.get(cur!) ?? { off: 0, bytes: new Map<number, number>() };
-          bytes.forEach((b, k) => b !== 0 && stream.bytes.set(stream.off + k, b));
+          const to = AUTO_ALIGN[line.match(/^\.(\w+)/)![1].toLowerCase()] ?? 1;
+          stream.off = Math.ceil(stream.off / to) * to;
+          for (const [k, b] of bytes.entries()) {
+            if (b !== 0) {
+              stream.bytes.set(stream.off + k, b);
+              spelled++;
+            }
+          }
           stream.off += bytes.length;
           streams.set(cur!, stream);
+          if (spelled > MAX_STREAM_BYTES) {
+            opaque = `holds more than ${MAX_STREAM_BYTES} bytes of data, more than this reader spells`;
+          }
         }
         continue;
       }
@@ -886,8 +923,9 @@ function readOnlyUsesOutside(
     }
   }
   for (const [section, stream] of streams) {
+    const numbers = streamNumbers(stream);
     for (const [n, vram] of entries) {
-      if (!escapes.has(n) && streamReaches(stream, vram)) {
+      if (!escapes.has(n) && numbers.some((v) => Math.abs(v - vram) <= 0x10000)) {
         escapes.set(
           n,
           `may be reached through an address the '${section}' data spells as a number, which names no symbol`,
