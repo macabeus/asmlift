@@ -586,9 +586,9 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
   // `do-while`), while pokeemerald's `StringLength` and 55 synthetic rows match from the `do-while`.
   // So the differ referees it per row.
   //
-  // Gated on the target (the `top-test` token's target gate, `topTestedLoopsDiffer`) and on the shared lift holding a
-  // multi-block loop with a guard and a bottom test at all (`hasGuardedMultiBlockLoop`), so a
-  // function without one carries no `/top-test` setting: a setting the witness skips is still held
+  // Gated on the target (the `top-test` token's target gate, `topTestedLoopsDiffer`) and on the
+  // shared lift holding a multi-block loop with a guard and a bottom test at all
+  // (`hasGuardedMultiBlockLoop`), so a function without one carries no `/top-test` setting: a setting the witness skips is still held
   // in the cross, and a skipped twin of every setting ran `kleod:PauseMenuScreenHandler:agbcc`'s
   // enumeration (69,440 settings, at the heap's edge) out of heap. Past those, gated EXACTLY, by its
   // OFF sibling's structuring (`offWitness`): the option changes only a loop `readsAsTopTested`

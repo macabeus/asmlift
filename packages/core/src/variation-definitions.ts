@@ -241,7 +241,7 @@ export const TARGET_BEHAVIOR_READINGS: { readonly [B in GatingBehavior]: TargetB
     },
   },
   topTestedLoopsDiffer: {
-    reads: 'builds a counted loop written as a `for` apart from the same loop written as an `if` around a `do-while`',
+    reads: 'builds a counted loop written as a for apart from the same loop written as an if around a do-while',
     witness: (['agbcc', 'gcc', 'mwcc'] as const).map((compiler) => ({
       compiler,
       unit:

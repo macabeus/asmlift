@@ -323,8 +323,9 @@ describe('a target gate withholds a variation where its compiler behavior says',
     expect(withheld(ARMV4T_AGBCC)).toEqual(['advance', 'int-cell']);
     const unfolding = ['offmember', 'basefold', 'unfolded', 'orderbase', 'orderbase-scoped', 'nearbase'];
     // and `/argmul`, whose two spellings agbcc alone builds apart; `/bound-local` only on mwcc, which
-    // builds a bound held in a local and the literal into one object
-    expect(withheld(MIPS_IDO)).toEqual([...unfolding, 'argmul']);
+    // builds a bound held in a local and the literal into one object; `/top-test` only on IDO, which
+    // builds a `for` and the guarded `do-while` it reads into one object
+    expect(withheld(MIPS_IDO)).toEqual(['top-test', ...unfolding, 'argmul']);
     expect(withheld(MIPS_GCC)).toEqual([...unfolding, 'argmul']);
     expect(withheld(PPC_MWCC)).toEqual([...unfolding, 'bound-local', 'argmul']);
   });
