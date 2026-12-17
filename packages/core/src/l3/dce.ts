@@ -51,7 +51,7 @@ function reads(e: Expr): Set<string> {
  *   - `call` — may write memory/globals (a side effect);
  *   - `marker` — the annotate-mode ASMLIFT_ERROR gap signal, which must survive so the gap stays loud;
  *   - `postincr` — its write is the loop update; deleting the assignment would delete the update;
- *   - `preincr` — its write is a memory cell's update, deleted with the assignment otherwise;
+ *   - `preupdate` — its write is a memory cell's update, deleted with the assignment otherwise;
  *   - the strict-mode `?` unresolved sentinel (`{k:'var', name:'?'}`) — dropping it would let a
  *     value asmlift could NOT lift slip past `assertResolved`, silently downgrading a loud gap;
  *   - a memory load (`index`/`field`) — a deref's volatility is unknowable here, so a possibly-effectful read
@@ -64,7 +64,7 @@ function mustKeep(e: Expr, volatiles: ReadonlySet<string>): boolean {
     e.k === 'call' ||
     e.k === 'marker' ||
     e.k === 'postincr' ||
-    e.k === 'preincr' ||
+    e.k === 'preupdate' ||
     e.k === 'index' ||
     e.k === 'field'
   ) {

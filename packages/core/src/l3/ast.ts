@@ -75,7 +75,7 @@ export type Expr =
   //
   // `(lv = lv - k)` is NEVER the spelling: compiled, it differs from `--lv` on IDO 7.1 and on mwcc
   // where `(lv -= k)` never does (l3/preincr.ts).
-  | { k: 'preincr'; lv: Expr; by: number }
+  | { k: 'preupdate'; lv: Expr; by: number }
   // A C-style value cast `(T)e`. Tree-level producers: a width-narrowing cast `(u8)e` (the
   // recovered form of a byte/half extend idiom — zext/sext IR ops), the STRUCT-pointer cast
   // (structure/memory-access.ts memAccess/arrayAccess struct paths — see the note on `field` below), and the
@@ -895,10 +895,10 @@ export function exprEquals(a: Expr, b: Expr): boolean {
       const bb = b as typeof a;
       return a.name === bb.name && a.by === bb.by;
     }
-    case 'preincr':
-      // Narrowed rather than asserted: the kind's literal is also the `/preincr` variation's name,
-      // which no source file may assert a type over (test/variation-mints.test.ts).
-      return b.k === 'preincr' && a.by === b.by && exprEquals(a.lv, b.lv);
+    case 'preupdate': {
+      const bb = b as typeof a;
+      return a.by === bb.by && exprEquals(a.lv, bb.lv);
+    }
     case 'cast': {
       const bb = b as typeof a;
       // `volatile` is part of the SPELLING, compared for the same reason `lead` and `dot` are: a
@@ -1100,7 +1100,7 @@ export function exprChildren(e: Expr): Expr[] {
     case 'un':
     case 'cast':
       return [e.e];
-    case 'preincr':
+    case 'preupdate':
       return [e.lv];
     case 'call':
       return typeof e.fn === 'string' ? e.args : [e.fn, ...e.args];
@@ -1127,7 +1127,7 @@ export function mapExprChildren(e: Expr, f: (c: Expr) => Expr): Expr {
     case 'un':
     case 'cast':
       return { ...e, e: f(e.e) };
-    case 'preincr':
+    case 'preupdate':
       return { ...e, lv: f(e.lv) };
     case 'call':
       return { ...e, ...(typeof e.fn === 'string' ? {} : { fn: f(e.fn) }), args: e.args.map(f) };
@@ -1276,7 +1276,11 @@ export function calleeOf(e: Extract<Expr, { k: 'call' }>): string | undefined {
  *  standing in for an unmodelled instruction (annotate mode), or a pre- or post-increment's write. */
 export function exprHasEffect(e: Expr): boolean {
   return (
-    e.k === 'call' || e.k === 'marker' || e.k === 'postincr' || e.k === 'preincr' || exprChildren(e).some(exprHasEffect)
+    e.k === 'call' ||
+    e.k === 'marker' ||
+    e.k === 'postincr' ||
+    e.k === 'preupdate' ||
+    exprChildren(e).some(exprHasEffect)
   );
 }
 

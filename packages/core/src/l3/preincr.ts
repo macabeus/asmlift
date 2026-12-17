@@ -37,7 +37,7 @@
 // A PRE-RESPELL VARIATION, so the whole respell set derives from the folded tree: the row that earns
 // it, `kleod:sub_0801DE44`, wins with `/inlineconst` on top of the folded tree. The node it builds
 // writes memory inside an expression, which every pass consults through `exprHasEffect`, as it
-// consults a call (l3/ast.ts `preincr`).
+// consults a call (l3/ast.ts `preupdate`).
 //
 // SEMANTICS, BY THE GATES. The fold evaluates the cell's address once where the tree evaluated it
 // twice, moves the read and the write into the use, and drops the local. Each of those is the same
@@ -396,7 +396,7 @@ export function foldPreIncrements(sfn: SFn, gates: readonly Gate<PreIncrSite>[] 
       return null;
     }
     dropped.add(v);
-    const value = replaceNode(target, found.node, { k: 'preincr', lv, by });
+    const value = replaceNode(target, found.node, { k: 'preupdate', lv, by });
     return { between, use: use.k === 'if' ? { ...use, cond: value } : ({ ...use, value } as Stmt), end: rmw.end };
   };
 

@@ -1,4 +1,4 @@
-// UNIT tests for the `preincr` expression node (l3/ast.ts): how each backend spells a pre-update of
+// UNIT tests for the `preupdate` expression node (l3/ast.ts): how each backend spells a pre-update of
 // a memory cell, what type it has, and the walks that must see it read AND write its cell — the
 // shared effect predicate, the effect contract's count of a volatile cell, and DCE's keep list.
 //
@@ -24,7 +24,7 @@ const cell = (width: number, signed: boolean, base: Expr = v('a0'), idx: Expr = 
   width,
   signed,
 });
-const pre = (lv: Expr, by = -1): Expr => ({ k: 'preincr', lv, by });
+const pre = (lv: Expr, by = -1): Expr => ({ k: 'preupdate', lv, by });
 
 const fnWith = (body: Stmt[], locals: SFn['locals'] = []): SFn => ({
   name: 'f',
@@ -97,7 +97,7 @@ test('DCE keeps an otherwise dead assignment whose value pre-updates a cell', ()
     ],
     [{ name: 'v0', type: T.s(32) }],
   );
-  expect(JSON.stringify(eliminateDeadStores(sfn).body)).toContain('preincr');
+  expect(JSON.stringify(eliminateDeadStores(sfn).body)).toContain('preupdate');
 });
 
 // The effect contract reads `--REG` as the source's accesses on agbcc, gcc 2.7.2 and KMC gcc: a read,

@@ -309,7 +309,7 @@ function effectsInExpr(
   // the store to give the expression its value. IDO 7.1 and mwcc do not, so there this refuses a
   // pre-update of a volatile cell the source may have written; l3/preincr.ts offers none. A plain
   // cell's reads are counted by no key the asm's side checks.
-  if (e.k === 'preincr') {
+  if (e.k === 'preupdate') {
     effectsInExpr(e.lv, into, ctx, false, false, true, true);
     effectsInExpr(e.lv, into, ctx, false, false, false, true);
   }
@@ -612,7 +612,7 @@ function invariantReads(
     e.k !== 'index' &&
     e.k !== 'field' &&
     e.k !== 'postincr' &&
-    e.k !== 'preincr' &&
+    e.k !== 'preupdate' &&
     !(e.k === 'var' && assigned.has(e.name) && !ctx.literalLocals.has(e.name)) &&
     exprChildren(e).every(fixed);
   const targets = new Set<Expr>(everyStmt(stmts).flatMap((st) => (st.k === 'store' ? [st.lval] : [])));
@@ -665,7 +665,7 @@ function sunkStore(
     e.k !== 'index' &&
     e.k !== 'field' &&
     e.k !== 'postincr' &&
-    e.k !== 'preincr' &&
+    e.k !== 'preupdate' &&
     !(e.k === 'var' && assigned.has(e.name) && !ctx.literalLocals.has(e.name)) &&
     exprChildren(e).every(fixed);
   const accesses = exprs.filter((e): e is Access => e.k === 'index' || e.k === 'field');
@@ -863,7 +863,7 @@ function hoistedStore(stmts: readonly Stmt[], assigned: ReadonlySet<string>, ctx
   const fixed = (e: Expr): boolean =>
     e.k !== 'call' &&
     e.k !== 'postincr' &&
-    e.k !== 'preincr' &&
+    e.k !== 'preupdate' &&
     !((e.k === 'index' || e.k === 'field') && qualifiedAccessChain(e)) &&
     !(e.k === 'var' && ((assigned.has(e.name) && !ctx.literalLocals.has(e.name)) || ctx.declared.has(e.name))) &&
     exprChildren(e).every(fixed);
@@ -1792,7 +1792,7 @@ export function assertLocalsWritten(sfn: SFn): void {
       written.add(e.name);
     }
     // `--ret.a` writes the local struct it updates a member of, as a store to that member does
-    const member = e.k === 'preincr' ? memberOf(e.lv) : undefined;
+    const member = e.k === 'preupdate' ? memberOf(e.lv) : undefined;
     if (member !== undefined && suspect.has(member)) {
       written.add(member);
     }
@@ -2076,7 +2076,7 @@ export function frameUnionPointerRefusal(sfn: SFn): string | null {
       others.push({ e, store });
     } else if (e.k === 'postincr' && !own.has(e.name)) {
       others.push({ e, store: true });
-    } else if (e.k === 'preincr') {
+    } else if (e.k === 'preupdate') {
       // a pre-update writes its cell: judged as the store it is (and the read beside it with it)
       visit(e.lv, true);
       return;
