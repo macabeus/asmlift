@@ -1,0 +1,219 @@
+// A GUARDED LOOP READ AS ITS `for` (structure.ts `readGuardedLoopsAsFor`, `readsAsTopTested`, rank.ts
+// `/top-test`): a multi-block loop whose test sits at its latch, entered through a distinct guard
+// that is that test on the entry values, spelled `for (init; cond; inc)` where the default keeps
+// `if (c) { do { .. } while (c); }`. agbcc compiles kleod's `sub_08014184` source (`for` with the
+// bound read behind a pointer) to code the guarded `do-while` does not reach. The fixtures the trace
+// oracle can run (`irAgreement`: calls and parameters, no memory) are judged against their own IR,
+// as `structure()` returns them and as they ship after `readabilityRewrites`. The ones that read
+// memory are read as text. It reads a guard into a `br` preheader too, and leaves alone a guard that
+// is another test, a guard whose read an effect follows, a latch that takes params, and a
+// single-block self-loop (the guard fusion's). A loop it routes that `forPlanAt` then refuses (a
+// zero-trip exit value the `for` cannot leave) declines loud. Off `topTestedLoopsDiffer` (IDO) it is
+// inert, and nothing reports it.
+import { expect, test } from 'vitest';
+
+import { cBackend } from '../src/backend/c';
+import { parse } from '../src/ir/parse';
+import { verify } from '../src/ir/verify';
+import { readabilityRewrites } from '../src/pipeline';
+import { recoverTypes } from '../src/raise/recover';
+import { StructureError, structure } from '../src/structure/structure';
+import { irAgreement } from './helpers';
+
+const SEEDS = Array.from({ length: 2000 }, (_, i) => i + 1);
+const ON = { readGuardedLoopsAsFor: true, topTestedLoopsDiffer: true };
+
+const lifted = (ir: string, opts: Parameters<typeof structure>[1] = {}) => {
+  const fn = parse(ir);
+  verify(fn);
+  recoverTypes(fn);
+  let offered = 0;
+  const sfn = structure(fn, opts, { onTopTestOffered: () => offered++ });
+  return {
+    src: cBackend.emit(sfn),
+    offered,
+    agreement: irAgreement(ir, sfn, SEEDS),
+    shipped: irAgreement(ir, readabilityRewrites(sfn), SEEDS),
+  };
+};
+
+/** `for (i = a0; i < a1; i++) { if (f(i) != 0) k(i); }` as agbcc lays it out: the guard `a0 < a1`,
+ *  a two-block body and a latch that steps and tests. `exitArg` is what the guard hands the exit. */
+const paramBound = ({ guard = 'icmp_slt %0, %1', exitArg = '' } = {}) => `fn tt {
+^bb0(%0: s32, %1: s32):
+  %2: u32 = ${guard}
+  cond_br %2, ^bb1(%0), ^bb4(${exitArg})
+^bb1(%3: s32):
+  %4: s32 = call %3 {target="f"}
+  %5: s32 = const {value=0}
+  %6: u32 = icmp_eq %4, %5
+  cond_br %6, ^bb3(), ^bb2()
+^bb2():
+  %7: s32 = call %3 {target="k"}
+  br ^bb3()
+^bb3():
+  %8: s32 = const {value=1}
+  %9: s32 = add %3, %8
+  %10: u32 = icmp_slt %9, %1
+  cond_br %10, ^bb1(%9), ^bb4(${exitArg ? '%9' : ''})
+^bb4(${exitArg ? '%20: s32' : ''}):
+  ${exitArg ? '%21: s32 = call %20 {target="post"}\n  ' : ''}ret
+}`;
+
+test('a guarded multi-block loop whose guard is its test lifts as a `for` under the option', () => {
+  const ir = paramBound();
+  const off = lifted(ir, { topTestedLoopsDiffer: true });
+  expect(off.src).toContain('do {');
+  expect(off.offered).toBeGreaterThan(0);
+  const on = lifted(ir, ON);
+  expect(on.src).toMatch(/for \((\w+) = a0; \1 < a1; \1 = \1 \+ 1\) \{/);
+  expect(on.src).not.toContain('do {');
+  expect(on.src).not.toContain('while (1)');
+  expect(on.agreement.disagree).toBe(0);
+  expect(on.shipped.disagree).toBe(0);
+  expect(on.agreement.judged).toBe(SEEDS.length);
+});
+
+test('the counter past the loop holds what the asm leaves on both ways out', () => {
+  // the guard hands the exit `a0`, the latch the stepped counter: the `for` leaves both in its name
+  const ir = paramBound({ exitArg: '%0' });
+  const on = lifted(ir, ON);
+  expect(on.src).toContain('for (');
+  expect(on.agreement.disagree).toBe(0);
+  expect(on.shipped.disagree).toBe(0);
+  expect(on.agreement.judged).toBe(SEEDS.length);
+});
+
+test('a zero-trip exit value the `for` cannot leave declines loud', () => {
+  // the guard hands the exit `a1`, which the counter's name does not hold when the loop never runs
+  const ir = paramBound({ exitArg: '%1' });
+  const fn = parse(ir);
+  verify(fn);
+  recoverTypes(fn);
+  expect(() => structure(fn, ON)).toThrow(StructureError);
+  // the default still lifts it, as the guarded do-while
+  const off = lifted(ir, { topTestedLoopsDiffer: true });
+  expect(off.src).toContain('do {');
+  expect(off.agreement.disagree).toBe(0);
+});
+
+test('a guard that is another test keeps the `if` and the `do-while`, and nothing is offered', () => {
+  const ir = paramBound({ guard: 'icmp_slt %0, %0' });
+  const on = lifted(ir, ON);
+  expect(on.offered).toBe(0);
+  expect(on.src).toContain('do {');
+  expect(on.src).not.toContain('for (');
+  expect(on.agreement.disagree).toBe(0);
+});
+
+test('off `topTestedLoopsDiffer` the option is inert and nothing is offered', () => {
+  const ir = paramBound();
+  const plain = lifted(ir, {});
+  const on = lifted(ir, { readGuardedLoopsAsFor: true });
+  expect(plain.offered).toBe(0);
+  expect(on.offered).toBe(0);
+  expect(on.src).toBe(plain.src);
+});
+
+test('a latch that takes params (a join in the body) is not read as a `for`', () => {
+  // `if (f(i) != 0) s += 1;` joins at the latch, which takes the sum as a param
+  const ir = `fn tl {
+^bb0(%0: s32, %1: s32):
+  %2: u32 = icmp_slt %0, %1
+  %40: s32 = const {value=0}
+  cond_br %2, ^bb1(%0, %40), ^bb4(%40)
+^bb1(%3: s32, %30: s32):
+  %4: s32 = call %3 {target="f"}
+  %5: s32 = const {value=0}
+  %6: u32 = icmp_eq %4, %5
+  cond_br %6, ^bb3(%30), ^bb2()
+^bb2():
+  %7: s32 = const {value=1}
+  %31: s32 = add %30, %7
+  br ^bb3(%31)
+^bb3(%32: s32):
+  %8: s32 = const {value=1}
+  %9: s32 = add %3, %8
+  %10: u32 = icmp_slt %9, %1
+  cond_br %10, ^bb1(%9, %32), ^bb4(%32)
+^bb4(%20: s32):
+  ret %20
+}`;
+  const on = lifted(ir, ON);
+  expect(on.offered).toBe(0);
+  expect(on.src).not.toContain('for (');
+  expect(on.agreement.disagree).toBe(0);
+});
+
+test('a single-block self-loop is the guard fusion’s, not this reading’s', () => {
+  const ir = `fn ts {
+^bb0(%0: s32, %1: s32):
+  %2: u32 = icmp_slt %0, %1
+  cond_br %2, ^bb1(%0), ^bb2()
+^bb1(%3: s32):
+  %4: s32 = call %3 {target="k"}
+  %8: s32 = const {value=1}
+  %9: s32 = add %3, %8
+  %10: u32 = icmp_slt %9, %1
+  cond_br %10, ^bb1(%9), ^bb2()
+^bb2():
+  ret
+}`;
+  const off = lifted(ir, { topTestedLoopsDiffer: true });
+  const on = lifted(ir, ON);
+  expect(off.offered).toBe(0);
+  expect(on.src).toBe(off.src);
+});
+
+/** kleod `sub_08014184`'s shape: `for (i = gS->lo; i < gS->n; i++) { if (gS->e[i].a == x) return ..; }`
+ *  as agbcc lays it out, the bound loaded in the guard and again in the latch, and a `br` preheader
+ *  between the guard and the header. `guardTail` goes between the guard's load and its compare. */
+const memBound = ({ guardTail = '' } = {}) => `fn tm {
+^bb0(%0: s32):
+  %1: s32* = gaddr {sym="gS"}
+  %2: s32* = load %1 {off=0, signed=false, width=4}
+  %3: s32 = load %2 {off=2, signed=false, width=2}
+  %4: s32 = load %2 {off=0, signed=false, width=2}
+  ${guardTail}%5: u32 = icmp_ult %3, %4
+  cond_br %5, ^bb1(), ^bb5()
+^bb1():
+  %6: s32 = const {value=12}
+  br ^bb2(%3)
+^bb2(%7: s32):
+  %8: s32* = load %2 {off=4, signed=false, width=4}
+  %9: s32 = mul %7, %6
+  %10: s32* = add %8, %9
+  %11: s32 = load %10 {off=0, signed=false, width=2}
+  %12: u32 = icmp_eq %11, %0
+  cond_br %12, ^bb4(), ^bb3()
+^bb3():
+  %13: s32 = const {value=1}
+  %14: s32 = add %7, %13
+  %15: s32 = load %2 {off=0, signed=false, width=2}
+  %16: u32 = icmp_ult %14, %15
+  cond_br %16, ^bb2(%14), ^bb5()
+^bb4():
+  %17: s32 = load %10 {off=2, signed=false, width=2}
+  ret %17
+^bb5():
+  %18: s32 = const {value=-1}
+  ret %18
+}`;
+
+test('a bound read behind a pointer, through a preheader, lifts as the `for` its source wrote', () => {
+  const off = lifted(memBound(), { topTestedLoopsDiffer: true });
+  expect(off.offered).toBeGreaterThan(0);
+  expect(off.src).toContain('do {');
+  const on = lifted(memBound(), ON);
+  expect(on.src).toMatch(/for \((\w+) = [^;]+; \(u32\)\1 < [^;]+; \1 = \1 \+ 1\) \{/);
+  expect(on.src).not.toContain('do {');
+});
+
+test('an effect between the guard’s read of the bound and its test keeps the guard', () => {
+  // a store after the guard's load: the `for`'s first test would read the bound after it
+  const ir = memBound({ guardTail: '%30: s32 = const {value=0}\n  store %30, %2 {off=8, width=4}\n  ' });
+  const on = lifted(ir, ON);
+  expect(on.offered).toBe(0);
+  expect(on.src).toContain('do {');
+  expect(on.src).not.toContain('for (');
+});
