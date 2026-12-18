@@ -71,8 +71,8 @@ export type Expr =
   // It WRITES MEMORY, so `exprHasEffect` answers for it beside `call` and `postincr`: every pass
   // asking "may I move or duplicate this" already consults that, and a call is the barrier they
   // already respect for an unseen write. The effect count reads it as a read, a write and a read
-  // back of its cell (contracts.ts `effectsInExpr`): agbcc, gcc 2.7.2 and KMC gcc read a volatile
-  // cell again for the expression's value.
+  // back of its cell (contracts.ts `effectsInExpr`): a lower bound, since agbcc reads a volatile cell
+  // 3 times for `--lv`, gcc 2.7.2 and KMC gcc twice, IDO 7.1 and mwcc once.
   //
   // `(lv = lv - k)` is NEVER the spelling: compiled, it differs from `--lv` on IDO 7.1 and on mwcc
   // where `(lv -= k)` never does (l3/preincr.ts).

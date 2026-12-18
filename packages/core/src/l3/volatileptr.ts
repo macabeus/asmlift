@@ -26,7 +26,7 @@
 // The symbol map owns a declared global's volatility, and a mixed-feed local would read the
 // mapped global through a volatile view the map never granted. A local through which a cell update
 // (l3/preincr.ts) addresses its cell is VETOED too: agbcc, gcc 2.7.2 and KMC gcc compile
-// `--p[1] == 0` over a volatile `p` with a second read of the cell after the store, a device read
+// `--p[1] == 0` over a volatile `p` with more than one read of the cell (3 and 2), device reads
 // the asm the fold reads never made — the qualifier would change what the program does, not only
 // how it may be compiled, so it is refused here as `/preincr`'s `cell-not-volatile` refuses a cell
 // the tree already spells volatile. No qualifying local ⇒ decline (null), so the variation never

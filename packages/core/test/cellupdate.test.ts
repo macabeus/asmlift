@@ -100,9 +100,9 @@ test('DCE keeps an otherwise dead assignment whose value updates a cell', () => 
   expect(JSON.stringify(eliminateDeadStores(sfn).body)).toContain('cellupdate');
 });
 
-// The effect contract reads `--REG` as the source's accesses on agbcc, gcc 2.7.2 and KMC gcc: a read,
-// the write, and a read back of the cell for the expression's value. The asm's one read and one
-// write refuse it, which is what refuses a fold of a volatile cell the tree does not show qualified.
+// The effect contract reads `--REG` as a read, the write, and a read back of the cell: the least
+// count above one, where agbcc makes 3 reads, gcc 2.7.2 and KMC gcc 2, IDO 7.1 and mwcc 1. The
+// asm's one read and one write refuse it, which is what refuses a fold of a volatile cell the tree does not show qualified.
 test('the effect contract counts a cell update of a device register as two reads and one write', () => {
   const REG = 0x4000006;
   const ir = (write: boolean, readBack = true): Fn => {

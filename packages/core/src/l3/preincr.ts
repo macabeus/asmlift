@@ -61,11 +61,16 @@
 //     so no access the update now sits beside can see the cell between the two (C89 3.3: one
 //     write between sequence points, and no other read of the object);
 //   - the cell is reached through no `volatile` the tree spells (a qualified cast, a pointer local to
-//     volatile data): agbcc, gcc 2.7.2 and KMC gcc compile `--vol == K` with a second read of the
-//     cell after the store, where the asm the fold reads made one. IDO 7.1 and mwcc read it once,
-//     and lose nothing measured by the refusal. A cell volatile by its DECLARATION alone, spelled
-//     bare (`gV[i]` under a map or context that qualifies `gV`), shows no qualifier here: the
-//     effect count refuses that one, reading the node's cell as read twice (contracts.ts). A respell
+//     volatile data). The asm the fold reads makes ONE read of the cell (the temp it then updates),
+//     and how often `--vol == K` reads it is the compiler's: compiled at canonical flags over
+//     `extern volatile struct { u8 a, b; } gSa[]` with `if (--gSa[i].a == 0)`, agbcc makes 3 byte
+//     loads (the read, a dead re-read before the store, a read back after it), gcc 2.7.2 and KMC
+//     gcc 2 (the read and the read back), IDO 7.1 and mwcc 1. So the gcc family would add device
+//     reads, and the refusal is conservative on IDO 7.1 and mwcc, where it loses nothing measured.
+//     A per-compiler count (a `compilerBehaviors` entry) would admit those two; no row earns it.
+//     A cell volatile by its DECLARATION alone, spelled bare (`gV[i]` under a map or context that
+//     qualifies `gV`), shows no qualifier here: the effect count refuses that one, counting the
+//     node's cell as read at least twice (contracts.ts). A respell
 //     of the folded tree that would ADD the qualifier — `/volatile` over the pointer local the cell
 //     is addressed through — runs after this gate and outside the effect count, so that variation
 //     vetoes the local itself (l3/volatileptr.ts).
@@ -175,7 +180,7 @@ export const PREINCR_GATES: readonly Gate<PreIncrSite>[] = [
   },
   {
     id: 'cell-not-volatile',
-    why: 'the gcc-based compilers read a volatile cell again after the store of `--lv`',
+    why: 'agbcc, gcc 2.7.2 and KMC gcc read a volatile cell more than once for `--lv`, the asm once',
     sound: true,
     guardedBy: 'preincr.test.ts: a cell under a volatile cast is not folded',
     rejects: (s) => s.cellVolatile,
