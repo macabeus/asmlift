@@ -67,9 +67,9 @@ test('a field the tree stores through declines', () => {
 
 // `/preincr` (l3/preincr.ts) folds a store into the test that reads it, so the write is a node
 // inside an expression; casting that field back at the read would leave the update over a cast.
-test('a field a pre-update writes declines', () => {
+test('a field a cell update writes declines', () => {
   const st = elem();
-  const s = fn(st, [{ k: 'if', cond: { k: 'preupdate', lv: access(st), by: -1 }, then: [], else: [] }]);
+  const s = fn(st, [{ k: 'if', cond: { k: 'cellupdate', lv: access(st), by: -1 }, then: [], else: [] }]);
   expect(pointerFields(s)).toBeNull();
 });
 

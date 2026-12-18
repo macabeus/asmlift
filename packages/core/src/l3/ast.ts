@@ -54,12 +54,13 @@ export type Expr =
   // short-circuit operators decide whether the update happens at all. `PREUPDATE_COND_GATES`
   // (structure/hazards.ts) holds both rules for the one producer.
   | { k: 'postincr'; name: string; by: 1 | -1 }
-  // A PRE-UPDATE of a memory cell, `--lv` / `++lv` (`by` -1 / 1) or `(lv -= k)` / `(lv += k)` for any
-  // other step: the cell's NEW value, read back at the cell's own type, with the read and the write
-  // of the cell as the effect. Where `postincr` updates a register NAME in a loop test, this updates
-  // an lvalue — an `index` or `field` access — in an `if` test, an assignment's value or a `return`,
-  // which is how a source writes `if (--g[i].timer == 0)`. Its one producer is the `/preincr`
-  // respell variation (l3/preincr.ts), and the module states the compiled pairs that earn it.
+  // A CELL UPDATE, the pre-increment or pre-decrement of a memory cell: `--lv` / `++lv` (`by` -1 /
+  // 1), or `(lv -= k)` / `(lv += k)` for any other step: the cell's NEW value, read back at the
+  // cell's own type, with the read and the write of the cell as the effect. Where `postincr`
+  // updates a register NAME in a loop test, this updates an lvalue — an `index` or `field` access —
+  // in an `if` test, an assignment's value or a `return`, which is how a source writes
+  // `if (--g[i].timer == 0)`. Its one producer is the `/preincr` respell variation (l3/preincr.ts),
+  // and the module states the compiled pairs that earn it.
   //
   // `lv` IS A CHILD, the access it names, so every walk that reads the address's names or respells
   // the access (`exprChildren`, `mapExprChildren`) reaches it, and a mention of a local in the
@@ -75,7 +76,7 @@ export type Expr =
   //
   // `(lv = lv - k)` is NEVER the spelling: compiled, it differs from `--lv` on IDO 7.1 and on mwcc
   // where `(lv -= k)` never does (l3/preincr.ts).
-  | { k: 'preupdate'; lv: Expr; by: number }
+  | { k: 'cellupdate'; lv: Expr; by: number }
   // A C-style value cast `(T)e`. Tree-level producers: a width-narrowing cast `(u8)e` (the
   // recovered form of a byte/half extend idiom — zext/sext IR ops), the STRUCT-pointer cast
   // (structure/memory-access.ts memAccess/arrayAccess struct paths — see the note on `field` below), and the
@@ -895,7 +896,7 @@ export function exprEquals(a: Expr, b: Expr): boolean {
       const bb = b as typeof a;
       return a.name === bb.name && a.by === bb.by;
     }
-    case 'preupdate': {
+    case 'cellupdate': {
       const bb = b as typeof a;
       return a.by === bb.by && exprEquals(a.lv, bb.lv);
     }
@@ -1100,7 +1101,7 @@ export function exprChildren(e: Expr): Expr[] {
     case 'un':
     case 'cast':
       return [e.e];
-    case 'preupdate':
+    case 'cellupdate':
       return [e.lv];
     case 'call':
       return typeof e.fn === 'string' ? e.args : [e.fn, ...e.args];
@@ -1127,7 +1128,7 @@ export function mapExprChildren(e: Expr, f: (c: Expr) => Expr): Expr {
     case 'un':
     case 'cast':
       return { ...e, e: f(e.e) };
-    case 'preupdate':
+    case 'cellupdate':
       return { ...e, lv: f(e.lv) };
     case 'call':
       return { ...e, ...(typeof e.fn === 'string' ? {} : { fn: f(e.fn) }), args: e.args.map(f) };
@@ -1279,7 +1280,7 @@ export function exprHasEffect(e: Expr): boolean {
     e.k === 'call' ||
     e.k === 'marker' ||
     e.k === 'postincr' ||
-    e.k === 'preupdate' ||
+    e.k === 'cellupdate' ||
     exprChildren(e).some(exprHasEffect)
   );
 }

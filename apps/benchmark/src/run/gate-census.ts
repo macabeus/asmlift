@@ -184,7 +184,7 @@ const DRIVERS: Record<string, CensusDriver> = {
   },
   preincr: {
     // l3/preincr.ts's `PREINCR_GATES` — which rule keeps a read-modify-write as its two statements
-    // rather than the pre-update in its use. ONE table, asked once per read-modify-write whose next
+    // rather than the cell update in its use. ONE table, asked once per read-modify-write whose next
     // statement reads the sum, per structured tree the enumeration respells.
     tables: ['site'],
     install: (w) => {

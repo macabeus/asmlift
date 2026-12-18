@@ -1250,10 +1250,10 @@ export const SYNTHETIC: SynthSpec[] = [
   // A CELL UPDATED INSIDE THE TEST THAT READS IT (core l3/preincr.ts, the ranked `/preincr`): the
   // source wrote `if (--gA[i] == 255)`, the structurer reads the asm's load, add and store as a read
   // into a local, the store of its sum and a test of the sum narrowed. A row is kept only where the
-  // pre-update compiled to neither the statement spelling (`gA[i]--; if (gA[i] == 255)`) nor the
+  // cell update compiled to neither the statement spelling (`gA[i]--; if (gA[i] == 255)`) nor the
   // temp one the fan already had, at the canonical flags: agbcc where a second update shares the
   // first test's mask register (`kleod:sub_0801DE44:agbcc`'s shape), and mwcc on two updates, where
-  // the first site is matched only as the pre-update (1/31 without it). Measured and left out: IDO
+  // the first site is matched only as the cell update (1/31 without it). Measured and left out: IDO
   // 7.1 and KMC gcc build these shapes as the statement spelling up to a label, mwcc's single signed
   // byte and assignment of the new value already match as the temp spelling, and gcc 2.7.2's two
   // updates still miss for another reason (7/43 with `/preincr`).

@@ -410,16 +410,16 @@ function printExpr(e: Expr, parentPrec: number, vt: PrintEnv, leaf?: LeafHook): 
     // `lv = lv - k`). The operand is a memory access, printed as a store's target is; a node whose
     // `lv` a pass turned into anything else has no lvalue to update, and is refused rather than
     // printed as an update of a value.
-    case 'preupdate': {
+    case 'cellupdate': {
       if (e.lv.k !== 'index' && e.lv.k !== 'field') {
-        throw new Error(`c backend: a pre-update of a '${e.lv.k}', which is no memory access`);
+        throw new Error(`c backend: a cell update of a '${e.lv.k}', which is no memory access`);
       }
       if (e.by === 1 || e.by === -1) {
         const s = `${e.by === 1 ? '++' : '--'}${rec(e.lv, 2)}`;
         return parentPrec < 2 ? `(${s})` : s;
       }
       if (!Number.isInteger(e.by) || e.by === 0) {
-        throw new Error(`c backend: a pre-update by ${e.by}`);
+        throw new Error(`c backend: a cell update by ${e.by}`);
       }
       return `(${rec(e.lv, 2)} ${e.by > 0 ? '+=' : '-='} ${Math.abs(e.by)})`;
     }

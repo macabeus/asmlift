@@ -1,5 +1,5 @@
 // L3 pre-respell variation `/preincr`: a read-modify-write of a memory cell whose new value the next
-// statement uses, spelled as the pre-update the source wrote inside that use.
+// statement uses, spelled as the cell update the source wrote inside that use.
 //
 //     v0 = g[i].a;                        v0 = g[i].a - 1;
 //     g[i].a = v0 - 1;           or       g[i].a = v0;              →   if (--g[i].a == 255) …
@@ -11,11 +11,11 @@
 // spelling above) at each toolchain's canonical flags, 21 shapes: a u8, s8 and u16 member of a
 // struct-array element, a member through a pointer, u8/s8/u16/s32 globals, a struct global's member,
 // a frame local whose address escapes, two updates in one function, `x = --m` and `return --m`.
-//   - agbcc: the pre-update is the statement spelling on 15 of 17, and differs from both where a
+//   - agbcc: the cell update is the statement spelling on 15 of 17, and differs from both where a
 //     constant register is shared — two updates, the second on another element: in
 //     `kleod:sub_0801DE44` the first test's `(new & 0xff) == 255` keeps 0xff in a register and the
 //     second test's `== 0` ANDs with it (`and r0, r4`), where the statement spelling shifts
-//     (`lsl r0, #24`). Both pre-updates, nothing else changed, compile .text-byte-identical.
+//     (`lsl r0, #24`). Both cell updates, nothing else changed, compile .text-byte-identical.
 //   - gcc 2.7.2 and KMC gcc: a third object on 12 and 7 shapes (a u16 member `== 0`, two updates).
 //   - mwcc: a third object on 8 to 10 shapes (an s8 member `== -1`, `x = --m`, two updates).
 //   - IDO 7.1: the statement spelling on all 21.
@@ -29,7 +29,7 @@
 // The scalar gap HAS a measured cost: on agbcc `extern s8 gB; if (--gB == -1) f1();` compiles to
 // `ldrb`, as do `gB--; if (gB == -1)` and `(gB -= 1) == -1`, and the default temp spelling to
 // `mov r1, #0; ldrsb` — no candidate matches. (On the u8 and u16 scalar probes, agbcc and gcc 2.7.2,
-// the temp spelling compiled identical to the pre-update.) Closing it is a node over any lvalue,
+// the temp spelling compiled identical to the cell update.) Closing it is a node over any lvalue,
 // and a global written inside an expression is a write every pass that reads a global's writes off
 // its `assign` statements would have to be taught; no row earns that yet. In a loop agbcc does tell
 // the two apart (a timer `if (--g[i].t != 0) continue;`), and no row isolates what that costs.
@@ -41,7 +41,7 @@
 // A PRE-RESPELL VARIATION, so the whole respell set derives from the folded tree: the row that earns
 // it, `kleod:sub_0801DE44`, wins with `/inlineconst` on top of the folded tree. The node it builds
 // writes memory inside an expression, which every pass consults through `exprHasEffect`, as it
-// consults a call (l3/ast.ts `preupdate`).
+// consults a call (l3/ast.ts `cellupdate`).
 //
 // SEMANTICS, BY THE GATES. The fold evaluates the cell's address once where the tree evaluated it
 // twice, moves the read and the write into the use, and drops the local. Each of those is the same
@@ -114,7 +114,7 @@ export interface PreIncrSite {
   readonly inLoop: boolean;
 }
 
-/** When a read-modify-write and its use are folded into a pre-update. The argument is the file's. */
+/** When a read-modify-write and its use are folded into a cell update. The argument is the file's. */
 export const PREINCR_GATES: readonly Gate<PreIncrSite>[] = [
   {
     id: 'address-reads-nothing',
@@ -329,7 +329,7 @@ function testsAgainstZero(node: Expr, above: readonly Expr[]): boolean {
 const replaceNode = (e: Expr, at: Expr, by: Expr): Expr =>
   e === at ? by : mapExprChildren(e, (c) => replaceNode(c, at, by));
 
-/** Every read-modify-write whose new value the next statement uses, folded into a pre-update at
+/** Every read-modify-write whose new value the next statement uses, folded into a cell update at
  *  that use, or null where none is (the variation's decline). */
 export function foldPreIncrements(sfn: SFn, gates: readonly Gate<PreIncrSite>[] = PREINCR_GATES): SFn | null {
   const mentions = localMentions(sfn);
@@ -425,7 +425,7 @@ export function foldPreIncrements(sfn: SFn, gates: readonly Gate<PreIncrSite>[] 
       return null;
     }
     dropped.add(v);
-    const value = replaceNode(target, found.node, { k: 'preupdate', lv, by });
+    const value = replaceNode(target, found.node, { k: 'cellupdate', lv, by });
     return { between, use: use.k === 'if' ? { ...use, cond: value } : ({ ...use, value } as Stmt), end: rmw.end };
   };
 

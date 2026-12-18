@@ -187,7 +187,7 @@ export function exprIntWidth(e: Expr, varType: VarTypes): 32 | 64 {
     case 'cast':
     case 'index':
     case 'field':
-    case 'preupdate':
+    case 'cellupdate':
       return wide(exprCType(e, varType)) ? 64 : 32;
     case 'call':
       return e.wide64 === true ? 64 : 32;
@@ -303,7 +303,7 @@ export function renderedIntSignedness(e: Expr, varType: VarTypes): boolean | und
     case 'index':
     case 'field':
     // `--lv` is the cell's new value at the cell's own type, so it promotes as the cell does.
-    case 'preupdate':
+    case 'cellupdate':
       return promoted(exprCType(e, varType));
     // A decimal literal is `int` when it fits in one, and C89 gives a larger one an UNSIGNED type
     // — agbcc says so itself ("decimal constant is so large that it is unsigned"). INT_MIN is in
@@ -471,7 +471,7 @@ export function exprCType(e: Expr, varType: (name: string) => IrType | undefined
     case 'postincr':
       return varType(e.name);
     // the value of an assignment expression has the type of its left operand (C89 3.3.16)
-    case 'preupdate':
+    case 'cellupdate':
       return rec(e.lv);
     // An integer literal spells as a plain C `int` — NEVER a pointer, whatever the value's
     // recovered type was. This is the exact gap the emission guard exists to bridge.

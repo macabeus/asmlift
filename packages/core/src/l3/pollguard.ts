@@ -60,7 +60,7 @@ const countAddr = (e: Expr, n: string): number =>
 
 /** call-, marker- and increment-free: no effect the fold could move or duplicate. */
 const pure = (e: Expr): boolean =>
-  e.k !== 'call' && e.k !== 'marker' && e.k !== 'postincr' && e.k !== 'preupdate' && exprChildren(e).every(pure);
+  e.k !== 'call' && e.k !== 'marker' && e.k !== 'postincr' && e.k !== 'cellupdate' && exprChildren(e).every(pure);
 
 /** The var a deref's base stands on, through casts only — null for anything else (a raw address, an
  *  arithmetic base), which is exactly the set `condDerefsPlain` refuses. */

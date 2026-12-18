@@ -262,7 +262,7 @@ describe('a cell the lift reads as volatile', () => {
     '\t.word\tgT',
   ].join('\n');
 
-  test('is not folded into a pre-update', () => {
+  test('is not folded into a cell update', () => {
     const threw: string[] = [];
     const cands = enumerateCandidates('h', H, ARMV4T_AGBCC, {
       contextGlobals: CTX,
@@ -275,11 +275,11 @@ describe('a cell the lift reads as volatile', () => {
 });
 
 // A respell that ADDS the qualifier after the fold. `/volatile` (l3/volatileptr.ts) qualifies a
-// pointer local fed a numeric address, here the one the pre-update's cell is addressed through, and
+// pointer local fed a numeric address, here the one the cell update's cell is addressed through, and
 // agbcc compiles `--v0[1] == 0` over `volatile s32 *v0` with a second `ldr` of the cell after the
 // `str`; the asm reads it once. agbcc -O2 -mthumb-interwork -fhex-asm of
 // `void f(void){ s32 *p = (s32 *)0x4000200; s32 t = p[1] - 1; p[1] = t; if (t == 0) g(); p[2] = 5; }`.
-describe('a pointer a pre-update reads through', () => {
+describe('a pointer a cell update reads through', () => {
   const CTX = globalsFromContext('typedef int s32; void g(void); void f(void);', 'c');
   const F = [
     '\t.text',

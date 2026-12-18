@@ -156,7 +156,7 @@ export function localStorageEscapesWritten(sfn: SFn): boolean {
       addressTaken.add(e.name);
     }
     // `--*p` writes through its address as a store does
-    if (e.k === 'preupdate' && (e.lv.k === 'index' || e.lv.k === 'field')) {
+    if (e.k === 'cellupdate' && (e.lv.k === 'index' || e.lv.k === 'field')) {
       written ||= isAddress(accessAddress(e.lv));
     }
   }
