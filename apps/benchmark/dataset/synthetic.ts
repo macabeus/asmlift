@@ -1268,6 +1268,16 @@ export const SYNTHETIC: SynthSpec[] = [
     note: 'two byte updates, the second on another element: agbcc ANDs the second new value with the 0xff the first test kept',
   },
   {
+    sym: 'predec_zero2',
+    src: 'extern u8 gA[64]; extern s8 gB[64];\nvoid f(void); void f2(void); void f3(int);\nvoid predec_zero2(u8 i, u8 j){ if (--gA[i] == 0) f(); if (--gA[j] == 0) f2(); }',
+    features: ['array', 'compare', 'narrow'],
+    toolchains: ['agbcc'],
+    ctx: 'void f(void); void f2(void); void predec_zero2(u8 i, u8 j);',
+    proto: { predec_zero2: { returnsVoid: true }, f: { returnsVoid: true }, f2: { returnsVoid: true } },
+    symbols: PREDEC_MAP,
+    note: "predec_mask2 with `== 0` first: agbcc keeps 0xff for the second test's AND, and the lift writes the first test as a shift (`(v0 - 1) << 24 == 0`)",
+  },
+  {
     sym: 'predec_two',
     src: 'extern u8 gA[64]; extern s8 gB[64];\nvoid f(void); void f2(void); void f3(int);\nvoid predec_two(u8 i){ if (--gA[i] == 255) { f(); if (--gB[i] == 0) f2(); else f3(gB[i]); } }',
     features: ['array', 'compare', 'narrow'],
