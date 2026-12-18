@@ -94,6 +94,8 @@ describe("the properties of the winners' variations rank.ts argues from", () => 
       'synthetic:sw_jtloopcall:mwcc_242_81  signed/unreduce',
       // a counted loop over `gK[i]` whose case bodies a cross-jump shares
       'synthetic:sw_xjsib2:mwcc_242_81  unsigned/unreduce',
+      // a counted `for` over `gTtA[i]` under a global bound, whose index mwcc reduced to a pointer
+      'synthetic:ttg_for:mwcc_242_81  signed/unreduce',
     ]);
   });
 

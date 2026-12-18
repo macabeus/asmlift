@@ -110,6 +110,7 @@ import {
   reevalUnsafe,
   spelledWhenDead,
 } from '../ir/discipline';
+import { sameAtEntry as sameAtEntryRead } from '../ir/entry';
 import { type NaturalLoop, analyzeLoops } from '../ir/loops';
 import { CAST_WIDTHS, FLOAT_RESIZE, FLOAT_TO_INT, INT_TO_FLOAT, NEGATED_FCMP, WIDE_BITS, opSig } from '../ir/opcodes';
 import {
@@ -210,6 +211,7 @@ import {
   FOR_PLAN_GATES,
   FOR_PLAN_IV_GATES,
   type ForBoundReading,
+  type ForPlanCandidate,
   OUTWARD_EXIT_GATES,
   type OutwardExitCandidate,
   TWO_LEVEL_BREAK_GATES,
@@ -325,6 +327,198 @@ export function hasSecondCounterLoop(fn: Fn): boolean {
   );
 }
 
+/** Where a value is defined: the block of its op, or of the block param it is. */
+type BlockOf = (v: Value) => Block | undefined;
+
+/** `FOR_PLAN_GATES`' `test-reads-body` and `update-reads-body`, inverted: does `v` read only the
+ *  latch, pure header values on the back edge, the header's params and values from outside the loop?
+ *  `pure`: below a back-edge value the header computes, where only pure ops may be read. Asked by
+ *  `forPlanCandidate` and by `hasGuardedMultiBlockLoop`, which reads the shared lift. */
+function readsOnlyLatchAndHeader(
+  v: Value,
+  loop: { defs: ReadonlyMap<Value, Op>; blockOf: BlockOf; body: ReadonlySet<Block>; header: Block; latch: Block },
+  backArgs: ReadonlySet<Value>,
+  pure = false,
+  seen = new Set<Value>(),
+): boolean {
+  if (seen.has(v)) {
+    return true;
+  }
+  seen.add(v);
+  const d = loop.defs.get(v);
+  const at = loop.blockOf(v);
+  if (at === undefined || !loop.body.has(at) || (d === undefined && at === loop.header)) {
+    return true;
+  }
+  if (d === undefined || (pure && (effectful(d) || orderSensitive(d)))) {
+    return false;
+  }
+  const inHeader = at === loop.header && (pure || backArgs.has(v)) && !effectful(d) && !orderSensitive(d);
+  return (
+    (at === loop.latch || inHeader) &&
+    d.operands.every((o) => readsOnlyLatchAndHeader(o, loop, backArgs, pure || inHeader, seen))
+  );
+}
+
+/** Is the guard `g`'s test the latch's test `cond` read on the loop's entry values (`sameAtEntry`)?
+ *  The values the latch hands the header on its back edge are read as the ones `initEdge` hands it:
+ *  the values the top of the next trip reads, which a `for`'s test reads at the top of the first.
+ *  A test that reads a header param the back edge replaces (the counter before its step) is no
+ *  top test, and is not read as one; `withHeaderParams` reads those params as their init too, which
+ *  is `forPlanAt`'s own reading, its `for` refusing such a test by the clobbered names it renders.
+ *  A load is read through only where the guard reads it with no effect after it, or the latch does.
+ *  `contIsTaken`: the latch continues on its taken edge. Asked by `forPlanAt`, `readsAsTopTested` and
+ *  `hasGuardedMultiBlockLoop`. */
+function guardIsTestAtEntry(q: {
+  defs: ReadonlyMap<Value, Op>;
+  g: Block;
+  pre: Block | undefined;
+  header: Block;
+  latch: Block;
+  initEdge: Successor;
+  back: Successor;
+  cond: Value;
+  contIsTaken: boolean;
+  placeOf: (o: Op) => { block: Block; index: number } | undefined;
+  withHeaderParams?: boolean;
+}): boolean {
+  const { defs, g, header: h, latch, initEdge, back } = q;
+  const gterm = g.ops[g.ops.length - 1];
+  const entry = new Map<Value, Value>();
+  if (q.withHeaderParams === true) {
+    h.params.forEach((p, i) => entry.set(p, initEdge.args[i] as Value));
+  }
+  h.params.forEach((_, i) => entry.set(back.args[i] as Value, initEdge.args[i] as Value));
+  const through = (v: Value): boolean => {
+    const d = defs.get(v);
+    if (d === undefined || !orderSensitive(d)) {
+      return true;
+    }
+    const where = q.placeOf(d);
+    return (
+      where !== undefined &&
+      (where.block === latch || (where.block === g && !g.ops.slice(where.index + 1).some(effectful)))
+    );
+  };
+  const enterIsTaken = gterm.successors[0].block === (q.pre ?? h);
+  return sameAtEntryRead(defs, q.cond, gterm.operands[0], { entry, through }, enterIsTaken !== q.contIsTaken);
+}
+
+/** A loop's guard `g` and its `br` preheader `pre`, from `into`, the header's one way in: `into`
+ *  itself, or, where `into` is a plain `br` with one predecessor, that predecessor through `into`
+ *  (A STRENGTH-REDUCED COUNTED LOOP, at `forPlanAt`). The one reading `readsAsTopTested` and
+ *  `hasGuardedMultiBlockLoop` share, so the gate and the structuring find the same guard. */
+function guardAndPreheaderOf(
+  into: Block,
+  preds: ReadonlyMap<Block, readonly Block[]>,
+): { g: Block; pre: Block | undefined } {
+  const intoTerm = into.ops[into.ops.length - 1];
+  const intoPreds = preds.get(into) ?? [];
+  const pre = intoTerm.opcode === 'br' && intoPreds.length === 1 ? into : undefined;
+  return { g: pre === undefined ? into : intoPreds[0], pre };
+}
+
+/** Whether any loop could be read as the `for` its guard and latch are (`readGuardedLoopsAsFor`,
+ *  `readsAsTopTested`): rank.ts's shared gate on `/top-test` (why a gate and not the OFF witness
+ *  alone is at its entry in rank-variations.ts). Asks what `readsAsTopTested` asks of the IR alone,
+ *  on the shared lift, through the same two rules (`readsOnlyLatchAndHeader`, `guardIsTestAtEntry`):
+ *  a loop of more than one block with one latch ending in a `cond_br`, entered from one block,
+ *  directly or through one `br` preheader, whose guard ends in a `cond_br` that is the latch's test
+ *  on the entry values, and whose test reads nothing the body computes (`FOR_PLAN_GATES`
+ *  `test-reads-body`, the rule that refuses kleod `sub_0803F68C`'s loop in every setting). The
+ *  shared lift is taken before `PRE_STRUCTURE_FOLDS` (raise/pre-structure.ts), and the gate models
+ *  one fold of them: a latch that is a chain of empty `br`s is read as `foldEmptyLatches`
+ *  (raise/latch.ts) leaves it, the block ahead of the chain testing and the back edge carrying the
+ *  last `br`'s arguments. A latch parameter, which unpre's recomputes may retire, is read as closed,
+ *  and the rest of `forShapeOf` and `FOR_PLAN_GATES` is asked by the structuring. It is no exact
+ *  model of the other folds: one that gave a loop a guard or a bottom test the shared lift does not
+ *  show would leave it unread here, and no OFF witness reports the loss, since rank.ts installs one
+ *  only on an admitted variation. `top-test.test.ts` runs the folds ahead of the structurer on its
+ *  fixtures and checks the gate admits every loop offered there. */
+export function hasGuardedMultiBlockLoop(fn: Fn): boolean {
+  const dom = dominators(fn);
+  const preds = new Map<Block, Block[]>();
+  for (const b of fn.blocks) {
+    for (const s of successorsOf(b)) {
+      preds.set(s, [...(preds.get(s) ?? []), b]);
+    }
+  }
+  const defs = defOpMap(fn);
+  const at = new Map<Op, { block: Block; index: number }>();
+  const paramAt = new Map<Value, Block>();
+  for (const b of fn.blocks) {
+    b.ops.forEach((o, index) => at.set(o, { block: b, index }));
+    b.params.forEach((p) => paramAt.set(p, b));
+  }
+  const blockOf: BlockOf = (v) => {
+    const d = defs.get(v);
+    return d === undefined ? paramAt.get(v) : at.get(d)?.block;
+  };
+  return [...analyzeLoops(fn, dom).byHeader.values()].some((nl) => {
+    if (nl.selfLoop || nl.latches.length !== 1 || nl.forwardPreds.length !== 1) {
+      return false;
+    }
+    const h = nl.header;
+    let latch = nl.latches[0];
+    const back = successorTo(latch, h);
+    // the empty latches the fold splices out, each standing for the block it is spliced into
+    const folded = new Set<Block>([h]);
+    for (;;) {
+      const latchPreds = preds.get(latch) ?? [];
+      if (
+        latch.ops.length !== 1 ||
+        latch.ops[0].opcode !== 'br' ||
+        latch.params.length > 0 ||
+        latchPreds.length !== 1 ||
+        folded.has(latchPreds[0])
+      ) {
+        break;
+      }
+      folded.add(latch);
+      latch = latchPreds[0];
+    }
+    const { g, pre } = guardAndPreheaderOf(nl.forwardPreds[0], preds);
+    const into = nl.forwardPreds[0];
+    const gterm = g.ops[g.ops.length - 1];
+    const lterm = latch.ops[latch.ops.length - 1];
+    const initEdge = successorTo(into, h);
+    if (
+      gterm.opcode !== 'cond_br' ||
+      lterm.opcode !== 'cond_br' ||
+      latch === h ||
+      initEdge === undefined ||
+      back === undefined
+    ) {
+      return false;
+    }
+    const cond = lterm.operands[0];
+    // a latch param is read as closed: the pre-structure folds may retire it (raise/unpre.ts
+    // recomputes it in the latch from what its in-edges read), and one they keep is refused by the
+    // structuring's `latch-params`, an over-reading in the safe direction
+    const latchParams = new Set<Value>(latch.params);
+    const closedBlockOf: BlockOf = (v) => (latchParams.has(v) ? undefined : blockOf(v));
+    return (
+      readsOnlyLatchAndHeader(
+        cond,
+        { defs, blockOf: closedBlockOf, body: nl.body, header: h, latch },
+        new Set(back.args),
+      ) &&
+      guardIsTestAtEntry({
+        defs,
+        g,
+        pre,
+        header: h,
+        latch,
+        initEdge,
+        back,
+        cond,
+        contIsTaken: folded.has(lterm.successors[0].block),
+        placeOf: (o) => at.get(o),
+      })
+    );
+  });
+}
+
 /** THE COPY BUDGET: how many times one structuring may enter a region, per block of the function,
  *  before `structure()` stops it. A region both arms of an `if` reach with no join between them is
  *  written into each arm, and a chain of such `if`s doubles it per link — sub_0800D188 entered
@@ -415,6 +609,7 @@ function assertDefaultAccepts(
     jumpToSharedCases: false,
     spellCountedLoopsFor: false,
     stepSecondCounters: false,
+    readGuardedLoopsAsFor: false,
     adoptLoopInitNames: false,
   };
   if (memo === undefined) {
@@ -815,6 +1010,7 @@ function structureLadder(
           onCaseCopied: hooks.onCaseCopied && hold(hooks.onCaseCopied),
           onForOffered: hooks.onForOffered && hold(hooks.onForOffered),
           onForStepsOffered: hooks.onForStepsOffered && hold(hooks.onForStepsOffered),
+          onTopTestOffered: hooks.onTopTestOffered && hold(hooks.onTopTestOffered),
           onLoopInitCopied: hooks.onLoopInitCopied && hold(hooks.onLoopInitCopied),
           onJoinPastReturns: hooks.onJoinPastReturns && hold(hooks.onJoinPastReturns),
         },
@@ -1003,6 +1199,7 @@ function structureRanked(
     jumpToSharedCases = false,
     spellCountedLoopsFor = false,
     stepSecondCounters = false,
+    readGuardedLoopsAsFor = false,
     switchAllowsNeqCase = true,
     switchBoundCase,
     switchArmsFollowLayout = false,
@@ -1252,6 +1449,7 @@ function structureRanked(
     jumpToSharedCases ||
     spellCountedLoopsFor ||
     stepSecondCounters ||
+    readGuardedLoopsAsFor ||
     adoptLoopInitNames ||
     tracked.read('coalesceMergeNames')
   ) {
@@ -1268,6 +1466,7 @@ function structureRanked(
         onCaseCopied: undefined,
         onForOffered: undefined,
         onForStepsOffered: undefined,
+        onTopTestOffered: undefined,
         onLoopInitCopied: undefined,
         onCounterSignRefused: undefined,
         onJoinPastReturns: undefined,
@@ -2009,6 +2208,219 @@ function structureRanked(
         : null;
     return { region, owned };
   };
+  // Each block param's block.
+  const paramBlock = new Map<Value, Block>();
+  for (const blk of fn.blocks) {
+    for (const pv of blk.params) {
+      paramBlock.set(pv, blk);
+    }
+  }
+  const valueBlock: BlockOf = (v) => {
+    const d = defs.get(v);
+    return d === undefined ? paramBlock.get(v) : opBlock.get(d);
+  };
+  const opPlace = (o: Op): { block: Block; index: number } | undefined => {
+    const block = opBlock.get(o);
+    return block === undefined ? undefined : { block, index: opIndex.get(o)! };
+  };
+  // THE LOOP AS A `for`'S SHAPE (the argument is at `forPlanAt`): the guard `g` (or, with no guard,
+  // the header's one way in), a pure preheader `pre` between them where there is one, the one latch,
+  // and the edges the `for` is read from — the init (`pre ?? g` into the header), the back edge, the
+  // latch's way out, and the guard's way out, through a RELAY, a block whose one op jumps to the exit
+  // and that only `g` enters (agbcc's `b .L4 @long jump`), whose `br` is then the guard's edge. Every
+  // reading of the loop as a `for` reads this one shape: `forPlanAt` checks its rules over it, and the
+  // namer below asks it which exit params the `for` leaves in the IV's name. Null where the loop is
+  // not that shape.
+  type ForShape = {
+    latch: Block;
+    initEdge: Successor;
+    back: Successor;
+    latchExit: Successor;
+    guardExit: { pred: Block; succ: Successor } | null;
+  };
+  const forShapeOf = (g: Block, fl: ForeverLoopInfo, pre?: Block): ForShape | null => {
+    const h = fl.header;
+    const exit = fl.exit;
+    const latch = fl.latches.length === 1 ? fl.latches[0] : undefined;
+    const into = pre ?? g; // the header's one way in
+    const gterm = g.ops[g.ops.length - 1];
+    const lterm = latch?.ops[latch.ops.length - 1];
+    // `b`, or the exit where `b` is a relay into it that only `g` enters
+    const relayed = (b: Block): Block => {
+      const t = b.ops[0];
+      const from = preds.get(b) ?? [];
+      return b !== exit &&
+        exit !== null &&
+        b.params.length === 0 &&
+        b.ops.length === 1 &&
+        t.opcode === 'br' &&
+        t.successors[0]?.block === exit &&
+        from.length > 0 &&
+        from.every((p) => p === g)
+        ? exit
+        : b;
+    };
+    const onlyTo = (t: Op | undefined, via: (b: Block) => Block = (b) => b, to: Block = h): boolean =>
+      t?.opcode === 'cond_br' &&
+      t.successors.length === 2 &&
+      t.successors.some((sc) => sc.block === to) &&
+      t.successors.some((sc) => via(sc.block) === exit);
+    const guarded = gterm.opcode === 'cond_br';
+    // A preheader is offered only from a guard, as a `br` into the header.
+    const preTerm = pre?.ops[pre.ops.length - 1];
+    if (
+      exit === null ||
+      latch === undefined ||
+      latch === h ||
+      fl.body.has(g) ||
+      (pre !== undefined && (!guarded || preTerm!.opcode !== 'br' || preTerm!.successors[0]?.block !== h)) ||
+      !(guarded ? onlyTo(gterm, relayed, pre ?? h) : gterm.opcode === 'br' && gterm.successors[0]?.block === h) ||
+      !onlyTo(lterm) ||
+      new Set(preds.get(h) ?? []).size !== 2 ||
+      !(preds.get(h) ?? []).every((p) => p === into || p === latch)
+    ) {
+      return null;
+    }
+    const out = guarded ? gterm.successors.find((sc) => sc.block !== (pre ?? h)) : undefined;
+    return {
+      latch,
+      initEdge: successorTo(into, h)!,
+      back: successorTo(latch, h)!,
+      latchExit: successorTo(latch, exit)!,
+      guardExit:
+        out === undefined
+          ? null
+          : out.block === exit
+            ? { pred: g, succ: out }
+            : { pred: out.block, succ: out.block.ops[0].successors[0] },
+    };
+  };
+  // THE RULES OF `FOR_PLAN_GATES`, read over the loop's shape (`forShapeOf`) from the guard `g` (or
+  // the plain `br` into it) through `pre`. Asked by `forPlanAt`, and by `readsAsTopTested` ahead of the
+  // naming, where no write is anchored yet: it passes `anchored` false, and `forPlanAt` asks the two
+  // anchored rules again when the loop is emitted.
+  const forPlanCandidate = (
+    g: Block,
+    fl: ForeverLoopInfo,
+    shape: ForShape,
+    pre: Block | undefined,
+    anchored: (o: Op) => boolean,
+  ): ForPlanCandidate => {
+    const { latch, back } = shape;
+    const h = fl.header;
+    const lterm = latch.ops[latch.ops.length - 1];
+    // no effect, no memory, no order, no qualifier; a trap is asked on its own (`preheader-traps`)
+    const effectFree = (o: Op): boolean => !effectful(o) && !orderSensitive(o) && !qualified(o);
+    const traps = (o: Op): boolean => opSig(o.opcode)?.traps === true;
+    const backArgs = new Set<Value>(back.args);
+    const loop = { defs, blockOf: valueBlock, body: fl.body, header: h, latch };
+    const closed = (v: Value): boolean => readsOnlyLatchAndHeader(v, loop, backArgs);
+    const cond = lterm.operands[0];
+    const preOps = pre?.ops.slice(0, -1) ?? [];
+    const latchOps = latch.ops.slice(0, -1);
+    return {
+      get preheaderParams() {
+        return (pre?.params.length ?? 0) > 0;
+      },
+      get preheaderSecondWayIn() {
+        return pre !== undefined && !(preds.get(pre) ?? []).every((p) => p === g);
+      },
+      get preheaderEffect() {
+        return preOps.some((o) => !effectFree(o));
+      },
+      get preheaderTraps() {
+        return preOps.some(traps);
+      },
+      get preheaderAnchored() {
+        return preOps.some(anchored);
+      },
+      get latchParams() {
+        return latch.params.length > 0;
+      },
+      get latchEffect() {
+        return latchOps.some((o) => effectful(o) || qualified(o));
+      },
+      get latchNamedOutside() {
+        // every use of a latch op is in the latch, the back edge's args included
+        return latchOps.some(
+          (o) => materialize.has(o) && !o.results.every((r) => (useSitesOf.get(r) ?? []).every((s) => s.blk === latch)),
+        );
+      },
+      get latchAnchored() {
+        return latchOps.some(anchored);
+      },
+      get testReadsBody() {
+        return !closed(cond);
+      },
+      get updateReadsBody() {
+        return !back.args.every((a) => closed(a));
+      },
+    };
+  };
+  // A GUARDED LOOP READ AS ITS `for` (`readGuardedLoopsAsFor`, rank.ts `/top-test`). agbcc, gcc 2.7.2,
+  // KMC and mwcc compile `for (i = lo; i < p->n; i++) { .. }` with a multi-block body to a guard,
+  // the body, and a latch that steps and tests: the bytes a guarded `do-while` compiles to only where
+  // the bound is held outside the test. With the bound read IN the test they differ (kleod
+  // `sub_08014184`: the source's `while` is 0 objdump lines off the target, the same loop as
+  // `if (c) do { .. } while (c);` is 16). The default reads that shape as the `if` and the
+  // `do-while`; this reads it as the `for` `forPlanAt` spells from the same guard and latch, the
+  // guard dropped as the `for`'s own first test. A loop qualifies where the `for`'s shape holds
+  // (`forShapeOf`: the header's one way in is the guard, which branches only to the header and the
+  // exit, and one latch that branches only to the header and the exit) and the guard is the latch's
+  // test read on the entry values (`sameAtEntry`, a load read through only where the guard reads it
+  // with no effect after it, or the latch does). Every other rule of the `for` (the latch's purity,
+  // the test and update read only from the latch, the header's params and the outside, the exit
+  // copies on both edges the test leaves by) is `forPlanAt`'s, asked when the loop is emitted; a
+  // loop routed here that it refuses declines the structuring loud (`topTestedLoops`), never
+  // falling back to a `while (1)` with the guard kept. Single-block self-loops are the guard
+  // fusion's (`loops`), and are not asked.
+  const topTestedLoops = new Map<Block, Block>();
+  const readsAsTopTested = (nl: NaturalLoop, latch: Block, exit: Block): boolean => {
+    if (nl.selfLoop || nl.forwardPreds.length !== 1) {
+      return false;
+    }
+    // the guard, or the guard of a `br` preheader the header's one way in is
+    const { g, pre } = guardAndPreheaderOf(nl.forwardPreds[0], preds);
+    const gterm = g.ops[g.ops.length - 1];
+    const lterm = latch.ops[latch.ops.length - 1];
+    if (gterm.opcode !== 'cond_br' || lterm.opcode !== 'cond_br') {
+      return false;
+    }
+    const fl: ForeverLoopInfo = {
+      header: nl.header,
+      latches: [latch],
+      forwardPreds: nl.forwardPreds,
+      exit,
+      body: nl.body,
+      arms: [],
+      breaks: new Set(),
+      breakArms: [],
+    };
+    const shape = forShapeOf(g, fl, pre);
+    if (
+      shape === null ||
+      shape.guardExit === null ||
+      // the table itself, not `hooks.forPlanGates`: a census reads the loops `forPlanAt` is asked of
+      firstRejection(
+        FOR_PLAN_GATES,
+        forPlanCandidate(g, fl, shape, pre, () => false),
+      ) !== null
+    ) {
+      return false;
+    }
+    return guardIsTestAtEntry({
+      defs,
+      g,
+      pre,
+      header: nl.header,
+      latch,
+      initEdge: shape.initEdge,
+      back: shape.back,
+      cond: lterm.operands[0],
+      contIsTaken: lterm.successors[0].block === nl.header,
+      placeOf: opPlace,
+    });
+  };
   const whileLoops = new Map<Block, WhileLoopInfo>();
   const doWhileLoops = new Map<Block, DoWhileInfo>();
   const copyingReadings = new Map<Block, () => void>();
@@ -2160,6 +2572,16 @@ function structureRanked(
       continue;
     }
     const { arms, breaks, breakArms, copiesEffect, shared } = read;
+    // A GUARDED LOOP READ AS ITS `for`, left to `while (1)` for `forPlanAt` to spell. Asked only where
+    // the option or its OFF witness reads the answer: rank.ts installs the witness only on a target
+    // and a function `/top-test` is enumerated for
+    const topTested =
+      kind === 'dowhile' &&
+      (readGuardedLoopsAsFor || hooks.onTopTestOffered !== undefined) &&
+      readsAsTopTested(nl, latch, exit);
+    if (topTested && !readGuardedLoopsAsFor) {
+      hooks.onTopTestOffered?.();
+    }
 
     const reading =
       kind === 'while'
@@ -2189,7 +2611,9 @@ function structureRanked(
       reading();
     };
     // a self-loop has no edge out but its exit, so `plain` is never null for a guarded one
-    if (copiesEffect && (shared || loopTailCopy.last)) {
+    if (topTested && readGuardedLoopsAsFor) {
+      topTestedLoops.set(h, exit);
+    } else if (copiesEffect && (shared || loopTailCopy.last)) {
       retCopyingReadings.set(h, commit);
     } else if (plain === null) {
       copyingReadings.set(h, commit);
@@ -2349,8 +2773,11 @@ function structureRanked(
     // On the outward rung every exit is tried first with no two-level exit of the loop's own, so
     // a `goto` out of both loops whose code is laid out ahead of the code after the loop is not
     // read as the exit with the loop's other way out as a second flag the asm does not hold.
+    // a guarded loop read as its `for` (`topTestedLoops`) leaves by its latch's exit, the one its
+    // `do-while` reading took, and only by it
+    const latchExit = topTestedLoops.get(nl.header);
     for (const ownFlag of outward ? [false, true] : [true]) {
-      for (const exit of targets) {
+      for (const exit of latchExit === undefined ? targets : [latchExit]) {
         const shape = fitAt(exit, asked, ownFlag);
         if (shape !== null) {
           return pastFirst(exit, shape, ownFlag);
@@ -2589,12 +3016,6 @@ function structureRanked(
   // writes `name = name` once the two share the name, so it stores nothing to clobber and
   // relocating it reaches nowhere. That predecessor is a loop's own accumulator update, and
   // without the exception the rule calls a value a clobber of itself.
-  const paramBlock = new Map<Value, Block>();
-  for (const blk of fn.blocks) {
-    for (const pv of blk.params) {
-      paramBlock.set(pv, blk);
-    }
-  }
   // AND THE NAME MUST BE EXACTLY AS WIDE AS `p`. Every edge into `B` copies its argument into
   // `name`, which is a C assignment through `name`'s declaration, and the name's type is fixed by
   // its FIRST claimant — so a width mismatch loses a truncation in one direction or the other:
@@ -3134,78 +3555,6 @@ function structureRanked(
     // exclusion seeded with enclosing-loop names → never coalesce onto them
     seedLoopParams(l.header, l.forwardPreds, l.backArgs, enclosingNames(l));
   }
-  // THE LOOP AS A `for`'S SHAPE (the argument is at `forPlanAt`): the guard `g` (or, with no guard,
-  // the header's one way in), a pure preheader `pre` between them where there is one, the one latch,
-  // and the edges the `for` is read from — the init (`pre ?? g` into the header), the back edge, the
-  // latch's way out, and the guard's way out, through a RELAY, a block whose one op jumps to the exit
-  // and that only `g` enters (agbcc's `b .L4 @long jump`), whose `br` is then the guard's edge. Every
-  // reading of the loop as a `for` reads this one shape: `forPlanAt` checks its rules over it, and the
-  // namer below asks it which exit params the `for` leaves in the IV's name. Null where the loop is
-  // not that shape.
-  type ForShape = {
-    latch: Block;
-    initEdge: Successor;
-    back: Successor;
-    latchExit: Successor;
-    guardExit: { pred: Block; succ: Successor } | null;
-  };
-  const forShapeOf = (g: Block, fl: ForeverLoopInfo, pre?: Block): ForShape | null => {
-    const h = fl.header;
-    const exit = fl.exit;
-    const latch = fl.latches.length === 1 ? fl.latches[0] : undefined;
-    const into = pre ?? g; // the header's one way in
-    const gterm = g.ops[g.ops.length - 1];
-    const lterm = latch?.ops[latch.ops.length - 1];
-    // `b`, or the exit where `b` is a relay into it that only `g` enters
-    const relayed = (b: Block): Block => {
-      const t = b.ops[0];
-      const from = preds.get(b) ?? [];
-      return b !== exit &&
-        exit !== null &&
-        b.params.length === 0 &&
-        b.ops.length === 1 &&
-        t.opcode === 'br' &&
-        t.successors[0]?.block === exit &&
-        from.length > 0 &&
-        from.every((p) => p === g)
-        ? exit
-        : b;
-    };
-    const onlyTo = (t: Op | undefined, via: (b: Block) => Block = (b) => b, to: Block = h): boolean =>
-      t?.opcode === 'cond_br' &&
-      t.successors.length === 2 &&
-      t.successors.some((sc) => sc.block === to) &&
-      t.successors.some((sc) => via(sc.block) === exit);
-    const guarded = gterm.opcode === 'cond_br';
-    // A preheader is offered only from a guard, as a `br` into the header.
-    const preTerm = pre?.ops[pre.ops.length - 1];
-    if (
-      exit === null ||
-      latch === undefined ||
-      latch === h ||
-      fl.body.has(g) ||
-      (pre !== undefined && (!guarded || preTerm!.opcode !== 'br' || preTerm!.successors[0]?.block !== h)) ||
-      !(guarded ? onlyTo(gterm, relayed, pre ?? h) : gterm.opcode === 'br' && gterm.successors[0]?.block === h) ||
-      !onlyTo(lterm) ||
-      new Set(preds.get(h) ?? []).size !== 2 ||
-      !(preds.get(h) ?? []).every((p) => p === into || p === latch)
-    ) {
-      return null;
-    }
-    const out = guarded ? gterm.successors.find((sc) => sc.block !== (pre ?? h)) : undefined;
-    return {
-      latch,
-      initEdge: successorTo(into, h)!,
-      back: successorTo(latch, h)!,
-      latchExit: successorTo(latch, exit)!,
-      guardExit:
-        out === undefined
-          ? null
-          : out.block === exit
-            ? { pred: g, succ: out }
-            : { pred: out.block, succ: out.block.ops[0].successors[0] },
-    };
-  };
   // THE IV'S EXIT (THE LOOP AS A `for`, at `forPlanAt`): in a run that asks a loop's `for`, an exit
   // param the guard's edge (or its relay's) hands the IV's init arg and the latch's edge its update
   // is the IV past the loop — `for (i = lo; ..) { .. } k(i);`. The `for` leaves it in the IV's name
@@ -3218,7 +3567,10 @@ function structureRanked(
   const ivExitCarrier = new Map<Value, Value>();
   for (const fl of foreverLoops.values()) {
     const [into] = fl.forwardPreds;
-    if (fl.forwardPreds.length !== 1 || (!spellCountedLoopsFor && !forRank.asked.has(fl.header))) {
+    if (
+      fl.forwardPreds.length !== 1 ||
+      (!spellCountedLoopsFor && !forRank.asked.has(fl.header) && !topTestedLoops.has(fl.header))
+    ) {
       continue;
     }
     // the guards the structurer offers `forPlanAt` this loop from, as its call sites pass `g` and `pre`
@@ -8276,7 +8628,10 @@ function structureRanked(
   //     the parameter itself): the `for` writes the identity `a0 = a0`, which C prints `for (;`;
   //   • a materialized latch op whose every use is in the latch (`i + 1`, named because the back
   //     edge's copies read it twice): the `for` never renders the latch, so the test and the update
-  //     spell it inline.
+  //     spell it inline. Not one the back edge hands its header param under that param's own name
+  //     (`latch-name-carried`): that slot makes no copy, so no step spells it, and the next trip
+  //     would read the name the latch op wrote nowhere — the bound `p->n` the latch reloads, under
+  //     `/merge-names`.
   // The header's `i << 3` beside `i` (a DERIVED IV) is no reading of this one: raise/unpre.ts's
   // `recomputeDerivedParams` reads that param as the op of `i` it is at every entry, before the
   // structurer runs, so the header carries the IV alone and its test may read the op as it reads any.
@@ -8553,70 +8908,13 @@ function structureRanked(
     const gterm = g.ops[g.ops.length - 1];
     const lterm = latch.ops[latch.ops.length - 1];
     const guarded = gterm.opcode === 'cond_br';
-    // no effect, no memory, no order, no qualifier; a trap is asked on its own (`preheader-traps`)
-    const effectFree = (o: Op): boolean => !effectful(o) && !orderSensitive(o) && !qualified(o);
-    const traps = (o: Op): boolean => opSig(o.opcode)?.traps === true;
-    const backArgs = new Set<Value>(back.args);
-    // `pure`: below a back-edge value the header computes, where only pure ops may be read
-    const closed = (v: Value, pure = false, seen = new Set<Value>()): boolean => {
-      if (seen.has(v)) {
-        return true;
-      }
-      seen.add(v);
-      const d = defs.get(v);
-      const at = d === undefined ? paramBlock.get(v) : opBlock.get(d);
-      if (at === undefined || !fl.body.has(at) || (d === undefined && at === h)) {
-        return true;
-      }
-      if (d === undefined || (pure && (effectful(d) || orderSensitive(d)))) {
-        return false;
-      }
-      const inHeader = at === h && (pure || backArgs.has(v)) && !effectful(d) && !orderSensitive(d);
-      return (at === latch || inHeader) && d.operands.every((o) => closed(o, pure || inHeader, seen));
-    };
     const cond = lterm.operands[0];
     const preOps = pre?.ops.slice(0, -1) ?? [];
-    const latchOps = latch.ops.slice(0, -1);
     if (
-      firstRejection(hooks.forPlanGates ?? FOR_PLAN_GATES, {
-        get preheaderParams() {
-          return (pre?.params.length ?? 0) > 0;
-        },
-        get preheaderSecondWayIn() {
-          return pre !== undefined && !(preds.get(pre) ?? []).every((p) => p === g);
-        },
-        get preheaderEffect() {
-          return preOps.some((o) => !effectFree(o));
-        },
-        get preheaderTraps() {
-          return preOps.some(traps);
-        },
-        get preheaderAnchored() {
-          return preOps.some((o) => anchoredAt.has(o));
-        },
-        get latchParams() {
-          return latch.params.length > 0;
-        },
-        get latchEffect() {
-          return latchOps.some((o) => effectful(o) || qualified(o));
-        },
-        get latchNamedOutside() {
-          // every use of a latch op is in the latch, the back edge's args included
-          return latchOps.some(
-            (o) =>
-              materialize.has(o) && !o.results.every((r) => (useSitesOf.get(r) ?? []).every((s) => s.blk === latch)),
-          );
-        },
-        get latchAnchored() {
-          return latchOps.some((o) => anchoredAt.has(o));
-        },
-        get testReadsBody() {
-          return !closed(cond);
-        },
-        get updateReadsBody() {
-          return !back.args.every((a) => closed(a));
-        },
-      }) !== null
+      firstRejection(
+        hooks.forPlanGates ?? FOR_PLAN_GATES,
+        forPlanCandidate(g, fl, shape, pre, (o) => anchoredAt.has(o)),
+      ) !== null
     ) {
       return null;
     }
@@ -8626,7 +8924,7 @@ function structureRanked(
     // checks read the update's and the init's copies, whose spelling can push a gap or refuse; read
     // for a loop that is only being offered, that is undone, so the structuring that reports it keeps
     // exactly the outcome it had before it asked.
-    const offered = !spellCountedLoopsFor && !forRank.asked.has(h);
+    const offered = !spellCountedLoopsFor && !forRank.asked.has(h) && !topTestedLoops.has(h);
     // A SIBLING'S STRIDE: a header param that holds G of the counter at every entry (raise/unpre.ts
     // `strideDerivedParams`) is no copy of the `for`'s; its reads are G of the counter (see above)
     const strides = strideDerivedParams(defs, h, initEdge, back, (v) => {
@@ -8783,14 +9081,6 @@ function structureRanked(
     const entryVals = new Map<Value, Value>();
     h.params.forEach((p, i) => entryVals.set(p, initEdge.args[i] as Value));
     h.params.forEach((_, i) => entryVals.set(back.args[i] as Value, initEdge.args[i] as Value));
-    const atTest = (v: Value): boolean => {
-      const d = defs.get(v);
-      if (d === undefined || !orderSensitive(d)) {
-        return true;
-      }
-      const at = opBlock.get(d);
-      return at === latch || (at === g && !g.ops.slice(opIndex.get(d)! + 1).some(effectful));
-    };
     const contIsTaken = lterm.successors[0].block === h;
     // the test on the entry values, where it folds: each leaf a constant, each op one `evalIntPair` reads
     const atEntry = (v0: Value): number | null => {
@@ -8890,8 +9180,19 @@ function structureRanked(
       }
       try {
         if (guarded) {
-          const enterIsTaken = gterm.successors[0].block === (pre ?? h);
-          return !sameAtEntry(t.cond, gterm.operands[0], entryVals, enterIsTaken !== t.contIsTaken, atTest);
+          return !guardIsTestAtEntry({
+            defs,
+            g,
+            pre,
+            header: h,
+            latch,
+            initEdge,
+            back,
+            cond: t.cond,
+            contIsTaken: t.contIsTaken,
+            placeOf: opPlace,
+            withHeaderParams: true,
+          });
         }
         const first = atEntry(t.cond);
         return first === null || (first !== 0) !== t.contIsTaken;
@@ -8982,6 +9283,18 @@ function structureRanked(
         get strideLeafReread() {
           return strides.some((sd) => !sd.leaves.every(rereadable));
         },
+        get latchNameCarried() {
+          return h.params.some((p, i) => {
+            const d = defs.get(back.args[i] as Value);
+            return (
+              keep(i) &&
+              d !== undefined &&
+              opBlock.get(d) === latch &&
+              varName.has(p) &&
+              varName.get(back.args[i] as Value) === varName.get(p)
+            );
+          });
+        },
         get testReadsUpdate() {
           return clobbered(cond);
         },
@@ -9008,7 +9321,7 @@ function structureRanked(
     // default reports it as `onForStepsOffered`: rank.ts records a `/for-continue` it skipped as the
     // default's tree with the default's witnesses, and `/for-continue/for-steps` is structured only
     // where that set holds `/for-steps`' witness (`/for-steps` is enumerated only beside it).
-    const stepsUnasked = stepOrder.length > 1 && !stepSecondCounters && !forRank.asked.has(h);
+    const stepsUnasked = stepOrder.length > 1 && !stepSecondCounters && !forRank.asked.has(h) && !topTestedLoops.has(h);
     if (offered) {
       if (stepsUnasked) {
         hooks.onForStepsOffered?.();
@@ -9075,6 +9388,13 @@ function structureRanked(
     };
   };
   const emitForever = (fl: ForeverLoopInfo, stop: Block | null, asFor?: ForPlan): Stmt[] => {
+    // a guarded loop routed here to be read as its `for` (`topTestedLoops`) that `forPlanAt` refused
+    if (asFor === undefined && topTestedLoops.has(fl.header)) {
+      throw new StructureError(
+        `cannot structure '${fn.name}': the guarded loop at block #${fn.blocks.indexOf(fl.header)} ` +
+          'is read as a `for` its guard and latch do not spell',
+      );
+    }
     // an outward exit is handed out to the loop this one sits in, which must be the enclosing loop
     // that took it (`handed`); in a case body opened in it, through that one switch
     // (`handedThroughSwitch`), never through a switch in a switch. Only the switch-in-switch test

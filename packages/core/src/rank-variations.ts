@@ -55,6 +55,7 @@ import {
 import {
   edgeCopyOrdersDiffer,
   hasClobberedCopyRead,
+  hasGuardedMultiBlockLoop,
   hasParamRootedMerge,
   hasSecondCounterLoop,
 } from './structure/structure';
@@ -106,7 +107,8 @@ export interface StructureVariation {
     | 'forContinue'
     | 'forSteps'
     | 'caseGoto'
-    | 'loopInArg';
+    | 'loopInArg'
+    | 'topTest';
   name: VariationName;
   options: (on: boolean) => Parameters<typeof structureChecked>[1];
   /** The READ-TRACKED variations: this one is the tracked option named here
@@ -116,7 +118,13 @@ export interface StructureVariation {
   tracked?: TrackedOption;
   sharedGate?: (sharedLift: Fn, defs: Map<Value, Op>) => boolean;
   perLiftGate?: (fn: Fn) => boolean;
-  offWitness?: 'onTailFallerKept' | 'onForOffered' | 'onForStepsOffered' | 'onCaseCopied' | 'onLoopInitCopied';
+  offWitness?:
+    | 'onTailFallerKept'
+    | 'onForOffered'
+    | 'onForStepsOffered'
+    | 'onCaseCopied'
+    | 'onLoopInitCopied'
+    | 'onTopTestOffered';
   beside?: StructureVariation['flag'];
   strip: boolean;
 }
@@ -566,6 +574,42 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
     name: 'loop-in-arg',
     options: (on) => ({ adoptLoopInitNames: on }),
     offWitness: 'onLoopInitCopied',
+    strip: true,
+  },
+  // `/top-test` — A GUARDED MULTI-BLOCK LOOP AS THE `for` ITS GUARD AND LATCH ARE (structure.ts
+  // `readGuardedLoopsAsFor`, `readsAsTopTested`, `forPlanAt`). The default reads a guard into a loop
+  // whose test sits at its latch as `if (c) { do { .. } while (c); }`; on a compiler where a
+  // top-tested loop compiles to other code than that (`topTestedLoopsDiffer`: agbcc, gcc 2.7.2, KMC,
+  // mwcc, and not IDO, which compiles every probed pair alike), this reads the guard as the `for`'s
+  // own first test and spells `for (i = init; c; i++)`. Neither wins everywhere: kleod's
+  // `sub_08014184` recompiles from the `while` its source wrote (16 objdump lines off as the guarded
+  // `do-while`), while pokeemerald's `StringLength` and many synthetic rows match from the
+  // `do-while`. So the differ referees it per row.
+  //
+  // Two siblings answer the same `do`-`while`-or-`for` question. `/for-read` (l3/forread.ts) reads an
+  // unguarded `do`-`while` whose first test folds on literals as a `for`, a tree respell. raise/reroll.ts
+  // `restoreTopTest` (with `entryGuard`) top-tests a loop where agbcc's peeled copy of the exit test
+  // says the source tested at the top, a decided rewrite. Here no peel says which the source wrote, so
+  // it is ranked. It is a structure variation, not a respell, because the `for` `forPlanAt` spells
+  // reads a stride as G of the counter (A SIBLING'S STRIDE): `sub_08014184`'s winner walks
+  // `v0 += 12` as `i * 12`, which the default tree's second variable keeps out of a respell's reach.
+  //
+  // Gated on the target (the `top-test` token's target gate, `topTestedLoopsDiffer`) and on the
+  // shared lift holding a multi-block loop with a guard and a bottom test at all
+  // (`hasGuardedMultiBlockLoop`), so a function without one carries no `/top-test` setting: a
+  // setting the witness skips is still held in the cross, and a skipped twin of every setting ran
+  // `kleod:PauseMenuScreenHandler:agbcc`'s enumeration, at the heap's edge, out of heap. Past those,
+  // gated EXACTLY, by its OFF sibling's structuring (`offWitness`): the option changes only a loop
+  // `readsAsTopTested` admits, and the OFF sibling reports meeting one (`onTopTestOffered`). A loop
+  // it admits that `forPlanAt` then refuses declines the setting loud. In the strip closure, and
+  // reset by `assertDefaultAccepts`: the `while (1)` reading it hands the loop to can structure a
+  // function the default refuses.
+  {
+    flag: 'topTest',
+    name: 'top-test',
+    options: (on) => ({ readGuardedLoopsAsFor: on }),
+    sharedGate: (sharedLift) => hasGuardedMultiBlockLoop(sharedLift),
+    offWitness: 'onTopTestOffered',
     strip: true,
   },
 ];

@@ -106,6 +106,7 @@ const TOKENS = [
   { name: 'for-steps', variationKind: 'structure' },
   { name: 'case-goto', variationKind: 'structure' },
   { name: 'loop-in-arg', variationKind: 'structure' },
+  { name: 'top-test', variationKind: 'structure', target: { behavior: 'topTestedLoopsDiffer', declared: true } },
   // respell: the structured tree rewritten
   { name: 'unmerge', variationKind: 'respell' },
   { name: 'case-end-goto', variationKind: 'respell' },

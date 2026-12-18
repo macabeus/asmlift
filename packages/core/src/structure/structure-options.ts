@@ -103,6 +103,13 @@ export interface StructureOptions extends ArithCompilerFacts {
    *  takes its second counter either way, since its `while (1)` declined. Inert without
    *  `spellCountedLoopsFor`. */
   stepSecondCounters?: boolean;
+  /** Read a MULTI-BLOCK bottom-tested loop entered through a distinct guard that is its own test on
+   *  the entry values (`if (c) do { .. } while (c);`) as the counted `for` its guard and latch are
+   *  (`forPlanAt`), where the default keeps the guard as an `if` around a `do-while`. rank.ts's
+   *  `/top-test` variation. A loop it routes that `forPlanAt` then refuses declines the structuring
+   *  loud. Inert where no loop has that shape. Which compilers it is offered on is rank.ts's question
+   *  (the `top-test` token's target gate, `topTestedLoopsDiffer`), not the structurer's. */
+  readGuardedLoopsAsFor?: boolean;
   // Comparison-tree switch recovery: treat an `x != K` test as a case (the EQUAL side is a case
   // body). GCC freely uses `!=`; IDO prefers `==`/`<`. A compiler behavior, not an `arch ==`
   // branch — default true (permissive; the decline path keeps it sound either way).
@@ -558,6 +565,13 @@ export interface StructureHooks {
    *  that never fires this builds the same tree as the same options with it on, so rank.ts skips
    *  `/for-steps` on its sibling. Not fired by `assertDefaultAccepts`' structuring. */
   onForStepsOffered?: () => void;
+  /** Fired each time a multi-block loop the default spells `if (c) do { .. } while (c);` has the
+   *  shape `readGuardedLoopsAsFor` reads as a `for` (one guard into the header, its test the latch's
+   *  test on the entry values): the one place that option changes what the structurer reads. Its
+   *  presence is what asks the question with the option off. A structuring with it off that never
+   *  fires this builds the same tree as the same options with it on, so rank.ts skips `/top-test` on
+   *  its sibling. Not fired by `assertDefaultAccepts`' structuring. */
+  onTopTestOffered?: () => void;
   /** Fired each time a loop header's parameter could take the name of the value one of its entry
    *  edges carries (`canTakeName`), and takes a fresh name instead because neither
    *  `coalesceLoopInit` nor `adoptLoopInitNames` is on: the one place `adoptLoopInitNames` changes

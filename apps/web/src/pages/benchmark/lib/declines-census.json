@@ -1,7 +1,7 @@
 {
   "generatedBy": "pnpm regen:declines-census (scripts/regen-decline-census.ts) — do not hand-edit",
-  "distinctMessages": 410,
-  "residueTotal": 174,
+  "distinctMessages": 411,
+  "residueTotal": 175,
   "residueByFile": [
     {
       "file": "frontend/thumb.ts",
@@ -90,6 +90,36 @@
       ]
     },
     {
+      "file": "structure/structure.ts",
+      "count": 24,
+      "messages": [
+        "'X' is declared a C++ reference, and no spelling names the cell the assembly accesses",
+        "X unresolvable value(s) in 'X' — X",
+        "a X X moves a X, and its spelling here is no X: C would convert it",
+        "a struct local's bytes stored into an element of 'X' by a row subscript have no cast cell to spell",
+        "cannot structure 'X': X",
+        "cannot structure 'X': a '&&'/'||' would guard a read of the volatile object 'X', and which side of the branch the asm read it on is not recoverable",
+        "cannot structure 'X': a X X that must stay volatile is reached through a pointer with no type to put the qualifier on",
+        "cannot structure 'X': a loop latch reads an inner loop's value whose name was rewritten after the inner loop, and re-deriving it reads a name the inner loop wrote",
+        "cannot structure 'X': a nested loop reaches the latch or the exit of the \\`for\\` around it (block #X), which \\`continue\\` or \\`break\\` would bind to the nested loop",
+        "cannot structure 'X': a post-loop value inlines a 'X' from inside the loop, which would move that effect out of it",
+        "cannot structure 'X': a pre-update exit copy has no position in the loop body it belongs to",
+        "cannot structure 'X': a pre-update exit copy sunk into a loop body writes 'X' ahead of an edge whose undefined argument's copy was dropped as carrying nothing",
+        "cannot structure 'X': a pre-update exit copy would rebuild a computed value inside a loop nested in another loop's post-loop naming",
+        "cannot structure 'X': block #X is written X times, past the copy budget of X region entries",
+        "cannot structure 'X': seeding the zero-trip value would overwrite a value the loop initialisation reads",
+        "cannot structure 'X': the \\`for\\` at block #X lost its update or its init copy",
+        "cannot structure 'X': the bottom test may evaluate an effect behind a '&&'/'||' that the asm ran on every iteration",
+        "cannot structure 'X': the calls to 'X', which nothing declares, hand it a float beside words of different types, and one declaration fitted to them cannot serve them all",
+        "cannot structure 'X': the code after a while (1) reads an inner loop's value whose name was rewritten after the inner loop, and re-deriving it reads a name the inner loop wrote",
+        "cannot structure 'X': the do-while test does not spell 'X' exactly once, so its update has no place inside the test",
+        "cannot structure 'X': the guarded loop at block #X is read as a `for` its guard and latch do not spell",
+        "cannot structure 'X': the kept guard's condition reads a name the loop initialisation overwrites",
+        "cannot structure 'X': the merge copy into 'X' was suppressed from its edge for a def-site anchor that no rendered position emitted",
+        "cannot structure 'X': unsupported terminator 'X' in block #X (only ret / br / cond_br / switch_br are structured today)"
+      ]
+    },
+    {
       "file": "frontend/ppc.ts",
       "count": 23,
       "messages": [
@@ -116,35 +146,6 @@
         "cannot lift 'X': the 'X' at 0xX leaves the function for 'X' — a tail call is not modelled",
         "cannot lift 'X': the X reads the link register the X overwrote on some path, with no 'mtlr' since — the return address is lost there",
         "cannot lift 'X': the store to 'X' at 0xX is not the link register's save — X"
-      ]
-    },
-    {
-      "file": "structure/structure.ts",
-      "count": 23,
-      "messages": [
-        "'X' is declared a C++ reference, and no spelling names the cell the assembly accesses",
-        "X unresolvable value(s) in 'X' — X",
-        "a X X moves a X, and its spelling here is no X: C would convert it",
-        "a struct local's bytes stored into an element of 'X' by a row subscript have no cast cell to spell",
-        "cannot structure 'X': X",
-        "cannot structure 'X': a '&&'/'||' would guard a read of the volatile object 'X', and which side of the branch the asm read it on is not recoverable",
-        "cannot structure 'X': a X X that must stay volatile is reached through a pointer with no type to put the qualifier on",
-        "cannot structure 'X': a loop latch reads an inner loop's value whose name was rewritten after the inner loop, and re-deriving it reads a name the inner loop wrote",
-        "cannot structure 'X': a nested loop reaches the latch or the exit of the \\`for\\` around it (block #X), which \\`continue\\` or \\`break\\` would bind to the nested loop",
-        "cannot structure 'X': a post-loop value inlines a 'X' from inside the loop, which would move that effect out of it",
-        "cannot structure 'X': a pre-update exit copy has no position in the loop body it belongs to",
-        "cannot structure 'X': a pre-update exit copy sunk into a loop body writes 'X' ahead of an edge whose undefined argument's copy was dropped as carrying nothing",
-        "cannot structure 'X': a pre-update exit copy would rebuild a computed value inside a loop nested in another loop's post-loop naming",
-        "cannot structure 'X': block #X is written X times, past the copy budget of X region entries",
-        "cannot structure 'X': seeding the zero-trip value would overwrite a value the loop initialisation reads",
-        "cannot structure 'X': the \\`for\\` at block #X lost its update or its init copy",
-        "cannot structure 'X': the bottom test may evaluate an effect behind a '&&'/'||' that the asm ran on every iteration",
-        "cannot structure 'X': the calls to 'X', which nothing declares, hand it a float beside words of different types, and one declaration fitted to them cannot serve them all",
-        "cannot structure 'X': the code after a while (1) reads an inner loop's value whose name was rewritten after the inner loop, and re-deriving it reads a name the inner loop wrote",
-        "cannot structure 'X': the do-while test does not spell 'X' exactly once, so its update has no place inside the test",
-        "cannot structure 'X': the kept guard's condition reads a name the loop initialisation overwrites",
-        "cannot structure 'X': the merge copy into 'X' was suppressed from its edge for a def-site anchor that no rendered position emitted",
-        "cannot structure 'X': unsupported terminator 'X' in block #X (only ret / br / cond_br / switch_br are structured today)"
       ]
     },
     {
