@@ -240,7 +240,7 @@ export interface ForPlanCandidate {
   readonly preheaderTraps: boolean;
   /** a preheader op is a def-site anchored write (`anchorConstCopies`) */
   readonly preheaderAnchored: boolean;
-  /** an edge into the latch carries a copy */
+  /** an edge into the latch carries a copy, on a loop not read as its guard's `for` */
   readonly latchParams: boolean;
   /** a latch op has an effect or a qualified access */
   readonly latchEffect: boolean;
@@ -304,6 +304,8 @@ export const FOR_PLAN_GATES: readonly Gate<ForPlanCandidate>[] = [
   {
     // DEFENSIVE: a latch param is read only by the latch's own ops, so by the test or the update,
     // which `test-reads-body` and `update-reads-body` refuse as a body value; one nothing reads is dead.
+    // Not asked of a guarded loop read as its `for` (`joinsAtLatch`, structure.ts A JOIN AT THE
+    // LATCH), whose arms write the params on their way in, and whose test and update read them.
     id: 'latch-params',
     why: 'the latch is never rendered, so a copy into it would never be written (defensive)',
     sound: false,
