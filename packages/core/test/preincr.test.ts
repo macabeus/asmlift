@@ -216,7 +216,7 @@ describe('refuses', () => {
     );
   });
 
-  // agbcc, gcc 2.7.2 and KMC gcc read a volatile cell back after the store of `--cell`
+  // `--cell` over a volatile cell reads it 3 times on agbcc and twice on gcc 2.7.2 and KMC gcc; the asm read it once
   test('a cell under a volatile cast is not folded', () => {
     const vol = cell(false, { k: 'cast', to: T.ptr(T.u(8)), e: v('a0'), volatile: true });
     refusedBy(fn(tested(vol)), 'cell-not-volatile');

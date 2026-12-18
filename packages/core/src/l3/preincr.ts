@@ -180,7 +180,7 @@ export const PREINCR_GATES: readonly Gate<PreIncrSite>[] = [
   },
   {
     id: 'cell-not-volatile',
-    why: 'agbcc, gcc 2.7.2 and KMC gcc read a volatile cell more than once for `--lv`, the asm once',
+    why: 'agbcc and both gcc 2.7.2 builds read a volatile cell more than once for `--lv`, the asm once',
     sound: true,
     guardedBy: 'preincr.test.ts: a cell under a volatile cast is not folded',
     rejects: (s) => s.cellVolatile,
