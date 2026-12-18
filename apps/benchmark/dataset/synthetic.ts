@@ -26569,6 +26569,29 @@ export const SYNTHETIC: SynthSpec[] = [
       k: { params: 1, returnsVoid: true },
     },
   })),
+  // A COUNTED LOOP WHOSE BODY JOINS AT ITS LATCH, ITS COUNT AND SKIP DECLARED u16 (sa3
+  // `VramGetTotalAllocatedTiles`'s loop): `/top-test` reads the guarded loop whose latch takes the
+  // `if` join's copies as the `for` with the bound reread in its test, and `/narrow-range` spells the
+  // skip `gTlA[i] + 65535 + i`, the association gcc 2.x's folder builds the machine's
+  // `gTlA[i] + (i + 65535)` from once `i` is narrow (l3/narrowdecl.ts `keepAddendAssociation`).
+  // Measured with `pnpm bench fan`: a match on agbcc from unsigned/reread-globals/top-test/
+  // scopebase/narrow-range; the swapped spelling is the target's object on gcc 2.7.2 and KMC too
+  // (compiled by hand), where the row still misses on other gaps (19/29, 18/26); mwcc (14/22) and
+  // IDO (4/26) are the controls whose compilers build the two associations as written or alike.
+  // s32 twins of the loop (`tlj_for`/`tlj_dow`) matched nowhere either way, so they are not rows.
+  ...[
+    {
+      sym: 'tlj_skip',
+      body: 'u16 tlj_skip(void) { u16 i; u16 c; c = 0; for (i = 0; i < gTlN >> 2; i++) { if (gTlA[i] != 0) { c += gTlA[i]; i = gTlA[i] - 1 + i; } } return c; }',
+    },
+  ].map(({ sym, body }): SynthSpec => ({
+    sym,
+    src: `${TOP_TEST_DECLS}\nextern u16 gTlN; extern u16 gTlA[];\n${body}`,
+    features: ['branch'],
+    toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc', 'mwcc_242_81', 'ido7.1'],
+    ctx: `${body.slice(0, body.indexOf(' {'))};`,
+    proto: { [sym]: {} },
+  })),
 ];
 
 // ── C++ (mwcc `.cp` frontend, PPC only) ───────────────────────────────────────────────────
