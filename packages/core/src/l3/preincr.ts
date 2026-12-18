@@ -26,9 +26,13 @@
 //
 // KNOWN GAP: a scalar global or a register local is updated by an `assign`, not a `store`
 // (`gH = v0 + -1`), and a site inside a loop is refused (`outside-loops`), so neither is folded.
-// On the scalar probes (agbcc u8, gcc 2.7.2 u16) the default temp spelling compiled identical to the
-// pre-update; in a loop agbcc does tell the two apart (a timer `if (--g[i].t != 0) continue;`), and
-// no row isolates what that costs.
+// The scalar gap HAS a measured cost: on agbcc `extern s8 gB; if (--gB == -1) f1();` compiles to
+// `ldrb`, as do `gB--; if (gB == -1)` and `(gB -= 1) == -1`, and the default temp spelling to
+// `mov r1, #0; ldrsb` — no candidate matches. (On the u8 and u16 scalar probes, agbcc and gcc 2.7.2,
+// the temp spelling compiled identical to the pre-update.) Closing it is a node over any lvalue,
+// and a global written inside an expression is a write every pass that reads a global's writes off
+// its `assign` statements would have to be taught; no row earns that yet. In a loop agbcc does tell
+// the two apart (a timer `if (--g[i].t != 0) continue;`), and no row isolates what that costs.
 //
 // THE SPELLING IS `--lv` OR `(lv -= k)`, NEVER `(lv = lv - k)`: the two compound forms compiled alike
 // on all seven toolchains, and the plain assignment expression did not — IDO 7.1 builds it
