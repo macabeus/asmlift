@@ -1774,6 +1774,11 @@ export interface SpellingBehaviors {
   // generated probes on agbcc and both gcc 2.7.2 builds moved 791 pairs DIFF to MATCH and none
   // MATCH to DIFF. Except a NARROW X: c-typeck shortens `X | C` to X's type, so the folder sees a
   // conversion and leaves the tree as written.
+  // The same fold re-associates a SUM with a constant term, `X + (i + K)` against `(X + K) + i`,
+  // which `/narrow-range` reads where it declares `i` narrow (l3/narrowdecl.ts
+  // `keepAddendAssociation`): COMPILED on agbcc, gcc 2.7.2 and KMC (the synthetic `tlj_skip` loop
+  // builds from `X + K + i` and not from `X + (i + K)`), where mwcc builds each sum as written and
+  // IDO 7.1 the two alike.
   reassociatesConstantOperand?: 'evaluation-order' | 'operand-order';
   // Whether a plain `char` is signed, read where a context declares a global `char` and the lift
   // asks whether a narrow read of it agrees with that declaration (structure.ts

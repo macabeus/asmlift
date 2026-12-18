@@ -499,13 +499,68 @@ function changedTypesStayBits(sfn: SFn, changed: (e: Expr) => boolean, env: Retu
   return ok;
 }
 
+/** What `/narrow-range` reads of the compiler: whether its constant folder re-associates a sum
+ *  with a constant term (target.ts `reassociatesConstantOperand`, the gcc 2.x `associate:` fold). */
+export interface NarrowRangeCells {
+  reassociatesConstantOperand?: 'evaluation-order' | 'operand-order';
+}
+
+/** The largest constant term {@link keepAddendAssociation} moves: the two sums of narrow operands it
+ *  trades then stay inside `int`, so both compute the same value. */
+const ADDEND_BOUND = 0x10000;
+
+/** A NARROWED LOCAL IN A SUM WITH A CONSTANT TERM. The lift prints a sum as the machine built it,
+ *  `x = (u16)(X + (i + K))` of a 32-bit `i`. gcc 2.x's fold-const.c re-associates such a sum
+ *  (`associate:`, through `split_tree`): it builds a source `X + (i + K)` as `(X + K) + i` and a
+ *  source `(X + K) + i` as `X + (i + K)`. Under the narrowing cast of a 32-bit `i`, `convert_to_integer`
+ *  (gcc/convert.c) pushes the truncation into the sum's operands first, and both spellings build the
+ *  machine's sum as printed. Once `/narrow-range` declares `i` and the local written at its own width,
+ *  that truncation is the store's, the operands are the promoted narrow values, and the fold swaps
+ *  the two: the machine's `X + (i + K)` is the source `X + K + i` (sa3 `VramGetTotalAllocatedTiles`,
+ *  `i = gVramHeapState[i] - 1 + i`). So on a compiler whose folder re-associates, a write of a local
+ *  narrowed here whose value is `X + (i + K)`, `i` a local narrowed here to the same type, `X` a
+ *  narrow integer and `K` a constant, is spelled `X + K + i`. Both are sums in `int` of terms under
+ *  2^16 in magnitude (`ADDEND_BOUND`), so they compute the same value, and the same value is stored.
+ *  COMPILED, agbcc -O2: over `X` a `u16` or `u8` element, a `u16` element at another index and a
+ *  `u16` local, the swap builds the 32-bit spelling's sum, and an `s32` `X` builds it as printed (an
+ *  `s32` element or parameter is 2 to 8 lines closer unswapped), so a wide `X` is left as it is.
+ *  gcc 2.7.2 (-O1) and KMC (-O2) build the synthetic `tlj_skip` loop from the swapped spelling and
+ *  not from the printed one; mwcc builds each spelling as written and IDO 7.1 the two alike, which
+ *  is the cell's absence on both. */
+function keepAddendAssociation(sfn: SFn, narrowed: ReadonlyMap<string, Narrowing['to']>): SFn {
+  const env = declaredTypes(sfn);
+  let body = sfn.body;
+  for (const [name, to] of narrowed) {
+    body = rewriteWrites(body, name, (v) => {
+      if (v.k !== 'bin' || v.op !== '+' || v.r.k !== 'bin' || v.r.op !== '+') {
+        return v;
+      }
+      const [x, i, k] = [v.l, v.r.l, v.r.r];
+      const iTo = i.k === 'var' ? narrowed.get(i.name) : undefined;
+      const xType = exprCType(x, env);
+      return k.k === 'const' &&
+        Math.abs(k.value) <= ADDEND_BOUND &&
+        iTo !== undefined &&
+        iTo.width === to.width &&
+        iTo.signed === to.signed &&
+        xType?.kind === 'int' &&
+        xType.width < 32
+        ? { k: 'bin', op: '+', l: { k: 'bin', op: '+', l: x, r: k }, r: i }
+        : v;
+    });
+  }
+  return { ...sfn, body };
+}
+
 /** `/narrow-range`: the tree with every admitted local whose every write stores a value of one
  *  narrow integer type declared at that type, the narrowing casts of its writes dropped, or null
- *  when none is. */
-export function narrowRangeDeclarations(sfn: SFn): SFn | null {
+ *  when none is. On a compiler whose folder re-associates, a sum it narrowed keeps the machine's
+ *  association ({@link keepAddendAssociation}). */
+export function narrowRangeDeclarations(sfn: SFn, cells: NarrowRangeCells = {}): SFn | null {
   const mentions = localMentions(sfn);
   let cur = sfn;
   let any = false;
+  const narrowed = new Map<string, Narrowing['to']>();
   for (const l of sfn.locals) {
     const m = mentions.get(l.name);
     if (!admissible(l, m) || l.type.kind !== 'int') {
@@ -552,6 +607,12 @@ export function narrowRangeDeclarations(sfn: SFn): SFn | null {
     }
     cur = next;
     any = true;
+    if (l.type.width === 32) {
+      narrowed.set(l.name, to);
+    }
+  }
+  if (any && cells.reassociatesConstantOperand !== undefined) {
+    cur = keepAddendAssociation(cur, narrowed);
   }
   return any ? cur : null;
 }

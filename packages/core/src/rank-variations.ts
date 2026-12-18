@@ -31,6 +31,7 @@ import type { Gate } from './l3/gates';
 import type { HoistPlacement } from './l3/hoist';
 import { initFirstGuards } from './l3/initfirst';
 import {
+  type NarrowRangeCells,
   narrowDeclarations,
   narrowLoadDeclarations,
   narrowRangeDeclarations,
@@ -615,8 +616,12 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
   },
 ];
 
+/** What a stacked member reads of the compiler, handed to every member by `applyStacked`: today
+ *  only `/narrow-range`'s (l3/narrowdecl.ts `NarrowRangeCells`). */
+export type StackedCells = NarrowRangeCells;
+
 /** The statement-order/shape members. */
-const STACKED_SHAPES: { name: VariationName; apply: (sfn: SFn) => SFn | null }[] = [
+const STACKED_SHAPES: { name: VariationName; apply: (sfn: SFn, cells?: StackedCells) => SFn | null }[] = [
   { name: 'initfirst', apply: initFirstGuards },
   { name: 'pollguard', apply: pollGuards },
   { name: 'pollread', apply: pollReads },
@@ -629,7 +634,7 @@ const STACKED_SHAPES: { name: VariationName; apply: (sfn: SFn) => SFn | null }[]
  *  is offered (WIDTH_CHOICES). The fourth, `/narrow-range`, takes a local's every write, and runs
  *  last: a local `/narrow-read` also admits (one written several times, every read narrowed) is
  *  narrowed by `/narrow-read` in a subset holding both. */
-const STACKED_WIDTHS: { name: VariationName; apply: (sfn: SFn) => SFn | null }[] = [
+const STACKED_WIDTHS: { name: VariationName; apply: (sfn: SFn, cells?: StackedCells) => SFn | null }[] = [
   { name: 'narrow-decl', apply: narrowDeclarations },
   { name: 'narrow-load', apply: narrowLoadDeclarations },
   { name: 'narrow-read', apply: narrowReadDeclarations },
@@ -695,7 +700,8 @@ export const isShapeReading = (v: string): boolean => SHAPE_READING_NAMES.has(v)
 
 /** The PRE-RESPELL variations (sanctioned in the POLICY note at rank.ts's respell site): a tree
  *  rewrite applied BEFORE the respell set, so the whole set derives from its output instead of
- *  composing onto it. Same record type as STACKED_VARIATIONS above, and deliberately so — the only difference is
+ *  composing onto it. The same record as STACKED_VARIATIONS above but for the compiler cells a
+ *  stacked member is handed (`StackedCells`), which no entry here reads — the only difference is
  *  WHERE it is applied, and that is the whole admission bar.
  *
  *  ADMITTED on one ground: the spelling a row demands needs a downstream respell variation to run on this
@@ -776,7 +782,7 @@ export const isShapeReading = (v: string): boolean => SHAPE_READING_NAMES.has(v)
  *  bench (at most 1.43x, `kleod:sub_0801DE44:agbcc` 70 -> 100); on generated functions with one to
  *  three sites, 1.75x mean and 2.3x max where it fires. Unmeasured on the held-out sets, whose sweep
  *  does not enumerate the fan. */
-export const PRE_RESPELL_VARIATIONS: typeof STACKED_VARIATIONS = [
+export const PRE_RESPELL_VARIATIONS: { name: VariationName; apply: (sfn: SFn) => SFn | null }[] = [
   { name: 'unmerge', apply: unmergeJoins },
   { name: 'case-end-goto', apply: jumpToCaseEnds },
   { name: 'preincr', apply: foldPreIncrements },
@@ -833,6 +839,7 @@ export const applyStacked = (
   subset: readonly (typeof STACKED_VARIATIONS)[number][],
   from: SFn,
   memo?: StackedMemo,
+  cells: StackedCells = {},
 ): { out: SFn; variations: VariationName[] } | null => {
   let cur = from;
   const fired: VariationName[] = [];
@@ -845,7 +852,7 @@ export const applyStacked = (
     let result = byMember?.get(sp.name);
     if (!result) {
       try {
-        result = { out: sp.apply(cur) };
+        result = { out: sp.apply(cur, cells) };
       } catch (e) {
         result = { threw: e };
       }

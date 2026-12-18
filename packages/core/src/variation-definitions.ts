@@ -2448,7 +2448,9 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
     compilerBehavior:
       'agbcc keeps the counter an index under either spelling but allocates the rest differently: in a byte copy ' +
       'against a `u8` bound that is used again after the loop, a `u16` counter has the bound held in one more ' +
-      'callee-saved register and copied before each compare, where a `u32` counter cast at its step compares it in place.',
+      'callee-saved register and copied before each compare, where a `u32` counter cast at its step compares it in place. ' +
+      "gcc 2.x's folder (agbcc, gcc 2.7.2, KMC) re-associates a sum with a constant term once its variable term is narrow, " +
+      'so a narrowed `i = a[i] + (i + K)` is spelled `a[i] + K + i`, the sum the machine holds.',
     offeredWhen: {
       when: "A 32-bit local in no memory, not `v++`-written, every write one narrow type, and not a write-side member's.",
       decidedBy: { symbol: 'narrowRangeDeclarations', file: l3('narrowdecl') },
