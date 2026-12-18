@@ -59,7 +59,10 @@
 //     cell after the store, where the asm the fold reads made one. IDO 7.1 and mwcc read it once,
 //     and lose nothing measured by the refusal. A cell volatile by its DECLARATION alone, spelled
 //     bare (`gV[i]` under a map or context that qualifies `gV`), shows no qualifier here: the
-//     effect count refuses that one, reading the node's cell as read twice (contracts.ts).
+//     effect count refuses that one, reading the node's cell as read twice (contracts.ts). A respell
+//     of the folded tree that would ADD the qualifier — `/volatile` over the pointer local the cell
+//     is addressed through — runs after this gate and outside the effect count, so that variation
+//     vetoes the local itself (l3/volatileptr.ts).
 //   - the site sits in no loop: a loop's moved-store model (contracts.ts `movedWrite`, l3/pollpin.ts)
 //     reads the writes of `store` statements, and this one is inside an expression. A reach limit,
 //     not a semantic one: teaching those two the node's write is what would lift it.

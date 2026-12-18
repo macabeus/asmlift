@@ -257,3 +257,49 @@ describe('a cell the lift reads as volatile', () => {
     expect(threw).toEqual([]);
   });
 });
+
+// A respell that ADDS the qualifier after the fold. `/volatile` (l3/volatileptr.ts) qualifies a
+// pointer local fed a numeric address, here the one the pre-update's cell is addressed through, and
+// agbcc compiles `--v0[1] == 0` over `volatile s32 *v0` with a second `ldr` of the cell after the
+// `str`; the asm reads it once. agbcc -O2 -mthumb-interwork -fhex-asm of
+// `void f(void){ s32 *p = (s32 *)0x4000200; s32 t = p[1] - 1; p[1] = t; if (t == 0) g(); p[2] = 5; }`.
+describe('a pointer a pre-update reads through', () => {
+  const CTX = globalsFromContext('typedef int s32; void g(void); void f(void);', 'c');
+  const F = [
+    '\t.text',
+    '\t.align\t2, 0',
+    '\t.globl\tf',
+    '\t.thumb_func',
+    'f:',
+    '\tpush\t{r4, lr}',
+    '\tldr\tr4, .L4',
+    '\tldr\tr0, [r4, #0x4]',
+    '\tsub\tr0, r0, #0x1',
+    '\tstr\tr0, [r4, #0x4]',
+    '\tcmp\tr0, #0',
+    '\tbne\t.L3\t@cond_branch',
+    '\tbl\tg',
+    '.L3:',
+    '\tmov\tr0, #0x5',
+    '\tstr\tr0, [r4, #0x8]',
+    '\tpop\t{r4}',
+    '\tpop\t{r0}',
+    '\tbx\tr0',
+    '\t.align\t2, 0',
+    '.L4:',
+    '\t.word\t0x4000200',
+  ].join('\n');
+
+  test('is not qualified volatile by a respell of the folded tree', () => {
+    const threw: string[] = [];
+    const cands = enumerateCandidates('f', F, ARMV4T_AGBCC, {
+      contextGlobals: CTX,
+      onEnumerationError: (vs, e) => threw.push(`${vs.join('/')}: ${e}`),
+    });
+    expect(cands.some((c) => c.variations.includes('preincr'))).toBe(true);
+    expect(cands.some((c) => !c.variations.includes('preincr') && c.variations.includes('volatile'))).toBe(true);
+    const qualified = cands.filter((c) => c.variations.includes('preincr') && /volatile/.test(c.source));
+    expect(qualified.map((c) => c.source)).toEqual([]);
+    expect(threw).toEqual([]);
+  });
+});
