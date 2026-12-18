@@ -441,8 +441,8 @@ const latchRecomputed = `fn tr {
 }`;
 
 test('the gate admits every loop the structurer offers', () => {
-  // `hasGuardedMultiBlockLoop` over-approximates `readsAsTopTested`: a fixture the OFF witness fires
-  // on is never gated out
+  // `hasGuardedMultiBlockLoop` admits every fixture `readsAsTopTested` offers: a fixture the OFF
+  // witness fires on is never gated out
   const fixtures = [
     paramBound(),
     paramBound({ exitArg: '%0' }),

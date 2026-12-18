@@ -568,9 +568,9 @@ export interface StructureHooks {
   /** Fired each time a multi-block loop the default spells `if (c) do { .. } while (c);` has the
    *  shape `readGuardedLoopsAsFor` reads as a `for` (one guard into the header, its test the latch's
    *  test on the entry values): the one place that option changes what the structurer reads. Its
-   *  presence is what asks the question with the option off. A structuring with it off that never fires this builds the same tree as
-   *  the same options with it on, so rank.ts skips `/top-test` on its sibling. Not fired by
-   *  `assertDefaultAccepts`' structuring. */
+   *  presence is what asks the question with the option off. A structuring with it off that never
+   *  fires this builds the same tree as the same options with it on, so rank.ts skips `/top-test` on
+   *  its sibling. Not fired by `assertDefaultAccepts`' structuring. */
   onTopTestOffered?: () => void;
   /** Fired each time a loop header's parameter could take the name of the value one of its entry
    *  edges carries (`canTakeName`), and takes a fresh name instead because neither

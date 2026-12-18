@@ -583,8 +583,8 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
   // mwcc, and not IDO, which compiles every probed pair alike), this reads the guard as the `for`'s
   // own first test and spells `for (i = init; c; i++)`. Neither wins everywhere: kleod's
   // `sub_08014184` recompiles from the `while` its source wrote (16 objdump lines off as the guarded
-  // `do-while`), while pokeemerald's `StringLength` and 55 synthetic rows match from the `do-while`.
-  // So the differ referees it per row.
+  // `do-while`), while pokeemerald's `StringLength` and many synthetic rows match from the
+  // `do-while`. So the differ referees it per row.
   //
   // Two siblings answer the same `do`-`while`-or-`for` question. `/for-read` (l3/forread.ts) reads an
   // unguarded `do`-`while` whose first test folds on literals as a `for`, a tree respell. raise/reroll.ts
@@ -596,14 +596,14 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
   //
   // Gated on the target (the `top-test` token's target gate, `topTestedLoopsDiffer`) and on the
   // shared lift holding a multi-block loop with a guard and a bottom test at all
-  // (`hasGuardedMultiBlockLoop`), so a function without one carries no `/top-test` setting: a setting the witness skips is still held
-  // in the cross, and a skipped twin of every setting ran `kleod:PauseMenuScreenHandler:agbcc`'s
-  // enumeration (69,440 settings, at the heap's edge) out of heap. Past those, gated EXACTLY, by its
-  // OFF sibling's structuring (`offWitness`): the option changes only a loop `readsAsTopTested`
-  // admits, and the OFF sibling reports meeting one (`onTopTestOffered`). A loop it
-  // admits that `forPlanAt` then refuses declines the setting loud. In the strip closure, and reset
-  // by `assertDefaultAccepts`: the `while (1)` reading it hands the loop to can structure a function
-  // the default refuses.
+  // (`hasGuardedMultiBlockLoop`), so a function without one carries no `/top-test` setting: a
+  // setting the witness skips is still held in the cross, and a skipped twin of every setting ran
+  // `kleod:PauseMenuScreenHandler:agbcc`'s enumeration, at the heap's edge, out of heap. Past those,
+  // gated EXACTLY, by its OFF sibling's structuring (`offWitness`): the option changes only a loop
+  // `readsAsTopTested` admits, and the OFF sibling reports meeting one (`onTopTestOffered`). A loop
+  // it admits that `forPlanAt` then refuses declines the setting loud. In the strip closure, and
+  // reset by `assertDefaultAccepts`: the `while (1)` reading it hands the loop to can structure a
+  // function the default refuses.
   {
     flag: 'topTest',
     name: 'top-test',

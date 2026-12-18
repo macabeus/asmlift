@@ -407,7 +407,7 @@ function guardIsTestAtEntry(q: {
 /** A loop's guard `g` and its `br` preheader `pre`, from `into`, the header's one way in: `into`
  *  itself, or, where `into` is a plain `br` with one predecessor, that predecessor through `into`
  *  (A STRENGTH-REDUCED COUNTED LOOP, at `forPlanAt`). The one reading `readsAsTopTested` and
- *  `hasGuardedMultiBlockLoop` share, so the gate cannot drift from what it over-approximates. */
+ *  `hasGuardedMultiBlockLoop` share, so the gate and the structuring find the same guard. */
 function guardAndPreheaderOf(
   into: Block,
   preds: ReadonlyMap<Block, readonly Block[]>,
@@ -419,24 +419,21 @@ function guardAndPreheaderOf(
 }
 
 /** Whether any loop could be read as the `for` its guard and latch are (`readGuardedLoopsAsFor`,
- *  `readsAsTopTested`) — what `rank.ts` gates enumeration of `/top-test` on, so a function with no
- *  such loop carries no `/top-test` setting at all, not one the OFF witness skips: a skipped setting
- *  is still held in the cross, and on the two kleod fans at the heap's edge
- *  (`PauseMenuScreenHandler`, `sub_0803F68C`) holding a skipped twin of every setting ran the
- *  enumeration out of heap. Asks what `readsAsTopTested` asks of the IR alone, on the shared lift,
- *  through the same two rules (`readsOnlyLatchAndHeader`, `guardIsTestAtEntry`): a loop of more than
- *  one block with one latch ending in a `cond_br`, entered from one block, directly or through one
- *  `br` preheader, whose guard ends in a `cond_br` that is the latch's test on the entry values, and
- *  whose test reads nothing the body computes (`FOR_PLAN_GATES` `test-reads-body`, the rule that
- *  refuses `sub_0803F68C`'s loop in every setting). The shared lift is taken before
- *  `PRE_STRUCTURE_FOLDS` (raise/pre-structure.ts), and the gate models one fold of them, where
- *  `hasSecondCounterLoop` models none: a latch that is a chain of empty `br`s is read as
- *  `foldEmptyLatches` (raise/latch.ts) leaves it, the block ahead of the chain testing and the back
- *  edge carrying the last `br`'s arguments. A latch parameter, which unpre's recomputes may retire, is read as closed, and the
- *  rest of `forShapeOf` and `FOR_PLAN_GATES` is asked by the structuring. It is no exact model of
- *  the other folds: one that gave a loop a guard or a bottom test the shared lift does not show
- *  would leave it unread here, and no OFF witness reports the loss, since rank.ts installs one only
- *  on an admitted variation. `top-test.test.ts` runs the folds ahead of the structurer on its
+ *  `readsAsTopTested`): rank.ts's shared gate on `/top-test` (why a gate and not the OFF witness
+ *  alone is at its entry in rank-variations.ts). Asks what `readsAsTopTested` asks of the IR alone,
+ *  on the shared lift, through the same two rules (`readsOnlyLatchAndHeader`, `guardIsTestAtEntry`):
+ *  a loop of more than one block with one latch ending in a `cond_br`, entered from one block,
+ *  directly or through one `br` preheader, whose guard ends in a `cond_br` that is the latch's test
+ *  on the entry values, and whose test reads nothing the body computes (`FOR_PLAN_GATES`
+ *  `test-reads-body`, the rule that refuses kleod `sub_0803F68C`'s loop in every setting). The
+ *  shared lift is taken before `PRE_STRUCTURE_FOLDS` (raise/pre-structure.ts), and the gate models
+ *  one fold of them: a latch that is a chain of empty `br`s is read as `foldEmptyLatches`
+ *  (raise/latch.ts) leaves it, the block ahead of the chain testing and the back edge carrying the
+ *  last `br`'s arguments. A latch parameter, which unpre's recomputes may retire, is read as closed,
+ *  and the rest of `forShapeOf` and `FOR_PLAN_GATES` is asked by the structuring. It is no exact
+ *  model of the other folds: one that gave a loop a guard or a bottom test the shared lift does not
+ *  show would leave it unread here, and no OFF witness reports the loss, since rank.ts installs one
+ *  only on an admitted variation. `top-test.test.ts` runs the folds ahead of the structurer on its
  *  fixtures and checks the gate admits every loop offered there. */
 export function hasGuardedMultiBlockLoop(fn: Fn): boolean {
   const dom = dominators(fn);
@@ -2575,9 +2572,9 @@ function structureRanked(
       continue;
     }
     const { arms, breaks, breakArms, copiesEffect, shared } = read;
-    // A GUARDED LOOP READ AS ITS `for`: left to `while (1)`, which `forPlanAt` spells `for`
-    // asked only where the option or its OFF witness reads the answer: rank.ts installs the witness
-    // only on a target and a function `/top-test` is enumerated for
+    // A GUARDED LOOP READ AS ITS `for`, left to `while (1)` for `forPlanAt` to spell. Asked only where
+    // the option or its OFF witness reads the answer: rank.ts installs the witness only on a target
+    // and a function `/top-test` is enumerated for
     const topTested =
       kind === 'dowhile' &&
       (readGuardedLoopsAsFor || hooks.onTopTestOffered !== undefined) &&

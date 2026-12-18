@@ -26454,7 +26454,7 @@ export const SYNTHETIC: SynthSpec[] = [
   // calls in a conditional body (kleod `sub_08014184`'s loop), `tti_for` returns the counter after
   // the loop, which the guard's zero-trip edge hands the exit as the init, and `ttg_*` reads a
   // global bound. Each `*_dow` row is the same loop written as the guarded `do-while`, the control
-  // that must keep the score it has. Measured at 06c2765 with `pnpm bench fan`: `ttp_for` and
+  // that must keep the score it has. Measured with `pnpm bench fan`: `ttp_for` and
   // `tti_for` match from `/top-test` on agbcc and KMC; on gcc 2.7.2 `/top-test` is the best
   // candidate without matching; `ttp_dow` matches from the default on gcc 2.7.2 and KMC. IDO is
   // never offered it and is the not-offered control, and `ttg_*` is admitted on agbcc only, where
