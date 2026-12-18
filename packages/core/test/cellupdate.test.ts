@@ -1,5 +1,5 @@
-// UNIT tests for the `cellupdate` expression node (l3/ast.ts): how each backend spells a cell update of
-// a memory cell, what type it has, and the walks that must see it read AND write its cell — the
+// UNIT tests for the `cellupdate` expression node (l3/ast.ts): how each backend spells a cell update,
+// what type it has, and the walks that must see it read AND write its cell — the
 // shared effect predicate, the effect contract's count of a volatile cell, and DCE's keep list.
 //
 // Hand-built AST, the way postincr.test.ts pins its sibling: the coverage is the property, not
@@ -100,9 +100,8 @@ test('DCE keeps an otherwise dead assignment whose value updates a cell', () => 
   expect(JSON.stringify(eliminateDeadStores(sfn).body)).toContain('cellupdate');
 });
 
-// The effect contract reads `--REG` as a read, the write, and a read back of the cell: the least
-// count above one, where agbcc makes 3 reads, gcc 2.7.2 and KMC gcc 2, IDO 7.1 and mwcc 1. The
-// asm's one read and one write refuse it, which is what refuses a fold of a volatile cell the tree does not show qualified.
+// The effect contract reads `--REG` as a read, the write, and a read back of the cell, so the asm's
+// one read refuses it: what refuses a fold of a volatile cell the tree does not show qualified.
 test('the effect contract counts a cell update of a device register as two reads and one write', () => {
   const REG = 0x4000006;
   const ir = (write: boolean, readBack = true): Fn => {

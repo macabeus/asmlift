@@ -38,11 +38,6 @@
 // on all seven toolchains, and the plain assignment expression did not — IDO 7.1 builds it
 // differently from `--m` on 6 of 10 shapes, mwcc on 1 or 2.
 //
-// A PRE-RESPELL VARIATION, so the whole respell set derives from the folded tree: the row that earns
-// it, `kleod:sub_0801DE44`, wins with `/inlineconst` on top of the folded tree. The node it builds
-// writes memory inside an expression, which every pass consults through `exprHasEffect`, as it
-// consults a call (l3/ast.ts `cellupdate`).
-//
 // SEMANTICS, BY THE GATES. The fold evaluates the cell's address once where the tree evaluated it
 // twice, moves the read and the write into the use, and drops the local. Each of those is the same
 // program only under one of PREINCR_GATES, and each refusal declines that site, never the tree:
@@ -61,19 +56,13 @@
 //     so no access the update now sits beside can see the cell between the two (C89 3.3: one
 //     write between sequence points, and no other read of the object);
 //   - the cell is reached through no `volatile` the tree spells (a qualified cast, a pointer local to
-//     volatile data). The asm the fold reads makes ONE read of the cell (the temp it then updates),
-//     and how often `--vol == K` reads it is the compiler's: compiled at canonical flags over
-//     `extern volatile struct { u8 a, b; } gSa[]` with `if (--gSa[i].a == 0)`, agbcc makes 3 byte
-//     loads (the read, a dead re-read before the store, a read back after it), gcc 2.7.2 and KMC
-//     gcc 2 (the read and the read back), IDO 7.1 and mwcc 1. So the gcc family would add device
-//     reads, and the refusal is conservative on IDO 7.1 and mwcc, where it loses nothing measured.
-//     A per-compiler count (a `compilerBehaviors` entry) would admit those two; no row earns it.
-//     A cell volatile by its DECLARATION alone, spelled bare (`gV[i]` under a map or context that
-//     qualifies `gV`), shows no qualifier here: the effect count refuses that one, counting the
-//     node's cell as read at least twice (contracts.ts). A respell
-//     of the folded tree that would ADD the qualifier — `/volatile` over the pointer local the cell
-//     is addressed through — runs after this gate and outside the effect count, so that variation
-//     vetoes the local itself (l3/volatileptr.ts).
+//     volatile data). The asm made ONE read of the cell; compiled at canonical flags over
+//     `extern volatile struct { u8 a, b; } gSa[]`, `if (--gSa[i].a == 0)` makes 3 byte loads on
+//     agbcc, 2 on gcc 2.7.2 and KMC gcc, 1 on IDO 7.1 and mwcc. Refused on every toolchain:
+//     conservative on the last two, where nothing measured is lost. A cell volatile by its
+//     declaration alone, spelled bare (`gV[i]`), shows no qualifier here: the effect count refuses
+//     it (contracts.ts). A respell that would ADD the qualifier (`/volatile` over the pointer local
+//     the cell is addressed through) runs after this gate, so l3/volatileptr.ts vetoes that local.
 //   - the site sits in no loop: a loop's moved-store model (contracts.ts `movedWrite`, l3/pollpin.ts)
 //     reads the writes of `store` statements, and this one is inside an expression. A reach limit,
 //     not a semantic one: teaching those two the node's write is what would lift it.
@@ -109,7 +98,8 @@ export interface PreIncrSite {
   /** the use reads the sum at a width or sign other than the cell's, or the cell's C type is no
    *  integer of the access's width, which leaves the value of the update unknown */
   readonly useNotNewValue: boolean;
-  /** the use is no `if` test, assignment to a local or `return`, or a `&&`/`||` stands above it */
+  /** a `&&`/`||` stands above the use, or the use assigns a name that is no register local or that
+   *  the address reads */
   readonly useNotOnce: boolean;
   /** the rest of the use statement reads memory, has an effect or names an address-taken local */
   readonly useTouchesMore: boolean;

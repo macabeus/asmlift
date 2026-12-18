@@ -770,15 +770,12 @@ export const isShapeReading = (v: string): boolean => SHAPE_READING_NAMES.has(v)
  *  next statement uses, spelled `if (--g[i].a == 255)`. Here because the respell set must derive from
  *  the folded tree — its row, `kleod:sub_0801DE44:agbcc`, matches with `/inlineconst` over it — and
  *  because the node it builds writes memory inside an expression, which every respell variation
- *  already reads through `exprHasEffect` as it reads a call. It fires on no tree without such a
- *  site, so it costs nothing elsewhere. Where it fires it adds the respell set of ONE more tree, and
- *  that set is not bounded by the structured tree's own: the folded tree can collapse fewer drafts
- *  (a dropped local, a different set of gates clearing), so it may be the larger of the two. A
- *  price, measured: over the whole bench the fan is 1.00x (7 rows fire; at most 1.43x, on
- *  `kleod:sub_0801DE44:agbcc`, 70 -> 100), but on generated functions with one to three sites it is
- *  1.75x on average over the 13 that fire and 2.3x at most (an agbcc function of three sites, 1472
- *  candidates, 832 of them `/preincr`). Its price on the held-out sets is not measured: their sweep
- *  lifts and does not enumerate the fan. */
+ *  already reads through `exprHasEffect` as it reads a call. It declines on a tree without such a
+ *  site. Where it fires it adds the respell set of ONE more tree, which may be larger than the
+ *  structured tree's own (the folded tree can collapse fewer drafts). Measured: 1.00x over the
+ *  bench (at most 1.43x, `kleod:sub_0801DE44:agbcc` 70 -> 100); on generated functions with one to
+ *  three sites, 1.75x mean and 2.3x max where it fires. Unmeasured on the held-out sets, whose sweep
+ *  does not enumerate the fan. */
 export const PRE_RESPELL_VARIATIONS: typeof STACKED_VARIATIONS = [
   { name: 'unmerge', apply: unmergeJoins },
   { name: 'case-end-goto', apply: jumpToCaseEnds },

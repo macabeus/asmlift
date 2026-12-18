@@ -305,12 +305,9 @@ function effectsInExpr(
   const bump = (k: string) => into.set(k, (into.get(k) ?? 0) + 1);
   // `--lv` reads its cell and writes it: the read is its child, walked below like any read, and the
   // write is the cell alone as a store's target — its address is the read's, evaluated once. The
-  // cell is counted read a SECOND time, alone. That is no one compiler's count but the least one
-  // above the asm's: a volatile `--lv` compiles to 3 reads on agbcc, 2 on gcc 2.7.2 and KMC gcc and
-  // 1 on IDO 7.1 and mwcc (l3/preincr.ts `cell-not-volatile`), and the asm a fold reads made 1. So
-  // a volatile cell's update is refused on every toolchain — conservative on IDO 7.1 and mwcc,
-  // where l3/preincr.ts offers none either. A plain cell's reads are counted by no key the asm's
-  // side checks.
+  // cell is counted read a SECOND time, alone: no one compiler's count (l3/preincr.ts
+  // `cell-not-volatile` gives each) but the least above the asm's 1, so a volatile cell's update is
+  // refused on every toolchain. A plain cell's reads are counted by no key the asm's side checks.
   if (e.k === 'cellupdate') {
     effectsInExpr(e.lv, into, ctx, false, false, true, true);
     effectsInExpr(e.lv, into, ctx, false, false, false, true);
