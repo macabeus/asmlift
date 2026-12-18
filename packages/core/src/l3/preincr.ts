@@ -49,6 +49,8 @@
 //   - the cell is an integer the tree types, and the use reads it back at the cell's own width and
 //     sign — `(T)(v - 1)`, `(v - 1) & mask` for an unsigned narrow cell, or the bare sum of a word
 //     declared like the local — which is the value `--lv` has (C89 3.3.16: the type of its operand);
+//     or it tests a narrow cell's new value against zero as a lift writes that, `(v - 1) << (32 - w)`
+//     under an `==`/`!=` with 0, which holds when the low `w` bits are zero and so when `--lv` is 0;
 //   - the use is an `if` test, an assignment to a local or a `return`, reached through no `&&`/`||`,
 //     so the update runs exactly once, as the two statements did;
 //   - nothing else in that statement reads memory, calls or names a local whose address is taken,
@@ -145,6 +147,7 @@ export const PREINCR_GATES: readonly Gate<PreIncrSite>[] = [
     guardedBy: [
       'preincr.test.ts: a use at another width or sign is not folded',
       'preincr.test.ts: a mask that is not the cell width is not folded',
+      'preincr.test.ts: a shift that is not the cell width, or tested other than against zero, is not folded',
       'preincr.test.ts: a cell of unknown type is not folded',
     ],
     rejects: (s) => s.useNotNewValue,
@@ -272,11 +275,11 @@ function rmwAt(
   return null;
 }
 
-type Narrowing = { cast: Extract<Expr, { k: 'cast' }> } | { mask: number } | null;
+type Narrowing = { cast: Extract<Expr, { k: 'cast' }> } | { mask: number } | { shift: number } | null;
 
 /** The node in `e` that reads the sum and how it narrows it: `(T)sum`, `sum & mask` (either
- *  operand order) or the bare sum, with the operators standing above it. Null when the sum is not
- *  read in `e` exactly once. */
+ *  operand order), `sum << n` or the bare sum, with the operators standing above it. Null when the
+ *  sum is not read in `e` exactly once. */
 function useIn(e: Expr, isSum: (x: Expr) => boolean): { node: Expr; narrow: Narrowing; above: Expr[] } | null {
   const found: { node: Expr; narrow: Narrowing; above: Expr[] }[] = [];
   const visit = (x: Expr, above: Expr[]): void => {
@@ -291,6 +294,10 @@ function useIn(e: Expr, isSum: (x: Expr) => boolean): { node: Expr; narrow: Narr
         return;
       }
     }
+    if (x.k === 'bin' && x.op === '<<' && isSum(x.l) && x.r.k === 'const') {
+      found.push({ node: x, narrow: { shift: x.r.value }, above });
+      return;
+    }
     if (isSum(x)) {
       found.push({ node: x, narrow: null, above });
       return;
@@ -299,6 +306,19 @@ function useIn(e: Expr, isSum: (x: Expr) => boolean): { node: Expr; narrow: Narr
   };
   visit(e, []);
   return found.length === 1 ? found[0] : null;
+}
+
+/** `node` is an operand of an `==` or `!=` whose other operand is the literal 0, the operator that
+ *  stands right above it. `(sum << (32 - w)) == 0` is how a lift writes a narrow cell's new value
+ *  tested against zero (agbcc's `lsl r0, #16` and the flags): it holds exactly when the low `w`
+ *  bits are zero, which is when the cell's new value, of either sign, is zero — so `--lv == 0`. */
+function testsAgainstZero(node: Expr, above: readonly Expr[]): boolean {
+  const p = above.at(-1);
+  if (p?.k !== 'bin' || (p.op !== '==' && p.op !== '!=')) {
+    return false;
+  }
+  const other = p.l === node ? p.r : p.r === node ? p.l : undefined;
+  return other?.k === 'const' && other.value === 0;
 }
 
 /** `e` with the node `at` (by identity) replaced by `by`. */
@@ -372,7 +392,9 @@ export function foldPreIncrements(sfn: SFn, gates: readonly Gate<PreIncrSite>[] 
             narrow.cast.to.width === cellInt.width &&
             narrow.cast.to.signed === cellInt.signed &&
             narrow.cast.volatile !== true
-          : !cellInt.signed && cellInt.width < 32 && narrow.mask === 2 ** cellInt.width - 1);
+          : 'mask' in narrow
+            ? !cellInt.signed && cellInt.width < 32 && narrow.mask === 2 ** cellInt.width - 1
+            : cellInt.width < 32 && narrow.shift === 32 - cellInt.width && testsAgainstZero(found.node, found.above));
     const rest = replaceNode(target, found.node, { k: 'const', value: 0 });
     const refused = firstRejection(gates, {
       addressReads: addressOperands(lv).some(

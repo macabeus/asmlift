@@ -25,7 +25,7 @@ const cell = (signed = false, base: Expr = v('a0'), idx: Expr = v('a1')): Expr =
   width: 1,
   signed,
 });
-const bin = (op: '+' | '-' | '&' | '==' | '!=' | '&&', l: Expr, r: Expr): Expr => ({ k: 'bin', op, l, r });
+const bin = (op: '+' | '-' | '&' | '<<' | '==' | '!=' | '<' | '&&', l: Expr, r: Expr): Expr => ({ k: 'bin', op, l, r });
 const u8 = (e: Expr): Expr => ({ k: 'cast', to: T.u(8), e });
 const store = (lval: Expr, value: Expr): Stmt => ({ k: 'store', lval, value });
 const iff = (cond: Expr, then: Stmt[] = [{ k: 'exprstmt', value: { k: 'call', fn: 'f', args: [] } }]): Stmt => ({
@@ -127,6 +127,15 @@ describe('folds', () => {
     expect(src).toMatch(/v1 = 0;\s*if \(--a0\[a1\] == 255\)/);
   });
 
+  // agbcc's lift of a narrow cell's new value tested against zero: `lsl r0, #24` and the flags
+  test('folds the sum shifted to the top of the word and tested against zero', () => {
+    const shifted = bin('<<', bin('-', v('v0'), c(1)), c(24));
+    expect(emit(foldPreIncrements(fn([...rmw(), iff(bin('==', shifted, c(0)))])))).toContain('if (--a0[a1] == 0)');
+    expect(emit(foldPreIncrements(fn([...rmw(cell(true)), iff(bin('!=', c(0), shifted))])))).toContain(
+      'if (0 != --((s8 *)a0)[a1])',
+    );
+  });
+
   test('declines a tree with no site', () => {
     expect(foldPreIncrements(fn([{ k: 'return', value: cell() }], []))).toBeNull();
   });
@@ -174,6 +183,13 @@ describe('refuses', () => {
 
   test('a mask that is not the cell width is not folded', () => {
     refusedBy(fn([...rmw(), iff(bin('==', bin('&', bin('-', v('v0'), c(1)), c(0x7f)), c(0)))]), 'use-reads-new-value');
+  });
+
+  test('a shift that is not the cell width, or tested other than against zero, is not folded', () => {
+    const shifted = (n: number): Expr => bin('<<', bin('-', v('v0'), c(1)), c(n));
+    refusedBy(fn([...rmw(), iff(bin('==', shifted(16), c(0)))]), 'use-reads-new-value');
+    refusedBy(fn([...rmw(), iff(bin('==', shifted(24), c(1 << 24)))]), 'use-reads-new-value');
+    refusedBy(fn([...rmw(), iff(bin('<', shifted(24), c(0)))]), 'use-reads-new-value');
   });
 
   test('a use under a short-circuit operator is not folded', () => {
