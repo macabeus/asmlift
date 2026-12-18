@@ -208,6 +208,11 @@ function plan(sfn: SFn): Map<string, IrType> {
     if (inner?.k === 'field') {
       note(inner.base, inner.name, (c) => (c.dereferenced = true));
     }
+    // `--p->f` writes the field as a store to it does (l3/preincr.ts)
+    if (e.k === 'preupdate' && e.lv.k === 'field') {
+      const lv = e.lv;
+      note(lv.base, lv.name, (c) => (c.written = true));
+    }
   }
   for (const s of stores(sfn.body)) {
     if (s.lval.k === 'field') {
