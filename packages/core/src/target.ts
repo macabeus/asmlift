@@ -1704,6 +1704,21 @@ export interface SpellingBehaviors {
   // GCC 2.7.2 lift the held pair as members at the same bytes, so they leave it absent. Absent ⇒
   // the fold reads a shared base as members.
   farMemberBasePerAccess?: { past: number };
+  // Does a NARROW store (a byte or a halfword) spelled as a struct member compile differently from
+  // the same store spelled as a subscript of a narrow pointer (`p->f12 = 0` against `p[6] = 0`)?
+  // agbcc's does, at any offset: thumb.h GO_IF_LEGITIMATE_ADDRESS (:810-820) refuses an sp or
+  // frame-pointer base for a mode under four bytes, so expr.c init_expr_once (:215-256) leaves
+  // `direct_store[QImode]` and `direct_store[HImode]` at 0, and store_field (expr.c:3806,
+  // `mode != BLKmode && !direct_store[mode]`) expands a narrow COMPONENT_REF store through
+  // store_bit_field, a masked read-modify-write combine folds back to one `strh`/`strb` while the
+  // pseudos it made change which register the stored constant and the base live in. A subscript
+  // (INDIRECT_REF) store is a plain move. Compiled on agbcc: four uniform narrow access sets (four
+  // halfword constants, four bytes with a parameter, two loaded halfwords, a call before an
+  // increment) each build two objects, and a word set one. ido 7.1, KMC, GCC 2.7.2 and the three
+  // mwcc builds (at -O0,p and -O4,p) build one object from all five pairs, so they leave it
+  // absent. True offers `/narrow-member` (raise/structs.ts `recognizeStructs`), the lift that
+  // declares such a set as a struct. Absent ⇒ never offered.
+  narrowMemberStoreDiffers?: boolean;
   // Does this compiler fold a pointer local's OWN ADVANCE back into the memory operand —
   // `*p = a; p = p + 1; *p = b;` → `strh [r3, #0]` + `strh [r3, #2]`, no `add` — so the advanced
   // spelling emits the indexed one's stores wherever the pointee is not volatile? agbcc does, on
@@ -2034,6 +2049,7 @@ export const ARMV4T_AGBCC: TargetDescription = {
     copiesParamIntoProduct: true,
     farMemberStoreOrder: true,
     farMemberBasePerAccess: { past: 0 },
+    narrowMemberStoreDiffers: true,
     foldsPointerAdvance: true,
     pointerIntConversionIsFree: true,
     keepsPointerSumAddend: true,

@@ -67,6 +67,7 @@ const BEHAVIORS: Record<string, CompilerBehaviors> = {
     copiesParamIntoProduct: true,
     farMemberStoreOrder: true,
     farMemberBasePerAccess: { past: 0 },
+    narrowMemberStoreDiffers: true,
     foldsPointerAdvance: true,
     pointerIntConversionIsFree: true,
     keepsPointerSumAddend: true,
