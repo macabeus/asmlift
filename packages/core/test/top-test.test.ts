@@ -513,8 +513,8 @@ test('/top-test is enumerated only where a multi-block loop has a guard and a bo
   // a chain of empty `br` latches, which the fold splices out one after another
   expect(gateOn(emptyLatchChain)).toBe(true);
   // a latch param is read as closed, whether unpre.ts retires it before the structurer (every
-  // in-edge hands one expression) or the structuring's `latch-params` refuses it (a join of the
-  // body's arms, sa3 VramGetTotalAllocatedTiles): the over-reading costs a setting the OFF witness skips
+  // in-edge hands one expression) or the structuring reads it as a name the arms write (a join of
+  // the body's arms, sa3 VramGetTotalAllocatedTiles, A JOIN AT THE LATCH)
   expect(gateOn(latchRecomputed)).toBe(true);
   expect(gateOn(latchJoin)).toBe(true);
   // a single-block self-loop is the guard fusion's

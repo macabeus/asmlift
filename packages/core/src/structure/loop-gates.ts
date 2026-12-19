@@ -240,8 +240,6 @@ export interface ForPlanCandidate {
   readonly preheaderTraps: boolean;
   /** a preheader op is a def-site anchored write (`anchorConstCopies`) */
   readonly preheaderAnchored: boolean;
-  /** an edge into the latch carries a copy, on a loop not read as its guard's `for` */
-  readonly latchParams: boolean;
   /** a latch op has an effect or a qualified access */
   readonly latchEffect: boolean;
   /** a latch op is named (materialized) and read outside the latch */
@@ -302,16 +300,6 @@ export const FOR_PLAN_GATES: readonly Gate<ForPlanCandidate>[] = [
     rejects: (c) => c.preheaderAnchored,
   },
   {
-    // DEFENSIVE: a latch param is read only by the latch's own ops, so by the test or the update,
-    // which `test-reads-body` and `update-reads-body` refuse as a body value; one nothing reads is dead.
-    // Not asked of a guarded loop read as its `for` (`joinsAtLatch`, structure.ts A JOIN AT THE
-    // LATCH), whose arms write the params on their way in, and whose test and update read them.
-    id: 'latch-params',
-    why: 'the latch is never rendered, so a copy into it would never be written (defensive)',
-    sound: false,
-    rejects: (c) => c.latchParams,
-  },
-  {
     id: 'latch-effect',
     why: 'the latch is never rendered, so an effect in it would never run',
     sound: true,
@@ -346,7 +334,8 @@ export const FOR_PLAN_GATES: readonly Gate<ForPlanCandidate>[] = [
   {
     // Not load-bearing on its own: a body value the latch reads dominates the latch, so it is a
     // header value (named there, and read under that name as the plain reading reads it) or a latch
-    // param (refused by `test-reads-body` wherever the test reads it). Kept as the reading measured.
+    // param (a name the body's arms write, read as closed, structure.ts A JOIN AT THE LATCH). Kept as
+    // the reading measured.
     id: 'update-reads-body',
     why: 'the update reads only the loop variables and values from before the loop, the reading measured',
     sound: false,

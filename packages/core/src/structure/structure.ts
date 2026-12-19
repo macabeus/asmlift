@@ -2324,15 +2324,13 @@ function structureRanked(
   // THE RULES OF `FOR_PLAN_GATES`, read over the loop's shape (`forShapeOf`) from the guard `g` (or
   // the plain `br` into it) through `pre`. Asked by `forPlanAt`, and by `readsAsTopTested` ahead of the
   // naming, where no write is anchored yet: it passes `anchored` false, and `forPlanAt` asks the two
-  // anchored rules again when the loop is emitted. `joinsAtLatch`: the loop is read as its guard's
-  // `for` (A JOIN AT THE LATCH, at `readsAsTopTested`), whose latch params are names.
+  // anchored rules again when the loop is emitted.
   const forPlanCandidate = (
     g: Block,
     fl: ForeverLoopInfo,
     shape: ForShape,
     pre: Block | undefined,
     anchored: (o: Op) => boolean,
-    joinsAtLatch: boolean,
   ): ForPlanCandidate => {
     const { latch, back } = shape;
     const h = fl.header;
@@ -2343,7 +2341,7 @@ function structureRanked(
     const backArgs = new Set<Value>(back.args);
     // a latch param is a name the body's arms write on their way into the latch, so the update and
     // the test read it as they read a header param (A JOIN AT THE LATCH, at `readsAsTopTested`)
-    const latchParamSet = new Set<Value>(joinsAtLatch ? latch.params : []);
+    const latchParamSet = new Set<Value>(latch.params);
     const loop = {
       defs,
       blockOf: (v: Value) => (latchParamSet.has(v) ? undefined : valueBlock(v)),
@@ -2370,9 +2368,6 @@ function structureRanked(
       },
       get preheaderAnchored() {
         return preOps.some(anchored);
-      },
-      get latchParams() {
-        return !joinsAtLatch && latch.params.length > 0;
       },
       get latchEffect() {
         return latchOps.some((o) => effectful(o) || qualified(o));
@@ -2408,24 +2403,27 @@ function structureRanked(
   // with no effect after it, or the latch does). Every other rule of the `for` (the latch's purity,
   // the test and update read only from the latch, the header's params and the outside, the exit
   // copies on both edges the test leaves by) is `forPlanAt`'s, asked when the loop is emitted; a
-  // loop routed here that it refuses declines the structuring loud (`topTestedLoops`), never
-  // falling back to a `while (1)` with the guard kept. Single-block self-loops are the guard
+  // loop routed here that it refuses declines the structuring loud (`topTestedLoops`; a join at the
+  // latch is read as the guarded `do-while` instead, below), never falling back to a `while (1)`
+  // with the guard kept. Single-block self-loops are the guard
   // fusion's (`loops`), and are not asked.
   //
   // A JOIN AT THE LATCH. A body whose arms join at the latch (`if (a[i]) { c += a[i]; i += ..; }
-  // i++;`) hands the latch the join's copies as params, which `latch-params` refuses for every other
-  // `for` reading. This one admits them (`forPlanCandidate`'s `joinsAtLatch`): the body is
-  // structured up to the latch, so each arm writes the copies on its way in, the latch's params are
-  // names that hold their values when the update runs, and the update and the test read them by
-  // those names as they read the header's params (a param under a name of its own is one more
-  // step of the update, A SECOND COUNTER). The guard is still the test on the entry values, and the
-  // exit copies on both edges are still `forPlanAt`'s to check. Where `forPlanAt` refuses such a
-  // loop (an exit copy, a test reading a param no step writes), the structuring does not decline:
-  // `structureLadder` makes its runs again with that loop read as the guarded `do-while` it is
-  // without the option, so every other loop of the function keeps its `for`. agbcc builds sa3
-  // `VramGetTotalAllocatedTiles`' `for` with the bound reread in its test 4 objdump lines closer
-  // than the guarded `do-while`, and `latch-join` fixtures in top-test.test.ts run the trace
-  // oracle on the arm, nested-arm, second-name and inner-loop joins.
+  // i++;`) hands the latch the join's copies as params. Every `for` reading admits them
+  // (`forPlanCandidate`), whichever route asked for it (this one, `/for-continue`, a `while (1)` a
+  // jump table declined in): the latch is never rendered, but the body is structured up to it, so
+  // each arm writes the copies on its way in (ahead of its `continue;` where it leaves early), the
+  // latch's params are names that hold their values when the update runs, and the update and the
+  // test read them by those names as they read the header's params (a param under a name of its own
+  // is one more step of the update, A SECOND COUNTER). The guard is still the test on the entry
+  // values, and the exit copies on both edges are still `forPlanAt`'s to check. Where `forPlanAt`
+  // refuses such a loop read here (an exit copy, a test reading a param no step writes), the
+  // structuring does not decline: `structureLadder` makes its runs again with that loop read as the
+  // guarded `do-while` it is without the option, so every other loop of the function keeps its
+  // `for`. agbcc builds sa3 `VramGetTotalAllocatedTiles`' `for` with the bound reread in its test 4
+  // objdump lines closer than the guarded `do-while`; `latch-join` fixtures in top-test.test.ts run
+  // the trace oracle on the arm, nested-arm, second-name and inner-loop joins, and
+  // for-plan-gates.test.ts on a join read under `/for-continue`.
   const topTestedLoops = new Map<Block, Block>();
   const readsAsTopTested = (nl: NaturalLoop, latch: Block, exit: Block): boolean => {
     if (nl.selfLoop || nl.forwardPreds.length !== 1) {
@@ -2455,7 +2453,7 @@ function structureRanked(
       // the table itself, not `hooks.forPlanGates`: a census reads the loops `forPlanAt` is asked of
       firstRejection(
         FOR_PLAN_GATES,
-        forPlanCandidate(g, fl, shape, pre, () => false, true),
+        forPlanCandidate(g, fl, shape, pre, () => false),
       ) !== null
     ) {
       return false;
@@ -8965,7 +8963,7 @@ function structureRanked(
     if (
       firstRejection(
         hooks.forPlanGates ?? FOR_PLAN_GATES,
-        forPlanCandidate(g, fl, shape, pre, (o) => anchoredAt.has(o), topTestedLoops.has(h)),
+        forPlanCandidate(g, fl, shape, pre, (o) => anchoredAt.has(o)),
       ) !== null
     ) {
       return null;
