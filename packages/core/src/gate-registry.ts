@@ -66,7 +66,7 @@ import { PARAM_READER_WIDTH_GATES, PARAM_WIDTH_GATES } from './raise/paramwidth'
 import { REROLL_GATES, TOP_TEST_GATES } from './raise/reroll';
 import { FALL_IN_GATES, SELECT_GATES } from './raise/retsink';
 import { ARM_REREAD_GATES, SHARED_VALUE_GATES } from './raise/shortcircuit';
-import { DISPLACED_BASE_GATES, DISPLACED_ROOT_GATES } from './raise/structs';
+import { DISPLACED_BASE_GATES, DISPLACED_ROOT_GATES, NARROW_MEMBER_GATES } from './raise/structs';
 import { TRUNC_LOAD_GATES } from './raise/truncload';
 import { UNPRE_GATES } from './raise/unpre';
 import { UNTHREAD_GATES } from './raise/unthread';
@@ -162,6 +162,8 @@ export const GATE_TABLES: readonly GateTableEntry[] = [
     pass: 'displaced',
     table: 'root',
   }),
+  // raise/structs.ts's `/narrow-member` reading of an array-shaped base
+  entry('NARROW_MEMBER_GATES', 'raise/structs', NARROW_MEMBER_GATES as readonly Gate<never>[]),
   entry('ADDRESS_GATES', 'raise/globalshape', ADDRESS_GATES as readonly Gate<never>[]),
   entry('SHAPE_GATES', 'raise/globalshape', SHAPE_GATES as readonly Gate<never>[]),
   // the two halves `ORDER_LICENCE_GATES` ships — an address table minus the declaration rule, and

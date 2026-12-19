@@ -1418,6 +1418,56 @@ export const SYNTHETIC: SynthSpec[] = [
     ctx: 'struct S; void sfar_big(struct S*,u32);',
     proto: { sfar_big: { returnsVoid: true } },
   },
+  // NARROW STORES THROUGH STRUCT MEMBERS, where the access set alone reads as an array (one width,
+  // aligned offsets). On agbcc a byte or halfword member store goes through store_bit_field and a
+  // subscript store does not, so the two spellings build different objects (target.ts
+  // `narrowMemberStoreDiffers`) and `/narrow-member` declares the struct (raise/structs.ts
+  // `narrowMemberSet`). `narrowmember_param` is `pokeemerald:FrontierSquares_Init`'s tail: a call,
+  // four constant halfword members and an increment. `narrowsub_half` is the other side: the source
+  // wrote subscripts, and the default spelling keeps them. `narrowmember_half` also runs where the
+  // two spellings build one object, which is what withholds the variation there. Not on ido 7.1,
+  // which builds one object too but schedules the four stores out of source order (`sh t7, 6(a0)`
+  // first), a store-order gap this row is not about.
+  {
+    sym: 'narrowmember_param',
+    src:
+      'void nm_g(void);\nstruct NmTask{u8 pad[8];u16 state;u8 p1[2];u16 x;u16 y;u16 row;u8 p2[4];u16 delay;};\n' +
+      's32 narrowmember_param(struct NmTask*t){ nm_g(); t->x=1; t->y=0; t->row=0; t->delay=10; t->state++; return 0; }',
+    features: ['struct', 'field', 'store'],
+    toolchains: ['agbcc'],
+    ctx: 'void nm_g(void); struct NmTask; s32 narrowmember_param(struct NmTask*);',
+    proto: { nm_g: { params: 0, returnsVoid: true } },
+  },
+  {
+    sym: 'narrowmember_byte',
+    src: 'struct NmB{u8 a;u8 b;u8 c;u8 d;};\nvoid narrowmember_byte(struct NmB*p,u8 x){ p->a=x; p->b=0; p->c=0; p->d=x; }',
+    features: ['struct', 'field', 'store'],
+    toolchains: ['agbcc'],
+    ctx: 'struct NmB; void narrowmember_byte(struct NmB*,u8);',
+    proto: { narrowmember_byte: { returnsVoid: true } },
+  },
+  {
+    sym: 'narrowsub_half',
+    src: 'void narrowsub_half(u16*p){ p[0]=1; p[1]=0; p[2]=0; p[3]=10; }',
+    features: ['array', 'store'],
+    toolchains: ['agbcc'],
+    ctx: 'void narrowsub_half(u16*);',
+    proto: { narrowsub_half: { returnsVoid: true } },
+  },
+  ...(
+    [
+      [['agbcc', 'gcc2.7.2kmc', 'gcc2.7.2', 'mwcc_242_81'], undefined],
+      [['mwcc_233_163n', 'mwcc_247_107'], MWCC_O4P],
+    ] as const
+  ).map(([toolchains, cflags]): SynthSpec => ({
+    sym: 'narrowmember_half',
+    src: 'struct NmH{u16 a;u16 b;u16 c;u16 d;};\nvoid narrowmember_half(struct NmH*p){ p->a=1; p->b=0; p->c=0; p->d=10; }',
+    features: ['struct', 'field', 'store'],
+    toolchains: [...toolchains],
+    ...(cflags ? { cflags } : {}),
+    ctx: 'struct NmH; void narrowmember_half(struct NmH*);',
+    proto: { narrowmember_half: { returnsVoid: true } },
+  })),
   // A held far pointer past ido's `addiu` reach, the OoT/MM idiom of a message context inside the
   // play state (msg at 0x10A24): ido shares one `lui at, 1; addu v1, a0, at` between the held
   // pointer's accesses where the member spelling gives every access its own `lui`/`addu`, so the

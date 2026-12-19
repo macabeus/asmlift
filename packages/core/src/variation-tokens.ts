@@ -78,6 +78,7 @@ const TOKENS = [
   { name: 'shared-tail', variationKind: 'lift' },
   { name: 'kept-slot', variationKind: 'lift' },
   { name: 'far-cast', variationKind: 'lift' },
+  { name: 'narrow-member', variationKind: 'lift', target: { behavior: 'narrowMemberStoreDiffers', declared: true } },
   // structure: `structure()` re-run with other options
   { name: 'flip-branch', variationKind: 'structure' },
   { name: 'defsite', variationKind: 'structure' },

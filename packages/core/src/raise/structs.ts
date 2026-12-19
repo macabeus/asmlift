@@ -821,6 +821,105 @@ function seatMemberWalks(type: IrType, walks: readonly MemberWalk[]): IrType | n
   return seated;
 }
 
+/** Per-call options for `recognizeStructs`: the `/narrow-member` lift. */
+export interface StructOptions {
+  /** declare every base `narrowMemberSet` admits as a struct, its accesses as members */
+  narrowMembers?: boolean;
+  /** called when a lift without `narrowMembers` leaves such a base an array, which is what offers
+   *  `/narrow-member` */
+  onNarrowMembers?: () => void;
+}
+
+/** What a `/narrow-member` base is refused for, `narrowMemberSet` reading them in order. */
+export interface NarrowMemberBase {
+  accesses: readonly Access[];
+  /** a named global or a literal address: its declaration is the project's, not this function's */
+  declaredElsewhere: boolean;
+  /** the base is one of the function's own parameters */
+  parameter: boolean;
+}
+
+export const NARROW_MEMBER_GATES: readonly Gate<NarrowMemberBase>[] = [
+  {
+    id: 'declared-address',
+    why: 'a global or literal address is declared outside this function, so no struct is synthesized for it',
+    sound: false,
+    rejects: ({ declaredElsewhere }) => declaredElsewhere,
+  },
+  {
+    // THE FAN BOUND, and not a reading: a pointer the function loads or computes can be a struct
+    // pointer as well as a parameter can. Offered for those too, the lift reaches 13 of the real
+    // tier's 169 agbcc rows rather than 5, and two of the 8 it adds are the tier's two dearest
+    // (`kleod:PauseMenuScreenHandler`, 69,440 candidates, and
+    // `kleod:WorldMapScreenCheckNewWorldUnlocked`, 44,640, each a byte set through a loaded
+    // pointer), where doubling the fan runs the heap out. A parameter is the pointer whose type the
+    // caller declared, which is where a struct handed in by reference keeps its members.
+    // KNOWN GAP (correct C): a loaded or computed pointer keeps its subscripts.
+    id: 'not-parameter',
+    why: 'only a parameter base is offered, which bounds the fan on the rows a loaded pointer would double',
+    sound: false,
+    rejects: ({ parameter }) => !parameter,
+  },
+  {
+    id: 'no-narrow-store',
+    why: 'only a narrow store builds a different object as a member; loads and word stores do not',
+    sound: false,
+    rejects: ({ accesses }) => !accesses.some((a) => !a.isLoad && a.width < 4 && a.float === undefined),
+  },
+  {
+    // One cell is no struct evidence, and `*p = 0` is the commonest store there is: offering the
+    // member for it would double the fan of nearly every function that writes through a byte or
+    // halfword pointer, for a spelling only the access set's SHAPE could have suggested.
+    // KNOWN GAP (correct C): a source that wrote one narrow member through a struct pointer
+    // keeps the subscript spelling.
+    id: 'one-offset',
+    why: 'an access set at one offset is no struct evidence',
+    sound: false,
+    rejects: ({ accesses }) => new Set(accesses.map((a) => a.off)).size < 2,
+  },
+  {
+    id: 'placed-access',
+    why: 'a volatile or device-pinned access keeps the spelling it was pinned with',
+    sound: false,
+    rejects: ({ accesses }) => accesses.some((a) => placedAt(a.op) !== null),
+  },
+  {
+    id: 'negative-offset',
+    why: 'an offset below the base is no member',
+    sound: false,
+    rejects: ({ accesses }) => accesses.some((a) => a.off < 0),
+  },
+];
+
+/** THE `/narrow-member` READING of an ARRAY-SHAPED access set: the struct `buildStruct` lays out
+ *  for it, or null where a gate refuses the base or no plain struct lays it out. The struct
+ *  declares only the offsets this function touches, padded between them, and no tail.
+ *
+ *  WHY. A uniform-width, aligned access set is an array by the discriminator in this file's header,
+ *  and the subscript is the default spelling. On a target with `narrowMemberStoreDiffers` (agbcc,
+ *  target.ts) a narrow store through a struct member is a different object from the same store
+ *  through a subscript: store_field expands the member through store_bit_field, and the pseudos
+ *  that leaves change the register allocation around it (`pokeemerald:FrontierSquares_Init`, whose
+ *  `task->data[k] = c` stores are such a set). So which one the source wrote is the differ's to
+ *  say, and the lift that says "member" declares the struct here, before type recovery reads it.
+ *  A load or a word store builds one object either way, so a set with no narrow store is never
+ *  offered: the two candidates would differ in spelling only. */
+function narrowMemberSet(base: NarrowMemberBase): ((name: string) => IrType) | null {
+  if (firstRejection(NARROW_MEMBER_GATES, base) !== null) {
+    return null;
+  }
+  const build = (name: string): IrType => buildStruct(name, [...base.accesses]);
+  try {
+    build('Struct');
+  } catch (e) {
+    if (e instanceof StructOverlapError || e instanceof RaiseUnsupportedError) {
+      return null; // two loads of one cell with two extensions: the array keeps both reads
+    }
+    throw e;
+  }
+  return build;
+}
+
 /** Recover struct-pointer types from access-pattern evidence. Runs after array legalization and
  *  before type recovery, so `recoverTypes` sees the base already typed and does not flatten it to a
  *  plain pointer. Returns the number of bases recovered as structs. `aggregateBoundary` is the
@@ -831,6 +930,7 @@ export function recognizeStructs(
   fn: Fn,
   aggregateBoundary: number | undefined,
   walks: readonly MemberWalk[] = [],
+  opts: StructOptions = {},
 ): number {
   const { accessesOf, order, arrayBases } = constOffsetAccesses(fn);
 
@@ -868,8 +968,25 @@ export function recognizeStructs(
 
     const accesses = accessesOf.get(base)!;
     if (isArray(accesses)) {
+      // uniform stride / single aligned access → array, unless `/narrow-member` reads it as the
+      // struct its narrow stores were written through (`narrowMemberSet`).
+      const members = narrowMemberSet({
+        accesses,
+        declaredElsewhere: addressDeclaredElsewhere(base),
+        parameter: fn.blocks[0].params.includes(base),
+      });
+      if (members === null) {
+        continue;
+      }
+      if (opts.narrowMembers !== true) {
+        opts.onNarrowMembers?.();
+        continue;
+      }
+      base.type = T.ptr(members(`Struct${name}`));
+      name++;
+      count++;
       continue;
-    } // uniform stride / single aligned access → array
+    }
     try {
       base.type = T.ptr(buildStruct(`Struct${name}`, accesses));
     } catch (e) {

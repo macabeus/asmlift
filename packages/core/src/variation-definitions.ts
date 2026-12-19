@@ -240,6 +240,18 @@ export const TARGET_BEHAVIOR_READINGS: { readonly [B in GatingBehavior]: TargetB
       compiles: 'different',
     },
   },
+  narrowMemberStoreDiffers: {
+    reads: 'stores a byte or halfword through a struct member by another path than through a subscript',
+    witness: {
+      compiler: 'agbcc',
+      unit: 'struct S { u16 a; u16 b; u16 c; u16 d; };\nvoid example(struct S *p) { @ }',
+      spellings: [
+        'p->a = 1; p->b = 0; p->c = 0; p->d = 10;',
+        'u16 *q = (u16 *)p; q[0] = 1; q[1] = 0; q[2] = 0; q[3] = 10;',
+      ],
+      compiles: 'different',
+    },
+  },
   topTestedLoopsDiffer: {
     reads: 'builds a counted loop written as a for apart from the same loop written as an if around a do-while',
     witness: (['agbcc', 'gcc', 'mwcc'] as const).map((compiler) => ({
@@ -607,6 +619,35 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       unit: 'struct S { s32 a; u8 pad[34]; u8 f38; };\nvoid example(struct S *p, u8 *q) { @ }',
       before: 'p->f38 = *q; p->a = 0;',
       after: '*((u8 *)p + 38) = *q; p->a = 0;',
+    },
+    implementedIn: 'packages/core/src/raise/structs.ts',
+  },
+  'narrow-member': {
+    title: 'Narrow stores through struct members',
+    summary:
+      'a pointer whose byte or halfword accesses read as an array is declared as a struct and written through members',
+    detail:
+      'Accesses of one width at aligned offsets of one pointer read as an array, and by default they are ' +
+      'spelled as subscripts, `p[6] = 1`. The same bytes could have been a struct the source wrote member by ' +
+      'member, `p->field_12 = 1`. Where at least one of the accesses is a byte or halfword store, at two or ' +
+      'more offsets, this lift declares the struct those offsets lay out (padding between them) and spells ' +
+      'every access to that pointer as a member.',
+    compilerBehavior:
+      'agbcc cannot store a byte or a halfword through a frame-pointer base, so it never marks those modes as ' +
+      'directly storable, and a narrow member store goes through its bit-field store path: a masked ' +
+      'read-modify-write that combine folds back to one `strh`/`strb`, while the temporaries it made move ' +
+      'the stored constant and the base into other registers. A subscript store is a plain move. ido, KMC, ' +
+      'GCC 2.7.2 and the mwcc builds compile the two spellings to one object, so it is offered on agbcc only.',
+    offeredWhen: {
+      when: 'The default lift left a pointer with a narrow store at two or more offsets as an array.',
+      decidedBy: { symbol: 'enumerateCandidates', file: RANK },
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: 'struct S { u16 a; u16 b; u16 c; u16 d; };\nvoid example(struct S *p) { @ }',
+      before: 'u16 *q = (u16 *)p; q[0] = 1; q[1] = 0; q[2] = 0; q[3] = 10;',
+      after: 'p->a = 1; p->b = 0; p->c = 0; p->d = 10;',
+      note: 'the shape of `pokeemerald:FrontierSquares_Init`',
     },
     implementedIn: 'packages/core/src/raise/structs.ts',
   },
