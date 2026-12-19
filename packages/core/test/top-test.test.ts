@@ -8,9 +8,10 @@
 // memory are read as text. It reads a guard into a `br` preheader too, and a latch that takes the
 // copies of a join in the body, and leaves alone a guard that is another test, a guard whose read
 // an effect follows, and a single-block self-loop (the guard fusion's). A loop it routes that
-// `forPlanAt` then refuses (a zero-trip exit value the `for` cannot leave) stays the guarded
-// `do-while` while every other loop keeps its `for`. Which compilers it is offered on is the `top-test` token's target gate
-// (`topTestedLoopsDiffer`): withheld on IDO.
+// `forPlanAt` then refuses (a zero-trip exit value the `for` cannot leave, a test reading a param
+// no step writes) stays the guarded `do-while` while every other loop keeps its `for`. Which
+// compilers it is offered on is the `top-test` token's target gate (`topTestedLoopsDiffer`):
+// withheld on IDO.
 import { expect, test } from 'vitest';
 
 import { cBackend } from '../src/backend/c';

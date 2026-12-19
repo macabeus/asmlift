@@ -2418,10 +2418,10 @@ function structureRanked(
   // test read them by those names as they read the header's params (a param under a name of its own
   // is one more step of the update, A SECOND COUNTER). The guard is still the test on the entry
   // values, and the exit copies on both edges are still `forPlanAt`'s to check; one it refuses read
-  // here is the guarded `do-while`, as above. agbcc builds sa3 `VramGetTotalAllocatedTiles`' `for` with the bound reread in its test 4
-  // objdump lines closer than the guarded `do-while`; `latch-join` fixtures in top-test.test.ts run
-  // the trace oracle on the arm, nested-arm, second-name and inner-loop joins, and
-  // for-plan-gates.test.ts on a join read under `/for-continue`.
+  // here is the guarded `do-while`, as above. agbcc builds sa3 `VramGetTotalAllocatedTiles`' `for`
+  // with the bound reread in its test 4 objdump lines closer than the guarded `do-while`;
+  // `latch-join` fixtures in top-test.test.ts run the trace oracle on the arm, nested-arm,
+  // second-name and inner-loop joins, and for-plan-gates.test.ts on a join read under `/for-continue`.
   const topTestedLoops = new Map<Block, Block>();
   const readsAsTopTested = (nl: NaturalLoop, latch: Block, exit: Block): boolean => {
     if (nl.selfLoop || nl.forwardPreds.length !== 1) {
