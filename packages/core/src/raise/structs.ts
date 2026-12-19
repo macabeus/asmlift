@@ -25,9 +25,9 @@
 //   base @ aload(index)        -> array  (variable index — untouched)
 //
 // This recovery is USUALLY BYTE-NEUTRAL — `->field_N` and `[idx]` mostly compile identically, so it
-// is a representation upgrade driven by access evidence rather than a scored variation. TWO
-// MEASUREMENTS SAY "USUALLY" IS THE RIGHT WORD, and both were made on agbcc against a real target
-// object, each pair differing in ONE token:
+// is a representation upgrade driven by access evidence rather than a scored variation. THREE
+// MEASUREMENTS SAY "USUALLY" IS THE RIGHT WORD, all made on agbcc against a real target object,
+// each pair differing in ONE token:
 //   • THE SPELLING. `synthetic:dmanest`'s reference compiles from `((struct Elem0 *)K)[a1].field_4`
 //     to a byte-exact match and from `((s32 *)((a1 << 3) + K))[1]` to a 2-point diff — a
 //     COMPONENT_REF keeps the offset in the load displacement, an index folds it into the pool
@@ -37,9 +37,15 @@
 //     loop: `synthetic:dmaptrsrc` matches with the pointer declaration and diffs by 35 without it
 //     (its own fan: `/vol-store/unreduce/ptr-field` 0, `/vol-store/unreduce` 35).
 //     That is what `l3/ptrfield.ts` offers as a differ-ranked variation.
-// So the neutrality claim is CONDITIONAL, and nothing here says on what. Until it does, read it as
-// "no candidate is enumerated for this question", not as "the differ could not referee one" — the
-// second reading is the one both measurements above falsify. GAPS between accessed
+//   • THE ARRAY-SHAPED SET ITSELF. A narrow store of 0 or of all ones through a struct member is
+//     another object from the same store through a subscript (`pokeemerald:FrontierSquares_Init`,
+//     target.ts `narrowMemberStoreDiffers`), so for a parameter base that the discriminator below
+//     reads as an array, the struct is a differ-ranked candidate: `/narrow-member`
+//     (`narrowMemberSet`).
+// So the neutrality claim is CONDITIONAL. Only the three questions above say what it depends on, and
+// each has its own candidate. For any other access set, read the claim as "no candidate is
+// enumerated for this question", not as "the differ could not referee one": the measurements above
+// falsify the second reading. GAPS between accessed
 // offsets (unaccessed leading/interior fields) are filled with `u8[N]` PAD fields so the declared
 // struct reproduces the observed offsets byte-for-byte and is self-describing (the same
 // discipline raise/struct-arrays.ts withPadding uses). Each accessed field must still be
@@ -63,6 +69,8 @@ import {
 } from '../ir/types';
 import type { StructType } from '../l3/ast';
 import { type Gate, firstRejection } from '../l3/gates';
+import { type FnProto, declaredCallArgs, declaredWidth, declaresAggregateReturn, isAddress } from '../proto';
+import type { TargetDescription } from '../target';
 import { RaiseUnsupportedError, StructOverlapError } from './errors';
 import type { MemberWalk } from './memberarrays';
 import { storeSigned } from './storesign';
@@ -833,19 +841,17 @@ export interface StructOptions {
 /** What a `/narrow-member` base is refused for, `narrowMemberSet` reading them in order. */
 export interface NarrowMemberBase {
   accesses: readonly Access[];
-  /** a named global or a literal address: its declaration is the project's, not this function's */
-  declaredElsewhere: boolean;
   /** the base is one of the function's own parameters */
   parameter: boolean;
+  /** the function's own declaration (stated, or the context's own entry) types this parameter as a
+   *  pointer to an integer (`u16 *`): `declaredIntegerPointerWords` */
+  declaredIntegerPointer: boolean;
+  /** how many of `accesses` are a narrow store of a constant that is 0 or all ones at the store's
+   *  width: `specialConstantStores` */
+  specialStores: number;
 }
 
 export const NARROW_MEMBER_GATES: readonly Gate<NarrowMemberBase>[] = [
-  {
-    id: 'declared-address',
-    why: 'a global or literal address is declared outside this function, so no struct is synthesized for it',
-    sound: false,
-    rejects: ({ declaredElsewhere }) => declaredElsewhere,
-  },
   {
     // THE FAN BOUND, and not a reading: a pointer the function loads or computes can be a struct
     // pointer as well as a parameter can. Offered for those too, the lift reaches 13 of the real
@@ -853,7 +859,9 @@ export const NARROW_MEMBER_GATES: readonly Gate<NarrowMemberBase>[] = [
     // (`kleod:PauseMenuScreenHandler`, 69,440 candidates, and
     // `kleod:WorldMapScreenCheckNewWorldUnlocked`, 44,640, each a byte set through a loaded
     // pointer), where doubling the fan runs the heap out. A parameter is the pointer whose type the
-    // caller declared, which is where a struct handed in by reference keeps its members.
+    // caller declared, which is where a struct handed in by reference keeps its members. This gate
+    // also refuses a global or a literal address, whose declaration is the project's: no entry
+    // parameter is either.
     // KNOWN GAP (correct C): a loaded or computed pointer keeps its subscripts.
     id: 'not-parameter',
     why: 'only a parameter base is offered, which bounds the fan on the rows a loaded pointer would double',
@@ -861,10 +869,29 @@ export const NARROW_MEMBER_GATES: readonly Gate<NarrowMemberBase>[] = [
     rejects: ({ parameter }) => !parameter,
   },
   {
-    id: 'no-narrow-store',
-    why: 'only a narrow store builds a different object as a member; loads and word stores do not',
+    // The function's own declaration says what the parameter points to. A `u16 *` there is the
+    // type the source wrote this function against, and a member lift would declare the parameter
+    // as a struct pointer that conflicts with the project's own prototype.
+    id: 'declared-integer-pointer',
+    why: 'the own declaration types the parameter as a pointer to an integer, so its accesses are subscripts',
     sound: false,
-    rejects: ({ accesses }) => !accesses.some((a) => !a.isLoad && a.width < 4 && a.float === undefined),
+    rejects: ({ declaredIntegerPointer }) => declaredIntegerPointer,
+  },
+  {
+    // WHAT THE COMPILER SPLITS ON. agbcc expands a narrow member store through store_bit_field, and
+    // store_fixed_bit_field (gcc/expmed.c:550-607) special-cases a CONST_INT value: no `ior` for a
+    // value that is 0 at the field width, no `and` for one that is all ones. Every other value is
+    // masked and or-ed in, and combine folds that back to the plain store a subscript makes.
+    // Measured on agbcc, each pair differing only in member against subscript: 160 random narrow
+    // store sets drawn from x, 0, 1, 10, 0xffff, -1, x+1, h(x), 255, a reread member and 7 gave 73
+    // different pairs, and every one of them stores a 0 or an all-ones constant. Distinct
+    // constants, variables, increments and loaded values each build one object either way. A byte
+    // all-ones (`= 0xff`) built one object in every pair measured. It is still admitted, as the
+    // compiler source reads it, which costs fan only.
+    id: 'no-special-constant-store',
+    why: 'only a narrow store of 0 or all ones builds a different object as a member',
+    sound: false,
+    rejects: ({ specialStores }) => specialStores === 0,
   },
   {
     // One cell is no struct evidence, and `*p = 0` is the commonest store there is: offering the
@@ -891,6 +918,50 @@ export const NARROW_MEMBER_GATES: readonly Gate<NarrowMemberBase>[] = [
   },
 ];
 
+/** How many of `accesses` are a narrow integer store of a constant that is 0 or all ones at the
+ *  store's width: the values agbcc's store_fixed_bit_field special-cases (`no-special-constant-store`). */
+export function specialConstantStores(accesses: readonly Access[], defs: ReadonlyMap<Value, Op>): number {
+  return accesses.filter((a) => {
+    if (a.isLoad || a.width >= 4 || a.float !== undefined) {
+      return false;
+    }
+    const d = defs.get(movedValue(a.op)!);
+    if (d?.opcode !== 'const' || typeof d.attrs.value !== 'number') {
+      return false;
+    }
+    const mask = (1 << (8 * a.width)) - 1;
+    const v = d.attrs.value & mask;
+    return v === 0 || v === mask;
+  }).length;
+}
+
+/** The entry words, by index, that the function's own declaration `own` types as a pointer to an
+ *  integer (`u16 *`, `const u8 *`), laid out as floathelpers.ts `ownWords` lays them: each declared
+ *  parameter takes its words in order, and a struct return's hidden pointer leaves none known. */
+export function declaredIntegerPointerWords(
+  own: FnProto | undefined,
+  target: Pick<TargetDescription, 'doubleArgWords' | 'fpu'>,
+): ReadonlySet<number> {
+  const words = new Set<number>();
+  const params = own?.params;
+  const laid = Array.isArray(params) && !declaresAggregateReturn(own) ? declaredCallArgs(own, target) : undefined;
+  if (laid === undefined || !Array.isArray(params)) {
+    return words;
+  }
+  let word = 0;
+  laid.widths.forEach((w, i) => {
+    const t = params[i]?.replace(/(?:\s*\b(?:const|volatile)\b)+\s*$/, '').trim();
+    if (t !== undefined && !t.includes('(') && t.endsWith('*')) {
+      const pointee = t.slice(0, -1);
+      if (!isAddress(pointee.trim()) && declaredWidth(pointee) !== undefined) {
+        words.add(word);
+      }
+    }
+    word += Math.max(1, Math.ceil(w / 32));
+  });
+  return words;
+}
+
 /** THE `/narrow-member` READING of an ARRAY-SHAPED access set: the struct `buildStruct` lays out
  *  for it, or null where a gate refuses the base or no plain struct lays it out. The struct
  *  declares only the offsets this function touches, padded between them, and no tail.
@@ -902,8 +973,14 @@ export const NARROW_MEMBER_GATES: readonly Gate<NarrowMemberBase>[] = [
  *  that leaves change the register allocation around it (`pokeemerald:FrontierSquares_Init`, whose
  *  `task->data[k] = c` stores are such a set). So which one the source wrote is the differ's to
  *  say, and the lift that says "member" declares the struct here, before type recovery reads it.
- *  A load or a word store builds one object either way, so a set with no narrow store is never
- *  offered: the two candidates would differ in spelling only. */
+ *  Only a narrow store of 0 or all ones builds another object (`no-special-constant-store`): a
+ *  set with none is never offered, since the two candidates would differ in spelling only.
+ *
+ *  KNOWN GAP (correct C): a FRAME object is never offered. `recognizeStructs` skips every `laddr`
+ *  base before this runs, because the frame audit's stamp declares it (structure/memory-access.ts
+ *  `laddrType`, frontend/frame-objects.ts). On agbcc a frame `u16 a[4]; a[k] = 0` takes the same
+ *  store_field path as a member store, so a frame struct written member by member
+ *  (`sa3:sub_8060940`) keeps its pointer views. The step belongs in that stamp, not here. */
 function narrowMemberSet(base: NarrowMemberBase): ((name: string) => IrType) | null {
   if (firstRejection(NARROW_MEMBER_GATES, base) !== null) {
     return null;
@@ -925,12 +1002,15 @@ function narrowMemberSet(base: NarrowMemberBase): ((name: string) => IrType) | n
  *  plain pointer. Returns the number of bases recovered as structs. `aggregateBoundary` is the
  *  compiler's struct/union size boundary, undefined where nobody measured it (`buildUnionStruct`).
  *  `walks` are the member arrays raise/memberarrays.ts `memberWalks` read off strength-reduced
- *  loops, seated in the struct of their base (`seatMemberWalks`). */
+ *  loops, seated in the struct of their base (`seatMemberWalks`). `declaredIntegerPointers` are the
+ *  entry parameters, by index, that the own declaration types as a pointer to an integer
+ *  (`declaredIntegerPointerWords`), which `/narrow-member` never declares as a struct. */
 export function recognizeStructs(
   fn: Fn,
   aggregateBoundary: number | undefined,
   walks: readonly MemberWalk[] = [],
   opts: StructOptions = {},
+  declaredIntegerPointers: ReadonlySet<number> = new Set(),
 ): number {
   const { accessesOf, order, arrayBases } = constOffsetAccesses(fn);
 
@@ -962,6 +1042,7 @@ export function recognizeStructs(
     // through a type recovered here. Recovered anyway, the one-object area's accesses at several
     // offsets and widths make a second, per-word union of the same bytes that nothing references
     // and every candidate prints.
+    // That includes `/narrow-member`: see the KNOWN GAP at `narrowMemberSet`.
     if (defs.get(base)?.opcode === 'laddr') {
       continue;
     }
@@ -970,10 +1051,12 @@ export function recognizeStructs(
     if (isArray(accesses)) {
       // uniform stride / single aligned access → array, unless `/narrow-member` reads it as the
       // struct its narrow stores were written through (`narrowMemberSet`).
+      const word = fn.blocks[0].params.indexOf(base);
       const members = narrowMemberSet({
         accesses,
-        declaredElsewhere: addressDeclaredElsewhere(base),
-        parameter: fn.blocks[0].params.includes(base),
+        parameter: word >= 0,
+        declaredIntegerPointer: declaredIntegerPointers.has(word),
+        specialStores: specialConstantStores(accesses, defs),
       });
       if (members === null) {
         continue;

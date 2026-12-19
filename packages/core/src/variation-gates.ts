@@ -33,6 +33,7 @@ import { VOL_SLOT_GATES } from './l3/volatileval';
 import { VOL_STORE_GATES } from './l3/volstore';
 import { PARAM_READER_WIDTH_GATES } from './raise/paramwidth';
 import { ARM_REREAD_GATES } from './raise/shortcircuit';
+import { NARROW_MEMBER_GATES } from './raise/structs';
 import { NAME_COALESCE_GATES } from './structure/namecoalesce';
 import { FRESH_MERGE_GATES } from './structure/structure';
 
@@ -62,6 +63,7 @@ export const VARIATION_GATE_TABLES = {
   LIVEBASE_BLOCK_GATES,
   LIVEBASE_GATES,
   NAME_COALESCE_GATES,
+  NARROW_MEMBER_GATES,
   OFFMEMBER_GATES,
   ORDERBASE_GATES,
   PARAM_READER_WIDTH_GATES,

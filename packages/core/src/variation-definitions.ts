@@ -625,22 +625,25 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
   'narrow-member': {
     title: 'Narrow stores through struct members',
     summary:
-      'a pointer whose byte or halfword accesses read as an array is declared as a struct and written through members',
+      'a parameter whose byte or halfword accesses read as an array is declared as a struct pointer and written through members',
     detail:
       'Accesses of one width at aligned offsets of one pointer read as an array, and by default they are ' +
       'spelled as subscripts, `p[6] = 1`. The same bytes could have been a struct the source wrote member by ' +
-      'member, `p->field_12 = 1`. Where at least one of the accesses is a byte or halfword store, at two or ' +
-      'more offsets, this lift declares the struct those offsets lay out (padding between them) and spells ' +
-      'every access to that pointer as a member.',
+      'member, `p->field_12 = 1`. Where the pointer is a parameter, its accesses fall at two or more offsets, ' +
+      'and one of them is a byte or halfword store of 0 or all ones, this lift declares the struct those ' +
+      'offsets lay out (padding between them) and spells every access to that pointer as a member. A pointer ' +
+      'the function loads or computes, and a frame object, keep their subscripts.',
     compilerBehavior:
       'agbcc cannot store a byte or a halfword through a frame-pointer base, so it never marks those modes as ' +
       'directly storable, and a narrow member store goes through its bit-field store path: a masked ' +
-      'read-modify-write that combine folds back to one `strh`/`strb`, while the temporaries it made move ' +
-      'the stored constant and the base into other registers. A subscript store is a plain move. ido, KMC, ' +
+      'read-modify-write that combine folds back to one `strh`/`strb`. For a stored 0 or all ones that path ' +
+      'leaves out half of the masking, and the temporaries it still made move the stored constant and the ' +
+      'base into other registers; any other value builds the object a subscript store builds. ido, KMC, ' +
       'GCC 2.7.2 and the mwcc builds compile the two spellings to one object, so it is offered on agbcc only.',
     offeredWhen: {
-      when: 'The default lift left a pointer with a narrow store at two or more offsets as an array.',
+      when: 'The default lift left a parameter with a narrow store of 0 or all ones at two or more offsets as an array.',
       decidedBy: { symbol: 'enumerateCandidates', file: RANK },
+      gates: ['NARROW_MEMBER_GATES'],
     },
     example: {
       compiler: 'agbcc',

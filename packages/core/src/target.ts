@@ -1710,14 +1710,17 @@ export interface SpellingBehaviors {
   // frame-pointer base for a mode under four bytes, so expr.c init_expr_once (:215-256) leaves
   // `direct_store[QImode]` and `direct_store[HImode]` at 0, and store_field (expr.c:3806,
   // `mode != BLKmode && !direct_store[mode]`) expands a narrow COMPONENT_REF store through
-  // store_bit_field, a masked read-modify-write combine folds back to one `strh`/`strb` while the
-  // pseudos it made change which register the stored constant and the base live in. A subscript
-  // (INDIRECT_REF) store is a plain move. Compiled on agbcc: four uniform narrow access sets (four
-  // halfword constants, four bytes with a parameter, two loaded halfwords, a call before an
-  // increment) each build two objects, and a word set one. ido 7.1, KMC, GCC 2.7.2 and the three
-  // mwcc builds (at -O0,p and -O4,p) build one object from all five pairs, so they leave it
-  // absent. True offers `/narrow-member` (raise/structs.ts `recognizeStructs`), the lift that
-  // declares such a set as a struct. Absent ⇒ never offered.
+  // store_bit_field, a masked read-modify-write combine folds back to one `strh`/`strb`. For a
+  // stored constant that is 0 or all ones at the field width, store_fixed_bit_field (expmed.c
+  // :550-607) leaves out the `ior` or the `and`, and the pseudos it still made change which
+  // register the stored constant and the base live in; every other value builds the object a
+  // subscript (INDIRECT_REF) store builds (raise/structs.ts `no-special-constant-store`). Compiled
+  // on agbcc: four uniform narrow access sets (four halfword constants, four bytes with a
+  // parameter, two loaded halfwords, a call before an increment), each with a `= 0` store, build
+  // two objects, and a word set one; with the zeros taken out, the last two build one. ido 7.1,
+  // KMC, GCC 2.7.2 and the three mwcc builds (at -O0,p and -O4,p) build one object from all five
+  // pairs, so they leave it absent. True offers `/narrow-member` (raise/structs.ts
+  // `recognizeStructs`), the lift that declares such a set as a struct. Absent ⇒ never offered.
   narrowMemberStoreDiffers?: boolean;
   // Does this compiler fold a pointer local's OWN ADVANCE back into the memory operand —
   // `*p = a; p = p + 1; *p = b;` → `strh [r3, #0]` + `strh [r3, #2]`, no `add` — so the advanced

@@ -40,7 +40,13 @@ import { type BranchShortCircuitOptions, recognizeBranchShortCircuit, recognizeS
 import { recognizeSoftDiv } from './softdiv';
 import { seedNarrowStoreSigns } from './storesign';
 import { recognizeStructArrays } from './struct-arrays';
-import { type DisplacedOptions, type StructOptions, foldDisplacedAccesses, recognizeStructs } from './structs';
+import {
+  type DisplacedOptions,
+  type StructOptions,
+  declaredIntegerPointerWords,
+  foldDisplacedAccesses,
+  recognizeStructs,
+} from './structs';
 import { TRUNC_LOAD_GATES, foldTruncatedLoads } from './truncload';
 import { recognizeWideHelpers, refuseUnmodelledHelpers } from './widehelpers';
 
@@ -58,9 +64,11 @@ export interface PreRecoveryOptions {
   /** raise/structs.ts `recognizeStructs` — the `/narrow-member` lift. */
   structs?: StructOptions;
   /** the context's own entry for this function (proto-context.ts `ownContextEntry`), where no stated
-   *  prototype (`self`) is in hand: read by raise/floathelpers.ts alone, as the declaration a
+   *  prototype (`self`) is in hand: read by raise/floathelpers.ts, as the declaration a
    *  candidate that includes the header is compiled against, so no argument word or return it types
-   *  an integer is read as a float. Every other pass bounds by it softly or not at all. */
+   *  an integer is read as a float; and by raise/structs.ts `recognizeStructs`, so no parameter it
+   *  types a pointer to an integer is offered as a struct (`/narrow-member`). Every other pass
+   *  bounds by it softly or not at all. */
   ownContext?: FnProto;
 }
 
@@ -293,8 +301,16 @@ export const PRE_RECOVERY_PASSES: PreRecoveryPass[] = [
   // member is seated (raise/structs.ts `seatMemberWalks`).
   {
     id: 'structs',
-    run: (fn, _self, opts, target) =>
-      recognizeStructs(fn, target.compilerBehaviors.aggregateBoundary, memberWalks(fn), opts.structs),
+    // The own declaration (`self`, else the context's own entry, as floathelpers reads it) is what
+    // `/narrow-member` reads a parameter's declared pointee off (`declaredIntegerPointerWords`).
+    run: (fn, self, opts, target) =>
+      recognizeStructs(
+        fn,
+        target.compilerBehaviors.aggregateBoundary,
+        memberWalks(fn),
+        opts.structs,
+        declaredIntegerPointerWords(self ?? opts.ownContext, target),
+      ),
     dce: false,
   },
   // AFTER `structs`, which synthesizes layouts for bases it can type and never for a frame object
