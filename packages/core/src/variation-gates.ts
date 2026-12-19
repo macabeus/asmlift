@@ -17,6 +17,7 @@ import type { Gate } from './l3/gates';
 import { HOMESPLIT_FAN_GATES, HOMESPLIT_GATES } from './l3/homesplit';
 import { INLINEBASE_GATES, INLINECONST_GATES } from './l3/inlinebase';
 import { OFFMEMBER_GATES } from './l3/offmember';
+import { PREINCR_GATES } from './l3/preincr';
 import { PTR_FIELD_GATES } from './l3/ptrfield';
 import { COUNTDOWN_GATES } from './l3/reindex';
 import { REGIONBASE_GATES, SCOPEBASE_ELIGIBILITY, SCOPEBASE_GATES } from './l3/scopebase';
@@ -64,6 +65,7 @@ export const VARIATION_GATE_TABLES = {
   OFFMEMBER_GATES,
   ORDERBASE_GATES,
   PARAM_READER_WIDTH_GATES,
+  PREINCR_GATES,
   PTR_FIELD_GATES,
   REGIONBASE_GATES,
   SCOPEBASE_ELIGIBILITY,
