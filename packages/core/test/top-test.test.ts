@@ -8,9 +8,8 @@
 // memory are read as text. It reads a guard into a `br` preheader too, and a latch that takes the
 // copies of a join in the body, and leaves alone a guard that is another test, a guard whose read
 // an effect follows, and a single-block self-loop (the guard fusion's). A loop it routes that
-// `forPlanAt` then refuses (a zero-trip exit value the `for` cannot leave) declines loud, save one
-// whose body joins at the latch, which stays the guarded `do-while` while every other loop keeps
-// its `for`. Which compilers it is offered on is the `top-test` token's target gate
+// `forPlanAt` then refuses (a zero-trip exit value the `for` cannot leave) stays the guarded
+// `do-while` while every other loop keeps its `for`. Which compilers it is offered on is the `top-test` token's target gate
 // (`topTestedLoopsDiffer`): withheld on IDO.
 import { expect, test } from 'vitest';
 
@@ -21,7 +20,7 @@ import { without } from '../src/l3/gates';
 import { readabilityRewrites } from '../src/pipeline';
 import { PRE_STRUCTURE_FOLDS } from '../src/raise/pre-structure';
 import { recoverTypes } from '../src/raise/recover';
-import { FOR_PLAN_IV_GATES, StructureError, hasGuardedMultiBlockLoop, structure } from '../src/structure/structure';
+import { FOR_PLAN_IV_GATES, hasGuardedMultiBlockLoop, structure } from '../src/structure/structure';
 import { TrackedSettings } from '../src/structure/tracked-settings';
 import { ARMV4T_AGBCC, MIPS_GCC, MIPS_IDO, PPC_MWCC } from '../src/target';
 import { offeredOn } from '../src/variation-tokens';
@@ -91,17 +90,64 @@ test('the counter past the loop holds what the asm leaves on both ways out', () 
   expect(on.agreement.judged).toBe(SEEDS.length);
 });
 
-test('a zero-trip exit value the `for` cannot leave declines loud', () => {
-  // the guard hands the exit `a1`, which the counter's name does not hold when the loop never runs
+test('a zero-trip exit value the `for` cannot leave is read as the guarded do-while', () => {
+  // the guard hands the exit `a1`, which the counter's name does not hold when the loop never runs:
+  // `forPlanAt` refuses the `for`, and the loop is what the default reads
   const ir = paramBound({ exitArg: '%1' });
-  const fn = parse(ir);
-  verify(fn);
-  recoverTypes(fn);
-  expect(() => structure(fn, ON)).toThrow(StructureError);
-  // the default still lifts it, as the guarded do-while
-  const off = lifted(ir);
-  expect(off.src).toContain('do {');
-  expect(off.agreement.disagree).toBe(0);
+  const on = lifted(ir, ON);
+  expect(on.src).toBe(lifted(ir).src);
+  expect(on.src).toContain('do {');
+  expect(on.src).not.toContain('for (');
+  expect(on.agreement.disagree).toBe(0);
+  expect(on.shipped.disagree).toBe(0);
+});
+
+test('a loop the `for` refuses leaves every other loop its `for`', () => {
+  // `paramBound`'s loop, then the same loop whose guard hands the exit `a1` (no latch params)
+  const ir = `fn tw {
+^bb0(%0: s32, %1: s32):
+  %2: u32 = icmp_slt %0, %1
+  cond_br %2, ^bb1(%0), ^bb4()
+^bb1(%3: s32):
+  %4: s32 = call %3 {target="f"}
+  %5: s32 = const {value=0}
+  %6: u32 = icmp_eq %4, %5
+  cond_br %6, ^bb3(), ^bb2()
+^bb2():
+  %7: s32 = call %3 {target="k"}
+  br ^bb3()
+^bb3():
+  %8: s32 = const {value=1}
+  %9: s32 = add %3, %8
+  %10: u32 = icmp_slt %9, %1
+  cond_br %10, ^bb1(%9), ^bb4()
+^bb4():
+  %50: u32 = icmp_slt %0, %1
+  cond_br %50, ^bb5(%0), ^bb8(%1)
+^bb5(%51: s32):
+  %52: s32 = call %51 {target="f"}
+  %53: s32 = const {value=0}
+  %54: u32 = icmp_eq %52, %53
+  cond_br %54, ^bb7(), ^bb6()
+^bb6():
+  %55: s32 = call %51 {target="k"}
+  br ^bb7()
+^bb7():
+  %58: s32 = const {value=1}
+  %56: s32 = add %51, %58
+  %57: u32 = icmp_slt %56, %1
+  cond_br %57, ^bb5(%56), ^bb8(%56)
+^bb8(%60: s32):
+  %61: s32 = call %60 {target="post"}
+  ret
+}`;
+  const on = lifted(ir, ON);
+  expect(on.src.match(/for \(/g)).toHaveLength(1);
+  expect(on.src.match(/do \{/g)).toHaveLength(1);
+  expect(on.src.indexOf('for (')).toBeLessThan(on.src.indexOf('do {'));
+  expect(on.agreement.disagree).toBe(0);
+  expect(on.shipped.disagree).toBe(0);
+  expect(on.agreement.judged).toBe(SEEDS.length);
 });
 
 test('a guard that is another test keeps the `if` and the `do-while`, and nothing is offered', () => {
@@ -425,7 +471,10 @@ test('without latch-name-carried the latch reload of the bound is never written'
   };
   // with the names apart, the reload is the update's second step
   expect(run(false)).toMatch(/for \(\w+ = a1; \w+ < \w+; \w+ = \w+ \+ 1, \w+ = \*a0\)/);
-  expect(() => run(true)).toThrow(StructureError);
+  // with them merged, `forPlanAt` refuses the `for` and the loop is the guarded do-while
+  const merged = run(true);
+  expect(merged).not.toContain('for (');
+  expect(merged).toContain('do {');
   const dropped = run(true, { forPlanIvGates: without(FOR_PLAN_IV_GATES, 'latch-name-carried') });
   expect(dropped).toMatch(/for \(\w+ = a1; \w+ < \w+; \w+ = \w+ \+ 1\) \{/);
 });

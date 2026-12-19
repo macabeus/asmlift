@@ -993,9 +993,9 @@ function structureLadder(
 ): SFn {
   let refused: { error: StructureError; held: (() => void)[] } | undefined;
   let caseExit: CaseExitRanking = { asked: new Set(), met: new Set() };
-  // the guarded loops whose body joins at the latch that `forPlanAt` refused as their `for`, read as
-  // the guarded `do-while` on every run after the one that met them (A JOIN AT THE LATCH)
-  const latchJoinsRefused = new Set<Block>();
+  // the guarded loops routed to their `for` (`topTestedLoops`) that `forPlanAt` refused, read as the
+  // guarded `do-while` on every run after the one that met them
+  const refusedTopTested = new Set<Block>();
   const attempt = (
     loopTailCopy: LoopTailCopyRanking,
     pastExit: PastExitRanking,
@@ -1035,7 +1035,7 @@ function structureLadder(
         reading,
         caseExit,
         heads,
-        latchJoinsRefused,
+        refusedTopTested,
       );
       held.forEach((f) => f());
       return sfn;
@@ -1151,12 +1151,12 @@ function structureLadder(
     }
     return sfn;
   };
-  // the whole ladder, made again while its runs meet a latch join `forPlanAt` refuses that the runs
-  // before them did not (A JOIN AT THE LATCH): that loop is then the guarded `do-while`, and every
-  // other loop keeps its reading
+  // the whole ladder, made again while its runs meet a routed guarded loop `forPlanAt` refuses that
+  // the runs before them did not (`topTestedLoops`): that loop is then the guarded `do-while`, and
+  // every other loop keeps its reading
   let sfn = caseExitRanked();
-  for (let asked = 0; sfn === null && latchJoinsRefused.size !== asked;) {
-    asked = latchJoinsRefused.size;
+  for (let asked = 0; sfn === null && refusedTopTested.size !== asked;) {
+    asked = refusedTopTested.size;
     refused = undefined;
     caseExit = { asked: new Set(), met: new Set() };
     sfn = caseExitRanked();
@@ -1212,7 +1212,7 @@ function structureRanked(
   reading: JoinReading,
   caseExit: CaseExitRanking,
   heads: HeadsRanking,
-  latchJoinsRefused: Set<Block>,
+  refusedTopTested: Set<Block>,
 ): SFn {
   const {
     returnsVoid = false,
@@ -2402,11 +2402,12 @@ function structureRanked(
   // test read on the entry values (`sameAtEntry`, a load read through only where the guard reads it
   // with no effect after it, or the latch does). Every other rule of the `for` (the latch's purity,
   // the test and update read only from the latch, the header's params and the outside, the exit
-  // copies on both edges the test leaves by) is `forPlanAt`'s, asked when the loop is emitted; a
-  // loop routed here that it refuses declines the structuring loud (`topTestedLoops`; a join at the
-  // latch is read as the guarded `do-while` instead, below), never falling back to a `while (1)`
-  // with the guard kept. Single-block self-loops are the guard
-  // fusion's (`loops`), and are not asked.
+  // copies on both edges the test leaves by) is `forPlanAt`'s, asked when the loop is emitted. A
+  // loop routed here that it refuses (a zero-trip exit value the `for` cannot leave, a test reading
+  // a param no step writes) does not decline the structuring: `structureLadder` makes its runs again
+  // with that loop out of `topTestedLoops` (`refusedTopTested`), read as the guarded `do-while` it is
+  // without the option, so every other loop of the function keeps its `for`; never a `while (1)`
+  // with the guard kept. Single-block self-loops are the guard fusion's (`loops`), and are not asked.
   //
   // A JOIN AT THE LATCH. A body whose arms join at the latch (`if (a[i]) { c += a[i]; i += ..; }
   // i++;`) hands the latch the join's copies as params. Every `for` reading admits them
@@ -2416,11 +2417,8 @@ function structureRanked(
   // latch's params are names that hold their values when the update runs, and the update and the
   // test read them by those names as they read the header's params (a param under a name of its own
   // is one more step of the update, A SECOND COUNTER). The guard is still the test on the entry
-  // values, and the exit copies on both edges are still `forPlanAt`'s to check. Where `forPlanAt`
-  // refuses such a loop read here (an exit copy, a test reading a param no step writes), the
-  // structuring does not decline: `structureLadder` makes its runs again with that loop read as the
-  // guarded `do-while` it is without the option, so every other loop of the function keeps its
-  // `for`. agbcc builds sa3 `VramGetTotalAllocatedTiles`' `for` with the bound reread in its test 4
+  // values, and the exit copies on both edges are still `forPlanAt`'s to check; one it refuses read
+  // here is the guarded `do-while`, as above. agbcc builds sa3 `VramGetTotalAllocatedTiles`' `for` with the bound reread in its test 4
   // objdump lines closer than the guarded `do-while`; `latch-join` fixtures in top-test.test.ts run
   // the trace oracle on the arm, nested-arm, second-name and inner-loop joins, and
   // for-plan-gates.test.ts on a join read under `/for-continue`.
@@ -2661,7 +2659,7 @@ function structureRanked(
       reading();
     };
     // a self-loop has no edge out but its exit, so `plain` is never null for a guarded one
-    if (topTested && readGuardedLoopsAsFor && !latchJoinsRefused.has(h)) {
+    if (topTested && readGuardedLoopsAsFor && !refusedTopTested.has(h)) {
       topTestedLoops.set(h, exit);
     } else if (copiesEffect && (shared || loopTailCopy.last)) {
       retCopyingReadings.set(h, commit);
@@ -9440,11 +9438,8 @@ function structureRanked(
   const emitForever = (fl: ForeverLoopInfo, stop: Block | null, asFor?: ForPlan): Stmt[] => {
     // a guarded loop routed here to be read as its `for` (`topTestedLoops`) that `forPlanAt` refused
     if (asFor === undefined && topTestedLoops.has(fl.header)) {
-      // one whose body joins at its latch is the guarded `do-while` instead, on the runs
-      // `structureLadder` makes after this one (A JOIN AT THE LATCH)
-      if (fl.latches[0].params.length > 0) {
-        latchJoinsRefused.add(fl.header);
-      }
+      // is the guarded `do-while` instead, on the runs `structureLadder` makes after this one
+      refusedTopTested.add(fl.header);
       throw new StructureError(
         `cannot structure '${fn.name}': the guarded loop at block #${fn.blocks.indexOf(fl.header)} ` +
           'is read as a `for` its guard and latch do not spell',

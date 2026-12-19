@@ -604,10 +604,9 @@ export const STRUCTURE_VARIATIONS: readonly StructureVariation[] = [
   // gated by its OFF sibling's structuring (`offWitness`): the option changes only a loop
   // `readsAsTopTested` admits, and the OFF sibling reports meeting one (`onTopTestOffered`). The
   // witness asks `FOR_PLAN_GATES` alone, not the rules `forPlanAt` asks once the copies are made. A
-  // loop it admits that `forPlanAt` then refuses declines the setting loud, save a join at the latch
-  // (structure.ts A JOIN AT THE LATCH), which is read as the OFF sibling reads it: a setting whose
-  // admitted loops are all refused joins structures the OFF tree, at the cost of one refused run and a
-  // ladder rerun that the tree dedup then collapses. In the strip closure, and reset by
+  // loop it admits that `forPlanAt` then refuses is read as the OFF sibling reads it (structure.ts
+  // `refusedTopTested`): a setting whose admitted loops are all refused structures the OFF tree, at
+  // the cost of one refused run and a ladder rerun that the tree dedup then collapses. In the strip closure, and reset by
   // `assertDefaultAccepts`: the `while (1)` reading it hands the loop to can structure a function the
   // default refuses.
   {
