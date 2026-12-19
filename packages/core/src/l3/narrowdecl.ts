@@ -526,7 +526,11 @@ const ADDEND_BOUND = 0x10000;
  *  `s32` element or parameter is 2 to 8 lines closer unswapped), so a wide `X` is left as it is.
  *  gcc 2.7.2 (-O1) and KMC (-O2) build the synthetic `tlj_skip` loop from the swapped spelling and
  *  not from the printed one; mwcc builds each spelling as written and IDO 7.1 the two alike, which
- *  is the cell's absence on both. */
+ *  is the cell's absence on both. Here because the swap follows the types this pass declares: with
+ *  both locals narrow, the machine's association never builds the machine's sum, and with a 32-bit
+ *  `i` under the narrowing store both associations build it. KNOWN GAP: the same fold swaps a sum
+ *  whose narrow types are declared elsewhere (a `u16` parameter `i`), and every plain `int` sum
+ *  (structure.ts REASSOCIATED_OPS); the default prints both as the machine built them. */
 function keepAddendAssociation(sfn: SFn, narrowed: ReadonlyMap<string, Narrowing['to']>): SFn {
   const env = declaredTypes(sfn);
   let body = sfn.body;

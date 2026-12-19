@@ -564,7 +564,14 @@ const REPEATED_EFFECT = new Set(['call', 'opaque']);
 
 // The commutative, associative ops gcc 2.x's fold-const re-associates around a constant operand
 // (`associate:`, reached from MULT, BIT_AND, BIT_IOR and BIT_XOR; lowerDef `constantOperandProduct`).
-// PLUS/MINUS reach it too, and are not here: their sums are spelled by their own rules.
+// PLUS/MINUS reach it too, and are not here. KNOWN GAP: the default prints a sum as the machine
+// built it, and on agbcc `int f(int x, int i) { return x + (i + 5); }` builds `(x + 5) + i`, whose
+// printed spelling builds `x + (i + 5)`: the lift of either source is the other's object. Whether
+// the folder swaps a sum depends on the operand types the final tree declares, which lowerDef does
+// not see: under a narrowing store, `X + (i + K)` of a 32-bit `i` builds as written and of a narrow
+// `i` swapped. `/narrow-range` spells the one sum whose types it declares itself (l3/narrowdecl.ts
+// `keepAddendAssociation`); a rule over every candidate's declared types is the redesign, a
+// default-print change.
 const REASSOCIATED_OPS: ReadonlySet<string> = new Set(['mul', 'and', 'or', 'xor']);
 
 /** A CANDIDATE SPELLING MUST NEVER UNLOCK A FUNCTION THE PRIMARY DECLINES. `varName` is not only
