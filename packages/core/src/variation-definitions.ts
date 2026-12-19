@@ -1378,6 +1378,37 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
     implementedIn: l3('caseendgoto'),
     seeAlso: ['case-goto'],
   },
+  preincr: {
+    title: 'Update of a cell inside the test that reads it',
+    summary: 'a cell read, stepped and stored, then tested, is written `if (--g[i].a == 255)`',
+    detail:
+      'The default spells the load, the add and the store of a cell as two statements, the read into a ' +
+      'local and the store of the local plus or minus a step, and then tests the sum narrowed to the ' +
+      "cell's width. This writes the update inside the test, as `--cell`, `++cell` or `(cell -= k)`, " +
+      'which has the value the cell now holds. Only a cell whose address reads nothing else, updated ' +
+      'right before a test, an assignment to a local or a `return` that reads the new value once at the ' +
+      "cell's own width and sign, outside any loop, is written this way.",
+    compilerBehavior:
+      'Neither spelling builds the same code on every compiler. agbcc keeps the mask of a byte cell in a ' +
+      'register for a second test where the update sits in the first one, gcc 2.7.2 and mwcc compare a ' +
+      'halfword or a signed byte without the extend, and IDO 7.1 builds the two alike.',
+    offeredWhen: {
+      judges: 'each cell stored as its own value plus or minus a constant, right before a statement reading the sum',
+      gates: ['PREINCR_GATES'],
+    },
+    example: {
+      compiler: 'agbcc',
+      unit:
+        'struct E { u8 a; u8 b; }; extern struct E gE[]; void f(void);\n' +
+        'void example(s32 i, s32 j) { s32 v0, v1; @ }',
+      before:
+        'v0 = gE[i].a; gE[i].a = v0 - 1; if ((u8)(v0 - 1) == 255) { gE[i].a = 7; v1 = gE[j].a; ' +
+        'gE[j].a = v1 - 1; if ((v1 - 1 & 0xff) == 0) f(); }',
+      after: 'if (--gE[i].a == 255) { gE[i].a = 7; if (--gE[j].a == 0) f(); }',
+    },
+    implementedIn: l3('preincr'),
+    seeAlso: ['compound-expr'],
+  },
 
   argbase: {
     title: 'Argument bases named before the call',

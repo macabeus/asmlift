@@ -684,9 +684,11 @@ function exprWalkSpelling(
   // an array name, which decays to its link-time address — no call and no memory store in the loop
   // can either. A scalar global (`p = (u16 *)(b + gK * 2)`, `g()` in the body) or an escaped local
   // is written by a callee or through an aliasing pointer with no `assign` in sight.
-  // (a `postincr` is an assign in expression clothing; a `marker` is an instruction nobody modelled)
+  // (a `postincr` is an assign in expression clothing, a `cellupdate` a store in it; a `marker` is an
+  // instruction nobody modelled)
   const loopExprs = [...walkExprs([dw])];
-  const loopWritesMemory = loopExprs.some((e) => e.k === 'call' || e.k === 'marker') || stmtsStore(dw.body);
+  const loopWritesMemory =
+    loopExprs.some((e) => e.k === 'call' || e.k === 'marker' || e.k === 'cellupdate') || stmtsStore(dw.body);
   if (
     !rest.every(pure) ||
     [...restVars].some(

@@ -24,8 +24,13 @@
 // notwithstanding, and the veto propagates through assignments to a FIXPOINT (`q` tainted,
 // `p = q` taints `p`; conservatively, `p` assigned ANY expression mentioning a tainted name).
 // The symbol map owns a declared global's volatility, and a mixed-feed local would read the
-// mapped global through a volatile view the map never granted. No qualifying local ⇒ decline
-// (null), so the variation never emits a duplicate of the default.
+// mapped global through a volatile view the map never granted. A local through which a cell update
+// (l3/preincr.ts) addresses its cell is VETOED too: agbcc, gcc 2.7.2 and KMC gcc compile
+// `--p[1] == 0` over a volatile `p` with more than one read of the cell (3 and 2), device reads
+// the asm the fold reads never made — the qualifier would change what the program does, not only
+// how it may be compiled, so it is refused here as `/preincr`'s `cell-not-volatile` refuses a cell
+// the tree already spells volatile. No qualifying local ⇒ decline (null), so the variation never
+// emits a duplicate of the default.
 import { addrConst, cellAddress, inRange } from './address';
 import {
   type Expr,
@@ -118,9 +123,26 @@ const feedsSymbolAddress = (e: Expr): boolean => exprHas(e, (x) => x.k === 'addr
  *  hard-codes that split drifts the moment the veto moves (l3/homesplit.ts). */
 export const volatileEligibleValue = (e: Expr): boolean => rematerializableAddress(e) && !feedsSymbolAddress(e);
 
+/** The names a cell update's cell is addressed through: the header's second veto. */
+function cellUpdateBases(sfn: SFn): Set<string> {
+  const names = new Set<string>();
+  for (const e of walkExprs(sfn.body)) {
+    if (e.k === 'cellupdate') {
+      exprHas(e.lv, (x) => {
+        if (x.k === 'var') {
+          names.add(x.name);
+        }
+        return false;
+      });
+    }
+  }
+  return names;
+}
+
 /** the shared eligibility predicate (the GATE in the header) for one function's locals */
 function eligibility(sfn: SFn): (l: SFn['locals'][number]) => boolean {
   const assigns = assignsIn(sfn.body);
+  const updatedThrough = cellUpdateBases(sfn);
   const numericFed = new Set(assigns.filter((a) => rematerializableAddress(a.value)).map((a) => a.name));
   const tainted = taintOverAssigns(
     assigns,
@@ -132,7 +154,8 @@ function eligibility(sfn: SFn): (l: SFn['locals'][number]) => boolean {
     l.volatile === undefined &&
     l.pointeeVolatile === undefined &&
     numericFed.has(l.name) &&
-    !tainted.has(l.name);
+    !tainted.has(l.name) &&
+    !updatedThrough.has(l.name);
 }
 
 /** The proper non-empty SUBSETS of the qualifying locals (within `within`, when given) as the

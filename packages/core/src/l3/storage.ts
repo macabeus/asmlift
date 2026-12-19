@@ -155,6 +155,10 @@ export function localStorageEscapesWritten(sfn: SFn): boolean {
     if (e.k === 'addr' && held(e.name)) {
       addressTaken.add(e.name);
     }
+    // `--*p` writes through its address as a store does
+    if (e.k === 'cellupdate' && (e.lv.k === 'index' || e.lv.k === 'field')) {
+      written ||= isAddress(accessAddress(e.lv));
+    }
   }
   const visit = (s: Stmt): void => {
     if (s.k === 'store') {

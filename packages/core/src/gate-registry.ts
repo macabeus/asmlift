@@ -35,6 +35,7 @@ import type { Gate } from './l3/gates';
 import { HOMESPLIT_FAN_GATES, HOMESPLIT_GATES, withholdingKey } from './l3/homesplit';
 import { INLINEBASE_GATES, INLINECONST_GATES } from './l3/inlinebase';
 import { OFFMEMBER_GATES } from './l3/offmember';
+import { PREINCR_GATES } from './l3/preincr';
 import { PTR_FIELD_GATES } from './l3/ptrfield';
 import { COUNTDOWN_GATES } from './l3/reindex';
 import { REGIONBASE_GATES, SCOPEBASE_ELIGIBILITY, SCOPEBASE_GATES } from './l3/scopebase';
@@ -203,6 +204,10 @@ export const GATE_TABLES: readonly GateTableEntry[] = [
   entry('UNREDUCE_GATES', 'l3/unreduce', UNREDUCE_GATES as readonly Gate<never>[]),
   entry('CASE_END_GOTO_GATES', 'l3/caseendgoto', CASE_END_GOTO_GATES as readonly Gate<never>[], {
     pass: 'case-end-goto',
+    table: 'site',
+  }),
+  entry('PREINCR_GATES', 'l3/preincr', PREINCR_GATES as readonly Gate<never>[], {
+    pass: 'preincr',
     table: 'site',
   }),
   // l3/unmerge.ts's five, one per context it judges — see its header for which is which

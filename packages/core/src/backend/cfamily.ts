@@ -406,6 +406,23 @@ function printExpr(e: Expr, parentPrec: number, vt: PrintEnv, leaf?: LeafHook): 
     // never self-parenthesizes.
     case 'postincr':
       return `${e.name}${e.by === 1 ? '++' : '--'}`;
+    // `--lv` / `++lv`, or `(lv -= k)` / `(lv += k)` for any other step (l3/preincr.ts says why never
+    // `lv = lv - k`). The operand is a memory access, printed as a store's target is; a node whose
+    // `lv` a pass turned into anything else has no lvalue to update, and is refused rather than
+    // printed as an update of a value.
+    case 'cellupdate': {
+      if (e.lv.k !== 'index' && e.lv.k !== 'field') {
+        throw new Error(`c backend: a cell update of a '${e.lv.k}', which is no memory access`);
+      }
+      if (e.by === 1 || e.by === -1) {
+        const s = `${e.by === 1 ? '++' : '--'}${rec(e.lv, 2)}`;
+        return parentPrec < 2 ? `(${s})` : s;
+      }
+      if (!Number.isInteger(e.by) || e.by === 0) {
+        throw new Error(`c backend: a cell update by ${e.by}`);
+      }
+      return `(${rec(e.lv, 2)} ${e.by > 0 ? '+=' : '-='} ${Math.abs(e.by)})`;
+    }
     case 'index': {
       // `*base` for the zero offset (a PREFIX operator, so a prefix-shaped base like a cast needs
       // no parens: `*(u8 *)p` — but the whole form must self-parenthesize under a POSTFIX parent:

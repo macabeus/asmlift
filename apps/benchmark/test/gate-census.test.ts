@@ -50,6 +50,7 @@ describe('the gate census seam', () => {
     expect(CENSUSABLE_PASSES).toEqual([
       'unmerge',
       'case-end-goto',
+      'preincr',
       'arm-reread',
       'shared-value',
       'truncload',

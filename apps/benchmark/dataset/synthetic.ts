@@ -259,6 +259,39 @@ const TILEMAP_MAP: SymbolMap = new Map([
   ],
 ]);
 
+// The map the `predec_*` rows are fed: a byte array of each sign, so a candidate's cell is the
+// declared element (`gA[i]`, `gB[i]`) and its update has the element's type, as in a project.
+const PREDEC_MAP: SymbolMap = new Map([
+  [
+    0x03000100,
+    [
+      {
+        name: 'gA',
+        kind: 'data' as const,
+        declared: true,
+        shape: 'array' as const,
+        elemSize: 1,
+        elemSigned: false,
+        size: 64,
+      },
+    ],
+  ],
+  [
+    0x03000140,
+    [
+      {
+        name: 'gB',
+        kind: 'data' as const,
+        declared: true,
+        shape: 'array' as const,
+        elemSize: 1,
+        elemSigned: true,
+        size: 64,
+      },
+    ],
+  ],
+]);
+
 // The map the two `/no-bitfield` rows below are fed — the same `SymbolInfo` shape the ELF
 // provider emits for a struct global whose first u16 packs three unsigned bitfields (the kleod
 // Unk_03005220 layout), with a plain u32 following at byte 4. `bfwordread`/`bfwordwrite` read and
@@ -1213,6 +1246,51 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['agbcc'],
     ctx: 'struct S; void rmwbits(struct S*);',
     proto: { rmwbits: { returnsVoid: true } },
+  },
+  // A CELL UPDATED INSIDE THE TEST THAT READS IT (core l3/preincr.ts, the ranked `/preincr`): the
+  // source wrote `if (--gA[i] == 255)`, the structurer reads the asm's load, add and store as a read
+  // into a local, the store of its sum and a test of the sum narrowed. A row is kept only where the
+  // cell update compiled to neither the statement spelling (`gA[i]--; if (gA[i] == 255)`) nor the
+  // temp one the fan already had, at the canonical flags: agbcc where a second update shares the
+  // first test's mask register (`kleod:sub_0801DE44:agbcc`'s shape), and mwcc on two updates, where
+  // the first site is matched only as the cell update (1/31 without it). Measured and left out: IDO
+  // 7.1 and KMC gcc build these shapes as the statement spelling up to a label, mwcc's single signed
+  // byte and assignment of the new value already match as the temp spelling, and gcc 2.7.2's two
+  // updates still miss for another reason (7/43 with `/preincr`).
+  {
+    sym: 'predec_mask2',
+    src: 'extern u8 gA[64]; extern s8 gB[64];\nvoid f(void); void f2(void); void f3(int);\nvoid predec_mask2(u8 i, u8 j){ if (--gA[i] == 255) { gA[i] = 7; if (--gA[j] == 0) f(); } }',
+    features: ['array', 'compare', 'narrow'],
+    toolchains: ['agbcc'],
+    ctx: 'void f(void); void predec_mask2(u8 i, u8 j);',
+    proto: { predec_mask2: { returnsVoid: true }, f: { returnsVoid: true } },
+    symbols: PREDEC_MAP,
+    note: 'two byte updates, the second on another element: agbcc ANDs the second new value with the 0xff the first test kept',
+  },
+  {
+    sym: 'predec_zero2',
+    src: 'extern u8 gA[64]; extern s8 gB[64];\nvoid f(void); void f2(void); void f3(int);\nvoid predec_zero2(u8 i, u8 j){ if (--gA[i] == 0) f(); if (--gA[j] == 0) f2(); }',
+    features: ['array', 'compare', 'narrow'],
+    toolchains: ['agbcc'],
+    ctx: 'void f(void); void f2(void); void predec_zero2(u8 i, u8 j);',
+    proto: { predec_zero2: { returnsVoid: true }, f: { returnsVoid: true }, f2: { returnsVoid: true } },
+    symbols: PREDEC_MAP,
+    note: "predec_mask2 with `== 0` first: agbcc keeps 0xff for the second test's AND, and the lift writes the first test as a shift (`(v0 - 1) << 24 == 0`)",
+  },
+  {
+    sym: 'predec_two',
+    src: 'extern u8 gA[64]; extern s8 gB[64];\nvoid f(void); void f2(void); void f3(int);\nvoid predec_two(u8 i){ if (--gA[i] == 255) { f(); if (--gB[i] == 0) f2(); else f3(gB[i]); } }',
+    features: ['array', 'compare', 'narrow'],
+    toolchains: ['mwcc_242_81'],
+    ctx: 'void f(void); void f2(void); void f3(int); void predec_two(u8 i);',
+    proto: {
+      predec_two: { returnsVoid: true },
+      f: { returnsVoid: true },
+      f2: { returnsVoid: true },
+      f3: { returnsVoid: true },
+    },
+    symbols: PREDEC_MAP,
+    note: "two updates, the second in the first one's arm",
   },
   // The reading is per cell: two RMWs of one s8 member, each `mov #k; neg`, agree and type it
   // together; neither is the other's overlapping access.
