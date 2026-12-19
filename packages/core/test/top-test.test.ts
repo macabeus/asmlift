@@ -7,9 +7,11 @@
 // as `structure()` returns them and as they ship after `readabilityRewrites`. The ones that read
 // memory are read as text. It reads a guard into a `br` preheader too, and a latch that takes the
 // copies of a join in the body, and leaves alone a guard that is another test, a guard whose read
-// an effect follows, and a single-block self-loop (the guard fusion's). A loop it routes that `forPlanAt` then refuses (a
-// zero-trip exit value the `for` cannot leave) declines loud. Which compilers it is offered on is the
-// `top-test` token's target gate (`topTestedLoopsDiffer`): withheld on IDO.
+// an effect follows, and a single-block self-loop (the guard fusion's). A loop it routes that
+// `forPlanAt` then refuses (a zero-trip exit value the `for` cannot leave) declines loud, save one
+// whose body joins at the latch, which stays the guarded `do-while` while every other loop keeps
+// its `for`. Which compilers it is offered on is the `top-test` token's target gate
+// (`topTestedLoopsDiffer`): withheld on IDO.
 import { expect, test } from 'vitest';
 
 import { cBackend } from '../src/backend/c';
@@ -241,8 +243,9 @@ test('latch-join: a body that joins at the latch lifts as the `for`, its arms wr
   expect(lifted(latchJoinShared, ON).src).toMatch(/for \(\w+ = a0; \w+ < a1; \w+ = \w+, \w+ = \w+ \+ 1\)/);
 });
 
-test('latch-join: a latch test that reads a param no step writes is no top test the `for` spells', () => {
-  // the guard `a0 < a1` reads the entry value; the latch tests what an arm handed it, not a step
+test('latch-join: a latch test that reads a param no step writes stays the guarded `do-while`', () => {
+  // the guard `a0 < a1` reads the entry value; the latch tests what an arm handed it, not a step, so
+  // `forPlanAt` refuses the `for`, and the loop is read as it is without the option
   const ir = `fn tp {
 ^bb0(%0: s32, %1: s32):
   %2: u32 = icmp_slt %0, %1
@@ -264,10 +267,55 @@ test('latch-join: a latch test that reads a param no step writes is no top test 
   const off = lifted(ir);
   expect(off.src).toContain('do {');
   expect(off.agreement.disagree).toBe(0);
-  const fn = parse(ir);
-  verify(fn);
-  recoverTypes(fn);
-  expect(() => structure(fn, ON)).toThrow(StructureError);
+  const on = lifted(ir, ON);
+  expect(on.src).toBe(off.src);
+  expect(on.agreement.disagree).toBe(0);
+});
+
+test('latch-join: a join the `for` refuses leaves every other loop of the function its `for`', () => {
+  // `paramBound`'s loop, then `tp`'s: the first is read as its `for`, the second stays the guarded
+  // `do-while` rather than declining the whole structuring
+  const ir = `fn tw {
+^bb0(%0: s32, %1: s32):
+  %2: u32 = icmp_slt %0, %1
+  cond_br %2, ^bb1(%0), ^bb4()
+^bb1(%3: s32):
+  %4: s32 = call %3 {target="f"}
+  %5: s32 = const {value=0}
+  %6: u32 = icmp_eq %4, %5
+  cond_br %6, ^bb3(), ^bb2()
+^bb2():
+  %7: s32 = call %3 {target="k"}
+  br ^bb3()
+^bb3():
+  %8: s32 = const {value=1}
+  %9: s32 = add %3, %8
+  %10: u32 = icmp_slt %9, %1
+  cond_br %10, ^bb1(%9), ^bb4()
+^bb4():
+  %50: u32 = icmp_slt %0, %1
+  cond_br %50, ^bb5(%0), ^bb8()
+^bb5(%51: s32):
+  %52: s32 = call %51 {target="f"}
+  %53: s32 = const {value=0}
+  %54: u32 = icmp_eq %52, %53
+  cond_br %54, ^bb7(%51), ^bb6()
+^bb6():
+  %55: s32 = call %51 {target="k"}
+  br ^bb7(%55)
+^bb7(%56: s32):
+  %57: u32 = icmp_slt %56, %1
+  cond_br %57, ^bb5(%56), ^bb8()
+^bb8():
+  ret
+}`;
+  const on = lifted(ir, ON);
+  expect(on.src.match(/for \(/g)).toHaveLength(1);
+  expect(on.src.match(/do \{/g)).toHaveLength(1);
+  expect(on.src.indexOf('for (')).toBeLessThan(on.src.indexOf('do {'));
+  expect(on.agreement.disagree).toBe(0);
+  expect(on.shipped.disagree).toBe(0);
+  expect(on.agreement.judged).toBe(SEEDS.length);
 });
 
 test('a single-block self-loop is the guard fusion’s, not this reading’s', () => {
