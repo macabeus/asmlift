@@ -16,7 +16,7 @@ import { ARM_DISJOINT_GATES, COALESCE_GATES } from './l3/coalesce';
 import type { Gate } from './l3/gates';
 import { HOMESPLIT_FAN_GATES, HOMESPLIT_GATES } from './l3/homesplit';
 import { INLINEBASE_GATES, INLINECONST_GATES } from './l3/inlinebase';
-import { OFFMEMBER_GATES } from './l3/offmember';
+import { NARROW_MEMBER_GATES, OFFMEMBER_GATES } from './l3/offmember';
 import { PREINCR_GATES } from './l3/preincr';
 import { PTR_FIELD_GATES } from './l3/ptrfield';
 import { COUNTDOWN_GATES } from './l3/reindex';
@@ -33,7 +33,6 @@ import { VOL_SLOT_GATES } from './l3/volatileval';
 import { VOL_STORE_GATES } from './l3/volstore';
 import { PARAM_READER_WIDTH_GATES } from './raise/paramwidth';
 import { ARM_REREAD_GATES } from './raise/shortcircuit';
-import { NARROW_MEMBER_GATES } from './raise/structs';
 import { NAME_COALESCE_GATES } from './structure/namecoalesce';
 import { FRESH_MERGE_GATES } from './structure/structure';
 

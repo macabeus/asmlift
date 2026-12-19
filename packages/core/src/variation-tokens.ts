@@ -78,7 +78,6 @@ const TOKENS = [
   { name: 'shared-tail', variationKind: 'lift' },
   { name: 'kept-slot', variationKind: 'lift' },
   { name: 'far-cast', variationKind: 'lift' },
-  { name: 'narrow-member', variationKind: 'lift', target: { behavior: 'narrowMemberStoreDiffers', declared: true } },
   // structure: `structure()` re-run with other options
   { name: 'flip-branch', variationKind: 'structure' },
   { name: 'defsite', variationKind: 'structure' },
@@ -112,6 +111,11 @@ const TOKENS = [
   { name: 'unmerge', variationKind: 'respell' },
   { name: 'case-end-goto', variationKind: 'respell' },
   { name: 'preincr', variationKind: 'respell' },
+  {
+    name: 'narrow-member',
+    variationKind: 'respell',
+    target: { behavior: 'narrowMemberStoreDiffers', declared: true },
+  },
   { name: 'argbase', variationKind: 'respell' },
   { name: 'zerosub', variationKind: 'respell' },
   { name: 'ret-split', variationKind: 'respell' },

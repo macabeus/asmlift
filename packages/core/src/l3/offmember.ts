@@ -125,8 +125,8 @@
 // (snowboardkids2), all map-less.
 import { nextStructIndex } from '../ir/struct-names';
 import { type IrType, T, scalarTypeForAccess } from '../ir/types';
-import type { Expr, SFn, StructType } from './ast';
-import { mapExprChildren, mapStmtExprs, walkExprs } from './ast';
+import type { Expr, SFn, Stmt, StructType } from './ast';
+import { exprEquals, mapExprChildren, mapStmtExprs, mapStmtLists, mentionedName, stmtChildren, walkExprs } from './ast';
 import { type Gate, firstRejection } from './gates';
 
 /** One observed constant-subscript access through a base. */
@@ -343,24 +343,40 @@ export function offmemberBases(sfn: SFn, opts: OffmemberOpts = {}): readonly str
 /** Re-spell every admitted base's constant subscripts as members of a synthesized struct.
  *  `null` when nothing is admitted — the variation then contributes no candidate. */
 export function spellOperandMembers(sfn: SFn, opts: OffmemberOpts = {}): SFn | null {
+  return respellMembers(sfn, (seed) => admit(sfn, opts.gates ?? OFFMEMBER_GATES, seed));
+}
+
+/** Spell every constant subscript through an admitted base as a member of that base's struct, the
+ *  base cast at the access. Shared by `/offmember` and `/narrow-member`, which differ only in which
+ *  bases they admit. */
+function respellMembers(
+  sfn: SFn,
+  admitFrom: (seed: number) => Map<string, { struct: StructType; type: IrType; on?: Expr }>,
+  keyOf: (base: Expr) => string = baseKey,
+): SFn | null {
   // Past EVERY `Off<N>` the tree already carries, never the first free one (`ir/struct-names.ts`,
-  // shared with the other two minters, which also records that this scan returns 0 on every
-  // corpus function). The prefix is what keeps this pass clear of raise/structs.ts's `Struct<N>`
-  // and raise/struct-arrays.ts's `Elem<N>`; the monotone scan is what keeps it clear of itself.
+  // shared with the other two minters). The prefix is what keeps this pass clear of
+  // raise/structs.ts's `Struct<N>` and raise/struct-arrays.ts's `Elem<N>`; the monotone scan is
+  // what keeps it clear of itself, since `/offmember` runs over a `/narrow-member` tree.
   const seed = nextStructIndex(
     (sfn.structs ?? []).map((s) => s.name),
     'Off',
   );
-  const admitted = admit(sfn, opts.gates ?? OFFMEMBER_GATES, seed);
+  const admitted = admitFrom(seed);
   if (admitted.size === 0) {
     return null;
   }
   const rewrite = (e: Expr): Expr => {
-    // a struct read whole (`whole`, `*p` passed by value) is no member of a recovered struct
-    if (e.k === 'index' && e.idx.k === 'const' && e.lead === undefined && e.whole !== true) {
-      const hit = admitted.get(baseKey(e.base));
+    // a struct read whole (`whole`, `*p` passed by value) is no member of a recovered struct, and a
+    // float access was never collected, so its offset may have no member at all
+    if (memberSite(e)) {
+      const hit = admitted.get(keyOf(e.base));
       if (hit) {
-        return { k: 'field', base: { k: 'cast', to: hit.type, e: e.base }, name: `m${e.idx.value * e.width}` };
+        return {
+          k: 'field',
+          base: { k: 'cast', to: hit.type, e: hit.on ?? e.base },
+          name: `m${e.idx.value * e.width}`,
+        };
       }
     }
     return mapExprChildren(e, rewrite);
@@ -371,4 +387,247 @@ export function spellOperandMembers(sfn: SFn, opts: OffmemberOpts = {}): SFn | n
   // `mapStmtExprs` recurses into nested statement lists, so one call per top-level statement
   // covers the whole body.
   return { ...sfn, structs, body: sfn.body.map((st) => mapStmtExprs(st, rewrite)) };
+}
+
+// ── `/narrow-member` ─────────────────────────────────────────────────────────────────────────────
+//
+// THE SAME SPELLING FOR ANOTHER COMPILER FACT. On a target that declares
+// `compilerBehaviors.narrowMemberStoreDiffers` (agbcc, target.ts), a byte or halfword store through
+// a struct MEMBER is expanded by another path than the same store through a SUBSCRIPT: store_field
+// sends a narrow COMPONENT_REF through store_bit_field, and the masked read-modify-write and the
+// pseudos it leaves change the register allocation around the store. So an access set the
+// structurer spells `a0[6] = 1; a0[7] = 0;` may have been written `task->f12 = 1; task->f14 = 0;`,
+// and only the differ can say which (`pokeemerald:FrontierSquares_Init`, whose winner had 4
+// differing instructions as subscripts and 0 as members).
+//
+// WHICH STORES SPLIT IS NOT A PROPERTY OF THE VALUE, so no gate here reads the value. A first
+// version admitted only a store of 0 or all ones, the constants store_fixed_bit_field
+// (gcc/expmed.c:550-607) special-cases. Compiled on agbcc, member against subscript with one
+// token changed, that set is too small: a halfword constant past 255 (`= 0x1234`, `= 256`, `= -2`),
+// an or-ed RMW (`|= 1` on a byte, `|= 0x10` on a halfword), a byte `x | 1` whose `1` is shared with
+// a later `= 1`, and at a FRAME base two loaded halfwords (`sa3:sub_8060940`, where thumb.h refuses
+// an sp base for a narrow mode, so combine cannot fold the masked store back) each build another
+// object. Distinct small constants, variables and increments built one object in the pairs
+// measured, which costs this respell a compile where it fires and changes nothing.
+//
+// A RESPELL, NOT A LIFT. It casts the base at each access (`((struct Off0 *)a0)->m12`), as
+// `/offmember` does, so the parameter keeps the type the lift and the function's own declaration
+// gave it, and a frame object keeps its declaration. It runs before the other respells
+// (rank-variations.ts PRE_RESPELL_VARIATIONS), so they derive from the member tree:
+// `FrontierSquares_Init` matches with `/inlineconst` over it.
+//
+// THE BASES ARE A FAN BOUND (`not-parameter-or-frame`). A parameter, a frame array, a cast of a
+// frame array, or a pointer local every assignment of which is one of those: the pointers a struct
+// is handed in through or built on. A pointer the function loads or computes can point at a
+// struct as well, and is left out because offering it doubles the fan of the real tier's dearest
+// rows (`kleod:PauseMenuScreenHandler`, `kleod:WorldMapScreenCheckNewWorldUnlocked`, each a byte
+// set through a loaded pointer). KNOWN GAP (correct C): such a pointer keeps its subscripts.
+
+/** What a `/narrow-member` base is refused for, `NARROW_MEMBER_GATES` reading them in order. */
+export interface NarrowMemberBase {
+  key: string;
+  /** a parameter, a frame array, a cast of one, or a pointer local only ever assigned one of those */
+  ownedBase: boolean;
+  /** how many of its constant-subscript accesses are byte or halfword integer STORES */
+  narrowStores: number;
+  /** how many distinct offsets it is accessed at */
+  offsets: number;
+  /** the accesses cannot be declared as a plain C struct seating each at its own offset */
+  unspellableLayout: boolean;
+}
+
+export const NARROW_MEMBER_GATES: readonly Gate<NarrowMemberBase>[] = [
+  {
+    id: 'not-parameter-or-frame',
+    why: 'only a parameter or a frame object is offered, which bounds the fan where a loaded pointer would double it',
+    sound: false,
+    rejects: (c) => !c.ownedBase,
+  },
+  {
+    // A word store has a direct path whichever way it is spelled, and loads take none of this.
+    id: 'no-narrow-store',
+    why: 'only a byte or halfword store goes another way as a member',
+    sound: false,
+    rejects: (c) => c.narrowStores === 0,
+  },
+  {
+    // One cell is no struct evidence, and `*p = 0` is the commonest store there is.
+    // KNOWN GAP (correct C): a source that wrote one narrow member keeps the subscript spelling.
+    id: 'one-offset',
+    why: 'an access set at one offset is no struct evidence',
+    sound: false,
+    rejects: (c) => c.offsets < 2,
+  },
+  {
+    id: 'unspellable-layout',
+    why: 'a struct C cannot seat at the observed offsets would address different bytes',
+    sound: true,
+    guardedBy: 'narrow-member.test.ts: a base whose accesses no plain struct can seat is refused',
+    rejects: (c) => c.unspellableLayout,
+  },
+];
+
+/** An `index` node this file spells as a member: a constant subscript with no lead, not a whole
+ *  struct read by value, and not a float. */
+function memberSite(e: Expr): e is Extract<Expr, { k: 'index' }> & { idx: { k: 'const'; value: number } } {
+  return e.k === 'index' && e.idx.k === 'const' && e.lead === undefined && e.whole !== true && e.float !== true;
+}
+
+/** Every statement of `body`, nested ones included. */
+function forEachStmt(body: readonly Stmt[], visit: (s: Stmt) => void): void {
+  for (const s of body) {
+    visit(s);
+    forEachStmt(stmtChildren(s), visit);
+  }
+}
+
+/** Where `e` points into a FRAME ARRAY at offset 0, the array (as the expression that names it):
+ *  the array itself (an `addr`, or a `var`), a non-volatile pointer cast of it, or a pointer local
+ *  every assignment of which is one of those over the same array. The local is a VIEW: the array's
+ *  address never changes, so each read of the local after its assignment is that address. */
+function frameViews(sfn: SFn): (e: Expr) => Expr | undefined {
+  const arrays = new Set(sfn.locals.filter((l) => l.type.kind === 'array' && l.volatile !== true).map((l) => l.name));
+  // `mentionedName` reads an `addr` and a `var` alike; a `postincr` never names an array.
+  const direct = (e: Expr): Expr | undefined =>
+    e.k !== 'postincr' && arrays.has(mentionedName(e) ?? '')
+      ? e
+      : e.k === 'cast' && e.volatile !== true && e.to.kind === 'ptr'
+        ? direct(e.e)
+        : undefined;
+  const assigned = new Map<string, Expr | null>();
+  forEachStmt(sfn.body, (s) => {
+    if (s.k === 'assign') {
+      const prev = assigned.get(s.name);
+      const array = direct(s.value);
+      assigned.set(s.name, prev === null || array === undefined || (prev && !exprEquals(prev, array)) ? null : array);
+    }
+  });
+  const views = new Map<string, Expr>();
+  for (const l of sfn.locals) {
+    const array = assigned.get(l.name);
+    if (array && l.type.kind === 'ptr' && l.volatile !== true && l.pointeeVolatile !== true) {
+      views.set(l.name, array);
+    }
+  }
+  return (e) => direct(e) ?? (e.k === 'var' ? views.get(e.name) : undefined);
+}
+
+/** `/narrow-member`'s grouping key: one per frame array, however it is reached, and `baseKey`
+ *  for every other base. */
+function narrowKeyOf(frameOf: (e: Expr) => Expr | undefined): (base: Expr) => string {
+  return (base) => {
+    const array = frameOf(base);
+    const name = array && mentionedName(array);
+    return name !== undefined ? `f:${name}` : baseKey(base);
+  };
+}
+
+/** The `/narrow-member` bases `gates` admits, with the struct each one is spelled through and, for
+ *  a frame array, the array the cast is taken of. */
+function admitNarrow(
+  sfn: SFn,
+  gates: readonly Gate<NarrowMemberBase>[],
+  firstName: number,
+): Map<string, { struct: StructType; type: IrType; on?: Expr }> {
+  const frameOf = frameViews(sfn);
+  const keyOf = narrowKeyOf(frameOf);
+  const params = new Set(sfn.params.map((p) => p.name));
+  const order: string[] = [];
+  const sites = new Map<string, Site[]>();
+  const owned = new Map<string, Expr | true>();
+  for (const e of walkExprs(sfn.body)) {
+    if (!memberSite(e)) {
+      continue;
+    }
+    const k = keyOf(e.base);
+    let list = sites.get(k);
+    if (!list) {
+      order.push(k);
+      list = [];
+      sites.set(k, list);
+      const array = frameOf(e.base);
+      if (array !== undefined) {
+        owned.set(k, array);
+      } else if (e.base.k === 'var' && params.has(e.base.name)) {
+        owned.set(k, true);
+      }
+    }
+    list.push({ off: e.idx.value * e.width, width: e.width, signed: e.signed });
+  }
+  const narrowStores = new Map<string, number>();
+  forEachStmt(sfn.body, (s) => {
+    if (s.k === 'store' && memberSite(s.lval) && s.lval.width < 4) {
+      const k = keyOf(s.lval.base);
+      narrowStores.set(k, (narrowStores.get(k) ?? 0) + 1);
+    }
+  });
+  const out = new Map<string, { struct: StructType; type: IrType; on?: Expr }>();
+  let n = firstName;
+  for (const key of order) {
+    const list = sites.get(key)!;
+    const rejected = firstRejection(gates, {
+      key,
+      ownedBase: owned.has(key),
+      narrowStores: narrowStores.get(key) ?? 0,
+      offsets: new Set(list.map((s) => s.off)).size,
+      unspellableLayout: !seatable(list),
+    });
+    if (rejected === null) {
+      const struct = layoutFor(`Off${n}`, list);
+      const on = owned.get(key);
+      out.set(key, { struct, type: T.ptr(T.struct(struct.name, struct.fields)), ...(on === true ? {} : { on }) });
+      n++;
+    }
+  }
+  return out;
+}
+
+/** The gate table an ablation swaps out, as `OffmemberOpts` is for `/offmember`. Whether the
+ *  target builds the two spellings apart is `narrowMemberStoreDiffers`, which rank.ts asks before
+ *  offering the variation at all. */
+export interface NarrowMemberOpts {
+  readonly gates?: readonly Gate<NarrowMemberBase>[];
+}
+
+/** The census without the rewrite. */
+export function narrowMemberBases(sfn: SFn, opts: NarrowMemberOpts = {}): readonly string[] {
+  return [...admitNarrow(sfn, opts.gates ?? NARROW_MEMBER_GATES, 0).keys()];
+}
+
+/** `/narrow-member`: re-spell every admitted base's constant subscripts as members of a
+ *  synthesized struct. A frame array's struct is cast from the array itself, so a view local the
+ *  rewrite leaves unread is dropped with its assignments. `null` when nothing is admitted. */
+export function spellNarrowMembers(sfn: SFn, opts: NarrowMemberOpts = {}): SFn | null {
+  const out = respellMembers(
+    sfn,
+    (seed) => admitNarrow(sfn, opts.gates ?? NARROW_MEMBER_GATES, seed),
+    narrowKeyOf(frameViews(sfn)),
+  );
+  if (out === null) {
+    return null;
+  }
+  const read = new Set<string>();
+  for (const e of walkExprs(out.body)) {
+    if (e.k === 'var') {
+      read.add(e.name);
+    }
+  }
+  const frameOf = frameViews(sfn);
+  const dropped = new Set(
+    sfn.locals
+      .filter((l) => !read.has(l.name) && l.type.kind === 'ptr' && frameOf({ k: 'var', name: l.name }) !== undefined)
+      .map((l) => l.name),
+  );
+  if (dropped.size === 0) {
+    return out;
+  }
+  const prune = (list: Stmt[]): Stmt[] =>
+    list.filter((st) => !(st.k === 'assign' && dropped.has(st.name))).map((st) => mapStmtLists(st, prune));
+  const body = prune(out.body);
+  // An assignment no statement list holds (a `for` head) keeps its local.
+  let kept = false;
+  forEachStmt(body, (st) => {
+    kept ||= st.k === 'assign' && dropped.has(st.name);
+  });
+  return kept ? out : { ...out, locals: out.locals.filter((l) => !dropped.has(l.name)), body };
 }

@@ -1421,8 +1421,8 @@ export const SYNTHETIC: SynthSpec[] = [
   // NARROW STORES THROUGH STRUCT MEMBERS, where the access set alone reads as an array (one width,
   // aligned offsets). On agbcc a byte or halfword member store goes through store_bit_field and a
   // subscript store does not, so the two spellings build different objects (target.ts
-  // `narrowMemberStoreDiffers`) and `/narrow-member` declares the struct (raise/structs.ts
-  // `narrowMemberSet`). `narrowmember_param` is `pokeemerald:FrontierSquares_Init`'s tail: a call,
+  // `narrowMemberStoreDiffers`) and `/narrow-member` spells the subscripts as members of a struct
+  // cast at each access (l3/offmember.ts). `narrowmember_param` is `pokeemerald:FrontierSquares_Init`'s tail: a call,
   // four constant halfword members and an increment. `narrowsub_half` is the other side: the source
   // wrote subscripts, and the default spelling keeps them. `narrowmember_half` also runs where the
   // two spellings build one object, which is what withholds the variation there. Not on ido 7.1,
@@ -1445,6 +1445,18 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['agbcc'],
     ctx: 'struct NmB; void narrowmember_byte(struct NmB*,u8);',
     proto: { narrowmember_byte: { returnsVoid: true } },
+  },
+  // The frame side (`sa3:sub_8060940`'s shape): a frame struct written member by member, which the
+  // lift spells through pointer views of the frame array, each narrow store copying `sp` first.
+  {
+    sym: 'narrowmember_frame',
+    src:
+      'void nmf_g(void*);\nstruct NmIn{u32 z;u16 x;u16 y;};\nstruct NmF{u8 p[8];u8 b;u8 q[3];u16 x;u16 y;u32 w;};\n' +
+      'void narrowmember_frame(struct NmIn*a){ struct NmF f; f.w=0; f.x=a->x; f.y=a->y; f.b=0; nmf_g(&f); }',
+    features: ['struct', 'field', 'store', 'stack-addr'],
+    toolchains: ['agbcc'],
+    ctx: 'void nmf_g(void*); struct NmIn; void narrowmember_frame(struct NmIn*);',
+    proto: { nmf_g: { params: 1, returnsVoid: true }, narrowmember_frame: { returnsVoid: true } },
   },
   {
     sym: 'narrowsub_half',

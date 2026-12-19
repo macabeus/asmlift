@@ -16,7 +16,9 @@
 // lifting every corpus function gives 1498 `Elem` seeds and 1417 `Off` seeds map-less, 417 and 398
 // map-ful, all zero. Each of those two prefixes has exactly one minter and each minter runs once
 // per function (raise/pre-recovery.ts is a linear pass list, `/offmember` a single respell), so no
-// tree either one is handed can already carry its own prefix.
+// tree either one is handed can already carry its own prefix. `/narrow-member` is the exception
+// that the monotone contract below exists for: it mints `Off<N>` too, before the respell set
+// (rank-variations.ts PRE_RESPELL_VARIATIONS), so `/offmember` can be handed a tree carrying it.
 //
 // THE `Struct` PREFIX IS THE COUNTER-EXAMPLE, and it is why the contract is not simply "return 0":
 // TWO passes mint it, raise/memberarrays.ts ahead of raise/structs.ts in the pre-recovery list, so

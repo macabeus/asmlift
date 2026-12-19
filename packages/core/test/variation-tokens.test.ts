@@ -326,7 +326,7 @@ describe('a target gate withholds a variation where its compiler behavior says',
     // builds a bound held in a local and the literal into one object; `/top-test` only on IDO, which
     // builds a `for` and the guarded `do-while` it reads into one object; `/narrow-member` everywhere
     // but agbcc, whose narrow member store alone takes another path than the subscript
-    expect(withheld(MIPS_IDO)).toEqual(['narrow-member', 'top-test', ...unfolding, 'argmul']);
+    expect(withheld(MIPS_IDO)).toEqual(['top-test', 'narrow-member', ...unfolding, 'argmul']);
     expect(withheld(MIPS_GCC)).toEqual(['narrow-member', ...unfolding, 'argmul']);
     expect(withheld(PPC_MWCC)).toEqual(['narrow-member', ...unfolding, 'bound-local', 'argmul']);
   });

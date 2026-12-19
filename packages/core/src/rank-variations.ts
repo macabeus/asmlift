@@ -37,6 +37,7 @@ import {
   narrowRangeDeclarations,
   narrowReadDeclarations,
 } from './l3/narrowdecl';
+import { spellNarrowMembers } from './l3/offmember';
 import { pollGuards, pollReads } from './l3/pollguard';
 import { foldPreIncrements } from './l3/preincr';
 import { splitReturnedMerges } from './l3/retsplit';
@@ -784,11 +785,18 @@ export const isShapeReading = (v: string): boolean => SHAPE_READING_NAMES.has(v)
  *  structured tree's own (the folded tree can collapse fewer drafts). Measured: 1.00x over the
  *  bench (at most 1.43x, `kleod:sub_0801DE44:agbcc` 70 -> 100); on generated functions with one to
  *  three sites, 1.75x mean and 2.3x max where it fires. Unmeasured on the held-out sets, whose sweep
- *  does not enumerate the fan. */
+ *  does not enumerate the fan.
+ *
+ *  `/narrow-member` (l3/offmember.ts) is the fourth: a parameter's or frame object's narrow
+ *  subscripts spelled as struct members, on the one compiler that builds the two apart (its
+ *  registry target gate, which the loop in rank.ts asks). Here because its row,
+ *  `pokeemerald:FrontierSquares_Init:agbcc`, matches only with `/inlineconst` derived from the
+ *  member tree. It declines on a tree with no admitted base. */
 export const PRE_RESPELL_VARIATIONS: { name: VariationName; apply: (sfn: SFn) => SFn | null }[] = [
   { name: 'unmerge', apply: unmergeJoins },
   { name: 'case-end-goto', apply: jumpToCaseEnds },
   { name: 'preincr', apply: foldPreIncrements },
+  { name: 'narrow-member', apply: spellNarrowMembers },
 ];
 
 /** The stacked members a candidate applies: the table's two dimensions crossed, a shape choice

@@ -865,7 +865,6 @@ export function enumerateCandidates(
   let sharedLiftTreeOwned = false;
   let sharedLiftExtendedReaders = false;
   let sharedLiftFoldedStore = false;
-  let sharedLiftNarrowMembers = false;
   // Shared lift: recover ONCE with no signedness pin, to learn which entry params are
   // pointers/aggregates so they are excluded from the signedness variation (see NO_PIN_KINDS). One
   // extra lift+recover, no compile. (The shared lift deliberately stops after recoverTypes — it only reads the param KINDS, so
@@ -909,11 +908,6 @@ export function enumerateCandidates(
         sharedLiftFoldedStore = true;
       },
     },
-    structs: {
-      onNarrowMembers: () => {
-        sharedLiftNarrowMembers = true;
-      },
-    },
     ownContext: ownContext.ownContextProto,
   });
   recoverTypes(sharedLift);
@@ -942,17 +936,15 @@ export function enumerateCandidates(
   //
   // `/narrow-param`'s gate is read off the same lift the same way: the width pass reports a
   // parameter the variation's lift would narrow (raise/pre-recovery.ts `ParamWidthOptions`). So is
-  // `/far-cast`'s: the displaced-access fold reports a store it moved into a struct. And
-  // `/narrow-member`'s: struct recovery reports an array-shaped base it would declare as a struct.
+  // `/far-cast`'s: the displaced-access fold reports a store it moved into a struct.
   const liftReportsIn = (
     symbols: typeof opts.symbols,
-  ): { treeOwned: boolean; extendedReaders: boolean; foldedStore: boolean; narrowMembers: boolean } => {
+  ): { treeOwned: boolean; extendedReaders: boolean; foldedStore: boolean } => {
     if (symbols === opts.symbols) {
       return {
         treeOwned: sharedLiftTreeOwned,
         extendedReaders: sharedLiftExtendedReaders,
         foldedStore: sharedLiftFoldedStore,
-        narrowMembers: sharedLiftNarrowMembers,
       };
     }
     const p = liftStamped(
@@ -967,7 +959,7 @@ export function enumerateCandidates(
       ownContext.ownContextProto,
     );
     applyIdiomPatterns(p, target, opts.patterns);
-    const seen = { treeOwned: false, extendedReaders: false, foldedStore: false, narrowMembers: false };
+    const seen = { treeOwned: false, extendedReaders: false, foldedStore: false };
     runPreRecovery(p, target, () => verify(p), prototypes[name], {
       shortCircuit: {
         onTreeOwned: () => {
@@ -982,11 +974,6 @@ export function enumerateCandidates(
       displaced: {
         onFoldedStore: () => {
           seen.foldedStore = true;
-        },
-      },
-      structs: {
-        onNarrowMembers: () => {
-          seen.narrowMembers = true;
         },
       },
       ownContext: ownContext.ownContextProto,
@@ -2319,14 +2306,8 @@ export function enumerateCandidates(
     let treeOwnedFold: boolean;
     let extendedReaders: boolean;
     let foldedStore: boolean;
-    let narrowMembers: boolean;
     try {
-      ({
-        treeOwned: treeOwnedFold,
-        extendedReaders,
-        foldedStore,
-        narrowMembers,
-      } = liftReportsIn(symbolSetting.symbols));
+      ({ treeOwned: treeOwnedFold, extendedReaders, foldedStore } = liftReportsIn(symbolSetting.symbols));
     } catch (e) {
       if (abortsRow(symbolSetting.variations)) {
         throw e;
@@ -2472,41 +2453,18 @@ export function enumerateCandidates(
               { variations: ['far-cast'], keepStores: true },
             ]
           : [{ variations: [], keepStores: false }];
-      // `/narrow-member` — declare an array-shaped base whose narrow stores could have been written
-      // through struct members as that struct (raise/structs.ts `narrowMemberSet`). On agbcc a narrow
-      // member store and a subscript store are two objects (target.ts `narrowMemberStoreDiffers`),
-      // so which one the source wrote is the differ's to say; elsewhere the two build one object and
-      // the variation is withheld. A LIFT variation because the struct is a type every later stage
-      // reads. Enumerated only where this setting's lift left such a base an array.
-      const memberSettings: { variations: readonly Variation[]; narrowMembers: boolean }[] =
-        narrowMembers && offeredOn(target, ['narrow-member'])
-          ? [
-              { variations: [], narrowMembers: false },
-              { variations: ['narrow-member'], narrowMembers: true },
-            ]
-          : [{ variations: [], narrowMembers: false }];
       const liftSettings = narrowSettings.flatMap((l) =>
         connectiveSettings.flatMap((c) =>
           paramSettings.flatMap((w) =>
             tailSettings.flatMap((k) =>
-              castSettings.flatMap((f) =>
-                memberSettings.map((m) => ({
-                  ...l,
-                  ...c,
-                  ...w,
-                  ...k,
-                  ...f,
-                  ...m,
-                  variations: [
-                    ...l.variations,
-                    ...c.variations,
-                    ...w.variations,
-                    ...k.variations,
-                    ...f.variations,
-                    ...m.variations,
-                  ],
-                })),
-              ),
+              castSettings.map((f) => ({
+                ...l,
+                ...c,
+                ...w,
+                ...k,
+                ...f,
+                variations: [...l.variations, ...c.variations, ...w.variations, ...k.variations, ...f.variations],
+              })),
             ),
           ),
         ),
@@ -2607,7 +2565,6 @@ export function enumerateCandidates(
                 },
               },
               displaced: { keepStores: liftSetting.keepStores },
-              structs: { narrowMembers: liftSetting.narrowMembers },
               ownContext: ownContext.ownContextProto,
             },
           );
@@ -3083,6 +3040,9 @@ export function enumerateCandidates(
             // that count's case-end-goto paths (contracts.ts `PathCounts.end`): structuring never
             // writes the goto, so without it those paths are read by unit tests alone.
             for (const pf of PRE_RESPELL_VARIATIONS) {
+              if (!offeredOn(target, [pf.name])) {
+                continue;
+              }
               try {
                 const made = pf.apply(sfn);
                 if (made === null) {
