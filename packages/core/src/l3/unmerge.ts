@@ -159,19 +159,11 @@ import {
   exprReadsVolatile,
   mapExprChildren,
   mapStmtExprs,
-  stmtChildren,
   walkExprs,
+  walkStmts,
 } from './ast';
 import { type Gate, firstRejection } from './gates';
 import { localMentions, mentionsAnyLocal, readsOf } from './mentions';
-
-/** every statement under `body`, itself included */
-function* walkStmts(body: Stmt[]): Generator<Stmt> {
-  for (const s of body) {
-    yield s;
-    yield* walkStmts(stmtChildren(s));
-  }
-}
 
 /** The statements this pass moves — see the scope refusal above. */
 type Joinable = Extract<Stmt, { k: 'assign' } | { k: 'store' } | { k: 'exprstmt' }>;

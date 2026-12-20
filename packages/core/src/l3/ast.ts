@@ -1382,6 +1382,15 @@ export function stmtChildren(s: Stmt): Stmt[] {
   }
 }
 
+/** Every statement under `body`, nested ones included, each before the statements it contains
+ *  (`stmtChildren` order). The one statement walk, as `walkExprs` is the one expression walk. */
+export function* walkStmts(body: readonly Stmt[]): Generator<Stmt> {
+  for (const s of body) {
+    yield s;
+    yield* walkStmts(stmtChildren(s));
+  }
+}
+
 /** A statement that REPEATS what it contains — what {@link isLoop} narrows to.
  *
  *  Derived STRUCTURALLY, not from a second list of kinds: a repeating statement is exactly one that

@@ -126,7 +126,7 @@
 import { nextStructIndex } from '../ir/struct-names';
 import { type IrType, T, scalarTypeForAccess } from '../ir/types';
 import type { Expr, SFn, Stmt, StructType } from './ast';
-import { exprEquals, mapExprChildren, mapStmtExprs, mapStmtLists, mentionedName, stmtChildren, walkExprs } from './ast';
+import { exprEquals, mapExprChildren, mapStmtExprs, mapStmtLists, mentionedName, walkExprs, walkStmts } from './ast';
 import { type Gate, firstRejection } from './gates';
 
 /** One observed constant-subscript access through a base. */
@@ -477,14 +477,6 @@ function memberSite(e: Expr): e is Extract<Expr, { k: 'index' }> & { idx: { k: '
   return e.k === 'index' && e.idx.k === 'const' && e.lead === undefined && e.whole !== true && e.float !== true;
 }
 
-/** Every statement of `body`, nested ones included. */
-function forEachStmt(body: readonly Stmt[], visit: (s: Stmt) => void): void {
-  for (const s of body) {
-    visit(s);
-    forEachStmt(stmtChildren(s), visit);
-  }
-}
-
 /** Where `e` points into a FRAME ARRAY at offset 0, the array (as the expression that names it):
  *  the array itself (an `addr`, or a `var`), a non-volatile pointer cast of it, or a pointer local
  *  every assignment of which is one of those over the same array. The local is a VIEW: the array's
@@ -499,13 +491,13 @@ function frameViews(sfn: SFn): (e: Expr) => Expr | undefined {
         ? direct(e.e)
         : undefined;
   const assigned = new Map<string, Expr | null>();
-  forEachStmt(sfn.body, (s) => {
+  for (const s of walkStmts(sfn.body)) {
     if (s.k === 'assign') {
       const prev = assigned.get(s.name);
       const array = direct(s.value);
       assigned.set(s.name, prev === null || array === undefined || (prev && !exprEquals(prev, array)) ? null : array);
     }
-  });
+  }
   const views = new Map<string, Expr>();
   for (const l of sfn.locals) {
     const array = assigned.get(l.name);
@@ -527,14 +519,15 @@ function narrowKeyOf(frameOf: (e: Expr) => Expr | undefined): (base: Expr) => st
 }
 
 /** The `/narrow-member` bases `gates` admits, with the struct each one is spelled through and, for
- *  a frame array, the array the cast is taken of. */
+ *  a frame array, the array the cast is taken of. `frameOf` is `frameViews(sfn)`, computed once by
+ *  the caller, and `keyOf` is `narrowKeyOf(frameOf)`. */
 function admitNarrow(
   sfn: SFn,
   gates: readonly Gate<NarrowMemberBase>[],
   firstName: number,
+  frameOf: (e: Expr) => Expr | undefined,
+  keyOf: (base: Expr) => string,
 ): Map<string, { struct: StructType; type: IrType; on?: Expr }> {
-  const frameOf = frameViews(sfn);
-  const keyOf = narrowKeyOf(frameOf);
   const params = new Set(sfn.params.map((p) => p.name));
   const order: string[] = [];
   const sites = new Map<string, Site[]>();
@@ -559,12 +552,12 @@ function admitNarrow(
     list.push({ off: e.idx.value * e.width, width: e.width, signed: e.signed });
   }
   const narrowStores = new Map<string, number[]>();
-  forEachStmt(sfn.body, (s) => {
+  for (const s of walkStmts(sfn.body)) {
     if (s.k === 'store' && memberSite(s.lval) && s.lval.width < 4) {
       const k = keyOf(s.lval.base);
       narrowStores.set(k, [...(narrowStores.get(k) ?? []), s.lval.idx.value * s.lval.width]);
     }
-  });
+  }
   const out = new Map<string, { struct: StructType; type: IrType; on?: Expr }>();
   let n = firstName;
   for (const key of order) {
@@ -595,17 +588,20 @@ export interface NarrowMemberOpts {
 
 /** The census without the rewrite. */
 export function narrowMemberBases(sfn: SFn, opts: NarrowMemberOpts = {}): readonly string[] {
-  return [...admitNarrow(sfn, opts.gates ?? NARROW_MEMBER_GATES, 0).keys()];
+  const frameOf = frameViews(sfn);
+  return [...admitNarrow(sfn, opts.gates ?? NARROW_MEMBER_GATES, 0, frameOf, narrowKeyOf(frameOf)).keys()];
 }
 
 /** `/narrow-member`: re-spell every admitted base's constant subscripts as members of a
  *  synthesized struct. A frame array's struct is cast from the array itself, so a view local the
  *  rewrite leaves unread is dropped with its assignments. `null` when nothing is admitted. */
 export function spellNarrowMembers(sfn: SFn, opts: NarrowMemberOpts = {}): SFn | null {
+  const frameOf = frameViews(sfn);
+  const keyOf = narrowKeyOf(frameOf);
   const out = respellMembers(
     sfn,
-    (seed) => admitNarrow(sfn, opts.gates ?? NARROW_MEMBER_GATES, seed),
-    narrowKeyOf(frameViews(sfn)),
+    (seed) => admitNarrow(sfn, opts.gates ?? NARROW_MEMBER_GATES, seed, frameOf, keyOf),
+    keyOf,
   );
   if (out === null) {
     return null;
@@ -616,7 +612,6 @@ export function spellNarrowMembers(sfn: SFn, opts: NarrowMemberOpts = {}): SFn |
       read.add(e.name);
     }
   }
-  const frameOf = frameViews(sfn);
   const dropped = new Set(
     sfn.locals
       .filter((l) => !read.has(l.name) && l.type.kind === 'ptr' && frameOf({ k: 'var', name: l.name }) !== undefined)
@@ -629,9 +624,6 @@ export function spellNarrowMembers(sfn: SFn, opts: NarrowMemberOpts = {}): SFn |
     list.filter((st) => !(st.k === 'assign' && dropped.has(st.name))).map((st) => mapStmtLists(st, prune));
   const body = prune(out.body);
   // An assignment no statement list holds (a `for` head) keeps its local.
-  let kept = false;
-  forEachStmt(body, (st) => {
-    kept ||= st.k === 'assign' && dropped.has(st.name);
-  });
+  const kept = [...walkStmts(body)].some((st) => st.k === 'assign' && dropped.has(st.name));
   return kept ? out : { ...out, locals: out.locals.filter((l) => !dropped.has(l.name)), body };
 }
