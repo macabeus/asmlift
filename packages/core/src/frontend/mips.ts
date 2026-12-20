@@ -4624,8 +4624,14 @@ function liftOnce(
   // is refused as the asm rule's own case is. A stated word return clears it, as it clears that.
   if (wordReturns.length > 0 && pairs.halfOf.size > 0) {
     const fromLow = derivedFromLowHalf(pairs, irBlocks);
+    // The low word a call left in v1 is the callee's write, not this function's: `return (int)(g(a
+    // + 1) >> 32) + 1;` reads v0 alone, and nothing of its own reaches v1.
+    const leftByCall = (v: Value) => {
+      const at = pairs.halfOf.get(v)?.at;
+      return at !== undefined && isCallInstr(at);
+    };
     for (const { bi, addr } of wordReturns) {
-      if (ssa.holdsValue('v1', bi, fromLow)) {
+      if (ssa.holdsValue('v1', bi, (v) => !leftByCall(v) && fromLow(v))) {
         pairReturnAt ??= addr;
         if (homeRule.home !== 'undecided') {
           refusePairReturn(addr);
