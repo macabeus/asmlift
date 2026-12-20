@@ -1326,16 +1326,28 @@ function checkDelaySlots(name: string, instrs: Instr[]): void {
  *  read alone is the high word of a magic division (`mulh`), and one whose `mflo` is read alone a
  *  word product. Block-local as the multiply state is: every compiler measured reads both words in
  *  the multiply's own block (KMC's `mult a0,a0; mfhi a0; mflo a1`, IDO's `mult; mflo; mfhi`). */
-function wideningProducts(blocks: readonly MipsBlock[]): Set<Instr> {
+function wideningProducts(blocks: readonly MipsBlock[], preds: readonly (readonly number[])[]): Set<Instr> {
   const out = new Set<Instr>();
-  for (const b of blocks) {
+  blocks.forEach((b, bi) => {
     const seq = [...b.body, ...(b.delay ? [b.delay] : [])];
+    // A `mult` in a conditional branch's delay slot runs on both edges, and GCC reads its words in
+    // the fall-through (sbk2's `beqz v0,…; mult a0,a0` then `mfhi a0; mflo a1`). The reads count
+    // when the next block is that fall-through and is entered from this block alone, so nothing
+    // else can reach its `mf*` with another hi/lo (`carriedProduct` hands the product on).
+    const next = blocks[bi + 1];
+    const fallsInto =
+      b.delay !== null &&
+      next !== undefined &&
+      next.startAddr === b.delay.addr + 4 &&
+      preds[bi + 1].every((p) => p === bi)
+        ? [...next.body, ...(next.delay ? [next.delay] : [])]
+        : [];
     seq.forEach((ins, k) => {
       if (ins.mnemonic !== 'mult' && ins.mnemonic !== 'multu') {
         return;
       }
       const read = new Set<string>();
-      for (const next of seq.slice(k + 1)) {
+      for (const next of [...seq.slice(k + 1), ...(ins === b.delay ? fallsInto : [])]) {
         if (next.mnemonic === 'mflo' || next.mnemonic === 'mfhi') {
           read.add(next.mnemonic);
         } else if (/^(mult|multu|div|divu|mthi|mtlo)$/.test(next.mnemonic) || isCallInstr(next)) {
@@ -1346,7 +1358,7 @@ function wideningProducts(blocks: readonly MipsBlock[]): Set<Instr> {
         out.add(ins);
       }
     });
-  }
+  });
   return out;
 }
 
@@ -2628,7 +2640,9 @@ function liftOnce(
   // HIGH word first in each O32 pair (`TargetDescription.pairWords`). Function-scoped, as the
   // values are SSA-global: a return asks about the pair once every block is filled.
   const pairs = registerPairs<Instr>();
-  const widening = wideningProducts(blocks);
+  const widening = wideningProducts(blocks, preds);
+  /** A widening product a branch's delay slot computed, read in the fall-through block `to`. */
+  let carriedProduct: { to: number; state: { rs: Value; rt: Value; signed: boolean; wide?: Value } } | null = null;
   /** The returns whose v0 holds the high half of a 64-bit value, judged once every block is filled
    *  (`v1HoldsLowHalf` below): `mayPair` says the asm rule `v1MayHoldLowWord` refuses the word
    *  return where the pair is not proven. */
@@ -2831,9 +2845,11 @@ function liftOnce(
     // Hardware multiply state: `mult`/`multu rs,rt` (2-operand — BOTH are sources, no register
     // dest) set the hi/lo pair; a following `mflo`/`mfhi` reads the product low/high word. Distinct
     // from the 3-operand MIPS32 pseudo `mul rd,rs,rt` (writes rd directly). Block-local
-    // DELIBERATELY (unlike divState): a cross-block `mult`/`mflo` pair has no observed inhabitant,
-    // and the miss degrades to a LOUD opaque, never silence.
-    let mulState: { rs: Value; rt: Value; signed: boolean; wide?: Value } | null = null;
+    // DELIBERATELY (unlike divState), with one exception: a widening product in a branch's delay
+    // slot whose words the fall-through reads, entered from this block alone (`carriedProduct`).
+    // Any other cross-block `mult`/`mflo` pair degrades to a LOUD opaque, never silence.
+    let mulState: { rs: Value; rt: Value; signed: boolean; wide?: Value } | null =
+      carriedProduct?.to === bi ? carriedProduct.state : null;
     // The FP condition code a `c.cond` set in THIS block, as the compare it holds. Block-local like
     // `mulState`: every compare and branch the compilers emit sit in one block, and a branch with
     // none set here refuses rather than read a code across an edge.
@@ -3187,6 +3203,9 @@ function liftOnce(
             const wide = mkValue(T.unk(64));
             ops.push(mkOp('mul', { operands: [widen(mulState.rs), widen(mulState.rt)], results: [wide] }));
             mulState.wide = wide;
+            if (ins === b.delay) {
+              carriedProduct = { to: bi + 1, state: mulState };
+            }
           }
           break; // overwrites hi/lo
         }

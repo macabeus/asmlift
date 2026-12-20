@@ -42,6 +42,39 @@ describe('a widening product returned in v0:v1', () => {
     ).toThrow(WIDE);
   });
 
+  // sbk2's collision code: GCC fills a branch's delay slot with the `mult`, and reads both words in
+  // the fall-through, which only that branch enters.
+  test('a `mult` in a delay slot, read in the fall-through', () => {
+    const out = src([
+      '0:\tbeqz\ta2,18 <f+0x18>',
+      '4:\tmult\ta0,a1',
+      '8:\tmfhi\tt0',
+      'c:\tmflo\tt1',
+      '10:\tsw\tt0,0(a3)',
+      '14:\tsw\tt1,4(a3)',
+      '18:\tjr\tra',
+      '1c:\tnop',
+    ]);
+    expect(out).toContain('(s64)a0 * (s64)a1');
+  });
+
+  test('a fall-through another edge also enters is not handed the product', () => {
+    expect(() =>
+      src([
+        '0:\tbeqz\ta2,18 <f+0x18>',
+        '4:\tmult\ta0,a1',
+        '8:\tmfhi\tt0',
+        'c:\tmflo\tt1',
+        '10:\tsw\tt0,0(a3)',
+        '14:\tsw\tt1,4(a3)',
+        '18:\tbnez\ta3,8 <f+0x8>',
+        '1c:\tnop',
+        '20:\tjr\tra',
+        '24:\tnop',
+      ]),
+    ).toThrow(/unmodelled instruction 'mf(hi|lo)'/);
+  });
+
   test("a word return the function's own declaration states keeps the high word", () => {
     const out = src(['0:\tnop', '4:\tmult\ta0,a1', '8:\tmfhi\tv0', 'c:\tmflo\tv1', '10:\tjr\tra', '14:\tnop'], {
       f: { params: ['s32', 's32'], returns: 's32' },
