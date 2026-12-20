@@ -69,7 +69,7 @@ import {
   readGasLocalObject,
 } from './local-object';
 import { opaqueDest } from './opaque';
-import { type PairHalf, registerPairs } from './register-pair';
+import { type PairHalf, pairWordsOf, registerPairs } from './register-pair';
 import { classifyRelocSymbol, unspellableReason } from './reloc-symbol';
 import {
   type SsaBuilder,
@@ -6817,7 +6817,7 @@ interface ThumbPairs {
   /** what r1 may hold at each word return, where no declaration pins the width (dead-reads.ts
    *  `unreadPairHalf`) */
   readonly unreadHigh: Set<Value>;
-  projectHalf(irb: Block, whole: Value, half: 'lo' | 'hi', at: Instr): Value;
+  projectHalf(irb: Block, whole: Value, half: 'lo' | 'hi', at?: Instr): Value;
   fuseHalves(irb: Block, lo: Value, hi: Value): Value;
   wideReturn(lo: Value, bi: number): Value | null;
   /** record a return of one word in block `bi`, for `refuseWordReturns` and the dead-read pin */
@@ -6846,8 +6846,9 @@ function thumbPairs({
   // the pair in registers (frontend/register-pair.ts). The instruction is what `wideReturn` walks
   // forward from, since half of the question it asks is about the machine rather than about the
   // value graph.
-  const { halfOf, projectHalf: project, fuseHalves } = registerPairs<Instr>();
-  const projectHalf = (irb: Block, whole: Value, half: 'lo' | 'hi', at: Instr): Value => project(irb, whole, half, at);
+  const { halfOf, projectHalf, fuseHalves } = registerPairs<Instr>();
+  // the pair's second return register, which holds the high half (`pairWords`: r0:r1, low first)
+  const highReg = pairWordsOf(target).returnRegs[1];
   /** The 64-bit value a `ret` is really returning, or null. The return register has to hold the LOW
    *  half of some `v`, and the pair's high register has to still hold that same `v`'s high half when
    *  the function returns.
@@ -6875,11 +6876,11 @@ function thumbPairs({
       return null;
     }
     const sameHigh = (v: Value) => halfOf.get(v)?.half === 'hi' && halfOf.get(v)?.whole === a.whole;
-    if (!ssa.hasReachingDef(target.argRegs[1], bi, sameHigh)) {
+    if (!ssa.hasReachingDef(highReg, bi, sameHigh)) {
       return null;
     }
     const from = a.at === undefined ? -1 : asmBlocks[bi].instrs.indexOf(a.at);
-    return from >= 0 && highRegisterHeld(asmBlocks[bi], from + 1, target.argRegs[1], callClobbers) ? a.whole : null;
+    return from >= 0 && highRegisterHeld(asmBlocks[bi], from + 1, highReg, callClobbers) ? a.whole : null;
   };
   // The returns `wideReturn` answered null for — the value in the return register, and whether the
   // epilogue says the return type is 5 to 8 bytes — judged by `refuseWordReturns` once every block
@@ -6913,8 +6914,8 @@ function thumbPairs({
       if (
         halfOf.size &&
         carries(lo, 'lo') &&
-        highRegisterHeld(asmBlocks[bi], 0, target.argRegs[1], callClobbers) &&
-        ssa.hasReachingDef(target.argRegs[1], bi, (v) => carries(v, 'hi'))
+        highRegisterHeld(asmBlocks[bi], 0, highReg, callClobbers) &&
+        ssa.hasReachingDef(highReg, bi, (v) => carries(v, 'hi'))
       ) {
         throw new FrontendUnsupportedError(
           `cannot lift '${name}': the return in '${asmBlocks[bi].label}' holds halves of a 64-bit pair ` +
@@ -6944,7 +6945,7 @@ function thumbPairs({
   };
   const noteWordReturn = (bi: number, lo: Value, widerEpilogue: boolean): void => {
     wordReturns.push({ bi, lo, widerEpilogue });
-    unreadPairHalf(ssa, own, target.argRegs[1], bi, unreadHigh);
+    unreadPairHalf(ssa, own, highReg, bi, unreadHigh);
   };
   return { halfOf, wordReturns, unreadHigh, noteWordReturn, projectHalf, fuseHalves, wideReturn, refuseWordReturns };
 }
