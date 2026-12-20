@@ -112,6 +112,7 @@ import {
   scaledIndexIn,
 } from './jump-table';
 import { opaqueDest } from './opaque';
+import { pairWordsOf, registerPairs } from './register-pair';
 import {
   MIPS_FP_REG,
   O32_GPR_NAME,
@@ -1317,6 +1318,36 @@ function checkDelaySlots(name: string, instrs: Instr[]): void {
       );
     }
   }
+}
+
+/** THE `mult`/`multu`s WHOSE TWO WORDS ARE BOTH READ — a `mflo` and a `mfhi` of the same product,
+ *  in its own block, before anything else writes hi/lo (a multiply, a divide, `mthi`/`mtlo`) or a
+ *  call destroys them. Such a product is one 64-bit value (`(s64)a * (s64)b`); one whose `mfhi` is
+ *  read alone is the high word of a magic division (`mulh`), and one whose `mflo` is read alone a
+ *  word product. Block-local as the multiply state is: every compiler measured reads both words in
+ *  the multiply's own block (KMC's `mult a0,a0; mfhi a0; mflo a1`, IDO's `mult; mflo; mfhi`). */
+function wideningProducts(blocks: readonly MipsBlock[]): Set<Instr> {
+  const out = new Set<Instr>();
+  for (const b of blocks) {
+    const seq = [...b.body, ...(b.delay ? [b.delay] : [])];
+    seq.forEach((ins, k) => {
+      if (ins.mnemonic !== 'mult' && ins.mnemonic !== 'multu') {
+        return;
+      }
+      const read = new Set<string>();
+      for (const next of seq.slice(k + 1)) {
+        if (next.mnemonic === 'mflo' || next.mnemonic === 'mfhi') {
+          read.add(next.mnemonic);
+        } else if (/^(mult|multu|div|divu|mthi|mtlo)$/.test(next.mnemonic) || isCallInstr(next)) {
+          break;
+        }
+      }
+      if (read.size === 2) {
+        out.add(ins);
+      }
+    });
+  }
+  return out;
 }
 
 /** WHETHER THE RETURN ENDING BLOCK `bi` MAY HAND BACK A 64-BIT PAIR, read off the asm: O32 returns
@@ -2591,6 +2622,15 @@ function liftOnce(
   // overwrites the same hi/lo pair, so it clears this (below) — whichever divide/multiply ran most
   // recently owns the next `mf*`, the true hardware semantics.
   let divState: { rs: Value; rt: Value; signed: boolean } | null = null;
+  // 64-BIT VALUES IN REGISTER PAIRS (frontend/register-pair.ts): the halves this lift projected,
+  // HIGH word first in each O32 pair (`TargetDescription.pairWords`). Function-scoped, as the
+  // values are SSA-global: a return asks about the pair once every block is filled.
+  const pairs = registerPairs<Instr>();
+  const widening = wideningProducts(blocks);
+  /** The returns whose v0 holds the high half of a 64-bit value, judged once every block is filled
+   *  (`v1HoldsLowHalf` below): `mayPair` says the asm rule `v1MayHoldLowWord` refuses the word
+   *  return where the pair is not proven. */
+  const pairReturns: { ret: Op; bi: number; whole: Value; addr: number; mayPair: boolean }[] = [];
   // The frame offset each `laddr` this lift emitted names, and the deferred `sp + index` sums
   // (`emitLaddr`, `materialize`) — function-scoped, since a register holding one crosses blocks.
   const laddrAt = new Map<Value, number>();
@@ -2784,7 +2824,7 @@ function liftOnce(
     // from the 3-operand MIPS32 pseudo `mul rd,rs,rt` (writes rd directly). Block-local
     // DELIBERATELY (unlike divState): a cross-block `mult`/`mflo` pair has no observed inhabitant,
     // and the miss degrades to a LOUD opaque, never silence.
-    let mulState: { rs: Value; rt: Value; signed: boolean } | null = null;
+    let mulState: { rs: Value; rt: Value; signed: boolean; wide?: Value } | null = null;
     // The FP condition code a `c.cond` set in THIS block, as the compare it holds. Block-local like
     // `mulState`: every compare and branch the compilers emit sit in one block, and a branch with
     // none set here refuses rather than read a code across an edge.
@@ -3009,10 +3049,26 @@ function liftOnce(
           emitBin('mul', d, read(s), read(t));
           break; // MIPS32 3-operand: rd = rs*rt
         case 'mult':
-        case 'multu': // 2-operand: hi/lo = d*s (both sources)
-          mulState = { rs: read(d), rt: read(s), signed: ins.mnemonic === 'mult' };
+        case 'multu': {
+          // 2-operand: hi/lo = d*s (both sources)
+          const signed = ins.mnemonic === 'mult';
+          mulState = { rs: read(d), rt: read(s), signed };
           divState = null;
+          // A PRODUCT WHOSE TWO WORDS ARE BOTH READ IS ONE 64-BIT VALUE (`wideningProducts`): the
+          // product of the two words widened as the mnemonic says — `mult` sign-extends, `multu`
+          // zero-extends — whose `mflo` and `mfhi` are its halves. Spelled as the widen the
+          // structurer reads (`concat(x, x >> 31)`, `concat(x, 0)`), so it prints
+          // `(s64)a * (s64)b`. A `mfhi` read alone stays `mulh`, which is a magic division's.
+          if (widening.has(ins)) {
+            const irb = irBlocks[bi];
+            const widen = (x: Value) =>
+              pairs.fuseHalves(irb, x, signed ? kit.tmp('shr_s', [x], { imm: 31 }) : constVal(0));
+            const wide = mkValue(T.unk(64));
+            ops.push(mkOp('mul', { operands: [widen(mulState.rs), widen(mulState.rt)], results: [wide] }));
+            mulState.wide = wide;
+          }
           break; // overwrites hi/lo
+        }
         // Hardware divide: `div zero,rs,rt` (raw two-operand form; `zero` rd = no pseudo mflo).
         // Record the operands; the following mflo/mfhi picks quotient vs remainder. The 3-operand
         // pseudo (`div rd,rs,rt`, rd≠zero) additionally writes the quotient to rd. GATED on
@@ -3035,6 +3091,8 @@ function liftOnce(
         case 'mflo': // quotient, or product low word
           if (divState) {
             emitBin(divState.signed ? 'sdiv' : 'udiv', d, divState.rs, divState.rt);
+          } else if (mulState?.wide !== undefined) {
+            write(d, pairs.projectHalf(irBlocks[bi], mulState.wide, 'lo', ins));
           } else if (mulState) {
             emitBin('mul', d, mulState.rs, mulState.rt);
           } else {
@@ -3044,6 +3102,8 @@ function liftOnce(
         case 'mfhi': // remainder, or product HIGH word (magic-div)
           if (divState) {
             emitBin(divState.signed ? 'smod' : 'umod', d, divState.rs, divState.rt);
+          } else if (mulState?.wide !== undefined) {
+            write(d, pairs.projectHalf(irBlocks[bi], mulState.wide, 'hi', ins));
           } else if (mulState) {
             emitBin(mulState.signed ? 'mulh' : 'mulhu', d, mulState.rs, mulState.rt);
           } // → magicdiv
@@ -4306,14 +4366,21 @@ function liftOnce(
       // An UNDECIDED home may yet be the float one alone (frontend/fpu.ts `carryFloatHome`), and then
       // v0 and v1 are both scratch: IDO's `float lpv(float a, int n, int *p)` leaves a dead `move
       // v1,a1` at its return. So that refusal waits until the return is known to read v0.
-      if (returnsWord && !ownReturnFitsAWord && v1MayHoldLowWord(blocks, preds, bi)) {
+      //
+      // …UNLESS v0 HOLDS THE HIGH HALF OF A 64-BIT VALUE THIS LIFT BUILT, and v1 its low half on every
+      // path (`pairReturns`, judged once every block is filled): then the return is that value.
+      const mayPair = returnsWord && !ownReturnFitsAWord && v1MayHoldLowWord(blocks, preds, bi);
+      const retOps = floatReturn ? [read(fpu!.returnReg)] : returnsWord ? [readVar(RET, bi)] : [];
+      const high = returnsWord && !ownReturnFitsAWord ? pairs.halfOf.get(retOps[0]) : undefined;
+      const ret = mkOp('ret', { operands: retOps });
+      if (high?.half === 'hi') {
+        pairReturns.push({ ret, bi, whole: high.whole, addr: br.addr, mayPair });
+      } else if (mayPair) {
         pairReturnAt ??= br.addr;
         if (homeRule.home !== 'undecided') {
           refusePairReturn(br.addr);
         }
       }
-      const retOps = floatReturn ? [read(fpu!.returnReg)] : returnsWord ? [readVar(RET, bi)] : [];
-      const ret = mkOp('ret', { operands: retOps });
       ops.push(ret);
       returns.push({ op: ret, bi });
       return;
@@ -4326,6 +4393,25 @@ function liftOnce(
     fillBlock(b, bi);
     ssa.markFilled(bi);
   });
+  // A 64-BIT RETURN IN v0:v1. v0 holds the high half of `whole` (the read the return made), and the
+  // pair's second register must hold the same value's low half on EVERY path into the return, with
+  // no call destroying it since — a path that brings anything else, or nothing, keeps the word
+  // return and its refusal. The halves are SSA values, so the proof is about the value the machine
+  // computed, wherever the scheduler put its instructions.
+  for (const { ret, bi, whole, addr, mayPair } of pairReturns) {
+    const v1HoldsLowHalf = ssa.everyReachingDef(pairWordsOf(target).returnRegs[1], bi, (v) => {
+      const half = pairs.halfOf.get(v);
+      return half?.half === 'lo' && half.whole === whole;
+    });
+    if (v1HoldsLowHalf) {
+      ret.operands[0] = whole;
+    } else if (mayPair) {
+      pairReturnAt ??= addr;
+      if (homeRule.home !== 'undecided') {
+        refusePairReturn(addr);
+      }
+    }
+  }
   refuseFloatLiteralReads(irBlocks, literalReads, (sym) => asmData?.symbols.get(sym)?.section);
   for (const [ins, { bi, here, n, reads, callee }] of bodyLicences) {
     for (const off of valueSlots) {
