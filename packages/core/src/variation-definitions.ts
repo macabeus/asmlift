@@ -1429,8 +1429,8 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       'Accesses of one width at aligned offsets of one pointer read as an array, and by default they are ' +
       'spelled as subscripts, `p[6] = 1`. The same bytes could have been a struct the source wrote member by ' +
       'member. Where the pointer is a parameter, a frame array, or a local only ever pointed at a frame ' +
-      'array, its constant subscripts fall at two or more offsets, and one of them is a byte or halfword ' +
-      'store, this spells every one of them as a member of a struct laid out at those offsets (padding ' +
+      'array, and its byte or halfword stores fall at two or more offsets, this spells every constant ' +
+      'subscript of it as a member of a struct laid out at the offsets it reads and writes (padding ' +
       'between them), the pointer cast at each access: `((struct Off0 *)p)->m12 = 1`. The pointer keeps its ' +
       'declared type. A pointer the function loads or computes keeps its subscripts.',
     compilerBehavior:
@@ -1442,7 +1442,7 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       'a loaded value have each been measured to. ido, KMC, GCC 2.7.2 and the mwcc builds compile the two ' +
       'spellings to one object, so it is offered on agbcc only.',
     offeredWhen: {
-      judges: 'each parameter, frame array or frame-array view a byte or halfword store writes through',
+      judges: 'each parameter, frame array or frame-array view byte or halfword stores write through',
       gates: ['NARROW_MEMBER_GATES'],
     },
     example: {

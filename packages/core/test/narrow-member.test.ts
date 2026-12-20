@@ -123,8 +123,13 @@ describe('each gate names the base it refuses', () => {
     expect(narrowMemberBases(tree(loaded), { gates: anyBase })).toHaveLength(1);
     const words = '  store %0, %9 {off=0, width=4}\n  store %0, %9 {off=4, width=4}\n';
     expect(narrowMemberBases(tree(words))).toEqual([]);
-    const anyStore = without(NARROW_MEMBER_GATES, 'no-narrow-store');
+    const anyStore = without(without(NARROW_MEMBER_GATES, 'no-narrow-store'), 'one-narrow-offset');
     expect(narrowMemberBases(tree(words), { gates: anyStore })).toHaveLength(1);
+    // one narrow store beside word stores: the frame DMA-source scratch shape
+    const oneNarrow = `${half('%0', 0)}  store %0, %9 {off=4, width=4}\n`;
+    expect(narrowMemberBases(tree(oneNarrow))).toEqual([]);
+    const anyCount = without(NARROW_MEMBER_GATES, 'one-narrow-offset');
+    expect(narrowMemberBases(tree(oneNarrow), { gates: anyCount })).toHaveLength(1);
   });
 
   test('unspellable-layout: a base whose accesses no plain struct can seat is refused', () => {

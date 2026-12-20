@@ -430,8 +430,8 @@ export interface NarrowMemberBase {
   ownedBase: boolean;
   /** how many of its constant-subscript accesses are byte or halfword integer STORES */
   narrowStores: number;
-  /** how many distinct offsets it is accessed at */
-  offsets: number;
+  /** how many distinct offsets those narrow stores fall at */
+  narrowStoreOffsets: number;
   /** the accesses cannot be declared as a plain C struct seating each at its own offset */
   unspellableLayout: boolean;
 }
@@ -451,12 +451,16 @@ export const NARROW_MEMBER_GATES: readonly Gate<NarrowMemberBase>[] = [
     rejects: (c) => c.narrowStores === 0,
   },
   {
-    // One cell is no struct evidence, and `*p = 0` is the commonest store there is.
+    // One narrow cell is no struct evidence, and `*p = 0` is the commonest store there is. It is
+    // also the FAN BOUND on the frame route: a frame scratch with one halfword beside word members
+    // is the DMA-fill source (`*(u16 *)sp0 = 0; REG_DMA3SAD = sp0`), and offering it put
+    // `kleod:PauseMenuScreenHandler:agbcc` at 95,840 candidates from 69,440 (1.38x) and its bench
+    // shard out of heap, for no score. `sa3:sub_8060940` stores three narrow members.
     // KNOWN GAP (correct C): a source that wrote one narrow member keeps the subscript spelling.
-    id: 'one-offset',
-    why: 'an access set at one offset is no struct evidence',
+    id: 'one-narrow-offset',
+    why: 'narrow stores at one offset are no struct evidence',
     sound: false,
-    rejects: (c) => c.offsets < 2,
+    rejects: (c) => c.narrowStoreOffsets < 2,
   },
   {
     id: 'unspellable-layout',
@@ -554,11 +558,11 @@ function admitNarrow(
     }
     list.push({ off: e.idx.value * e.width, width: e.width, signed: e.signed });
   }
-  const narrowStores = new Map<string, number>();
+  const narrowStores = new Map<string, number[]>();
   forEachStmt(sfn.body, (s) => {
     if (s.k === 'store' && memberSite(s.lval) && s.lval.width < 4) {
       const k = keyOf(s.lval.base);
-      narrowStores.set(k, (narrowStores.get(k) ?? 0) + 1);
+      narrowStores.set(k, [...(narrowStores.get(k) ?? []), s.lval.idx.value * s.lval.width]);
     }
   });
   const out = new Map<string, { struct: StructType; type: IrType; on?: Expr }>();
@@ -568,8 +572,8 @@ function admitNarrow(
     const rejected = firstRejection(gates, {
       key,
       ownedBase: owned.has(key),
-      narrowStores: narrowStores.get(key) ?? 0,
-      offsets: new Set(list.map((s) => s.off)).size,
+      narrowStores: narrowStores.get(key)?.length ?? 0,
+      narrowStoreOffsets: new Set(narrowStores.get(key)).size,
       unspellableLayout: !seatable(list),
     });
     if (rejected === null) {
