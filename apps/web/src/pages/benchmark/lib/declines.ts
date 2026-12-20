@@ -719,10 +719,10 @@ export const DECLINE_CLASSES: DeclineClass[] = [
     // rather than reading one half of it, so the same fact closes this on one target and is a
     // loud gap on the other.
     //
-    // UNINHABITED, AND THE REFUSAL IS INTACT. The one case the corpus held,
-    // `synthetic:llfrom:agbcc`, was a callee returning a 64-bit value in a register PAIR, which is
-    // the one thing an `r1` read after a `bl` can legitimately be; a prototype now states that
-    // return width and the row matches. Every other caller-saved register is refused exactly as
+    // UNINHABITED, AND THE REFUSAL IS INTACT. Every case the corpus held was a callee returning a
+    // 64-bit value in a register PAIR, which is the one thing a second-word read after a call can
+    // legitimately be: `synthetic:llfrom:agbcc` (r1) once a prototype stated that return width, and
+    // the O32 and mwcc rows (`lomul:ido7.1`, sbk2, ac-decomp) once those frontends built pairs. Every other caller-saved register is refused exactly as
     // before, and the class stays because the capability it names is still here — deleting it
     // would assert that nothing refuses, when what happened is that one population left.
     key: 'clobbered-value',

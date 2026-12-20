@@ -168,7 +168,7 @@
             "candidates": 6
           }
         },
-        "rankSeconds": 1.04,
+        "rankSeconds": 1.32,
         "symbolsUsed": [
           {
             "name": "common_data"
@@ -381,7 +381,7 @@
             "candidates": 16
           }
         },
-        "rankSeconds": 0.94,
+        "rankSeconds": 0.95,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 add_calc_short_angle3(s16 *pValue, u32 target, float fraction, u32 maxStep, u32 minStep) {\n    s32 v0;\n    s32 v1;\n    float v2;\n    v0 = *pValue;\n    if ((s16)target != v0) {\n        v1 = target & 0xffff;\n        if ((v0 & 0xffff) > v1) v1 += 65536;\n        if (fraction * (float)(v1 - (v0 & 0xffff)) > (float)(s16)maxStep) {\n            v2 = (float)(s16)maxStep;\n        } else {\n            if (fraction * (float)(v1 - (v0 & 0xffff)) < (float)(s16)minStep) {\n                v2 = (float)(s16)minStep;\n            } else {\n                v2 = fraction * (float)(v1 - (v0 & 0xffff));\n            }\n        }\n        if ((v0 & 0xffff) + (s32)v2 <= v1) v1 = (v0 & 0xffff) + (s32)v2;\n        *(u16 *)pValue = v1;\n    }\n    return (s16)(target - *pValue);\n}\n",
@@ -600,7 +600,7 @@
         },
         "fanNotCompiled": 2,
         "fanNotCompiledDigest": "b75bb954b4c8f588",
-        "rankSeconds": 0.44,
+        "rankSeconds": 0.37,
         "source": "void aINS_destruct(s32 *a0, s32 a1) {\n    switch (a0[116]) {\n        case 40:\n            if (mPlib_Get_item_net_catch_label() != a0) aINS_regist_set_block_table((void *)a0);\n        case 27:\n            if (a0[160] != 0) {\n                Global_light_list_delete((void *)(a1 + 7568), (void *)a0[159]);\n                a0[160] = 0;\n            }\n            break;\n    }\n    a0[115] = 0;\n    ClObjPipe_dt((void *)a1, (void *)(a0 + 125));\n}\n",
         "score": null,
         "maxScore": null,
@@ -774,7 +774,7 @@
             "candidates": 14
           }
         },
-        "rankSeconds": 0.76,
+        "rankSeconds": 0.77,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "float aINS_get_catch_range_sub(s16 *a0) {\n    s32 v0;\n    s32 v1;\n    s32 v2;\n    v0 = a0[91];\n    v1 = a0[27];\n    if ((s16)(v1 - v0) >= 0) {\n        v2 = (s16)(v1 - v0);\n    } else {\n        v2 = -(s16)(v1 - v0);\n    }\n    if ((s16)v2 > 16384) {\n        return 0.0f;\n    } else {\n        return 24.0f;\n    }\n}\n",
@@ -971,7 +971,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.28,
+        "rankSeconds": 0.24,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void aNGD_check_talk_msg_no(s32 *a0) {\n    s32 v0;\n    if (mDemo_Check(8, (void *)a0) == 1) {\n        switch (mMsg_Get_msg_num(mMsg_Get_base_window_p()) + -10953) {\n            case 0:\n                v0 = 8;\n                break;\n            case 1:\n            case 2:\n            case 3:\n            case 5:\n            case 7:\n            case 8:\n            case 9:\n                v0 = 0;\n                break;\n            case 4:\n                v0 = 4;\n                break;\n            case 6:\n                v0 = 2;\n                break;\n            case 10:\n                v0 = 1;\n                break;\n            default:\n                v0 = 0;\n        }\n        a0[623] = a0[623] | v0;\n    }\n}\n",
@@ -1627,7 +1627,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.47,
+        "rankSeconds": 0.41,
         "symbolsUsed": [
           {
             "name": "aGYO_ctrlActor"
@@ -1841,7 +1841,7 @@
             "candidates": 24
           }
         },
-        "rankSeconds": 2.81,
+        "rankSeconds": 2.33,
         "symbolsUsed": [
           {
             "name": "game_GameFrame_2F"
@@ -2044,7 +2044,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.29,
+        "rankSeconds": 0.28,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "float check_percent_abs(float x, float min, float max, float scale, int shift_by_min) {\n    if (-min <= x && x <= min) {\n        return 0.0f;\n    } else {\n        if (x >= max) {\n            return 1.0f;\n        } else {\n            if (x <= -max) {\n                return -1.0f;\n            } else {\n                if (shift_by_min != 0) {\n                    if (x > 0.0f) {\n                        return scale * (x - min);\n                    } else {\n                        return scale * (x + min);\n                    }\n                } else {\n                    return x * scale;\n                }\n            }\n        }\n    }\n}\n",
@@ -2872,7 +2872,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.23,
+        "rankSeconds": 0.3,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "struct Struct0 { u16 field_0; s32 field_4; s32 field_8; };\nvoid evw_anime_colreg_manual(s32 *a0, u32 a1, struct Struct0 *a2) {\n    u32 v0;\n    u32 v1;\n    v0 = a0[2084];\n    v1 = a2->field_0;\n    evw_color_set((void *)a0, a1, (void *)(a2->field_4 + v0 % v1 * 5), (void *)(a2->field_8 + (v0 % v1 << 2)));\n}\n",
@@ -3047,24 +3047,24 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "outcome": "declined",
-        "source": "/* asmlift could not decompile 'JW_JUTGamePad_read' — lift: cannot lift 'JW_JUTGamePad_read': 'OSGetTime' would hand back one half of a 64-bit value — its return is declared wider than a register, and this frontend reads the return register as the whole value rather than building the pair the ABI hands back */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <JW_JUTGamePad_read>: */\n/*      0:\tstwu    r1,-16(r1) */\n/*      4:\tmflr    r0 */\n/*      8:\tstw     r0,20(r1) */\n/*      c:\tbl      c <JW_JUTGamePad_read+0xc> */\n/*   \t\t\tc: R_PPC_REL24\tOSGetTime */\n/*     10:\tlis     r5,-32768 */\n/*     14:\tlis     r6,0 */\n/*   \t\t\t16: R_PPC_ADDR16_HA\tlast_pad_read$256 */\n/*     18:\tlwz     r5,248(r5) */\n/*     1c:\taddi    r6,r6,0 */\n/*   \t\t\t1e: R_PPC_ADDR16_LO\tlast_pad_read$256 */\n/*     20:\tli      r0,1000 */\n/*     24:\tlwz     r9,4(r6) */\n/*     28:\tsrwi    r5,r5,2 */\n/*     2c:\tlwz     r8,0(r6) */\n/*     30:\tdivwu   r6,r5,r0 */\n/*     34:\tli      r0,0 */\n/*     38:\txoris   r5,r3,32768 */\n/*     3c:\tslwi    r6,r6,4 */\n/*     40:\taddc    r7,r9,r6 */\n/*     44:\tadde    r0,r8,r0 */\n/*     48:\txoris   r6,r0,32768 */\n/*     4c:\tsubfc   r0,r4,r7 */\n/*     50:\tsubfe   r5,r5,r6 */\n/*     54:\tsubfe   r5,r6,r6 */\n/*     58:\tneg.    r5,r5 */\n/*     5c:\tbne-    7c <JW_JUTGamePad_read+0x7c> */\n/*     60:\txoris   r6,r3,32768 */\n/*     64:\txoris   r5,r8,32768 */\n/*     68:\tsubfc   r0,r9,r4 */\n/*     6c:\tsubfe   r5,r5,r6 */\n/*     70:\tsubfe   r5,r6,r6 */\n/*     74:\tneg.    r5,r5 */\n/*     78:\tbeq-    90 <JW_JUTGamePad_read+0x90> */\n/*     7c:\tlis     r5,0 */\n/*   \t\t\t7e: R_PPC_ADDR16_HA\tlast_pad_read$256 */\n/*     80:\taddi    r5,r5,0 */\n/*   \t\t\t82: R_PPC_ADDR16_LO\tlast_pad_read$256 */\n/*     84:\tstw     r4,4(r5) */\n/*     88:\tstw     r3,0(r5) */\n/*     8c:\tbl      8c <JW_JUTGamePad_read+0x8c> */\n/*   \t\t\t8c: R_PPC_REL24\tJC_JUTGamePad_read */\n/*     90:\tlwz     r0,20(r1) */\n/*     94:\tmtlr    r0 */\n/*     98:\taddi    r1,r1,16 */\n/*     9c:\tblr */\nvoid JW_JUTGamePad_read(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'JW_JUTGamePad_read': 'OSGetTime' would hand back one half of a 64-bit value — its return is declared wider than a register, and this frontend reads the return register as the whole value rather than building the pair the ABI hands back\");\n}\n",
+        "source": "void JW_JUTGamePad_read(void) {\n    static u32 last_pad_read[2] __attribute__((aligned(8)));\n    s64 v0;\n    v0 = OSGetTime();\n    if (ASMLIFT_ERROR(\"no lowering for op 'concat'\", last_pad_read[1], *last_pad_read) + (s64)(((u32)((s32 *)-2147483648)[62] >> 2) / 1000 << 4) < v0 || v0 < (s32)ASMLIFT_ERROR(\"no lowering for op 'concat'\", last_pad_read[1], *last_pad_read)) {\n        last_pad_read[1] = (s32)v0;\n        *last_pad_read = (s32)(v0 >> 32);\n        JC_JUTGamePad_read();\n    }\n}\n",
         "score": null,
         "maxScore": null,
         "compileErrors": null,
         "quality": {
-          "score": 88,
-          "lines": 54,
+          "score": 68,
+          "lines": 10,
           "gotos": 0,
-          "casts": 1,
-          "unkGlue": 1,
+          "casts": 6,
+          "unkGlue": 2,
           "rawMem": 0,
           "addrDeref": 0,
           "habits": {
             "joinedReturn": 0,
             "shiftTruth": 0,
             "doWhileForable": 0,
-            "ptrDeref0": 0,
-            "decimalMasks": 0,
+            "ptrDeref0": 3,
+            "decimalMasks": 1,
             "incrStmts": 0,
             "compoundStmts": 0,
             "voidTail": 0,
@@ -3077,7 +3077,8 @@
           }
         },
         "errorMarkers": [
-          "lift: cannot lift 'JW_JUTGamePad_read': 'OSGetTime' would hand back one half of a 64-bit value — its return is declared wider than a register, and this frontend reads the return register as the whole value "
+          "structure: no lowering for op 'concat'",
+          "structure: no lowering for op 'concat'"
         ]
       },
       "m2c": {
@@ -3205,7 +3206,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.23,
+        "rankSeconds": 0.35,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 lbRk_SeirekiDays(u32 a0, u32 a1) {\n    static u8 t_seiyo_days_tbl[26] = {\n        0, 0x1f, 0x1c, 0x1f, 0x1e, 0x1f, 0x1e, 0x1f,\n        0x1f, 0x1e, 0x1f, 0x1e, 0x1f, 0, 0x1f, 0x1d,\n        0x1f, 0x1e, 0x1f, 0x1e, 0x1f, 0x1f, 0x1e, 0x1f,\n        0x1e, 0x1f,\n    };\n    s32 v0;\n    v0 = 0;\n    if (((a0 << 30) - (a0 >> 31) << 2 | (a0 << 30) - (a0 >> 31) >> 30) + (a0 >> 31) == 0) v0 = 1;\n    return t_seiyo_days_tbl[v0 * 13 + a1];\n}\n",
@@ -3740,7 +3741,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.2,
+        "rankSeconds": 0.17,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "float Math3DLengthPlaneAndPos(float nox, float noy, float noz, float odist, u32 pl) {\n    return (float)(double)__fabsf(Math3DSignedLengthPlaneAndPos(nox, noy, noz, odist, (void *)pl));\n}\n",
@@ -4072,7 +4073,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.31,
+        "rankSeconds": 0.26,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "u32 mBGM_check_ignore_collect_insects_volume(u32 a0) {\n    return (a0 & 0xff) == 40;\n}\n",
@@ -4276,7 +4277,7 @@
             "candidates": 6
           }
         },
-        "rankSeconds": 1.82,
+        "rankSeconds": 1.64,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void mCD_set_number_str(u8 *a0, u32 a1) {\n    s32 v3;\n    s32 v2;\n    s32 j;\n    s32 v0;\n    s32 v1;\n    s32 i;\n    u8 sp8[28];\n    bzero((void *)sp8, 12);\n    v0 = a1 & 0xff;\n    v1 = 0;\n    for (i = 3; i != 0; i--) {\n        *(s32 *)((u32)sp8 + v1) = v0 % 10;\n        v0 = v0 / 10;\n        v1 += 4;\n    }\n    v2 = 0;\n    v3 = 8;\n    for (j = 2; j != 0; j--) {\n        if (*(s32 *)((u32)sp8 + v3) > 0 || v2 == 1) {\n            *a0 = *(s32 *)((u32)sp8 + v3) + 48;\n            v2 = 1;\n            a0++;\n        }\n        v3 += -4;\n    }\n    *a0 = *(s32 *)sp8 + 48;\n}\n",
@@ -4442,7 +4443,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.26,
+        "rankSeconds": 0.18,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 mCO_pat_idx_to_idx(s32 a0) {\n    return (a0 + -8) % 12;\n}\n",
@@ -4856,7 +4857,7 @@
             "candidates": 576
           }
         },
-        "rankSeconds": 55.91,
+        "rankSeconds": 41.43,
         "symbolsUsed": [
           {
             "name": "debug_mode"
@@ -5056,7 +5057,7 @@
             "candidates": 3
           }
         },
-        "rankSeconds": 0.69,
+        "rankSeconds": 0.54,
         "symbolsUsed": [
           {
             "name": "l_mEnv_electric_light"
@@ -5251,7 +5252,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.28,
+        "rankSeconds": 0.33,
         "symbolsUsed": [
           {
             "name": "event_today"
@@ -5641,7 +5642,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.92,
+        "rankSeconds": 0.91,
         "symbolsUsed": [
           {
             "name": "GBAGetStatus",
@@ -5840,7 +5841,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.2,
+        "rankSeconds": 0.22,
         "symbolsUsed": [
           {
             "name": "mISL_ReturnCheckSum",
@@ -6020,7 +6021,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.2,
+        "rankSeconds": 0.16,
         "symbolsUsed": [
           {
             "name": "l_mEnv_electric_light"
@@ -6198,7 +6199,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.43,
+        "rankSeconds": 0.41,
         "symbolsUsed": [
           {
             "name": "mMck_cmp_sep",
@@ -6395,7 +6396,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 1.65,
+        "rankSeconds": 1.85,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 mMck_strlen(u32 a0, u32 a1) {\n    u8 *v1;\n    s32 v0;\n    s32 v2;\n    if (a1 != 0) {\n        v0 = a1;\n        v1 = (u8 *)(a0 + a1);\n        v2 = a1;\n        while (*v1 == 32) {\n            v0--;\n            v1--;\n            v2--;\n            if (v2 == 0) {\n                a1 = v0;\n                v0 = a1 + -1;\n                return v0 + 1;\n            }\n        }\n        v0--;\n    } else {\n        v0 = a1 + -1;\n    }\n    return v0 + 1;\n}\n",
@@ -6564,17 +6565,50 @@
       "asmlift": {
         "decompiler": "asmlift",
         "symbolMap": true,
-        "outcome": "declined",
-        "source": "/* asmlift could not decompile 'mMld_TransformMelodyData_u64_2_u8' — lift: cannot lift 'mMld_TransformMelodyData_u64_2_u8': r4 is read on a path where a call has destroyed it, so what it holds is the callee's and not a value this function named — not modelled */\n/* original assembly: */\n/*   target.o:     file format elf32-powerpc */\n/*   Disassembly of section .text: */\n/*   00000000 <mMld_TransformMelodyData_u64_2_u8>: */\n/*      0:\tstwu    r1,-48(r1) */\n/*      4:\tmflr    r0 */\n/*      8:\tstw     r0,52(r1) */\n/*      c:\taddi    r11,r1,48 */\n/*     10:\tbl      10 <mMld_TransformMelodyData_u64_2_u8+0x10> */\n/*   \t\t\t10: R_PPC_REL24\t_savegpr_25 */\n/*     14:\tli      r31,0 */\n/*     18:\tmr      r25,r3 */\n/*     1c:\tmr      r27,r5 */\n/*     20:\tmr      r26,r6 */\n/*     24:\tli      r28,0 */\n/*     28:\tli      r29,15 */\n/*     2c:\tsubfic  r5,r31,60 */\n/*     30:\tmr      r3,r27 */\n/*     34:\tmr      r4,r26 */\n/*     38:\tbl      38 <mMld_TransformMelodyData_u64_2_u8+0x38> */\n/*   \t\t\t38: R_PPC_REL24\t__shr2u */\n/*     3c:\taddi    r28,r28,1 */\n/*     40:\tand     r0,r4,r29 */\n/*     44:\tcmpwi   r28,16 */\n/*     48:\tstb     r0,0(r25) */\n/*     4c:\taddi    r25,r25,1 */\n/*     50:\taddi    r31,r31,4 */\n/*     54:\tblt+    2c <mMld_TransformMelodyData_u64_2_u8+0x2c> */\n/*     58:\taddi    r11,r1,48 */\n/*     5c:\tbl      5c <mMld_TransformMelodyData_u64_2_u8+0x5c> */\n/*   \t\t\t5c: R_PPC_REL24\t_restgpr_25 */\n/*     60:\tlwz     r0,52(r1) */\n/*     64:\tmtlr    r0 */\n/*     68:\taddi    r1,r1,48 */\n/*     6c:\tblr */\nvoid mMld_TransformMelodyData_u64_2_u8(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'mMld_TransformMelodyData_u64_2_u8': r4 is read on a path where a call has destroyed it, so what it holds is the callee's and not a value this function named — not modelled\");\n}\n",
-        "score": null,
-        "maxScore": null,
+        "winnerVariations": [
+          "signed"
+        ],
+        "fanSize": 8,
+        "fanVariations": {
+          "signed": {
+            "candidates": 4
+          },
+          "unsigned": {
+            "candidates": 4
+          },
+          "copy-defpos": {
+            "candidates": 2
+          },
+          "defsite": {
+            "candidates": 2
+          },
+          "loop-entry": {
+            "candidates": 2
+          },
+          "loop-in-arg": {
+            "candidates": 2
+          }
+        },
+        "rankSeconds": 18.57,
+        "symbolsUsed": [],
+        "outcome": "nonmatch",
+        "source": "void mMld_TransformMelodyData_u64_2_u8(u8 *a0, s32 a1, s64 a2) {\n    s32 v0;\n    s32 i;\n    u8 *v1;\n    v0 = 0;\n    v1 = a0;\n    i = 0;\n    do {\n        *v1 = (s32)((u64)a2 >> 60 - v0) & 0xf;\n        i++;\n        v1++;\n        v0 += 4;\n    } while (i < 16);\n}\n",
+        "score": 20,
+        "maxScore": 28,
         "compileErrors": null,
+        "breakdown": {
+          "insert": 0,
+          "delete": 1,
+          "replace": 1,
+          "opMismatch": 0,
+          "argMismatch": 18
+        },
         "quality": {
-          "score": 88,
-          "lines": 39,
+          "score": 100,
+          "lines": 14,
           "gotos": 0,
           "casts": 1,
-          "unkGlue": 1,
+          "unkGlue": 0,
           "rawMem": 0,
           "addrDeref": 0,
           "habits": {
@@ -6590,13 +6624,10 @@
             "callNeZero": 0,
             "localGaps": 0,
             "unusedLocals": 0,
-            "placeholderParams": 0,
+            "placeholderParams": 3,
             "genericCounters": 0
           }
-        },
-        "errorMarkers": [
-          "lift: cannot lift 'mMld_TransformMelodyData_u64_2_u8': r4 is read on a path where a call has destroyed it, so what it holds is the callee's and not a value this function named — not modelled"
-        ]
+        }
       },
       "m2c": {
         "decompiler": "m2c",
@@ -6635,7 +6666,19 @@
           "? placeholder"
         ]
       },
-      "gapSize": null,
+      "gapSize": {
+        "decompiler": "asmlift",
+        "score": 20,
+        "maxScore": 28,
+        "ratio": 0.7142857142857143,
+        "kinds": {
+          "insert": 0,
+          "delete": 1,
+          "replace": 1,
+          "opMismatch": 0,
+          "argMismatch": 18
+        }
+      },
       "scripts": {
         "m2c": "#!/usr/bin/env bash\n# Reproduce m2c on `mMld_TransformMelodyData_u64_2_u8` — benchmark function ac-decomp:mMld_TransformMelodyData_u64_2_u8:mwcc_242_81.\nset -euo pipefail\n\n# m2c checkout (https://github.com/matt-kempster/m2c); the benchmark pins commit 708d2d2:\n#   git clone https://github.com/matt-kempster/m2c && git -C m2c checkout 708d2d2cb2698f091a92492b328f73b24209f72d\nM2C_PATH='/path/to/m2c'\n# asmlift checkout — this function's context is the project's own vendored preprocessor\n# output, stored in the repo (referenced rather than embedded — it can be hundreds of KB):\nASMLIFT_PATH='/path/to/asmlift'\n\n# The benchmark's objdump→GNU-as normalization of this function's disassembly (m2c cannot\n# read raw objdump), including the jump-table/const data sections recovered from the target\n# object — the exact text the benchmark fed m2c.\ncat > in.s <<'ASM_INPUT'\nglabel mMld_TransformMelodyData_u64_2_u8\n    stwu    r1,-48(r1)\n    mflr    r0\n    stw     r0,52(r1)\n    addi    r11,r1,48\n    bl       _savegpr_25\n    li      r31,0\n    mr      r25,r3\n    mr      r27,r5\n    mr      r26,r6\n    li      r28,0\n    li      r29,15\n.L2c:\n    subfic  r5,r31,60\n    mr      r3,r27\n    mr      r4,r26\n    bl       __shr2u\n    addi    r28,r28,1\n    and     r0,r4,r29\n    cmpwi   r28,16\n    stb     r0,0(r25)\n    addi    r25,r25,1\n    addi    r31,r31,4\n    blt+     .L2c\n    addi    r11,r1,48\n    bl       _restgpr_25\n    lwz     r0,52(r1)\n    mtlr    r0\n    addi    r1,r1,48\n    blr\nASM_INPUT\n\n# The project context the benchmark passed via --context: the VERBATIM vendored blob — this\n# function's translation unit run through the project's own preprocessor without the function, and\n# nothing added (where that preprocessor is CodeWarrior's, every other function body is removed too,\n# because m2c reads only declarations and cannot parse CodeWarrior's inline asm). How much that is\n# varies by project (a full header tree for some, a handful of typedefs for others); the file below\n# is the exact bytes, so read it rather than this comment.\ngunzip -kc \"$ASMLIFT_PATH/apps/benchmark/dataset/real/tu/ac-decomp/ctx-30124b9fedb2.i.gz\" > ctx.h\n\nargs=(\n  --target ppc-mwcc-c     # ISA + compiler dialect (selects m2c's code-shape assumptions)\n  --function mMld_TransformMelodyData_u64_2_u8 # the symbol to decompile from in.s\n  --context ctx.h         # the project context header written above\n  --no-cache              # bypass m2c's on-disk cache — always a fresh run\n)\npython3 \"$M2C_PATH/m2c.py\" \"${args[@]}\" in.s\n",
         "asmlift": "#!/usr/bin/env bash\n# Reproduce asmlift on `mMld_TransformMelodyData_u64_2_u8` — benchmark function ac-decomp:mMld_TransformMelodyData_u64_2_u8:mwcc_242_81.\nset -euo pipefail\n\n# asmlift checkout — run `pnpm install` there once, with this function's toolchain available\n# (`pnpm bench setup` fetches bench-owned toolchains + pinned project checkouts;\n# apps/benchmark/README lists the env-var overrides; .github/workflows/benchmark.yml shows a\n# complete from-scratch setup):\nASMLIFT_PATH='/path/to/asmlift'\n\n# This function's decomp project — the PINNED benchmark branch (provenance base + one\n# integration commit). Not needed to run this script (inputs are embedded/vendored); to\n# rebuild the project itself:\n#   git clone --branch asmlift-benchmark https://github.com/macabeus/ac-decomp.git ac-decomp\n#   make -C ac-decomp\n# SYMBOLS: this row ran WITH module foresta's symbol map (the module's own symbols over the\n# base ELF's globals — this function lives in a REL module, and its code names the module's\n# symbols), vendored at apps/benchmark/dataset/real/tu/ac-decomp/symbols/foresta.json.gz\n#   sha256 of the decompressed map JSON: 1c0cf8cc46e28c086cae896eaa8620594f1cbb9b8a2800118f784919e9f2ec31\n# Set PROJECT_PATH to your BUILT checkout of the project above (clone recipe in the comments);\n# step 1 then points the scoring config at the checkout's decomp.yaml (tools.asmlift.elf) —\n# the CLI loads the same map, so this run reproduces the row's named spellings. A missing\n# checkout/ELF warns and runs map-less (output may then differ from the row).\n# Step 3 passes --module foresta: the CLI then reads that module's ELF, which the build writes\n# beside the one decomp.yaml names, and places its sections instead of collapsing them onto 0x0.\nPROJECT_PATH='/path/to/ac-decomp'\n\n# ── Step 1: scoring inputs ───────────────────────────────────────────────────\n# Builds this function's target object (content-cached) and writes a decomp.yaml whose compile\n# command is the benchmark's own toolchain invocation — what --score-against compiles with. That\n# command carries the flags the target and every candidate compile with, and step 1 prints them:\n# the flags of this function's unit, copied from the project's build.\n# --project-root grafts the checkout's tools.asmlift.elf (the symbol map) into that decomp.yaml.\n# (progress goes to stderr so the script's stdout stays purely the decompiled source)\npnpm --dir \"$ASMLIFT_PATH\" bench target ac-decomp:mMld_TransformMelodyData_u64_2_u8:mwcc_242_81 --out \"$PWD\" --project-root \"$PROJECT_PATH\" 1>&2\n\n# ── Step 2: the input the benchmark fed asmlift, verbatim ────────────────────\n# The exact `objdump -d --no-show-raw-insn` text.\ncat > in.asm <<'ASM_INPUT'\n\ntarget.o:     file format elf32-powerpc\n\n\nDisassembly of section .text:\n\n00000000 <mMld_TransformMelodyData_u64_2_u8>:\n   0:\tstwu    r1,-48(r1)\n   4:\tmflr    r0\n   8:\tstw     r0,52(r1)\n   c:\taddi    r11,r1,48\n  10:\tbl      10 <mMld_TransformMelodyData_u64_2_u8+0x10>\n\t\t\t10: R_PPC_REL24\t_savegpr_25\n  14:\tli      r31,0\n  18:\tmr      r25,r3\n  1c:\tmr      r27,r5\n  20:\tmr      r26,r6\n  24:\tli      r28,0\n  28:\tli      r29,15\n  2c:\tsubfic  r5,r31,60\n  30:\tmr      r3,r27\n  34:\tmr      r4,r26\n  38:\tbl      38 <mMld_TransformMelodyData_u64_2_u8+0x38>\n\t\t\t38: R_PPC_REL24\t__shr2u\n  3c:\taddi    r28,r28,1\n  40:\tand     r0,r4,r29\n  44:\tcmpwi   r28,16\n  48:\tstb     r0,0(r25)\n  4c:\taddi    r25,r25,1\n  50:\taddi    r31,r31,4\n  54:\tblt+    2c <mMld_TransformMelodyData_u64_2_u8+0x2c>\n  58:\taddi    r11,r1,48\n  5c:\tbl      5c <mMld_TransformMelodyData_u64_2_u8+0x5c>\n\t\t\t5c: R_PPC_REL24\t_restgpr_25\n  60:\tlwz     r0,52(r1)\n  64:\tmtlr    r0\n  68:\taddi    r1,r1,48\n  6c:\tblr\nASM_INPUT\n\n# The target object's objdump -s -r -t dump — the data sections (jump tables, anonymous\n# constants) the text-only disassembly lacks; the benchmark recovered them from the object.\ncat > dump.txt <<'DUMP_INPUT'\n\ntarget.o:     file format elf32-powerpc\n\nSYMBOL TABLE:\n00000000 l    df *ABS*\t00000000 u.c\n00000000 l    d  .text\t00000000 .text\n00000000 l    d  .rodata\t00000000 .rodata\n00000000 l    d  .line\t00000000 .line\n00000000 l    d  .debug\t00000000 .debug\n00000000  w    O .rodata\t00000008 _half$localstatic3$sqrtf\n00000008  w    O .rodata\t00000008 _three$localstatic4$sqrtf\n00000000         *UND*\t00000000 _savegpr_25\n00000000         *UND*\t00000000 _restgpr_25\n00000000 g     F .text\t00000070 mMld_TransformMelodyData_u64_2_u8\n00000000         *UND*\t00000000 __shr2u\n\n\nRELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n00000010 R_PPC_REL24       _savegpr_25\n00000038 R_PPC_REL24       __shr2u\n0000005c R_PPC_REL24       _restgpr_25\n\n\nRELOCATION RECORDS FOR [.line]:\nOFFSET   TYPE              VALUE\n00000004 R_PPC_ADDR32      .text\n\n\nRELOCATION RECORDS FOR [.debug]:\nOFFSET   TYPE              VALUE\n00000008 R_PPC_ADDR32      .debug+0x0000015c\n00000033 R_PPC_UADDR32     .text\n00000039 R_PPC_UADDR32     .text+0x00000070\n0000003f R_PPC_UADDR32     .line\n0000004b R_PPC_UADDR32     .debug+0x00000077\n00000073 R_PPC_UADDR32     _half$localstatic3$sqrtf\n0000007f R_PPC_UADDR32     .debug+0x000000ac\n000000a8 R_PPC_ADDR32      _three$localstatic4$sqrtf\n000000b4 R_PPC_ADDR32      .debug+0x00000154\n000000de R_PPC_UADDR32     mMld_TransformMelodyData_u64_2_u8\n000000e4 R_PPC_ADDR32      .text+0x00000070\n000000f0 R_PPC_ADDR32      .debug+0x0000010a\n00000112 R_PPC_UADDR32     .debug+0x00000133\n0000013b R_PPC_UADDR32     .debug+0x00000150\n\n\nContents of section .text:\n 0000 9421ffd0 7c0802a6 90010034 39610030  .!..|......49a.0\n 0010 48000001 3be00000 7c791b78 7cbb2b78  H...;...|y.x|.+x\n 0020 7cda3378 3b800000 3ba0000f 20bf003c  |.3x;...;... ..<\n 0030 7f63db78 7f44d378 48000001 3b9c0001  .c.x.D.xH...;...\n 0040 7c80e838 2c1c0010 98190000 3b390001  |..8,.......;9..\n 0050 3bff0004 4180ffd8 39610030 48000001  ;...A...9a.0H...\n 0060 80010034 7c0803a6 38210030 4e800020  ...4|...8!.0N.. \nContents of section .rodata:\n 0000 3fe00000 00000000 40080000 00000000  ?.......@.......\nContents of section .line:\n 0000 00000044 00000000 000046da ffff0000  ...D......F.....\n 0010 00000000 46dcffff 00000014 000046dd  ....F.........F.\n 0020 ffff0000 002c0000 46deffff 0000003c  .....,..F......<\n 0030 000046df ffff0000 00580000 0000ffff  ..F......X......\n 0040 00000070                             ...p            \nContents of section .debug:\n 0000 00000043 00110012 00000000 02584d57  ...C.........XMW\n 0010 20454142 49205050 4320432d 436f6d70   EABI PPC C-Comp\n 0020 696c6572 00003875 2e630001 36000000  iler..8u.c..6...\n 0030 01011100 00000001 21000000 00010600  ........!.......\n 0040 00000000 00003400 07001200 00000000  ......4.........\n 0050 385f6861 6c66246c 6f63616c 73746174  8_half$localstat\n 0060 69633324 73717274 66000055 000f0023  ic3$sqrtf..U...#\n 0070 00050300 00000000 00003500 07001200  ..........5.....\n 0080 00000000 385f7468 72656524 6c6f6361  ....8_three$loca\n 0090 6c737461 74696334 24737172 74660000  lstatic4$sqrtf..\n 00a0 55000f00 23000503 00000000 0000003c  U...#..........<\n 00b0 00060012 00000000 00386d4d 6c645f54  .........8mMld_T\n 00c0 72616e73 666f726d 4d656c6f 64794461  ransformMelodyDa\n 00d0 74615f75 36345f32 5f753800 01110000  ta_u64_2_u8.....\n 00e0 00000121 00000000 00000022 00050012  ...!.......\"....\n 00f0 00000000 00386473 74000063 00030100  .....8dst..c....\n 0100 03002300 05010000 00190000 00290005  ..#..........)..\n 0110 00120000 00000038 73726300 00558208  .......8src..U..\n 0120 23430006 6b93046a 93040023 00050100  #C..k..j...#....\n 0130 00001b00 00001d00 0c001200 00000000  ................\n 0140 38690000 55000700 23000501 0000001c  8i..U...#.......\n 0150 00000004 00000004 00000004           ............    \nContents of section .comment:\n 0000 436f6465 57617272 696f720a 02040201  CodeWarrior.....\n 0010 01020016 2c000000 00000000 00000000  ....,...........\n 0020 00000000 00000000 00000000 00000000  ................\n 0030 00000000 00000001 00000000 00000004  ................\n 0040 00000000 00000008 00000000 00000001  ................\n 0050 00000000 00000004 00000000 00000008  ................\n 0060 0d000000 00000008 0d000000 00000000  ................\n 0070 00000000 00000000 00000000 00000004  ................\n 0080 00000000 00000000 00000000           ............\nDUMP_INPUT\n\n# The prototypes the benchmark fed asmlift: its callees' arities, void-ness and declared types.\ncat > proto.json <<'PROTO_INPUT'\n{\n  \"mMld_TransformMelodyData_u64_2_u8\": {\n    \"returnsVoid\": true\n  }\n}\nPROTO_INPUT\n\n# The project declarations the benchmark lifted this row against (asmlift's --context): the row's\n# vendored unit context, VERBATIM. What it declares decides spellings, e.g. a member of a struct\n# array the project declares is spelled through that array. It is not always the scoring rung\n# step 1 writes as ctx.i, which can be smaller.\ngunzip -kc \"$ASMLIFT_PATH/apps/benchmark/dataset/real/tu/ac-decomp/ctx-37e35bc8d44d.i.gz\" > declarations.i\n\n# ── Step 3: decompile + benchmark-grade scoring ──────────────────────────────\n# (real tier: candidates are scored INSIDE a project context — step 1 materializes ONE rung of\n# the benchmark's scoring ladder next to target.o as ctx.i, and the generated decomp.yaml\n# concatenates it ahead of every candidate. That rung is the first one THIS ROW'S PUBLISHED SOURCE\n# compiles in — usually the vendored context, and always the first, richest rung on a row\n# asmlift declined — while the harness walks the ladder PER CANDIDATE. So this reproduces the\n# row; it does not reproduce a CHANGED asmlift, whose new candidate the frozen context may refuse\n# where the harness scores it in a context-free rung (or, on a row frozen in a context-free rung,\n# may name a project type that rung does not declare). See docs/ranked-repro.md, \"What this\n# vehicle does NOT reproduce\".)\nargs=(\n  in.asm                  # input: the disassembly text above\n  --target mwcc_242_81    # frontend + target description (ISA, calling convention, compiler idioms)\n  --name mMld_TransformMelodyData_u64_2_u8 # the symbol to decompile (multi-function input selects by name)\n  --asm-data dump.txt     # the data sections above (jump-table/const recovery)\n  --proto proto.json      # the prototype hints above (callee arities / void-ness)\n  --config decomp.yaml    # the compile command from step 1\n  --context declarations.i # the project declarations above\n  --module foresta        # the REL module this function lives in: its ELF is the row's symbol map\n  --score-against target.o # rank the candidates, objdiff-score each; exit 0 only on byte-exact\n)\n# the checkout's own asmlift bin — the BUILT bundle, not the repo's TypeScript sources run\n# through a loader. That build output is gitignored, so a fresh clone's first `pnpm install`\n# cannot create this link (it warns `Failed to create bin … ENOENT` and skips it): run\n# `pnpm --filter @asmlift/cli build` in the checkout, then `pnpm install` again.\n\"$ASMLIFT_PATH/node_modules/.bin/asmlift\" \"${args[@]}\"\n"
@@ -6904,7 +6947,7 @@
             "candidates": 8
           }
         },
-        "rankSeconds": 1,
+        "rankSeconds": 0.98,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void mPr_SetPossessionItem(s32 *priv, u32 idx, u32 item, u32 cond) {\n    switch (item & 0xffff) {\n        case 9500:\n            item = mPr_DummyPresentToTruePresent(priv, idx, item);\n            cond = 1;\n            break;\n        case 9503:\n            item = 8761;\n            cond = 1;\n            break;\n        case 9504:\n            item = 8762;\n            cond = 1;\n            break;\n        case 9505:\n            item = 8763;\n            cond = 1;\n            break;\n        case 9506:\n            item = 8764;\n            cond = 1;\n            break;\n    }\n    ((u16 *)(s32 *)((u8 *)priv + (idx << 1)))[52] = item;\n    priv[34] = priv[34] & ~(3 << (idx << 1)) | cond << (idx << 1);\n    if (cond == 0) mPr_SetItemCollectBit(item);\n}\n",
@@ -7408,7 +7451,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.23,
+        "rankSeconds": 0.28,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "void Skin_Matrix_MulMatrix(float *mfA, float *mfB, float *dest) {\n    float v0;\n    float v1;\n    float v2;\n    float v3;\n    float v4;\n    float v5;\n    float v6;\n    float v7;\n    float v8;\n    float v9;\n    float v10;\n    float v11;\n    float v12;\n    float v13;\n    float v14;\n    float v15;\n    float v16;\n    float v17;\n    float v18;\n    float v19;\n    float v20;\n    float v21;\n    float v22;\n    float v23;\n    float v24;\n    float v25;\n    float v26;\n    float v27;\n    float v28;\n    float v29;\n    float v30;\n    float v31;\n    float v32;\n    float v33;\n    float v34;\n    float v35;\n    float v36;\n    float v37;\n    float v38;\n    float v39;\n    float v40;\n    float v41;\n    float v42;\n    float v43;\n    float v44;\n    float v45;\n    float v46;\n    float v47;\n    float v48;\n    float v49;\n    float v50;\n    float v51;\n    float v52;\n    float v53;\n    float v54;\n    float v55;\n    float v56;\n    float v57;\n    float v58;\n    float v59;\n    float v60;\n    float v61;\n    float v62;\n    float v63;\n    float v64;\n    float v65;\n    float v66;\n    float v67;\n    float v68;\n    float v69;\n    float v70;\n    float v71;\n    float v72;\n    float v73;\n    float v74;\n    float v75;\n    float v76;\n    float v77;\n    float v78;\n    float v79;\n    v0 = mfA[0];\n    v1 = mfA[4];\n    v2 = v0 * mfB[0];\n    v3 = mfA[8];\n    v4 = v1 * mfB[1];\n    v5 = mfA[12];\n    v6 = v3 * mfB[2];\n    v7 = v5 * mfB[3];\n    dest[0] = v7 + (v6 + (v2 + v4));\n    v8 = v0 * mfB[4];\n    v9 = v1 * mfB[5];\n    v10 = v3 * mfB[6];\n    v11 = v5 * mfB[7];\n    dest[4] = v11 + (v10 + (v8 + v9));\n    v12 = v0 * mfB[8];\n    v13 = v1 * mfB[9];\n    v14 = v3 * mfB[10];\n    v15 = v5 * mfB[11];\n    dest[8] = v15 + (v14 + (v12 + v13));\n    v16 = v0 * mfB[12];\n    v17 = v1 * mfB[13];\n    v18 = v3 * mfB[14];\n    v19 = v5 * mfB[15];\n    dest[12] = v19 + (v18 + (v16 + v17));\n    v20 = mfA[1];\n    v21 = mfA[5];\n    v22 = v20 * mfB[0];\n    v23 = mfA[9];\n    v24 = v21 * mfB[1];\n    v25 = mfA[13];\n    v26 = v23 * mfB[2];\n    v27 = v25 * mfB[3];\n    dest[1] = v27 + (v26 + (v22 + v24));\n    v28 = v20 * mfB[4];\n    v29 = v21 * mfB[5];\n    v30 = v23 * mfB[6];\n    v31 = v25 * mfB[7];\n    dest[5] = v31 + (v30 + (v28 + v29));\n    v32 = v20 * mfB[8];\n    v33 = v21 * mfB[9];\n    v34 = v23 * mfB[10];\n    v35 = v25 * mfB[11];\n    dest[9] = v35 + (v34 + (v32 + v33));\n    v36 = v20 * mfB[12];\n    v37 = v21 * mfB[13];\n    v38 = v23 * mfB[14];\n    v39 = v25 * mfB[15];\n    dest[13] = v39 + (v38 + (v36 + v37));\n    v40 = mfA[2];\n    v41 = mfA[6];\n    v42 = v40 * mfB[0];\n    v43 = mfA[10];\n    v44 = v41 * mfB[1];\n    v45 = mfA[14];\n    v46 = v43 * mfB[2];\n    v47 = v45 * mfB[3];\n    dest[2] = v47 + (v46 + (v42 + v44));\n    v48 = v40 * mfB[4];\n    v49 = v41 * mfB[5];\n    v50 = v43 * mfB[6];\n    v51 = v45 * mfB[7];\n    dest[6] = v51 + (v50 + (v48 + v49));\n    v52 = v40 * mfB[8];\n    v53 = v41 * mfB[9];\n    v54 = v43 * mfB[10];\n    v55 = v45 * mfB[11];\n    dest[10] = v55 + (v54 + (v52 + v53));\n    v56 = v40 * mfB[12];\n    v57 = v41 * mfB[13];\n    v58 = v43 * mfB[14];\n    v59 = v45 * mfB[15];\n    dest[14] = v59 + (v58 + (v56 + v57));\n    v60 = mfA[3];\n    v61 = mfA[7];\n    v62 = v60 * mfB[0];\n    v63 = mfA[11];\n    v64 = v61 * mfB[1];\n    v65 = mfA[15];\n    v66 = v63 * mfB[2];\n    v67 = v65 * mfB[3];\n    dest[3] = v67 + (v66 + (v62 + v64));\n    v68 = v60 * mfB[4];\n    v69 = v61 * mfB[5];\n    v70 = v63 * mfB[6];\n    v71 = v65 * mfB[7];\n    dest[7] = v71 + (v70 + (v68 + v69));\n    v72 = v60 * mfB[8];\n    v73 = v61 * mfB[9];\n    v74 = v63 * mfB[10];\n    v75 = v65 * mfB[11];\n    dest[11] = v75 + (v74 + (v72 + v73));\n    v76 = v60 * mfB[12];\n    v77 = v61 * mfB[13];\n    v78 = v63 * mfB[14];\n    v79 = v65 * mfB[15];\n    dest[15] = v79 + (v78 + (v76 + v77));\n}\n",

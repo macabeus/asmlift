@@ -919,6 +919,11 @@ describe('THE ANCHOR — the committed artifact leaves nothing unclassified', ()
   // branch-likely that annuls its delay slot.
   const NO_ROWS = [
     'branch-form',
+    // the rows that read the second word of a 64-bit callee result (`lomul:ido7.1`, sbk2's
+    // `func_80051C80`, ac-decomp's `mMld_TransformMelodyData_u64_2_u8`) lift through the O32 and
+    // r3:r4 pairs (frontend/register-pair.ts); a stale caller-saved read is refused as before, pinned
+    // in packages/core/test/clobbered-read.test.ts.
+    'clobbered-value',
     // `cmn_store:agbcc` lifts: its reload is a halfword, never INT_MIN.
     'cmn-int-min',
     'cross-block-flags',
