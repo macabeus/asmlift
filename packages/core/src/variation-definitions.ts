@@ -2490,7 +2490,10 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       'A local every write of which stores a value narrowed to one type or a literal that type holds, a counter most ' +
       'often, can be spelled two ways: a 32-bit local with each write cast, or a local declared at the narrow type ' +
       'with the casts dropped, a read cast to that type spelled bare too. It holds the same value at every read ' +
-      "either way; which one the source declared is not in the assembly. Applied on top of every other candidate's source.",
+      'either way; which one the source declared is not in the assembly. A loop-carried accumulator no write of which ' +
+      'states a type is declared at the smallest unsigned narrow type every write stays inside while the local does ' +
+      '(`c = (c >> 8) ^ tab[(u8)(c ^ d[i])]` over a `u16` table), its writes unchanged. ' +
+      "Applied on top of every other candidate's source.",
     compilerBehavior:
       'agbcc keeps the counter an index under either spelling but allocates the rest differently: in a byte copy ' +
       'against a `u8` bound that is used again after the loop, a `u16` counter has the bound held in one more ' +
@@ -2498,7 +2501,9 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       "gcc 2.x's folder (agbcc, gcc 2.7.2, KMC) re-associates a sum with a constant term once its variable term is narrow, " +
       'so a narrowed `i = a[i] + (i + K)` is spelled `a[i] + K + i`, the sum the machine holds.',
     offeredWhen: {
-      when: "A 32-bit local in no memory, not `v++`-written, every write one narrow type, and not a write-side member's.",
+      when:
+        'A 32-bit local in no memory, not `v++`-written, every write one narrow type or bounded inside one by induction, ' +
+        "and not a write-side member's.",
       decidedBy: { symbol: 'narrowRangeDeclarations', file: l3('narrowdecl') },
     },
     example: {

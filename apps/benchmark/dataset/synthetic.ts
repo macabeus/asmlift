@@ -4626,6 +4626,32 @@ export const SYNTHETIC: SynthSpec[] = [
     toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc'],
     ctx: 'int bitnarrowx(int *p, u8 *q);',
   },
+  // A TABLE-DRIVEN CHECKSUM (pokeemerald CalcCRC16WithTable): three readings at once. agbcc parks
+  // the table's address in a preheader between the guard and the self-loop while the accumulator
+  // rides the exit to the return (the guard fuses into the `for` through it, structure.ts); it
+  // evaluates the shift first and puts the table read in the `eor`'s destination
+  // (`evalOrderOperands`); and it keeps the `u16` accumulator in its register with no truncation
+  // (`/narrow-range` by induction). `accmask` is the width alone, a byte accumulator that stays a
+  // byte. The width builds two objects on every toolchain here, so both rows run where the loop
+  // lifts (IDO declines `accmask`). Not a row: the swapped `c = tab[..] ^ (c >> 8)`, which agbcc
+  // schedules with the shift between the table read's address and the read itself, which proves no
+  // order, and with its initial value loaded ahead of the guard.
+  ...[
+    {
+      sym: 'crcloop',
+      body: 'u16 crcloop(const u8 *d, u32 n) { u16 i; u16 c = 0x1121; for (i = 0; i < n; i++) c = (c >> 8) ^ gCrcTab[(u8)(c ^ d[i])]; return ~c; }',
+    },
+    {
+      sym: 'accmask',
+      body: 'u8 accmask(const u8 *d, int n) { int i; u8 c = 0; for (i = 0; i < n; i++) c = (c & d[i]) | (c >> 1); return c; }',
+    },
+  ].map(({ sym, body }): SynthSpec => ({
+    sym,
+    src: `extern const u16 gCrcTab[256];\n${body}`,
+    features: ['narrow', 'arithmetic'],
+    toolchains: ['agbcc', 'gcc2.7.2', 'gcc2.7.2kmc', 'mwcc_242_81'],
+    ctx: `extern const u16 gCrcTab[256];\n${body.slice(0, body.indexOf(' {'))};`,
+  })),
   {
     sym: 'bg_mix',
     src:
