@@ -117,7 +117,7 @@ export function fuseParamPairs(fn: Fn, abi: PairAbi = LOW_FIRST, wordSlots: Read
       if (wordSlots.has(k) || wordSlots.has(k + 1)) {
         throw new RaiseUnsupportedError(
           `cannot lift '${fn.name}': its declaration takes argument words ${k + 1} and ${k + 2} as two word ` +
-            'parameters, and this lift reads them as the two halves of one 64-bit value',
+            'parameters, and this lift reads them as the two halves of a 64-bit value',
         );
       }
       entry.params.splice(entry.params.indexOf(first), 2, whole);
