@@ -88,6 +88,45 @@ describe('the return width', () => {
     expect(src).not.toMatch(/^s64 f\(/);
   });
 
+  // agbcc `int f(long long a, long long b) { long long s = a + b; return s > 0 ? (int)s : 0; }`: the
+  // sum's halves reach the return through a join, and only the own declaration says it is a word
+  // (frontend/register-pair.ts `ownReturnWords`, as MIPS and PowerPC read it)
+  const positiveLow = [
+    '\tadd\tr0, r0, r2',
+    '\tadc\tr1, r1, r3',
+    '\tcmp\tr1, #0',
+    '\tbgt\t.L4',
+    '\tcmp\tr1, #0',
+    '\tbne\t.L3',
+    '\tcmp\tr0, #0',
+    '\tbhi\t.L4',
+    '.L3:',
+    '\tmov\tr0, #0x0',
+    '.L4:',
+  ];
+  const wordOwn = { params: ['s64', 's64'], returns: 's32' };
+
+  test('a stated word return clears the join refusal', () => {
+    expect(decompile('f', leaf(positiveLow), ARMV4T_AGBCC, { prototypes: { f: wordOwn } }).source).toMatch(
+      /^s32 f\(s64 a0, s64 a1\) \{/,
+    );
+  });
+
+  test("…and the context's own word return keeps it a word, and still refuses", () => {
+    expect(() => decompile('f', leaf(positiveLow), ARMV4T_AGBCC, { ownContextProto: wordOwn })).toThrow(
+      /only the context's own entry declares a word return/,
+    );
+    expect(() => liftLeaf(positiveLow)).toThrow(/halves of a 64-bit pair another block built/);
+  });
+
+  test("a pair built in the return's block is not widened past the context's word return", () => {
+    const body = ['\tadd\tr0, r0, r2', '\tadc\tr1, r1, r3'];
+    expect(liftLeaf(body)).toBe('s64 f(s64 a0, s64 a1) {\n    return a0 + a1;\n}\n');
+    expect(() => decompile('f', leaf(body), ARMV4T_AGBCC, { ownContextProto: wordOwn })).toThrow(
+      /only the context's own entry declares a word return/,
+    );
+  });
+
   test('a pair returned from a join declines rather than returning a word', () => {
     expect(() => lift('lljoin')).toThrow(/halves of a 64-bit pair another block built/);
     const noInterwork = asm.replace('\tpop\t{r4, r5}\n\tpop\t{r2}\n\tbx\tr2\n.Lfe9:', '\tpop\t{r4, r5, pc}\n.Lfe9:');

@@ -16,7 +16,9 @@ import { type Block, type Fn, type Op, type Value, mkOp, mkValue } from '../ir/c
 import { deadOps } from '../ir/discipline';
 import { opSig } from '../ir/opcodes';
 import { T } from '../ir/types';
+import { type FnProto, type Prototypes, declaresVoidReturn, ownReturnWidth } from '../proto';
 import type { TargetDescription } from '../target';
+import { type OwnDeclaration, ownDeclarationOf } from './frontend';
 import { stackArgIndex } from './ssa';
 
 /** One half of a 64-bit value this lift projected into a register. `at` is the instruction that
@@ -231,6 +233,31 @@ export function liftReadingArgumentPairs(liftOnce: (argumentPairs: boolean, onAr
     admitted = true;
   });
   return admitted && strandsArgumentWords(fn) ? liftOnce(false, () => undefined) : fn;
+}
+
+/** WHAT THE FUNCTION'S OWN DECLARATION SAYS OF A RETURN WHOSE REGISTERS HOLD A 64-BIT PAIR, as every
+ *  frontend that builds one reads it (mips.ts, ppc.ts, thumb.ts). */
+export interface OwnReturnWords {
+  /** The declaration, stated or the context's entry (`ownDeclarationOf`), returns void or a scalar
+   *  no wider than a word: the return is not widened to the pair. A context's entry only keeps the
+   *  word reading and never widens one, as the argument words read it (proto.ts
+   *  `declaredWordSlots`): `long long g(void); int k1(void) { return g() >> 32; }` read as
+   *  `s64 k1(void) { return g(); }` contradicts the header it compiles against. */
+  readonly keepsWord: boolean;
+  /** A STATED entry says so: the refusal of a word return that would drop the pair's other word
+   *  (MIPS `v1MayHoldLowWord`, Thumb's pair built in another block) is cleared. A context's entry
+   *  does not clear it: the return still refuses rather than drop that word. */
+  readonly clearsDropRule: boolean;
+}
+
+export function ownReturnWords(
+  name: string,
+  prototypes: Prototypes,
+  context: OwnDeclaration | undefined,
+): OwnReturnWords {
+  const fits = (p: FnProto | undefined) => declaresVoidReturn(p) || (ownReturnWidth(p) ?? 64) <= 32;
+  const stated = Object.hasOwn(prototypes, name) && fits(prototypes[name]);
+  return { keepsWord: stated || fits(ownDeclarationOf(name, prototypes, context)?.proto), clearsDropRule: stated };
 }
 
 /** A 64-BIT RETURN IN THE PAIR'S TWO REGISTERS: where the first return register holds the high

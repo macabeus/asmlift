@@ -25,7 +25,7 @@ import { constWord } from '../ir/bits';
 import { type Block, Fn, Op, Successor, Value, mkOp, mkValue } from '../ir/core';
 import { NEGATED_FCMP, NEGATED_ICMP, type Opcode } from '../ir/opcodes';
 import { type IrType, T, typeEquals, typeToString } from '../ir/types';
-import { type Prototypes, declaredWordSlots, declaresVoidReturn, ownReturnWidth, wordsOf } from '../proto';
+import { type Prototypes, declaredWordSlots, declaresVoidReturn, wordsOf } from '../proto';
 import type { ContextGlobals } from '../proto-context';
 import type { SymbolMap } from '../symbols';
 import { O32_REGISTER_ALIASES, type TargetDescription } from '../target';
@@ -120,6 +120,7 @@ import {
   liftReadingArgumentPairs,
   lowHalfHeldAtReturn,
   nameablePair,
+  ownReturnWords,
   registerPairs,
 } from './register-pair';
 import {
@@ -2226,20 +2227,17 @@ function liftOnce(
     })),
   );
   const RET = target.returnReg;
-  // Whether this function's own declaration says its return fits one word (`v1MayHoldLowWord`):
-  // void, or a scalar or pointer no wider than 32 bits. An aggregate says nothing here. A declared
-  // WIDER return is refused for every frontend after the lift (pipeline.ts
+  // What this function's own declaration says of a return whose registers hold a 64-bit pair
+  // (register-pair.ts `ownReturnWords`): a stated word return clears the asm rule
+  // (`v1MayHoldLowWord`), and the context's entry only keeps the word reading (`pairReturns`). A
+  // declared WIDER return is refused for every frontend after the lift (pipeline.ts
   // `refuseNarrowReturnsOfWideDeclaration`), so this only clears the asm rule, never requires it.
   const own = prototypes[name];
-  const ownWidth = ownReturnWidth(own);
-  const ownReturnFitsAWord = declaresVoidReturn(own) || (ownWidth !== undefined && ownWidth <= 32);
-  // …and whether its own declaration, the context's entry included, keeps a word return a word
-  // (`pairReturns`): the context's entry, as the argument words read it (`declaredWordSlots`), only
-  // keeps the word reading, never widens one, so a header's `int k1(void)` is not lifted `s64`. It
-  // does not clear the asm rule, which only a stated entry does.
-  const ownContextReturn = ownDeclarationOf(name, prototypes, options.contextOwnProto)?.proto;
-  const ownReturnKeepsAWord =
-    ownReturnFitsAWord || declaresVoidReturn(ownContextReturn) || (ownReturnWidth(ownContextReturn) ?? 64) <= 32;
+  const { keepsWord: ownReturnKeepsAWord, clearsDropRule: ownReturnFitsAWord } = ownReturnWords(
+    name,
+    prototypes,
+    options.contextOwnProto,
+  );
   const ARG_REGS = target.argRegs;
   const fpu = target.fpu;
   // Which home the function returns in, where its own declaration says (frontend/fpu.ts
