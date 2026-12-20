@@ -91,8 +91,15 @@ export function pairAbiOf(target: Pick<TargetDescription, 'pairWords' | 'evenWor
  *  candidate the compiler rejects as a redeclaration of the header's. The twin of
  *  `refuseSplitWideParams`, which refuses the other disagreement. MIPS and PowerPC never build such a
  *  `concat` (frontend/register-pair.ts `nameablePair` asks the same slots), so this is where a
- *  frontend that builds one atomically (Thumb's `adc`) is held to the declaration. */
-export function fuseParamPairs(fn: Fn, abi: PairAbi = LOW_FIRST, wordSlots: ReadonlySet<number> = new Set()): boolean {
+ *  frontend that builds one atomically (Thumb's `adc`) is held to the declaration.
+ *
+ *  The declaration's PAD words (`padSlots`) below a fused pair are dropped, where nothing reads them. */
+export function fuseParamPairs(
+  fn: Fn,
+  abi: PairAbi = LOW_FIRST,
+  wordSlots: ReadonlySet<number> = new Set(),
+  padSlots: ReadonlySet<number> = new Set(),
+): boolean {
   const entry = fn.blocks[0];
   if (entry.params.length < 2) {
     return false;
@@ -121,6 +128,14 @@ export function fuseParamPairs(fn: Fn, abi: PairAbi = LOW_FIRST, wordSlots: Read
         );
       }
       entry.params.splice(entry.params.indexOf(first), 2, whole);
+      // The word an even-aligned pair skipped is no parameter where the declaration lays it out as
+      // that pad (`padSlots`, proto.ts `declaredArgumentLayout`) and nothing reads it: the frontend
+      // minted it only because a slot above it is read (`mintArgSlotHoles`). Undeclared, it stays —
+      // an unused `int` there compiles to the same bytes.
+      const pad = slots[k - 1];
+      if (padSlots.has(k - 1) && pad !== undefined && (uses.get(pad) ?? 0) === 0 && entry.params.includes(pad)) {
+        entry.params.splice(entry.params.indexOf(pad), 1);
+      }
       // The `concat`'s RESULT becomes the parameter — the same Value, so every existing use
       // already points at it and nothing has to be rewritten. The op itself goes: a block
       // parameter has no defining op, and leaving one would define the value twice.

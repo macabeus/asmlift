@@ -435,6 +435,28 @@ describe('argument words a carry chain reads as one parameter', () => {
 
   // gcc2.7.2kmc `glo = al - bl; return ah - bh - (al < bl);`: the low difference is stored before
   // the high word folds, so `a1` and `a3` are words too, and no pair of them is a parameter
+  // gcc2.7.2kmc `long long f(int x, long long a) { return a + x; }`: `a` is aligned to a2:a3, and a1,
+  // which the body only writes, is the pad the ABI skips, minted because a slot above it is read
+  const PADDED = [
+    '0:\tmove\ta1,a0',
+    '4:\tsra\ta0,a0,0x1f',
+    '8:\taddu\tv1,a3,a1',
+    'c:\tsltu\tt0,v1,a1',
+    '10:\taddu\tv0,a2,a0',
+    '14:\tjr\tra',
+    '18:\taddu\tv0,v0,t0',
+  ];
+
+  test('the pad below an aligned pair is no parameter where the own declaration lays it out', () => {
+    const own = { params: ['s32', 's64'], returns: 's64' };
+    expect(src(PADDED, { f: own })).toContain('s64 f(s32 a0, s64 a1) {');
+    expect(decompile('f', obj(PADDED), MIPS_GCC, { ownContextProto: own }).source).toContain('f(s32 a0, s64 a1) {');
+  });
+
+  test('…and stays a word where nothing declares the function', () => {
+    expect(src(PADDED)).toContain('s64 f(s32 a0, s32 a1, s64 a2) {');
+  });
+
   test('a low word also read as a word lifts the chain as words', () => {
     const out = src(
       [

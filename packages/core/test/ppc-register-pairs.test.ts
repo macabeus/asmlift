@@ -35,6 +35,14 @@ describe('a carry chain over two r3:r4 pairs', () => {
     expect(out).toContain('return a0 + a1;');
   });
 
+  // mwcc 2.4.2 `long long f(int x, long long a) { return a + x; }`: `a` is aligned to r5:r6, and r4
+  // is the pad the ABI skips
+  test('the pad below an aligned pair is no parameter where the own declaration lays it out', () => {
+    const body = ['srawi   r0,r3,31', 'addc    r4,r6,r3', 'adde    r3,r5,r0'];
+    expect(src(body, { f: { params: ['s32', 's64'], returns: 's64' } })).toContain('s64 f(s32 a0, s64 a1) {');
+    expect(src(body)).toContain('s64 f(s32 a0, s32 a1, s64 a2) {');
+  });
+
   test('`llsub`: subfc on the low words, subfe on the high', () => {
     expect(src(['subfc   r4,r6,r4', 'subfe   r3,r5,r3'])).toContain('return a0 - a1;');
   });
