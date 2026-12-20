@@ -4666,7 +4666,10 @@ function structureRanked(
    *  block and every one of `b`'s comes ahead of every one of `a`'s. A named operand evaluates
    *  nothing here, and a WORD read is evaluated where its address is, as `constantOperandProduct`
    *  reads it: expand defers the read itself to its use, since no extension forces it into a
-   *  register (`p[a] + (a >> 3)` builds `p + a * 4`, then the shift, then the `ldr`). */
+   *  register (`p[a] + (a >> 3)` builds `p + a * 4`, then the shift, then the `ldr`). A side that
+   *  reaches the frame's address proves nothing: a read off the frame is `sp`-relative
+   *  (`ldr r0, [sp]`), its `laddr` sits wherever the frame was first addressed, and a sum over it
+   *  is address arithmetic whose order the machine chose. */
   const evaluatedAfter = (m: Op, a: Value, b: Value): boolean => {
     const blk = opBlock.get(m);
     const none = new Set<Value>();
@@ -4682,8 +4685,10 @@ function structureRanked(
         ? o.operands.reduce((out, q) => inlinePositions(q, blk, none, out, new Set([o])), [] as number[])
         : inlinePositions(v, blk, none, [], new Set());
     };
-    const as = at(a);
-    const bs = at(b);
+    // a side over the frame's address is an address, whose order the machine chose (`sp4 + 1 + (i << 1)`)
+    const ordered = (ps: number[]): number[] => (ps.some((i) => blk?.ops[i]?.opcode === 'laddr') ? [] : ps);
+    const as = ordered(at(a));
+    const bs = ordered(at(b));
     return as.length > 0 && bs.length > 0 && Math.max(...bs) < Math.min(...as);
   };
 
@@ -5107,7 +5112,8 @@ function structureRanked(
       // and so are its limits: a constant, a value named here or in another block evaluates
       // nothing at this site, so a side with no inline op (a parameter, a loop variable, a named
       // temp) proves no order, and interleaved positions prove none either; each keeps the machine
-      // order. Load pairs keep their own rule above, and an operand with an effect keeps the order.
+      // order. Load pairs keep their own rule above, and a constant operand or one with an effect keeps
+      // the order.
       const evalOrderReversed =
         evalOrderOperands &&
         !loadPairReversed &&
@@ -5116,6 +5122,9 @@ function structureRanked(
         da !== undefined &&
         db !== undefined &&
         !((da.opcode === 'load' || da.opcode === 'aload') && (db.opcode === 'load' || db.opcode === 'aload')) &&
+        // a constant has its side, staged or not (`mvn r1, #15` renders `-16`, `mov; lsl` `129 << 24`)
+        !isConstExpr(l) &&
+        !isConstExpr(r) &&
         !exprHasEffect(l) &&
         !exprHasEffect(r) &&
         evaluatedAfter(d, d.operands[0], d.operands[1]);
