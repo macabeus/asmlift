@@ -4664,24 +4664,10 @@ function structureRanked(
   };
   /** Whether `m`'s operand `a` was evaluated AFTER its operand `b`: each has an inline op in `m`'s
    *  block and every one of `b`'s comes ahead of every one of `a`'s. A named operand evaluates
-   *  nothing here, and a WORD read is evaluated where its address is, as `constantOperandProduct`
-   *  reads it: expand defers the read itself to its use, since no extension forces it into a
-   *  register (`p[a] + (a >> 3)` builds `p + a * 4`, then the shift, then the `ldr`). */
+   *  nothing here. */
   const evaluatedAfter = (m: Op, a: Value, b: Value): boolean => {
     const blk = opBlock.get(m);
     const none = new Set<Value>();
-    const at = (v: Value): number[] => {
-      const o = defs.get(v);
-      const wordRead =
-        o !== undefined &&
-        opBlock.get(o) === blk &&
-        !varName.has(v) &&
-        activeSub?.has(v) !== true &&
-        ((o.opcode === 'load' && o.attrs.width === 4) || (o.opcode === 'aload' && o.attrs.elemSize === 4));
-      return wordRead
-        ? o.operands.reduce((out, q) => inlinePositions(q, blk, none, out, new Set([o])), [] as number[])
-        : inlinePositions(v, blk, none, [], new Set());
-    };
     // ADDRESS ARITHMETIC is not an evaluation order: a side that reaches a frame or global address
     // other than through a read (`sp4 + 1 + (i << 1)`, `(k << 3) + &gBgs`) is an address the machine
     // built in its own order, and proves none
@@ -4700,11 +4686,22 @@ function structureRanked(
     if (address(a, new Set()) || address(b, new Set())) {
       return false;
     }
-    // nor is a read off the frame: it is `sp`-relative (`ldr r0, [sp]`), its `laddr` sits wherever
-    // the frame was first addressed, and a narrow reload of its slot is placed by the reload pass
-    const offFrame = (ps: number[]): number[] => (ps.some((i) => blk?.ops[i]?.opcode === 'laddr') ? [] : ps);
-    const as = offFrame(at(a));
-    const bs = offFrame(at(b));
+    // Nor is a read off the frame: it is `sp`-relative (`ldr r0, [sp]`), its `laddr` sits wherever
+    // the frame was first addressed, and a narrow reload of its slot is placed by the reload pass.
+    // Nor is a WORD read: no extension forces it into a register, so expand defers the `ldr` to its
+    // use and agbcc places it in either order around the other side (`f[i].a + f[i].b * k` reads
+    // `.a` last, `(i << 6) + f[k].p` reads `.p` last). A struct array's member read carries the
+    // stride, not the member's width, so it may be one.
+    const unordered = (o: Op | undefined): boolean =>
+      o?.opcode === 'laddr' ||
+      (o?.opcode === 'load' && o.attrs.width === 4) ||
+      (o?.opcode === 'aload' && (o.attrs.elemSize === 4 || o.attrs.fieldOff !== undefined));
+    const at = (v: Value): number[] => {
+      const ps = inlinePositions(v, blk, none, [], new Set());
+      return ps.some((i) => unordered(blk?.ops[i])) ? [] : ps;
+    };
+    const as = at(a);
+    const bs = at(b);
     return as.length > 0 && bs.length > 0 && Math.max(...bs) < Math.min(...as);
   };
 

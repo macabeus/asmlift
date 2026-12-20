@@ -592,9 +592,8 @@ test('agbcc: a difference and a narrow read keep the order they were evaluated i
   expect(lift(S1)).toContain('return a0[a1] & a1 - a2;');
 });
 
-test('agbcc: a word read is ordered by its address, the read itself waiting for its use', () => {
+test('agbcc: a word read proves no order and keeps the operands in machine order', () => {
   expect(lift(W0)).toContain('return (a1 >> 3) + a0[a1];');
-  // the `asr` sits between the address and the `ldr`: read by the address, the read came first
   expect(lift(W1)).toContain('return a0[a1] + (a1 >> 3);');
 });
 
