@@ -82,6 +82,15 @@ describe('a widening product returned in v0:v1', () => {
     expect(out).toContain('return (s32)((s64)a0 * (s64)a1 >> 32);');
   });
 
+  // the context's own entry, which the candidate is compiled against, keeps the word reading too;
+  // only a stated entry clears the asm rule, so the low word v1 holds still refuses
+  test("the context's own word return is not widened, and keeps the refusal", () => {
+    const body = ['0:\tnop', '4:\tmult\ta0,a1', '8:\tmfhi\tv0', 'c:\tmflo\tv1', '10:\tjr\tra', '14:\tnop'];
+    expect(() =>
+      decompile('f', obj(body), MIPS_GCC, { ownContextProto: { params: ['s32', 's32'], returns: 's32' } }),
+    ).toThrow(WIDE);
+  });
+
   test('a v1 that holds the low half on one path only keeps the refusal', () => {
     expect(() =>
       src([

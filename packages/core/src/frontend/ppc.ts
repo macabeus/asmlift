@@ -2330,8 +2330,13 @@ function liftOnce(
   // a word-returning callee. A path that brings a value and one that brings the leftover still
   // reads, and refuses.
   const returnsVoid = declaresVoidReturn(prototypes[name]);
-  // …and whether it says the return fits one word, which keeps a high word in r3 a word return
-  const ownReturnFitsAWord = returnsVoid || (ownReturnWidth(prototypes[name]) ?? 64) <= 32;
+  // …and whether it says the return fits one word, which keeps a high word in r3 a word return. The
+  // context's own entry is read here too, as the argument words read it (`declaredWordSlots`): it
+  // only keeps the word reading, never widens one, and `long long g(void); int k1(void) { return
+  // g() >> 32; }` read as `s64 k1(void) { return g(); }` would contradict the header it compiles
+  // against.
+  const ownReturn = ownDeclarationOf(name, prototypes, contextOwnProto)?.proto;
+  const ownReturnFitsAWord = returnsVoid || declaresVoidReturn(ownReturn) || (ownReturnWidth(ownReturn) ?? 64) <= 32;
   const returnOperands = (bi: number): Value[] =>
     floatReturn
       ? [readReg(fpu!.returnReg, bi)]

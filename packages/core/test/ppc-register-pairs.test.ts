@@ -142,6 +142,27 @@ describe('a 64-bit value across a call', () => {
     expect(out).toContain('*p0 = (s32)(v0 >> 32);');
   });
 
+  // the return twin of a context-declared word parameter: the header's own `int` keeps r3 a word
+  // return, and the high half it holds is never read as the whole `long long` (`s64 f(void)` would
+  // not compile against `int f(void)`)
+  test("the context's own word return is not widened to the callee's 64-bit result", () => {
+    const body = (opts: object) =>
+      decompile(
+        'f',
+        '0 <f>:\n0:\tstwu    r1,-16(r1)\n4:\tmflr    r0\n8:\tstw     r0,20(r1)\nc:\tbl      c <f+0xc>\n' +
+          rel('c', 'g') +
+          ['lwz     r0,20(r1)', 'mtlr    r0', 'addi    r1,r1,16', 'blr']
+            .map((x, i) => `${(16 + 4 * i).toString(16)}:\t${x}\n`)
+            .join(''),
+        PPC_MWCC,
+        { prototypes: { g: { params: [], returns: 's64' } }, ...opts },
+      ).source;
+    expect(body({})).toContain('s64 f(void)');
+    expect(() => body({ ownContextProto: { params: [], returns: 's32' } })).toThrow(
+      /r4 holds a value this function computed and nothing reads/,
+    );
+  });
+
   test('the declared result returned with its halves swapped declines', () => {
     expect(() => callTo('OSGetTime', ['mr      r0,r3', 'mr      r3,r4', 'mr      r4,r0'])).toThrow(
       /r4 holds a value this function computed and nothing reads/,

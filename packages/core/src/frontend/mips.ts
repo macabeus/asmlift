@@ -2232,6 +2232,13 @@ function liftOnce(
   const own = prototypes[name];
   const ownWidth = ownReturnWidth(own);
   const ownReturnFitsAWord = declaresVoidReturn(own) || (ownWidth !== undefined && ownWidth <= 32);
+  // …and whether its own declaration, the context's entry included, keeps a word return a word
+  // (`pairReturns`): the context's entry, as the argument words read it (`declaredWordSlots`), only
+  // keeps the word reading, never widens one, so a header's `int k1(void)` is not lifted `s64`. It
+  // does not clear the asm rule, which only a stated entry does.
+  const ownContextReturn = ownDeclarationOf(name, prototypes, options.contextOwnProto)?.proto;
+  const ownReturnKeepsAWord =
+    ownReturnFitsAWord || declaresVoidReturn(ownContextReturn) || (ownReturnWidth(ownContextReturn) ?? 64) <= 32;
   const ARG_REGS = target.argRegs;
   const fpu = target.fpu;
   // Which home the function returns in, where its own declaration says (frontend/fpu.ts
@@ -4566,7 +4573,7 @@ function liftOnce(
       // path (`pairReturns`, judged once every block is filled): then the return is that value.
       const mayPair = returnsWord && !ownReturnFitsAWord && v1MayHoldLowWord(blocks, preds, bi);
       const retOps = floatReturn ? [read(fpu!.returnReg)] : returnsWord ? [readVar(RET, bi)] : [];
-      const high = returnsWord && !ownReturnFitsAWord ? pairs.halfOf.get(retOps[0]) : undefined;
+      const high = returnsWord && !ownReturnKeepsAWord ? pairs.halfOf.get(retOps[0]) : undefined;
       const ret = mkOp('ret', { operands: retOps });
       if (high?.half === 'hi') {
         pairReturns.push({ ret, bi, whole: high.whole, addr: br.addr, mayPair });
