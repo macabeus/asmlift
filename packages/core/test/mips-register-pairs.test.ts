@@ -105,6 +105,50 @@ describe('a widening product returned in v0:v1', () => {
     ).toThrow(WIDE);
   });
 
+  // No 64-bit op is folded over the words, so v0 holds no high half and the return is read as a
+  // word; v1 still holds the result's low word for the caller, though something reads it on the way
+  // (the negate's borrow, IDO's compare against the sum), which the asm rule calls scratch.
+  const NEGATED = [
+    '0:\tnop',
+    '4:\tmult\ta0,a1',
+    '8:\tmfhi\ta2',
+    'c:\tmflo\ta3',
+    '10:\tnegu\tv1,a3',
+    '14:\tnegu\tv0,a2',
+    '18:\tsltu\ta0,zero,v1',
+    '1c:\tjr\tra',
+    '20:\tsubu\tv0,v0,a0',
+  ];
+
+  test('gcc2.7.2kmc `-((long long)a * b)`: a low word its borrow reads still refuses', () => {
+    expect(() => src(NEGATED)).toThrow(WIDE);
+  });
+
+  test("ido7.1 doubling: `sltu at,v1,v1` compares the sum, and v1's low word still refuses", () => {
+    expect(() =>
+      src(
+        [
+          '0:\tmult\ta0,a1',
+          '4:\tmflo\tv1',
+          '8:\tmfhi\tv0',
+          'c:\taddu\tv1,v1,v1',
+          '10:\tsltu\tat,v1,v1',
+          '14:\taddu\tv0,at,v0',
+          '18:\taddu\tv0,v0,v0',
+          '1c:\tjr\tra',
+          '20:\tnop',
+        ],
+        {},
+        MIPS_IDO,
+      ),
+    ).toThrow(WIDE);
+  });
+
+  test('a stated word return clears it, as it clears the asm rule', () => {
+    const out = src(NEGATED, { f: { params: ['s32', 's32'], returns: 's32' } });
+    expect(out).toContain('s32 f(s32 a0, s32 a1)');
+  });
+
   test("a `mfhi` read alone stays a magic division's high word, not a pair", () => {
     expect(() => src(['0:\tmult\ta0,a1', '4:\tmfhi\tv0', '8:\tjr\tra', 'c:\tnop'])).toThrow(
       /no lowering for op 'mulh'/,

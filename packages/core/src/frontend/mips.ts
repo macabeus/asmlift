@@ -116,6 +116,7 @@ import {
   type ArgumentPairing,
   type PairNaming,
   argumentSlotOf,
+  derivedFromLowHalf,
   liftReadingArgumentPairs,
   lowHalfHeldAtReturn,
   nameablePair,
@@ -2670,6 +2671,9 @@ function liftOnce(
    *  (`v1HoldsLowHalf` below): `mayPair` says the asm rule `v1MayHoldLowWord` refuses the word
    *  return where the pair is not proven. */
   const pairReturns: { ret: Op; bi: number; whole: Value; addr: number; mayPair: boolean }[] = [];
+  /** Every other word return the asm rule did not refuse, asked once every block is filled whether
+   *  v1 holds a low word there all the same (`derivedFromLowHalf`). */
+  const wordReturns: { bi: number; addr: number }[] = [];
   /** Each word `addu`/`subu` this lift emitted, by its value: operands, the register it was written
    *  to, and its block — what a carry chain asks of a low word (`carryChain`). */
   const wordSums = new Map<Value, { op: 'add' | 'sub'; x: Value; y: Value; reg: string; bi: number }>();
@@ -4582,6 +4586,8 @@ function liftOnce(
         if (homeRule.home !== 'undecided') {
           refusePairReturn(br.addr);
         }
+      } else if (returnsWord && !ownReturnFitsAWord) {
+        wordReturns.push({ bi, addr: br.addr });
       }
       ops.push(ret);
       returns.push({ op: ret, bi });
@@ -4607,6 +4613,25 @@ function liftOnce(
       pairReturnAt ??= addr;
       if (homeRule.home !== 'undecided') {
         refusePairReturn(addr);
+      }
+    } else if (!ownReturnFitsAWord) {
+      wordReturns.push({ bi, addr });
+    }
+  }
+  // A WORD RETURN WITH THE LOW WORD OF A 64-BIT VALUE THIS LIFT BUILT IN v1 on some path into it:
+  // the asm rule (`v1MayHoldLowWord`) found a reader of v1 there and called it scratch, but what the
+  // reader made of it is the value's low word all the same (`derivedFromLowHalf`): a negate's borrow
+  // `sltu a0,zero,v1` for `return -((long long)a * b);`, or IDO's `sltu at,v1,v1` after doubling a
+  // call result. Read as a word, that return hands back the high word and drops the low one, so it
+  // is refused as the asm rule's own case is. A stated word return clears it, as it clears that.
+  if (wordReturns.length > 0 && pairs.halfOf.size > 0) {
+    const fromLow = derivedFromLowHalf(pairs, irBlocks);
+    for (const { bi, addr } of wordReturns) {
+      if (ssa.holdsValue('v1', bi, fromLow)) {
+        pairReturnAt ??= addr;
+        if (homeRule.home !== 'undecided') {
+          refusePairReturn(addr);
+        }
       }
     }
   }

@@ -250,3 +250,45 @@ export function lowHalfHeldAtReturn<I>(
     return half?.half === 'lo' && half.whole === whole;
   });
 }
+
+/** WHETHER `v` IS COMPUTED FROM THE LOW HALF OF A 64-BIT VALUE THIS LIFT BUILT: a `lo32` projection
+ *  itself, or any op or block argument whose operands reach one (`blocks`, every block filled). A
+ *  `hi32` projection ends the walk, as does any value no op of the lift defines.
+ *
+ *  Asked of the pair's second return register where the return is read as ONE word: the machine
+ *  left a value made from a 64-bit value's low word there for the caller, and a frontend that folds
+ *  no op over the whole value (a 64-bit negate, `t - (t << 1)`, IDO's doubling `addu v1,v1,v1;
+ *  sltu at,v1,v1` whose compare is against the sum rather than an addend) is left with a return that
+ *  hands back the high word and drops the low one. What v1 or r4 holds then is the low word of the
+ *  result, not scratch, whatever reads it on the way. */
+export function derivedFromLowHalf<I>(pairs: RegisterPairs<I>, blocks: readonly Block[]): (v: Value) => boolean {
+  const defOf = new Map<Value, Op>();
+  // a block argument's incoming value on each edge into its block
+  const incoming = new Map<Value, Value[]>();
+  for (const b of blocks) {
+    for (const op of b.ops) {
+      op.results.forEach((r) => defOf.set(r, op));
+      for (const s of op.successors) {
+        s.args.forEach((a, k) => {
+          const p = s.block.params[k];
+          if (p !== undefined) {
+            incoming.set(p, [...(incoming.get(p) ?? []), a]);
+          }
+        });
+      }
+    }
+  }
+  // reachability over the operand graph, so a loop's block argument is walked once
+  const derived = (v: Value, seen = new Set<Value>()): boolean => {
+    if (seen.has(v)) {
+      return false;
+    }
+    seen.add(v);
+    const half = pairs.halfOf.get(v);
+    if (half !== undefined) {
+      return half.half === 'lo';
+    }
+    return (defOf.get(v)?.operands ?? incoming.get(v) ?? []).some((o) => derived(o, seen));
+  };
+  return (v) => derived(v);
+}
