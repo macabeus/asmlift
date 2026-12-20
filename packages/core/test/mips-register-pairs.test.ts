@@ -8,10 +8,14 @@ import { describe, expect, test } from 'vitest';
 import { decompile } from '../src/pipeline';
 import type { Prototypes } from '../src/proto';
 import { MIPS_GCC, MIPS_IDO, type TargetDescription } from '../src/target';
-import { obj } from './helpers';
+import { obj, relocs } from './helpers';
 
-const src = (lines: string[], prototypes: Prototypes = {}, target: TargetDescription = MIPS_GCC) =>
-  decompile('f', obj(lines), target, { prototypes }).source;
+const src = (
+  lines: string[],
+  prototypes: Prototypes = {},
+  target: TargetDescription = MIPS_GCC,
+  rs: [number, string, string][] = [],
+) => decompile('f', obj(lines), target, { prototypes, asmData: relocs(rs) }).source;
 
 const WIDE = /may hand back the halves of a 64-bit pair in v0:v1/;
 
@@ -163,5 +167,106 @@ describe('a 64-bit add or subtract over two register pairs', () => {
       '10:\taddu\tv0,v0,t0',
     ]);
     expect(out).not.toMatch(/s64/);
+  });
+});
+
+// A 64-BIT VALUE ACROSS A CALL: an argument a declaration or the runtime's table sizes travels in an
+// even pair, high word first (a0:a1, a2:a3), and a 64-bit result comes back in v0:v1, high word in
+// v0. The synthetic `llmul`, `llmulw`, `llpass` rows at ido7.1.
+describe('a 64-bit value crosses a call in O32 register pairs', () => {
+  // IDO homes the four argument words and calls the helper with them still in a0..a3
+  const HOMED = [
+    '0:\taddiu\tsp,sp,-24',
+    '4:\tsw\tra,20(sp)',
+    '8:\tsw\ta0,24(sp)',
+    'c:\tsw\ta1,28(sp)',
+    '10:\tsw\ta2,32(sp)',
+    '14:\tjal\t0 <f>',
+    '18:\tsw\ta3,36(sp)',
+    '1c:\tlw\tra,20(sp)',
+    '20:\taddiu\tsp,sp,24',
+    '24:\tjr\tra',
+    '28:\tnop',
+  ];
+
+  test('ido7.1 `llmul`: `__ll_mul` over two parameter pairs is their product', () => {
+    const out = src(HOMED, {}, MIPS_IDO, [[0x14, 'R_MIPS_26', '__ll_mul']]);
+    expect(out).toContain('s64 f(s64 a0, s64 a1)');
+    expect(out).toContain('return a0 * a1;');
+  });
+
+  test('ido7.1 `llmulw`: two words widened into the pairs `__ll_mul` takes', () => {
+    const out = src(
+      [
+        '0:\taddiu\tsp,sp,-24',
+        '4:\tsw\ta1,28(sp)',
+        '8:\tlw\ta3,28(sp)',
+        'c:\tmove\ta1,a0',
+        '10:\tsw\tra,20(sp)',
+        '14:\tsw\ta0,24(sp)',
+        '18:\tsra\ta0,a0,0x1f',
+        '1c:\tjal\t0 <f>',
+        '20:\tsra\ta2,a3,0x1f',
+        '24:\tlw\tra,20(sp)',
+        '28:\taddiu\tsp,sp,24',
+        '2c:\tjr\tra',
+        '30:\tnop',
+      ],
+      {},
+      MIPS_IDO,
+      [[0x1c, 'R_MIPS_26', '__ll_mul']],
+    );
+    expect(out).toContain('return (s64)a0 * (s64)a1;');
+  });
+
+  const PASS = (lo: string, hi: string) => [
+    '0:\taddiu\tsp,sp,-24',
+    '4:\tsw\tra,20(sp)',
+    '8:\tsw\ta0,24(sp)',
+    'c:\tsw\ta1,28(sp)',
+    '10:\tsw\ta2,32(sp)',
+    '14:\tjal\t0 <f>',
+    '18:\tsw\ta3,36(sp)',
+    `1c:\tmove\ta0,${hi}`,
+    '20:\tjal\t0 <f>',
+    `24:\tmove\ta1,${lo}`,
+    '28:\tlw\tra,20(sp)',
+    '2c:\taddiu\tsp,sp,24',
+    '30:\tmove\tv0,zero',
+    '34:\tjr\tra',
+    '38:\tnop',
+  ];
+  const PASS_RS: [number, string, string][] = [
+    [0x14, 'R_MIPS_26', '__ll_mul'],
+    [0x20, 'R_MIPS_26', 'llsink'],
+  ];
+
+  test('ido7.1 `llpass`: the pair a helper returned goes on whole to a declared 64-bit parameter', () => {
+    const out = src(PASS('v1', 'v0'), { llsink: { params: ['long long'] } }, MIPS_IDO, PASS_RS);
+    expect(out).toContain('llsink(a0 * a1);');
+  });
+
+  test('the halves handed over the other way round are no pair, and decline', () => {
+    expect(() => src(PASS('v0', 'v1'), { llsink: { params: ['long long'] } }, MIPS_IDO, PASS_RS)).toThrow(
+      /no lowering for op 'concat'/,
+    );
+  });
+
+  test('gcc2.7.2kmc `lldivs`: `__divdi3` with the pairs still in a0..a3', () => {
+    const out = src(
+      [
+        '0:\taddiu\tsp,sp,-24',
+        '4:\tsw\tra,16(sp)',
+        '8:\tjal\t0 <f>',
+        'c:\tnop',
+        '10:\tlw\tra,16(sp)',
+        '14:\tjr\tra',
+        '18:\taddiu\tsp,sp,24',
+      ],
+      {},
+      MIPS_GCC,
+      [[8, 'R_MIPS_26', '__divdi3']],
+    );
+    expect(out).toContain('return a0 / a1;');
   });
 });

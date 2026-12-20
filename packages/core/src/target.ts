@@ -301,7 +301,8 @@ export interface TargetDescription {
    *
    *  o32 MIPS has an FPU and a double after an integer argument still takes two general words,
    *  high first, at an even word as its `long long` does (`evenWordAlignedArgs`). The MIPS targets
-   *  do not state it because their frontend lays out no 64-bit argument (`CallLowering.pairs`).
+   *  do not state it: their frontend lays out a `long long` argument (`pairWords`), but a double
+   *  in general words is a float the FPU lowering would have to move out of them, which it does not.
    *  PowerPC EABI passes a double in a float register that takes no general word
    *  (`fpu.slots: 'separate'`), so it has none to state. */
   doubleArgWords?: 'high-first';

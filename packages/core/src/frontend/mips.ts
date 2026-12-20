@@ -2027,15 +2027,17 @@ function liftOnce(
     throw new FrontendUnsupportedError(message);
   };
   // O32 passes the words past a0..a3 on the stack, returns a word in v0, and returns every struct
-  // and union through a hidden pointer in a0 (`aggregateReturn: 'memory'`). This lowering builds no
-  // register pair, so the plan refuses one. A call through an argument register bounds no arity
-  // here: a leading float leaves a0 free.
+  // and union through a hidden pointer in a0 (`aggregateReturn: 'memory'`). A 64-bit argument
+  // travels in an even pair, high word first (a0:a1, a2:a3), and a 64-bit result comes back in
+  // v0:v1, high word in v0 (`TargetDescription.pairWords`): the plan builds the pair from a
+  // declaration or the runtime's table and splits the result (frontend/register-pair.ts). A call
+  // through an argument register bounds no arity here: a leading float leaves a0 free.
   const calls = callDeclarations(
     name,
     target,
     prototypes,
     {
-      pairs: false,
+      pairs: true,
       memoryReturn: true,
       stackArgs: true,
       voidReturn: true,
@@ -4218,6 +4220,11 @@ function liftOnce(
         bi,
         read,
         write,
+        pairs: {
+          fuse: (lo, hi) => pairs.fuseHalves(irBlocks[bi], lo, hi),
+          project: (whole, half) => pairs.projectHalf(irBlocks[bi], whole, half, ins),
+          halfOf: pairs.halfOf,
+        },
         ...(fpu === undefined
           ? {}
           : {

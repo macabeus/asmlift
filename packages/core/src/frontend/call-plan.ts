@@ -809,7 +809,12 @@ export function callDeclarations(
     // WITHOUT PAIRS A 64-BIT HELPER IS AN UNDECLARED CALL. Its table signature passes a pair, which
     // such a lowering cannot build; guessed, the call reaches `raise/widehelpers.ts`, which gaps it
     // by name.
-    const wide = lowering.pairs ? helper : null;
+    //
+    // NOR IS A HELPER NO RECOGNISER FOLDS, ON A TARGET WITH AN FPU. Its table entry is a signature
+    // only, and a conversion's float side travels in the FPU's registers (`$f12` in, `$f0` out on
+    // o32), which its widths do not say: read as pairs it would take general words for a double.
+    // Guessed, it is gapped by name as before.
+    const wide = lowering.pairs && !(helper?.op === undefined && target.fpu !== undefined) ? helper : null;
     const declared = helper ? null : declaredCall(callee);
     if (!lowering.pairs && declared !== null) {
       // A PARAMETER WIDER THAN A REGISTER TRAVELS IN A PAIR. A lowering that passes every argument
@@ -837,7 +842,7 @@ export function callDeclarations(
           `travel in its parameter area on the stack`,
       );
     }
-    const pair = helper !== null && !lowering.pairs ? false : returnsPair(callee);
+    const pair = helper !== null && wide === null ? false : returnsPair(callee);
     // THE SAME RULE ON THE WAY BACK. The declaration reaches the candidate whether or not the
     // lowering can act on it (`l3/symbol-refs.ts` prints `long long g(void);`), so reading the
     // return register alone would lift `return g();` off one half under a declaration that makes
