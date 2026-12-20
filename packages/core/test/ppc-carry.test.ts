@@ -166,9 +166,10 @@ describe('a carry this frontend cannot name refuses at its reader, saying why', 
         /the '(adde|addze)' at 0xc reads the carry bit .*an addic set it: an extended add over that carry is the high word/,
       );
     }
-    // a 64-bit subtract's carry out is the high word's (the subtract itself folds, ppc-register-pairs)
-    expect(declines(['subfc   r0,r6,r4', 'subfe   r3,r3,r5', 'subfe   r3,r5,r5'])).toThrow(
-      /the 'subfe' at 0x4 set it as the carry out of an extended add or subtract/,
+    // a 64-bit add's carry out is the high word's (the add itself folds, and a subtract's carry out
+    // is a compare of the pairs: ppc-register-pairs)
+    expect(declines(['addc    r4,r4,r6', 'adde    r3,r3,r5', 'addze   r3,r5'])).toThrow(
+      /the 'adde' at 0x4 set it as the carry out of an extended add or subtract/,
     );
   });
 

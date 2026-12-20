@@ -3470,7 +3470,8 @@ function liftOnce(
     // folds with it into one. A carry is UNKNOWN, and its reader refuses naming why, when no
     // instruction of this block set it (a carry across a block edge is not modelled), a call
     // clobbered it, or a writer this frontend does not model set it: `srawi`/`sraw` (the signed
-    // `/2^k` round-up), and the extended forms, whose own carry-out is a high word's. An `addic`
+    // `/2^k` round-up), and the extended forms, whose own carry-out is a high word's — except a
+    // `subfe` folded with its `subfc`, whose carry out is the compare of the two pairs. An `addic`
     // carry is read only as a compare (`subfe`, `subfze`): `adde`/`addze` over it is the high word
     // of mwcc 2.4.x's 64-bit add of a constant, which is not built, so they refuse it.
     type Carry = { make: () => Value; addic: boolean } | { why: string };
@@ -3480,6 +3481,8 @@ function liftOnce(
     // cleared by every other carry writer. The extended op over that carry (`adde`, `subfe`) is
     // then the high word of the same 64-bit operation (`fold64`).
     let carryOrigin: { op: 'add' | 'sub'; a: Value; b: Value; low: Value; reg: string } | undefined;
+    // the extended op whose carry out this frontend modelled (a 64-bit compare), kept past it
+    let carryKeptBy: Instr | undefined;
     const setCarry = (make: () => Value, addic = false) => {
       carry = { make, addic };
       carryOrigin = undefined;
@@ -4117,12 +4120,32 @@ function liftOnce(
             write(d, readCarry(ins));
             break;
           }
-          // `subfc rL,rA,rB; subfe rH,rX,rY` is `Y:B - X:A`, high word first
+          // `subfc rL,rA,rB; subfe rH,rX,rY` is `Y:B - X:A`, high word first, and its carry out is
+          // `Y:B >=u X:A`. mwcc compares two `long long`s signed by flipping both sign bits first
+          // (`xoris rX,rX,0x8000`), which turns the unsigned compare into the signed one of the
+          // unflipped pairs and leaves the difference as it was (the two flips cancel mod 2^32).
           if (carryOrigin?.op === 'sub') {
             const o = carryOrigin;
-            const wide = fold64('sub', o.b, b, o.a, read(s));
+            const unflip = (v: Value): Value | undefined => {
+              const def = ops.find((op) => op.results[0] === v);
+              return def?.opcode === 'xor' && constIn(def.operands[1]) === -0x80000000 ? def.operands[0] : undefined;
+            };
+            const [x, y] = [read(s), b];
+            const [ux, uy] = [unflip(x), unflip(y)];
+            const signed = ux !== undefined && uy !== undefined;
+            const [hx, hy] = signed ? [ux, uy] : [x, y];
+            const wide = fold64('sub', o.b, hy, o.a, hx);
             writeHalf(d, wide, 'hi');
             rewriteHeld(o.reg, o.low, wide, 'lo');
+            if (signed || (ux === undefined && uy === undefined)) {
+              const irb = irBlocks[bi];
+              const [left, right] = [pairs.fuseHalves(irb, o.b, hy), pairs.fuseHalves(irb, o.a, hx)];
+              setCarry(() => kit.tmp(signed ? 'icmp_sge' : 'icmp_uge', [left, right]));
+              carryKeptBy = ins;
+            } else {
+              clobberCarry('set it as the carry out of a 64-bit subtract with one sign bit flipped');
+              carryKeptBy = ins;
+            }
             break;
           }
           emitOpaqueDest(ins);
@@ -4649,7 +4672,7 @@ function liftOnce(
           emitOpaqueDest(ins);
           break; // unmodelled: an honest opaque, never a silent drop
       }
-      if (CARRY_READERS.test(mnem)) {
+      if (CARRY_READERS.test(mnem) && carryKeptBy !== ins) {
         clobberCarry('set it as the carry out of an extended add or subtract, which is not modelled');
       }
       // A record-form op sets cr0 from a signed compare of its result against 0. Wire that so the

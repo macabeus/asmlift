@@ -44,6 +44,35 @@ describe('a carry chain over two r3:r4 pairs', () => {
   });
 });
 
+describe('a 64-bit compare off the carry of a subtract', () => {
+  // `llcmp`: mwcc flips both high words' sign bits, subtracts the pairs and reads the carry out
+  // (`subfe r3,r7,r7; neg r3,r3` is `1 - CA`), which is the signed compare of the unflipped pairs
+  test('both sign bits flipped: signed', () => {
+    expect(
+      src([
+        'xoris   r7,r3,32768',
+        'xoris   r3,r5,32768',
+        'subfc   r0,r6,r4',
+        'subfe   r3,r3,r7',
+        'subfe   r3,r7,r7',
+        'neg     r3,r3',
+      ]),
+    ).toContain('return a0 < a1;');
+  });
+
+  test('one sign bit flipped is no compare of the pairs, and refuses at the reader', () => {
+    expect(() =>
+      src(['xoris   r7,r3,32768', 'subfc   r0,r6,r4', 'subfe   r3,r5,r7', 'subfe   r3,r7,r7', 'neg     r3,r3']),
+    ).toThrow(/one sign bit flipped/);
+  });
+
+  test('low words of one pair against high words of another decline', () => {
+    expect(() => src(['subfc   r0,r6,r4', 'subfe   r3,r3,r5', 'subfe   r3,r5,r5', 'neg     r3,r3'])).toThrow(
+      /no lowering for op 'concat'/,
+    );
+  });
+});
+
 describe('a widening product', () => {
   test('`llmulw`: mullw beside mulhw of the same words', () => {
     expect(src(['mullw   r0,r3,r4', 'mulhw   r3,r3,r4', 'mr      r4,r0'])).toContain('return (s64)a0 * (s64)a1;');
