@@ -324,6 +324,16 @@ export function narrowReadDeclarations(sfn: SFn): SFn | null {
 // value of T at every point the 32-bit spelling reads it (it is never read uninitialized: an
 // `uninit` local is refused). Declared T, each write converts to T exactly where the cast did, and
 // a read is that value promoted to `int`.
+//
+// OR BY INDUCTION, for a loop-carried accumulator no write of which states a type
+// (`boundUnder`): every write is bounded inside an unsigned T while the local itself holds a value
+// of T, and its first write is a literal of T (`c = 0x1121; … c = (c >> 8) ^ tab[(u8)(c ^ d[i])];`
+// over a `u16` table, pokeemerald `CalcCRC16WithTable`). agbcc keeps such a value in its register
+// with no truncation, so the asm states no width; COMPILED at canonical flags, a `u16`, a `u32`
+// and an `int` accumulator of that shape (and `c = (c & d[i]) | (c >> 1)` over bytes, and
+// `c = (c >> 4) ^ d[i]` over halfwords) build apart on all seven toolchains, and the differ referees. T is the
+// smallest unsigned narrow type every write stays in, no write is rewritten, and each stores the
+// value it stored.
 //   • Over an `s32` local that is the whole argument: a read was an `int` and still is.
 //   • Over a `u32` local a read was `unsigned` and becomes `int` of the same value. T must then be
 //     unsigned (a signed T stored in a `u32` holds 2^32 + v for a negative v, which no narrow T
@@ -367,7 +377,8 @@ export function narrowReadDeclarations(sfn: SFn): SFn | null {
 //     `/narrow-range` holds `/narrow-decl` or `/narrow-load`; a row that needs both is what would
 //     earn taking that local here when this variation also takes one of its own;
 //   • a `v++` or `v--`, which steps the local past T's range in the 32-bit spelling;
-//   • a write that is not one of the three in-range forms above, or two writes of different narrow
+//   • a write that is not one of the three in-range forms above and that no induction bounds (a
+//     `+`, a `<<`, a signed narrow value, a parameter), or two writes of different narrow
 //     types (a `(u8)` beside a `(u16)` would need the wider type, which no write states);
 //   • a `u32` local narrowed to a signed type, and a `u32` local one of whose reads feeds an
 //     expression whose type changes into a consumer listed above;
@@ -401,6 +412,53 @@ function inRange(value: Expr, env: ReturnType<typeof declaredTypes>): InRange | 
     return { to: undefined, value, fits: (to) => within(from, to) };
   }
   return undefined;
+}
+
+/** The UNSIGNED narrow types a write may be proven to stay inside by induction
+ *  ({@link boundUnder}), smallest first: the type a loop-carried local is declared at is the first
+ *  one every write stays inside. */
+const INDUCTIVE_TYPES: readonly Narrowing['to'][] = [
+  { kind: 'int', width: 8, signed: false },
+  { kind: 'int', width: 16, signed: false },
+];
+
+/** The smallest power of two less one that is at least `n` (`n` non-negative): the bound of an `|`
+ *  or `^` of two values bounded by `n`. */
+const ones = (n: number): number => (n === 0 ? 0 : 2 ** Math.ceil(Math.log2(n + 1)) - 1);
+
+/** An upper bound on the value `e` computes, every value of it non-negative, when the local `name`
+ *  holds a value in `[0, max]`, or undefined when none is known. A non-negative literal is its own
+ *  bound, an unsigned narrow value (a narrow read, a narrowing cast, a narrow variable) its type's
+ *  maximum, and a read of `name` itself `max`: the induction hypothesis, which every write proven
+ *  under it makes true of every value the local holds, its initial one included. A 32-bit integer
+ *  cast keeps the value of a non-negative operand under 2^31, a shift right by a constant divides
+ *  the bound, `&` takes the smaller of its operands' bounds, and `|` and `^` the bits of the larger.
+ *  Nothing else is bounded: a `+` or a `<<` can carry a value past the narrow type, and a signed
+ *  narrow value can be negative. */
+function boundUnder(e: Expr, name: string, max: number, env: ReturnType<typeof declaredTypes>): number | undefined {
+  if (e.k === 'const') {
+    return e.value >= 0 ? e.value : undefined;
+  }
+  if (e.k === 'var' && e.name === name) {
+    return max;
+  }
+  if (e.k === 'cast' && !e.volatile && e.to.kind === 'int' && e.to.width === 32) {
+    return exprCType(e.e, env)?.kind === 'int' ? boundUnder(e.e, name, max, env) : undefined;
+  }
+  if (e.k === 'bin' && (e.op === '>>' || e.op === '>>>') && e.r.k === 'const' && e.r.value >= 0 && e.r.value < 32) {
+    const b = boundUnder(e.l, name, max, env);
+    return b === undefined ? undefined : Math.floor(b / 2 ** e.r.value);
+  }
+  if (e.k === 'bin' && (e.op === '&' || e.op === '|' || e.op === '^')) {
+    const [l, r] = [boundUnder(e.l, name, max, env), boundUnder(e.r, name, max, env)];
+    if (e.op === '&' && (l !== undefined || r !== undefined)) {
+      // `x & m` of a non-negative `m` is in `[0, m]` whatever `x` is
+      return Math.min(l ?? Infinity, r ?? Infinity);
+    }
+    return l === undefined || r === undefined ? undefined : ones(Math.max(l, r));
+  }
+  const t = e.k === 'call' ? undefined : exprCType(e, env);
+  return t?.kind === 'int' && t.width < 32 && !t.signed ? 2 ** t.width - 1 : undefined;
 }
 
 /** Operators that read their operands' bits only: the integer compares and connectives (an ordered
@@ -583,15 +641,32 @@ export function narrowRangeDeclarations(sfn: SFn, cells: NarrowRangeCells = {}):
       continue;
     }
     const ranges = writes.map((w) => inRange(w, env));
-    if (ranges.some((r) => r === undefined)) {
+    const stated = ranges.flatMap((r) => (r?.to === undefined ? [] : [r.to]));
+    // A write no single form puts in range, or a local no write states a type for, may still stay
+    // in range BY INDUCTION, every write bounded while the local holds a value of the type: a
+    // loop-carried accumulator (`c = (c >> 8) ^ tab[(u8)(c ^ d[i])]` of a `u16` table, which agbcc
+    // keeps in 16 bits with no truncation in the loop). The type is the stated one, or else the
+    // smallest unsigned narrow type every write stays inside; a write some form already puts in
+    // range keeps that proof.
+    const inductive = (t: Narrowing['to']): boolean =>
+      !t.signed &&
+      writes.every((w, i) => {
+        if (ranges[i] !== undefined) {
+          return ranges[i]!.fits(t);
+        }
+        const b = boundUnder(w, l.name, 2 ** t.width - 1, env);
+        return b !== undefined && b <= 2 ** t.width - 1;
+      });
+    const byRange = !ranges.some((r) => r === undefined) && stated.length > 0;
+    const to = stated[0] ?? INDUCTIVE_TYPES.find(inductive);
+    if (
+      to === undefined ||
+      (byRange ? !ranges.every((r) => r!.fits(to)) : !inductive(to)) ||
+      (!l.type.signed && to.signed)
+    ) {
       continue;
     }
-    const stated = ranges.map((r) => r!.to).filter((t): t is Narrowing['to'] => t !== undefined);
-    const to = stated[0];
-    if (to === undefined || !ranges.every((r) => r!.fits(to)) || (!l.type.signed && to.signed)) {
-      continue;
-    }
-    const narrowedWrites = new Map(writes.map((w, i) => [w, ranges[i]!.value]));
+    const narrowedWrites = new Map(writes.map((w, i) => [w, ranges[i]?.value ?? w]));
     const written = rewriteWrites(cur.body, l.name, (v) => narrowedWrites.get(v) ?? v);
     const body = dropReadCasts(written, l.name, to);
     const next: SFn = { ...cur, body, locals: cur.locals.map((x) => (x.name === l.name ? { ...x, type: to } : x)) };

@@ -793,6 +793,63 @@ describe('narrowRangeDeclarations', () => {
     expect(wide).toContain('v0 = a1 + (v0 + 65535);');
   });
 
+  const v1: Expr = { k: 'var', name: 'v1' };
+  /** A loop-carried accumulator written `init` and then `step` once per element of `a0`, returned. */
+  const carried = (init: Expr, step: Expr, elem = T.u(16)): SFn => ({
+    name: 'f',
+    params: [
+      { name: 'a0', type: T.ptr(elem) },
+      { name: 'a1', type: T.s(32) },
+    ],
+    locals: [
+      { name: 'v0', type: T.s(32) },
+      { name: 'v1', type: T.s(32) },
+    ],
+    retType: T.s(32),
+    body: [
+      { k: 'assign', name: 'v0', value: init },
+      { k: 'assign', name: 'v1', value: { k: 'const', value: 0 } },
+      {
+        k: 'while',
+        cond: { k: 'bin', op: '<', l: v1, r: { k: 'var', name: 'a1' } },
+        body: [
+          { k: 'assign', name: 'v0', value: step },
+          { k: 'assign', name: 'v1', value: { k: 'bin', op: '+', l: v1, r: { k: 'const', value: 1 } } },
+        ],
+      },
+      { k: 'return', value: { k: 'un', op: '~', e: v0 } },
+    ],
+  });
+  const c = (value: number): Expr => ({ k: 'const', value });
+  const bin = (op: '>>>' | '>>' | '^' | '&' | '|' | '<<' | '+', l: Expr, r: Expr): Expr => ({ k: 'bin', op, l, r });
+  const elem = (i: Expr, width = 2, signed = false): Expr => ({ k: 'index', base: a0, idx: i, width, signed });
+  // `c = (c >> 8) ^ tab[(u8)(c ^ d[i])]`, the table-driven checksum (pokeemerald CalcCRC16WithTable)
+  const crc = bin('^', bin('>>>', cast(32, false, v0), c(8)), elem(cast(8, false, bin('^', v0, elem(v1)))));
+
+  it('declares a loop-carried accumulator every write of which stays narrow by induction', () => {
+    const after = narrowRangeDeclarations(carried(c(4385), crc))!;
+    expect(counter(after)).toEqual({ kind: 'int', width: 16, signed: false });
+    // its writes store what they stored: nothing was truncated, so nothing is dropped
+    expect(cBackend.emit(after)).toContain('v0 = (u32)v0 >> 8 ^ a0[(u8)(v0 ^ a0[v1])];');
+    // `c = (c & d[i]) | (c >> 1)` over bytes stays in a byte, `c = (c >> 4) ^ d[i]` in 16 bits
+    const mask = bin('|', bin('&', v0, elem(v1, 1)), bin('>>', v0, c(1)));
+    expect(counter(narrowRangeDeclarations(carried(c(0), mask, T.u(8)))!)).toEqual(T.u(8));
+    expect(counter(narrowRangeDeclarations(carried(c(0), bin('^', bin('>>', v0, c(4)), elem(v1))))!)).toEqual(T.u(16));
+  });
+
+  it('refuses an accumulator a write of which can leave the narrow range', () => {
+    // a left shift and a sum carry a value past 16 bits
+    expect(narrowRangeDeclarations(carried(c(4385), bin('^', bin('<<', v0, c(1)), elem(v1))))).toBeNull();
+    expect(narrowRangeDeclarations(carried(c(0), bin('+', v0, elem(v1))))).toBeNull();
+    // an initial value past 16 bits, and a signed element, which can be negative
+    expect(narrowRangeDeclarations(carried(c(70000), crc))).toBeNull();
+    expect(
+      narrowRangeDeclarations(carried(c(4385), bin('^', bin('>>', v0, c(8)), elem(v1, 2, true)), T.s(16))),
+    ).toBeNull();
+    // a write of a value no bound is known for (a parameter)
+    expect(narrowRangeDeclarations(carried({ k: 'var', name: 'a1' }, crc))).toBeNull();
+  });
+
   it('leaves a local /narrow-read also takes to /narrow-read in a candidate holding both', () => {
     const both = applyStacked(
       STACKED_VARIATIONS.filter((x) => x.name === 'narrow-read' || x.name === 'narrow-range'),
