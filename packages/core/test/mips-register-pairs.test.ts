@@ -303,3 +303,26 @@ describe('a 64-bit value crosses a call in O32 register pairs', () => {
     expect(out).toContain('return a0 / a1;');
   });
 });
+
+// Two words that are no value the lift can name — two loads here, loop-carried phis in
+// snowboardkids2's `isqrt64` — stay the exact word ops they are: the chain is not folded into a
+// `concat` nothing spells, which would decline a function that lifts.
+describe('a carry chain over words that are no nameable pair', () => {
+  test('a borrow over four loaded words stays word arithmetic', () => {
+    const out = src([
+      '0:\tlw\tt0,0(a0)',
+      '4:\tlw\tt1,4(a0)',
+      '8:\tlw\tt2,0(a1)',
+      'c:\tlw\tt3,4(a1)',
+      '10:\tsltu\tt4,t1,t3',
+      '14:\tsubu\tt1,t1,t3',
+      '18:\tsubu\tt0,t0,t2',
+      '1c:\tsubu\tt0,t0,t4',
+      '20:\tsw\tt0,0(a2)',
+      '24:\tjr\tra',
+      '28:\tsw\tt1,4(a2)',
+    ]);
+    expect(out).not.toContain('s64');
+    expect(out).toContain(' - ');
+  });
+});

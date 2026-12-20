@@ -2879,10 +2879,41 @@ function liftOnce(
     // WHICH HIGH WORD GOES WITH WHICH LOW ONE does not change the sum, only its spelling: the pairs
     // are taken in operand order, swapped where that is what makes a half meet its own whole
     // (`RegisterPairs.sameWhole`).
-    const fold64 = (op: 'add' | 'sub', a: Value, b: Value, x: Value, y: Value) => {
+    // WHETHER TWO WORDS ARE A 64-BIT VALUE THE LIFT CAN NAME: the halves of one value this lift
+    // already built, a word and its sign or zero extension, or two incoming argument words (which
+    // `fuseParamPairs` fuses into one parameter where the ABI lays them as one). Any other two
+    // words — loop-carried phis, two loads — fold to a `concat` nothing spells, and the word ops
+    // they stay as are exact, so the chain is not folded (snowboardkids2's `isqrt64` lifts so).
+    const defOf = (v: Value) => {
+      for (const blk of irBlocks) {
+        const op = blk.ops.find((o) => o.results[0] === v);
+        if (op !== undefined) {
+          return op;
+        }
+      }
+      return undefined;
+    };
+    const pairable = (lo: Value, hi: Value): boolean => {
+      if (pairs.sameWhole(lo, hi) !== undefined) {
+        return true;
+      }
+      const def = defOf(hi);
+      if (def?.opcode === 'const' && def.attrs.value === 0) {
+        return true;
+      }
+      if (def?.opcode === 'shr_s' && def.operands[0] === lo && def.attrs.imm === 31) {
+        return true;
+      }
+      const entry = irBlocks[0].params;
+      return preds[0].length === 0 && entry.includes(lo) && entry.includes(hi);
+    };
+    const fold64 = (op: 'add' | 'sub', a: Value, b: Value, x: Value, y: Value): Value | undefined => {
       const irb = irBlocks[bi];
       const swap = op === 'add' && (pairs.sameWhole(a, y) !== undefined || pairs.sameWhole(b, x) !== undefined);
       const [hx, hy] = swap ? [y, x] : [x, y];
+      if (!pairable(a, hx) || !pairable(b, hy)) {
+        return undefined;
+      }
       const wide = mkValue(T.unk(64));
       ops.push(mkOp(op, { operands: [pairs.fuseHalves(irb, a, hx), pairs.fuseHalves(irb, b, hy)], results: [wide] }));
       return wide;
@@ -2929,6 +2960,9 @@ function liftOnce(
         return false;
       }
       const wide = fold64('add', found.c.x, found.c.y, found.hx, found.hy);
+      if (wide === undefined) {
+        return false;
+      }
       write(d, pairs.projectHalf(irBlocks[bi], wide, 'hi', ins));
       rewriteHeld(found.c.reg, found.c.low, wide, 'lo', ins);
       return true;
@@ -2948,8 +2982,10 @@ function liftOnce(
           return true;
         }
         const wide = fold64('sub', borrow.x, borrow.y, diff.x, diff.y);
-        rewriteHeld(d, h, wide, 'hi', ins);
-        rewriteHeld(low[1].reg, low[0], wide, 'lo', ins);
+        if (wide !== undefined) {
+          rewriteHeld(d, h, wide, 'hi', ins);
+          rewriteHeld(low[1].reg, low[0], wide, 'lo', ins);
+        }
         return true;
       }
       // the low word `A - B` of a high word seen earlier in this block
@@ -2961,8 +2997,10 @@ function liftOnce(
       const l = emitBin('sub', d, x, y);
       wordSums.set(l, { op: 'sub', x, y, reg: d, bi });
       const wide = fold64('sub', p.a, p.b, p.x, p.y);
-      rewriteHeld(p.reg, p.h, wide, 'hi', ins);
-      rewriteHeld(d, l, wide, 'lo', ins);
+      if (wide !== undefined) {
+        rewriteHeld(p.reg, p.h, wide, 'hi', ins);
+        rewriteHeld(d, l, wide, 'lo', ins);
+      }
       return true;
     };
 
