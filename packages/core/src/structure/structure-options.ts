@@ -208,6 +208,9 @@ export interface StructureOptions extends ArithCompilerFacts {
   // behavior of the same name says which compiler emits the named load at its first use, in
   // operand order).
   namedLoadOperandInDefOrder?: boolean;
+  // A commutative op with an ARITHMETIC operand re-spells in evaluation order too (the compiler
+  // behavior of the same name says which compiler expands a binary op's operands in source order).
+  evalOrderOperands?: boolean;
   // The compiler's constant folder re-associates a commutative op (`*`, `&`, `|`, `^`) with a
   // constant operand, and which object signal says the spelling (the compiler behavior of the same
   // name).

@@ -1244,6 +1244,7 @@ function structureRanked(
     strictPointerConversions = false,
     defOrderLoadPairs = true,
     namedLoadOperandInDefOrder = false,
+    evalOrderOperands = false,
     reassociatesConstantOperand,
     anchorConstCopies = false,
     anchorLoopEntryConsts = false,
@@ -4635,6 +4636,57 @@ function structureRanked(
     return declared === undefined ? null : read;
   };
 
+  /** The positions in `blk` of the inline ops `v`'s expression evaluates there: what an evaluation
+   *  order is read off (lowerDef `constantOperandProduct`, `evaluatedAfter`). A constant evaluates
+   *  nothing, and neither does an op in another block or a value that renders as a name (a
+   *  materialized def, a loop variable under the un-rotation) unless it is one of `roots`, whose
+   *  own op the caller has already judged inline. */
+  const inlinePositions = (
+    v: Value,
+    blk: Block | undefined,
+    roots: ReadonlySet<Value>,
+    out: number[],
+    seen: Set<Op>,
+  ): number[] => {
+    const o = defs.get(v);
+    if (o === undefined || seen.has(o) || o.opcode === 'const' || opBlock.get(o) !== blk) {
+      return out;
+    }
+    if (!roots.has(v) && (varName.has(v) || activeSub?.has(v) === true)) {
+      return out;
+    }
+    seen.add(o);
+    out.push(opIndex.get(o)!);
+    for (const q of o.operands) {
+      inlinePositions(q, blk, roots, out, seen);
+    }
+    return out;
+  };
+  /** Whether `m`'s operand `a` was evaluated AFTER its operand `b`: each has an inline op in `m`'s
+   *  block and every one of `b`'s comes ahead of every one of `a`'s. A named operand evaluates
+   *  nothing here, and a WORD read is evaluated where its address is, as `constantOperandProduct`
+   *  reads it: expand defers the read itself to its use, since no extension forces it into a
+   *  register (`p[a] + (a >> 3)` builds `p + a * 4`, then the shift, then the `ldr`). */
+  const evaluatedAfter = (m: Op, a: Value, b: Value): boolean => {
+    const blk = opBlock.get(m);
+    const none = new Set<Value>();
+    const at = (v: Value): number[] => {
+      const o = defs.get(v);
+      const wordRead =
+        o !== undefined &&
+        opBlock.get(o) === blk &&
+        !varName.has(v) &&
+        activeSub?.has(v) !== true &&
+        ((o.opcode === 'load' && o.attrs.width === 4) || (o.opcode === 'aload' && o.attrs.elemSize === 4));
+      return wordRead
+        ? o.operands.reduce((out, q) => inlinePositions(q, blk, none, out, new Set([o])), [] as number[])
+        : inlinePositions(v, blk, none, [], new Set());
+    };
+    const as = at(a);
+    const bs = at(b);
+    return as.length > 0 && bs.length > 0 && Math.max(...bs) < Math.min(...as);
+  };
+
   // Lower ONE def's operation to an Expr, rendering operands through `e`. Shared between the
   // inline-at-use path (exprWith) and the materialized-temp path (sideEffects), so both spell a
   // given op identically.
@@ -4904,22 +4956,9 @@ function structureRanked(
         let yFirst = pv === m.operands[1];
         if (reassociatesConstantOperand === 'evaluation-order') {
           const blk = opBlock.get(m);
-          // the positions of the inline ops a value's expression evaluates in `blk`
-          const positions = (v: Value, out: number[], seen: Set<Op>): number[] => {
-            const o = defs.get(v);
-            if (o === undefined || seen.has(o) || o.opcode === 'const' || opBlock.get(o) !== blk) {
-              return out;
-            }
-            if (v !== pv && v !== yv && (varName.has(v) || activeSub?.has(v) === true)) {
-              return out;
-            }
-            seen.add(o);
-            out.push(opIndex.get(o)!);
-            for (const q of o.operands) {
-              positions(q, out, seen);
-            }
-            return out;
-          };
+          const roots = new Set([pv, yv]);
+          const positions = (v: Value, out: number[], seen: Set<Op>): number[] =>
+            inlinePositions(v, blk, roots, out, seen);
           const yd = defs.get(yv);
           const wordRead =
             (yd?.opcode === 'load' && yd.attrs.width === 4) || (yd?.opcode === 'aload' && yd.attrs.elemSize === 4);
@@ -5019,7 +5058,8 @@ function structureRanked(
       // KNOWN GAP: agbcc expands op0's subtree first and the allocator picks a Thumb `mul`/`and`'s
       // register order, so an arithmetic or narrow-load operand is in machine order only half the
       // time (`(a - b) * p[1]` with u8 `p` lifts as `p[1] * (a - b)`, another object). The signal
-      // is the subtree evaluation order `constantOperandProduct` reads; this gate does not read it.
+      // is the subtree evaluation order `constantOperandProduct` reads; this gate does not read it,
+      // and `evalOrderReversed` below does, for a pair with an arithmetic side.
       const namedLoadMovedToUse = (prod: Op, named: Op | null | undefined, both: boolean): boolean => {
         if (!namedLoadOperandInDefOrder || both || prod.opcode !== 'mul' || named === null || named === undefined) {
           return false;
@@ -5057,12 +5097,34 @@ function structureRanked(
         !exprHasEffect(r) &&
         opBlock.get(da) === opBlock.get(db) &&
         opIndex.get(da)! > opIndex.get(db)!;
+      // COMMUTATIVE OPERANDS WITH AN ARITHMETIC SIDE re-spell in EVALUATION order too, on a
+      // compiler that expands a binary op's operands in source order (`evalOrderOperands`,
+      // target.ts) — the KNOWN GAP above. The machine order is again the allocator's (agbcc's
+      // `eor r2, r1` of a table-driven checksum puts the table read in the destination, whichever
+      // side the source spelled it on), while the order the compiler EVALUATED the two subtrees in
+      // survives as the positions of their inline ops in the block: every one of one side ahead of
+      // every one of the other. The positions are `constantOperandProduct`'s reading (`inlinePositions`),
+      // and so are its limits: a constant, a value named here or in another block evaluates
+      // nothing at this site, so a side with no inline op (a parameter, a loop variable, a named
+      // temp) proves no order, and interleaved positions prove none either; each keeps the machine
+      // order. Load pairs keep their own rule above, and an operand with an effect keeps the order.
+      const evalOrderReversed =
+        evalOrderOperands &&
+        !loadPairReversed &&
+        COMMUTATIVE_BIN.has(ARITH_TO_BIN[d.opcode]) &&
+        d.operands.length === 2 &&
+        da !== undefined &&
+        db !== undefined &&
+        !((da.opcode === 'load' || da.opcode === 'aload') && (db.opcode === 'load' || db.opcode === 'aload')) &&
+        !exprHasEffect(l) &&
+        !exprHasEffect(r) &&
+        evaluatedAfter(d, d.operands[0], d.operands[1]);
       // The operand order, the pointer stride, the integer legalizations and the pointer-value
       // byte arithmetic: structure/pointer-spelling.ts `arith`. (The signedness-carrying pairs
       // stay DISTINCT ops — `>>>`/`>>` and `/u` `%u`/`/` `%`. Which token a language spells each
       // with, and what cast pins the choice, is a BACKEND decision; see l3/ast.ts BinOp and
       // backend/cfamily.ts's C_SPELLING.)
-      return spellArith(d, l, r, loadPairReversed);
+      return spellArith(d, l, r, loadPairReversed || evalOrderReversed);
     }
     // `-`/`~` on a pointer rendering is equally not C — same honest integer cast as above.
     if (d.opcode === 'rotr' || d.opcode === 'rotl') {
