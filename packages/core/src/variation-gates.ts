@@ -16,7 +16,7 @@ import { ARM_DISJOINT_GATES, COALESCE_GATES } from './l3/coalesce';
 import type { Gate } from './l3/gates';
 import { HOMESPLIT_FAN_GATES, HOMESPLIT_GATES } from './l3/homesplit';
 import { INLINEBASE_GATES, INLINECONST_GATES } from './l3/inlinebase';
-import { OFFMEMBER_GATES } from './l3/offmember';
+import { NARROW_MEMBER_GATES, OFFMEMBER_GATES } from './l3/offmember';
 import { PREINCR_GATES } from './l3/preincr';
 import { PTR_FIELD_GATES } from './l3/ptrfield';
 import { COUNTDOWN_GATES } from './l3/reindex';
@@ -62,6 +62,7 @@ export const VARIATION_GATE_TABLES = {
   LIVEBASE_BLOCK_GATES,
   LIVEBASE_GATES,
   NAME_COALESCE_GATES,
+  NARROW_MEMBER_GATES,
   OFFMEMBER_GATES,
   ORDERBASE_GATES,
   PARAM_READER_WIDTH_GATES,

@@ -240,6 +240,18 @@ export const TARGET_BEHAVIOR_READINGS: { readonly [B in GatingBehavior]: TargetB
       compiles: 'different',
     },
   },
+  narrowMemberStoreDiffers: {
+    reads: 'stores a byte or halfword through a struct member by another path than through a subscript',
+    witness: {
+      compiler: 'agbcc',
+      unit: 'struct S { u16 a; u16 b; u16 c; u16 d; };\nvoid example(struct S *p) { @ }',
+      spellings: [
+        'p->a = 1; p->b = 0; p->c = 0; p->d = 10;',
+        'u16 *q = (u16 *)p; q[0] = 1; q[1] = 0; q[2] = 0; q[3] = 10;',
+      ],
+      compiles: 'different',
+    },
+  },
   topTestedLoopsDiffer: {
     reads: 'builds a counted loop written as a for apart from the same loop written as an if around a do-while',
     witness: (['agbcc', 'gcc', 'mwcc'] as const).map((compiler) => ({
@@ -1408,6 +1420,40 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
     },
     implementedIn: l3('preincr'),
     seeAlso: ['compound-expr'],
+  },
+  'narrow-member': {
+    title: 'Narrow stores through struct members',
+    summary:
+      "a parameter's or frame object's byte or halfword subscripts are written as members of a struct cast at each access",
+    detail:
+      'Accesses of one width at aligned offsets of one pointer read as an array, and by default they are ' +
+      'spelled as subscripts, `p[6] = 1`. The same bytes could have been a struct the source wrote member by ' +
+      'member. Where the pointer is a parameter, a frame array, or a local only ever pointed at a frame ' +
+      'array, and its byte or halfword stores fall at two or more offsets, this spells every constant ' +
+      'subscript of it as a member of a struct laid out at the offsets it reads and writes (padding ' +
+      'between them), the pointer cast at each access: `((struct Off0 *)p)->m12 = 1`. The pointer keeps its ' +
+      'declared type. A pointer the function loads or computes keeps its subscripts.',
+    compilerBehavior:
+      'agbcc cannot store a byte or a halfword through a frame-pointer base, so it never marks those modes as ' +
+      'directly storable, and a narrow member store goes through its bit-field store path: a masked ' +
+      'read-modify-write that combine folds back to one `strh`/`strb`, whose temporaries move the stored ' +
+      'value and the base into other registers. Which stores come out different is not a property of the ' +
+      'value: a store of 0 or all ones, a halfword constant past 255, an or-ed update, and at a frame base ' +
+      'a loaded value have each been measured to. ido, KMC, GCC 2.7.2 and the mwcc builds compile the two ' +
+      'spellings to one object, so it is offered on agbcc only.',
+    offeredWhen: {
+      judges: 'each parameter, frame array or frame-array view byte or halfword stores write through',
+      gates: ['NARROW_MEMBER_GATES'],
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: 'struct S { u16 a; u16 b; u16 c; u16 d; };\nvoid example(u16 *p) { @ }',
+      before: 'p[0] = 1; p[1] = 0; p[2] = 0; p[3] = 10;',
+      after: '((struct S *)p)->a = 1; ((struct S *)p)->b = 0; ((struct S *)p)->c = 0; ((struct S *)p)->d = 10;',
+      note: 'the shape of `pokeemerald:FrontierSquares_Init`',
+    },
+    implementedIn: l3('offmember'),
+    seeAlso: ['offmember'],
   },
 
   argbase: {

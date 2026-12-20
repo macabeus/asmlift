@@ -1704,6 +1704,23 @@ export interface SpellingBehaviors {
   // GCC 2.7.2 lift the held pair as members at the same bytes, so they leave it absent. Absent ⇒
   // the fold reads a shared base as members.
   farMemberBasePerAccess?: { past: number };
+  // Does a NARROW store (a byte or a halfword) spelled as a struct member compile differently from
+  // the same store spelled as a subscript of a narrow pointer (`p->f12 = 0` against `p[6] = 0`)?
+  // agbcc's can, at any offset: thumb.h GO_IF_LEGITIMATE_ADDRESS (:810-820) refuses an sp or
+  // frame-pointer base for a mode under four bytes, so expr.c init_expr_once (:215-256) leaves
+  // `direct_store[QImode]` and `direct_store[HImode]` at 0, and store_field (expr.c:3806,
+  // `mode != BLKmode && !direct_store[mode]`) expands a narrow COMPONENT_REF store through
+  // store_bit_field, a masked read-modify-write that combine folds back to one `strh`/`strb`. The pseudos
+  // it made change which register the stored value and the base live in, and WHICH STORES THAT
+  // SHOWS ON IS NOT A PROPERTY OF THE VALUE. Compiled on agbcc, member against subscript: a stored 0
+  // or all ones (store_fixed_bit_field, expmed.c:550-607, leaves out the `ior` or the `and`), a
+  // halfword constant past 255, an or-ed update (`|= 1`), a byte `x | 1` whose `1` a later store
+  // shares, and at a FRAME base two loaded halfwords (`sa3:sub_8060940`, where combine cannot fold
+  // the masked store back onto an sp base) each build another object; two small distinct
+  // constants, two variables and an increment build one. ido 7.1, KMC, GCC 2.7.2 and the three mwcc
+  // builds (at -O0,p and -O4,p) build one object from every pair measured, so they leave it absent.
+  // True offers `/narrow-member` (l3/offmember.ts `spellNarrowMembers`). Absent ⇒ never offered.
+  narrowMemberStoreDiffers?: boolean;
   // Does this compiler fold a pointer local's OWN ADVANCE back into the memory operand —
   // `*p = a; p = p + 1; *p = b;` → `strh [r3, #0]` + `strh [r3, #2]`, no `add` — so the advanced
   // spelling emits the indexed one's stores wherever the pointee is not volatile? agbcc does, on
@@ -2034,6 +2051,7 @@ export const ARMV4T_AGBCC: TargetDescription = {
     copiesParamIntoProduct: true,
     farMemberStoreOrder: true,
     farMemberBasePerAccess: { past: 0 },
+    narrowMemberStoreDiffers: true,
     foldsPointerAdvance: true,
     pointerIntConversionIsFree: true,
     keepsPointerSumAddend: true,

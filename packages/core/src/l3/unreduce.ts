@@ -209,6 +209,7 @@ import {
   stmtChildren,
   stmtExprs,
   walkExprs,
+  walkStmts,
 } from './ast';
 import { type Gate, firstRejection } from './gates';
 import { calleeWritable } from './storage';
@@ -777,7 +778,7 @@ function movedReadAliasable(
     return false; // no memory read ⇒ no write can reach it; its private NAMES are the two gates above
   }
   const reads = accessesIn(closed, vt);
-  for (const s of allStmts(evaluated)) {
+  for (const s of walkStmts(evaluated)) {
     // a call or an unmodelled instruction may write anything
     if (stmtExprs(s).some(exprHasEffect)) {
       return true;
@@ -796,7 +797,7 @@ function movedReadAliasable(
  *  four bytes into it. NO declared ranges ⇒ every device store counts, which is the conservative
  *  direction and what a target that has said nothing gets. */
 function deviceWritesMemory(evaluated: readonly Stmt[], triggers?: readonly (readonly [number, number])[]): boolean {
-  for (const s of allStmts(evaluated)) {
+  for (const s of walkStmts(evaluated)) {
     if (s.k !== 'store' || s.lval.k !== 'index') {
       continue;
     }
@@ -813,13 +814,6 @@ function deviceWritesMemory(evaluated: readonly Stmt[], triggers?: readonly (rea
     }
   }
   return false;
-}
-
-function* allStmts(stmts: readonly Stmt[]): Generator<Stmt> {
-  for (const s of stmts) {
-    yield s;
-    yield* allStmts(stmtChildren(s));
-  }
 }
 
 // ── the pass ────────────────────────────────────────────────────────────────────────────────

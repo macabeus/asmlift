@@ -34,7 +34,7 @@ import { ARM_DISJOINT_GATES, COALESCE_GATES } from './l3/coalesce';
 import type { Gate } from './l3/gates';
 import { HOMESPLIT_FAN_GATES, HOMESPLIT_GATES, withholdingKey } from './l3/homesplit';
 import { INLINEBASE_GATES, INLINECONST_GATES } from './l3/inlinebase';
-import { OFFMEMBER_GATES } from './l3/offmember';
+import { NARROW_MEMBER_GATES, OFFMEMBER_GATES } from './l3/offmember';
 import { PREINCR_GATES } from './l3/preincr';
 import { PTR_FIELD_GATES } from './l3/ptrfield';
 import { COUNTDOWN_GATES } from './l3/reindex';
@@ -198,6 +198,8 @@ export const GATE_TABLES: readonly GateTableEntry[] = [
   entry('INLINEBASE_GATES', 'l3/inlinebase', INLINEBASE_GATES as readonly Gate<never>[]),
   entry('INLINECONST_GATES', 'l3/inlinebase', INLINECONST_GATES as readonly Gate<never>[]),
   entry('OFFMEMBER_GATES', 'l3/offmember', OFFMEMBER_GATES as readonly Gate<never>[]),
+  // `/narrow-member`, the second admission route over the same member spelling
+  entry('NARROW_MEMBER_GATES', 'l3/offmember', NARROW_MEMBER_GATES as readonly Gate<never>[]),
   entry('VOL_SLOT_GATES', 'l3/volatileval', VOL_SLOT_GATES as readonly Gate<never>[]),
   entry('COUNTDOWN_GATES', 'l3/reindex', COUNTDOWN_GATES as readonly Gate<never>[]),
   entry('VOL_STORE_GATES', 'l3/volstore', VOL_STORE_GATES as readonly Gate<never>[]),

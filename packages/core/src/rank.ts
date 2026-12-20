@@ -3040,6 +3040,9 @@ export function enumerateCandidates(
             // that count's case-end-goto paths (contracts.ts `PathCounts.end`): structuring never
             // writes the goto, so without it those paths are read by unit tests alone.
             for (const pf of PRE_RESPELL_VARIATIONS) {
+              if (!offeredOn(target, [pf.name])) {
+                continue;
+              }
               try {
                 const made = pf.apply(sfn);
                 if (made === null) {

@@ -32,6 +32,7 @@ import {
   stmtLists,
   taintOverAssigns,
   walkExprs,
+  walkStmts,
 } from './l3/ast';
 import { mentionedLocals } from './l3/mentions';
 import { localAddresses } from './l3/storage';
@@ -426,10 +427,8 @@ type Loop = Extract<Stmt, { k: 'while' } | { k: 'dowhile' } | { k: 'for' }>;
 /** The statements a loop runs each time round: its body, and a `for`'s update. */
 const loopStmts = (s: Loop): Stmt[] => (s.k === 'for' ? [...s.body, ...s.inc] : s.body);
 
-/** Every statement in `stmts`, nested ones included. */
-function everyStmt(stmts: readonly Stmt[]): Stmt[] {
-  return stmts.flatMap((s) => [s, ...everyStmt(stmtChildren(s))]);
-}
+/** Every statement in `stmts`, nested ones included, as an array. */
+const everyStmt = (stmts: readonly Stmt[]): Stmt[] => [...walkStmts(stmts)];
 
 /** A statement that writes memory, or a global by its bare name. */
 export type MemoryWrite = Extract<Stmt, { k: 'store' } | { k: 'assign' }>;

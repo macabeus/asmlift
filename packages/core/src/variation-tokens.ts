@@ -111,6 +111,11 @@ const TOKENS = [
   { name: 'unmerge', variationKind: 'respell' },
   { name: 'case-end-goto', variationKind: 'respell' },
   { name: 'preincr', variationKind: 'respell' },
+  {
+    name: 'narrow-member',
+    variationKind: 'respell',
+    target: { behavior: 'narrowMemberStoreDiffers', declared: true },
+  },
   { name: 'argbase', variationKind: 'respell' },
   { name: 'zerosub', variationKind: 'respell' },
   { name: 'ret-split', variationKind: 'respell' },

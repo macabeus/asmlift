@@ -25,9 +25,9 @@
 //   base @ aload(index)        -> array  (variable index — untouched)
 //
 // This recovery is USUALLY BYTE-NEUTRAL — `->field_N` and `[idx]` mostly compile identically, so it
-// is a representation upgrade driven by access evidence rather than a scored variation. TWO
-// MEASUREMENTS SAY "USUALLY" IS THE RIGHT WORD, and both were made on agbcc against a real target
-// object, each pair differing in ONE token:
+// is a representation upgrade driven by access evidence rather than a scored variation. THREE
+// MEASUREMENTS SAY "USUALLY" IS THE RIGHT WORD, all made on agbcc against a real target object,
+// each pair differing in ONE token:
 //   • THE SPELLING. `synthetic:dmanest`'s reference compiles from `((struct Elem0 *)K)[a1].field_4`
 //     to a byte-exact match and from `((s32 *)((a1 << 3) + K))[1]` to a 2-point diff — a
 //     COMPONENT_REF keeps the offset in the load displacement, an index folds it into the pool
@@ -37,9 +37,15 @@
 //     loop: `synthetic:dmaptrsrc` matches with the pointer declaration and diffs by 35 without it
 //     (its own fan: `/vol-store/unreduce/ptr-field` 0, `/vol-store/unreduce` 35).
 //     That is what `l3/ptrfield.ts` offers as a differ-ranked variation.
-// So the neutrality claim is CONDITIONAL, and nothing here says on what. Until it does, read it as
-// "no candidate is enumerated for this question", not as "the differ could not referee one" — the
-// second reading is the one both measurements above falsify. GAPS between accessed
+//   • THE ARRAY-SHAPED SET ITSELF. A byte or halfword store through a struct member is another
+//     object from the same store through a subscript (`pokeemerald:FrontierSquares_Init`, target.ts
+//     `narrowMemberStoreDiffers`), so a set the discriminator below leaves an array may have been
+//     written member by member. That is what `l3/offmember.ts` `/narrow-member` offers, as a
+//     respell that casts the base at each access and leaves this file's types alone.
+// So the neutrality claim is CONDITIONAL. Only the three questions above say what it depends on, and
+// each has its own candidate. For any other access set, read the claim as "no candidate is
+// enumerated for this question", not as "the differ could not referee one": the measurements above
+// falsify the second reading. GAPS between accessed
 // offsets (unaccessed leading/interior fields) are filled with `u8[N]` PAD fields so the declared
 // struct reproduces the observed offsets byte-for-byte and is self-describing (the same
 // discipline raise/struct-arrays.ts withPadding uses). Each accessed field must still be
