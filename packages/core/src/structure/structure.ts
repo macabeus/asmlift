@@ -4666,10 +4666,7 @@ function structureRanked(
    *  block and every one of `b`'s comes ahead of every one of `a`'s. A named operand evaluates
    *  nothing here, and a WORD read is evaluated where its address is, as `constantOperandProduct`
    *  reads it: expand defers the read itself to its use, since no extension forces it into a
-   *  register (`p[a] + (a >> 3)` builds `p + a * 4`, then the shift, then the `ldr`). A side that
-   *  reaches the frame's address proves nothing: a read off the frame is `sp`-relative
-   *  (`ldr r0, [sp]`), its `laddr` sits wherever the frame was first addressed, and a sum over it
-   *  is address arithmetic whose order the machine chose. */
+   *  register (`p[a] + (a >> 3)` builds `p + a * 4`, then the shift, then the `ldr`). */
   const evaluatedAfter = (m: Op, a: Value, b: Value): boolean => {
     const blk = opBlock.get(m);
     const none = new Set<Value>();
@@ -4685,10 +4682,29 @@ function structureRanked(
         ? o.operands.reduce((out, q) => inlinePositions(q, blk, none, out, new Set([o])), [] as number[])
         : inlinePositions(v, blk, none, [], new Set());
     };
-    // a side over the frame's address is an address, whose order the machine chose (`sp4 + 1 + (i << 1)`)
-    const ordered = (ps: number[]): number[] => (ps.some((i) => blk?.ops[i]?.opcode === 'laddr') ? [] : ps);
-    const as = ordered(at(a));
-    const bs = ordered(at(b));
+    // ADDRESS ARITHMETIC is not an evaluation order: a side that reaches a frame or global address
+    // other than through a read (`sp4 + 1 + (i << 1)`, `(k << 3) + &gBgs`) is an address the machine
+    // built in its own order, and proves none
+    const address = (v: Value, seen: Set<Value>): boolean => {
+      const o = defs.get(v);
+      if (o === undefined || seen.has(v) || opBlock.get(o) !== blk || varName.has(v)) {
+        return false;
+      }
+      seen.add(v);
+      return (
+        o.opcode === 'laddr' ||
+        o.opcode === 'gaddr' ||
+        (o.opcode !== 'load' && o.opcode !== 'aload' && o.operands.some((q) => address(q, seen)))
+      );
+    };
+    if (address(a, new Set()) || address(b, new Set())) {
+      return false;
+    }
+    // nor is a read off the frame: it is `sp`-relative (`ldr r0, [sp]`), its `laddr` sits wherever
+    // the frame was first addressed, and a narrow reload of its slot is placed by the reload pass
+    const offFrame = (ps: number[]): number[] => (ps.some((i) => blk?.ops[i]?.opcode === 'laddr') ? [] : ps);
+    const as = offFrame(at(a));
+    const bs = offFrame(at(b));
     return as.length > 0 && bs.length > 0 && Math.max(...bs) < Math.min(...as);
   };
 
