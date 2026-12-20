@@ -69,6 +69,17 @@ describe('a carry chain over two r3:r4 pairs', () => {
     });
     expect(borrowed).toContain('(v0 >= v1)');
   });
+
+  // mwcc 2.4.2 -O4,p `u64 f(u64 x, u32 y) { return x + y; }` adds the word into the pair through
+  // `addze`, not `adde`: its carry reads r4's low word only to make the high one, so r4 is still a
+  // word a word return would drop, whichever reader takes the carry
+  test('`addze` or `subfe rD,rY,rY` over an addc carry leaves r4 a dropped low word, and declines', () => {
+    expect(() => src(['addc    r4,r4,r5', 'addze   r3,r3'])).toThrow(/r4 holds a value this function computed/);
+    expect(() => src(['addc    r4,r4,r5', 'subfe   r3,r0,r0'])).toThrow(/r4 holds a value this function computed/);
+    // a low word stored is read as a word, and the carry chain lifts as words
+    const stored = src(['addc    r4,r4,r5', 'addze   r3,r3', 'stw     r4,0(r6)']);
+    expect(stored).toContain('return a0 + (a1 + a2 < a2);');
+  });
 });
 
 describe('a 64-bit compare off the carry of a subtract', () => {

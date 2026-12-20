@@ -2374,8 +2374,8 @@ function liftOnce(
   // the truth value to it.
   const truthDifferences: TruthDifference[] = [];
   const carrySource = new Map<Value, Value>();
-  // Each carry `L <u B` an `adde` left as words reads, to the low word `L` of the `addc` that set it
-  // (`computedPairHalf`): that read makes the high word, and is no reader of `L` as a word.
+  // Each carry `L <u B` an `addc` set, as its reader built it, to the low word `L` the `addc` wrote
+  // (`computedPairHalf`): that read makes the carry, and is no reader of `L` as a word.
   const carriedLows = new Map<Value, Value>();
   const truthPending = new Map<Value, { diff: Value; via: 'neg' | 'and1' }>();
   // Every load into the register the compiler discards an unused read into at a level that keeps a
@@ -4236,21 +4236,26 @@ function liftOnce(
               break;
             }
             // the exact word ops, whose carry `L <u B` reads the low word only to make this high one
-            const c = readCarry(ins, true);
-            carriedLows.set(c, o.low);
-            emitBin('add', d, binTmp('add', read(s), read(t)), c);
+            emitBin('add', d, binTmp('add', read(s), read(t)), readCarry(ins, true));
             break;
           }
           emitBin('add', d, binTmp('add', read(s), read(t)), readCarry(ins, true));
           break;
         }
         // The low words of a 64-bit add: its carry is `L <u B`, exactly, which an `adde` folds with
-        // the high words (`fold64`); any other carry reader reads that compare.
+        // the high words (`fold64`); any other carry reader reads that compare. Whatever reads it
+        // (an `adde` over words, an `addze`, a `subfe rD,rY,rY`), the compare reads `L` only to make
+        // the carry, so it is no reader of `L` as a word (`carriedLows`): mwcc 2.4.x's `u64 + u32` is
+        // `addc r4,r4,r5; addze r3,r3`, whose r4 is the low word a word return would drop.
         case 'addc':
         case 'addco': {
           const [a, b] = [read(s), read(t)];
           const low = emitBin('add', d, a, b);
-          setCarry(() => kit.tmp('icmp_ult', [low, b]));
+          setCarry(() => {
+            const c = kit.tmp('icmp_ult', [low, b]);
+            carriedLows.set(c, low);
+            return c;
+          });
           carryOrigin = { op: 'add', a, b, low, reg: d };
           break;
         }
@@ -5189,10 +5194,11 @@ function liftOnce(
  *  unmodelled instruction is not asked: the `opaque` may read r4 without naming it, and it declines
  *  under its own name. A value r4 holds that the function did not compute — its entry value, the
  *  caller's `a` that `long long z(unsigned a) { return a; }` moves there — is not seen, and that
- *  word return still drops the low word. `carriedLows` maps the carry an `adde` over words reads to
- *  the `addc` low word it compares: that compare reads the low word to make the high one, so it is no
- *  reader of it, and `long long f(long long *p, long long *q) { return *p + *q; }`, whose pairs are
- *  loads the lift leaves as words, refuses rather than return its high word. */
+ *  word return still drops the low word. `carriedLows` maps every carry an `addc` set to the low word
+ *  it compares: that compare reads the low word to make the carry, so it is no reader of it, and
+ *  `long long f(long long *p, long long *q) { return *p + *q; }`, whose pairs are loads the lift
+ *  leaves as words (`adde`), and `u64 f(u64 x, u32 y) { return x + y; }` (`addze`) refuse rather
+ *  than return their high word. */
 type PairReturn = { word: Value; high: ReadonlySet<Value> };
 /** A `subfc`/`subfic` difference (`diff`) whose carry a reader made a 0/1 truth value: `carry` is
  *  the `subfe rX,rY,rY` (CA - 1) or `addze` result, `truth` the `neg` or `clrlwi 31` over it. */
