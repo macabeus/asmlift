@@ -74,17 +74,25 @@ export interface PairAbi {
 /** agbcc's: the low word first, at the next free word. */
 const LOW_FIRST: PairAbi = { order: 'low-first', evenWordAligned: false };
 
-/** The pair ABI of `target`; agbcc's where it states none. */
-export function pairAbiOf(target: Pick<TargetDescription, 'pairWords' | 'evenWordAlignedArgs'>): PairAbi {
-  return {
-    order: target.pairWords?.order ?? 'low-first',
-    evenWordAligned: target.evenWordAlignedArgs === true,
-  };
+/** The pair ABI of `target`, or undefined where it states none (`pairWords`): a target that lays no
+ *  64-bit argument into words has no pair to fuse. */
+export function pairAbiOf(target: Pick<TargetDescription, 'pairWords' | 'evenWordAlignedArgs'>): PairAbi | undefined {
+  return target.pairWords === undefined
+    ? undefined
+    : { order: target.pairWords.order, evenWordAligned: target.evenWordAlignedArgs === true };
 }
 
 /** Fuse each entry-parameter pair that a `concat` names into one 64-bit parameter. Returns whether
- *  anything changed. */
-export function fuseParamPairs(fn: Fn, abi: PairAbi = LOW_FIRST): boolean {
+ *  anything changed.
+ *
+ *  A PAIR WHOSE WORDS THE FUNCTION'S OWN DECLARATION TYPES AS TWO WORDS REFUSES (`wordSlots`, proto.ts
+ *  `declaredWordSlots`): `int f(int ah, unsigned al, int bh, unsigned bl)` whose body adds the two
+ *  pairs with a carry is fused into `s32 f(s64 a0, s64 a1)` otherwise — correct C under the ABI, and a
+ *  candidate the compiler rejects as a redeclaration of the header's. The twin of
+ *  `refuseSplitWideParams`, which refuses the other disagreement. MIPS and PowerPC never build such a
+ *  `concat` (frontend/register-pair.ts `nameablePair` asks the same slots), so this is where a
+ *  frontend that builds one atomically (Thumb's `adc`) is held to the declaration. */
+export function fuseParamPairs(fn: Fn, abi: PairAbi = LOW_FIRST, wordSlots: ReadonlySet<number> = new Set()): boolean {
   const entry = fn.blocks[0];
   if (entry.params.length < 2) {
     return false;
@@ -105,6 +113,13 @@ export function fuseParamPairs(fn: Fn, abi: PairAbi = LOW_FIRST): boolean {
       // machine passed them in.
       const whole = op.results[0];
       const first = abi.order === 'low-first' ? op.operands[0] : op.operands[1];
+      const k = slots.indexOf(first);
+      if (wordSlots.has(k) || wordSlots.has(k + 1)) {
+        throw new RaiseUnsupportedError(
+          `cannot lift '${fn.name}': its declaration takes argument words ${k + 1} and ${k + 2} as two word ` +
+            'parameters, and this lift reads them as the two halves of one 64-bit value',
+        );
+      }
       entry.params.splice(entry.params.indexOf(first), 2, whole);
       // The `concat`'s RESULT becomes the parameter — the same Value, so every existing use
       // already points at it and nothing has to be rewritten. The op itself goes: a block

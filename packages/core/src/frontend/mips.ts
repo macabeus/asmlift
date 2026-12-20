@@ -25,7 +25,7 @@ import { constWord } from '../ir/bits';
 import { type Block, Fn, Op, Successor, Value, mkOp, mkValue } from '../ir/core';
 import { NEGATED_FCMP, NEGATED_ICMP, type Opcode } from '../ir/opcodes';
 import { type IrType, T, typeEquals, typeToString } from '../ir/types';
-import { type Prototypes, declaresVoidReturn, ownReturnWidth, wordsOf } from '../proto';
+import { type Prototypes, declaredWordSlots, declaresVoidReturn, ownReturnWidth, wordsOf } from '../proto';
 import type { ContextGlobals } from '../proto-context';
 import type { SymbolMap } from '../symbols';
 import { O32_REGISTER_ALIASES, type TargetDescription } from '../target';
@@ -112,7 +112,15 @@ import {
   scaledIndexIn,
 } from './jump-table';
 import { opaqueDest } from './opaque';
-import { pairWordsOf, registerPairs } from './register-pair';
+import {
+  type ArgumentPairing,
+  type PairNaming,
+  argumentSlotOf,
+  liftReadingArgumentPairs,
+  lowHalfHeldAtReturn,
+  nameablePair,
+  registerPairs,
+} from './register-pair';
 import {
   MIPS_FP_REG,
   O32_GPR_NAME,
@@ -1864,8 +1872,13 @@ export function lift(
   context?: ContextGlobals,
   options: LiftOptions = {},
 ): Fn {
-  return liftWithRelift(name, (oneObject) =>
-    liftOnce(name, asm, target, prototypes, asmData, symbols, context, oneObject, options),
+  return liftReadingArgumentPairs((argumentPairs, onArgumentPair) =>
+    liftWithRelift(name, (oneObject) =>
+      liftOnce(name, asm, target, prototypes, asmData, symbols, context, oneObject, options, {
+        argumentPairs,
+        onArgumentPair,
+      }),
+    ),
   );
 }
 
@@ -1879,6 +1892,7 @@ function liftOnce(
   context: ContextGlobals | undefined,
   oneObject: FrameRange | undefined,
   options: LiftOptions,
+  pairing: ArgumentPairing,
 ): Fn | FrameObjectRelift {
   // Two input dialects reach this frontend: `objdump -d` text (IDO/KMC — no compiler-emitted asm),
   // and Splat-disassembled `.s` (pmret-style N64 projects). Splat is normalised to the SAME
@@ -2640,6 +2654,8 @@ function liftOnce(
   // HIGH word first in each O32 pair (`TargetDescription.pairWords`). Function-scoped, as the
   // values are SSA-global: a return asks about the pair once every block is filled.
   const pairs = registerPairs<Instr>();
+  // the argument words the function's own declaration types as words, which no carry chain fuses
+  const ownWordSlots = declaredWordSlots(ownDeclarationOf(name, prototypes, options.contextOwnProto)?.proto, target);
   const widening = wideningProducts(blocks, preds);
   /** A widening product a branch's delay slot computed, read in the fall-through block `to`. */
   let carriedProduct: { to: number; state: { rs: Value; rt: Value; signed: boolean; wide?: Value } } | null = null;
@@ -2879,34 +2895,28 @@ function liftOnce(
     // WHICH HIGH WORD GOES WITH WHICH LOW ONE does not change the sum, only its spelling: the pairs
     // are taken in operand order, swapped where that is what makes a half meet its own whole
     // (`RegisterPairs.sameWhole`).
-    // WHETHER TWO WORDS ARE A 64-BIT VALUE THE LIFT CAN NAME: the halves of one value this lift
-    // already built, a word and its sign or zero extension, or two incoming argument words (which
-    // `fuseParamPairs` fuses into one parameter where the ABI lays them as one). Any other two
-    // words — loop-carried phis, two loads — fold to a `concat` nothing spells, and the word ops
-    // they stay as are exact, so the chain is not folded (snowboardkids2's `isqrt64` lifts so).
-    const defOf = (v: Value) => {
-      for (const blk of irBlocks) {
-        const op = blk.ops.find((o) => o.results[0] === v);
-        if (op !== undefined) {
-          return op;
+    // WHETHER TWO WORDS ARE A 64-BIT VALUE THE LIFT CAN NAME (`nameablePair`): a chain over any
+    // other two words stays the exact word ops it is (snowboardkids2's `isqrt64` lifts so, over loop
+    // phis).
+    const naming: PairNaming<Instr> = {
+      pairs,
+      defOf: (v) => {
+        for (const blk of irBlocks) {
+          const op = blk.ops.find((o) => o.results[0] === v);
+          if (op !== undefined) {
+            return op;
+          }
         }
-      }
-      return undefined;
+        return undefined;
+      },
+      argumentSlot: (v) =>
+        pairing.argumentPairs && preds[0].length === 0 && irBlocks[0].params.includes(v)
+          ? argumentSlotOf(target, ssa.paramReg.get(v))
+          : undefined,
+      wordSlots: ownWordSlots,
+      onArgumentPair: pairing.onArgumentPair,
     };
-    const pairable = (lo: Value, hi: Value): boolean => {
-      if (pairs.sameWhole(lo, hi) !== undefined) {
-        return true;
-      }
-      const def = defOf(hi);
-      if (def?.opcode === 'const' && def.attrs.value === 0) {
-        return true;
-      }
-      if (def?.opcode === 'shr_s' && def.operands[0] === lo && def.attrs.imm === 31) {
-        return true;
-      }
-      const entry = irBlocks[0].params;
-      return preds[0].length === 0 && entry.includes(lo) && entry.includes(hi);
-    };
+    const pairable = (lo: Value, hi: Value) => nameablePair(target, naming, lo, hi);
     const fold64 = (op: 'add' | 'sub', a: Value, b: Value, x: Value, y: Value): Value | undefined => {
       const irb = irBlocks[bi];
       const swap = op === 'add' && (pairs.sameWhole(a, y) !== undefined || pairs.sameWhole(b, x) !== undefined);
@@ -4584,11 +4594,7 @@ function liftOnce(
   // return and its refusal. The halves are SSA values, so the proof is about the value the machine
   // computed, wherever the scheduler put its instructions.
   for (const { ret, bi, whole, addr, mayPair } of pairReturns) {
-    const v1HoldsLowHalf = ssa.everyReachingDef(pairWordsOf(target).returnRegs[1], bi, (v) => {
-      const half = pairs.halfOf.get(v);
-      return half?.half === 'lo' && half.whole === whole;
-    });
-    if (v1HoldsLowHalf) {
+    if (lowHalfHeldAtReturn(target, pairs, ssa.everyReachingDef, bi, whole)) {
       ret.operands[0] = whole;
     } else if (mayPair) {
       pairReturnAt ??= addr;
@@ -4754,7 +4760,8 @@ function liftOnce(
     // materialize refuses before the audit reads the frame.
     refuseBeforeAudit: () => refuseEscapedFrameSums(name, irBlocks, frameSums),
     auditReadsSymbols: true,
-    // the facts this fill gathers: no word-return pair (`pairs: false`) and no compare record
+    // the facts this fill gathers: no word-return pair set (the v1 refusal is the asm rule
+    // `v1MayHoldLowWord`, not a value one) and no compare record
     deadReads: () => ({ discarded }),
     // Asked once everything else lifted, so a function that declines for another reason keeps that message.
     refuseLast: () =>

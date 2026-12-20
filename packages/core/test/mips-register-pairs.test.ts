@@ -154,12 +154,13 @@ describe('a 64-bit add or subtract over two register pairs', () => {
     expect(out).toContain('return a0 - a1;');
   });
 
-  test('halves of no one pair (`b:a - d:c` spelled across the slots) build a pair nothing renders, and decline', () => {
+  test('halves of no one pair (`b:a - d:c` spelled across the slots) stay words, and v1 keeps its refusal', () => {
     // `(a2 - a0) - (a1 <u a3)` is exactly the high word of `concat(a1, a2) - concat(a3, a0)`, a value
-    // no parameter pair holds: the structurer has no spelling for it and refuses loudly
+    // no parameter pair holds (`a2:a1` is no O32 pair): the chain stays words, and the v1 it writes
+    // for nothing is the low word of a return this does not decide
     expect(() =>
       src(['0:\tsltu\tt0,a1,a3', '4:\tsubu\tv1,a1,a3', '8:\tsubu\tv0,a2,a0', 'c:\tjr\tra', '10:\tsubu\tv0,v0,t0']),
-    ).toThrow(/no lowering for op 'concat'/);
+    ).toThrow(WIDE);
   });
 
   test('a word added to a pair: `x + (long long)a`', () => {
@@ -324,5 +325,64 @@ describe('a carry chain over words that are no nameable pair', () => {
     ]);
     expect(out).not.toContain('s64');
     expect(out).toContain(' - ');
+  });
+});
+
+// Two incoming words are one 64-bit parameter only in the ABI's order (O32: the high word in the
+// first register of an even pair), only where the function's own declaration does not type them as
+// two words, and only where nothing else reads either word alone.
+describe('argument words a carry chain reads as one parameter', () => {
+  const W4 = { f: { params: ['s32', 's32', 's32', 's32'], returns: 's32' } };
+  const lowFirst = [
+    '0:\taddu\tv1,a0,a2',
+    '4:\tsltu\tt0,v1,a2',
+    '8:\taddu\tv0,a1,a3',
+    'c:\tjr\tra',
+    '10:\taddu\tv0,v0,t0',
+  ];
+  const highFirst = [
+    '0:\taddu\tv1,a1,a3',
+    '4:\tsltu\tt0,v1,a3',
+    '8:\taddu\tv0,a0,a2',
+    'c:\tjr\tra',
+    '10:\taddu\tv0,v0,t0',
+  ];
+
+  test('the low word first is no O32 pair: the chain stays words', () => {
+    expect(src(lowFirst, W4)).toContain('return a1 + a3 + (a0 + a2 < a2);');
+  });
+
+  test('the high word first is one', () => {
+    expect(src(highFirst)).toBe('s64 f(s64 a0, s64 a1) {\n    return a0 + a1;\n}\n');
+  });
+
+  test('…but not where the own declaration types the four as words', () => {
+    expect(src(highFirst, W4)).toContain(
+      's32 f(s32 a0, s32 a1, s32 a2, u32 a3) {\n    return a0 + a2 + (a1 + a3 < a3);',
+    );
+  });
+
+  // gcc2.7.2kmc `glo = al - bl; return ah - bh - (al < bl);`: the low difference is stored before
+  // the high word folds, so `a1` and `a3` are words too, and no pair of them is a parameter
+  test('a low word also read as a word lifts the chain as words', () => {
+    const out = src(
+      [
+        '0:\tsubu\tv0,a1,a3',
+        '4:\tlui\tat,0x0',
+        '8:\tsw\tv0,0(at)',
+        'c:\tsubu\tv0,a0,a2',
+        '10:\tsltu\ta1,a1,a3',
+        '14:\tjr\tra',
+        '18:\tsubu\tv0,v0,a1',
+      ],
+      {},
+      MIPS_GCC,
+      [
+        [4, 'R_MIPS_HI16', 'glo'],
+        [8, 'R_MIPS_LO16', 'glo'],
+      ],
+    );
+    expect(out).not.toContain('s64');
+    expect(out).toContain('return a0 - a2 - (a1 < a3);');
   });
 });

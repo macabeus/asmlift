@@ -77,6 +77,24 @@ describe('the return width', () => {
   // r1 IS ASKED ABOUT, NEVER READ: this pair lands in r0:r3 and nothing defines r1, so a read of it
   // would mint a live-in — a second parameter the function does not have.
   const widenInR3 = ['\tasr\tr3, r0, #0x1f', '\tmov\tr2, #0x0', '\tadd\tr0, r0, r0', '\tadc\tr3, r2'];
+  // the twin of a declared 64-bit parameter left in halves: two words the own declaration types
+  // apart are not fused into one
+  test('a carry pair over words the own declaration types as words declines', () => {
+    const body = ['\tadd\tr0, r0, r2', '\tadc\tr1, r1, r3', '\tadd\tr0, r1, #0'];
+    expect(() =>
+      decompile('f', leaf(body), ARMV4T_AGBCC, {
+        prototypes: { f: { params: ['s32', 's32', 's32', 's32'], returns: 's32' } },
+      }),
+    ).toThrow(/declaration takes argument words 1 and 2 as two word parameters/);
+    // the context's own entry, which the candidate is compiled against, alike
+    expect(() =>
+      decompile('f', leaf(body), ARMV4T_AGBCC, {
+        ownContextProto: { params: ['s32', 's32', 's32', 's32'], returns: 's32' },
+      }),
+    ).toThrow(/declaration takes argument words 1 and 2 as two word parameters/);
+    expect(liftLeaf(body)).toMatch(/^s32 f\(s64 a0, s64 a1\)/);
+  });
+
   test('a pair whose high half is not in r1 gains no parameter', () => {
     expect(liftLeaf(widenInR3)).toMatch(/^s32 f\(s32 a0\) \{/);
   });

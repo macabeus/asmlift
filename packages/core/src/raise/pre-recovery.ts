@@ -13,7 +13,7 @@
 import { Block, Fn } from '../ir/core';
 import { simplifyTrivialPhis } from '../ir/simplify';
 import { NOT_FCMP_PATTERNS, applyPattern, dce } from '../pattern/engine';
-import { type FnProto, declaresVoidReturn } from '../proto';
+import { type FnProto, declaredWordSlots, declaresVoidReturn } from '../proto';
 import type { TargetDescription } from '../target';
 import { readDeclaredMembers } from './aggmembers';
 import { recognizeArrays } from './arrays';
@@ -200,11 +200,13 @@ export const PRE_RECOVERY_PASSES: PreRecoveryPass[] = [
   // above has just rewritten — and because a pair the rewrite refused is a pair this must not fuse
   // into a signature either.
   // It also refuses a declared 64-bit parameter the lift left in halves, which is the one place the
-  // fusion's answer is final (`refuseSplitWideParams`).
+  // fusion's answer is final (`refuseSplitWideParams`), and a pair of words the own declaration —
+  // stated, or the context's entry the candidate is compiled against — types as two words.
   {
     id: 'pairparams',
-    run: (fn, self, _opts, target) => {
-      const fused = fuseParamPairs(fn, pairAbiOf(target));
+    run: (fn, self, opts, target) => {
+      const abi = pairAbiOf(target);
+      const fused = abi !== undefined && fuseParamPairs(fn, abi, declaredWordSlots(self ?? opts.ownContext, target));
       refuseSplitWideParams(fn, self);
       return fused;
     },

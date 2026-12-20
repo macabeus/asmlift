@@ -6,6 +6,7 @@ import { describe, expect, test } from 'vitest';
 import { halvesInRegisterOrder, inPairOrder, registerPairs } from '../src/frontend/register-pair';
 import { mkOp, mkValue } from '../src/ir/core';
 import { T } from '../src/ir/types';
+import { declaredWordSlots } from '../src/proto';
 import { isArgumentPair, pairAbiOf } from '../src/raise/pairparams';
 import { ARMV4T_AGBCC, MIPS_GCC, MIPS_IDO, PPC_MWCC } from '../src/target';
 
@@ -58,5 +59,20 @@ describe('the shared pair record', () => {
     expect(p.fuseHalves(irb, lo, hi)).toBe(w);
     expect(p.sameWhole(hi, lo)).toBeUndefined();
     expect(p.fuseHalves(irb, hi, lo)).not.toBe(w);
+  });
+});
+
+describe('the argument words an own declaration types as words', () => {
+  test('a 64-bit parameter takes two words, at an even word where the ABI aligns it', () => {
+    expect([...declaredWordSlots({ params: ['s32', 's64', 's32'] }, MIPS_GCC)]).toEqual([0, 4]);
+    expect([...declaredWordSlots({ params: ['s32', 's64', 's32'] }, ARMV4T_AGBCC)]).toEqual([0, 3]);
+    expect([...declaredWordSlots({ params: ['int', 'unsigned', 'int', 'unsigned'] }, PPC_MWCC)]).toEqual([0, 1, 2, 3]);
+  });
+
+  test('a list that says nothing about words says none', () => {
+    expect(declaredWordSlots({ params: 4 }, MIPS_GCC).size).toBe(0);
+    expect(declaredWordSlots({ params: ['float', 's32'] }, MIPS_GCC).size).toBe(0);
+    expect(declaredWordSlots({ params: ['s32'], returns: 'struct S' }, MIPS_GCC).size).toBe(0);
+    expect(declaredWordSlots(undefined, MIPS_GCC).size).toBe(0);
   });
 });

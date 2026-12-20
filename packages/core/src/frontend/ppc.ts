@@ -61,6 +61,7 @@ import {
   type FnProto,
   type Prototypes,
   declaredWidth,
+  declaredWordSlots,
   declaresVoidReturn,
   floatingSpelling,
   isFloatingSpelling,
@@ -150,7 +151,15 @@ import {
 } from './jump-table';
 import { makeLocalStatics, readObjectLocalObject } from './local-object';
 import { opaqueDest } from './opaque';
-import { pairWordsOf, registerPairs } from './register-pair';
+import {
+  type ArgumentPairing,
+  type PairNaming,
+  argumentSlotOf,
+  liftReadingArgumentPairs,
+  lowHalfHeldAtReturn,
+  nameablePair,
+  registerPairs,
+} from './register-pair';
 import { classifyRelocSymbol, unspellableReason } from './reloc-symbol';
 import { type ArgSlots, incomingStackArgKey, mintArgSlotHoles, stackArgSlots, stackSlotKey } from './ssa';
 import { makeSsaBuilder, refuseSavedRegisterLeaks, registerLiveIns } from './ssa';
@@ -1606,8 +1615,13 @@ export function lift(
   context?: ContextGlobals,
   options: LiftOptions = {},
 ): Fn {
-  return liftWithRelift(name, (oneObject) =>
-    liftOnce(name, asm, target, prototypes, asmData, { symbols, context }, oneObject, options),
+  return liftReadingArgumentPairs((argumentPairs, onArgumentPair) =>
+    liftWithRelift(name, (oneObject) =>
+      liftOnce(name, asm, target, prototypes, asmData, { symbols, context }, oneObject, options, {
+        argumentPairs,
+        onArgumentPair,
+      }),
+    ),
   );
 }
 
@@ -1625,6 +1639,7 @@ function liftOnce(
     calleeBody,
     entryReadCalls,
   }: Pick<LiftOptions, 'contextOwnWords' | 'contextOwnProto' | 'calleeBody' | 'entryReadCalls'>,
+  pairing: ArgumentPairing,
 ): Fn | FrameObjectRelift {
   assertInputFormat('ppc', 'objdump', asm);
   const instrs = parseDisasm(sliceSymbol(asm, name)); // ONE function only — an absent symbol declines loud
@@ -2359,6 +2374,9 @@ function liftOnce(
   // the truth value to it.
   const truthDifferences: TruthDifference[] = [];
   const carrySource = new Map<Value, Value>();
+  // Each carry `L <u B` an `adde` left as words reads, to the low word `L` of the `addc` that set it
+  // (`computedPairHalf`): that read makes the high word, and is no reader of `L` as a word.
+  const carriedLows = new Map<Value, Value>();
   const truthPending = new Map<Value, { diff: Value; via: 'neg' | 'and1' }>();
   // Every load into the register the compiler discards an unused read into at a level that keeps a
   // plain one (`compilerBehaviors.discardsUnusedReadsInto`, frontend/dead-reads.ts `discarded`).
@@ -2466,6 +2484,25 @@ function liftOnce(
   // 64-BIT VALUES IN REGISTER PAIRS (frontend/register-pair.ts): the halves this lift projected, HIGH
   // word first in each pair (r3:r4). Function-scoped, as the values are SSA-global.
   const pairs = registerPairs<Instr>();
+  const naming: PairNaming<Instr> = {
+    pairs,
+    defOf: (v) => {
+      for (const blk of irBlocks) {
+        const op = blk.ops.find((o) => o.results[0] === v);
+        if (op !== undefined) {
+          return op;
+        }
+      }
+      return undefined;
+    },
+    argumentSlot: (v) =>
+      pairing.argumentPairs && preds[0].length === 0 && irBlocks[0].params.includes(v)
+        ? argumentSlotOf(target, paramReg.get(v))
+        : undefined,
+    // the argument words the function's own declaration types as words, which no carry chain fuses
+    wordSlots: declaredWordSlots(ownDeclarationOf(name, prototypes, contextOwnProto)?.proto, target),
+    onArgumentPair: pairing.onArgumentPair,
+  };
   /** The returns whose r3 holds the high half of a 64-bit value, judged once every block is filled. */
   const wideReturns: { op: Op; bi: number; whole: Value }[] = [];
   const fillBlock = (b: PpcBlock, bi: number) => {
@@ -2847,7 +2884,12 @@ function liftOnce(
     // go into the registers still holding what each word op left there. The carry chains below are
     // exact for any four words: `addc`/`adde` is `B:Y + A:X` bit for bit, `subfc`/`subfe` is
     // `B:Y - A:X`, so the fold holds wherever the scheduler put the two instructions in the block.
-    const fold64 = (op: 'add' | 'sub' | 'mul', lo1: Value, hi1: Value, lo2: Value, hi2: Value): Value => {
+    // Undefined where either pair is no value the lift can name (`nameablePair`): the chain then
+    // stays the exact word ops it is, as on MIPS.
+    const fold64 = (op: 'add' | 'sub', lo1: Value, hi1: Value, lo2: Value, hi2: Value): Value | undefined => {
+      if (!nameablePair(target, naming, lo1, hi1) || !nameablePair(target, naming, lo2, hi2)) {
+        return undefined;
+      }
       const irb = irBlocks[bi];
       const wide = mkValue(T.unk(64));
       ops.push(
@@ -4135,6 +4177,11 @@ function liftOnce(
             const signed = ux !== undefined && uy !== undefined;
             const [hx, hy] = signed ? [ux, uy] : [x, y];
             const wide = fold64('sub', o.b, hy, o.a, hx);
+            if (wide === undefined) {
+              // `~X + Y + CA`, exactly; the carry it sets out is not modelled (`CARRY_READERS`)
+              emitBin('add', d, binTmp('add', kit.tmp('not', [x]), y), readCarry(ins));
+              break;
+            }
             writeHalf(d, wide, 'hi');
             rewriteHeld(o.reg, o.low, wide, 'lo');
             if (signed || (ux === undefined && uy === undefined)) {
@@ -4183,8 +4230,15 @@ function liftOnce(
           if (carryOrigin?.op === 'add') {
             const o = carryOrigin;
             const wide = fold64('add', o.a, read(s), o.b, read(t));
-            writeHalf(d, wide, 'hi');
-            rewriteHeld(o.reg, o.low, wide, 'lo');
+            if (wide !== undefined) {
+              writeHalf(d, wide, 'hi');
+              rewriteHeld(o.reg, o.low, wide, 'lo');
+              break;
+            }
+            // the exact word ops, whose carry `L <u B` reads the low word only to make this high one
+            const c = readCarry(ins, true);
+            carriedLows.set(c, o.low);
+            emitBin('add', d, binTmp('add', read(s), read(t)), c);
             break;
           }
           emitBin('add', d, binTmp('add', read(s), read(t)), readCarry(ins, true));
@@ -4840,11 +4894,7 @@ function liftOnce(
   // half on EVERY path into the return, with no call destroying it since. Then the return is that
   // value, and r4 is no word computed for nothing (`computedPairHalf` is not asked of it).
   for (const { op, bi, whole } of wideReturns) {
-    const lowHeld = ssa.everyReachingDef(pairWordsOf(target).returnRegs[1], bi, (v) => {
-      const half = pairs.halfOf.get(v);
-      return half?.half === 'lo' && half.whole === whole;
-    });
-    if (lowHeld) {
+    if (lowHalfHeldAtReturn(target, pairs, ssa.everyReachingDef, bi, whole)) {
       const word = op.operands[0];
       op.operands[0] = whole;
       const at = pairReturns.findIndex((r) => r.word === word);
@@ -5009,6 +5059,7 @@ function liftOnce(
         : undefined,
       truthDifferences,
       (v) => compared.has(v) || readWithoutOp.has(v) || ssa.frameWrites.has(v),
+      carriedLows,
     );
   ssa.finish();
   // A copy of the condition register is no integer: only a one-bit extract in its own block reads
@@ -5138,7 +5189,10 @@ function liftOnce(
  *  unmodelled instruction is not asked: the `opaque` may read r4 without naming it, and it declines
  *  under its own name. A value r4 holds that the function did not compute — its entry value, the
  *  caller's `a` that `long long z(unsigned a) { return a; }` moves there — is not seen, and that
- *  word return still drops the low word. */
+ *  word return still drops the low word. `carriedLows` maps the carry an `adde` over words reads to
+ *  the `addc` low word it compares: that compare reads the low word to make the high one, so it is no
+ *  reader of it, and `long long f(long long *p, long long *q) { return *p + *q; }`, whose pairs are
+ *  loads the lift leaves as words, refuses rather than return its high word. */
 type PairReturn = { word: Value; high: ReadonlySet<Value> };
 /** A `subfc`/`subfic` difference (`diff`) whose carry a reader made a 0/1 truth value: `carry` is
  *  the `subfe rX,rY,rY` (CA - 1) or `addze` result, `truth` the `neg` or `clrlwi 31` over it. */
@@ -5149,6 +5203,7 @@ function computedPairHalf(
   entryWord: ((v: Value) => boolean) | undefined,
   truthDifferences: readonly TruthDifference[],
   exemptValue: (v: Value) => boolean,
+  carriedLows: ReadonlyMap<Value, Value>,
 ): boolean {
   if (returns.every((r) => r.high.size === 0) || blocks.some((b) => b.ops.some((o) => o.opcode === 'opaque'))) {
     return false;
@@ -5224,7 +5279,7 @@ function computedPairHalf(
   }
   while (work.length > 0) {
     const v = work.pop()!;
-    defOf.get(v)?.operands.forEach(mark);
+    defOf.get(v)?.operands.forEach((o) => (carriedLows.get(v) === o ? undefined : mark(o)));
     incoming.get(v)?.forEach(mark);
   }
   const seen = new Set<Value>();

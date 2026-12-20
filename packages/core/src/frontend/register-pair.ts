@@ -12,9 +12,11 @@
 // orders are both in use: agbcc's little-endian AAPCS puts the low word first (`r0:r1`), O32 MIPS
 // and the PowerPC EABI the high word first (`v0:v1`, `a0:a1`, `r3:r4`). `inPairOrder` is the one
 // place a register order becomes a half order, so a frontend never spells it twice.
-import { type Block, type Value, mkOp, mkValue } from '../ir/core';
+import { type Block, type Fn, type Op, type Value, mkOp, mkValue } from '../ir/core';
+import { deadOps } from '../ir/discipline';
 import { T } from '../ir/types';
 import type { TargetDescription } from '../target';
+import { stackArgIndex } from './ssa';
 
 /** One half of a 64-bit value this lift projected into a register. `at` is the instruction that
  *  put it there, where the frontend asks the machine about the register afterwards. */
@@ -86,4 +88,138 @@ export function halvesInRegisterOrder(
   target: Pick<TargetDescription, 'id' | 'pairWords'>,
 ): readonly ['lo' | 'hi', 'lo' | 'hi'] {
   return pairWordsOf(target).order === 'low-first' ? ['lo', 'hi'] : ['hi', 'lo'];
+}
+
+/** What a frontend knows about two words when it asks whether they are a 64-bit value its lift can
+ *  NAME (`nameablePair`). */
+export interface PairNaming<I = unknown> {
+  readonly pairs: RegisterPairs<I>;
+  /** the op this lift emitted to define `v`, where it emitted one */
+  defOf(v: Value): Op | undefined;
+  /** the argument slot (`argumentSlotOf`) an incoming parameter `v` arrived in; undefined for every
+   *  other value, a loop header's phi included, and for every value in a lift that admits no
+   *  argument pair (`ArgumentPairing`) */
+  argumentSlot(v: Value): number | undefined;
+  /** the slots the function's own declaration types as single words (proto.ts `declaredWordSlots`) */
+  readonly wordSlots: ReadonlySet<number>;
+  /** told each time two argument words are answered as one value (`liftReadingArgumentPairs`) */
+  onArgumentPair?(): void;
+}
+
+/** The ABI argument slot of the live-in register or incoming stack word `key` on `target`:
+ *  registers first, then the stack words (frontend/ssa.ts `stackArgSlots`). */
+export function argumentSlotOf(
+  target: Pick<TargetDescription, 'argRegs'>,
+  key: string | undefined,
+): number | undefined {
+  if (key === undefined) {
+    return undefined;
+  }
+  const k = stackArgIndex(key) ?? target.argRegs.indexOf(key);
+  return k >= 0 ? k : undefined;
+}
+
+/** WHETHER TWO WORDS ARE A 64-BIT VALUE THE LIFT CAN NAME, and so whether a carry chain over them
+ *  may fold into one 64-bit add or subtract. The halves of one value the lift already built; a word
+ *  and its sign or zero extension (a widen, which the structurer spells `(s64)x`); or the two
+ *  incoming argument words of ONE parameter, in the ABI's order (`pairWords`: big-endian O32 and
+ *  PowerPC pass the high word first) at a slot the ABI starts a pair at (`evenWordAlignedArgs`), and
+ *  that the function's own declaration does not type as two words — `raise/pairparams.ts`
+ *  `fuseParamPairs` turns that pair into the parameter.
+ *
+ *  ANY OTHER TWO WORDS — loop-carried phis, two loads, arguments in the wrong order — would fold to a
+ *  `concat` nothing spells, and a decline. The word ops a chain leaves when it is not folded are
+ *  exact (the carry of `A + B` is `(A + B) <u B`), so leaving them lifts the function as words. */
+export function nameablePair<I>(
+  target: Pick<TargetDescription, 'id' | 'pairWords' | 'evenWordAlignedArgs'>,
+  naming: PairNaming<I>,
+  lo: Value,
+  hi: Value,
+): boolean {
+  if (naming.pairs.sameWhole(lo, hi) !== undefined) {
+    return true;
+  }
+  const def = naming.defOf(hi);
+  if (def?.opcode === 'const' && def.attrs.value === 0) {
+    return true;
+  }
+  if (def?.opcode === 'shr_s' && def.operands[0] === lo && def.attrs.imm === 31) {
+    return true;
+  }
+  const [first, second] = pairWordsOf(target).order === 'low-first' ? [lo, hi] : [hi, lo];
+  const k = naming.argumentSlot(first);
+  const pair =
+    k !== undefined &&
+    (target.evenWordAlignedArgs !== true || k % 2 === 0) &&
+    naming.argumentSlot(second) === k + 1 &&
+    !naming.wordSlots.has(k) &&
+    !naming.wordSlots.has(k + 1);
+  if (pair) {
+    naming.onArgumentPair?.();
+  }
+  return pair;
+}
+
+/** Whether a live `concat` of two incoming argument words is left with either word ALSO read as a
+ *  word by a live op: a pair `raise/pairparams.ts` `fuseParamPairs` will not fuse (each half must be
+ *  read by nothing else), so the `concat` stays, and nothing spells it. */
+export function strandsArgumentWords(fn: Fn): boolean {
+  const entry = fn.blocks[0].params;
+  const dead = deadOps(fn.blocks);
+  const uses = new Map<Value, number>();
+  const bump = (v: Value) => uses.set(v, (uses.get(v) ?? 0) + 1);
+  const concats: Op[] = [];
+  for (const b of fn.blocks) {
+    for (const op of b.ops) {
+      if (dead.has(op)) {
+        continue;
+      }
+      op.operands.forEach(bump);
+      op.successors.forEach((s) => s.args.forEach(bump));
+      if (op.opcode === 'concat' && op.operands.every((v) => entry.includes(v))) {
+        concats.push(op);
+      }
+    }
+  }
+  return concats.some((op) => op.operands.some((v) => (uses.get(v) ?? 0) > 1));
+}
+
+/** Whether one lift may read two incoming argument words as one value, and what it tells when it
+ *  does (`liftReadingArgumentPairs`). */
+export interface ArgumentPairing {
+  readonly argumentPairs: boolean;
+  readonly onArgumentPair: () => void;
+}
+
+/** A LIFT THAT READS TWO ARGUMENT WORDS AS ONE 64-BIT VALUE ONLY WHERE THE PARAMETER IT MAKES IS ONE.
+ *  Whether two incoming words are only the halves of one parameter is known once every block is
+ *  read: snowboardkids2-style `glo = al - bl; return ah - bh - (al < bl);` folds the carry chain over
+ *  `a0:a1` and `a2:a3` and then stores the low difference it computed before the fold, so `a1` and
+ *  `a3` are words as well, and their `concat` is no parameter (`strandsArgumentWords`). Such a lift is
+ *  lifted once more with no argument pair admitted (`argumentPairs` false), and its chain stays the
+ *  exact word ops it is. Only a lift that admitted a pair (`onArgumentPair`) is asked. */
+export function liftReadingArgumentPairs(liftOnce: (argumentPairs: boolean, onArgumentPair: () => void) => Fn): Fn {
+  let admitted = false;
+  const fn = liftOnce(true, () => {
+    admitted = true;
+  });
+  return admitted && strandsArgumentWords(fn) ? liftOnce(false, () => undefined) : fn;
+}
+
+/** A 64-BIT RETURN IN THE PAIR'S TWO REGISTERS: where the first return register holds the high
+ *  half of `whole` (the read the return made), whether the second (`pairWords.returnRegs[1]`) holds
+ *  the same value's low half on EVERY path into block `bi`, with no call destroying it since. The
+ *  halves are SSA values, so this is about the value the machine computed, wherever the scheduler
+ *  put its instructions. Asked once every block is filled (frontend/ssa.ts `everyReachingDef`). */
+export function lowHalfHeldAtReturn<I>(
+  target: Pick<TargetDescription, 'id' | 'pairWords'>,
+  pairs: RegisterPairs<I>,
+  everyReachingDef: (reg: string, b: number, accept: (v: Value) => boolean) => boolean,
+  bi: number,
+  whole: Value,
+): boolean {
+  return everyReachingDef(pairWordsOf(target).returnRegs[1], bi, (v) => {
+    const half = pairs.halfOf.get(v);
+    return half?.half === 'lo' && half.whole === whole;
+  });
 }

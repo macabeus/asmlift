@@ -39,8 +39,35 @@ describe('a carry chain over two r3:r4 pairs', () => {
     expect(src(['subfc   r4,r6,r4', 'subfe   r3,r5,r3'])).toContain('return a0 - a1;');
   });
 
-  test('high words taken across the pairs are halves of no one value, and decline', () => {
-    expect(() => src(['addc    r4,r4,r5', 'adde    r3,r3,r6'])).toThrow(/no lowering for op 'concat'/);
+  // high words taken across the pairs are halves of no one value, so the chain stays words; then r4
+  // holds a low word only the carry read, which a word return would drop
+  test('high words taken across the pairs stay words, and a word return declines', () => {
+    expect(() => src(['addc    r4,r4,r5', 'adde    r3,r3,r6'])).toThrow(/r4 holds a value this function computed/);
+  });
+
+  test('words the own declaration types apart stay words', () => {
+    const out = src(['addc    r4,r4,r6', 'adde    r3,r3,r5'], {
+      f: { params: ['s32', 's32', 's32', 's32'], returns: 's32' },
+    });
+    expect(out).toContain('return a0 + a2 + (a1 + a3 < a3);');
+  });
+
+  // mwcc 2.4.2 -O4,p `long long acc(long long *p, long long *q) { return *p + *q; }`: four loaded
+  // words are no value the lift names, so the chain is words, exactly — and r4 is its low word
+  test('a chain over loaded words stays words', () => {
+    const body = ['lwz     r6,4(r3)', 'lwz     r5,4(r4)', 'lwz     r0,0(r4)', 'lwz     r3,0(r3)'];
+    expect(() => src([...body, 'addc    r4,r6,r5', 'adde    r3,r3,r0'])).toThrow(
+      /r4 holds a value this function computed/,
+    );
+    const stored = src([...body, 'addc    r4,r6,r5', 'adde    r3,r3,r0', 'stw     r3,0(r7)', 'stw     r4,4(r7)'], {
+      f: { params: ['s32 *', 's32 *', 's32', 's32', 's32 *'], returns: 'void' },
+    });
+    expect(stored).not.toContain('s64');
+    expect(stored).toContain('(v0 + v1 < v1)');
+    const borrowed = src([...body, 'subfc   r4,r5,r6', 'subfe   r3,r0,r3', 'stw     r3,0(r7)', 'stw     r4,4(r7)'], {
+      f: { params: ['s32 *', 's32 *', 's32', 's32', 's32 *'], returns: 'void' },
+    });
+    expect(borrowed).toContain('(v0 >= v1)');
   });
 });
 
@@ -60,15 +87,16 @@ describe('a 64-bit compare off the carry of a subtract', () => {
     ).toContain('return a0 < a1;');
   });
 
+  // a flipped word is no half of a parameter, so the subtract stays words, whose carry out is unmodelled
   test('one sign bit flipped is no compare of the pairs, and refuses at the reader', () => {
     expect(() =>
       src(['xoris   r7,r3,32768', 'subfc   r0,r6,r4', 'subfe   r3,r5,r7', 'subfe   r3,r7,r7', 'neg     r3,r3']),
-    ).toThrow(/one sign bit flipped/);
+    ).toThrow(/reads the carry bit \(XER\[CA\]\)/);
   });
 
   test('low words of one pair against high words of another decline', () => {
     expect(() => src(['subfc   r0,r6,r4', 'subfe   r3,r3,r5', 'subfe   r3,r5,r5', 'neg     r3,r3'])).toThrow(
-      /no lowering for op 'concat'/,
+      /reads the carry bit \(XER\[CA\]\)/,
     );
   });
 });
