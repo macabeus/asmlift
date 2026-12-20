@@ -5,11 +5,13 @@
 // bound read behind a pointer) to code the guarded `do-while` does not reach. The fixtures the trace
 // oracle can run (`irAgreement`: calls and parameters, no memory) are judged against their own IR,
 // as `structure()` returns them and as they ship after `readabilityRewrites`. The ones that read
-// memory are read as text. It reads a guard into a `br` preheader too, and leaves alone a guard that
-// is another test, a guard whose read an effect follows, a latch that takes params, and a
-// single-block self-loop (the guard fusion's). A loop it routes that `forPlanAt` then refuses (a
-// zero-trip exit value the `for` cannot leave) declines loud. Which compilers it is offered on is the
-// `top-test` token's target gate (`topTestedLoopsDiffer`): withheld on IDO.
+// memory are read as text. It reads a guard into a `br` preheader too, and a latch that takes the
+// copies of a join in the body, and leaves alone a guard that is another test, a guard whose read
+// an effect follows, and a single-block self-loop (the guard fusion's). A loop it routes that
+// `forPlanAt` then refuses (a zero-trip exit value the `for` cannot leave, a test reading a param
+// no step writes) stays the guarded `do-while` while every other loop keeps its `for`. Which
+// compilers it is offered on is the `top-test` token's target gate (`topTestedLoopsDiffer`):
+// withheld on IDO.
 import { expect, test } from 'vitest';
 
 import { cBackend } from '../src/backend/c';
@@ -19,7 +21,7 @@ import { without } from '../src/l3/gates';
 import { readabilityRewrites } from '../src/pipeline';
 import { PRE_STRUCTURE_FOLDS } from '../src/raise/pre-structure';
 import { recoverTypes } from '../src/raise/recover';
-import { FOR_PLAN_IV_GATES, StructureError, hasGuardedMultiBlockLoop, structure } from '../src/structure/structure';
+import { FOR_PLAN_IV_GATES, hasGuardedMultiBlockLoop, structure } from '../src/structure/structure';
 import { TrackedSettings } from '../src/structure/tracked-settings';
 import { ARMV4T_AGBCC, MIPS_GCC, MIPS_IDO, PPC_MWCC } from '../src/target';
 import { offeredOn } from '../src/variation-tokens';
@@ -89,17 +91,64 @@ test('the counter past the loop holds what the asm leaves on both ways out', () 
   expect(on.agreement.judged).toBe(SEEDS.length);
 });
 
-test('a zero-trip exit value the `for` cannot leave declines loud', () => {
-  // the guard hands the exit `a1`, which the counter's name does not hold when the loop never runs
+test('a zero-trip exit value the `for` cannot leave is read as the guarded do-while', () => {
+  // the guard hands the exit `a1`, which the counter's name does not hold when the loop never runs:
+  // `forPlanAt` refuses the `for`, and the loop is what the default reads
   const ir = paramBound({ exitArg: '%1' });
-  const fn = parse(ir);
-  verify(fn);
-  recoverTypes(fn);
-  expect(() => structure(fn, ON)).toThrow(StructureError);
-  // the default still lifts it, as the guarded do-while
-  const off = lifted(ir);
-  expect(off.src).toContain('do {');
-  expect(off.agreement.disagree).toBe(0);
+  const on = lifted(ir, ON);
+  expect(on.src).toBe(lifted(ir).src);
+  expect(on.src).toContain('do {');
+  expect(on.src).not.toContain('for (');
+  expect(on.agreement.disagree).toBe(0);
+  expect(on.shipped.disagree).toBe(0);
+});
+
+test('a loop the `for` refuses leaves every other loop its `for`', () => {
+  // `paramBound`'s loop, then the same loop whose guard hands the exit `a1` (no latch params)
+  const ir = `fn tw {
+^bb0(%0: s32, %1: s32):
+  %2: u32 = icmp_slt %0, %1
+  cond_br %2, ^bb1(%0), ^bb4()
+^bb1(%3: s32):
+  %4: s32 = call %3 {target="f"}
+  %5: s32 = const {value=0}
+  %6: u32 = icmp_eq %4, %5
+  cond_br %6, ^bb3(), ^bb2()
+^bb2():
+  %7: s32 = call %3 {target="k"}
+  br ^bb3()
+^bb3():
+  %8: s32 = const {value=1}
+  %9: s32 = add %3, %8
+  %10: u32 = icmp_slt %9, %1
+  cond_br %10, ^bb1(%9), ^bb4()
+^bb4():
+  %50: u32 = icmp_slt %0, %1
+  cond_br %50, ^bb5(%0), ^bb8(%1)
+^bb5(%51: s32):
+  %52: s32 = call %51 {target="f"}
+  %53: s32 = const {value=0}
+  %54: u32 = icmp_eq %52, %53
+  cond_br %54, ^bb7(), ^bb6()
+^bb6():
+  %55: s32 = call %51 {target="k"}
+  br ^bb7()
+^bb7():
+  %58: s32 = const {value=1}
+  %56: s32 = add %51, %58
+  %57: u32 = icmp_slt %56, %1
+  cond_br %57, ^bb5(%56), ^bb8(%56)
+^bb8(%60: s32):
+  %61: s32 = call %60 {target="post"}
+  ret
+}`;
+  const on = lifted(ir, ON);
+  expect(on.src.match(/for \(/g)).toHaveLength(1);
+  expect(on.src.match(/do \{/g)).toHaveLength(1);
+  expect(on.src.indexOf('for (')).toBeLessThan(on.src.indexOf('do {'));
+  expect(on.agreement.disagree).toBe(0);
+  expect(on.shipped.disagree).toBe(0);
+  expect(on.agreement.judged).toBe(SEEDS.length);
 });
 
 test('a guard that is another test keeps the `if` and the `do-while`, and nothing is offered', () => {
@@ -144,11 +193,176 @@ const latchJoin = `fn tl {
   ret %20
 }`;
 
-test('a latch that takes params (a join in the body) is not read as a `for`', () => {
-  const on = lifted(latchJoin, ON);
-  expect(on.offered).toBe(0);
-  expect(on.src).not.toContain('for (');
+/** sa3 `VramGetTotalAllocatedTiles`' loop: `for (i = 0; i < a1; i++) { if (f(i) != 0) { c += ..;
+ *  i += ..; } }`, the counter itself one of the latch's params */
+const latchJoinCounter = `fn tv {
+^bb0(%0: s32, %1: s32):
+  %2: s32 = const {value=0}
+  %3: u32 = icmp_slt %2, %1
+  cond_br %3, ^bb1(%2, %2), ^bb4(%2)
+^bb1(%10: s32, %11: s32):
+  %12: s32 = call %10 {target="f"}
+  %13: u32 = icmp_eq %12, %2
+  cond_br %13, ^bb3(%10, %11), ^bb2()
+^bb2():
+  %14: s32 = add %11, %12
+  %15: s32 = add %10, %12
+  br ^bb3(%15, %14)
+^bb3(%20: s32, %21: s32):
+  %22: s32 = const {value=1}
+  %23: s32 = add %20, %22
+  %24: u32 = icmp_slt %23, %1
+  cond_br %24, ^bb1(%23, %21), ^bb4(%21)
+^bb4(%30: s32):
+  ret %30
+}`;
+
+/** `latchJoin` whose sum the latch takes from three ways in, one through a block two arms share, so
+ *  the latch's param and the header's are two names (a second step of the update) */
+const latchJoinShared = `fn tq {
+^bb0(%0: s32, %1: s32):
+  %2: u32 = icmp_slt %0, %1
+  %40: s32 = const {value=0}
+  cond_br %2, ^bb1(%0, %40), ^bb6(%40)
+^bb1(%3: s32, %30: s32):
+  %4: s32 = call %3 {target="f"}
+  %5: s32 = const {value=0}
+  %6: u32 = icmp_eq %4, %5
+  cond_br %6, ^bb2(), ^bb5(%30)
+^bb2():
+  %7: s32 = call %4 {target="g"}
+  %31: s32 = add %30, %7
+  %8: u32 = icmp_eq %7, %5
+  cond_br %8, ^bb3(%31), ^bb5(%31)
+^bb5(%60: s32):
+  %33: s32 = call %60 {target="k"}
+  %34: s32 = add %60, %33
+  br ^bb3(%34)
+^bb3(%32: s32):
+  %18: s32 = const {value=1}
+  %9: s32 = add %3, %18
+  %10: u32 = icmp_slt %9, %1
+  cond_br %10, ^bb1(%9, %32), ^bb6(%32)
+^bb6(%20: s32):
+  ret %20
+}`;
+
+/** `latchJoin` whose arm is a loop of its own, its exit the outer latch */
+const latchJoinInner = `fn ti {
+^bb0(%0: s32, %1: s32):
+  %2: u32 = icmp_slt %0, %1
+  %40: s32 = const {value=0}
+  cond_br %2, ^bb1(%0, %40), ^bb6(%40)
+^bb1(%3: s32, %30: s32):
+  %4: s32 = call %3 {target="f"}
+  %5: s32 = const {value=0}
+  %6: u32 = icmp_eq %4, %5
+  cond_br %6, ^bb3(%30), ^bb2(%30)
+^bb2(%50: s32):
+  %51: s32 = call %50 {target="g"}
+  %52: s32 = add %50, %51
+  %53: u32 = icmp_slt %52, %4
+  cond_br %53, ^bb2(%52), ^bb3(%52)
+^bb3(%32: s32):
+  %18: s32 = const {value=1}
+  %9: s32 = add %3, %18
+  %10: u32 = icmp_slt %9, %1
+  cond_br %10, ^bb1(%9, %32), ^bb6(%32)
+^bb6(%20: s32):
+  ret %20
+}`;
+
+test('latch-join: a body that joins at the latch lifts as the `for`, its arms writing the copies', () => {
+  for (const ir of [latchJoin, latchJoinCounter, latchJoinShared, latchJoinInner]) {
+    const off = lifted(ir);
+    expect(off.offered).toBe(1);
+    expect(off.src).toContain('do {');
+    const on = lifted(ir, ON);
+    // the outer loop is the `for` (the inner fixture keeps its own `do-while`)
+    expect(on.src).toMatch(/for \(\w+ = \w+; \w+ < a1; /);
+    expect(on.agreement.disagree).toBe(0);
+    expect(on.shipped.disagree).toBe(0);
+    expect(on.agreement.judged).toBe(SEEDS.length);
+  }
+  // the counter's own init stays the `for`'s, after the sum's (the order agbcc builds apart)
+  expect(lifted(latchJoinCounter, ON).src).toMatch(/(\w+) = \w+;\n\s*for \((\w+) = \w+; \2 < a1; \2 = \2 \+ 1\) \{/);
+  // a latch param under a name of its own is a second step of the update
+  expect(lifted(latchJoinShared, ON).src).toMatch(/for \(\w+ = a0; \w+ < a1; \w+ = \w+, \w+ = \w+ \+ 1\)/);
+});
+
+test('latch-join: a latch test that reads a param no step writes stays the guarded `do-while`', () => {
+  // the guard `a0 < a1` reads the entry value; the latch tests what an arm handed it, not a step, so
+  // `forPlanAt` refuses the `for`, and the loop is read as it is without the option
+  const ir = `fn tp {
+^bb0(%0: s32, %1: s32):
+  %2: u32 = icmp_slt %0, %1
+  cond_br %2, ^bb1(%0), ^bb4()
+^bb1(%3: s32):
+  %4: s32 = call %3 {target="f"}
+  %5: s32 = const {value=0}
+  %6: u32 = icmp_eq %4, %5
+  cond_br %6, ^bb3(%3), ^bb2()
+^bb2():
+  %7: s32 = call %3 {target="k"}
+  br ^bb3(%7)
+^bb3(%9: s32):
+  %10: u32 = icmp_slt %9, %1
+  cond_br %10, ^bb1(%9), ^bb4()
+^bb4():
+  ret
+}`;
+  const off = lifted(ir);
+  expect(off.src).toContain('do {');
+  expect(off.agreement.disagree).toBe(0);
+  const on = lifted(ir, ON);
+  expect(on.src).toBe(off.src);
   expect(on.agreement.disagree).toBe(0);
+});
+
+test('latch-join: a join the `for` refuses leaves every other loop of the function its `for`', () => {
+  // `paramBound`'s loop, then `tp`'s: the first is read as its `for`, the second stays the guarded
+  // `do-while` rather than declining the whole structuring
+  const ir = `fn tw {
+^bb0(%0: s32, %1: s32):
+  %2: u32 = icmp_slt %0, %1
+  cond_br %2, ^bb1(%0), ^bb4()
+^bb1(%3: s32):
+  %4: s32 = call %3 {target="f"}
+  %5: s32 = const {value=0}
+  %6: u32 = icmp_eq %4, %5
+  cond_br %6, ^bb3(), ^bb2()
+^bb2():
+  %7: s32 = call %3 {target="k"}
+  br ^bb3()
+^bb3():
+  %8: s32 = const {value=1}
+  %9: s32 = add %3, %8
+  %10: u32 = icmp_slt %9, %1
+  cond_br %10, ^bb1(%9), ^bb4()
+^bb4():
+  %50: u32 = icmp_slt %0, %1
+  cond_br %50, ^bb5(%0), ^bb8()
+^bb5(%51: s32):
+  %52: s32 = call %51 {target="f"}
+  %53: s32 = const {value=0}
+  %54: u32 = icmp_eq %52, %53
+  cond_br %54, ^bb7(%51), ^bb6()
+^bb6():
+  %55: s32 = call %51 {target="k"}
+  br ^bb7(%55)
+^bb7(%56: s32):
+  %57: u32 = icmp_slt %56, %1
+  cond_br %57, ^bb5(%56), ^bb8()
+^bb8():
+  ret
+}`;
+  const on = lifted(ir, ON);
+  expect(on.src.match(/for \(/g)).toHaveLength(1);
+  expect(on.src.match(/do \{/g)).toHaveLength(1);
+  expect(on.src.indexOf('for (')).toBeLessThan(on.src.indexOf('do {'));
+  expect(on.agreement.disagree).toBe(0);
+  expect(on.shipped.disagree).toBe(0);
+  expect(on.agreement.judged).toBe(SEEDS.length);
 });
 
 test('a single-block self-loop is the guard fusion’s, not this reading’s', () => {
@@ -258,7 +472,10 @@ test('without latch-name-carried the latch reload of the bound is never written'
   };
   // with the names apart, the reload is the update's second step
   expect(run(false)).toMatch(/for \(\w+ = a1; \w+ < \w+; \w+ = \w+ \+ 1, \w+ = \*a0\)/);
-  expect(() => run(true)).toThrow(StructureError);
+  // with them merged, `forPlanAt` refuses the `for` and the loop is the guarded do-while
+  const merged = run(true);
+  expect(merged).not.toContain('for (');
+  expect(merged).toContain('do {');
   const dropped = run(true, { forPlanIvGates: without(FOR_PLAN_IV_GATES, 'latch-name-carried') });
   expect(dropped).toMatch(/for \(\w+ = a1; \w+ < \w+; \w+ = \w+ \+ 1\) \{/);
 });
@@ -346,8 +563,8 @@ test('/top-test is enumerated only where a multi-block loop has a guard and a bo
   // a chain of empty `br` latches, which the fold splices out one after another
   expect(gateOn(emptyLatchChain)).toBe(true);
   // a latch param is read as closed, whether unpre.ts retires it before the structurer (every
-  // in-edge hands one expression) or the structuring's `latch-params` refuses it (a join of the
-  // body's arms, sa3 VramGetTotalAllocatedTiles): the over-reading costs a setting the OFF witness skips
+  // in-edge hands one expression) or the structuring reads it as a name the arms write (a join of
+  // the body's arms, sa3 VramGetTotalAllocatedTiles, A JOIN AT THE LATCH)
   expect(gateOn(latchRecomputed)).toBe(true);
   expect(gateOn(latchJoin)).toBe(true);
   // a single-block self-loop is the guard fusion's

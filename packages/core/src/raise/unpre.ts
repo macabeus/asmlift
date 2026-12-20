@@ -77,10 +77,10 @@
 //    IDO computes a counted loop's loop-invariant bound `hi + 1` (`addiu v0,a1,1`) in the header
 //    and again in the delay slot of every arm's `b latch`, so the latch of `for (i = lo; i <= hi;
 //    i++) switch (..) { .. }` (`synthetic:sw_gotocase2:ido7.1`) takes `hi + 1` as a parameter every
-//    in-edge hands it. The parameter is spellable — a copy at the end of every arm — but the
-//    structurer reads a latch with a parameter as no `for` (`forPlanAt`'s `latch-params`), so the
-//    fold is what lets the `for` read the latch at all. It is a pre-structure fold on every
-//    toolchain, so it also folds a latch param no `for` reads: a `do`-`while` latch every arm hands
+//    in-edge hands it. The parameter is spellable — a copy at the end of every arm, the name the
+//    `for` reads a latch param by (structure.ts A JOIN AT THE LATCH) — and the fold spells it once,
+//    in the latch, as the measured reading below keeps. It is a pre-structure fold on
+//    every toolchain, so it also folds a latch param no `for` reads: a `do`-`while` latch every arm hands
 //    `p + 2` (KMC's `loop_elsebreak`) is spelled as the update `p = p + 2` rather than as a copy at
 //    the end of each arm. Over the synthetic tier the latch scope alone moves 16 cells, loses no
 //    match and turns no decline: closer on six (uninit_bits ido 13 -> 6, sw_loopret gcc2.7.2

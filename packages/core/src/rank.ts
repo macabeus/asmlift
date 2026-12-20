@@ -107,6 +107,7 @@ import {
   SIGNEDNESS,
   STACKED_SUBSETS,
   STRUCTURE_VARIATIONS,
+  type StackedCells,
   StackedMemberThrew,
   type StackedMemo,
   type StructureVariation,
@@ -695,6 +696,10 @@ export function enumerateCandidates(
   const backend = opts.backend ?? cBackend;
   /** The SHAPE READINGS this backend can spell (rank-variations.ts SHAPE_READINGS `needs`). */
   const shapeReadings = SHAPE_READINGS.filter((r) => r.needs === undefined || backend[r.needs]);
+  /** What the stacked members read of this compiler (rank-variations.ts `StackedCells`). */
+  const stackedCells: StackedCells = {
+    reassociatesConstantOperand: target.compilerBehaviors.reassociatesConstantOperand,
+  };
   /** Report a setting that THREW through `onEnumerationError`, as the variations it names (none for
    *  the function's own tree). */
   const reportThrow = (variations: readonly Variation[], e: unknown): void =>
@@ -1525,7 +1530,7 @@ export function enumerateCandidates(
             // A throw past applyStacked is reported under the fired set, the candidate's own name.
             let shapeVariations: readonly Variation[] = [];
             try {
-              const shaped = applyStacked(subset, alt, stackedMemo);
+              const shaped = applyStacked(subset, alt, stackedMemo, stackedCells);
               if (shaped !== null && firstFired(firedSets, shaped.variations)) {
                 shapeVariations = shaped.variations;
                 assertDerivedContracts(alt, shaped.out, minted());
@@ -1563,7 +1568,7 @@ export function enumerateCandidates(
       // the truthful variations need the pass to RUN first, so this bypasses respell's
       // variations-then-thunk shape: same try posture, variations from the fired members
       try {
-        const shaped = applyStacked(subset, sfn, stackedMemo);
+        const shaped = applyStacked(subset, sfn, stackedMemo, stackedCells);
         if (shaped !== null && firstFired(firedSets, shaped.variations)) {
           // the ONE call whose variations already name shapes — say so, rather than making `respell`
           // read them back out of the variations it was handed

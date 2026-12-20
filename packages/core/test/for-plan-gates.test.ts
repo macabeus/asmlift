@@ -211,16 +211,20 @@ test('without entry-test-differs a guard other than the test is dropped', () => 
   expect(r.agreement.disagree).toBeGreaterThan(0);
 });
 
-test('the heuristic and defensive rules admit nothing wrong when dropped on these fixtures', () => {
-  // `latch-params`: the latch's param is read by its update and so by the test of the updated IV,
-  // which `test-reads-body` refuses first
+test('a latch param every way in writes is a name the update reads, under `/for-continue` too', () => {
+  // A JOIN AT THE LATCH (structure.ts): each arm hands the latch the IV as `%50` on its way in, the
+  // update reads `%50`, and the `for` reads it by the name the arms write
   const lp = srFor()
     .replace('^bb11():', '^bb11(%50: s32):')
     .replace(/\^bb11\(\)/g, '^bb11(%5)')
     .replace('%36: s32 = add %5, %35', '%36: s32 = add %50, %35');
-  const tally = tallying(without(FOR_PLAN_GATES, 'latch-params'));
-  expect(() => lift(lp, { forPlanGates: tally.gates })).toThrow(LOOP_EXIT);
-  expect(tally.refusals().map(([id]) => id)).toContain('test-reads-body');
+  const r = lift(lp);
+  expect(r.src).toMatch(/for \(v0 = a0; a1 >= v0; v0 = v0 \+ 1\)/);
+  expect(r.agreement.judged).toBeGreaterThan(0);
+  expect(r.agreement.disagree).toBe(0);
+});
+
+test('the heuristic and defensive rules admit nothing wrong when dropped on these fixtures', () => {
   // `test-reads-body`: a test that reads the header's call `f(i)` has no value on entry, so the guard
   // is not that test there and `entry-test-differs` refuses it
   const tb = srFor({ test: '%37: u32 = icmp_slt %1, %7' }).replace(

@@ -749,6 +749,50 @@ describe('narrowRangeDeclarations', () => {
     expect(src).not.toContain('(u8)');
   });
 
+  // sa3 VramGetTotalAllocatedTiles as the lift prints it: a skip `i = (u16)(a0[i] + (i + 65535))`
+  // and a count, each written through a `u16` cast
+  const skip = (x: Expr = { k: 'index', base: a0, idx: v0, width: 2, signed: false }): SFn => {
+    const k: Expr = { k: 'const', value: 65535 };
+    const v1: Expr = { k: 'var', name: 'v1' };
+    return {
+      name: 'f',
+      params: [
+        { name: 'a0', type: T.ptr(T.u(16)) },
+        { name: 'a1', type: T.s(32) },
+      ],
+      locals: [
+        { name: 'v0', type: T.s(32) },
+        { name: 'v1', type: T.s(32) },
+      ],
+      retType: T.s(32),
+      body: [
+        { k: 'assign', name: 'v1', value: { k: 'const', value: 0 } },
+        { k: 'assign', name: 'v0', value: { k: 'const', value: 0 } },
+        { k: 'assign', name: 'v1', value: cast(16, false, { k: 'bin', op: '+', l: v1, r: x }) },
+        {
+          k: 'assign',
+          name: 'v0',
+          value: cast(16, false, { k: 'bin', op: '+', l: x, r: { k: 'bin', op: '+', l: v0, r: k } }),
+        },
+        { k: 'return', value: v1 },
+      ],
+    };
+  };
+  const GCC = { reassociatesConstantOperand: 'evaluation-order' } as const;
+
+  it("keeps the machine's association of a narrowed sum on a compiler whose folder re-associates it", () => {
+    // agbcc builds the u16 spelling `X + K + i` as the s32 one's `(u16)(X + (i + K))`
+    const src = cBackend.emit(narrowRangeDeclarations(skip(), GCC)!);
+    expect(src).toContain('u16 v0;');
+    expect(src).toContain('v0 = a0[v0] + 65535 + v0;');
+    // a compiler that builds each spelling as written (mwcc, IDO) keeps it
+    expect(cBackend.emit(narrowRangeDeclarations(skip())!)).toContain('v0 = a0[v0] + (v0 + 65535);');
+    // a wide `X` builds the printed sum unswapped on agbcc
+    const wide = cBackend.emit(narrowRangeDeclarations(skip({ k: 'var', name: 'a1' }), GCC)!);
+    expect(wide).toContain('u16 v0;');
+    expect(wide).toContain('v0 = a1 + (v0 + 65535);');
+  });
+
   it('leaves a local /narrow-read also takes to /narrow-read in a candidate holding both', () => {
     const both = applyStacked(
       STACKED_VARIATIONS.filter((x) => x.name === 'narrow-read' || x.name === 'narrow-range'),

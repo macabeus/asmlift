@@ -88,10 +88,14 @@ describe('every gate reference resolves', () => {
   });
 
   // A direct `compilerBehaviors` read would be a gate the registry does not hold, so the drawer's
-  // target line would stop being what enumeration does. The one read allowed is the span `nearbase`
-  // computes with, which its entry gates as well.
-  test('enumeration reads no compiler behavior directly but the span it computes with', () => {
-    expect([...new Set(ENUMERATION.match(/\bcompilerBehaviors\.\w+/g))]).toEqual(['compilerBehaviors.nearBaseSpan']);
+  // target line would stop being what enumeration does. The reads allowed are the span `nearbase`
+  // computes with, which its entry gates as well, and the folder's re-association `/narrow-range`
+  // spells a narrowed sum by (`StackedCells`), which offers nothing and withholds nothing.
+  test('enumeration reads no compiler behavior directly but the values its variations compute with', () => {
+    expect([...new Set(ENUMERATION.match(/\bcompilerBehaviors\.\w+/g))].sort()).toEqual([
+      'compilerBehaviors.nearBaseSpan',
+      'compilerBehaviors.reassociatesConstantOperand',
+    ]);
   });
 
   test("a hoist's table is among its variation's tables, and a hoist table is named only by its variation", () => {

@@ -429,11 +429,12 @@ function guardAndPreheaderOf(
  *  shared lift is taken before `PRE_STRUCTURE_FOLDS` (raise/pre-structure.ts), and the gate models
  *  one fold of them: a latch that is a chain of empty `br`s is read as `foldEmptyLatches`
  *  (raise/latch.ts) leaves it, the block ahead of the chain testing and the back edge carrying the
- *  last `br`'s arguments. A latch parameter, which unpre's recomputes may retire, is read as closed,
- *  and the rest of `forShapeOf` and `FOR_PLAN_GATES` is asked by the structuring. It is no exact
- *  model of the other folds: one that gave a loop a guard or a bottom test the shared lift does not
- *  show would leave it unread here, and no OFF witness reports the loss, since rank.ts installs one
- *  only on an admitted variation. `top-test.test.ts` runs the folds ahead of the structurer on its
+ *  last `br`'s arguments. A latch parameter, which unpre's recomputes may retire or the reading
+ *  takes as a name the body's arms write (A JOIN AT THE LATCH), is read as closed, and the rest of
+ *  `forShapeOf` and `FOR_PLAN_GATES` is asked by the structuring. It is no exact model of the other
+ *  folds: one that gave a loop a guard or a bottom test the shared lift does not show would leave it
+ *  unread here, and no OFF witness reports the loss, since rank.ts installs one only on an admitted
+ *  variation. `top-test.test.ts` runs the folds ahead of the structurer on its
  *  fixtures and checks the gate admits every loop offered there. */
 export function hasGuardedMultiBlockLoop(fn: Fn): boolean {
   const dom = dominators(fn);
@@ -493,8 +494,8 @@ export function hasGuardedMultiBlockLoop(fn: Fn): boolean {
     }
     const cond = lterm.operands[0];
     // a latch param is read as closed: the pre-structure folds may retire it (raise/unpre.ts
-    // recomputes it in the latch from what its in-edges read), and one they keep is refused by the
-    // structuring's `latch-params`, an over-reading in the safe direction
+    // recomputes it in the latch from what its in-edges read), and one they keep is a name the
+    // body's arms write (A JOIN AT THE LATCH, at `readsAsTopTested`)
     const latchParams = new Set<Value>(latch.params);
     const closedBlockOf: BlockOf = (v) => (latchParams.has(v) ? undefined : blockOf(v));
     return (
@@ -563,7 +564,14 @@ const REPEATED_EFFECT = new Set(['call', 'opaque']);
 
 // The commutative, associative ops gcc 2.x's fold-const re-associates around a constant operand
 // (`associate:`, reached from MULT, BIT_AND, BIT_IOR and BIT_XOR; lowerDef `constantOperandProduct`).
-// PLUS/MINUS reach it too, and are not here: their sums are spelled by their own rules.
+// PLUS/MINUS reach it too, and are not here. KNOWN GAP: the default prints a sum as the machine
+// built it, and on agbcc `int f(int x, int i) { return x + (i + 5); }` builds `(x + 5) + i`, whose
+// printed spelling builds `x + (i + 5)`: the lift of either source is the other's object. Whether
+// the folder swaps a sum depends on the operand types the final tree declares, which lowerDef does
+// not see: under a narrowing store, `X + (i + K)` of a 32-bit `i` builds as written and of a narrow
+// `i` swapped. `/narrow-range` spells the one sum whose types it declares itself (l3/narrowdecl.ts
+// `keepAddendAssociation`); a rule over every candidate's declared types is the redesign, a
+// default-print change.
 const REASSOCIATED_OPS: ReadonlySet<string> = new Set(['mul', 'and', 'or', 'xor']);
 
 /** A CANDIDATE SPELLING MUST NEVER UNLOCK A FUNCTION THE PRIMARY DECLINES. `varName` is not only
@@ -985,6 +993,9 @@ function structureLadder(
 ): SFn {
   let refused: { error: StructureError; held: (() => void)[] } | undefined;
   let caseExit: CaseExitRanking = { asked: new Set(), met: new Set() };
+  // the guarded loops routed to their `for` (`topTestedLoops`) that `forPlanAt` refused, read as the
+  // guarded `do-while` on every run after the one that met them
+  const refusedTopTested = new Set<Block>();
   const attempt = (
     loopTailCopy: LoopTailCopyRanking,
     pastExit: PastExitRanking,
@@ -1024,6 +1035,7 @@ function structureLadder(
         reading,
         caseExit,
         heads,
+        refusedTopTested,
       );
       held.forEach((f) => f());
       return sfn;
@@ -1120,21 +1132,34 @@ function structureLadder(
     }
     return sfn;
   };
-  let sfn = jumpRanked();
   // the case-exit rungs (`CASE_EXIT_RUNGS`), each asked once every run before it declined and the
   // last one met an exit it spells; those runs read every switch at least as far, so where they
   // decline too, theirs is the refusal that stands
-  for (const [n, rung] of CASE_EXIT_RUNGS.entries()) {
-    if (
-      sfn === null &&
-      caseExit.met.has(rung) &&
-      (rung === 'flags' || ((reading.copies || !reading.asked) && hooks.joinFollows !== true)) &&
-      hooks.exitRungs !== false
-    ) {
-      refused = undefined;
-      caseExit = { asked: new Set(CASE_EXIT_RUNGS.slice(0, n + 1)), met: new Set() };
-      sfn = jumpRanked();
+  const caseExitRanked = (): SFn | null => {
+    let sfn = jumpRanked();
+    for (const [n, rung] of CASE_EXIT_RUNGS.entries()) {
+      if (
+        sfn === null &&
+        caseExit.met.has(rung) &&
+        (rung === 'flags' || ((reading.copies || !reading.asked) && hooks.joinFollows !== true)) &&
+        hooks.exitRungs !== false
+      ) {
+        refused = undefined;
+        caseExit = { asked: new Set(CASE_EXIT_RUNGS.slice(0, n + 1)), met: new Set() };
+        sfn = jumpRanked();
+      }
     }
+    return sfn;
+  };
+  // the whole ladder, made again while its runs meet a routed guarded loop `forPlanAt` refuses that
+  // the runs before them did not (`topTestedLoops`): that loop is then the guarded `do-while`, and
+  // every other loop keeps its reading
+  let sfn = caseExitRanked();
+  for (let asked = 0; sfn === null && refusedTopTested.size !== asked;) {
+    asked = refusedTopTested.size;
+    refused = undefined;
+    caseExit = { asked: new Set(), met: new Set() };
+    sfn = caseExitRanked();
   }
   if (sfn !== null) {
     return sfn;
@@ -1187,6 +1212,7 @@ function structureRanked(
   reading: JoinReading,
   caseExit: CaseExitRanking,
   heads: HeadsRanking,
+  refusedTopTested: Set<Block>,
 ): SFn {
   const {
     returnsVoid = false,
@@ -2313,7 +2339,16 @@ function structureRanked(
     const effectFree = (o: Op): boolean => !effectful(o) && !orderSensitive(o) && !qualified(o);
     const traps = (o: Op): boolean => opSig(o.opcode)?.traps === true;
     const backArgs = new Set<Value>(back.args);
-    const loop = { defs, blockOf: valueBlock, body: fl.body, header: h, latch };
+    // a latch param is a name the body's arms write on their way into the latch, so the update and
+    // the test read it as they read a header param (A JOIN AT THE LATCH, at `readsAsTopTested`)
+    const latchParamSet = new Set<Value>(latch.params);
+    const loop = {
+      defs,
+      blockOf: (v: Value) => (latchParamSet.has(v) ? undefined : valueBlock(v)),
+      body: fl.body,
+      header: h,
+      latch,
+    };
     const closed = (v: Value): boolean => readsOnlyLatchAndHeader(v, loop, backArgs);
     const cond = lterm.operands[0];
     const preOps = pre?.ops.slice(0, -1) ?? [];
@@ -2333,9 +2368,6 @@ function structureRanked(
       },
       get preheaderAnchored() {
         return preOps.some(anchored);
-      },
-      get latchParams() {
-        return latch.params.length > 0;
       },
       get latchEffect() {
         return latchOps.some((o) => effectful(o) || qualified(o));
@@ -2370,10 +2402,26 @@ function structureRanked(
   // test read on the entry values (`sameAtEntry`, a load read through only where the guard reads it
   // with no effect after it, or the latch does). Every other rule of the `for` (the latch's purity,
   // the test and update read only from the latch, the header's params and the outside, the exit
-  // copies on both edges the test leaves by) is `forPlanAt`'s, asked when the loop is emitted; a
-  // loop routed here that it refuses declines the structuring loud (`topTestedLoops`), never
-  // falling back to a `while (1)` with the guard kept. Single-block self-loops are the guard
-  // fusion's (`loops`), and are not asked.
+  // copies on both edges the test leaves by) is `forPlanAt`'s, asked when the loop is emitted. A
+  // loop routed here that it refuses (a zero-trip exit value the `for` cannot leave, a test reading
+  // a param no step writes) does not decline the structuring: `structureLadder` makes its runs again
+  // with that loop out of `topTestedLoops` (`refusedTopTested`), read as the guarded `do-while` it is
+  // without the option, so every other loop of the function keeps its `for`; never a `while (1)`
+  // with the guard kept. Single-block self-loops are the guard fusion's (`loops`), and are not asked.
+  //
+  // A JOIN AT THE LATCH. A body whose arms join at the latch (`if (a[i]) { c += a[i]; i += ..; }
+  // i++;`) hands the latch the join's copies as params. Every `for` reading admits them
+  // (`forPlanCandidate`), whichever route asked for it (this one, `/for-continue`, a `while (1)` a
+  // jump table declined in): the latch is never rendered, but the body is structured up to it, so
+  // each arm writes the copies on its way in (ahead of its `continue;` where it leaves early), the
+  // latch's params are names that hold their values when the update runs, and the update and the
+  // test read them by those names as they read the header's params (a param under a name of its own
+  // is one more step of the update, A SECOND COUNTER). The guard is still the test on the entry
+  // values, and the exit copies on both edges are still `forPlanAt`'s to check; one it refuses read
+  // here is the guarded `do-while`, as above. agbcc builds sa3 `VramGetTotalAllocatedTiles`' `for`
+  // with the bound reread in its test 4 objdump lines closer than the guarded `do-while`;
+  // `latch-join` fixtures in top-test.test.ts run the trace oracle on the arm, nested-arm,
+  // second-name and inner-loop joins, and for-plan-gates.test.ts on a join read under `/for-continue`.
   const topTestedLoops = new Map<Block, Block>();
   const readsAsTopTested = (nl: NaturalLoop, latch: Block, exit: Block): boolean => {
     if (nl.selfLoop || nl.forwardPreds.length !== 1) {
@@ -2611,7 +2659,7 @@ function structureRanked(
       reading();
     };
     // a self-loop has no edge out but its exit, so `plain` is never null for a guarded one
-    if (topTested && readGuardedLoopsAsFor) {
+    if (topTested && readGuardedLoopsAsFor && !refusedTopTested.has(h)) {
       topTestedLoops.set(h, exit);
     } else if (copiesEffect && (shared || loopTailCopy.last)) {
       retCopyingReadings.set(h, commit);
@@ -9390,6 +9438,8 @@ function structureRanked(
   const emitForever = (fl: ForeverLoopInfo, stop: Block | null, asFor?: ForPlan): Stmt[] => {
     // a guarded loop routed here to be read as its `for` (`topTestedLoops`) that `forPlanAt` refused
     if (asFor === undefined && topTestedLoops.has(fl.header)) {
+      // is the guarded `do-while` instead, on the runs `structureLadder` makes after this one
+      refusedTopTested.add(fl.header);
       throw new StructureError(
         `cannot structure '${fn.name}': the guarded loop at block #${fn.blocks.indexOf(fl.header)} ` +
           'is read as a `for` its guard and latch do not spell',
