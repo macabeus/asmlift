@@ -2501,9 +2501,7 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       "gcc 2.x's folder (agbcc, gcc 2.7.2, KMC) re-associates a sum with a constant term once its variable term is narrow, " +
       'so a narrowed `i = a[i] + (i + K)` is spelled `a[i] + K + i`, the sum the machine holds.',
     offeredWhen: {
-      when:
-        'A 32-bit local in no memory, not `v++`-written, every write one narrow type or bounded inside one by induction, ' +
-        "and not a write-side member's.",
+      when: "A 32-bit local in no memory, not `v++`-written, every write in one narrow type, and not a write-side member's.",
       decidedBy: { symbol: 'narrowRangeDeclarations', file: l3('narrowdecl') },
     },
     example: {
