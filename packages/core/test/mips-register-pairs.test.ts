@@ -65,3 +65,103 @@ describe('a widening product returned in v0:v1', () => {
     );
   });
 });
+
+// THE CARRY CHAIN: O32 adds two pairs in words, the carry out of the low words compared back
+// (`sltu C,L,B`) and added into the high ones; a subtract takes the borrow `sltu C,A,B` first.
+describe('a 64-bit add or subtract over two register pairs', () => {
+  test('gcc2.7.2kmc `lladd`: the carry added last', () => {
+    const out = src([
+      '0:\taddu\tv1,a1,a3',
+      '4:\tsltu\tt0,v1,a3',
+      '8:\taddu\tv0,a0,a2',
+      'c:\tjr\tra',
+      '10:\taddu\tv0,v0,t0',
+    ]);
+    expect(out).toContain('s64 f(s64 a0, s64 a1)');
+    expect(out).toContain('return a0 + a1;');
+  });
+
+  test('ido7.1 `lladd`: the carry added first', () => {
+    const out = src(
+      [
+        '0:\taddu\tv1,a1,a3',
+        '4:\tsltu\tat,v1,a3',
+        '8:\taddu\tv0,at,a0',
+        'c:\taddu\tv0,v0,a2',
+        '10:\tjr\tra',
+        '14:\tnop',
+      ],
+      {},
+      MIPS_IDO,
+    );
+    expect(out).toContain('return a0 + a1;');
+  });
+
+  test('gcc2.7.2kmc `llsub`: the borrow before the low word', () => {
+    const out = src([
+      '0:\tsltu\tt0,a1,a3',
+      '4:\tsubu\tv1,a1,a3',
+      '8:\tsubu\tv0,a0,a2',
+      'c:\tjr\tra',
+      '10:\tsubu\tv0,v0,t0',
+    ]);
+    expect(out).toContain('return a0 - a1;');
+  });
+
+  test('ido7.1 `llsub`: the low word last, in the delay slot', () => {
+    const out = src(
+      ['0:\tsltu\tat,a1,a3', '4:\tsubu\tv0,a0,a2', '8:\tsubu\tv0,v0,at', 'c:\tjr\tra', '10:\tsubu\tv1,a1,a3'],
+      {},
+      MIPS_IDO,
+    );
+    expect(out).toContain('return a0 - a1;');
+  });
+
+  test('halves of no one pair (`b:a - d:c` spelled across the slots) build a pair nothing renders, and decline', () => {
+    // `(a2 - a0) - (a1 <u a3)` is exactly the high word of `concat(a1, a2) - concat(a3, a0)`, a value
+    // no parameter pair holds: the structurer has no spelling for it and refuses loudly
+    expect(() =>
+      src(['0:\tsltu\tt0,a1,a3', '4:\tsubu\tv1,a1,a3', '8:\tsubu\tv0,a2,a0', 'c:\tjr\tra', '10:\tsubu\tv0,v0,t0']),
+    ).toThrow(/no lowering for op 'concat'/);
+  });
+
+  test('a word added to a pair: `x + (long long)a`', () => {
+    const out = src([
+      '0:\tsra\tv0,a0,0x1f',
+      '4:\taddu\tv1,a3,a0',
+      '8:\tsltu\tt6,v1,a0',
+      'c:\taddu\tv0,a2,v0',
+      '10:\tjr\tra',
+      '14:\taddu\tv0,v0,t6',
+    ]);
+    expect(out).toContain('return a2 + (s64)a0;');
+  });
+
+  test('a sum of two widened squares (KMC fixed-point distance)', () => {
+    const out = src([
+      '0:\tmult\ta0,a0',
+      '4:\tmfhi\tt0',
+      '8:\tmflo\tt1',
+      'c:\tmult\ta1,a1',
+      '10:\tmfhi\tv0',
+      '14:\tmflo\tv1',
+      '18:\taddu\tv1,v1,t1',
+      '1c:\tsltu\tt2,v1,t1',
+      '20:\taddu\tv0,v0,t0',
+      '24:\tjr\tra',
+      '28:\taddu\tv0,v0,t2',
+    ]);
+    expect(out).toContain('return (s64)a1 * (s64)a1 + (s64)a0 * (s64)a0;');
+  });
+
+  test('a sum compared against something else is no carry, and v1 is scratch', () => {
+    const out = src([
+      '0:\taddu\tv1,a1,a3',
+      '4:\tsltu\tt0,v1,a2',
+      '8:\taddu\tv0,a0,a2',
+      'c:\tjr\tra',
+      '10:\taddu\tv0,v0,t0',
+    ]);
+    expect(out).not.toMatch(/s64/);
+  });
+});

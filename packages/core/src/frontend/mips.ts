@@ -2631,6 +2631,13 @@ function liftOnce(
    *  (`v1HoldsLowHalf` below): `mayPair` says the asm rule `v1MayHoldLowWord` refuses the word
    *  return where the pair is not proven. */
   const pairReturns: { ret: Op; bi: number; whole: Value; addr: number; mayPair: boolean }[] = [];
+  /** Each word `addu`/`subu` this lift emitted, by its value: operands, the register it was written
+   *  to, and its block — what a carry chain asks of a low word (`carryChain`). */
+  const wordSums = new Map<Value, { op: 'add' | 'sub'; x: Value; y: Value; reg: string; bi: number }>();
+  /** Each `sltu` this lift emitted, by its value: what it compared, and its block. */
+  const unsignedLess = new Map<Value, { x: Value; y: Value; bi: number }>();
+  /** The high words of a 64-bit subtract seen before their low word (`carryChain`). */
+  const pendingBorrows: { h: Value; reg: string; a: Value; b: Value; x: Value; y: Value; bi: number }[] = [];
   // The frame offset each `laddr` this lift emitted names, and the deferred `sp + index` sums
   // (`emitLaddr`, `materialize`) — function-scoped, since a register holding one crosses blocks.
   const laddrAt = new Map<Value, number>();
@@ -2834,6 +2841,111 @@ function liftOnce(
       ops.push(mkOp(opc, { operands: [lhs, rhs], results: [v] }));
       write(d, v);
       cmpDef.set(v, { opcode: opc, lhs, rhs });
+      return v;
+    };
+    // A 64-BIT ADD OR SUBTRACT OVER TWO REGISTER PAIRS, which O32 spells in words: the low words
+    // added (`addu L,A,B`), the carry out of them compared back (`sltu C,L,B`), and the high words
+    // added with it (`addu H,X,Y; addu H,H,C`, or IDO's `addu H,C,X; addu H,H,Y`); a subtract
+    // takes the borrow first (`sltu C,A,B`) and subtracts it from the high difference
+    // (`subu H,X,Y; subu H,H,C`), its low word `subu L,A,B` anywhere in the block.
+    //
+    // EXACT FOR ANY FOUR WORDS, which is what makes the fold safe: the carry of `A + B` is
+    // `(A + B) <u B`, and the borrow of `A - B` is `A <u B`, so `H:L` IS
+    // `concat(A, X) ± concat(B, Y)` whatever the words hold and wherever the scheduler put them.
+    // The fold builds that value and writes its halves into the registers still holding `H` and `L`;
+    // the word ops it replaces are left for DCE. Refused (the words stay words) unless every piece
+    // is in one block, the subtract's low word is there too, and the high side adds or subtracts
+    // two words besides the carry — `X + C` alone is a constant's or a widen's high word, which this
+    // does not model.
+    //
+    // WHICH HIGH WORD GOES WITH WHICH LOW ONE does not change the sum, only its spelling: the pairs
+    // are taken in operand order, swapped where that is what makes a half meet its own whole
+    // (`RegisterPairs.sameWhole`).
+    const fold64 = (op: 'add' | 'sub', a: Value, b: Value, x: Value, y: Value) => {
+      const irb = irBlocks[bi];
+      const swap = op === 'add' && (pairs.sameWhole(a, y) !== undefined || pairs.sameWhole(b, x) !== undefined);
+      const [hx, hy] = swap ? [y, x] : [x, y];
+      const wide = mkValue(T.unk(64));
+      ops.push(mkOp(op, { operands: [pairs.fuseHalves(irb, a, hx), pairs.fuseHalves(irb, b, hy)], results: [wide] }));
+      return wide;
+    };
+    // Write `half` of `wide` into `reg` where `reg` still holds `was` in this block.
+    const rewriteHeld = (reg: string, was: Value, wide: Value, half: 'lo' | 'hi', ins: Instr) => {
+      if (readVar(reg, bi) === was) {
+        write(reg, pairs.projectHalf(irBlocks[bi], wide, half, ins));
+      }
+    };
+    const here = <T extends { bi: number }>(r: T | undefined): T | undefined => (r?.bi === bi ? r : undefined);
+    /** `addu d,x,y` as the high word of a 64-bit add, where it is one: true once written. */
+    const carryAdd = (ins: Instr, d: string, x: Value, y: Value): boolean => {
+      // the carry `sltu C,L,B` of a low sum `L = A + B` in this block
+      const carryOf = (c: Value) => {
+        const lt = here(unsignedLess.get(c));
+        const low = lt && here(wordSums.get(lt.x));
+        return low?.op === 'add' && (low.x === lt!.y || low.y === lt!.y) ? { low: lt!.x, ...low } : undefined;
+      };
+      const twoWords = (v: Value) => {
+        const t = here(wordSums.get(v));
+        return t?.op === 'add' ? t : undefined;
+      };
+      let found: { c: NonNullable<ReturnType<typeof carryOf>>; hx: Value; hy: Value } | undefined;
+      for (const [c, o] of [
+        [x, y],
+        [y, x],
+      ] as const) {
+        const carry = carryOf(c);
+        const t = twoWords(o);
+        if (carry && t) {
+          found = { c: carry, hx: t.x, hy: t.y }; // H = (X + Y) + C
+          break;
+        }
+        // H = (C + X) + Y
+        const inner = twoWords(c);
+        const innerCarry = inner && (carryOf(inner.x) ?? carryOf(inner.y));
+        if (inner && innerCarry) {
+          found = { c: innerCarry, hx: carryOf(inner.x) ? inner.y : inner.x, hy: o };
+          break;
+        }
+      }
+      if (found === undefined) {
+        return false;
+      }
+      const wide = fold64('add', found.c.x, found.c.y, found.hx, found.hy);
+      write(d, pairs.projectHalf(irBlocks[bi], wide, 'hi', ins));
+      rewriteHeld(found.c.reg, found.c.low, wide, 'lo', ins);
+      return true;
+    };
+    /** `subu d,x,y` as either word of a 64-bit subtract: true once written. */
+    const borrowSub = (ins: Instr, d: string, x: Value, y: Value): boolean => {
+      const borrow = here(unsignedLess.get(y));
+      const diff = here(wordSums.get(x));
+      if (borrow && diff?.op === 'sub') {
+        // the high word `H = (X - Y) - (A <u B)`: its low word `A - B` already in this block, or later
+        const low = [...wordSums].find(
+          ([, w]) => w.bi === bi && w.op === 'sub' && w.x === borrow.x && w.y === borrow.y,
+        );
+        const h = emitBin('sub', d, x, y);
+        if (low === undefined) {
+          pendingBorrows.push({ h, reg: d, a: borrow.x, b: borrow.y, x: diff.x, y: diff.y, bi });
+          return true;
+        }
+        const wide = fold64('sub', borrow.x, borrow.y, diff.x, diff.y);
+        rewriteHeld(d, h, wide, 'hi', ins);
+        rewriteHeld(low[1].reg, low[0], wide, 'lo', ins);
+        return true;
+      }
+      // the low word `A - B` of a high word seen earlier in this block
+      const at = pendingBorrows.findIndex((p) => p.bi === bi && p.a === x && p.b === y);
+      if (at < 0) {
+        return false;
+      }
+      const [p] = pendingBorrows.splice(at, 1);
+      const l = emitBin('sub', d, x, y);
+      wordSums.set(l, { op: 'sub', x, y, reg: d, bi });
+      const wide = fold64('sub', p.a, p.b, p.x, p.y);
+      rewriteHeld(p.reg, p.h, wide, 'hi', ins);
+      rewriteHeld(d, l, wide, 'lo', ins);
+      return true;
     };
 
     // Where a refusal about ONE INSTRUCTION starts, spelled as frontend/ppc.ts spells it — the
@@ -3038,13 +3150,20 @@ function liftOnce(
             write(d, v);
             break;
           }
-          emitBin('add', d, read(s), read(t));
+          const [x, y] = [read(s), read(t)];
+          if (!carryAdd(ins, d, x, y)) {
+            wordSums.set(emitBin('add', d, x, y), { op: 'add', x, y, reg: d, bi });
+          }
           break;
         }
         case 'subu':
-        case 'sub':
-          emitBin('sub', d, read(s), read(t));
+        case 'sub': {
+          const [x, y] = [read(s), read(t)];
+          if (!borrowSub(ins, d, x, y)) {
+            wordSums.set(emitBin('sub', d, x, y), { op: 'sub', x, y, reg: d, bi });
+          }
           break;
+        }
         case 'mul':
           emitBin('mul', d, read(s), read(t));
           break; // MIPS32 3-operand: rd = rs*rt
@@ -3183,9 +3302,11 @@ function liftOnce(
         case 'slti':
           emitCmp('icmp_slt', d, read(s), constVal(imm(ins, t)));
           break;
-        case 'sltu':
-          emitCmp('icmp_ult', d, read(s), read(t));
+        case 'sltu': {
+          const [x, y] = [read(s), read(t)];
+          unsignedLess.set(emitCmp('icmp_ult', d, x, y), { x, y, bi });
           break;
+        }
         case 'sltiu':
           emitCmp('icmp_ult', d, read(s), constVal(imm(ins, t)));
           break;

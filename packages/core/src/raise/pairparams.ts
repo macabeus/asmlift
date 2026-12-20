@@ -90,11 +90,14 @@ export function fuseParamPairs(fn: Fn, abi: PairAbi = LOW_FIRST): boolean {
     return false;
   }
   const uses = useCounts(fn);
+  // The slots as the ABI laid them out, before any pair was fused: a fused pair takes two slots'
+  // place in one parameter, and the slot of every pair after it is still its word.
+  const slots = [...entry.params];
   let changed = false;
   for (const b of fn.blocks) {
     for (let i = 0; i < b.ops.length; i++) {
       const op: Op = b.ops[i];
-      if (!isArgumentPair(entry.params, op, (v) => uses.get(v) ?? 0, abi)) {
+      if (!isArgumentPair(slots, op, (v) => uses.get(v) ?? 0, abi)) {
         continue;
       }
       // The pair takes its first slot's position, which is its position in the ABI order the
