@@ -509,6 +509,10 @@ packages/core/            @asmlift/core — the pipeline
                           split across two instructions (`%hi`/`%lo`, `@ha`/`@l`): it pairs the
                           halves BY SSA VALUE and refuses every path that would leave the
                           link-time placeholder standing for the symbol
+                          register-pair.ts is the part of a 64-bit value in two registers no ISA
+                          changes: which word each `lo32`/`hi32` projects, which pairs a carry
+                          chain may fold (`nameablePair`) and the pair-return proof; the order
+                          is the target's (`TargetDescription.pairWords`)
   src/ir/                 the IR substrate: types, ops, printer/parser, verifier, and the CFG
                           analyses raise/ and structure/ both read: natural-loop discovery
                           (loops.ts) and entry-state equality of a loop test (entry.ts)
