@@ -6899,7 +6899,7 @@ function thumbPairs({
   const refuseContextWordReturn = (bi: number): never => {
     throw new FrontendUnsupportedError(
       `cannot lift '${name}': the return in '${asmBlocks[bi].label}' holds halves of a 64-bit pair this lift ` +
-        "built, and only the context's own entry declares a word return, which would drop the high half",
+        "built, and only the context's own entry declares a word return, which would drop its other word",
     );
   };
   // The returns `wideReturn` answered null for — the value in the return register, and whether the
