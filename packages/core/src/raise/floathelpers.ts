@@ -190,8 +190,9 @@ export function recognizeFloatHelpers(fn: Fn, target: TargetDescription, self?: 
         return d === undefined ? returnedArgument(o, calls) : (calls.has(d) && sidesOf(d).result) || declaredSingle(d);
       }),
     );
-  // A `concat` of the same two slots in the same order as `d`: the frontend builds one afresh at each
-  // call it hands the pair to, so `g(x); g(x)` reads one parameter through two of them.
+  // A `concat` of the same two slots in the same order as `d`: a frontend may build one afresh at
+  // each call it hands the pair to, so `g(x); g(x)` reads one parameter through two of them (one that
+  // fuses through frontend/register-pair.ts `registerPairs` builds a pair of entry words once).
   const samePair = (u: Op | null, d: Op): u is Op =>
     u?.opcode === 'concat' && u.operands[0] === d.operands[0] && u.operands[1] === d.operands[1];
   // The argument slot itself, or the pair of them `isArgumentPair` names, read by nothing but

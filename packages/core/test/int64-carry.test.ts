@@ -23,6 +23,27 @@ describe('a carry pair is one 64-bit operation', () => {
     expect(lift('lladd')).toBe('s64 lladd(s64 a0, s64 a1) {\n    return a0 + a1;\n}\n');
   });
 
+  // agbcc `long long f(long long a) { return a + a; }` and `(a + b) + a`: a parameter read by two
+  // operands, or two chains, is the one `concat` of its words the entry block holds
+  // (frontend/register-pair.ts), so its words are read once and fuse into one parameter
+  test('a parameter pair read twice is one parameter', () => {
+    expect(liftLeaf(['\tadd\tr0, r0, r0', '\tadc\tr1, r1, r1'])).toBe('s64 f(s64 a0) {\n    return a0 + a0;\n}\n');
+    const twice = liftLeaf(
+      [
+        '\tpush\t{r4, r5, lr}',
+        '\tadd\tr5, r1, #0',
+        '\tadd\tr4, r0, #0',
+        '\tadd\tr0, r0, r2',
+        '\tadc\tr1, r1, r3',
+        '\tadd\tr0, r0, r4',
+        '\tadc\tr1, r1, r5',
+      ],
+      ['\tpop\t{r4, r5}', '\tpop\t{r2}', '\tbx\tr2'],
+    );
+    expect(twice).toContain('s64 f(s64 a0, s64 a1)');
+    expect(twice).toContain('return a0 + a1 + a0;');
+  });
+
   test('sub + sbc over two parameter pairs', () => {
     expect(lift('llsub')).toBe('s64 llsub(s64 a0, s64 a1) {\n    return a0 - a1;\n}\n');
   });

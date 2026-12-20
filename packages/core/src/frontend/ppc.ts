@@ -2488,7 +2488,7 @@ function liftOnce(
   const literalReads: { site: string; address: Value }[] = [];
   // 64-BIT VALUES IN REGISTER PAIRS (frontend/register-pair.ts): the halves this lift projected, HIGH
   // word first in each pair (r3:r4). Function-scoped, as the values are SSA-global.
-  const pairs = registerPairs<Instr>();
+  const pairs = registerPairs<Instr>(() => irBlocks[0]);
   const naming: PairNaming<Instr> = {
     pairs,
     defOf: (v) => {

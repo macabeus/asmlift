@@ -768,7 +768,10 @@ the wrong order — would fold to a `concat` nothing spells; left alone, the wor
 the function lifts as words (snowboardkids2's `isqrt64`). Whether two argument words are ONLY the
 halves of one parameter is known after the whole body is read: one also read as a word (a low
 difference stored before the high word folds) is no half `pairparams` fuses, so such a lift is read
-once more with no argument pair admitted (`liftReadingArgumentPairs`).
+once more with no argument pair admitted (`liftReadingArgumentPairs`). A parameter the body reads
+in two operations (`(a + b) + a`, `a + a`) is still one value: the two argument words are fused once,
+into a `concat` the entry block holds, and every fold reuses it (`registerPairs`), so each word has
+the one reader `pairparams` asks for.
 
 **PowerPC's carry is read as a compare, not as a 64-bit add.** `frontend/ppc.ts` keeps XER[CA] per
 block as the 0/1 compare its writer leaves — `subfc rD,rA,rB` is `rB >=u rA` and `subfic rD,rA,K`

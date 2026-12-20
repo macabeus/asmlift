@@ -127,6 +127,24 @@ describe('a 64-bit add or subtract over two register pairs', () => {
     expect(out).toContain('return a0 + a1;');
   });
 
+  // gcc2.7.2kmc `long long f(long long a, long long b) { long long s = a + b; return s + a; }`: both
+  // chains read `a`'s words, and fold over the one `concat` of them the entry block holds
+  test('a parameter pair two chains read is one parameter', () => {
+    const out = src([
+      '0:\taddu\tv1,a1,a3',
+      '4:\tsltu\tt0,v1,a3',
+      '8:\taddu\tv0,a0,a2',
+      'c:\taddu\tv0,v0,t0',
+      '10:\taddu\tv1,v1,a1',
+      '14:\tsltu\ta2,v1,a1',
+      '18:\taddu\tv0,v0,a0',
+      '1c:\tjr\tra',
+      '20:\taddu\tv0,v0,a2',
+    ]);
+    expect(out).toContain('s64 f(s64 a0, s64 a1)');
+    expect(out).toContain('return a0 + a1 + a0;');
+  });
+
   test('ido7.1 `lladd`: the carry added first', () => {
     const out = src(
       [

@@ -39,6 +39,32 @@ describe('a carry chain over two r3:r4 pairs', () => {
     expect(src(['subfc   r4,r6,r4', 'subfe   r3,r5,r3'])).toContain('return a0 - a1;');
   });
 
+  // a parameter is one value however often the body reads it: mwcc 2.4.2 `long long f(long long a,
+  // long long b) { long long s = a + b; return s + a; }` reads `a`'s words in both chains, and both
+  // folds take the one `concat` of them the entry block holds (frontend/register-pair.ts)
+  test('a parameter pair two chains read is one parameter', () => {
+    const out = src(['addc    r6,r4,r6', 'adde    r0,r3,r5', 'addc    r4,r4,r6', 'adde    r3,r3,r0']);
+    expect(out).toContain('s64 f(s64 a0, s64 a1)');
+    expect(out).toContain('return a0 + (a0 + a1);');
+    expect(src(['addc    r4,r4,r4', 'adde    r3,r3,r3'])).toContain('return a0 + a0;');
+  });
+
+  test('…read in two blocks, from the concat the entry block holds', () => {
+    const out = src([
+      'cmpwi   r7,0',
+      'beq     14 <f+0x14>',
+      'addc    r4,r4,r6',
+      'adde    r3,r3,r5',
+      'blr',
+      'subfc   r4,r6,r4',
+      'subfe   r3,r5,r3',
+      'blr',
+    ]);
+    expect(out).toContain('s64 f(s64 a0, s64 a1, s32 a2)');
+    expect(out).toContain('a0 + a1');
+    expect(out).toContain('a0 - a1');
+  });
+
   // high words taken across the pairs are halves of no one value, so the chain stays words; then r4
   // holds a low word only the carry read, which a word return would drop
   test('high words taken across the pairs stay words, and a word return declines', () => {

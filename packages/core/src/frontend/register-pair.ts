@@ -14,6 +14,7 @@
 // place a register order becomes a half order, so a frontend never spells it twice.
 import { type Block, type Fn, type Op, type Value, mkOp, mkValue } from '../ir/core';
 import { deadOps } from '../ir/discipline';
+import { opSig } from '../ir/opcodes';
 import { T } from '../ir/types';
 import type { TargetDescription } from '../target';
 import { stackArgIndex } from './ssa';
@@ -32,13 +33,19 @@ export interface RegisterPairs<I = unknown> {
   /** `lo32`/`hi32` of `whole`, recorded as that half */
   projectHalf(irb: Block, whole: Value, half: 'lo' | 'hi', at?: I): Value;
   /** the 64-bit value whose halves are `lo` and `hi`: the value itself where both are its own
-   *  projections, otherwise a `concat` */
+   *  projections, otherwise a `concat` — ONE per pair of incoming words (`registerPairs`) */
   fuseHalves(irb: Block, lo: Value, hi: Value): Value;
   /** the value both halves were projected from, where `lo` is its low half and `hi` its high one */
   sameWhole(lo: Value, hi: Value): Value | undefined;
 }
 
-export function registerPairs<I>(): RegisterPairs<I> {
+/** `entry` is the lift's entry block, where given: a pair of its parameters (two incoming words) is
+ *  fused ONCE, there, and every fold that reads the pair again reuses that `concat`. A parameter is
+ *  one value however often the body reads it, and `raise/pairparams.ts` `fuseParamPairs` takes a
+ *  pair only where each word has one reader — two `concat`s of the same words, one per fold, would
+ *  give each word two, so `long long f(long long a, long long b) { return (a + b) + a; }` would be no
+ *  parameter pair and decline. The entry block dominates every use, wherever the first fold was. */
+export function registerPairs<I>(entry?: () => Block): RegisterPairs<I> {
   const halfOf = new Map<Value, PairHalf<I>>();
   const projectHalf = (irb: Block, whole: Value, half: 'lo' | 'hi', at?: I): Value => {
     const v = mkValue(T.unk(32));
@@ -56,10 +63,30 @@ export function registerPairs<I>(): RegisterPairs<I> {
     if (whole !== undefined) {
       return whole; // `concat(lo32(v), hi32(v))` IS v
     }
+    const e = entry?.();
+    if (e === undefined || !e.params.includes(lo) || !e.params.includes(hi)) {
+      const v = mkValue(T.unk(64));
+      irb.ops.push(mkOp('concat', { operands: [lo, hi], results: [v] }));
+      return v;
+    }
+    const known = incoming.get(lo)?.get(hi);
+    if (known !== undefined) {
+      return known;
+    }
     const v = mkValue(T.unk(64));
-    irb.ops.push(mkOp('concat', { operands: [lo, hi], results: [v] }));
+    const op = mkOp('concat', { operands: [lo, hi], results: [v] });
+    // in the block being filled, at its end; in a filled entry block, ahead of its terminator
+    const last = e.ops[e.ops.length - 1];
+    if (e !== irb && last !== undefined && opSig(last.opcode)?.terminator) {
+      e.ops.splice(e.ops.length - 1, 0, op);
+    } else {
+      e.ops.push(op);
+    }
+    incoming.set(lo, new Map([...(incoming.get(lo) ?? []), [hi, v]]));
     return v;
   };
+  // the one `concat` of each pair of entry parameters, by its low word and then its high one
+  const incoming = new Map<Value, Map<Value, Value>>();
   return { halfOf, projectHalf, fuseHalves, sameWhole };
 }
 

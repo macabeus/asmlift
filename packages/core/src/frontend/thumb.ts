@@ -6846,7 +6846,7 @@ function thumbPairs({
   // the pair in registers (frontend/register-pair.ts). The instruction is what `wideReturn` walks
   // forward from, since half of the question it asks is about the machine rather than about the
   // value graph.
-  const { halfOf, projectHalf, fuseHalves } = registerPairs<Instr>();
+  const { halfOf, projectHalf, fuseHalves } = registerPairs<Instr>(() => ssa.irBlocks[0]);
   // the pair's second return register, which holds the high half (`pairWords`: r0:r1, low first)
   const highReg = pairWordsOf(target).returnRegs[1];
   /** The 64-bit value a `ret` is really returning, or null. The return register has to hold the LOW

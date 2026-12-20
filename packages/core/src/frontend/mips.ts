@@ -2660,7 +2660,7 @@ function liftOnce(
   // 64-BIT VALUES IN REGISTER PAIRS (frontend/register-pair.ts): the halves this lift projected,
   // HIGH word first in each O32 pair (`TargetDescription.pairWords`). Function-scoped, as the
   // values are SSA-global: a return asks about the pair once every block is filled.
-  const pairs = registerPairs<Instr>();
+  const pairs = registerPairs<Instr>(() => irBlocks[0]);
   // the argument words the function's own declaration types as words, which no carry chain fuses
   const ownWordSlots = declaredWordSlots(ownDeclarationOf(name, prototypes, options.contextOwnProto)?.proto, target);
   const widening = wideningProducts(blocks, preds);
