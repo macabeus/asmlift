@@ -1973,29 +1973,28 @@ function structureRanked(
     // the loop reads them and nothing about it needs a statement position of its own — with a
     // single in-edge and a plain `br` into the header, so the guard's branch is still the only
     // decision. Anything else keeps the unguarded do-while recovery.
-    // The preheader claim is limited to loops whose header→exit edge carries NO args: with
-    // nothing riding the exit, the fusion site's exit-copy obligations (staleExit, the sink) are
-    // vacuous. The condition and zero-trip hazards stay live there, so redirecting a loop from
-    // the do-while path yields the new shape or a LOUD decline — never silent wrong C.
-    const exitCarriesNothing = (successorTo(b, exit)?.args ?? []).length === 0;
-    const preheader =
-      direct || !exitCarriesNothing
-        ? undefined
-        : (preds.get(b) ?? []).find((P) => {
-            const pt = P.ops[P.ops.length - 1];
-            return (
-              P !== b &&
-              pt?.opcode === 'br' &&
-              P.params.length === 0 &&
-              P.ops.every((o) => !effectful(o) && !materialize.has(o)) &&
-              // at least one def the LOOP BODY reads — the loop-invariant-motion shape this claim
-              // exists for. A block that only computes the init args is the do-while path's
-              // ordinary entry chain, and that path's sink machinery handles it better.
-              P.ops.some((o) => o.results.some((r) => (useSitesOf.get(r) ?? []).some((site) => site.blk === b))) &&
-              (preds.get(P) ?? []).length === 1 &&
-              isGuardShapedPred(preds.get(P)![0], P, exit)
-            );
-          });
+    // A value riding the header→exit edge is the fusion site's to prove like the direct guard's
+    // (staleExit, the sink, the zero-trip reads), read off the GUARD's exit edge and the
+    // preheader's init edge. Where the fused form is not proven or one of those hazards refuses
+    // it, the fusion site hands the loop back to the do-while reading it had before (`handBack`),
+    // so a loop carrying a value out gains the fused shape or keeps its old one.
+    const preheader = direct
+      ? undefined
+      : (preds.get(b) ?? []).find((P) => {
+          const pt = P.ops[P.ops.length - 1];
+          return (
+            P !== b &&
+            pt?.opcode === 'br' &&
+            P.params.length === 0 &&
+            P.ops.every((o) => !effectful(o) && !materialize.has(o)) &&
+            // at least one def the LOOP BODY reads — the loop-invariant-motion shape this claim
+            // exists for. A block that only computes the init args is the do-while path's
+            // ordinary entry chain, and that path's sink machinery handles it better.
+            P.ops.some((o) => o.results.some((r) => (useSitesOf.get(r) ?? []).some((site) => site.blk === b))) &&
+            (preds.get(P) ?? []).length === 1 &&
+            isGuardShapedPred(preds.get(P)![0], P, exit)
+          );
+        });
     if (!direct && !preheader) {
       continue;
     }
@@ -7511,7 +7510,17 @@ function structureRanked(
         // pre-update read, the exit-copy sink, the pre-update homes. Asked only where emitWhile
         // declines, so a guarded loop that structures here keeps its spelling. IDO's stolen-slot
         // latch reaches it (`strlen1`: `if (*s) do { t = s[1]; n++; s++; } while (t);`).
-        const handBack = (): boolean => !fused && keptGuardDoWhiles.has(li.header);
+        //
+        // A PURE PREHEADER WHOSE LOOP CARRIES A VALUE OUT is claimed for its FUSED form alone: that
+        // is what the claim adds (agbcc's table-driven checksum, its table address parked between
+        // the guard and the loop, its accumulator riding the exit to the return). Every other
+        // outcome — an unproven guard, or a fused form one of the hazards below refuses — hands the
+        // loop back to the do-while reading it had before the claim reached it.
+        const preheaderCarries = li.preheader !== undefined && hexitArgs.length > 0;
+        const handBack = (): boolean => (!fused || preheaderCarries) && keptGuardDoWhiles.has(li.header);
+        if (preheaderCarries && !fused && handBack()) {
+          break;
+        }
         // A pre-update exit copy is repairable rather than fatal: emitted INSIDE the body, ahead of
         // the update, it captures the value the exit edge carries rather than the updated one.
         // Its post-loop copy is then dropped, so the ZERO-TRIP path needs the guard→exit edge as a
@@ -7675,36 +7684,6 @@ function structureRanked(
             );
           }
         }
-        out.push(...seed); // zero-trip value for the sunk copies
-        out.push(...inits); // loop-variable initialisation
-        if (fused) {
-          // THE GUARD'S READS RUN AS THE LOOP'S FIRST TEST. Fusing deletes the guard's test, and the
-          // proof above (`guardProven`) makes the `while`'s first evaluation the one that replaces
-          // it, so each pinned read that test made is still made. The effect contract is handed the
-          // test as the kept form below renders it (its `gcond`, before the negation, which reads
-          // nothing new), and keys its reads as it keys every other render (l3/ast.ts `FusedGuard`).
-          // Rendering it here writes nothing the tree keeps but a gap's reason in strict mode, which
-          // is put back, since the fused form never prints the test. A test the kept form could not
-          // render (a stale zero-trip read) is no credit, which leaves the contract to refuse.
-          if (loopStmt.k === 'while') {
-            const gaps = strictGaps.length;
-            try {
-              loopStmt.fusedGuard = { site: fn.blocks.indexOf(b), test: exprWith(gsub)(term.operands[0]) };
-            } catch (err) {
-              if (!(err instanceof StructureError)) {
-                throw err;
-              }
-            }
-            strictGaps.length = gaps;
-          }
-          out.push(loopStmt);
-        } else {
-          let gcond = exprWith(gsub)(term.operands[0]);
-          if (!enterIsTaken) {
-            gcond = negateCond(gcond);
-          } // entering the loop must be `taken`
-          out.push(mkIf(gcond, [loopStmt], []));
-        }
         // A POST-LOOP READ THAT HOLDS THE INIT INSTEAD. The exit copies and the exit region render
         // under the un-rotation substitution, which spells a back-edge arg as its loop variable's
         // name. Both run on the zero-trip path too, where that name still holds its init — so an arg
@@ -7746,10 +7725,43 @@ function structureRanked(
           return walk(root);
         };
         if (hexitArgs.some((a, j) => keptSlot(j) && a === guardExit.args[j] && holdsInitInstead(a))) {
+          if (preheaderCarries && handBack()) {
+            break;
+          }
           throw new StructureError(
             `cannot structure '${fn.name}': a read after the loop spells a value computed before it by a ` +
               `loop variable's name, which holds its initial value on a zero-trip run`,
           );
+        }
+        out.push(...seed); // zero-trip value for the sunk copies
+        out.push(...inits); // loop-variable initialisation
+        if (fused) {
+          // THE GUARD'S READS RUN AS THE LOOP'S FIRST TEST. Fusing deletes the guard's test, and the
+          // proof above (`guardProven`) makes the `while`'s first evaluation the one that replaces
+          // it, so each pinned read that test made is still made. The effect contract is handed the
+          // test as the kept form below renders it (its `gcond`, before the negation, which reads
+          // nothing new), and keys its reads as it keys every other render (l3/ast.ts `FusedGuard`).
+          // Rendering it here writes nothing the tree keeps but a gap's reason in strict mode, which
+          // is put back, since the fused form never prints the test. A test the kept form could not
+          // render (a stale zero-trip read) is no credit, which leaves the contract to refuse.
+          if (loopStmt.k === 'while') {
+            const gaps = strictGaps.length;
+            try {
+              loopStmt.fusedGuard = { site: fn.blocks.indexOf(b), test: exprWith(gsub)(term.operands[0]) };
+            } catch (err) {
+              if (!(err instanceof StructureError)) {
+                throw err;
+              }
+            }
+            strictGaps.length = gaps;
+          }
+          out.push(loopStmt);
+        } else {
+          let gcond = exprWith(gsub)(term.operands[0]);
+          if (!enterIsTaken) {
+            gcond = negateCond(gcond);
+          } // entering the loop must be `taken`
+          out.push(mkIf(gcond, [loopStmt], []));
         }
         // The header→exit edge may carry non-identity phi args (the exit param merges the guard-false
         // value with the loop's final value). Emit those copies after the loop — dropping them returns

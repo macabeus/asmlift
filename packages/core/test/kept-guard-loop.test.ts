@@ -458,3 +458,79 @@ test("a guard in the cached value's own block keeps its `if` and its reload afte
   expect(c).toContain('if (v1 < *(s32 *)a0) {');
   expect(c).toContain('} while (v1 < v0);');
 });
+
+// A PURE PREHEADER WHOSE LOOP CARRIES A VALUE OUT: the table-driven checksum agbcc emits. Its
+// loop-invariant motion parks the table's address between the guard and the self-loop, and the
+// accumulator rides the header's exit edge to the return. The guard is the loop's own test at entry
+// (`0 < n` beside `i + 1 < n`), and the guard's exit edge passes the accumulator's init, which is
+// what the loop variable holds on a zero-trip run, so the guard fuses into the `for` exactly as it
+// does with no preheader between.
+const PREHEADER_CARRIED_OUT = `fn crcpre {
+^bb0(%0: s32, %1: s32):
+  %2: s32 = const {value=4385}
+  %3: s32 = const {value=0}
+  %4: u32 = icmp_slt %3, %1
+  cond_br %4, ^bb1(), ^bb2(%2)
+^bb1():
+  %5: s32 = const {value=40961}
+  %6: s32 = add %5, %0
+  br ^bb3(%2, %3)
+^bb3(%7: s32, %8: s32):
+  %10: s32 = call %7 {target="t"}
+  %11: s32 = add %10, %6
+  %12: s32 = const {value=1}
+  %13: s32 = add %8, %12
+  %14: u32 = icmp_slt %13, %1
+  cond_br %14, ^bb3(%11, %13), ^bb2(%11)
+^bb2(%15: s32):
+  ret %15
+}
+`;
+
+test('a pure preheader whose loop carries a value out still fuses the proven guard', () => {
+  const fn = parse(PREHEADER_CARRIED_OUT);
+  verify(fn);
+  recoverTypes(fn);
+  const tree = structure(fn);
+  const c = cBackend.emit(tree);
+  expect(c).toMatch(/for \(v\d+ = 0; v\d+ < a1; v\d+ = v\d+ \+ 1\) \{/);
+  expect(c).not.toContain('do {');
+  expect(c).not.toContain('if (');
+  const r = irAgreement(PREHEADER_CARRIED_OUT, tree, SEEDS);
+  expect(r.judged).toBe(SEEDS.length);
+  expect(r.disagree).toBe(0);
+});
+
+// …and where the guard's exit edge passes ANOTHER value than the loop's init, the fused form would
+// return the init on a zero-trip run. The loop is handed back to the do-while reading it had before
+// the claim: the guard is kept as its own `if`, each exit edge carrying its own copy, and the C
+// computes what the IR computes.
+test('a pure preheader whose guard exits with another value keeps the guard', () => {
+  const ir = PREHEADER_CARRIED_OUT.replace('cond_br %4, ^bb1(), ^bb2(%2)', 'cond_br %4, ^bb1(), ^bb2(%0)');
+  const fn = parse(ir);
+  verify(fn);
+  recoverTypes(fn);
+  const tree = structure(fn);
+  expect(cBackend.emit(tree)).toContain('if (');
+  const r = irAgreement(ir, tree, SEEDS);
+  expect(r.judged).toBe(SEEDS.length);
+  expect(r.disagree).toBe(0);
+});
+
+// …and where the header's exit edge carries a PREHEADER def, which the guard's exit edge cannot,
+// the slot is sunk into the body and seeded with the guard's value ahead of the loop, as for a
+// direct guard; the C computes what the IR computes on both paths.
+test('a loop whose exit carries a preheader def seeds the zero-trip value', () => {
+  const ir = PREHEADER_CARRIED_OUT.replace(
+    'cond_br %14, ^bb3(%11, %13), ^bb2(%11)',
+    'cond_br %14, ^bb3(%11, %13), ^bb2(%6)',
+  );
+  const fn = parse(ir);
+  verify(fn);
+  recoverTypes(fn);
+  const tree = structure(fn);
+  expect(cBackend.emit(tree)).toMatch(/v(\d+) = 4385;[\s\S]*for \([\s\S]*v\1 = 40961 \+ a0;[\s\S]*return v\1;/);
+  const r = irAgreement(ir, tree, SEEDS);
+  expect(r.judged).toBe(SEEDS.length);
+  expect(r.disagree).toBe(0);
+});
