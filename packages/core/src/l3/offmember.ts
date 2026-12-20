@@ -400,12 +400,11 @@ function respellMembers(
 // and only the differ can say which (`pokeemerald:FrontierSquares_Init`, whose winner had 4
 // differing instructions as subscripts and 0 as members).
 //
-// WHICH STORES SPLIT IS NOT A PROPERTY OF THE VALUE, so no gate here reads the value. A first
-// version admitted only a store of 0 or all ones, the constants store_fixed_bit_field
-// (gcc/expmed.c:550-607) special-cases. Compiled on agbcc, member against subscript with one
-// token changed, that set is too small: a halfword constant past 255 (`= 0x1234`, `= 256`, `= -2`),
-// an or-ed RMW (`|= 1` on a byte, `|= 0x10` on a halfword), a byte `x | 1` whose `1` is shared with
-// a later `= 1`, and at a FRAME base two loaded halfwords (`sa3:sub_8060940`, where thumb.h refuses
+// WHICH STORES SPLIT IS NOT A PROPERTY OF THE VALUE, so no gate here reads the value. A store of 0
+// or all ones, the constants store_fixed_bit_field (gcc/expmed.c:550-607) special-cases, is only
+// part of the set. Compiled on agbcc, member against subscript with one token changed, so do a
+// halfword constant past 255 (`= 0x1234`, `= 256`, `= -2`), an or-ed RMW (`|= 1` on a byte,
+// `|= 0x10` on a halfword), a byte `x | 1` whose `1` is shared with a later `= 1`, and at a FRAME base two loaded halfwords (`sa3:sub_8060940`, where thumb.h refuses
 // an sp base for a narrow mode, so combine cannot fold the masked store back) each build another
 // object. Distinct small constants, variables and increments built one object in the pairs
 // measured, which costs this respell a compile where it fires and changes nothing.

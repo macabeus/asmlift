@@ -1710,7 +1710,7 @@ export interface SpellingBehaviors {
   // frame-pointer base for a mode under four bytes, so expr.c init_expr_once (:215-256) leaves
   // `direct_store[QImode]` and `direct_store[HImode]` at 0, and store_field (expr.c:3806,
   // `mode != BLKmode && !direct_store[mode]`) expands a narrow COMPONENT_REF store through
-  // store_bit_field, a masked read-modify-write combine folds back to one `strh`/`strb`. The pseudos
+  // store_bit_field, a masked read-modify-write that combine folds back to one `strh`/`strb`. The pseudos
   // it made change which register the stored value and the base live in, and WHICH STORES THAT
   // SHOWS ON IS NOT A PROPERTY OF THE VALUE. Compiled on agbcc, member against subscript: a stored 0
   // or all ones (store_fixed_bit_field, expmed.c:550-607, leaves out the `ior` or the `and`), a
