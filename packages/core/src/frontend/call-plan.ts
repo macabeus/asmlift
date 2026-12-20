@@ -73,6 +73,7 @@ import { type CalleeBodyReaders, asksCalleeBody } from './callee-body';
 import { type FrontendRefusal, FrontendUnsupportedError } from './errors';
 import { type OwnDeclaration, ownDeclarationOf } from './frontend';
 import type { HighHalves } from './high-half';
+import { halvesInRegisterOrder, inPairOrder, pairWordsOf } from './register-pair';
 import { unspellableReason } from './reloc-symbol';
 import { type SsaBuilder, clobberedByCall, fallbackArgc, stackArgKey } from './ssa';
 
@@ -437,23 +438,23 @@ export function callDeclarations(
   // excuses it: asked only as the gate would refuse, so no body is lifted where it would not.
   let parkedInArgs = false;
   const passThrough: Array<{ call: string; reg: string; why: string; unread: () => boolean }> = [];
-  // …and what a call to a PAIR-RETURNING helper leaves: the same set minus the high half, because
-  // the low half is the return register (already excluded) and `lower` writes the high one itself
-  // from the callee's own result. The two arms of one rule: where the callee hands a register back,
-  // the lowering names it; where it does not, nobody can.
+  // …and what a call to a PAIR-RETURNING callee leaves: the same set minus the pair's second
+  // register, because the first is the return register (already excluded) and `lower` writes the
+  // second itself from the callee's own result. The two arms of one rule: where the callee hands a
+  // register back, the lowering names it; where it does not, nobody can.
   //
-  // `argRegs[1]` IS THE PAIR'S HIGH REGISTER ONLY WHERE THE ABI ALIASES THE FIRST ARGUMENT ONTO
-  // THE RETURN REGISTER, which makes the returned pair occupy the first two argument registers.
-  // True on Thumb (r0:r1) and PowerPC (r3:r4); FALSE on MIPS o32, which returns in v0:v1 and passes
-  // in a0:a1, so reading a high half out of `argRegs[1]` there would name an argument register. A
-  // lowering that builds pairs on a target without the identity is a target bug.
-  if (lowering.pairs && target.returnReg !== target.argRegs[0]) {
+  // THE PAIR IS THE TARGET'S (`TargetDescription.pairWords`): `r0:r1` on Thumb, `r3:r4` on PowerPC,
+  // and `v0:v1` on MIPS o32, which returns in two registers no argument travels in. Its first
+  // register must be the return register, which every word return reads.
+  if (lowering.pairs && pairWordsOf(target).returnRegs[0] !== target.returnReg) {
     throw new Error(
-      `target '${target.id}': a lowering that builds pairs needs the return register to be the first ` +
-        `argument register, and ${target.returnReg} is not ${target.argRegs[0]}`,
+      `target '${target.id}': a 64-bit result's first register must be the return register, and ` +
+        `${pairWordsOf(target).returnRegs[0]} is not ${target.returnReg}`,
     );
   }
-  const pairReturnClobbers = callClobbers.filter((r) => r !== target.argRegs[1]);
+  const pairReturnClobbers = lowering.pairs
+    ? callClobbers.filter((r) => r !== pairWordsOf(target).returnRegs[1])
+    : callClobbers;
   const heldAtUndeclaredCall = new Set<Value>();
   const callsToItself: { at: string; keys: string[] }[] = [];
   const isFloatHelperName = (callee: string): boolean => {
@@ -1738,7 +1739,19 @@ export function callDeclarations(
       // rather than recovered from two 32-bit arguments later — `contracts.ts` would fire on
       // the second reading anyway, since the structurer materialises an effectful call once
       // per result. Its words are wherever the frontend's ABI placed them.
-      args.push(w > 32 ? pairs!.fuse(word(k), word(k + 1)) : widths === null && k >= floor ? guessed(k) : word(k));
+      // …AT AN EVEN WORD where the ABI aligns one (`evenWordAlignedArgs`, as `wordsOf` counts it),
+      // its two words in the order the target pairs them (`pairWords`)
+      if (w > 32 && target.evenWordAlignedArgs === true) {
+        k += k % 2;
+      }
+      const pair = w > 32 ? inPairOrder(target, k, k + 1) : undefined;
+      args.push(
+        pair !== undefined
+          ? pairs!.fuse(word(pair.lo), word(pair.hi))
+          : widths === null && k >= floor
+            ? guessed(k)
+            : word(k),
+      );
       keys.push(k < target.argRegs.length ? target.argRegs[k] : stackArgKey(k));
       k += w > 32 ? 2 : 1;
     }
@@ -2020,8 +2033,10 @@ export function callDeclarations(
       // A PAIR RETURN IS ONE VALUE, SPLIT. The callee defines BOTH registers, so both are
       // named here and neither is in the clobber set — which is the acceptance arm of the
       // very rule whose refusal arm `frontend/ssa.ts` applies to every other register.
-      site.write(target.returnReg, pairs!.project(res, 'lo'));
-      site.write(target.argRegs[1], pairs!.project(res, 'hi'));
+      const [first, second] = pairWordsOf(target).returnRegs;
+      const [firstHalf, secondHalf] = halvesInRegisterOrder(target);
+      site.write(first, pairs!.project(res, firstHalf));
+      site.write(second, pairs!.project(res, secondHalf));
       if (callee !== undefined) {
         pairCallee.set(res, callee);
       }

@@ -34,7 +34,7 @@ import { recognizeMagicDivision } from './magicdiv';
 import { memberWalks, recognizeMemberArrays } from './memberarrays';
 import { rerootNarrowReads } from './narrow';
 import { type MergeShape, mergeShapes, narrowBlockLocals } from './narrowlocal';
-import { fuseParamPairs, refuseSplitWideParams } from './pairparams';
+import { fuseParamPairs, pairAbiOf, refuseSplitWideParams } from './pairparams';
 import { PARAM_READER_WIDTH_GATES, PARAM_WIDTH_GATES, narrowEntryParams, narrowExtendedParams } from './paramwidth';
 import { type BranchShortCircuitOptions, recognizeBranchShortCircuit, recognizeShortCircuit } from './shortcircuit';
 import { recognizeSoftDiv } from './softdiv';
@@ -203,8 +203,8 @@ export const PRE_RECOVERY_PASSES: PreRecoveryPass[] = [
   // fusion's answer is final (`refuseSplitWideParams`).
   {
     id: 'pairparams',
-    run: (fn, self) => {
-      const fused = fuseParamPairs(fn);
+    run: (fn, self, _opts, target) => {
+      const fused = fuseParamPairs(fn, pairAbiOf(target));
       refuseSplitWideParams(fn, self);
       return fused;
     },

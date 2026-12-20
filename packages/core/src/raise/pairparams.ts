@@ -16,6 +16,7 @@
 import { Fn, Op, Value } from '../ir/core';
 import { intWidth } from '../ir/types';
 import { type FnProto, declaredWidth } from '../proto';
+import type { TargetDescription } from '../target';
 import { RaiseUnsupportedError } from './errors';
 
 /** Count every operand and edge-argument occurrence of each value. Occurrences, not sites: a value
@@ -43,18 +44,47 @@ function useCounts(fn: Fn): Map<Value, number> {
  *  because the frontends mint every slot below the highest one read (`mintArgSlotHoles`), so two
  *  neighbouring parameters are two neighbouring slots — including r3 and the first stack word,
  *  which is where agbcc splits a 64-bit argument. */
-export function isArgumentPair(entry: readonly Value[], op: Op, uses: (v: Value) => number): boolean {
+export function isArgumentPair(
+  entry: readonly Value[],
+  op: Op,
+  uses: (v: Value) => number,
+  abi: PairAbi = LOW_FIRST,
+): boolean {
   if (op.opcode !== 'concat') {
     return false;
   }
   const [lo, hi] = op.operands;
-  const at = entry.indexOf(lo);
-  return at >= 0 && entry[at + 1] === hi && uses(lo) === 1 && uses(hi) === 1;
+  const [first, second] = abi.order === 'low-first' ? [lo, hi] : [hi, lo];
+  const at = entry.indexOf(first);
+  return (
+    at >= 0 && (!abi.evenWordAligned || at % 2 === 0) && entry[at + 1] === second && uses(lo) === 1 && uses(hi) === 1
+  );
+}
+
+/** HOW THE ABI LAYS A 64-BIT ARGUMENT INTO TWO SLOTS: which word the first slot holds
+ *  (`TargetDescription.pairWords`), and whether the pair starts only at an even word
+ *  (`evenWordAlignedArgs`). Big-endian O32 and PowerPC pass `a0:a1` / `r3:r4` HIGH word first,
+ *  so their `concat(lo, hi)` names the second slot first, and a pair at an odd word (`a1:a2`) is
+ *  two words no compiler of theirs passes as one argument. */
+export interface PairAbi {
+  readonly order: 'low-first' | 'high-first';
+  readonly evenWordAligned: boolean;
+}
+
+/** agbcc's: the low word first, at the next free word. */
+const LOW_FIRST: PairAbi = { order: 'low-first', evenWordAligned: false };
+
+/** The pair ABI of `target`; agbcc's where it states none. */
+export function pairAbiOf(target: Pick<TargetDescription, 'pairWords' | 'evenWordAlignedArgs'>): PairAbi {
+  return {
+    order: target.pairWords?.order ?? 'low-first',
+    evenWordAligned: target.evenWordAlignedArgs === true,
+  };
 }
 
 /** Fuse each entry-parameter pair that a `concat` names into one 64-bit parameter. Returns whether
  *  anything changed. */
-export function fuseParamPairs(fn: Fn): boolean {
+export function fuseParamPairs(fn: Fn, abi: PairAbi = LOW_FIRST): boolean {
   const entry = fn.blocks[0];
   if (entry.params.length < 2) {
     return false;
@@ -64,14 +94,15 @@ export function fuseParamPairs(fn: Fn): boolean {
   for (const b of fn.blocks) {
     for (let i = 0; i < b.ops.length; i++) {
       const op: Op = b.ops[i];
-      if (!isArgumentPair(entry.params, op, (v) => uses.get(v) ?? 0)) {
+      if (!isArgumentPair(entry.params, op, (v) => uses.get(v) ?? 0, abi)) {
         continue;
       }
       // The pair takes its first slot's position, which is its position in the ABI order the
       // frontend already sorted these into — so the signature keeps the argument order the
       // machine passed them in.
       const whole = op.results[0];
-      entry.params.splice(entry.params.indexOf(op.operands[0]), 2, whole);
+      const first = abi.order === 'low-first' ? op.operands[0] : op.operands[1];
+      entry.params.splice(entry.params.indexOf(first), 2, whole);
       // The `concat`'s RESULT becomes the parameter — the same Value, so every existing use
       // already points at it and nothing has to be rewritten. The op itself goes: a block
       // parameter has no defining op, and leaving one would define the value twice.
