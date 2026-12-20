@@ -850,6 +850,12 @@ describe('narrowRangeDeclarations', () => {
     expect(narrowRangeDeclarations(carried({ k: 'var', name: 'a1' }, crc))).toBeNull();
   });
 
+  it('leaves a flag no write of which reads it, its literals stating no type', () => {
+    expect(narrowRangeDeclarations(carried(c(0), c(1)))).toBeNull();
+    // one element read carries nothing from the local either
+    expect(narrowRangeDeclarations(carried(c(0), bin('&', elem(v1), c(255))))).toBeNull();
+  });
+
   it('leaves a local /narrow-read also takes to /narrow-read in a candidate holding both', () => {
     const both = applyStacked(
       STACKED_VARIATIONS.filter((x) => x.name === 'narrow-read' || x.name === 'narrow-range'),

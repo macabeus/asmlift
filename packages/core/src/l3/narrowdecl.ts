@@ -435,22 +435,29 @@ const ones = (n: number): number => (n === 0 ? 0 : 2 ** Math.ceil(Math.log2(n + 
  *  the bound, `&` takes the smaller of its operands' bounds, and `|` and `^` the bits of the larger.
  *  Nothing else is bounded: a `+` or a `<<` can carry a value past the narrow type, and a signed
  *  narrow value can be negative. */
-function boundUnder(e: Expr, name: string, max: number, env: ReturnType<typeof declaredTypes>): number | undefined {
+function boundUnder(
+  e: Expr,
+  name: string,
+  max: number,
+  env: ReturnType<typeof declaredTypes>,
+  carried: { self: boolean },
+): number | undefined {
   if (e.k === 'const') {
     return e.value >= 0 ? e.value : undefined;
   }
   if (e.k === 'var' && e.name === name) {
+    carried.self = true;
     return max;
   }
   if (e.k === 'cast' && !e.volatile && e.to.kind === 'int' && e.to.width === 32) {
-    return exprCType(e.e, env)?.kind === 'int' ? boundUnder(e.e, name, max, env) : undefined;
+    return exprCType(e.e, env)?.kind === 'int' ? boundUnder(e.e, name, max, env, carried) : undefined;
   }
   if (e.k === 'bin' && (e.op === '>>' || e.op === '>>>') && e.r.k === 'const' && e.r.value >= 0 && e.r.value < 32) {
-    const b = boundUnder(e.l, name, max, env);
+    const b = boundUnder(e.l, name, max, env, carried);
     return b === undefined ? undefined : Math.floor(b / 2 ** e.r.value);
   }
   if (e.k === 'bin' && (e.op === '&' || e.op === '|' || e.op === '^')) {
-    const [l, r] = [boundUnder(e.l, name, max, env), boundUnder(e.r, name, max, env)];
+    const [l, r] = [boundUnder(e.l, name, max, env, carried), boundUnder(e.r, name, max, env, carried)];
     if (e.op === '&' && (l !== undefined || r !== undefined)) {
       // `x & m` of a non-negative `m` is in `[0, m]` whatever `x` is
       return Math.min(l ?? Infinity, r ?? Infinity);
@@ -647,16 +654,22 @@ export function narrowRangeDeclarations(sfn: SFn, cells: NarrowRangeCells = {}):
     // loop-carried accumulator (`c = (c >> 8) ^ tab[(u8)(c ^ d[i])]` of a `u16` table, which agbcc
     // keeps in 16 bits with no truncation in the loop). The type is the stated one, or else the
     // smallest unsigned narrow type every write stays inside; a write some form already puts in
-    // range keeps that proof.
-    const inductive = (t: Narrowing['to']): boolean =>
-      !t.signed &&
-      writes.every((w, i) => {
-        if (ranges[i] !== undefined) {
-          return ranges[i]!.fits(t);
-        }
-        const b = boundUnder(w, l.name, 2 ** t.width - 1, env);
-        return b !== undefined && b <= 2 ** t.width - 1;
-      });
+    // range keeps that proof. At least one write must read the local itself: one that only stores
+    // literals (a flag, `a = 0; ... a = 1;`) carries nothing, states no type, and stays as declared.
+    const inductive = (t: Narrowing['to']): boolean => {
+      const carried = { self: false };
+      return (
+        !t.signed &&
+        writes.every((w, i) => {
+          if (ranges[i] !== undefined) {
+            return ranges[i]!.fits(t);
+          }
+          const b = boundUnder(w, l.name, 2 ** t.width - 1, env, carried);
+          return b !== undefined && b <= 2 ** t.width - 1;
+        }) &&
+        carried.self
+      );
+    };
     const byRange = !ranges.some((r) => r === undefined) && stated.length > 0;
     const to = stated[0] ?? INDUCTIVE_TYPES.find(inductive);
     if (
