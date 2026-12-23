@@ -2671,7 +2671,7 @@ function liftOnce(
   const pairReturns: { ret: Op; bi: number; whole: Value; addr: number; mayPair: boolean }[] = [];
   /** Every other word return the asm rule did not refuse, asked once every block is filled whether
    *  v1 holds a low word there all the same (`derivedFromLowHalf`). */
-  const wordReturns: { bi: number; addr: number }[] = [];
+  const wordReturns: { ret: Op; bi: number; addr: number }[] = [];
   /** Each word `addu`/`subu` this lift emitted, by its value: operands, the register it was written
    *  to, and its block — what a carry chain asks of a low word (`carryChain`). */
   const wordSums = new Map<Value, { op: 'add' | 'sub'; x: Value; y: Value; reg: string; bi: number }>();
@@ -4585,7 +4585,7 @@ function liftOnce(
           refusePairReturn(br.addr);
         }
       } else if (returnsWord && !ownReturnFitsAWord) {
-        wordReturns.push({ bi, addr: br.addr });
+        wordReturns.push({ ret, bi, addr: br.addr });
       }
       ops.push(ret);
       returns.push({ op: ret, bi });
@@ -4613,7 +4613,7 @@ function liftOnce(
         refusePairReturn(addr);
       }
     } else if (!ownReturnFitsAWord) {
-      wordReturns.push({ bi, addr });
+      wordReturns.push({ ret, bi, addr });
     }
   }
   // A WORD RETURN WITH THE LOW WORD OF A 64-BIT VALUE THIS LIFT BUILT IN v1 on some path into it:
@@ -4630,8 +4630,10 @@ function liftOnce(
       const at = pairs.halfOf.get(v)?.at;
       return at !== undefined && isCallInstr(at);
     };
-    for (const { bi, addr } of wordReturns) {
-      if (ssa.holdsValue('v1', bi, (v) => !leftByCall(v) && fromLow(v))) {
+    // Nor is a low word the return hands back itself: kmc's `(int)(a * b)` over two pairs ends `jr ra;
+    // move v0,v1`, and v1 holds the very value the word return reads, so no word of it is dropped.
+    for (const { ret, bi, addr } of wordReturns) {
+      if (ssa.holdsValue('v1', bi, (v) => v !== ret.operands[0] && !leftByCall(v) && fromLow(v))) {
         pairReturnAt ??= addr;
         if (homeRule.home !== 'undecided') {
           refusePairReturn(addr);

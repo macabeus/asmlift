@@ -149,6 +149,56 @@ describe('a widening product returned in v0:v1', () => {
     expect(out).toContain('s32 f(s32 a0, s32 a1)');
   });
 
+  // kmc's `int lomul(long long a, long long b) { return (int)(a * b); }` ends `jr ra; move v0,v1`:
+  // v1 holds the product's low word, and that is the very value the word return hands back, so no
+  // word of it is dropped (the `lomul` row).
+  test('a low word the return itself hands back stays a word return', () => {
+    const out = src([
+      '0:\tnop',
+      '4:\tmultu\ta1,a3',
+      '8:\tmfhi\tv0',
+      'c:\tmflo\tv1',
+      '10:\tnop',
+      '14:\tnop',
+      '18:\tmult\ta1,a2',
+      '1c:\tmflo\tt0',
+      '20:\tnop',
+      '24:\tnop',
+      '28:\tmult\ta3,a0',
+      '2c:\tmflo\ta0',
+      '30:\taddu\tv0,v0,t0',
+      '34:\taddu\tv0,v0,a0',
+      '38:\tjr\tra',
+      '3c:\tmove\tv0,v1',
+    ]);
+    expect(out).toContain('s32 f(s32 a0, s32 a1, s32 a2, s32 a3)');
+    expect(out).toContain('return (s32)((s64)(u32)a1 * (s64)(u32)a3);');
+  });
+
+  // The callee's low word a call left in v1 is not this function's write: a caller that reads only the
+  // high word of a declared 64-bit result (`return (int)(g(a + 1) >> 32) + 1;`, as ido7.1 leaves it)
+  // returns a word, and the low-word return check does not count v1 there.
+  test('a declared 64-bit callee whose high word alone is read stays a word return', () => {
+    const out = src(
+      [
+        '0:\taddiu\tsp,sp,-24',
+        '4:\tsw\tra,20(sp)',
+        '8:\tjal\t0 <f>',
+        'c:\taddiu\ta0,a0,1',
+        '10:\tlw\tra,20(sp)',
+        '14:\taddiu\tsp,sp,24',
+        '18:\taddiu\tv0,v0,1',
+        '1c:\tjr\tra',
+        '20:\tnop',
+      ],
+      { g: { params: ['s32'], returns: 's64' } },
+      MIPS_IDO,
+      [[8, 'R_MIPS_26', 'g']],
+    );
+    expect(out).toContain('s32 f(s32 a0)');
+    expect(out).toContain('>> 32');
+  });
+
   test("a `mfhi` read alone stays a magic division's high word, not a pair", () => {
     expect(() => src(['0:\tmult\ta0,a1', '4:\tmfhi\tv0', '8:\tjr\tra', 'c:\tnop'])).toThrow(
       /no lowering for op 'mulh'/,
