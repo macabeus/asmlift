@@ -18,6 +18,7 @@ import {
   narrowDeclarations,
   narrowLoadDeclarations,
   narrowRangeDeclarations,
+  narrowRangeWideDeclarations,
   narrowReadDeclarations,
 } from '../src/l3/narrowdecl';
 import { recoverTypes } from '../src/raise/recover';
@@ -837,6 +838,22 @@ describe('narrowRangeDeclarations', () => {
     expect(counter(narrowRangeDeclarations(carried(c(0), bin('^', bin('>>', v0, c(4)), elem(v1))))!)).toEqual(T.u(16));
   });
 
+  it('offers an accumulator several unsigned types hold at the widest as /narrow-range-wide', () => {
+    // `c = (c >> 1) ^ d[i]` over bytes stays in a byte and in 16 bits: a `u8` and a `u16` source
+    // build apart on agbcc, so each is a candidate
+    const halve = bin('^', bin('>>>', cast(32, false, v0), c(1)), elem(v1, 1));
+    expect(counter(narrowRangeDeclarations(carried(c(0), halve, T.u(8)))!)).toEqual(T.u(8));
+    expect(counter(narrowRangeWideDeclarations(carried(c(0), halve, T.u(8)))!)).toEqual(T.u(16));
+    // the first write need not be a literal, only bounded (`c = k & 0x7f`)
+    const masked = bin('&', { k: 'var', name: 'a1' }, c(127));
+    expect(counter(narrowRangeWideDeclarations(carried(masked, halve, T.u(8)))!)).toEqual(T.u(16));
+    // one type alone holds the checksum's: the tree would be /narrow-range's
+    expect(narrowRangeWideDeclarations(carried(c(4385), crc))).toBeNull();
+    // and a counter whose writes state their type has no choice either
+    expect(narrowRangeDeclarations(structured(COPY))).not.toBeNull();
+    expect(narrowRangeWideDeclarations(structured(COPY))).toBeNull();
+  });
+
   it('refuses an accumulator a write of which can leave the narrow range', () => {
     // a left shift and a sum carry a value past 16 bits
     expect(narrowRangeDeclarations(carried(c(4385), bin('^', bin('<<', v0, c(1)), elem(v1))))).toBeNull();
@@ -943,7 +960,13 @@ describe('the stacked subsets', () => {
     ['narrow-load', 'narrow-read'],
     ['narrow-decl', 'narrow-load', 'narrow-read'],
   ];
-  const widths = [...THREE, ['narrow-range'], ['narrow-read', 'narrow-range']];
+  const widths = [
+    ...THREE,
+    ['narrow-range'],
+    ['narrow-read', 'narrow-range'],
+    ['narrow-range-wide'],
+    ['narrow-read', 'narrow-range-wide'],
+  ];
 
   it('offers every shape choice with every width subset, each once, the shapes first', () => {
     const product = shapes.flatMap((s) => widths.map((w) => [...s, ...w].join('/'))).filter((n) => n !== '');

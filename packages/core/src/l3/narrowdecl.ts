@@ -327,13 +327,17 @@ export function narrowReadDeclarations(sfn: SFn): SFn | null {
 //
 // OR BY INDUCTION, for a loop-carried accumulator no write of which states a type
 // (`boundUnder`): every write is bounded inside an unsigned T while the local itself holds a value
-// of T, and its first write is a literal of T (`c = 0x1121; … c = (c >> 8) ^ tab[(u8)(c ^ d[i])];`
-// over a `u16` table, pokeemerald `CalcCRC16WithTable`). agbcc keeps such a value in its register
-// with no truncation, so the asm states no width; COMPILED at canonical flags, a `u16`, a `u32`
-// and an `int` accumulator of that shape (and `c = (c & d[i]) | (c >> 1)` over bytes, and
-// `c = (c >> 4) ^ d[i]` over halfwords) build apart on all seven toolchains, and the differ referees. T is the
-// smallest unsigned narrow type every write stays in, no write is rewritten, and each stores the
-// value it stored.
+// of T, and at least one write reads the local (`c = 0x1121; … c = (c >> 8) ^ tab[(u8)(c ^ d[i])];`
+// over a `u16` table, pokeemerald `CalcCRC16WithTable`). The first write need not be a literal:
+// any write bounded inside T will do (`c = k & 0x7f`), and the local is never read before it (an
+// `uninit` local is refused). agbcc keeps such a value in its register with no truncation, so the
+// asm states no width; COMPILED at canonical flags, a `u16`, a `u32` and an `int` accumulator of
+// that shape (and `c = (c & d[i]) | (c >> 1)` over bytes, and `c = (c >> 4) ^ d[i]` over
+// halfwords) build apart on all seven toolchains, and the differ referees. Nor does the asm say
+// WHICH unsigned type the source declared when several hold every write: a `u8` and a `u16`
+// `c = (c >> 1) ^ d[i]` over bytes build apart on agbcc. So `/narrow-range` declares the smallest
+// of them and `/narrow-range-wide` the widest (`narrowRangeWideDeclarations`), a candidate each. No
+// write is rewritten, and each stores the value it stored.
 //   • Over an `s32` local that is the whole argument: a read was an `int` and still is.
 //   • Over a `u32` local a read was `unsigned` and becomes `int` of the same value. T must then be
 //     unsigned (a signed T stored in a `u32` holds 2^32 + v for a negative v, which no narrow T
@@ -415,8 +419,8 @@ function inRange(value: Expr, env: ReturnType<typeof declaredTypes>): InRange | 
 }
 
 /** The UNSIGNED narrow types a write may be proven to stay inside by induction
- *  ({@link boundUnder}), smallest first: the type a loop-carried local is declared at is the first
- *  one every write stays inside. */
+ *  ({@link boundUnder}), smallest first: `/narrow-range` declares a loop-carried local at the first
+ *  one every write stays inside, `/narrow-range-wide` at the last. */
 const INDUCTIVE_TYPES: readonly Narrowing['to'][] = [
   { kind: 'int', width: 8, signed: false },
   { kind: 'int', width: 16, signed: false },
@@ -630,12 +634,13 @@ function keepAddendAssociation(sfn: SFn, narrowed: ReadonlyMap<string, Narrowing
 
 /** `/narrow-range`: the tree with every admitted local whose every write stores a value of one
  *  narrow integer type declared at that type, the narrowing casts of its writes dropped, or null
- *  when none is. On a compiler whose folder re-associates, a sum it narrowed keeps the machine's
+ *  when none is. `widest` declares a local the induction admits at several types at the widest. On a compiler whose folder re-associates, a sum it narrowed keeps the machine's
  *  association ({@link keepAddendAssociation}). */
-export function narrowRangeDeclarations(sfn: SFn, cells: NarrowRangeCells = {}): SFn | null {
+export function narrowRangeDeclarations(sfn: SFn, cells: NarrowRangeCells = {}, widest = false): SFn | null {
   const mentions = localMentions(sfn);
   let cur = sfn;
   let any = false;
+  let chose = false;
   const narrowed = new Map<string, Narrowing['to']>();
   for (const l of sfn.locals) {
     const m = mentions.get(l.name);
@@ -660,8 +665,8 @@ export function narrowRangeDeclarations(sfn: SFn, cells: NarrowRangeCells = {}):
     // in range BY INDUCTION, every write bounded while the local holds a value of the type: a
     // loop-carried accumulator (`c = (c >> 8) ^ tab[(u8)(c ^ d[i])]` of a `u16` table, which agbcc
     // keeps in 16 bits with no truncation in the loop). The type is the stated one, or else the
-    // smallest unsigned narrow type every write stays inside; a write some form already puts in
-    // range keeps that proof. At least one write must read the local itself: one that only stores
+    // smallest (`widest`: the widest) unsigned narrow type every write stays inside; a write some
+    // form already puts in range keeps that proof. At least one write must read the local itself: one that only stores
     // literals (a flag, `a = 0; ... a = 1;`) carries nothing, states no type, and stays as declared.
     const inductive = (t: Narrowing['to']): boolean => {
       const carried = { self: false };
@@ -678,7 +683,8 @@ export function narrowRangeDeclarations(sfn: SFn, cells: NarrowRangeCells = {}):
       );
     };
     const byRange = !ranges.some((r) => r === undefined) && stated.length > 0;
-    const to = stated[0] ?? INDUCTIVE_TYPES.find(inductive);
+    const admitted = stated.length > 0 ? [] : INDUCTIVE_TYPES.filter(inductive);
+    const to = stated[0] ?? (widest ? admitted.at(-1) : admitted[0]);
     if (
       to === undefined ||
       (byRange ? !ranges.every((r) => r!.fits(to)) : !inductive(to)) ||
@@ -706,6 +712,7 @@ export function narrowRangeDeclarations(sfn: SFn, cells: NarrowRangeCells = {}):
     }
     cur = next;
     any = true;
+    chose ||= admitted.length > 1;
     if (l.type.width === 32) {
       narrowed.set(l.name, to);
     }
@@ -713,5 +720,12 @@ export function narrowRangeDeclarations(sfn: SFn, cells: NarrowRangeCells = {}):
   if (any && cells.reassociatesConstantOperand !== undefined) {
     cur = keepAddendAssociation(cur, narrowed);
   }
-  return any ? cur : null;
+  return any && (!widest || chose) ? cur : null;
 }
+
+/** `/narrow-range-wide`: {@link narrowRangeDeclarations} with each local the induction admits at
+ *  more than one unsigned type declared at the WIDEST of them (`u16 c; … c = (c >> 1) ^ d[i];`
+ *  over bytes, which a `u8` holds too), or null when no narrowed local had that choice: the tree
+ *  would be `/narrow-range`'s. */
+export const narrowRangeWideDeclarations = (sfn: SFn, cells: NarrowRangeCells = {}): SFn | null =>
+  narrowRangeDeclarations(sfn, cells, true);
