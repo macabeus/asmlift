@@ -77,7 +77,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.07,
+        "rankSeconds": 0.06,
         "symbolsUsed": [
           {
             "name": "gDefaultFontPalette"
@@ -230,7 +230,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.18,
+        "rankSeconds": 0.15,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 func_800154A8_160A8(s32 a0, s32 a1) {\n    u8 *v0;\n    s32 v1;\n    if ((a1 & 0xffff) != 0) {\n        v0 = (u8 *)a0;\n        do {\n            *v0 = 0;\n            v0++;\n        } while ((s32)v0 < (a1 & 0xffff) + a0);\n        v1 = (s32)v0 < (a1 & 0xffff) + a0;\n    }\n    return v1;\n}\n",
@@ -432,7 +432,7 @@
             "candidates": 26
           }
         },
-        "rankSeconds": 0.58,
+        "rankSeconds": 0.4,
         "symbolsUsed": [
           {
             "name": "func_8000FED0_10AD0",
@@ -619,7 +619,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.09,
+        "rankSeconds": 0.06,
         "symbolsUsed": [
           {
             "name": "allocateTaskMemory",
@@ -816,7 +816,7 @@
             "candidates": 18
           }
         },
-        "rankSeconds": 0.79,
+        "rankSeconds": 0.84,
         "symbolsUsed": [
           {
             "name": "D_800AFE8C_A71FC",
@@ -992,7 +992,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.05,
+        "rankSeconds": 0.13,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void func_8001BD74_1C974(s8 *a0) {\n    if (*a0 == 3) {\n        *a0 = 2;\n    } else {\n        if (*a0 == 8) {\n            *a0 = 7;\n        } else {\n            if (*a0 == 4) *a0 = 0;\n        }\n    }\n}\n",
@@ -1179,7 +1179,7 @@
             "withheld": 4
           }
         },
-        "rankSeconds": 2.81,
+        "rankSeconds": 4.95,
         "withheldCandidates": [
           {
             "variations": [
@@ -2130,7 +2130,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.06,
+        "rankSeconds": 0.05,
         "symbolsUsed": [
           {
             "name": "func_80021DE8_229E8",
@@ -2324,7 +2324,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.08,
+        "rankSeconds": 0.04,
         "symbolsUsed": [
           {
             "name": "func_80028C08_29808",
@@ -2509,7 +2509,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.05,
+        "rankSeconds": 0.04,
         "symbolsUsed": [
           {
             "name": "func_80028DF0_299F0",
@@ -2720,7 +2720,7 @@
             "candidates": 8
           }
         },
-        "rankSeconds": 0.3,
+        "rankSeconds": 0.25,
         "symbolsUsed": [
           {
             "name": "getCurrentAllocation",
@@ -2927,7 +2927,7 @@
             "candidates": 8
           }
         },
-        "rankSeconds": 5.01,
+        "rankSeconds": 5.52,
         "symbolsUsed": [
           {
             "name": "func_8002A4AC_2B0AC",
@@ -3350,7 +3350,7 @@
             "candidates": 40
           }
         },
-        "rankSeconds": 3.81,
+        "rankSeconds": 1.3,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 func_8002ADB4_2B9B4(u32 a0, u32 a1) {\n    s32 v0;\n    s32 v2;\n    s32 v1;\n    if ((s16)a0 != (s16)a1) {\n        v0 = (s16)a0 - (s16)a1;\n        if (v0 < 0) v0 = -v0;\n        if ((s16)v0 >= 4097) {\n            if ((s16)a1 < (s16)a0) {\n                a1 += 8192;\n            } else {\n                a0 += 8192;\n            }\n        }\n        v1 = a0 << 16;\n        v2 = (v1 >> 16) - (s16)a1;\n        if (v2 < 0) v2 = -v2;\n        if ((s16)v2 >= 2731) {\n            a1 += 4096;\n        } else {\n            if ((s16)v2 >= 128) {\n                a1 = a1 + ((-((s16)a1 >= v1 >> 16) | 1) << 7);\n            } else {\n                a1 = a1 + v2 * (-((s16)a1 >= v1 >> 16) | 1) & 0x1fff;\n            }\n        }\n    }\n    return (s16)a1;\n}\n",
@@ -3527,7 +3527,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.23,
+        "rankSeconds": 0.16,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 func_8002B4B8_2C0B8(s32 a0, s32 a1) {\n    s32 v0;\n    s32 w0;\n    v0 = (a1 & 0x1fff) - (a0 & 0x1fff) & 0x1fff;\n    w0 = v0;\n    if (w0 >= 4097) w0 = w0 | 0xe000;\n    v0 = (s16)w0;\n    return v0;\n}\n",
@@ -3714,7 +3714,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.18,
+        "rankSeconds": 0.17,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void func_8002BE94_2CA94(u8 *a0) {\n    s32 *v1;\n    s32 v0;\n    v0 = 0;\n    if (a0[213] > v0) {\n        v1 = (s32 *)a0;\n        do {\n            *v1 = destroySceneModel(*v1);\n            v0++;\n            v1 += 25;\n        } while (v0 < a0[213]);\n    }\n}\n",
@@ -3876,7 +3876,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.37,
+        "rankSeconds": 0.12,
         "symbolsUsed": [
           {
             "name": "_3F6950_ROM_END"
@@ -4215,7 +4215,7 @@
             "candidates": 12
           }
         },
-        "rankSeconds": 0.53,
+        "rankSeconds": 0.47,
         "symbolsUsed": [
           {
             "name": "EepromSaveData",
@@ -4391,7 +4391,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.36,
+        "rankSeconds": 0.3,
         "symbolsUsed": [
           {
             "name": "D_800AFE8C_A71FC",
@@ -4576,7 +4576,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.29,
+        "rankSeconds": 0.19,
         "symbolsUsed": [
           {
             "name": "distance_2d",
@@ -4817,7 +4817,7 @@
             "candidates": 84
           }
         },
-        "rankSeconds": 7.3,
+        "rankSeconds": 7.92,
         "symbolsUsed": [
           {
             "name": "getCurrentAllocation",
@@ -5086,7 +5086,7 @@
             "candidates": 64
           }
         },
-        "rankSeconds": 10.77,
+        "rankSeconds": 10.99,
         "symbolsUsed": [
           {
             "name": "func_8006D21C_6DE1C",
@@ -5278,7 +5278,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.2,
+        "rankSeconds": 0.19,
         "symbolsUsed": [
           {
             "name": "approximateCos",
@@ -5458,7 +5458,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.05,
+        "rankSeconds": 0.03,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void func_8006FEBC_70ABC(u8 *a0) {\n    if (a0 != 0) a0[184] = a0[184] & 0xfe;\n}\n",
@@ -5605,7 +5605,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.04,
+        "rankSeconds": 0.03,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 func_800B0DC0_1DCF60(s32 *a0) {\n    return *(s32 *)(a0[1] + (u8 *)a0);\n}\n",
@@ -5855,7 +5855,7 @@
             "withheld": 8
           }
         },
-        "rankSeconds": 1.2,
+        "rankSeconds": 1.02,
         "withheldCandidates": [
           {
             "variations": [
@@ -6807,7 +6807,7 @@
             "candidates": 440
           }
         },
-        "rankSeconds": 8.91,
+        "rankSeconds": 10.8,
         "symbolsUsed": [
           {
             "name": "func_8005D308_5DF08",
@@ -7017,7 +7017,7 @@
             "candidates": 40
           }
         },
-        "rankSeconds": 0.77,
+        "rankSeconds": 0.63,
         "symbolsUsed": [
           {
             "name": "func_8005D308_5DF08",
@@ -7766,7 +7766,7 @@
             "candidates": 320
           }
         },
-        "rankSeconds": 7.93,
+        "rankSeconds": 7.4,
         "symbolsUsed": [
           {
             "name": "approximateCos",
@@ -7963,7 +7963,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.21,
+        "rankSeconds": 0.17,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 func_800B7760_1E4810(s32 *arg0, u32 arg1, u32 arg2) {\n    s32 v0;\n    s32 uninit_v0;\n    if ((s16)arg2 <= 0) {\n        arg0[21] = arg1;\n        arg0[24] = arg1;\n        arg0[27] = 0;\n        return uninit_v0;\n    } else {\n        v0 = arg1 - arg0[21];\n        arg0[24] = arg1;\n        arg0[27] = v0 / (s16)arg2;\n        return v0 / (s16)arg2;\n    }\n}\n",
@@ -8271,7 +8271,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.05,
+        "rankSeconds": 0.04,
         "symbolsUsed": [
           {
             "name": "freeNodeMemory",
@@ -8809,7 +8809,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.05,
+        "rankSeconds": 0.04,
         "symbolsUsed": [
           {
             "name": "cleanupSteppedMatrixController",
@@ -9025,7 +9025,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.13,
+        "rankSeconds": 0.12,
         "symbolsUsed": [
           {
             "name": "allocateNodeMemory",
@@ -9226,7 +9226,7 @@
             "candidates": 3
           }
         },
-        "rankSeconds": 0.25,
+        "rankSeconds": 0.17,
         "symbolsUsed": [
           {
             "name": "EepromSaveData",
