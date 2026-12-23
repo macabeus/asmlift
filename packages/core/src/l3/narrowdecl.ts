@@ -325,10 +325,11 @@ export function narrowReadDeclarations(sfn: SFn): SFn | null {
 // `uninit` local is refused). Declared T, each write converts to T exactly where the cast did, and
 // a read is that value promoted to `int`.
 //
-// OR BY INDUCTION, for a loop-carried accumulator no write of which states a type
-// (`boundUnder`): every write is bounded inside an unsigned T while the local itself holds a value
-// of T, and at least one write reads the local (`c = 0x1121; … c = (c >> 8) ^ tab[(u8)(c ^ d[i])];`
-// over a `u16` table, pokeemerald `CalcCRC16WithTable`). The first write need not be a literal:
+// OR BY INDUCTION, for an accumulator no write of which states a type (`boundUnder`): every write
+// is bounded inside an unsigned T while the local itself holds a value of T, and at least one write
+// reads the local (`c = 0x1121; … c = (c >> 8) ^ tab[(u8)(c ^ d[i])];` over a `u16` table,
+// pokeemerald `CalcCRC16WithTable`). Nothing asks for a loop: a flag `f = 0; … f = f & g();` out of
+// any loop is bounded the same way, by `min(1, g())`, and is offered too. The first write need not be a literal:
 // any write bounded inside T will do (`c = k & 0x7f`), and the local is never read before it (an
 // `uninit` local is refused). agbcc keeps such a value in its register with no truncation, so the
 // asm states no width; COMPILED at canonical flags, a `u16`, a `u32` and an `int` accumulator of
@@ -419,7 +420,7 @@ function inRange(value: Expr, env: ReturnType<typeof declaredTypes>): InRange | 
 }
 
 /** The UNSIGNED narrow types a write may be proven to stay inside by induction
- *  ({@link boundUnder}), smallest first: `/narrow-range` declares a loop-carried local at the first
+ *  ({@link boundUnder}), smallest first: `/narrow-range` declares an accumulator at the first
  *  one every write stays inside, `/narrow-range-wide` at the last. */
 const INDUCTIVE_TYPES: readonly Narrowing['to'][] = [
   { kind: 'int', width: 8, signed: false },
@@ -432,6 +433,13 @@ const ones = (n: number): number => (n === 0 ? 0 : 2 ** Math.ceil(Math.log2(n + 
 
 const S32_MAX = 2 ** 31 - 1;
 const U32_MAX = 2 ** 32 - 1;
+
+// KNOWN GAP: this re-proves over the SFn an induction ir/bits.ts already runs over L2 values
+// (`integerRange`'s fixpoint over a loop-carried param, `possibleBits`' `or`/`xor` rules), so a
+// bound rule added to one is not in the other. Neither answers here as it stands: `possibleBits`
+// reads a loop param it meets again as all 32 bits, and `shiftMaskRange` has no `or`/`xor` case.
+// The redesign is a fixpoint for a loop param in `possibleBits` whose proven width is stamped on
+// the SFn local this reads.
 
 /** An upper bound on the value `e` computes, every value of it non-negative, when the local `name`
  *  holds a value in `[0, max]`, or undefined when none is known. A non-negative literal is its own
@@ -662,12 +670,13 @@ export function narrowRangeDeclarations(sfn: SFn, cells: NarrowRangeCells = {}, 
     const ranges = writes.map((w) => inRange(w, env));
     const stated = ranges.flatMap((r) => (r?.to === undefined ? [] : [r.to]));
     // A write no single form puts in range, or a local no write states a type for, may still stay
-    // in range BY INDUCTION, every write bounded while the local holds a value of the type: a
-    // loop-carried accumulator (`c = (c >> 8) ^ tab[(u8)(c ^ d[i])]` of a `u16` table, which agbcc
-    // keeps in 16 bits with no truncation in the loop). The type is the stated one, or else the
-    // smallest (`widest`: the widest) unsigned narrow type every write stays inside; a write some
-    // form already puts in range keeps that proof. At least one write must read the local itself: one that only stores
-    // literals (a flag, `a = 0; ... a = 1;`) carries nothing, states no type, and stays as declared.
+    // in range BY INDUCTION, every write bounded while the local holds a value of the type: an
+    // accumulator, loop-carried or not (`c = (c >> 8) ^ tab[(u8)(c ^ d[i])]` of a `u16` table,
+    // which agbcc keeps in 16 bits with no truncation in the loop). The type is the stated one, or
+    // else the smallest (`widest`: the widest) unsigned narrow type every write stays inside; a
+    // write some form already puts in range keeps that proof. At least one write must read the
+    // local itself: one that only stores literals (a flag, `a = 0; ... a = 1;`) carries nothing,
+    // states no type, and stays as declared.
     const inductive = (t: Narrowing['to']): boolean => {
       const carried = { self: false };
       return (
@@ -726,6 +735,9 @@ export function narrowRangeDeclarations(sfn: SFn, cells: NarrowRangeCells = {}, 
 /** `/narrow-range-wide`: {@link narrowRangeDeclarations} with each local the induction admits at
  *  more than one unsigned type declared at the WIDEST of them (`u16 c; … c = (c >> 1) ^ d[i];`
  *  over bytes, which a `u8` holds too), or null when no narrowed local had that choice: the tree
- *  would be `/narrow-range`'s. */
+ *  would be `/narrow-range`'s. KNOWN GAP: the choice is one for the whole function, so two such
+ *  accumulators the source declared `u8` and `u16` are offered only both `u8` or both `u16`
+ *  (on agbcc the four combinations build apart). A choice per local would cost 2^k candidates for
+ *  k such locals; no row needs it yet. */
 export const narrowRangeWideDeclarations = (sfn: SFn, cells: NarrowRangeCells = {}): SFn | null =>
   narrowRangeDeclarations(sfn, cells, true);

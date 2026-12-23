@@ -2490,7 +2490,8 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       'A local every write of which stores a value narrowed to one type or a literal that type holds, a counter most ' +
       'often, can be spelled two ways: a 32-bit local with each write cast, or a local declared at the narrow type ' +
       'with the casts dropped, a read cast to that type spelled bare too. It holds the same value at every read ' +
-      'either way; which one the source declared is not in the assembly. A loop-carried accumulator no write of which ' +
+      'either way; which one the source declared is not in the assembly. An accumulator, a local some write of which ' +
+      'reads it (in a loop or not), no write of which ' +
       'states a type is declared at the smallest unsigned narrow type every write stays inside while the local does ' +
       '(`c = (c >> 8) ^ tab[(u8)(c ^ d[i])]` over a `u16` table), its writes unchanged; `/narrow-range-wide` ' +
       'declares it at the widest one where several hold. ' +
@@ -2516,10 +2517,10 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
   },
   'narrow-range-wide': {
     title: 'Accumulator declared at the widest type it stays inside',
-    summary:
-      'a loop-carried accumulator more than one unsigned narrow type holds by induction is declared at the widest of them',
+    summary: 'an accumulator more than one unsigned narrow type holds by induction is declared at the widest of them',
     detail:
-      'A loop-carried accumulator no write of which states a type may stay inside more than one unsigned narrow type: ' +
+      'An accumulator (a local some write of which reads it, in a loop or not) no write of which states a type may ' +
+      'stay inside more than one unsigned narrow type: ' +
       '`c = (c >> 1) ^ d[i]` over bytes, from a byte, stays inside a `u8` and so inside a `u16` too. `/narrow-range` ' +
       'declares it at the smallest of them; this declares it at the widest, its writes unchanged either way. Which ' +
       'one the source declared is not in the assembly, so each is a candidate. ' +
