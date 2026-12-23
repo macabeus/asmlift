@@ -116,7 +116,7 @@ import {
   type ArgumentPairing,
   type PairNaming,
   argumentSlotOf,
-  derivedFromLowHalf,
+  dropsLowHalf,
   liftReadingArgumentPairs,
   lowHalfHeldAtReturn,
   nameablePair,
@@ -2670,7 +2670,7 @@ function liftOnce(
    *  refuses the word return where the pair is not proven. */
   const pairReturns: { ret: Op; bi: number; whole: Value; addr: number; mayPair: boolean }[] = [];
   /** Every other word return the asm rule did not refuse, asked once every block is filled whether
-   *  v1 holds a low word there all the same (`derivedFromLowHalf`). */
+   *  v1 holds a low word the return drops all the same (`dropsLowHalf`). */
   const wordReturns: { ret: Op; bi: number; addr: number }[] = [];
   /** Each word `addu`/`subu` this lift emitted, by its value: operands, the register it was written
    *  to, and its block — what a carry chain asks of a low word (`carryAdd`, `borrowSub`). */
@@ -4617,14 +4617,16 @@ function liftOnce(
       wordReturns.push({ ret, bi, addr });
     }
   }
-  // A WORD RETURN WITH THE LOW WORD OF A 64-BIT VALUE THIS LIFT BUILT IN v1 on some path into it:
-  // the asm rule (`v1MayHoldLowWord`) found a reader of v1 there and called it scratch, but what the
-  // reader made of it is the value's low word all the same (`derivedFromLowHalf`): a negate's borrow
-  // `sltu a0,zero,v1` for `return -((long long)a * b);`, or IDO's `sltu at,v1,v1` after doubling a
-  // call result. Read as a word, that return hands back the high word and drops the low one, so it
-  // is refused as the asm rule's own case is. A stated word return clears it, as it clears that.
+  // A WORD RETURN WITH THE LOW WORD OF A 64-BIT RESULT IN v1 on some path into it: the asm rule
+  // (`v1MayHoldLowWord`) found a reader of v1 there and called it scratch, but where the return is
+  // a high word in its own right, not one built from v1, v1 is that result's low word all the same
+  // (`dropsLowHalf`): a negate's borrow `sltu a0,zero,v1` for `return -((long long)a * b);`, or
+  // IDO's `sltu at,v1,v1` after doubling a call result. Read as a word, that return drops the low
+  // word, so it is refused as the asm rule's own case is. A stated word return clears it, as it
+  // clears that. A return built from v1 alone keeps its word: kmc's fixed point `(int)(((long
+  // long)a * b) >> 16) + c` returns `v1 + c`.
   if (wordReturns.length > 0 && pairs.halfOf.size > 0) {
-    const fromLow = derivedFromLowHalf(pairs, irBlocks);
+    const drops = dropsLowHalf(pairs, irBlocks);
     // The low word a call left in v1 is the callee's write, not this function's: `return (int)(g(a
     // + 1) >> 32) + 1;` reads v0 alone, and nothing of its own reaches v1.
     const leftByCall = (v: Value) => {
@@ -4634,7 +4636,8 @@ function liftOnce(
     // Nor is a low word the return hands back itself: kmc's `(int)(a * b)` over two pairs ends `jr ra;
     // move v0,v1`, and v1 holds the very value the word return reads, so no word of it is dropped.
     for (const { ret, bi, addr } of wordReturns) {
-      if (ssa.holdsValue('v1', bi, (v) => v !== ret.operands[0] && !leftByCall(v) && fromLow(v))) {
+      const r = ret.operands[0];
+      if (r !== undefined && ssa.holdsValue('v1', bi, (v) => v !== r && !leftByCall(v) && drops(r, v))) {
         pairReturnAt ??= addr;
         if (homeRule.home !== 'undecided') {
           refusePairReturn(addr);

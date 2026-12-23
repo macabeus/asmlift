@@ -199,6 +199,45 @@ describe('a widening product returned in v0:v1', () => {
     expect(out).toContain('>> 32');
   });
 
+  // kmc's fixed point `(int)(((long long)a * b) >> 16)`: the 64-bit shift leaves its low word in v1,
+  // and the word the function returns is built from v1 (`+ c`, a compare of it alone) or hands back
+  // nothing of the product (`*p = ...; return 0;`). No 64-bit result's high word is returned, so
+  // nothing is dropped.
+  const FIXED_POINT = [
+    '0:\tnop',
+    '4:\tmult\ta0,a1',
+    '8:\tmfhi\tt0',
+    'c:\tmflo\tt1',
+    '10:\tsrl\tv1,t1,0x10',
+    '14:\tsll\ta0,t0,0x10',
+    '18:\tor\tv1,v1,a0',
+    '1c:\tsra\tv0,t0,0x10',
+  ];
+
+  test('a word return built from the low word v1 holds stays a word return', () => {
+    const out = src([...FIXED_POINT, '20:\tjr\tra', '24:\taddu\tv0,v1,a2']);
+    expect(out).toContain('s32 f(s32 a0, s32 a1, s32 a2)');
+    expect(out).toContain('+ a2;');
+  });
+
+  test('a low word only stored under a constant return stays a word return', () => {
+    const out = src([...FIXED_POINT, '20:\tsw\tv1,0(a2)', '24:\tjr\tra', '28:\tmove\tv0,zero']);
+    expect(out).toContain('return 0;');
+  });
+
+  test('a compare of the low word alone is no borrow into a high word', () => {
+    const out = src([...FIXED_POINT, '20:\tjr\tra', '24:\tsltiu\tv0,v1,7']);
+    expect(out).toContain('< 7;');
+  });
+
+  // `t + (t << 32)` adds the low word into the high one: the return reads v1 as a word, but it is
+  // a high word in its own right, so v1 is the result's low word and still refuses.
+  test('a high word that adds the low word v1 holds still refuses', () => {
+    expect(() =>
+      src(['0:\tnop', '4:\tmult\ta0,a1', '8:\tmfhi\tt0', 'c:\tmflo\tv1', '10:\tjr\tra', '14:\taddu\tv0,t0,v1']),
+    ).toThrow(WIDE);
+  });
+
   test("a `mfhi` read alone stays a magic division's high word, not a pair", () => {
     expect(() => src(['0:\tmult\ta0,a1', '4:\tmfhi\tv0', '8:\tjr\tra', 'c:\tnop'])).toThrow(
       /no lowering for op 'mulh'/,

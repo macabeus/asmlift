@@ -278,17 +278,26 @@ export function lowHalfHeldAtReturn<I>(
   });
 }
 
-/** WHETHER `v` IS COMPUTED FROM THE LOW HALF OF A 64-BIT VALUE THIS LIFT BUILT: a `lo32` projection
- *  itself, or any op or block argument whose operands reach one (`blocks`, every block filled). A
- *  `hi32` projection ends the walk, as does any value no op of the lift defines.
+/** WHETHER A WORD RETURN DROPS THE LOW HALF OF A 64-BIT RESULT the pair's second return register
+ *  holds: asked of the value `ret` the return reads and the value `low` that register holds on some
+ *  path into it (`blocks`, every block filled). It does where both hold:
+ *  - `low` is computed from the low half of a 64-bit value this lift built: a `lo32` projection
+ *    itself, or an op or block argument whose operands reach one;
+ *  - `ret` is computed from a high half (a `hi32` projection reached through its operands) OTHER
+ *    THAN THROUGH `low`: it is a high word in its own right, whatever it reads of `low` on the way.
  *
- *  Asked of the pair's second return register where the return is read as ONE word: the machine
- *  left a value made from a 64-bit value's low word there for the caller, and a frontend that folds
- *  no op over the whole value (a 64-bit negate, `t - (t << 1)`, IDO's doubling `addu v1,v1,v1;
- *  sltu at,v1,v1` whose compare is against the sum rather than an addend) is left with a return that
- *  hands back the high word and drops the low one. What v1 or r4 holds then is the low word of the
- *  result, not scratch, whatever reads it on the way. */
-export function derivedFromLowHalf<I>(pairs: RegisterPairs<I>, blocks: readonly Block[]): (v: Value) => boolean {
+ *  That is a 64-bit op this lift did not fold over the whole value: a negate (`negu v1,a3;
+ *  negu v0,a2; sltu a0,zero,v1; subu v0,v0,a0` for `return -((long long)a * b);`), IDO's doubling
+ *  (`addu v1,v1,v1; sltu at,v1,v1`), `t + (t << 32)` whose high word adds the low one, or a per-word
+ *  op whose low word the function also stores. The return hands back the high word, and v1 is the
+ *  low word of the result, whatever reads it on the way. A `ret` no high half reaches but through
+ *  `low` is a word built from that low word alone or from nothing of the value: kmc's `(int)(((long
+ *  long)a * b) >> 16) + c` leaves the 64-bit shift's low word in v1 and returns `v1 + c`;
+ *  `*p = (int)(t >> 16); return 0;` and `(unsigned)(t >> 16) < 7u` hand back no high word. */
+export function dropsLowHalf<I>(
+  pairs: RegisterPairs<I>,
+  blocks: readonly Block[],
+): (ret: Value, low: Value) => boolean {
   const defOf = new Map<Value, Op>();
   // a block argument's incoming value on each edge into its block
   const incoming = new Map<Value, Value[]>();
@@ -305,17 +314,18 @@ export function derivedFromLowHalf<I>(pairs: RegisterPairs<I>, blocks: readonly 
       }
     }
   }
+  const operandsOf = (v: Value): readonly Value[] => defOf.get(v)?.operands ?? incoming.get(v) ?? [];
   // reachability over the operand graph, so a loop's block argument is walked once
-  const derived = (v: Value, seen = new Set<Value>()): boolean => {
+  const reaches = (v: Value, half: 'lo' | 'hi', seen = new Set<Value>()): boolean => {
     if (seen.has(v)) {
       return false;
     }
     seen.add(v);
-    const half = pairs.halfOf.get(v);
-    if (half !== undefined) {
-      return half.half === 'lo';
+    const h = pairs.halfOf.get(v);
+    if (h !== undefined) {
+      return h.half === half;
     }
-    return (defOf.get(v)?.operands ?? incoming.get(v) ?? []).some((o) => derived(o, seen));
+    return operandsOf(v).some((o) => reaches(o, half, seen));
   };
-  return (v) => derived(v);
+  return (ret, low) => reaches(low, 'lo') && reaches(ret, 'hi', new Set([low]));
 }
