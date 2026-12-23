@@ -4633,7 +4633,8 @@ export const SYNTHETIC: SynthSpec[] = [
   // (`evalOrderOperands`); and it keeps the `u16` accumulator in its register with no truncation
   // (`/narrow-range` by induction). `accmask` is the width alone, a byte accumulator that stays a
   // byte. The width builds two objects on every toolchain here, so both rows run where the loop
-  // lifts (IDO declines `accmask`). Not a row: the swapped `c = tab[..] ^ (c >> 8)`, which agbcc
+  // lifts (IDO declines `accmask`). `accwide` is an accumulator a byte holds too, declared `u16`,
+  // which agbcc builds apart from the `u8` one (`/narrow-range-wide`). Not a row: the swapped `c = tab[..] ^ (c >> 8)`, which agbcc
   // schedules with the shift between the table read's address and the read itself, which proves no
   // order, and with its initial value loaded ahead of the guard.
   ...[
@@ -4644,6 +4645,10 @@ export const SYNTHETIC: SynthSpec[] = [
     {
       sym: 'accmask',
       body: 'u8 accmask(const u8 *d, int n) { int i; u8 c = 0; for (i = 0; i < n; i++) c = (c & d[i]) | (c >> 1); return c; }',
+    },
+    {
+      sym: 'accwide',
+      body: 'u16 accwide(const u8 *d, int n) { int i; u16 c = 0; for (i = 0; i < n; i++) c = (c >> 1) ^ d[i]; return c; }',
     },
   ].map(({ sym, body }): SynthSpec => ({
     sym,
