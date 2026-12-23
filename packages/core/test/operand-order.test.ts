@@ -294,10 +294,12 @@ test('agbcc and gcc 2.7.2: `&`, `|` and `^` with a constant operand re-spell as 
 
 test('a bitwise op of a NARROW value and a constant keeps the machine tree: c-typeck shortens it', () => {
   // `(q[2] | 0x30) | p[1]` with u8 `q` is done in the narrow type, and the folder re-pairs nothing
-  for (const target of [ARMV4T_AGBCC, MIPS_GCC]) {
-    const src = emitWith(bitwiseWith('or', 'y', false, true), structureOptionsFor(target, false));
-    expect(src).toContain('return a0[2] | 48 | a0[1];');
-  }
+  // (no `a0[1] | 48`). On agbcc the outer `|` then takes the order its operands were evaluated in,
+  // `p[1]` first here (`evalOrderOperands`); COMPILED, `p[1] | (q[2] | 0x30)` and
+  // `(q[2] | 0x30) | p[1]` build one object there.
+  const narrow = bitwiseWith('or', 'y', false, true);
+  expect(emitWith(narrow, structureOptionsFor(MIPS_GCC, false))).toContain('return a0[2] | 48 | a0[1];');
+  expect(emitWith(narrow, structureOptionsFor(ARMV4T_AGBCC, false))).toContain('return a0[1] | (a0[2] | 48);');
 });
 
 test('an expression c-typeck shortens into a narrow type keeps the machine tree too', () => {
@@ -461,4 +463,145 @@ test('a call ahead of another call in one statement is named where it ran', () =
   );
   expect(nested).not.toBe(CALL_THEN_CALL);
   expect(emit(nested)).toContain('    return cg(cb(a0));\n');
+});
+
+// ---- commutative operands with an ARITHMETIC side (`evalOrderOperands`, agbcc) ----
+// agbcc's own output for each source of a pair, the source in the comment. Each pair builds two
+// objects, and the machine operand order is the allocator's: the checksum's `eor r2, r2, r1` puts
+// the table read in the destination from either source, so only the order the two subtrees were
+// evaluated in tells them apart.
+
+const X0 = [
+  'f:',
+  '\tpush\t{r4, r5, r6, lr}',
+  '\tadd\tr5, r0, #0',
+  '\tadd\tr4, r1, #0',
+  '\tmov\tr3, #0x0',
+  '\tcmp\tr3, r4',
+  '\tbcs\t.L4',
+  '\tldr\tr6, .L8',
+  '.L6:',
+  '\tlsr\tr1, r2, #0x8',
+  '\tadd\tr0, r5, r3',
+  '\tldrb\tr0, [r0]',
+  '\teor\tr2, r2, r0',
+  '\tlsl\tr0, r2, #0x18',
+  '\tlsr\tr0, r0, #0x17',
+  '\tadd\tr0, r0, r6',
+  '\tldrh\tr2, [r0]',
+  '\teor\tr2, r2, r1',
+  '\tadd\tr3, r3, #0x1',
+  '\tcmp\tr3, r4',
+  '\tbcc\t.L6',
+  '.L4:',
+  '\tadd\tr0, r2, #0',
+  '\tpop\t{r4, r5, r6}',
+  '\tpop\t{r1}',
+  '\tbx\tr1',
+  '\t.align\t2, 0',
+  '.L8:',
+  '\t.word\ttab',
+].join('\n');
+
+const X1 = [
+  'f:',
+  '\tpush\t{r4, r5, r6, lr}',
+  '\tadd\tr5, r0, #0',
+  '\tadd\tr4, r1, #0',
+  '\tmov\tr3, #0x0',
+  '\tcmp\tr3, r4',
+  '\tbcs\t.L4',
+  '\tldr\tr6, .L8',
+  '.L6:',
+  '\tadd\tr0, r5, r3',
+  '\tldrb\tr1, [r0]',
+  '\tadd\tr0, r2, #0',
+  '\teor\tr0, r0, r1',
+  '\tlsl\tr0, r0, #0x18',
+  '\tlsr\tr0, r0, #0x17',
+  '\tadd\tr0, r0, r6',
+  '\tldrh\tr0, [r0]',
+  '\tlsr\tr2, r2, #0x8',
+  '\teor\tr2, r2, r0',
+  '\tadd\tr3, r3, #0x1',
+  '\tcmp\tr3, r4',
+  '\tbcc\t.L6',
+  '.L4:',
+  '\tadd\tr0, r2, #0',
+  '\tpop\t{r4, r5, r6}',
+  '\tpop\t{r1}',
+  '\tbx\tr1',
+  '\t.align\t2, 0',
+  '.L8:',
+  '\t.word\ttab',
+].join('\n');
+
+const S0 = [
+  'f:',
+  '\tadd\tr3, r0, #0',
+  '\tsub\tr0, r1, r2',
+  '\tlsl\tr1, r1, #0x1',
+  '\tadd\tr1, r1, r3',
+  '\tldrh\tr1, [r1]',
+  '\tand\tr0, r0, r1',
+  '\tbx\tlr',
+].join('\n');
+
+const S1 = [
+  'f:',
+  '\tlsl\tr3, r1, #0x1',
+  '\tadd\tr3, r3, r0',
+  '\tldrh\tr0, [r3]',
+  '\tsub\tr1, r1, r2',
+  '\tand\tr0, r0, r1',
+  '\tbx\tlr',
+].join('\n');
+
+const W0 = [
+  'f:',
+  '\tadd\tr2, r0, #0',
+  '\tasr\tr0, r1, #0x3',
+  '\tlsl\tr1, r1, #0x2',
+  '\tadd\tr1, r1, r2',
+  '\tldr\tr1, [r1]',
+  '\tadd\tr0, r0, r1',
+  '\tbx\tlr',
+].join('\n');
+
+const W1 = [
+  'f:',
+  '\tlsl\tr2, r1, #0x2',
+  '\tadd\tr2, r2, r0',
+  '\tasr\tr1, r1, #0x3',
+  '\tldr\tr0, [r2]',
+  '\tadd\tr0, r0, r1',
+  '\tbx\tlr',
+].join('\n');
+
+const lift = (asm: string, target = ARMV4T_AGBCC): string => decompile('f', `${asm}\n`, target).source;
+
+test('agbcc: a loop-carried checksum spells its shift and its table read in the order evaluated', () => {
+  // c = (c >> 8) ^ tab[(u8)(c ^ d[i])]: the `lsr` heads the body
+  expect(lift(X0)).toMatch(/v\d+ = \(u32\)v\d+ >> 8 \^ \(\(u16 \*\)&tab\)\[/);
+  // c = tab[(u8)(c ^ d[i])] ^ (c >> 8): the `lsr` follows the `ldrh`
+  expect(lift(X1)).toMatch(/v\d+ = \(\(u16 \*\)&tab\)\[.*\] \^ \(u32\)v\d+ >> 8;/);
+});
+
+test('agbcc: a difference and a narrow read keep the order they were evaluated in', () => {
+  expect(lift(S0)).toContain('return a1 - a2 & a0[a1];');
+  expect(lift(S1)).toContain('return a0[a1] & a1 - a2;');
+});
+
+test('agbcc: a word read proves no order and keeps the operands in machine order', () => {
+  expect(lift(W0)).toContain('return (a1 >> 3) + a0[a1];');
+  expect(lift(W1)).toContain('return a0[a1] + (a1 >> 3);');
+});
+
+test('the arithmetic-operand order is read on agbcc alone', () => {
+  // MEASURED: on KMC and mwcc the reading re-spells a pair the machine order already had right
+  // (`(a - b) & p[a]`), and on gcc 2.7.2 and IDO it moves no probe pair at all
+  expect(ARMV4T_AGBCC.compilerBehaviors.evalOrderOperands).toBe(true);
+  for (const t of [MIPS_IDO, MIPS_GCC, PPC_MWCC]) {
+    expect(t.compilerBehaviors.evalOrderOperands).toBeUndefined();
+  }
 });

@@ -2490,7 +2490,12 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       'A local every write of which stores a value narrowed to one type or a literal that type holds, a counter most ' +
       'often, can be spelled two ways: a 32-bit local with each write cast, or a local declared at the narrow type ' +
       'with the casts dropped, a read cast to that type spelled bare too. It holds the same value at every read ' +
-      "either way; which one the source declared is not in the assembly. Applied on top of every other candidate's source.",
+      'either way; which one the source declared is not in the assembly. An accumulator, a local some write of which ' +
+      'reads it (in a loop or not), no write of which ' +
+      'states a type is declared at the smallest unsigned narrow type every write stays inside while the local does ' +
+      '(`c = (c >> 8) ^ tab[(u8)(c ^ d[i])]` over a `u16` table), its writes unchanged; `/narrow-range-wide` ' +
+      'declares it at the widest one where several hold. ' +
+      "Applied on top of every other candidate's source.",
     compilerBehavior:
       'agbcc keeps the counter an index under either spelling but allocates the rest differently: in a byte copy ' +
       'against a `u8` bound that is used again after the loop, a `u16` counter has the bound held in one more ' +
@@ -2498,7 +2503,7 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       "gcc 2.x's folder (agbcc, gcc 2.7.2, KMC) re-associates a sum with a constant term once its variable term is narrow, " +
       'so a narrowed `i = a[i] + (i + K)` is spelled `a[i] + K + i`, the sum the machine holds.',
     offeredWhen: {
-      when: "A 32-bit local in no memory, not `v++`-written, every write one narrow type, and not a write-side member's.",
+      when: "A 32-bit local in no memory, no `v++`, its writes in one narrow type or kept in it by induction, not a write-side member's.",
       decidedBy: { symbol: 'narrowRangeDeclarations', file: l3('narrowdecl') },
     },
     example: {
@@ -2508,7 +2513,34 @@ export const VARIATION_DEFINITIONS: { readonly [N in VariationName]: VariationDe
       after: 'u16 v; v = 0; while (v < n) { d[v] = s[v]; v = v + 1; } return d + n;',
     },
     implementedIn: l3('narrowdecl'),
-    seeAlso: ['narrow-decl', 'narrow-load', 'narrow-read'],
+    seeAlso: ['narrow-decl', 'narrow-load', 'narrow-read', 'narrow-range-wide'],
+  },
+  'narrow-range-wide': {
+    title: 'Accumulator declared at the widest type it stays inside',
+    summary: 'an accumulator more than one unsigned narrow type holds by induction is declared at the widest of them',
+    detail:
+      'An accumulator (a local some write of which reads it, in a loop or not) no write of which states a type may ' +
+      'stay inside more than one unsigned narrow type: ' +
+      '`c = (c >> 1) ^ d[i]` over bytes, from a byte, stays inside a `u8` and so inside a `u16` too. `/narrow-range` ' +
+      'declares it at the smallest of them; this declares it at the widest, its writes unchanged either way. Which ' +
+      'one the source declared is not in the assembly, so each is a candidate. ' +
+      "Applied on top of every other candidate's source.",
+    compilerBehavior:
+      'agbcc keeps such an accumulator in its register with no truncation in the loop, and still builds the two ' +
+      'declarations apart: a `u8` and a `u16` `c = (c >> 1) ^ d[i]` over bytes compile 20 normalized lines apart, ' +
+      'the accumulator, the counter and the bound held in different registers.',
+    offeredWhen: {
+      when: 'Where `/narrow-range` declares an accumulator by induction that a wider unsigned narrow type holds too.',
+      decidedBy: { symbol: 'narrowRangeWideDeclarations', file: l3('narrowdecl') },
+    },
+    example: {
+      compiler: 'agbcc',
+      unit: 'u16 example(const u8 *d, int n) { @ }',
+      before: 'int i; u8 c; c = 0; for (i = 0; i < n; i++) c = (c >> 1) ^ d[i]; return c;',
+      after: 'int i; u16 c; c = 0; for (i = 0; i < n; i++) c = (c >> 1) ^ d[i]; return c;',
+    },
+    implementedIn: l3('narrowdecl'),
+    seeAlso: ['narrow-range'],
   },
   'int-cell': {
     title: 'Global stored a pointer, spelled as an integer',

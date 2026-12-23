@@ -1244,6 +1244,7 @@ function structureRanked(
     strictPointerConversions = false,
     defOrderLoadPairs = true,
     namedLoadOperandInDefOrder = false,
+    evalOrderOperands = false,
     reassociatesConstantOperand,
     anchorConstCopies = false,
     anchorLoopEntryConsts = false,
@@ -1973,29 +1974,29 @@ function structureRanked(
     // the loop reads them and nothing about it needs a statement position of its own — with a
     // single in-edge and a plain `br` into the header, so the guard's branch is still the only
     // decision. Anything else keeps the unguarded do-while recovery.
-    // The preheader claim is limited to loops whose header→exit edge carries NO args: with
-    // nothing riding the exit, the fusion site's exit-copy obligations (staleExit, the sink) are
-    // vacuous. The condition and zero-trip hazards stay live there, so redirecting a loop from
-    // the do-while path yields the new shape or a LOUD decline — never silent wrong C.
-    const exitCarriesNothing = (successorTo(b, exit)?.args ?? []).length === 0;
-    const preheader =
-      direct || !exitCarriesNothing
-        ? undefined
-        : (preds.get(b) ?? []).find((P) => {
-            const pt = P.ops[P.ops.length - 1];
-            return (
-              P !== b &&
-              pt?.opcode === 'br' &&
-              P.params.length === 0 &&
-              P.ops.every((o) => !effectful(o) && !materialize.has(o)) &&
-              // at least one def the LOOP BODY reads — the loop-invariant-motion shape this claim
-              // exists for. A block that only computes the init args is the do-while path's
-              // ordinary entry chain, and that path's sink machinery handles it better.
-              P.ops.some((o) => o.results.some((r) => (useSitesOf.get(r) ?? []).some((site) => site.blk === b))) &&
-              (preds.get(P) ?? []).length === 1 &&
-              isGuardShapedPred(preds.get(P)![0], P, exit)
-            );
-          });
+    // A value riding the header→exit edge is the fusion site's to prove like the direct guard's
+    // (staleExit, the sink, the zero-trip reads), read off the GUARD's exit edge and the
+    // preheader's init edge. Where the fused form is not proven or one of those hazards refuses
+    // it, the fusion site hands the loop back to the do-while reading it had before (`handBack`),
+    // so a loop carrying a value out gains the fused shape or keeps its old one (its old statements,
+    // not its old names: see `handBack`).
+    const preheader = direct
+      ? undefined
+      : (preds.get(b) ?? []).find((P) => {
+          const pt = P.ops[P.ops.length - 1];
+          return (
+            P !== b &&
+            pt?.opcode === 'br' &&
+            P.params.length === 0 &&
+            P.ops.every((o) => !effectful(o) && !materialize.has(o)) &&
+            // at least one def the LOOP BODY reads — the loop-invariant-motion shape this claim
+            // exists for. A block that only computes the init args is the do-while path's
+            // ordinary entry chain, and that path's sink machinery handles it better.
+            P.ops.some((o) => o.results.some((r) => (useSitesOf.get(r) ?? []).some((site) => site.blk === b))) &&
+            (preds.get(P) ?? []).length === 1 &&
+            isGuardShapedPred(preds.get(P)![0], P, exit)
+          );
+        });
     if (!direct && !preheader) {
       continue;
     }
@@ -4636,6 +4637,75 @@ function structureRanked(
     return declared === undefined ? null : read;
   };
 
+  /** The positions in `blk` of the inline ops `v`'s expression evaluates there: what an evaluation
+   *  order is read off (lowerDef `constantOperandProduct`, `evaluatedAfter`). A constant evaluates
+   *  nothing, and neither does an op in another block or a value that renders as a name (a
+   *  materialized def, a loop variable under the un-rotation) unless it is one of `roots`, whose
+   *  own op the caller has already judged inline. */
+  const inlinePositions = (
+    v: Value,
+    blk: Block | undefined,
+    roots: ReadonlySet<Value>,
+    out: number[],
+    seen: Set<Op>,
+  ): number[] => {
+    const o = defs.get(v);
+    if (o === undefined || seen.has(o) || o.opcode === 'const' || opBlock.get(o) !== blk) {
+      return out;
+    }
+    if (!roots.has(v) && (varName.has(v) || activeSub?.has(v) === true)) {
+      return out;
+    }
+    seen.add(o);
+    out.push(opIndex.get(o)!);
+    for (const q of o.operands) {
+      inlinePositions(q, blk, roots, out, seen);
+    }
+    return out;
+  };
+  /** Whether `m`'s operand `a` was evaluated AFTER its operand `b`: each has an inline op in `m`'s
+   *  block and every one of `b`'s comes ahead of every one of `a`'s. A named operand evaluates
+   *  nothing here. */
+  const evaluatedAfter = (m: Op, a: Value, b: Value): boolean => {
+    const blk = opBlock.get(m);
+    const none = new Set<Value>();
+    // ADDRESS ARITHMETIC is not an evaluation order: a side that reaches a frame or global address
+    // other than through a read (`sp4 + 1 + (i << 1)`, `(k << 3) + &gBgs`) is an address the machine
+    // built in its own order, and proves none
+    const address = (v: Value, seen: Set<Value>): boolean => {
+      const o = defs.get(v);
+      if (o === undefined || seen.has(v) || opBlock.get(o) !== blk || varName.has(v)) {
+        return false;
+      }
+      seen.add(v);
+      return (
+        o.opcode === 'laddr' ||
+        o.opcode === 'gaddr' ||
+        (o.opcode !== 'load' && o.opcode !== 'aload' && o.operands.some((q) => address(q, seen)))
+      );
+    };
+    if (address(a, new Set()) || address(b, new Set())) {
+      return false;
+    }
+    // Nor is a read off the frame: it is `sp`-relative (`ldr r0, [sp]`), its `laddr` sits wherever
+    // the frame was first addressed, and a narrow reload of its slot is placed by the reload pass.
+    // Nor is a WORD read: no extension forces it into a register, so expand defers the `ldr` to its
+    // use and agbcc places it in either order around the other side (`f[i].a + f[i].b * k` reads
+    // `.a` last, `(i << 6) + f[k].p` reads `.p` last). A struct array's member read carries the
+    // stride, not the member's width, so it may be one.
+    const unordered = (o: Op | undefined): boolean =>
+      o?.opcode === 'laddr' ||
+      (o?.opcode === 'load' && o.attrs.width === 4) ||
+      (o?.opcode === 'aload' && (o.attrs.elemSize === 4 || o.attrs.fieldOff !== undefined));
+    const at = (v: Value): number[] => {
+      const ps = inlinePositions(v, blk, none, [], new Set());
+      return ps.some((i) => unordered(blk?.ops[i])) ? [] : ps;
+    };
+    const as = at(a);
+    const bs = at(b);
+    return as.length > 0 && bs.length > 0 && Math.max(...bs) < Math.min(...as);
+  };
+
   // Lower ONE def's operation to an Expr, rendering operands through `e`. Shared between the
   // inline-at-use path (exprWith) and the materialized-temp path (sideEffects), so both spell a
   // given op identically.
@@ -4905,22 +4975,9 @@ function structureRanked(
         let yFirst = pv === m.operands[1];
         if (reassociatesConstantOperand === 'evaluation-order') {
           const blk = opBlock.get(m);
-          // the positions of the inline ops a value's expression evaluates in `blk`
-          const positions = (v: Value, out: number[], seen: Set<Op>): number[] => {
-            const o = defs.get(v);
-            if (o === undefined || seen.has(o) || o.opcode === 'const' || opBlock.get(o) !== blk) {
-              return out;
-            }
-            if (v !== pv && v !== yv && (varName.has(v) || activeSub?.has(v) === true)) {
-              return out;
-            }
-            seen.add(o);
-            out.push(opIndex.get(o)!);
-            for (const q of o.operands) {
-              positions(q, out, seen);
-            }
-            return out;
-          };
+          const roots = new Set([pv, yv]);
+          const positions = (v: Value, out: number[], seen: Set<Op>): number[] =>
+            inlinePositions(v, blk, roots, out, seen);
           const yd = defs.get(yv);
           const wordRead =
             (yd?.opcode === 'load' && yd.attrs.width === 4) || (yd?.opcode === 'aload' && yd.attrs.elemSize === 4);
@@ -5001,13 +5058,13 @@ function structureRanked(
       // operands is still visible: their defs' order in the instruction stream. gcc 2.9 and IDO
       // both emit `w * h`'s loads w-first, so def order IS source order — verified byte-identical
       // on both (the bg_area rows). Scope, one gate per way the signal fails: BOTH root defs must
-      // be same-block memory reads (a const already has its side; arithmetic defs get combined
-      // out of source order — an ldmia-fed add reads def-reordered; cross-block positions do not
-      // order evaluation), neither stamped `listOrder` (an ldmia-expanded load's own position is
-      // LIST order), both operand VALUES un-named but for one case (see below), and no effect moves
-      // (call, marker). Which sides may move is the arithmetic's own decision
-      // (structure/pointer-spelling.ts `pointerSide`, load-bearing for the stride rules), so the
-      // pair is handed to it.
+      // be same-block memory reads (a const already has its side; an arithmetic def's own position
+      // is no evaluation order — an ldmia-fed add reads def-reordered — and its subtree's is
+      // `evalOrderReversed`'s, below; cross-block positions do not order evaluation), neither
+      // stamped `listOrder` (an ldmia-expanded load's own position is LIST order), both operand
+      // VALUES un-named but for one case (see below), and no effect moves (call, marker). Which
+      // sides may move is the arithmetic's own decision (structure/pointer-spelling.ts
+      // `pointerSide`, load-bearing for the stride rules), so the pair is handed to it.
       // The named case: a product of exactly one named load and an inline load, on a compiler that
       // emits the named load at its first use in operand order (`namedLoadOperandInDefOrder`;
       // agbcc folds a signed narrow local's load into its extension at the first use). Only if
@@ -5017,10 +5074,12 @@ function structureRanked(
       // narrow local) passes too, harmlessly: it is already first in def order, and both source
       // orders build one object there. Two named sides keep the machine order: agbcc copies the
       // LEFT operand (`mov r0, rX; mul r0, rY`).
-      // KNOWN GAP: agbcc expands op0's subtree first and the allocator picks a Thumb `mul`/`and`'s
-      // register order, so an arithmetic or narrow-load operand is in machine order only half the
-      // time (`(a - b) * p[1]` with u8 `p` lifts as `p[1] * (a - b)`, another object). The signal
-      // is the subtree evaluation order `constantOperandProduct` reads; this gate does not read it.
+      // agbcc expands op0's subtree first and the allocator picks a Thumb `mul`/`and`'s register
+      // order, so an arithmetic operand is in machine order only half the time (`(a - b) * p[1]`
+      // with u8 `p` and `p[1] * (a - b)` are two objects). This gate does not read that order;
+      // `evalOrderReversed` below does, for a pair with an arithmetic side. KNOWN GAP: a side that
+      // proves no order there (a named value, a word or struct-member read, an address) keeps the
+      // machine order, whichever order the source wrote.
       const namedLoadMovedToUse = (prod: Op, named: Op | null | undefined, both: boolean): boolean => {
         if (!namedLoadOperandInDefOrder || both || prod.opcode !== 'mul' || named === null || named === undefined) {
           return false;
@@ -5058,12 +5117,38 @@ function structureRanked(
         !exprHasEffect(r) &&
         opBlock.get(da) === opBlock.get(db) &&
         opIndex.get(da)! > opIndex.get(db)!;
+      // COMMUTATIVE OPERANDS WITH AN ARITHMETIC SIDE re-spell in EVALUATION order too, on a
+      // compiler that expands a binary op's operands in source order (`evalOrderOperands`,
+      // target.ts) — the order the gate above does not read. The machine order is again the
+      // allocator's (agbcc's `eor r2, r1` of a table-driven checksum puts the table read in the
+      // destination, whichever side the source spelled it on), while the order the compiler
+      // EVALUATED the two subtrees in survives as the positions of their inline ops in the block:
+      // every one of one side ahead of every one of the other. The positions are
+      // `constantOperandProduct`'s reading (`inlinePositions`), and so are its limits: a constant, a
+      // value named here or in another block evaluates nothing at this site, so a side with no
+      // inline op (a parameter, a loop variable, a named temp) proves no order, and interleaved
+      // positions prove none either; each keeps the machine order. Load pairs keep their own rule
+      // above, and a constant operand or one with an effect keeps the order.
+      const evalOrderReversed =
+        evalOrderOperands &&
+        !loadPairReversed &&
+        COMMUTATIVE_BIN.has(ARITH_TO_BIN[d.opcode]) &&
+        d.operands.length === 2 &&
+        da !== undefined &&
+        db !== undefined &&
+        !((da.opcode === 'load' || da.opcode === 'aload') && (db.opcode === 'load' || db.opcode === 'aload')) &&
+        // a constant has its side, staged or not (`mvn r1, #15` renders `-16`, `mov; lsl` `129 << 24`)
+        !isConstExpr(l) &&
+        !isConstExpr(r) &&
+        !exprHasEffect(l) &&
+        !exprHasEffect(r) &&
+        evaluatedAfter(d, d.operands[0], d.operands[1]);
       // The operand order, the pointer stride, the integer legalizations and the pointer-value
       // byte arithmetic: structure/pointer-spelling.ts `arith`. (The signedness-carrying pairs
       // stay DISTINCT ops — `>>>`/`>>` and `/u` `%u`/`/` `%`. Which token a language spells each
       // with, and what cast pins the choice, is a BACKEND decision; see l3/ast.ts BinOp and
       // backend/cfamily.ts's C_SPELLING.)
-      return spellArith(d, l, r, loadPairReversed);
+      return spellArith(d, l, r, loadPairReversed || evalOrderReversed);
     }
     // `-`/`~` on a pointer rendering is equally not C — same honest integer cast as above.
     if (d.opcode === 'rotr' || d.opcode === 'rotl') {
@@ -7511,7 +7596,21 @@ function structureRanked(
         // pre-update read, the exit-copy sink, the pre-update homes. Asked only where emitWhile
         // declines, so a guarded loop that structures here keeps its spelling. IDO's stolen-slot
         // latch reaches it (`strlen1`: `if (*s) do { t = s[1]; n++; s++; } while (t);`).
-        const handBack = (): boolean => !fused && keptGuardDoWhiles.has(li.header);
+        //
+        // A PURE PREHEADER WHOSE LOOP CARRIES A VALUE OUT is claimed for its FUSED form alone: that
+        // is what the claim adds (agbcc's table-driven checksum, its table address parked between
+        // the guard and the loop, its accumulator riding the exit to the return). Every other
+        // outcome — an unproven guard, or a fused form one of the hazards below refuses — hands the
+        // loop back to the do-while reading it had before the claim reached it. Its statements, not
+        // its names: the claim put it in `loops`, so the self-loop seeding names its params ahead of
+        // the structured loops around it (the KNOWN GAP there), and an enclosing loop's variables can
+        // take the names the inner one had. Nested in a do-while, the same C up to that renaming,
+        // and on agbcc the same object.
+        const preheaderCarries = li.preheader !== undefined && hexitArgs.length > 0;
+        const handBack = (): boolean => (!fused || preheaderCarries) && keptGuardDoWhiles.has(li.header);
+        if (preheaderCarries && !fused && handBack()) {
+          break;
+        }
         // A pre-update exit copy is repairable rather than fatal: emitted INSIDE the body, ahead of
         // the update, it captures the value the exit edge carries rather than the updated one.
         // Its post-loop copy is then dropped, so the ZERO-TRIP path needs the guard→exit edge as a
@@ -7675,36 +7774,6 @@ function structureRanked(
             );
           }
         }
-        out.push(...seed); // zero-trip value for the sunk copies
-        out.push(...inits); // loop-variable initialisation
-        if (fused) {
-          // THE GUARD'S READS RUN AS THE LOOP'S FIRST TEST. Fusing deletes the guard's test, and the
-          // proof above (`guardProven`) makes the `while`'s first evaluation the one that replaces
-          // it, so each pinned read that test made is still made. The effect contract is handed the
-          // test as the kept form below renders it (its `gcond`, before the negation, which reads
-          // nothing new), and keys its reads as it keys every other render (l3/ast.ts `FusedGuard`).
-          // Rendering it here writes nothing the tree keeps but a gap's reason in strict mode, which
-          // is put back, since the fused form never prints the test. A test the kept form could not
-          // render (a stale zero-trip read) is no credit, which leaves the contract to refuse.
-          if (loopStmt.k === 'while') {
-            const gaps = strictGaps.length;
-            try {
-              loopStmt.fusedGuard = { site: fn.blocks.indexOf(b), test: exprWith(gsub)(term.operands[0]) };
-            } catch (err) {
-              if (!(err instanceof StructureError)) {
-                throw err;
-              }
-            }
-            strictGaps.length = gaps;
-          }
-          out.push(loopStmt);
-        } else {
-          let gcond = exprWith(gsub)(term.operands[0]);
-          if (!enterIsTaken) {
-            gcond = negateCond(gcond);
-          } // entering the loop must be `taken`
-          out.push(mkIf(gcond, [loopStmt], []));
-        }
         // A POST-LOOP READ THAT HOLDS THE INIT INSTEAD. The exit copies and the exit region render
         // under the un-rotation substitution, which spells a back-edge arg as its loop variable's
         // name. Both run on the zero-trip path too, where that name still holds its init — so an arg
@@ -7746,10 +7815,43 @@ function structureRanked(
           return walk(root);
         };
         if (hexitArgs.some((a, j) => keptSlot(j) && a === guardExit.args[j] && holdsInitInstead(a))) {
+          if (preheaderCarries && handBack()) {
+            break;
+          }
           throw new StructureError(
             `cannot structure '${fn.name}': a read after the loop spells a value computed before it by a ` +
               `loop variable's name, which holds its initial value on a zero-trip run`,
           );
+        }
+        out.push(...seed); // zero-trip value for the sunk copies
+        out.push(...inits); // loop-variable initialisation
+        if (fused) {
+          // THE GUARD'S READS RUN AS THE LOOP'S FIRST TEST. Fusing deletes the guard's test, and the
+          // proof above (`guardProven`) makes the `while`'s first evaluation the one that replaces
+          // it, so each pinned read that test made is still made. The effect contract is handed the
+          // test as the kept form below renders it (its `gcond`, before the negation, which reads
+          // nothing new), and keys its reads as it keys every other render (l3/ast.ts `FusedGuard`).
+          // Rendering it here writes nothing the tree keeps but a gap's reason in strict mode, which
+          // is put back, since the fused form never prints the test. A test the kept form could not
+          // render (a stale zero-trip read) is no credit, which leaves the contract to refuse.
+          if (loopStmt.k === 'while') {
+            const gaps = strictGaps.length;
+            try {
+              loopStmt.fusedGuard = { site: fn.blocks.indexOf(b), test: exprWith(gsub)(term.operands[0]) };
+            } catch (err) {
+              if (!(err instanceof StructureError)) {
+                throw err;
+              }
+            }
+            strictGaps.length = gaps;
+          }
+          out.push(loopStmt);
+        } else {
+          let gcond = exprWith(gsub)(term.operands[0]);
+          if (!enterIsTaken) {
+            gcond = negateCond(gcond);
+          } // entering the loop must be `taken`
+          out.push(mkIf(gcond, [loopStmt], []));
         }
         // The header→exit edge may carry non-identity phi args (the exit param merges the guard-false
         // value with the loop's final value). Emit those copies after the loop — dropping them returns

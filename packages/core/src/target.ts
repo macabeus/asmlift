@@ -1402,6 +1402,20 @@ export interface LoadBehaviors {
   // read the `mult`/`mullw` operand order from the source, which the lift's machine order already
   // reads. Absent ⇒ a named operand keeps the machine order.
   namedLoadOperandInDefOrder?: boolean;
+  // Does a commutative op whose operand is an ARITHMETIC subtree (not a load pair, which
+  // `defOrderLoadPairs` reads) compile to its operands' subtrees in SOURCE order, so that the order
+  // their inline ops sit in the block says how the source spelled it (structure.ts lowerDef
+  // `evalOrderReversed`)? The machine operand order is the allocator's: agbcc's table-driven
+  // checksum `c = (c >> 8) ^ tab[(u8)(c ^ d[i])]` evaluates the shift first and emits
+  // `eor r2, r1` with the table read in the destination, so machine order spells
+  // `tab[...] ^ c >> 8`, another object. MEASURED at canonical flags on the pairs `(c >> 8) ^ tab[..]`
+  // in a loop, `(a >> 3) + p[a]`, `(a * b) | p[2]`, `(a - b) & p[a]` and `(a >> 3) ^ (b << 2)`
+  // against their swaps: two objects on agbcc, and its lift of all ten reads back the source with
+  // this set (machine order inverts the loop pair). The same pairs are two objects on gcc 2.7.2, KMC and
+  // mwcc too, but there the block order is not the source's: set, the reading re-spells a pair
+  // KMC and mwcc lift right (`(a - b) & p[a]`) and fixes none on gcc 2.7.2, so they leave it absent,
+  // as IDO does (one object for most pairs). Absent ⇒ machine order.
+  evalOrderOperands?: boolean;
   // Does this compiler EMIT a memory read in the block the source SPELLED it in? One direction
   // only: the def-block placement rule (StructureOptions.readsStayWhereWritten) re-spells a read
   // at the block the asm performed it in, which reproduces the asm iff nothing sinks a spelled
@@ -2074,6 +2088,7 @@ export const ARMV4T_AGBCC: TargetDescription = {
     keepsPointerSumAddend: true,
     readsStayWhereWritten: true,
     namedLoadOperandInDefOrder: true,
+    evalOrderOperands: true,
     reassociatesConstantOperand: 'evaluation-order',
     switchBoundCase: 'taken',
     switchArmsFollowLayout: true,

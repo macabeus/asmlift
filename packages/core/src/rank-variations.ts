@@ -35,6 +35,7 @@ import {
   narrowDeclarations,
   narrowLoadDeclarations,
   narrowRangeDeclarations,
+  narrowRangeWideDeclarations,
   narrowReadDeclarations,
 } from './l3/narrowdecl';
 import { spellNarrowMembers } from './l3/offmember';
@@ -637,25 +638,35 @@ const STACKED_SHAPES: { name: VariationName; apply: (sfn: SFn, cells?: StackedCe
  *  while all three fire (the matching suite compiles all eight), so every subset of the first three
  *  is offered (WIDTH_CHOICES). The fourth, `/narrow-range`, takes a local's every write, and runs
  *  last: a local `/narrow-read` also admits (one written several times, every read narrowed) is
- *  narrowed by `/narrow-read` in a subset holding both. */
+ *  narrowed by `/narrow-read` in a subset holding both. The fifth, `/narrow-range-wide`, is
+ *  `/narrow-range` declaring a local the induction admits at several types at the widest, and
+ *  fires only where one is: never in a subset with `/narrow-range`, the two are its two readings. */
 const STACKED_WIDTHS: { name: VariationName; apply: (sfn: SFn, cells?: StackedCells) => SFn | null }[] = [
   { name: 'narrow-decl', apply: narrowDeclarations },
   { name: 'narrow-load', apply: narrowLoadDeclarations },
   { name: 'narrow-read', apply: narrowReadDeclarations },
   { name: 'narrow-range', apply: narrowRangeDeclarations },
+  { name: 'narrow-range-wide', apply: narrowRangeWideDeclarations },
 ];
 
 /** The width subsets a candidate applies: every subset of `/narrow-decl`, `/narrow-load` and
- *  `/narrow-read`, then `/narrow-range` alone and beside `/narrow-read`. Not crossed with every
- *  subset, which would double the fan of every tree it fires on, the dearest kleod rows among them:
- *  no bench winner holding it holds `/narrow-decl` or `/narrow-load`. A row needing it beside a
+ *  `/narrow-read`, then `/narrow-range` alone and beside `/narrow-read`, and `/narrow-range-wide`
+ *  the same two ways. Not crossed with every subset, which would double the fan of every tree they
+ *  fire on, the dearest kleod rows among them: no bench winner holding either holds `/narrow-decl`
+ *  or `/narrow-load`. A row needing it beside a
  *  write-side member is what would earn the rest. */
 const WIDTH_CHOICES: (typeof STACKED_WIDTHS)[number][][] = (() => {
   const byName = (n: VariationName) => STACKED_WIDTHS.find((x) => x.name === n)!;
-  const [range, read] = [byName('narrow-range'), byName('narrow-read')];
+  const [range, wide, read] = [byName('narrow-range'), byName('narrow-range-wide'), byName('narrow-read')];
   const subsets = <X>(xs: readonly X[]): X[][] =>
     xs.reduce<X[][]>((acc, x) => [...acc, ...acc.map((s) => [...s, x])], [[]]);
-  return [...subsets(STACKED_WIDTHS.filter((x) => x !== range)), [range], [read, range]];
+  return [
+    ...subsets(STACKED_WIDTHS.filter((x) => x !== range && x !== wide)),
+    [range],
+    [read, range],
+    [wide],
+    [read, wide],
+  ];
 })();
 
 /** The STACKED variations (sanctioned in the POLICY note at rank.ts's respell site): each entry is

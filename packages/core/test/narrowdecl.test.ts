@@ -18,6 +18,7 @@ import {
   narrowDeclarations,
   narrowLoadDeclarations,
   narrowRangeDeclarations,
+  narrowRangeWideDeclarations,
   narrowReadDeclarations,
 } from '../src/l3/narrowdecl';
 import { recoverTypes } from '../src/raise/recover';
@@ -793,6 +794,97 @@ describe('narrowRangeDeclarations', () => {
     expect(wide).toContain('v0 = a1 + (v0 + 65535);');
   });
 
+  const v1: Expr = { k: 'var', name: 'v1' };
+  /** A loop-carried accumulator written `init` and then `step` once per element of `a0`, returned. */
+  const carried = (init: Expr, step: Expr, elem = T.u(16)): SFn => ({
+    name: 'f',
+    params: [
+      { name: 'a0', type: T.ptr(elem) },
+      { name: 'a1', type: T.s(32) },
+    ],
+    locals: [
+      { name: 'v0', type: T.s(32) },
+      { name: 'v1', type: T.s(32) },
+    ],
+    retType: T.s(32),
+    body: [
+      { k: 'assign', name: 'v0', value: init },
+      { k: 'assign', name: 'v1', value: { k: 'const', value: 0 } },
+      {
+        k: 'while',
+        cond: { k: 'bin', op: '<', l: v1, r: { k: 'var', name: 'a1' } },
+        body: [
+          { k: 'assign', name: 'v0', value: step },
+          { k: 'assign', name: 'v1', value: { k: 'bin', op: '+', l: v1, r: { k: 'const', value: 1 } } },
+        ],
+      },
+      { k: 'return', value: { k: 'un', op: '~', e: v0 } },
+    ],
+  });
+  const c = (value: number): Expr => ({ k: 'const', value });
+  const bin = (op: '>>>' | '>>' | '^' | '&' | '|' | '<<' | '+', l: Expr, r: Expr): Expr => ({ k: 'bin', op, l, r });
+  const elem = (i: Expr, width = 2, signed = false): Expr => ({ k: 'index', base: a0, idx: i, width, signed });
+  // `c = (c >> 8) ^ tab[(u8)(c ^ d[i])]`, the table-driven checksum (pokeemerald CalcCRC16WithTable)
+  const crc = bin('^', bin('>>>', cast(32, false, v0), c(8)), elem(cast(8, false, bin('^', v0, elem(v1)))));
+
+  it('declares a loop-carried accumulator every write of which stays narrow by induction', () => {
+    const after = narrowRangeDeclarations(carried(c(4385), crc))!;
+    expect(counter(after)).toEqual({ kind: 'int', width: 16, signed: false });
+    // its writes store what they stored: nothing was truncated, so nothing is dropped
+    expect(cBackend.emit(after)).toContain('v0 = (u32)v0 >> 8 ^ a0[(u8)(v0 ^ a0[v1])];');
+    // `c = (c & d[i]) | (c >> 1)` over bytes stays in a byte, `c = (c >> 4) ^ d[i]` in 16 bits
+    const mask = bin('|', bin('&', v0, elem(v1, 1)), bin('>>', v0, c(1)));
+    expect(counter(narrowRangeDeclarations(carried(c(0), mask, T.u(8)))!)).toEqual(T.u(8));
+    expect(counter(narrowRangeDeclarations(carried(c(0), bin('^', bin('>>', v0, c(4)), elem(v1))))!)).toEqual(T.u(16));
+  });
+
+  it('offers an accumulator several unsigned types hold at the widest as /narrow-range-wide', () => {
+    // `c = (c >> 1) ^ d[i]` over bytes stays in a byte and in 16 bits: a `u8` and a `u16` source
+    // build apart on agbcc, so each is a candidate
+    const halve = bin('^', bin('>>>', cast(32, false, v0), c(1)), elem(v1, 1));
+    expect(counter(narrowRangeDeclarations(carried(c(0), halve, T.u(8)))!)).toEqual(T.u(8));
+    expect(counter(narrowRangeWideDeclarations(carried(c(0), halve, T.u(8)))!)).toEqual(T.u(16));
+    // the first write need not be a literal, only bounded (`c = k & 0x7f`)
+    const masked = bin('&', { k: 'var', name: 'a1' }, c(127));
+    expect(counter(narrowRangeWideDeclarations(carried(masked, halve, T.u(8)))!)).toEqual(T.u(16));
+    // one type alone holds the checksum's: the tree would be /narrow-range's
+    expect(narrowRangeWideDeclarations(carried(c(4385), crc))).toBeNull();
+    // and a counter whose writes state their type has no choice either
+    expect(narrowRangeDeclarations(structured(COPY))).not.toBeNull();
+    expect(narrowRangeWideDeclarations(structured(COPY))).toBeNull();
+  });
+
+  it('refuses an accumulator a write of which can leave the narrow range', () => {
+    // a left shift and a sum carry a value past 16 bits
+    expect(narrowRangeDeclarations(carried(c(4385), bin('^', bin('<<', v0, c(1)), elem(v1))))).toBeNull();
+    expect(narrowRangeDeclarations(carried(c(0), bin('+', v0, elem(v1))))).toBeNull();
+    // an initial value past 16 bits, and a signed element, which can be negative
+    expect(narrowRangeDeclarations(carried(c(70000), crc))).toBeNull();
+    expect(
+      narrowRangeDeclarations(carried(c(4385), bin('^', bin('>>', v0, c(8)), elem(v1, 2, true)), T.s(16))),
+    ).toBeNull();
+    // a write of a value no bound is known for (a parameter)
+    expect(narrowRangeDeclarations(carried({ k: 'var', name: 'a1' }, crc))).toBeNull();
+  });
+
+  it('refuses an accumulator whose arithmetic shift or signed cast reads a bit-31 value negative', () => {
+    // `(s32)(v ^ 0xFFFF0000) >> 16` is -1 at v = 1, and 65535 once v is a u16
+    const signedCast = bin('>>', cast(32, true, bin('^', v0, c(4294901760))), c(16));
+    expect(narrowRangeDeclarations(carried(c(1), signedCast))).toBeNull();
+    // `(v | 0x80000000) >> 24` is arithmetic: -128 in 32 bits, 128 once v is a u8
+    expect(narrowRangeDeclarations(carried(c(1), bin('>>', bin('|', v0, c(2147483648)), c(24)), T.u(8)))).toBeNull();
+    // the logical shift of the same value stays in a byte
+    expect(counter(narrowRangeDeclarations(carried(c(1), bin('>>>', bin('|', v0, c(2147483648)), c(24))))!)).toEqual(
+      T.u(8),
+    );
+  });
+
+  it('leaves a flag no write of which reads it, its literals stating no type', () => {
+    expect(narrowRangeDeclarations(carried(c(0), c(1)))).toBeNull();
+    // one element read carries nothing from the local either
+    expect(narrowRangeDeclarations(carried(c(0), bin('&', elem(v1), c(255))))).toBeNull();
+  });
+
   it('leaves a local /narrow-read also takes to /narrow-read in a candidate holding both', () => {
     const both = applyStacked(
       STACKED_VARIATIONS.filter((x) => x.name === 'narrow-read' || x.name === 'narrow-range'),
@@ -868,7 +960,13 @@ describe('the stacked subsets', () => {
     ['narrow-load', 'narrow-read'],
     ['narrow-decl', 'narrow-load', 'narrow-read'],
   ];
-  const widths = [...THREE, ['narrow-range'], ['narrow-read', 'narrow-range']];
+  const widths = [
+    ...THREE,
+    ['narrow-range'],
+    ['narrow-read', 'narrow-range'],
+    ['narrow-range-wide'],
+    ['narrow-read', 'narrow-range-wide'],
+  ];
 
   it('offers every shape choice with every width subset, each once, the shapes first', () => {
     const product = shapes.flatMap((s) => widths.map((w) => [...s, ...w].join('/'))).filter((n) => n !== '');
