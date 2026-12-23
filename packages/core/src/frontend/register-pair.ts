@@ -298,6 +298,9 @@ export function lowHalfHeldAtReturn<I>(
  *  long)a * b) >> 16) + c` leaves the 64-bit shift's low word in v1 and returns `v1 + c`;
  *  `*p = (int)(t >> 16); return 0;` and `(unsigned)(t >> 16) < 7u` hand back no high word.
  *
+ *  A `ret` that is the sign word of `low` (`sra v0,v1,31`) widens it and drops it too, wherever
+ *  `low` came from: IDO's `(s64)(short)__ll_mul(..)`, or `(s64)(int)t` over `t` reloaded at a join.
+ *
  *  A `low` a call left there (`leftByCall`: the callee's low word, nothing of this function's) is
  *  dropped where `ret` is the high word that widens it: IDO's `(s64)(int)__ll_mul(..)` returns
  *  `sra v0,v1,31` over the helper's low word in v1, and `(u64)(unsigned)` of it returns 0 over it.
@@ -373,11 +376,13 @@ export function dropsLowHalf<I>(
     }
     return carriesOut(defOf.get(v), low) || operandsOf(v).some((o) => highWord(o, low, seen));
   };
-  // the high word a widening of `low` alone puts beside it: its sign word, or 0
-  const widens = (ret: Value, low: Value): boolean => {
+  // the sign word of `low`, the high word a signed widening of it puts beside it
+  const signWord = (ret: Value, low: Value): boolean => {
     const op = defOf.get(ret);
-    return constantOf(ret) === 0 || (op?.opcode === 'shr_s' && op.operands[0] === low && op.attrs['imm'] === 31);
+    return op?.opcode === 'shr_s' && op.operands[0] === low && op.attrs['imm'] === 31;
   };
   return (ret, low, leftByCall) =>
-    leftByCall ? widens(ret, low) : reaches(low, 'lo') && highWord(ret, low, new Set([low]));
+    leftByCall
+      ? constantOf(ret) === 0 || signWord(ret, low)
+      : reaches(low, 'lo') && (signWord(ret, low) || highWord(ret, low, new Set([low])));
 }
