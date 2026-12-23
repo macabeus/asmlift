@@ -238,6 +238,31 @@ describe('a widening product returned in v0:v1', () => {
     ).toThrow(WIDE);
   });
 
+  // A negate of an extended low word, `-(s64)(int)(a * b)`: the high word is the sign word negated
+  // less the borrow `sltu a0,zero,v1`, and reaches no `hi32`, only the borrow out of v1.
+  test('a high word that subtracts the borrow out of v1 still refuses', () => {
+    expect(() =>
+      src([
+        '0:\tmult\ta0,a1',
+        '4:\tmfhi\ta0',
+        '8:\tmflo\ta1',
+        'c:\tmove\tv1,a1',
+        '10:\tsra\tv0,a1,0x1f',
+        '14:\tnegu\tv1,v1',
+        '18:\tnegu\tv0,v0',
+        '1c:\tsltu\ta0,zero,v1',
+        '20:\tjr\tra',
+        '24:\tsubu\tv0,v0,a0',
+      ]),
+    ).toThrow(WIDE);
+  });
+
+  // The same over a zero-extended low word, `-(u64)(u32)(t >> 16)`: the high word is `0 - borrow`.
+  test('a borrow out of v1 under a constant high word still refuses', () => {
+    const negate = ['20:\tmove\ta0,zero', '24:\tnegu\tv1,v1', '28:\tnegu\tv0,a0', '2c:\tsltu\ta2,zero,v1'];
+    expect(() => src([...FIXED_POINT, ...negate, '30:\tjr\tra', '34:\tsubu\tv0,v0,a2'])).toThrow(WIDE);
+  });
+
   test("a `mfhi` read alone stays a magic division's high word, not a pair", () => {
     expect(() => src(['0:\tmult\ta0,a1', '4:\tmfhi\tv0', '8:\tjr\tra', 'c:\tnop'])).toThrow(
       /no lowering for op 'mulh'/,

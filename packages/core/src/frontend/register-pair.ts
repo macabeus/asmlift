@@ -284,7 +284,10 @@ export function lowHalfHeldAtReturn<I>(
  *  - `low` is computed from the low half of a 64-bit value this lift built: a `lo32` projection
  *    itself, or an op or block argument whose operands reach one;
  *  - `ret` is computed from a high half (a `hi32` projection reached through its operands) OTHER
- *    THAN THROUGH `low`: it is a high word in its own right, whatever it reads of `low` on the way.
+ *    THAN THROUGH `low`, or from a carry or borrow out of `low` (an unsigned compare reading it,
+ *    other than against a nonzero constant): it is a high word in its own right, whatever else it
+ *    reads of `low` on the way. A negate of a zero- or sign-extended low word,
+ *    `-(u64)(u32)(a / b)` or `-(s64)(s32)(a * b)`, has no `hi32` in its high word, only the borrow.
  *
  *  That is a 64-bit op this lift did not fold over the whole value: a negate (`negu v1,a3;
  *  negu v0,a2; sltu a0,zero,v1; subu v0,v0,a0` for `return -((long long)a * b);`), IDO's doubling
@@ -327,5 +330,42 @@ export function dropsLowHalf<I>(
     }
     return operandsOf(v).some((o) => reaches(o, half, seen));
   };
-  return (ret, low) => reaches(low, 'lo') && reaches(ret, 'hi', new Set([low]));
+  const reachesValue = (v: Value, target: Value, seen = new Set<Value>()): boolean => {
+    if (v === target) {
+      return true;
+    }
+    if (seen.has(v)) {
+      return false;
+    }
+    seen.add(v);
+    return operandsOf(v).some((o) => reachesValue(o, target, seen));
+  };
+  const constantOf = (v: Value): number | undefined => {
+    const op = defOf.get(v);
+    return op?.opcode === 'const' && typeof op.attrs['value'] === 'number' ? op.attrs['value'] : undefined;
+  };
+  // A carry or borrow out of `low`: `x <u y` reading it where the compare is not of `low` against a
+  // nonzero constant. `0 <u low` is a negate's borrow and `low <u y` an add's carry, either of which
+  // makes the word that subtracts or adds it the high word, a constant 0 or a sign word as often as
+  // a `hi32`; `low <u 7` is a word test of `low` alone.
+  const carriesOut = (op: Op | undefined, low: Value): boolean => {
+    if (op?.opcode !== 'icmp_ult' || !op.operands.some((o) => reachesValue(o, low))) {
+      return false;
+    }
+    const [x, y] = op.operands.map(constantOf);
+    return x === 0 || (x === undefined && y === undefined);
+  };
+  // the high word, walked as `reaches` walks it, cut at `low` except where a carry reads it
+  const highWord = (v: Value, low: Value, seen: Set<Value>): boolean => {
+    if (seen.has(v)) {
+      return false;
+    }
+    seen.add(v);
+    const h = pairs.halfOf.get(v);
+    if (h !== undefined) {
+      return h.half === 'hi';
+    }
+    return carriesOut(defOf.get(v), low) || operandsOf(v).some((o) => highWord(o, low, seen));
+  };
+  return (ret, low) => reaches(low, 'lo') && highWord(ret, low, new Set([low]));
 }

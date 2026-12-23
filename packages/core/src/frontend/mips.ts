@@ -4619,8 +4619,9 @@ function liftOnce(
   }
   // A WORD RETURN WITH THE LOW WORD OF A 64-BIT RESULT IN v1 on some path into it: the asm rule
   // (`v1MayHoldLowWord`) found a reader of v1 there and called it scratch, but where the return is
-  // a high word in its own right, not one built from v1, v1 is that result's low word all the same
-  // (`dropsLowHalf`): a negate's borrow `sltu a0,zero,v1` for `return -((long long)a * b);`, or
+  // a high word in its own right (a `hi32` reached other than through v1, or a borrow or carry out
+  // of v1), v1 is that result's low word all the same (`dropsLowHalf`): a negate's borrow
+  // `sltu a0,zero,v1` for `return -((long long)a * b);` or `-(s64)(int)(a * b)`, or
   // IDO's `sltu at,v1,v1` after doubling a call result. Read as a word, that return drops the low
   // word, so it is refused as the asm rule's own case is. A stated word return clears it, as it
   // clears that. A return built from v1 alone keeps its word: kmc's fixed point `(int)(((long
