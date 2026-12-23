@@ -850,6 +850,18 @@ describe('narrowRangeDeclarations', () => {
     expect(narrowRangeDeclarations(carried({ k: 'var', name: 'a1' }, crc))).toBeNull();
   });
 
+  it('refuses an accumulator whose arithmetic shift or signed cast reads a bit-31 value negative', () => {
+    // `(s32)(v ^ 0xFFFF0000) >> 16` is -1 at v = 1, and 65535 once v is a u16
+    const signedCast = bin('>>', cast(32, true, bin('^', v0, c(4294901760))), c(16));
+    expect(narrowRangeDeclarations(carried(c(1), signedCast))).toBeNull();
+    // `(v | 0x80000000) >> 24` is arithmetic: -128 in 32 bits, 128 once v is a u8
+    expect(narrowRangeDeclarations(carried(c(1), bin('>>', bin('|', v0, c(2147483648)), c(24)), T.u(8)))).toBeNull();
+    // the logical shift of the same value stays in a byte
+    expect(counter(narrowRangeDeclarations(carried(c(1), bin('>>>', bin('|', v0, c(2147483648)), c(24))))!)).toEqual(
+      T.u(8),
+    );
+  });
+
   it('leaves a flag no write of which reads it, its literals stating no type', () => {
     expect(narrowRangeDeclarations(carried(c(0), c(1)))).toBeNull();
     // one element read carries nothing from the local either

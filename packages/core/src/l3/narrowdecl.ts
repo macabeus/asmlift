@@ -426,14 +426,18 @@ const INDUCTIVE_TYPES: readonly Narrowing['to'][] = [
  *  or `^` of two values bounded by `n`. */
 const ones = (n: number): number => (n === 0 ? 0 : 2 ** Math.ceil(Math.log2(n + 1)) - 1);
 
+const S32_MAX = 2 ** 31 - 1;
+const U32_MAX = 2 ** 32 - 1;
+
 /** An upper bound on the value `e` computes, every value of it non-negative, when the local `name`
  *  holds a value in `[0, max]`, or undefined when none is known. A non-negative literal is its own
  *  bound, an unsigned narrow value (a narrow read, a narrowing cast, a narrow variable) its type's
  *  maximum, and a read of `name` itself `max`: the induction hypothesis, which every write proven
  *  under it makes true of every value the local holds, its initial one included. A 32-bit integer
- *  cast keeps the value of a non-negative operand under 2^31, a shift right by a constant divides
- *  the bound, `&` takes the smaller of its operands' bounds, and `|` and `^` the bits of the larger.
- *  Nothing else is bounded: a `+` or a `<<` can carry a value past the narrow type, and a signed
+ *  cast keeps the value of an operand its type holds (a signed one only under 2^31), a shift right
+ *  by a constant divides the bound (an arithmetic `>>` only under 2^31, past which it reads the
+ *  value negative), `&` takes the smaller of its operands' bounds, and `|` and `^` the bits of the
+ *  larger. Nothing else is bounded: a `+` or a `<<` can carry a value past the narrow type, and a signed
  *  narrow value can be negative. */
 function boundUnder(
   e: Expr,
@@ -443,18 +447,21 @@ function boundUnder(
   carried: { self: boolean },
 ): number | undefined {
   if (e.k === 'const') {
-    return e.value >= 0 ? e.value : undefined;
+    return e.value >= 0 && e.value <= U32_MAX ? e.value : undefined;
   }
   if (e.k === 'var' && e.name === name) {
     carried.self = true;
     return max;
   }
   if (e.k === 'cast' && !e.volatile && e.to.kind === 'int' && e.to.width === 32) {
-    return exprCType(e.e, env)?.kind === 'int' ? boundUnder(e.e, name, max, env, carried) : undefined;
+    const b = exprCType(e.e, env)?.kind === 'int' ? boundUnder(e.e, name, max, env, carried) : undefined;
+    // a signed cast reads a value with bit 31 set as negative
+    return b !== undefined && b <= (e.to.signed ? S32_MAX : U32_MAX) ? b : undefined;
   }
   if (e.k === 'bin' && (e.op === '>>' || e.op === '>>>') && e.r.k === 'const' && e.r.value >= 0 && e.r.value < 32) {
     const b = boundUnder(e.l, name, max, env, carried);
-    return b === undefined ? undefined : Math.floor(b / 2 ** e.r.value);
+    // an arithmetic `>>` of a value with bit 31 set shifts in ones: it divides a bound under 2^31 only
+    return b === undefined || (e.op === '>>' && b > S32_MAX) ? undefined : Math.floor(b / 2 ** e.r.value);
   }
   if (e.k === 'bin' && (e.op === '&' || e.op === '|' || e.op === '^')) {
     const [l, r] = [boundUnder(e.l, name, max, env, carried), boundUnder(e.r, name, max, env, carried)];
