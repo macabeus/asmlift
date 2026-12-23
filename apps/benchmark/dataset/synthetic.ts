@@ -4632,11 +4632,11 @@ export const SYNTHETIC: SynthSpec[] = [
   // evaluates the shift first and puts the table read in the `eor`'s destination
   // (`evalOrderOperands`); and it keeps the `u16` accumulator in its register with no truncation
   // (`/narrow-range` by induction). `accmask` is the width alone, a byte accumulator that stays a
-  // byte. The width builds two objects on every toolchain here, so both rows run where the loop
+  // byte. The width builds two objects on every toolchain here, so the rows run where the loop
   // lifts (IDO declines `accmask`). `accwide` is an accumulator a byte holds too, declared `u16`,
-  // which agbcc builds apart from the `u8` one (`/narrow-range-wide`). Not a row: the swapped `c = tab[..] ^ (c >> 8)`, which agbcc
-  // schedules with the shift between the table read's address and the read itself, which proves no
-  // order, and with its initial value loaded ahead of the guard.
+  // which agbcc builds apart from the `u8` one (`/narrow-range-wide`). Not a row: the swapped
+  // `c = tab[..] ^ (c >> 8)`, which agbcc schedules with the shift between the table read's address
+  // and the read itself, which proves no order, and with its initial value loaded ahead of the guard.
   ...[
     {
       sym: 'crcloop',

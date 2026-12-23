@@ -1391,11 +1391,11 @@ export interface LoadBehaviors {
   // their inline ops sit in the block says how the source spelled it (structure.ts lowerDef
   // `evalOrderReversed`)? The machine operand order is the allocator's: agbcc's table-driven
   // checksum `c = (c >> 8) ^ tab[(u8)(c ^ d[i])]` evaluates the shift first and emits
-  // `eor r2, r1` with the table read in the destination, so the lift printed `tab[...] ^ c >> 8`,
-  // another object. MEASURED at canonical flags on the pairs `(c >> 8) ^ tab[..]` in a loop,
-  // `(a >> 3) + p[a]`, `(a * b) | p[2]`, `(a - b) & p[a]` and `(a >> 3) ^ (b << 2)` against their
-  // swaps: two objects on agbcc, and its lift of all ten reads back the source with this set
-  // (the loop pair was inverted without it). The same pairs are two objects on gcc 2.7.2, KMC and
+  // `eor r2, r1` with the table read in the destination, so machine order spells
+  // `tab[...] ^ c >> 8`, another object. MEASURED at canonical flags on the pairs `(c >> 8) ^ tab[..]`
+  // in a loop, `(a >> 3) + p[a]`, `(a * b) | p[2]`, `(a - b) & p[a]` and `(a >> 3) ^ (b << 2)`
+  // against their swaps: two objects on agbcc, and its lift of all ten reads back the source with
+  // this set (machine order inverts the loop pair). The same pairs are two objects on gcc 2.7.2, KMC and
   // mwcc too, but there the block order is not the source's: set, the reading re-spells a pair
   // KMC and mwcc lift right (`(a - b) & p[a]`) and fixes none on gcc 2.7.2, so they leave it absent,
   // as IDO does (one object for most pairs). Absent ⇒ machine order.

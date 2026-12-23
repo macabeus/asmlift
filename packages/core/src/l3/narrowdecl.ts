@@ -329,9 +329,9 @@ export function narrowReadDeclarations(sfn: SFn): SFn | null {
 // is bounded inside an unsigned T while the local itself holds a value of T, and at least one write
 // reads the local (`c = 0x1121; … c = (c >> 8) ^ tab[(u8)(c ^ d[i])];` over a `u16` table,
 // pokeemerald `CalcCRC16WithTable`). Nothing asks for a loop: a flag `f = 0; … f = f & g();` out of
-// any loop is bounded the same way, by `min(1, g())`, and is offered too. The first write need not be a literal:
-// any write bounded inside T will do (`c = k & 0x7f`), and the local is never read before it (an
-// `uninit` local is refused). agbcc keeps such a value in its register with no truncation, so the
+// any loop is bounded the same way, by `min(1, g())`, and is offered too. The first write need not
+// be a literal: any write bounded inside T will do (`c = k & 0x7f`), and the local is never read
+// before it (an `uninit` local is refused). agbcc keeps such a value in its register with no truncation, so the
 // asm states no width; COMPILED at canonical flags, a `u16`, a `u32` and an `int` accumulator of
 // that shape (and `c = (c & d[i]) | (c >> 1)` over bytes, and `c = (c >> 4) ^ d[i]` over
 // halfwords) build apart on all seven toolchains, and the differ referees. Nor does the asm say
@@ -449,8 +449,8 @@ const U32_MAX = 2 ** 32 - 1;
  *  cast keeps the value of an operand its type holds (a signed one only under 2^31), a shift right
  *  by a constant divides the bound (an arithmetic `>>` only under 2^31, past which it reads the
  *  value negative), `&` takes the smaller of its operands' bounds, and `|` and `^` the bits of the
- *  larger. Nothing else is bounded: a `+` or a `<<` can carry a value past the narrow type, and a signed
- *  narrow value can be negative. */
+ *  larger. Nothing else is bounded: a `+` or a `<<` can carry a value past the narrow type, and a
+ *  signed narrow value can be negative. */
 function boundUnder(
   e: Expr,
   name: string,
@@ -642,8 +642,9 @@ function keepAddendAssociation(sfn: SFn, narrowed: ReadonlyMap<string, Narrowing
 
 /** `/narrow-range`: the tree with every admitted local whose every write stores a value of one
  *  narrow integer type declared at that type, the narrowing casts of its writes dropped, or null
- *  when none is. `widest` declares a local the induction admits at several types at the widest. On a compiler whose folder re-associates, a sum it narrowed keeps the machine's
- *  association ({@link keepAddendAssociation}). */
+ *  when none is. `widest` declares a local the induction admits at several types at the widest. On
+ *  a compiler whose folder re-associates, a sum it narrowed keeps the machine's association
+ *  ({@link keepAddendAssociation}). */
 export function narrowRangeDeclarations(sfn: SFn, cells: NarrowRangeCells = {}, widest = false): SFn | null {
   const mentions = localMentions(sfn);
   let cur = sfn;

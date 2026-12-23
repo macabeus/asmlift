@@ -651,9 +651,9 @@ const STACKED_WIDTHS: { name: VariationName; apply: (sfn: SFn, cells?: StackedCe
 
 /** The width subsets a candidate applies: every subset of `/narrow-decl`, `/narrow-load` and
  *  `/narrow-read`, then `/narrow-range` alone and beside `/narrow-read`, and `/narrow-range-wide`
- *  the same two ways. Not crossed with every
- *  subset, which would double the fan of every tree it fires on, the dearest kleod rows among them:
- *  no bench winner holding it holds `/narrow-decl` or `/narrow-load`. A row needing it beside a
+ *  the same two ways. Not crossed with every subset, which would double the fan of every tree they
+ *  fire on, the dearest kleod rows among them: no bench winner holding either holds `/narrow-decl`
+ *  or `/narrow-load`. A row needing it beside a
  *  write-side member is what would earn the rest. */
 const WIDTH_CHOICES: (typeof STACKED_WIDTHS)[number][][] = (() => {
   const byName = (n: VariationName) => STACKED_WIDTHS.find((x) => x.name === n)!;
