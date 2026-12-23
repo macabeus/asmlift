@@ -31,9 +31,9 @@ describe('a v1 written for the caller refuses', () => {
     expect(lift(['0:\taddiu\tv1,a1,5', '4:\tsltiu\tv0,v1,5', '8:\tjr\tra', 'c:\taddu\tv0,a0,v0'])).toThrow(WIDE);
   });
 
-  test('the carry against a register addend: `return x + a`', () => {
+  test('the carry against a register addend lifts as the 64-bit add it is (mips-register-pairs.test.ts)', () => {
     expect(
-      lift([
+      src([
         '0:\tsra\tv0,a0,0x1f',
         '4:\taddu\tv1,a3,a0',
         '8:\tsltu\tt6,v1,a0',
@@ -41,7 +41,7 @@ describe('a v1 written for the caller refuses', () => {
         '10:\tjr\tra',
         '14:\taddu\tv0,v0,t6',
       ]),
-    ).toThrow(WIDE);
+    ).toContain('return a2 + (s64)a0;');
   });
 
   test('a copy whose source still holds it where it is read: `*p = x; return x`', () => {

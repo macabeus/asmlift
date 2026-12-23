@@ -120,7 +120,7 @@
             "candidates": 144
           }
         },
-        "rankSeconds": 3.41,
+        "rankSeconds": 5.7,
         "symbolsUsed": [
           {
             "name": "AcroBike_GetJumpDirection",
@@ -332,7 +332,7 @@
             "candidates": 36
           }
         },
-        "rankSeconds": 4.24,
+        "rankSeconds": 6.97,
         "symbolsUsed": [
           {
             "name": "gTasks",
@@ -503,7 +503,7 @@
             "withheld": 2
           }
         },
-        "rankSeconds": 1.36,
+        "rankSeconds": 0.87,
         "withheldCandidates": [
           {
             "variations": [
@@ -709,7 +709,7 @@
             "candidates": 16
           }
         },
-        "rankSeconds": 1.49,
+        "rankSeconds": 1,
         "withheldCandidates": [
           {
             "variations": [
@@ -1023,47 +1023,68 @@
         "symbolMap": true,
         "winnerVariations": [
           "unsigned",
+          "defsite",
+          "loop-entry",
+          "initfirst",
           "narrow-range"
         ],
-        "fanSize": 28,
+        "fanSize": 72,
         "fanVariations": {
           "signed": {
-            "candidates": 16,
-            "withheld": 8
+            "candidates": 36,
+            "withheld": 24
           },
           "unsigned": {
-            "candidates": 12
+            "candidates": 36
           },
           "defsite": {
-            "candidates": 14,
-            "withheld": 4
+            "candidates": 36,
+            "withheld": 12
+          },
+          "flip-join": {
+            "candidates": 24,
+            "withheld": 8
           },
           "loop-entry": {
-            "candidates": 14,
-            "withheld": 4
+            "candidates": 36,
+            "withheld": 12
           },
           "signed-cmp": {
-            "candidates": 12,
+            "candidates": 36,
+            "withheld": 24
+          },
+          "initfirst": {
+            "candidates": 24,
             "withheld": 8
           },
           "narrow-range": {
-            "candidates": 12,
-            "withheld": 4
+            "candidates": 24,
+            "withheld": 12
           },
           "raw-globals": {
-            "candidates": 14,
-            "withheld": 4
+            "candidates": 36,
+            "withheld": 12
           }
         },
-        "rankSeconds": 1.35,
+        "rankSeconds": 1.62,
         "withheldCandidates": [
           {
             "variations": [
               "signed",
               "signed-cmp"
             ],
-            "score": 9,
-            "rows": 32,
+            "score": 19,
+            "rows": 38,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "signed",
+              "signed-cmp",
+              "initfirst"
+            ],
+            "score": 17,
+            "rows": 33,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
           {
@@ -1072,8 +1093,19 @@
               "signed-cmp",
               "narrow-range"
             ],
-            "score": 2,
-            "rows": 32,
+            "score": 19,
+            "rows": 38,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "signed",
+              "signed-cmp",
+              "initfirst",
+              "narrow-range"
+            ],
+            "score": 17,
+            "rows": 33,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
           {
@@ -1083,8 +1115,20 @@
               "loop-entry",
               "signed-cmp"
             ],
-            "score": 11,
-            "rows": 33,
+            "score": 17,
+            "rows": 37,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "signed",
+              "defsite",
+              "loop-entry",
+              "signed-cmp",
+              "initfirst"
+            ],
+            "score": 13,
+            "rows": 34,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
           {
@@ -1095,8 +1139,67 @@
               "signed-cmp",
               "narrow-range"
             ],
-            "score": 5,
-            "rows": 33,
+            "score": 17,
+            "rows": 37,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "signed",
+              "defsite",
+              "loop-entry",
+              "signed-cmp",
+              "initfirst",
+              "narrow-range"
+            ],
+            "score": 13,
+            "rows": 34,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "signed",
+              "flip-join",
+              "signed-cmp"
+            ],
+            "score": 18,
+            "rows": 34,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "signed",
+              "flip-join",
+              "signed-cmp",
+              "narrow-range"
+            ],
+            "score": 18,
+            "rows": 34,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "signed",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "signed-cmp"
+            ],
+            "score": 13,
+            "rows": 34,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "signed",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "signed-cmp",
+              "narrow-range"
+            ],
+            "score": 13,
+            "rows": 34,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
           {
@@ -1105,8 +1208,19 @@
               "signed-cmp",
               "raw-globals"
             ],
-            "score": 9,
-            "rows": 32,
+            "score": 19,
+            "rows": 38,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "signed",
+              "signed-cmp",
+              "initfirst",
+              "raw-globals"
+            ],
+            "score": 17,
+            "rows": 33,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
           {
@@ -1116,8 +1230,20 @@
               "narrow-range",
               "raw-globals"
             ],
-            "score": 2,
-            "rows": 32,
+            "score": 19,
+            "rows": 38,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "signed",
+              "signed-cmp",
+              "initfirst",
+              "narrow-range",
+              "raw-globals"
+            ],
+            "score": 17,
+            "rows": 33,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
           {
@@ -1128,8 +1254,21 @@
               "signed-cmp",
               "raw-globals"
             ],
-            "score": 11,
-            "rows": 33,
+            "score": 17,
+            "rows": 37,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "signed",
+              "defsite",
+              "loop-entry",
+              "signed-cmp",
+              "initfirst",
+              "raw-globals"
+            ],
+            "score": 13,
+            "rows": 34,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
           {
@@ -1141,8 +1280,72 @@
               "narrow-range",
               "raw-globals"
             ],
-            "score": 5,
-            "rows": 33,
+            "score": 17,
+            "rows": 37,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "signed",
+              "defsite",
+              "loop-entry",
+              "signed-cmp",
+              "initfirst",
+              "narrow-range",
+              "raw-globals"
+            ],
+            "score": 13,
+            "rows": 34,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "signed",
+              "flip-join",
+              "signed-cmp",
+              "raw-globals"
+            ],
+            "score": 18,
+            "rows": 34,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "signed",
+              "flip-join",
+              "signed-cmp",
+              "narrow-range",
+              "raw-globals"
+            ],
+            "score": 18,
+            "rows": 34,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "signed",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "signed-cmp",
+              "raw-globals"
+            ],
+            "score": 13,
+            "rows": 34,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "signed",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "signed-cmp",
+              "narrow-range",
+              "raw-globals"
+            ],
+            "score": 13,
+            "rows": 34,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           }
         ],
@@ -1152,21 +1355,21 @@
             "shape": "u16[]"
           }
         ],
-        "outcome": "match",
-        "source": "s32 CalcCRC16WithTable(u32 a0, u32 a1) {\n    u16 v0;\n    u16 i;\n    v0 = 4385;\n    for (i = 0; i < a1; i = i + 1) {\n        v0 = (u32)v0 >> 8 ^ sCrc16Table[(u8)(v0 ^ *(u8 *)(a0 + i))];\n    }\n    return (u16)~v0;\n}\n",
-        "score": 0,
-        "maxScore": 32,
+        "outcome": "nonmatch",
+        "source": "s32 CalcCRC16WithTable(u32 a0, u32 a1) {\n    s32 v1;\n    u16 v0;\n    v0 = 0;\n    v1 = 4385;\n    if (0 < a1) {\n        do {\n            v1 = sCrc16Table[(u8)(v1 ^ *(u8 *)(a0 + v0))] ^ (u32)v1 >> 8;\n            v0 = v0 + 1;\n        } while (v0 < a1);\n    }\n    return (u16)~v1;\n}\n",
+        "score": 12,
+        "maxScore": 34,
         "compileErrors": null,
         "breakdown": {
-          "insert": 0,
-          "delete": 0,
-          "replace": 0,
-          "opMismatch": 0,
-          "argMismatch": 0
+          "insert": 2,
+          "delete": 2,
+          "replace": 2,
+          "opMismatch": 1,
+          "argMismatch": 5
         },
         "quality": {
           "score": 92,
-          "lines": 9,
+          "lines": 13,
           "gotos": 0,
           "casts": 4,
           "unkGlue": 0,
@@ -1186,7 +1389,7 @@
             "localGaps": 0,
             "unusedLocals": 0,
             "placeholderParams": 2,
-            "genericCounters": 0
+            "genericCounters": 1
           }
         }
       },
@@ -1226,7 +1429,19 @@
           "agbcc failed: c.c:3930: invalid type argument of `unary *'"
         ]
       },
-      "gapSize": null,
+      "gapSize": {
+        "decompiler": "asmlift",
+        "score": 12,
+        "maxScore": 34,
+        "ratio": 0.35294117647058826,
+        "kinds": {
+          "insert": 2,
+          "delete": 2,
+          "replace": 2,
+          "opMismatch": 1,
+          "argMismatch": 5
+        }
+      },
       "scripts": {
         "m2c": "#!/usr/bin/env bash\n# Reproduce m2c on `CalcCRC16WithTable` — benchmark function pokeemerald:CalcCRC16WithTable:agbcc.\nset -euo pipefail\n\n# m2c checkout (https://github.com/matt-kempster/m2c); the benchmark pins commit 708d2d2:\n#   git clone https://github.com/matt-kempster/m2c && git -C m2c checkout 708d2d2cb2698f091a92492b328f73b24209f72d\nM2C_PATH='/path/to/m2c'\n# asmlift checkout — this function's context is the project's own vendored preprocessor\n# output, stored in the repo (referenced rather than embedded — it can be hundreds of KB):\nASMLIFT_PATH='/path/to/asmlift'\n\n# The exact agbcc `.s` text the benchmark fed m2c, verbatim.\ncat > in.s <<'ASM_INPUT'\n@ Generated by gcc 2.9-arm-000512 for Thumb/elf\n\t.code\t16\n.gcc2_compiled.:\n\t.section .rodata\n\t.align\t1, 0\n\t.type\t sCrc16Table,object\nsCrc16Table:\n\t.short\t0x0\n\t.short\t0x1189\n\t.short\t0x2312\n\t.short\t0x329b\n\t.short\t0x4624\n\t.short\t0x57ad\n\t.short\t0x6536\n\t.short\t0x74bf\n\t.short\t0x8c48\n\t.short\t0x9dc1\n\t.short\t0xaf5a\n\t.short\t0xbed3\n\t.short\t0xca6c\n\t.short\t0xdbe5\n\t.short\t0xe97e\n\t.short\t0xf8f7\n\t.short\t0x1081\n\t.short\t0x108\n\t.short\t0x3393\n\t.short\t0x221a\n\t.short\t0x56a5\n\t.short\t0x472c\n\t.short\t0x75b7\n\t.short\t0x643e\n\t.short\t0x9cc9\n\t.short\t0x8d40\n\t.short\t0xbfdb\n\t.short\t0xae52\n\t.short\t0xdaed\n\t.short\t0xcb64\n\t.short\t0xf9ff\n\t.short\t0xe876\n\t.short\t0x2102\n\t.short\t0x308b\n\t.short\t0x210\n\t.short\t0x1399\n\t.short\t0x6726\n\t.short\t0x76af\n\t.short\t0x4434\n\t.short\t0x55bd\n\t.short\t0xad4a\n\t.short\t0xbcc3\n\t.short\t0x8e58\n\t.short\t0x9fd1\n\t.short\t0xeb6e\n\t.short\t0xfae7\n\t.short\t0xc87c\n\t.short\t0xd9f5\n\t.short\t0x3183\n\t.short\t0x200a\n\t.short\t0x1291\n\t.short\t0x318\n\t.short\t0x77a7\n\t.short\t0x662e\n\t.short\t0x54b5\n\t.short\t0x453c\n\t.short\t0xbdcb\n\t.short\t0xac42\n\t.short\t0x9ed9\n\t.short\t0x8f50\n\t.short\t0xfbef\n\t.short\t0xea66\n\t.short\t0xd8fd\n\t.short\t0xc974\n\t.short\t0x4204\n\t.short\t0x538d\n\t.short\t0x6116\n\t.short\t0x709f\n\t.short\t0x420\n\t.short\t0x15a9\n\t.short\t0x2732\n\t.short\t0x36bb\n\t.short\t0xce4c\n\t.short\t0xdfc5\n\t.short\t0xed5e\n\t.short\t0xfcd7\n\t.short\t0x8868\n\t.short\t0x99e1\n\t.short\t0xab7a\n\t.short\t0xbaf3\n\t.short\t0x5285\n\t.short\t0x430c\n\t.short\t0x7197\n\t.short\t0x601e\n\t.short\t0x14a1\n\t.short\t0x528\n\t.short\t0x37b3\n\t.short\t0x263a\n\t.short\t0xdecd\n\t.short\t0xcf44\n\t.short\t0xfddf\n\t.short\t0xec56\n\t.short\t0x98e9\n\t.short\t0x8960\n\t.short\t0xbbfb\n\t.short\t0xaa72\n\t.short\t0x6306\n\t.short\t0x728f\n\t.short\t0x4014\n\t.short\t0x519d\n\t.short\t0x2522\n\t.short\t0x34ab\n\t.short\t0x630\n\t.short\t0x17b9\n\t.short\t0xef4e\n\t.short\t0xfec7\n\t.short\t0xcc5c\n\t.short\t0xddd5\n\t.short\t0xa96a\n\t.short\t0xb8e3\n\t.short\t0x8a78\n\t.short\t0x9bf1\n\t.short\t0x7387\n\t.short\t0x620e\n\t.short\t0x5095\n\t.short\t0x411c\n\t.short\t0x35a3\n\t.short\t0x242a\n\t.short\t0x16b1\n\t.short\t0x738\n\t.short\t0xffcf\n\t.short\t0xee46\n\t.short\t0xdcdd\n\t.short\t0xcd54\n\t.short\t0xb9eb\n\t.short\t0xa862\n\t.short\t0x9af9\n\t.short\t0x8b70\n\t.short\t0x8408\n\t.short\t0x9581\n\t.short\t0xa71a\n\t.short\t0xb693\n\t.short\t0xc22c\n\t.short\t0xd3a5\n\t.short\t0xe13e\n\t.short\t0xf0b7\n\t.short\t0x840\n\t.short\t0x19c9\n\t.short\t0x2b52\n\t.short\t0x3adb\n\t.short\t0x4e64\n\t.short\t0x5fed\n\t.short\t0x6d76\n\t.short\t0x7cff\n\t.short\t0x9489\n\t.short\t0x8500\n\t.short\t0xb79b\n\t.short\t0xa612\n\t.short\t0xd2ad\n\t.short\t0xc324\n\t.short\t0xf1bf\n\t.short\t0xe036\n\t.short\t0x18c1\n\t.short\t0x948\n\t.short\t0x3bd3\n\t.short\t0x2a5a\n\t.short\t0x5ee5\n\t.short\t0x4f6c\n\t.short\t0x7df7\n\t.short\t0x6c7e\n\t.short\t0xa50a\n\t.short\t0xb483\n\t.short\t0x8618\n\t.short\t0x9791\n\t.short\t0xe32e\n\t.short\t0xf2a7\n\t.short\t0xc03c\n\t.short\t0xd1b5\n\t.short\t0x2942\n\t.short\t0x38cb\n\t.short\t0xa50\n\t.short\t0x1bd9\n\t.short\t0x6f66\n\t.short\t0x7eef\n\t.short\t0x4c74\n\t.short\t0x5dfd\n\t.short\t0xb58b\n\t.short\t0xa402\n\t.short\t0x9699\n\t.short\t0x8710\n\t.short\t0xf3af\n\t.short\t0xe226\n\t.short\t0xd0bd\n\t.short\t0xc134\n\t.short\t0x39c3\n\t.short\t0x284a\n\t.short\t0x1ad1\n\t.short\t0xb58\n\t.short\t0x7fe7\n\t.short\t0x6e6e\n\t.short\t0x5cf5\n\t.short\t0x4d7c\n\t.short\t0xc60c\n\t.short\t0xd785\n\t.short\t0xe51e\n\t.short\t0xf497\n\t.short\t0x8028\n\t.short\t0x91a1\n\t.short\t0xa33a\n\t.short\t0xb2b3\n\t.short\t0x4a44\n\t.short\t0x5bcd\n\t.short\t0x6956\n\t.short\t0x78df\n\t.short\t0xc60\n\t.short\t0x1de9\n\t.short\t0x2f72\n\t.short\t0x3efb\n\t.short\t0xd68d\n\t.short\t0xc704\n\t.short\t0xf59f\n\t.short\t0xe416\n\t.short\t0x90a9\n\t.short\t0x8120\n\t.short\t0xb3bb\n\t.short\t0xa232\n\t.short\t0x5ac5\n\t.short\t0x4b4c\n\t.short\t0x79d7\n\t.short\t0x685e\n\t.short\t0x1ce1\n\t.short\t0xd68\n\t.short\t0x3ff3\n\t.short\t0x2e7a\n\t.short\t0xe70e\n\t.short\t0xf687\n\t.short\t0xc41c\n\t.short\t0xd595\n\t.short\t0xa12a\n\t.short\t0xb0a3\n\t.short\t0x8238\n\t.short\t0x93b1\n\t.short\t0x6b46\n\t.short\t0x7acf\n\t.short\t0x4854\n\t.short\t0x59dd\n\t.short\t0x2d62\n\t.short\t0x3ceb\n\t.short\t0xe70\n\t.short\t0x1ff9\n\t.short\t0xf78f\n\t.short\t0xe606\n\t.short\t0xd49d\n\t.short\t0xc514\n\t.short\t0xb1ab\n\t.short\t0xa022\n\t.short\t0x92b9\n\t.short\t0x8330\n\t.short\t0x7bc7\n\t.short\t0x6a4e\n\t.short\t0x58d5\n\t.short\t0x495c\n\t.short\t0x3de3\n\t.short\t0x2c6a\n\t.short\t0x1ef1\n\t.short\t0xf78\n\t.size\t sCrc16Table,512\n.text\n\t.align\t2, 0\n\t.globl\tCalcCRC16WithTable\n\t.type\t CalcCRC16WithTable,function\n\t.thumb_func\nCalcCRC16WithTable:\n.LFB1:\n.LM1:\n\n\tpush\t{r4, r5, r6, lr}\n\tadd\tr5, r0, #0\n\tadd\tr4, r1, #0\n.LM2:\n\n.LBB2:\n.LM3:\n\n\tldr\tr2, .L8\n.LM4:\n\n\tmov\tr3, #0x0\n\tcmp\tr3, r4\n\tbcs\t.L4\t@cond_branch\n\tldr\tr6, .L8+0x4\n.L6:\n.LM5:\n\n\tlsr\tr1, r2, #0x8\n.LM6:\n\n\tadd\tr0, r5, r3\n\tldrb\tr0, [r0]\n\teor\tr2, r2, r0\n.LM7:\n\n\tlsl\tr0, r2, #0x18\n\tlsr\tr0, r0, #0x17\n\tadd\tr0, r0, r6\n\tldrh\tr0, [r0]\n\tadd\tr2, r0, #0\n\teor\tr2, r2, r1\n.LM8:\n\n\tadd\tr0, r3, #0x1\n\tlsl\tr0, r0, #0x10\n\tlsr\tr3, r0, #0x10\n\tcmp\tr3, r4\n\tbcc\t.L6\t@cond_branch\n.L4:\n.LM9:\n\n\tmvn\tr0, r2\n\tlsl\tr0, r0, #0x10\n\tlsr\tr0, r0, #0x10\n.LM10:\n\n.LBE2:\n\tpop\t{r4, r5, r6}\n\tpop\t{r1}\n\tbx\tr1\n.L9:\n\t.align\t2, 0\n.L8:\n\t.word\t0x1121\n\t.word\tsCrc16Table\n.LFE1:\n.Lfe1:\n\t.size\t CalcCRC16WithTable,.Lfe1-CalcCRC16WithTable\n\n\t.section\t.text\n.Letext0:\n\n.text\n\t.align\t2, 0\nASM_INPUT\n\n# The project context the benchmark passed via --context: the VERBATIM vendored blob — this\n# function's translation unit run through the project's own preprocessor without the function, and\n# nothing added (where that preprocessor is CodeWarrior's, every other function body is removed too,\n# because m2c reads only declarations and cannot parse CodeWarrior's inline asm). How much that is\n# varies by project (a full header tree for some, a handful of typedefs for others); the file below\n# is the exact bytes, so read it rather than this comment.\ngunzip -kc \"$ASMLIFT_PATH/apps/benchmark/dataset/real/tu/pokeemerald/ctx-8d07b890079e.i.gz\" > ctx.h\n\nargs=(\n  --target gba            # ISA + compiler dialect (selects m2c's code-shape assumptions)\n  --function CalcCRC16WithTable # the symbol to decompile from in.s\n  --context ctx.h         # the project context header written above\n  --no-cache              # bypass m2c's on-disk cache — always a fresh run\n)\npython3 \"$M2C_PATH/m2c.py\" \"${args[@]}\" in.s\n",
         "asmlift": "#!/usr/bin/env bash\n# Reproduce asmlift on `CalcCRC16WithTable` — benchmark function pokeemerald:CalcCRC16WithTable:agbcc.\nset -euo pipefail\n\n# asmlift checkout — run `pnpm install` there once, with this function's toolchain available\n# (`pnpm bench setup` fetches bench-owned toolchains + pinned project checkouts;\n# apps/benchmark/README lists the env-var overrides; .github/workflows/benchmark.yml shows a\n# complete from-scratch setup):\nASMLIFT_PATH='/path/to/asmlift'\n\n# This function's decomp project — the PINNED benchmark branch (provenance base + one\n# integration commit). Not needed to run this script (inputs are embedded/vendored); to\n# rebuild the project itself:\n#   git clone --branch asmlift-benchmark https://github.com/macabeus/pokeemerald.git pokeemerald\n#   make -C pokeemerald\n#   make -C pokeemerald asmlift-elf   # derive the symbols ELF (DWARF types-sidecar)\n# SYMBOLS: this row ran WITH the project's symbol map (names + declaration shapes derived\n# from the ELF its decomp.yaml names), vendored at apps/benchmark/dataset/real/tu/pokeemerald/symbols.json.gz\n#   sha256 of the decompressed map JSON: 2592bc1bdabf517b1875ac4f37bad417b10820b9c7b9300d77f13b2508608cb6\n# Set PROJECT_PATH to your BUILT checkout of the project above (clone recipe in the comments);\n# step 1 then points the scoring config at the checkout's decomp.yaml (tools.asmlift.elf) —\n# the CLI loads the same map, so this run reproduces the row's named spellings. A missing\n# checkout/ELF warns and runs map-less (output may then differ from the row).\nPROJECT_PATH='/path/to/pokeemerald'\n\n# ── Step 1: scoring inputs ───────────────────────────────────────────────────\n# Builds this function's target object (content-cached) and writes a decomp.yaml whose compile\n# command is the benchmark's own toolchain invocation — what --score-against compiles with. That\n# command carries the flags the target and every candidate compile with, and step 1 prints them:\n# the flags of this function's unit, copied from the project's build.\n# --project-root grafts the checkout's tools.asmlift.elf (the symbol map) into that decomp.yaml.\n# (progress goes to stderr so the script's stdout stays purely the decompiled source)\npnpm --dir \"$ASMLIFT_PATH\" bench target pokeemerald:CalcCRC16WithTable:agbcc --out \"$PWD\" --project-root \"$PROJECT_PATH\" 1>&2\n\n# ── Step 2: the input the benchmark fed asmlift, verbatim ────────────────────\n# The exact agbcc `.s` text.\ncat > in.asm <<'ASM_INPUT'\n@ Generated by gcc 2.9-arm-000512 for Thumb/elf\n\t.code\t16\n.gcc2_compiled.:\n\t.section .rodata\n\t.align\t1, 0\n\t.type\t sCrc16Table,object\nsCrc16Table:\n\t.short\t0x0\n\t.short\t0x1189\n\t.short\t0x2312\n\t.short\t0x329b\n\t.short\t0x4624\n\t.short\t0x57ad\n\t.short\t0x6536\n\t.short\t0x74bf\n\t.short\t0x8c48\n\t.short\t0x9dc1\n\t.short\t0xaf5a\n\t.short\t0xbed3\n\t.short\t0xca6c\n\t.short\t0xdbe5\n\t.short\t0xe97e\n\t.short\t0xf8f7\n\t.short\t0x1081\n\t.short\t0x108\n\t.short\t0x3393\n\t.short\t0x221a\n\t.short\t0x56a5\n\t.short\t0x472c\n\t.short\t0x75b7\n\t.short\t0x643e\n\t.short\t0x9cc9\n\t.short\t0x8d40\n\t.short\t0xbfdb\n\t.short\t0xae52\n\t.short\t0xdaed\n\t.short\t0xcb64\n\t.short\t0xf9ff\n\t.short\t0xe876\n\t.short\t0x2102\n\t.short\t0x308b\n\t.short\t0x210\n\t.short\t0x1399\n\t.short\t0x6726\n\t.short\t0x76af\n\t.short\t0x4434\n\t.short\t0x55bd\n\t.short\t0xad4a\n\t.short\t0xbcc3\n\t.short\t0x8e58\n\t.short\t0x9fd1\n\t.short\t0xeb6e\n\t.short\t0xfae7\n\t.short\t0xc87c\n\t.short\t0xd9f5\n\t.short\t0x3183\n\t.short\t0x200a\n\t.short\t0x1291\n\t.short\t0x318\n\t.short\t0x77a7\n\t.short\t0x662e\n\t.short\t0x54b5\n\t.short\t0x453c\n\t.short\t0xbdcb\n\t.short\t0xac42\n\t.short\t0x9ed9\n\t.short\t0x8f50\n\t.short\t0xfbef\n\t.short\t0xea66\n\t.short\t0xd8fd\n\t.short\t0xc974\n\t.short\t0x4204\n\t.short\t0x538d\n\t.short\t0x6116\n\t.short\t0x709f\n\t.short\t0x420\n\t.short\t0x15a9\n\t.short\t0x2732\n\t.short\t0x36bb\n\t.short\t0xce4c\n\t.short\t0xdfc5\n\t.short\t0xed5e\n\t.short\t0xfcd7\n\t.short\t0x8868\n\t.short\t0x99e1\n\t.short\t0xab7a\n\t.short\t0xbaf3\n\t.short\t0x5285\n\t.short\t0x430c\n\t.short\t0x7197\n\t.short\t0x601e\n\t.short\t0x14a1\n\t.short\t0x528\n\t.short\t0x37b3\n\t.short\t0x263a\n\t.short\t0xdecd\n\t.short\t0xcf44\n\t.short\t0xfddf\n\t.short\t0xec56\n\t.short\t0x98e9\n\t.short\t0x8960\n\t.short\t0xbbfb\n\t.short\t0xaa72\n\t.short\t0x6306\n\t.short\t0x728f\n\t.short\t0x4014\n\t.short\t0x519d\n\t.short\t0x2522\n\t.short\t0x34ab\n\t.short\t0x630\n\t.short\t0x17b9\n\t.short\t0xef4e\n\t.short\t0xfec7\n\t.short\t0xcc5c\n\t.short\t0xddd5\n\t.short\t0xa96a\n\t.short\t0xb8e3\n\t.short\t0x8a78\n\t.short\t0x9bf1\n\t.short\t0x7387\n\t.short\t0x620e\n\t.short\t0x5095\n\t.short\t0x411c\n\t.short\t0x35a3\n\t.short\t0x242a\n\t.short\t0x16b1\n\t.short\t0x738\n\t.short\t0xffcf\n\t.short\t0xee46\n\t.short\t0xdcdd\n\t.short\t0xcd54\n\t.short\t0xb9eb\n\t.short\t0xa862\n\t.short\t0x9af9\n\t.short\t0x8b70\n\t.short\t0x8408\n\t.short\t0x9581\n\t.short\t0xa71a\n\t.short\t0xb693\n\t.short\t0xc22c\n\t.short\t0xd3a5\n\t.short\t0xe13e\n\t.short\t0xf0b7\n\t.short\t0x840\n\t.short\t0x19c9\n\t.short\t0x2b52\n\t.short\t0x3adb\n\t.short\t0x4e64\n\t.short\t0x5fed\n\t.short\t0x6d76\n\t.short\t0x7cff\n\t.short\t0x9489\n\t.short\t0x8500\n\t.short\t0xb79b\n\t.short\t0xa612\n\t.short\t0xd2ad\n\t.short\t0xc324\n\t.short\t0xf1bf\n\t.short\t0xe036\n\t.short\t0x18c1\n\t.short\t0x948\n\t.short\t0x3bd3\n\t.short\t0x2a5a\n\t.short\t0x5ee5\n\t.short\t0x4f6c\n\t.short\t0x7df7\n\t.short\t0x6c7e\n\t.short\t0xa50a\n\t.short\t0xb483\n\t.short\t0x8618\n\t.short\t0x9791\n\t.short\t0xe32e\n\t.short\t0xf2a7\n\t.short\t0xc03c\n\t.short\t0xd1b5\n\t.short\t0x2942\n\t.short\t0x38cb\n\t.short\t0xa50\n\t.short\t0x1bd9\n\t.short\t0x6f66\n\t.short\t0x7eef\n\t.short\t0x4c74\n\t.short\t0x5dfd\n\t.short\t0xb58b\n\t.short\t0xa402\n\t.short\t0x9699\n\t.short\t0x8710\n\t.short\t0xf3af\n\t.short\t0xe226\n\t.short\t0xd0bd\n\t.short\t0xc134\n\t.short\t0x39c3\n\t.short\t0x284a\n\t.short\t0x1ad1\n\t.short\t0xb58\n\t.short\t0x7fe7\n\t.short\t0x6e6e\n\t.short\t0x5cf5\n\t.short\t0x4d7c\n\t.short\t0xc60c\n\t.short\t0xd785\n\t.short\t0xe51e\n\t.short\t0xf497\n\t.short\t0x8028\n\t.short\t0x91a1\n\t.short\t0xa33a\n\t.short\t0xb2b3\n\t.short\t0x4a44\n\t.short\t0x5bcd\n\t.short\t0x6956\n\t.short\t0x78df\n\t.short\t0xc60\n\t.short\t0x1de9\n\t.short\t0x2f72\n\t.short\t0x3efb\n\t.short\t0xd68d\n\t.short\t0xc704\n\t.short\t0xf59f\n\t.short\t0xe416\n\t.short\t0x90a9\n\t.short\t0x8120\n\t.short\t0xb3bb\n\t.short\t0xa232\n\t.short\t0x5ac5\n\t.short\t0x4b4c\n\t.short\t0x79d7\n\t.short\t0x685e\n\t.short\t0x1ce1\n\t.short\t0xd68\n\t.short\t0x3ff3\n\t.short\t0x2e7a\n\t.short\t0xe70e\n\t.short\t0xf687\n\t.short\t0xc41c\n\t.short\t0xd595\n\t.short\t0xa12a\n\t.short\t0xb0a3\n\t.short\t0x8238\n\t.short\t0x93b1\n\t.short\t0x6b46\n\t.short\t0x7acf\n\t.short\t0x4854\n\t.short\t0x59dd\n\t.short\t0x2d62\n\t.short\t0x3ceb\n\t.short\t0xe70\n\t.short\t0x1ff9\n\t.short\t0xf78f\n\t.short\t0xe606\n\t.short\t0xd49d\n\t.short\t0xc514\n\t.short\t0xb1ab\n\t.short\t0xa022\n\t.short\t0x92b9\n\t.short\t0x8330\n\t.short\t0x7bc7\n\t.short\t0x6a4e\n\t.short\t0x58d5\n\t.short\t0x495c\n\t.short\t0x3de3\n\t.short\t0x2c6a\n\t.short\t0x1ef1\n\t.short\t0xf78\n\t.size\t sCrc16Table,512\n.text\n\t.align\t2, 0\n\t.globl\tCalcCRC16WithTable\n\t.type\t CalcCRC16WithTable,function\n\t.thumb_func\nCalcCRC16WithTable:\n.LFB1:\n.LM1:\n\n\tpush\t{r4, r5, r6, lr}\n\tadd\tr5, r0, #0\n\tadd\tr4, r1, #0\n.LM2:\n\n.LBB2:\n.LM3:\n\n\tldr\tr2, .L8\n.LM4:\n\n\tmov\tr3, #0x0\n\tcmp\tr3, r4\n\tbcs\t.L4\t@cond_branch\n\tldr\tr6, .L8+0x4\n.L6:\n.LM5:\n\n\tlsr\tr1, r2, #0x8\n.LM6:\n\n\tadd\tr0, r5, r3\n\tldrb\tr0, [r0]\n\teor\tr2, r2, r0\n.LM7:\n\n\tlsl\tr0, r2, #0x18\n\tlsr\tr0, r0, #0x17\n\tadd\tr0, r0, r6\n\tldrh\tr0, [r0]\n\tadd\tr2, r0, #0\n\teor\tr2, r2, r1\n.LM8:\n\n\tadd\tr0, r3, #0x1\n\tlsl\tr0, r0, #0x10\n\tlsr\tr3, r0, #0x10\n\tcmp\tr3, r4\n\tbcc\t.L6\t@cond_branch\n.L4:\n.LM9:\n\n\tmvn\tr0, r2\n\tlsl\tr0, r0, #0x10\n\tlsr\tr0, r0, #0x10\n.LM10:\n\n.LBE2:\n\tpop\t{r4, r5, r6}\n\tpop\t{r1}\n\tbx\tr1\n.L9:\n\t.align\t2, 0\n.L8:\n\t.word\t0x1121\n\t.word\tsCrc16Table\n.LFE1:\n.Lfe1:\n\t.size\t CalcCRC16WithTable,.Lfe1-CalcCRC16WithTable\n\n\t.section\t.text\n.Letext0:\n\n.text\n\t.align\t2, 0\nASM_INPUT\n\n# The project declarations the benchmark lifted this row against (asmlift's --context): the row's\n# vendored unit context, VERBATIM. What it declares decides spellings, e.g. a member of a struct\n# array the project declares is spelled through that array. It is not always the scoring rung\n# step 1 writes as ctx.i, which can be smaller.\ngunzip -kc \"$ASMLIFT_PATH/apps/benchmark/dataset/real/tu/pokeemerald/ctx-8d07b890079e.i.gz\" > declarations.i\n\n# ── Step 3: decompile + benchmark-grade scoring ──────────────────────────────\n# (real tier: candidates are scored INSIDE a project context — step 1 materializes ONE rung of\n# the benchmark's scoring ladder next to target.o as ctx.i, and the generated decomp.yaml\n# concatenates it ahead of every candidate. That rung is the first one THIS ROW'S PUBLISHED SOURCE\n# compiles in — usually the vendored context, and always the first, richest rung on a row\n# asmlift declined — while the harness walks the ladder PER CANDIDATE. So this reproduces the\n# row; it does not reproduce a CHANGED asmlift, whose new candidate the frozen context may refuse\n# where the harness scores it in a context-free rung (or, on a row frozen in a context-free rung,\n# may name a project type that rung does not declare). See docs/ranked-repro.md, \"What this\n# vehicle does NOT reproduce\".)\nargs=(\n  in.asm                  # input: the disassembly text above\n  --target agbcc          # frontend + target description (ISA, calling convention, compiler idioms)\n  --name CalcCRC16WithTable # the symbol to decompile (multi-function input selects by name)\n  --config decomp.yaml    # the compile command from step 1\n  --context declarations.i # the project declarations above\n  --score-against target.o # rank the candidates, objdiff-score each; exit 0 only on byte-exact\n)\n# the checkout's own asmlift bin — the BUILT bundle, not the repo's TypeScript sources run\n# through a loader. That build output is gitignored, so a fresh clone's first `pnpm install`\n# cannot create this link (it warns `Failed to create bin … ENOENT` and skips it): run\n# `pnpm --filter @asmlift/cli build` in the checkout, then `pnpm install` again.\n\"$ASMLIFT_PATH/node_modules/.bin/asmlift\" \"${args[@]}\"\n"
@@ -1307,7 +1522,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.35,
+        "rankSeconds": 0.29,
         "symbolsUsed": [
           {
             "name": "gBattleMoves",
@@ -1619,7 +1834,7 @@
             "candidates": 84
           }
         },
-        "rankSeconds": 3.91,
+        "rankSeconds": 5.94,
         "symbolsUsed": [
           {
             "name": "CB1_Overworld",
@@ -1801,7 +2016,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.3,
+        "rankSeconds": 0.4,
         "symbolsUsed": [
           {
             "name": "gBattlerAttacker",
@@ -2010,7 +2225,7 @@
             "withheld": 216
           }
         },
-        "rankSeconds": 36.65,
+        "rankSeconds": 20.31,
         "withheldCandidates": [
           {
             "variations": [
@@ -7656,7 +7871,7 @@
           }
         ],
         "outcome": "nonmatch",
-        "source": "struct Elem0 { u16 field_0; u8 _pad0[86]; };\nstruct Elem1 { u8 _pad0[2]; u8 field_2; u8 _pad1[9]; };\nvoid Cmd_tryconversiontypechange(void) {\n    s32 v3;\n    u32 v0;\n    u32 v1;\n    s32 v2;\n    s32 v4;\n    v0 = 0;\n    if (((struct Elem0 *)((u32)&gBattleMons + 12))[gBattlerAttacker].field_0 != v0) {\n        do {\n            v0 = (u8)(v0 + 1);\n        } while (v0 <= 3 && *(u16 *)((v0 << 1) + gBattlerAttacker * 88 + ((u32)&gBattleMons + 12)) != 0);\n    }\n    v1 = 0;\n    if (v1 < v0) {\n        while (1) {\n            if (((struct Elem1 *)&gBattleMoves)[*(u16 *)((v1 << 1) + gBattlerAttacker * 88 + (12 + (u32)&gBattleMons))].field_2 == 9) {\n                if (*(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 33) != 7 && *(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 34) != 7) {\n                    v2 = 0;\n                } else {\n                    v2 = 7;\n                }\n            } else {\n                v2 = ((struct Elem1 *)&gBattleMoves)[*(u16 *)((v1 << 1) + gBattlerAttacker * 88 + (12 + (u32)&gBattleMons))].field_2;\n            }\n            if (v2 != *(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 33) && v2 != *(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 34)) break;\n            v1 = (u8)(v1 + 1);\n            if (v1 >= v0) break;\n        }\n    }\n    if (v1 == v0) {\n        gBattlescriptCurrInstr = (void *)(((u8 *)gBattlescriptCurrInstr)[1] | ((u8 *)gBattlescriptCurrInstr)[2] << 8 | ((u8 *)gBattlescriptCurrInstr)[3] << 16 | ((u8 *)gBattlescriptCurrInstr)[4] << 24);\n        return;\n    } else {\n        while (1) {\n            v3 = Random();\n            if ((v3 & 3) >= v0) continue;\n            if (((struct Elem1 *)&gBattleMoves)[*(u16 *)(((v3 & 3) << 1) + gBattlerAttacker * 88 + ((u32)&gBattleMons + 12))].field_2 == 9) {\n                if (*(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 33) != 7 && *(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 34) != 7) {\n                    v4 = 0;\n                } else {\n                    v4 = 7;\n                }\n            } else {\n                v4 = ((struct Elem1 *)&gBattleMoves)[*(u16 *)(((v3 & 3) << 1) + gBattlerAttacker * 88 + ((u32)&gBattleMons + 12))].field_2;\n            }\n            if (v4 != *(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 33) && v4 != *(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 34)) break;\n        }\n        *(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 33) = v4;\n        *(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 34) = v4;\n        *gBattleTextBuff1 = 253;\n        gBattleTextBuff1[1] = 3;\n        gBattleTextBuff1[2] = v4;\n        gBattleTextBuff1[3] = 255;\n        gBattlescriptCurrInstr = (void *)((u8 *)gBattlescriptCurrInstr + 5);\n    }\n}\n",
+        "source": "struct Elem0 { u16 field_0; u8 _pad0[86]; };\nstruct Elem1 { u8 _pad0[2]; u8 field_2; u8 _pad1[9]; };\nvoid Cmd_tryconversiontypechange(void) {\n    s32 v3;\n    u32 v1;\n    u32 v0;\n    s32 v2;\n    s32 v4;\n    v0 = 0;\n    if (((struct Elem0 *)((u32)&gBattleMons + 12))[gBattlerAttacker].field_0 != v0) {\n        do {\n            v0 = (u8)(v0 + 1);\n        } while (v0 <= 3 && *(u16 *)((v0 << 1) + gBattlerAttacker * 88 + ((u32)&gBattleMons + 12)) != 0);\n    }\n    v1 = 0;\n    if (v1 < v0) {\n        while (1) {\n            if (((struct Elem1 *)&gBattleMoves)[*(u16 *)((v1 << 1) + gBattlerAttacker * 88 + (12 + (u32)&gBattleMons))].field_2 == 9) {\n                if (*(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 33) != 7 && *(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 34) != 7) {\n                    v2 = 0;\n                } else {\n                    v2 = 7;\n                }\n            } else {\n                v2 = ((struct Elem1 *)&gBattleMoves)[*(u16 *)((v1 << 1) + gBattlerAttacker * 88 + (12 + (u32)&gBattleMons))].field_2;\n            }\n            if (v2 != *(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 33) && v2 != *(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 34)) break;\n            v1 = (u8)(v1 + 1);\n            if (v1 >= v0) break;\n        }\n    }\n    if (v1 == v0) {\n        gBattlescriptCurrInstr = (void *)(((u8 *)gBattlescriptCurrInstr)[1] | ((u8 *)gBattlescriptCurrInstr)[2] << 8 | ((u8 *)gBattlescriptCurrInstr)[3] << 16 | ((u8 *)gBattlescriptCurrInstr)[4] << 24);\n        return;\n    } else {\n        while (1) {\n            v3 = Random();\n            if ((v3 & 3) >= v0) continue;\n            if (((struct Elem1 *)&gBattleMoves)[*(u16 *)(((v3 & 3) << 1) + gBattlerAttacker * 88 + ((u32)&gBattleMons + 12))].field_2 == 9) {\n                if (*(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 33) != 7 && *(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 34) != 7) {\n                    v4 = 0;\n                } else {\n                    v4 = 7;\n                }\n            } else {\n                v4 = ((struct Elem1 *)&gBattleMoves)[*(u16 *)(((v3 & 3) << 1) + gBattlerAttacker * 88 + ((u32)&gBattleMons + 12))].field_2;\n            }\n            if (v4 != *(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 33) && v4 != *(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 34)) break;\n        }\n        *(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 33) = v4;\n        *(u8 *)(gBattlerAttacker * 88 + (u32)&gBattleMons + 34) = v4;\n        *gBattleTextBuff1 = 253;\n        gBattleTextBuff1[1] = 3;\n        gBattleTextBuff1[2] = v4;\n        gBattleTextBuff1[3] = 255;\n        gBattlescriptCurrInstr = (void *)((u8 *)gBattlescriptCurrInstr + 5);\n    }\n}\n",
         "score": 132,
         "maxScore": 220,
         "compileErrors": null,
@@ -7810,7 +8025,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.31,
+        "rankSeconds": 0.3,
         "symbolsUsed": [
           {
             "name": "Sin2",
@@ -7966,7 +8181,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 1.89,
+        "rankSeconds": 1.13,
         "withheldCandidates": [
           {
             "variations": [
@@ -8246,7 +8461,7 @@
             "candidates": 16
           }
         },
-        "rankSeconds": 2.38,
+        "rankSeconds": 2.11,
         "symbolsUsed": [
           {
             "name": "StringCopy",
@@ -8445,7 +8660,7 @@
             "candidates": 16
           }
         },
-        "rankSeconds": 1.44,
+        "rankSeconds": 1.38,
         "symbolsUsed": [
           {
             "name": "gSandstormWeatherPalette",
@@ -8667,7 +8882,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.46,
+        "rankSeconds": 0.34,
         "symbolsUsed": [
           {
             "name": "gCurDecorationIndex",
@@ -8922,7 +9137,7 @@
             "candidates": 8
           }
         },
-        "rankSeconds": 0.54,
+        "rankSeconds": 0.59,
         "symbolsUsed": [
           {
             "name": "FieldEffectActiveListContains",
@@ -9128,7 +9343,7 @@
             "candidates": 192
           }
         },
-        "rankSeconds": 15.87,
+        "rankSeconds": 11.48,
         "symbolsUsed": [
           {
             "name": "CheckForPlayerAvatarCollision",
@@ -9304,7 +9519,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.22,
+        "rankSeconds": 0.44,
         "symbolsUsed": [
           {
             "name": "CB2_HandleGivenWaldaPhrase",
@@ -9549,7 +9764,7 @@
             "withheld": 68
           }
         },
-        "rankSeconds": 10.75,
+        "rankSeconds": 9.29,
         "withheldCandidates": [
           {
             "variations": [
@@ -11279,7 +11494,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.73,
+        "rankSeconds": 0.52,
         "symbolsUsed": [
           {
             "name": "ConvertIntToDecimalStringN",
@@ -11454,7 +11669,7 @@
             "candidates": 3
           }
         },
-        "rankSeconds": 0.36,
+        "rankSeconds": 0.28,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void EReader_Reset(void) {\n    volatile u16 sp0;\n    sp0 = *(volatile u16 *)0x4000208;\n    *(volatile u16 *)0x4000208 = 0;\n    EReaderHelper_ClearSendRecvMgr();\n    EReaderHelper_RestoreRegsState();\n    RestoreSerialTimer3IntrHandlers();\n    *(volatile u16 *)0x4000208 = sp0;\n}\n",
@@ -11590,7 +11805,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.3,
+        "rankSeconds": 0.24,
         "symbolsUsed": [
           {
             "name": "sFeebasRngValue",
@@ -11802,7 +12017,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.59,
+        "rankSeconds": 0.69,
         "symbolsUsed": [
           {
             "name": "sFrontierSquares_FilledBg_Tileset",
@@ -11973,7 +12188,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.47,
+        "rankSeconds": 0.35,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 GetAnchorCoord(s32 a0, s32 a1, s32 a2) {\n    s32 v0;\n    if (a1 - a0 < 0) {\n        v0 = 0 - (a1 - a0) >> 9;\n    } else {\n        v0 = -(a1 - a0 >> 9);\n    }\n    return a2 - ((u32)(a2 * a1) / a0 + v0);\n}\n",
@@ -12123,7 +12338,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.38,
+        "rankSeconds": 0.26,
         "symbolsUsed": [
           {
             "name": "gSaveBlock1Ptr",
@@ -12299,7 +12514,7 @@
             "candidates": 27
           }
         },
-        "rankSeconds": 1.67,
+        "rankSeconds": 1.31,
         "symbolsUsed": [
           {
             "name": "gSpeciesInfo",
@@ -12523,7 +12738,7 @@
             "withheld": 1
           }
         },
-        "rankSeconds": 0.71,
+        "rankSeconds": 0.59,
         "withheldCandidates": [
           {
             "variations": [
@@ -12834,7 +13049,7 @@
             "candidates": 1920
           }
         },
-        "rankSeconds": 52.39,
+        "rankSeconds": 46.59,
         "symbolsUsed": [
           {
             "name": "AbilityBattleEffects",
@@ -13072,7 +13287,7 @@
             "candidates": 8
           }
         },
-        "rankSeconds": 1.47,
+        "rankSeconds": 1.7,
         "symbolsUsed": [
           {
             "name": "DecryptBerryPowder",
@@ -13234,7 +13449,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.32,
+        "rankSeconds": 0.24,
         "symbolsUsed": [
           {
             "name": "VarGet",
@@ -13419,7 +13634,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.34,
+        "rankSeconds": 0.27,
         "symbolsUsed": [
           {
             "name": "ChangeBgX",
@@ -13566,13 +13781,13 @@
           "top-test",
           "narrow-range"
         ],
-        "fanSize": 64,
+        "fanSize": 62,
         "fanVariations": {
           "signed": {
-            "candidates": 32
+            "candidates": 31
           },
           "unsigned": {
-            "candidates": 32
+            "candidates": 31
           },
           "connective": {
             "candidates": 28
@@ -13581,25 +13796,25 @@
             "candidates": 24
           },
           "defsite": {
-            "candidates": 28
+            "candidates": 26
           },
           "flip-branch": {
             "candidates": 16
           },
           "loop-entry": {
-            "candidates": 28
+            "candidates": 26
           },
           "top-test": {
-            "candidates": 8
+            "candidates": 6
           },
           "initfirst": {
             "candidates": 8
           },
           "narrow-range": {
-            "candidates": 32
+            "candidates": 30
           }
         },
-        "rankSeconds": 2.73,
+        "rankSeconds": 2.12,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 IsStringLengthAtLeast(s32 a0, s32 a1) {\n    u8 i;\n    for (i = 0; i < a1; i = i + 1) {\n        switch (*(u8 *)(a0 + i)) {\n            case 0:\n            case 255:\n                break;\n            default:\n                return 1;\n        }\n    }\n    return 0;\n}\n",
@@ -13758,7 +13973,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.73,
+        "rankSeconds": 0.8,
         "symbolsUsed": [
           {
             "name": "sMenu"
@@ -13971,7 +14186,7 @@
             "candidates": 6
           }
         },
-        "rankSeconds": 1.17,
+        "rankSeconds": 1.03,
         "symbolsUsed": [
           {
             "name": "sMenu"
@@ -14115,7 +14330,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.23,
+        "rankSeconds": 0.19,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void LoadWordFromTwoHalfwords(u16 *a0, s32 *a1) {\n    *a1 = *a0 | *(s16 *)(a0 + 1) << 16;\n}\n",
@@ -14258,7 +14473,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.34,
+        "rankSeconds": 0.43,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 MathUtil_Div16(u16 a0, s16 a1) {\n    if (a1 == 0) return 0;\n    return (s16)((a0 << 16 >> 8) / a1);\n}\n",
@@ -14403,7 +14618,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.33,
+        "rankSeconds": 0.27,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 MathUtil_Div16Shift(u8 a0, u16 a1, s16 a2) {\n    if (a2 == 0) return 0;\n    return (s16)(((s16)a1 << a0) / a2);\n}\n",
@@ -14549,7 +14764,7 @@
             "candidates": 9
           }
         },
-        "rankSeconds": 0.47,
+        "rankSeconds": 0.37,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 MathUtil_Inv16(u32 a0) {\n    s32 w0;\n    s16 result;\n    w0 = 0x80 << 9;\n    result = w0 / (s16)a0;\n    return result;\n}\n",
@@ -14693,7 +14908,7 @@
             "candidates": 3
           }
         },
-        "rankSeconds": 0.36,
+        "rankSeconds": 0.29,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 MathUtil_Mul16(s16 a0, s16 a1) {\n    s32 v0;\n    s32 w0;\n    v0 = a0 * a1;\n    w0 = v0;\n    if (w0 < 0) w0 += 255;\n    v0 = w0 << 8 >> 16;\n    return v0;\n}\n",
@@ -14831,7 +15046,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.23,
+        "rankSeconds": 0.19,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 MathUtil_Mul16Shift(u8 a0, s16 a1, s16 a2) {\n    s32 w0;\n    w0 = a1;\n    w0 = w0 * a2;\n    return (s16)(w0 / (1 << a0));\n}\n",
@@ -14974,7 +15189,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.72,
+        "rankSeconds": 0.46,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 MathUtil_Mul32(s32 a0, s32 a1) {\n    s64 v0;\n    s32 v2;\n    s32 v1;\n    v0 = (s64)a0 * (s64)a1;\n    if ((s32)(v0 >> 32) < 0) {\n        v1 = (s32)((s64)(u32)255 + v0);\n        v2 = (s32)((s64)(u32)255 + v0 >> 32);\n    } else {\n        v2 = (s32)(v0 >> 32);\n        v1 = (s32)v0;\n    }\n    return v2 << 24 | (u32)v1 >> 8;\n}\n",
@@ -15162,7 +15377,7 @@
             "candidates": 8
           }
         },
-        "rankSeconds": 4.42,
+        "rankSeconds": 6.82,
         "symbolsUsed": [
           {
             "name": "gNatureStatTable",
@@ -15323,7 +15538,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.34,
+        "rankSeconds": 0.28,
         "symbolsUsed": [
           {
             "name": "gMovementTypeFuncs_BerryTreeGrowth",
@@ -15568,7 +15783,7 @@
             "withheld": 24
           }
         },
-        "rankSeconds": 15.88,
+        "rankSeconds": 14.41,
         "withheldCandidates": [
           {
             "variations": [
@@ -17760,7 +17975,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.7,
+        "rankSeconds": 0.37,
         "symbolsUsed": [
           {
             "name": "GetMenuCursorDimensionByFont",
@@ -17920,7 +18135,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.29,
+        "rankSeconds": 0.25,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void PutFirstMemBlockHeader(u32 a0, u32 a1) {\n    PutMemBlockHeader(a0, a0, a0, a1 - 16);\n}\n",
@@ -18061,7 +18276,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.56,
+        "rankSeconds": 0.25,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "struct Struct0 { u16 field_0; u16 field_2; s32 field_4; s32 field_8; s32 field_12; };\nvoid PutMemBlockHeader(struct Struct0 *a0, u32 a1, u32 a2, u32 a3) {\n    a0->field_0 = 0;\n    a0->field_2 = 41891;\n    a0->field_4 = a3;\n    a0->field_8 = a1;\n    a0->field_12 = a2;\n}\n",
@@ -18203,7 +18418,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.31,
+        "rankSeconds": 0.26,
         "symbolsUsed": [
           {
             "name": "gRngValue",
@@ -18379,7 +18594,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.32,
+        "rankSeconds": 0.22,
         "symbolsUsed": [
           {
             "name": "ConvertBcdToBinary",
@@ -18545,35 +18760,35 @@
         "fanVariations": {
           "unsigned": {
             "candidates": 840,
-            "withheld": 240
+            "withheld": 276
           },
           "defsite": {
             "candidates": 336,
-            "withheld": 96
+            "withheld": 132
           },
           "flip-join": {
             "candidates": 420,
-            "withheld": 120
+            "withheld": 138
           },
           "loop-entry": {
             "candidates": 336,
-            "withheld": 96
+            "withheld": 132
           },
           "reread-globals": {
             "candidates": 480,
-            "withheld": 120
+            "withheld": 144
           },
           "signed-cmp": {
             "candidates": 420,
-            "withheld": 240
+            "withheld": 276
           },
           "top-test": {
             "candidates": 336,
-            "withheld": 96
+            "withheld": 132
           },
           "for-read": {
             "candidates": 140,
-            "withheld": 40
+            "withheld": 46
           },
           "initfirst": {
             "candidates": 168,
@@ -18581,33 +18796,34 @@
           },
           "livebase": {
             "candidates": 280,
-            "withheld": 80
+            "withheld": 92
           },
           "mulfirst": {
             "candidates": 140,
-            "withheld": 40
+            "withheld": 46
           },
           "narrow-load": {
             "candidates": 120,
             "withheld": 60
           },
           "narrow-range": {
-            "candidates": 360
+            "candidates": 360,
+            "withheld": 36
           },
           "scopebase": {
             "candidates": 140,
-            "withheld": 40
+            "withheld": 46
           },
           "sinkinit": {
             "candidates": 140,
-            "withheld": 40
+            "withheld": 46
           },
           "raw-globals": {
             "candidates": 240,
-            "withheld": 60
+            "withheld": 72
           }
         },
-        "rankSeconds": 22.47,
+        "rankSeconds": 14.34,
         "withheldCandidates": [
           {
             "variations": [
@@ -20093,6 +20309,19 @@
               "loop-entry",
               "signed-cmp",
               "top-test",
+              "narrow-range"
+            ],
+            "score": 95,
+            "rows": 177,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "signed-cmp",
+              "top-test",
               "for-read"
             ],
             "score": 98,
@@ -20111,6 +20340,20 @@
             ],
             "score": 104,
             "rows": 178,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "signed-cmp",
+              "top-test",
+              "for-read",
+              "narrow-range"
+            ],
+            "score": 95,
+            "rows": 177,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
           {
@@ -20147,6 +20390,20 @@
               "loop-entry",
               "signed-cmp",
               "top-test",
+              "scopebase",
+              "narrow-range"
+            ],
+            "score": 95,
+            "rows": 177,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "signed-cmp",
+              "top-test",
               "livebase"
             ],
             "score": 112,
@@ -20165,6 +20422,20 @@
             ],
             "score": 118,
             "rows": 183,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "signed-cmp",
+              "top-test",
+              "livebase",
+              "narrow-range"
+            ],
+            "score": 109,
+            "rows": 182,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
           {
@@ -20203,6 +20474,21 @@
               "loop-entry",
               "signed-cmp",
               "top-test",
+              "livebase",
+              "sinkinit",
+              "narrow-range"
+            ],
+            "score": 93,
+            "rows": 175,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "signed-cmp",
+              "top-test",
               "mulfirst"
             ],
             "score": 102,
@@ -20221,6 +20507,20 @@
             ],
             "score": 105,
             "rows": 180,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "signed-cmp",
+              "top-test",
+              "mulfirst",
+              "narrow-range"
+            ],
+            "score": 99,
+            "rows": 179,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
           {
@@ -20408,6 +20708,20 @@
               "flip-join",
               "signed-cmp",
               "top-test",
+              "narrow-range"
+            ],
+            "score": 101,
+            "rows": 179,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "signed-cmp",
+              "top-test",
               "for-read"
             ],
             "score": 104,
@@ -20437,6 +20751,21 @@
               "flip-join",
               "signed-cmp",
               "top-test",
+              "for-read",
+              "narrow-range"
+            ],
+            "score": 101,
+            "rows": 179,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "signed-cmp",
+              "top-test",
               "scopebase"
             ],
             "score": 104,
@@ -20455,6 +20784,21 @@
               "narrow-load"
             ],
             "score": 102,
+            "rows": 179,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "signed-cmp",
+              "top-test",
+              "scopebase",
+              "narrow-range"
+            ],
+            "score": 101,
             "rows": 179,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
@@ -20496,6 +20840,21 @@
               "signed-cmp",
               "top-test",
               "livebase",
+              "narrow-range"
+            ],
+            "score": 115,
+            "rows": 185,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "signed-cmp",
+              "top-test",
+              "livebase",
               "sinkinit"
             ],
             "score": 100,
@@ -20526,6 +20885,22 @@
               "flip-join",
               "signed-cmp",
               "top-test",
+              "livebase",
+              "sinkinit",
+              "narrow-range"
+            ],
+            "score": 97,
+            "rows": 177,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "signed-cmp",
+              "top-test",
               "mulfirst"
             ],
             "score": 108,
@@ -20544,6 +20919,21 @@
               "narrow-load"
             ],
             "score": 106,
+            "rows": 181,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "signed-cmp",
+              "top-test",
+              "mulfirst",
+              "narrow-range"
+            ],
+            "score": 105,
             "rows": 181,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
@@ -20640,6 +21030,20 @@
               "reread-globals",
               "signed-cmp",
               "top-test",
+              "narrow-range"
+            ],
+            "score": 97,
+            "rows": 178,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
               "for-read"
             ],
             "score": 100,
@@ -20654,9 +21058,39 @@
               "reread-globals",
               "signed-cmp",
               "top-test",
+              "for-read",
+              "narrow-range"
+            ],
+            "score": 97,
+            "rows": 178,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
               "scopebase"
             ],
             "score": 100,
+            "rows": 178,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
+              "scopebase",
+              "narrow-range"
+            ],
+            "score": 97,
             "rows": 178,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
@@ -20683,6 +21117,21 @@
               "signed-cmp",
               "top-test",
               "livebase",
+              "narrow-range"
+            ],
+            "score": 111,
+            "rows": 183,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
+              "livebase",
               "sinkinit"
             ],
             "score": 98,
@@ -20697,9 +21146,40 @@
               "reread-globals",
               "signed-cmp",
               "top-test",
+              "livebase",
+              "sinkinit",
+              "narrow-range"
+            ],
+            "score": 95,
+            "rows": 176,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
               "mulfirst"
             ],
             "score": 105,
+            "rows": 180,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
+              "mulfirst",
+              "narrow-range"
+            ],
+            "score": 102,
             "rows": 180,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
@@ -20804,6 +21284,21 @@
               "reread-globals",
               "signed-cmp",
               "top-test",
+              "narrow-range"
+            ],
+            "score": 104,
+            "rows": 180,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
               "for-read"
             ],
             "score": 107,
@@ -20819,9 +21314,41 @@
               "reread-globals",
               "signed-cmp",
               "top-test",
+              "for-read",
+              "narrow-range"
+            ],
+            "score": 104,
+            "rows": 180,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
               "scopebase"
             ],
             "score": 107,
+            "rows": 180,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
+              "scopebase",
+              "narrow-range"
+            ],
+            "score": 104,
             "rows": 180,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
@@ -20850,6 +21377,22 @@
               "signed-cmp",
               "top-test",
               "livebase",
+              "narrow-range"
+            ],
+            "score": 119,
+            "rows": 187,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
+              "livebase",
               "sinkinit"
             ],
             "score": 104,
@@ -20865,9 +21408,42 @@
               "reread-globals",
               "signed-cmp",
               "top-test",
+              "livebase",
+              "sinkinit",
+              "narrow-range"
+            ],
+            "score": 101,
+            "rows": 179,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
               "mulfirst"
             ],
             "score": 111,
+            "rows": 182,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
+              "mulfirst",
+              "narrow-range"
+            ],
+            "score": 108,
             "rows": 182,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
@@ -21457,6 +22033,21 @@
               "reread-globals",
               "signed-cmp",
               "top-test",
+              "narrow-range",
+              "raw-globals"
+            ],
+            "score": 97,
+            "rows": 178,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
               "for-read",
               "raw-globals"
             ],
@@ -21472,10 +22063,42 @@
               "reread-globals",
               "signed-cmp",
               "top-test",
+              "for-read",
+              "narrow-range",
+              "raw-globals"
+            ],
+            "score": 97,
+            "rows": 178,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
               "scopebase",
               "raw-globals"
             ],
             "score": 100,
+            "rows": 178,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
+              "scopebase",
+              "narrow-range",
+              "raw-globals"
+            ],
+            "score": 97,
             "rows": 178,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
@@ -21503,6 +22126,22 @@
               "signed-cmp",
               "top-test",
               "livebase",
+              "narrow-range",
+              "raw-globals"
+            ],
+            "score": 111,
+            "rows": 183,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
+              "livebase",
               "sinkinit",
               "raw-globals"
             ],
@@ -21518,10 +22157,43 @@
               "reread-globals",
               "signed-cmp",
               "top-test",
+              "livebase",
+              "sinkinit",
+              "narrow-range",
+              "raw-globals"
+            ],
+            "score": 95,
+            "rows": 176,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
               "mulfirst",
               "raw-globals"
             ],
             "score": 105,
+            "rows": 180,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
+              "mulfirst",
+              "narrow-range",
+              "raw-globals"
+            ],
+            "score": 102,
             "rows": 180,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
@@ -21633,6 +22305,22 @@
               "reread-globals",
               "signed-cmp",
               "top-test",
+              "narrow-range",
+              "raw-globals"
+            ],
+            "score": 104,
+            "rows": 180,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
               "for-read",
               "raw-globals"
             ],
@@ -21649,10 +22337,44 @@
               "reread-globals",
               "signed-cmp",
               "top-test",
+              "for-read",
+              "narrow-range",
+              "raw-globals"
+            ],
+            "score": 104,
+            "rows": 180,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
               "scopebase",
               "raw-globals"
             ],
             "score": 107,
+            "rows": 180,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
+              "scopebase",
+              "narrow-range",
+              "raw-globals"
+            ],
+            "score": 104,
             "rows": 180,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           },
@@ -21682,6 +22404,23 @@
               "signed-cmp",
               "top-test",
               "livebase",
+              "narrow-range",
+              "raw-globals"
+            ],
+            "score": 119,
+            "rows": 187,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
+              "livebase",
               "sinkinit",
               "raw-globals"
             ],
@@ -21698,10 +22437,45 @@
               "reread-globals",
               "signed-cmp",
               "top-test",
+              "livebase",
+              "sinkinit",
+              "narrow-range",
+              "raw-globals"
+            ],
+            "score": 101,
+            "rows": 179,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
               "mulfirst",
               "raw-globals"
             ],
             "score": 111,
+            "rows": 182,
+            "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
+          },
+          {
+            "variations": [
+              "unsigned",
+              "defsite",
+              "loop-entry",
+              "flip-join",
+              "reread-globals",
+              "signed-cmp",
+              "top-test",
+              "mulfirst",
+              "narrow-range",
+              "raw-globals"
+            ],
+            "score": 108,
             "rows": 182,
             "why": "this spelling rests on the compiler having proved every unsigned compare's operands non-negative; only a byte-exact score proves it"
           }
@@ -21888,7 +22662,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 1.45,
+        "rankSeconds": 1.26,
         "symbolsUsed": [
           {
             "name": "SpriteCallbackDummy",
@@ -22057,7 +22831,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.61,
+        "rankSeconds": 0.63,
         "symbolsUsed": [
           {
             "name": "gMain",
@@ -22277,7 +23051,7 @@
             "candidates": 48
           }
         },
-        "rankSeconds": 3.86,
+        "rankSeconds": 7.21,
         "symbolsUsed": [
           {
             "name": "GetFrontierBrainMonMove",
@@ -22497,7 +23271,7 @@
             "candidates": 16
           }
         },
-        "rankSeconds": 18.76,
+        "rankSeconds": 9.5,
         "symbolsUsed": [
           {
             "name": "IsStringJapanese",
@@ -22851,7 +23625,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.5,
+        "rankSeconds": 0.56,
         "droppedCandidates": [
           {
             "variations": [
@@ -23014,7 +23788,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.35,
+        "rankSeconds": 0.3,
         "symbolsUsed": [
           {
             "name": "gSineDegreeTable",
@@ -23171,7 +23945,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.23,
+        "rankSeconds": 0.17,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "struct Struct0 { u8 _pad0[1]; u8 field_1; u8 _pad1[6]; s32 field_8; };\nvoid StopScript(struct Struct0 *ctx) {\n    ctx->field_1 = 0;\n    ctx->field_8 = 0;\n}\n",
@@ -23316,7 +24090,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.38,
+        "rankSeconds": 0.37,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void StoreWordInTwoHalfwords(u16 *a0, u32 a1) {\n    a0[0] = a1;\n    a0[1] = a1 >> 16;\n}\n",
@@ -23463,7 +24237,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.84,
+        "rankSeconds": 0.46,
         "symbolsUsed": [
           {
             "name": "StringCopy",
@@ -23612,7 +24386,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.78,
+        "rankSeconds": 0.56,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 StringCompare(u8 *a0, u8 *a1) {\n    s32 result;\n    while (*a0 == *a1) {\n        if (*a0 != 255) {\n            a0++;\n            a1++;\n        } else {\n            result = 0;\n            return result;\n        }\n    }\n    result = *a0 - *a1;\n    return result;\n}\n",
@@ -23758,7 +24532,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 1.73,
+        "rankSeconds": 1.53,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 StringCompareN(u8 *a0, u8 *a1, u32 a2) {\n    while (*a0 == *a1) {\n        if (*a0 != 255) {\n            a0++;\n            a1++;\n            a2--;\n            if (a2 == 0) return 0;\n        } else {\n            return 0;\n        }\n    }\n    return *a0 - *a1;\n}\n",
@@ -23894,7 +24668,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.52,
+        "rankSeconds": 0.43,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "u8 * StringCopy(u8 *a0, u8 *a1) {\n    while (*a1 != 255) {\n        *a0 = *a1;\n        a0++;\n        a1++;\n    }\n    *a0 = 255;\n    return a0;\n}\n",
@@ -24053,7 +24827,7 @@
             "candidates": 6
           }
         },
-        "rankSeconds": 1.11,
+        "rankSeconds": 0.84,
         "withheldCandidates": [
           {
             "variations": [
@@ -24248,7 +25022,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.31,
+        "rankSeconds": 0.24,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 StringLength(u8 *a0) {\n    u16 v0;\n    v0 = 0;\n    if (*a0 != 255) {\n        do {\n            v0 = v0 + 1;\n        } while (*(a0 + v0) != 255);\n    }\n    return v0;\n}\n",
@@ -24374,24 +25148,20 @@
         "decompiler": "asmlift",
         "symbolMap": true,
         "winnerVariations": [
-          "unsigned",
-          "narrow-range"
+          "unsigned"
         ],
-        "fanSize": 3,
+        "fanSize": 2,
         "fanVariations": {
           "unsigned": {
-            "candidates": 3,
+            "candidates": 2,
             "withheld": 1
           },
           "signed-cmp": {
             "candidates": 1,
             "withheld": 1
-          },
-          "narrow-range": {
-            "candidates": 1
           }
         },
-        "rankSeconds": 0.4,
+        "rankSeconds": 0.32,
         "withheldCandidates": [
           {
             "variations": [
@@ -24410,7 +25180,7 @@
           }
         ],
         "outcome": "nonmatch",
-        "source": "struct Elem0 { u8 _pad0[4]; u16 field_4; u8 _pad1[2]; };\ns32 TranslateBigMonSizeTableIndex(u16 a0) {\n    u8 v0;\n    v0 = 1;\n    while (a0 >= ((struct Elem0 *)&sBigMonSizeTable)[v0].field_4) {\n        v0 = v0 + 1;\n        if (v0 > 14) {\n            v0 = v0;\n            return v0;\n        }\n    }\n    v0 = v0 - 1;\n    return v0;\n}\n",
+        "source": "struct Elem0 { u8 _pad0[4]; u16 field_4; u8 _pad1[2]; };\ns32 TranslateBigMonSizeTableIndex(u16 a0) {\n    u32 v0;\n    v0 = 1;\n    while (a0 >= ((struct Elem0 *)&sBigMonSizeTable)[v0].field_4) {\n        v0 = (u8)(v0 + 1);\n        if (v0 > 14) {\n            v0 = v0;\n            return v0;\n        }\n    }\n    v0 = (u8)(v0 - 1);\n    return v0;\n}\n",
         "score": 21,
         "maxScore": 34,
         "compileErrors": null,
@@ -24425,7 +25195,7 @@
           "score": 100,
           "lines": 14,
           "gotos": 0,
-          "casts": 0,
+          "casts": 2,
           "unkGlue": 0,
           "rawMem": 0,
           "addrDeref": 0,
@@ -24435,7 +25205,7 @@
             "doWhileForable": 0,
             "ptrDeref0": 0,
             "decimalMasks": 0,
-            "incrStmts": 2,
+            "incrStmts": 0,
             "compoundStmts": 0,
             "voidTail": 0,
             "elseAfterReturn": 0,
@@ -24632,7 +25402,7 @@
             "candidates": 564
           }
         },
-        "rankSeconds": 18.6,
+        "rankSeconds": 15.46,
         "symbolsUsed": [
           {
             "name": "BattleScript_SelectingDisabledMove",
@@ -24949,7 +25719,7 @@
             "withheld": 16
           }
         },
-        "rankSeconds": 3.33,
+        "rankSeconds": 2.91,
         "withheldCandidates": [
           {
             "variations": [
@@ -25507,7 +26277,7 @@
             "candidates": 6
           }
         },
-        "rankSeconds": 0.44,
+        "rankSeconds": 0.46,
         "symbolsUsed": [
           {
             "name": "FlagClear",

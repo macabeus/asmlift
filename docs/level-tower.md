@@ -730,7 +730,17 @@ of a callee nobody declared.
 **The frontend decides THIS function's width, because only the asm can** — `frontend/thumb.ts`
 reads its RETURN width off the value graph AND the epilogue: r1 has to hold the same value's high
 half, through any register copies, and `pop {r2}` cannot touch the return pair where `pop {r1}` fills
-its high register with the return address — two functions otherwise identical.
+its high register with the return address — two functions otherwise identical. MIPS and PowerPC
+hold the HIGH word in the first register (`TargetDescription.pairWords`: v0:v1, r3:r4), so there the
+return register holds the high half, and the second register has to hold the same value's low half
+on every path into the return, with no call destroying it since (`frontend/register-pair.ts`
+`lowHalfHeldAtReturn`, asked once every block is filled).
+
+**Which register holds which half is the target's, stated once.** `pairWords` gives the order
+(agbcc low word first, O32 and the PowerPC EABI high word first) and the two return registers;
+`evenWordAlignedArgs` says a pair starts only at an even argument word. `frontend/register-pair.ts`
+holds the part no ISA changes: the record of which word each `lo32`/`hi32` projects, the fuse that
+turns two projections of one value back into the value, the gate below and the return proof.
 
 **A carry pair is a 64-bit add, built in the frontend.** Thumb-1 spells one as a flag-setting `add`
 (`sub`) on the low words and an `adc` (`sbc`) on the high words that takes its carry — ONE insn on
@@ -740,22 +750,53 @@ parameter fusion reads it unchanged, and `wideReturn` reads the return off the p
 register copies, which agbcc makes of a sum it computed outside r0:r1. A pair that reaches the return
 from another block is refused rather than joined: a 64-bit phi is the capability not built.
 
+O32 has no carry flag, so MIPS spells the same add in words: `addu L,A,B; sltu C,L,B` and the high
+words added with `C` (IDO adds `C` first), and a subtract takes the borrow `sltu C,A,B` before its
+words. PowerPC's `addc`/`adde` and `subfc`/`subfe` carry it in XER[CA]. Each chain is EXACT FOR ANY
+FOUR WORDS — the carry of `A + B` is `(A + B) <u B` — so `frontend/mips.ts` and `frontend/ppc.ts` fold
+it into the add or subtract of the two pairs wherever the scheduler put its instructions in the
+block, and write the halves back into the registers still holding the word ops' values. A widening
+product is the same kind of fact: `mult` (`multu`) whose `mflo` and `mfhi` are both read, or `mullw`
+beside `mulhw` (`mulhwu`) of the same words, is the product of the two widened words.
+
+**A chain folds only over pairs the lift can NAME** (`frontend/register-pair.ts` `nameablePair`,
+one gate for both ISAs): the halves of a value this lift built, a word and its sign or zero
+extension, or the two incoming argument words of ONE parameter — in the ABI's order, at a slot the
+ABI starts a pair at, and that the function's own declaration does not type as two words
+(`proto.ts` `declaredWordSlots`). The word an even-aligned pair skips (`long long f(int x, long long a)`
+passes `a` in a2:a3 and r5:r6) is no parameter where that declaration lays it out as the pad and
+nothing reads it (`declaredArgumentLayout`, `pairparams`); undeclared it stays an unused word, which
+compiles to the same bytes. Any other two words — two loads, loop-carried phis, arguments in
+the wrong order — would fold to a `concat` nothing spells; left alone, the word ops are exact, and
+the function lifts as words (snowboardkids2's `isqrt64`). Whether two argument words are ONLY the
+halves of one parameter is known after the whole body is read: one also read as a word (a low
+difference stored before the high word folds) is no half `pairparams` fuses, so such a lift is read
+once more with no argument pair admitted (`liftReadingArgumentPairs`). A parameter the body reads
+in two operations (`(a + b) + a`, `a + a`) is still one value: the two argument words are fused once,
+into a `concat` the entry block holds, and every fold reuses it (`registerPairs`), so each word has
+the one reader `pairparams` asks for.
+
 **PowerPC's carry is read as a compare, not as a 64-bit add.** `frontend/ppc.ts` keeps XER[CA] per
 block as the 0/1 compare its writer leaves — `subfc rD,rA,rB` is `rB >=u rA` and `subfic rD,rA,K`
 is `K >=u rA`, while `addic rD,rA,K` carries out of `rA + K`, so its carry is `rA >=u -K` (`rA != 0`
 for mwcc's `addic -1`) — because that is what mwcc reads it for: a materialised compare with no
 branch (`subfc; subfe rD,rY,rY` is `-(a <u b)`, `adde` over two sign words is `a >=s b`), which the
-mwcc patterns fold to the `icmp` (pattern/engine.ts `MWCC_COMPARE_PATTERNS`). The 64-bit reading is
-not built: `addc` leaves the carry unknown, an `adde` or `addze` over an `addic` carry (2.4.x's
-`(long long)x + K`) refuses, a `subfe` or `subfze` whose register halves do not cancel stays an
-unmodelled instruction, and a reader of an unknown carry refuses, naming its writer. A `subfze`
+mwcc patterns fold to the `icmp` (pattern/engine.ts `MWCC_COMPARE_PATTERNS`). `addc` leaves the
+carry `L <u B` of its low sum, and an `adde` over it is the high word of the pairs' add, folded where
+they are nameable and the exact `X + Y + CA` otherwise; a `subfe` over a `subfc` carry is the
+subtract's, and its carry out is the unsigned compare of the two pairs (the signed one where mwcc
+flipped both sign bits, `llcmp`), while a `subfe` over words the lift cannot name is `~X + Y + CA`
+with its carry out unmodelled. An `adde` or `addze` over an `addic` carry (2.4.x's
+`(long long)x + K`) refuses, a `subfze` whose register half is no constant stays an unmodelled
+instruction, and a reader of an unknown carry refuses, naming its writer. A `subfze`
 reads a constant, which mwcc may hoist out of the loop it sits in or out of the branch above it; one
 that comes from another block is kept only where every path brings the same constant. A cancelling
 `subfe`/`subfze` is ALSO the high word of a zero-extended 64-bit subtract or negate (`(u64)a - b` is
 `subfc r4,r4,r3; subfe r3,r4,r4`), and the carry cannot tell the two apart; what does is the low
 word, left in r4 for the caller. So where no declaration sizes the return, a word return whose r4
-holds a value the function computed and nothing reads refuses (`frontend/ppc.ts` `computedPairHalf`),
-and with a declared 64-bit return the narrow lift refuses after it; an r4 that only holds an entry
+holds a value the function computed and nothing reads refuses (`frontend/ppc.ts` `computedPairHalf`;
+the carry an `adde` left as words reads its `addc` low word only to make the high one, so it is no
+reader of it), and with a declared 64-bit return the narrow lift refuses after it; an r4 that only holds an entry
 value (`long long z(unsigned a) { return a; }`) is not seen, and that word return still drops it.
 Two r4 values are not that low word. A compare's difference whose carry a reader turns into a 0/1
 value is one: 2.3.3 writes `a + (a < b)`'s `subfc` over the dead `b` and negates its `subfe`, where
@@ -783,21 +824,23 @@ lifted from.
 
 **What refuses, and why each refusal is where it is.**
 
-| level             | refusal                                                                                                                                                              | because                                                                                                                                                                                                                                                                     |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| frontend, layer 0 | a caller-saved register read after a call, the returned pair aside (Thumb)                                                                                           | what it holds is the callee's, so an `r1` read after a `bl` is never the caller's pre-call value — it is the RETURNED high half where a width says a pair came back, and nothing otherwise; the PowerPC frontend builds no pair and refuses a declared wide return outright |
-| frontend          | an `adc`/`sbc` that does not directly follow its low-register `add`/`sub`                                                                                            | only adjacency proves which carry it reads (every Thumb-1 ALU op writes the flags); it decodes as the unmodelled opaque it always was, and so does one whose high half is that add's own destination, which is no half of either operand                                    |
-| frontend          | a word return under an epilogue that pops the return address into r2                                                                                                 | agbcc sizes that register by the return type (`eightByteReturnScratch`): r2 is 5 to 8 bytes, so a word drops r1 — and declines an 8-byte aggregate returned through memory, which the epilogue cannot tell apart                                                            |
-| frontend          | a 64-bit pair that reaches the return from another block                                                                                                             | `wideReturn` is block-local, and its null is otherwise a WORD return that drops the high half of a function that computed it                                                                                                                                                |
-| frontend          | a 64-bit value leaving as a word at an ordinary call boundary                                                                                                        | nothing states an undeclared callee's parameter widths                                                                                                                                                                                                                      |
-| frontend          | a PowerPC word return, no declaration sizing it, whose r4 holds a value the function computed and nothing reads                                                      | that is the low word of a 64-bit return; returning r3 alone drops it, and the high word mwcc computes for a zero-extended subtract is the same carry compare a 32-bit `-(a < b)` is                                                                                         |
-| frontend          | a PowerPC reader of a carry its own block did not set, or that a call or an unmodelled writer set (`adde`, `subfe`, `subfze`, `addze` after `addc`, `srawi`, a `bl`) | XER[CA] is kept per block as the compare its `subfc`/`subfic`/`addic` leaves, so any other carry is one this frontend cannot name                                                                                                                                           |
-| raise             | a declared 64-bit integer parameter the lift leaves in two words                                                                                                     | only `pairparams` makes a 64-bit parameter, from the `concat` a helper call or carry chain builds; a body that tests the halves itself (`a != 0` is an `or` of them) would print two word parameters against the caller's own `long long` declaration                       |
-| raise             | a helper call whose operands did not ARRIVE at the table's widths                                                                                                    | an operand count is not evidence of a pair; the pair construction is                                                                                                                                                                                                        |
-| raise             | a table name no recognizer folded                                                                                                                                    | see above — the pass-through matches for free                                                                                                                                                                                                                               |
-| structure         | a `concat` that is not the machine's widen                                                                                                                           | a 64-bit value this pipeline has no C spelling for, and this gap is the whole safety story for the representation                                                                                                                                                           |
-| structure         | a `hi32` whose operand neither renders 64 bits wide nor has an integer type                                                                                          | the high half is `x >> 32`, undefined C below a 64-bit rank — so the operand is CAST to the value's own 64-bit type, and the refusal is for the case where recovery left it without one                                                                                     |
-| backend           | Pascal, on a 64-bit integer                                                                                                                                          | it throws rather than narrowing                                                                                                                                                                                                                                             |
+| level             | refusal                                                                                                                                                                                                                                         | because                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| frontend, layer 0 | a caller-saved register read after a call, the returned pair aside (Thumb)                                                                                                                                                                      | what it holds is the callee's, so an `r1` read after a `bl` is never the caller's pre-call value — it is the RETURNED high half where a width says a pair came back, and nothing otherwise; MIPS and PowerPC read v0:v1 and r3:r4 the same way, high word first                                                                                                                               |
+| frontend          | an `adc`/`sbc` that does not directly follow its low-register `add`/`sub`                                                                                                                                                                       | only adjacency proves which carry it reads (every Thumb-1 ALU op writes the flags); it decodes as the unmodelled opaque it always was, and so does one whose high half is that add's own destination, which is no half of either operand                                                                                                                                                      |
+| frontend          | a word return under an epilogue that pops the return address into r2                                                                                                                                                                            | agbcc sizes that register by the return type (`eightByteReturnScratch`): r2 is 5 to 8 bytes, so a word drops r1 — and declines an 8-byte aggregate returned through memory, which the epilogue cannot tell apart                                                                                                                                                                              |
+| frontend          | a 64-bit pair that reaches the return from another block (Thumb), or any pair under a word return only the context declares                                                                                                                     | `wideReturn` is block-local, and its null is otherwise a WORD return that drops the high half of a function that computed it; the MIPS and PowerPC proof (`lowHalfHeldAtReturn`) walks every path. A stated word return clears it and returns the low word; the context's entry keeps the word reading without clearing it (`register-pair.ts` `ownReturnWords`, read by all three frontends) |
+| frontend          | a MIPS word return, no stated declaration sizing it, that writes v1 (`v1MayHoldLowWord`), or whose v1 holds a value computed from a `lo32` this lift projected while the return reads a high word other than through v1 (`dropsLowHalf`)        | v1 is then the low word of a 64-bit return on every path the lift cannot prove holds the same value's low half; a reader of v1 on the way (a negate's borrow `sltu t,zero,v1`, IDO's `sltu at,v1,v1` after doubling) does not make it scratch                                                                                                                                                 |
+| frontend          | a 64-bit value leaving as a word at an ordinary call boundary                                                                                                                                                                                   | nothing states an undeclared callee's parameter widths                                                                                                                                                                                                                                                                                                                                        |
+| frontend          | a PowerPC word return, no declaration sizing it, whose r4 holds a value the function computed and nothing reads                                                                                                                                 | that is the low word of a 64-bit return; returning r3 alone drops it, and the high word mwcc computes for a zero-extended subtract is the same carry compare a 32-bit `-(a < b)` is                                                                                                                                                                                                           |
+| frontend          | a PowerPC reader of a carry its own block did not set, or that a call or an unmodelled writer set (`adde`, a `subfe` whose pairs are not nameable or whose operands have one sign bit flipped, `subfze`, `addze` after `addc`, `srawi`, a `bl`) | XER[CA] is kept per block as the compare its `subfc`/`subfic`/`addic`/`addc` leaves, or the 64-bit compare a `subfe` of two nameable pairs leaves, so any other carry is one this frontend cannot name                                                                                                                                                                                        |
+| raise             | a declared 64-bit integer parameter the lift leaves in two words                                                                                                                                                                                | only `pairparams` makes a 64-bit parameter, from the `concat` a helper call or carry chain builds; a body that tests the halves itself (`a != 0` is an `or` of them) would print two word parameters against the caller's own `long long` declaration                                                                                                                                         |
+| raise             | two argument words the function's own declaration types as words, read as the halves of one 64-bit value (agbcc's `adc`)                                                                                                                        | the twin of the row above: fused, they print `s64 f(s64 a0)` against the header's `int f(int ah, unsigned al)`, which the compiler rejects as a redeclaration; MIPS and PowerPC never build that `concat` (`nameablePair` asks the same words)                                                                                                                                                |
+| raise             | a helper call whose operands did not ARRIVE at the table's widths                                                                                                                                                                               | an operand count is not evidence of a pair; the pair construction is                                                                                                                                                                                                                                                                                                                          |
+| raise             | a table name no recognizer folded                                                                                                                                                                                                               | see above — the pass-through matches for free                                                                                                                                                                                                                                                                                                                                                 |
+| structure         | a `concat` that is not the machine's widen                                                                                                                                                                                                      | a 64-bit value this pipeline has no C spelling for, and this gap is the whole safety story for the representation                                                                                                                                                                                                                                                                             |
+| structure         | a `hi32` whose operand neither renders 64 bits wide nor has an integer type                                                                                                                                                                     | the high half is `x >> 32`, undefined C below a 64-bit rank — so the operand is CAST to the value's own 64-bit type, and the refusal is for the case where recovery left it without one                                                                                                                                                                                                       |
+| backend           | Pascal, on a 64-bit integer                                                                                                                                                                                                                     | it throws rather than narrowing                                                                                                                                                                                                                                                                                                                                                               |
 
 **What a decompiler may NOT infer**, each of which is a refusal rather than a guess: `bl __muldi3`
 does not pin signedness (this libgcc has no `__umuldi3`, so both spellings call it — the signedness
@@ -805,10 +848,12 @@ is in the operand SET-UP, `asr rN,rM,#31` per half or `mov rN,#0`); `adc` does n
 wrote `+`; the absence of a division bias does not mean `>>`, because `u64 / 256` and `u64 >> 8` are
 byte-identical and the operator is simply not recoverable for an unsigned operand.
 
-**What is NOT built**, said here so the tables above are not read as more than they are: no
-frontend but Thumb pairs registers, so on PowerPC and both MIPS targets the helper table's effect is
-the refusal alone (IDO's runtime is `__ll_*`/`__ull_*`, its 64-bit bitfield access included, and GCC's
-on MIPS the four divisions; on both, the conversions between a 64-bit integer and a float too).
+**What is NOT built**, said here so the tables above are not read as more than they are: a 64-bit
+phi, on every frontend; a 64-bit load or store read as one access (two `lw`/`lwz` of a `long long`
+global stay two words, and a chain over them stays words); mwcc's inline 64x64 multiply. On a
+target with an FPU, a runtime helper that converts between a 64-bit integer and a float folds
+nowhere and is lowered as a guessed call (`frontend/call-plan.ts`), since its float side travels in
+FPU registers its table widths do not state; it is then gapped by name.
 
 ## A union, and why it is a type kind
 

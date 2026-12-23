@@ -206,10 +206,56 @@ export type Prototypes = Record<string, FnProto>;
  *  argument's register from a plain byte counter with no rounding, so `void f(s32, long long)`
  *  passes the pair in r1:r2 where AAPCS would pad to r2:r3. O32 does, for a scalar and a struct
  *  alike, and that is the one fact both read here: `aggregate.ts` `byValueCallArgs` places a struct
- *  by this count, and the lowering that builds an o32 pair, which `frontend/mips.ts` does not yet
- *  (it refuses a declared 64-bit parameter, `CallLowering.pairs`), counts its words the same way. */
+ *  by this count, and so does the lowering that builds an o32 pair (`frontend/call-plan.ts`). */
 export function wordsOf(params: readonly number[], target: Pick<TargetDescription, 'evenWordAlignedArgs'>): number {
   return params.reduce((n, w) => (w > 32 ? n + (target.evenWordAlignedArgs === true ? n % 2 : 0) + 2 : n + 1), 0);
+}
+
+/** The argument words a function's OWN declaration lays out, as `wordsOf` counts them: `words`, the
+ *  slots it types as single words (no half of a 64-bit parameter), and `pads`, the slots an
+ *  even-word-aligned 64-bit parameter skips (`evenWordAlignedArgs`: `long long f(int x, long long a)`
+ *  passes `x` in a0 and `a` in a2:a3, and a1 is no parameter).
+ *
+ *  Two incoming words a lift reads as one 64-bit value (a carry chain's, a helper's operand) are two
+ *  parameters wherever the declaration says so, and fusing them prints `s64 f(s64 a0)` against the
+ *  header's `int f(int ah, unsigned al)` — a candidate the compiler rejects as a redeclaration. A pad
+ *  the lift minted as a parameter prints `s64 f(s32 a0, s32 a1, s64 a2)` against `long long f(int x,
+ *  long long a)`, rejected the same way.
+ *
+ *  EMPTY WHERE THE LIST SAYS NOTHING ABOUT WORDS: no list, one this cannot size (`declaredCallArgs`
+ *  abstains), the COUNT form (a number of argument registers, two of which a 64-bit parameter
+ *  takes), a floating parameter (whose words the FPU convention places, not this count), and a
+ *  struct return (whose hidden pointer may take the first word). */
+export function declaredArgumentLayout(
+  p: FnProto | undefined,
+  target: Pick<TargetDescription, 'evenWordAlignedArgs' | 'doubleArgWords' | 'fpu'>,
+): { readonly words: ReadonlySet<number>; readonly pads: ReadonlySet<number> } {
+  const args = Array.isArray(p?.params) && !declaresAggregateReturn(p) ? declaredCallArgs(p, target) : undefined;
+  const words = new Set<number>();
+  const pads = new Set<number>();
+  if (args === undefined || args.floats.size > 0) {
+    return { words, pads };
+  }
+  let n = 0;
+  for (const w of args.widths) {
+    if (w > 32) {
+      if (target.evenWordAlignedArgs === true && n % 2 === 1) {
+        pads.add(n++);
+      }
+      n += 2;
+    } else {
+      words.add(n++);
+    }
+  }
+  return { words, pads };
+}
+
+/** The slots of `declaredArgumentLayout` the own declaration types as single words. */
+export function declaredWordSlots(
+  p: FnProto | undefined,
+  target: Pick<TargetDescription, 'evenWordAlignedArgs' | 'doubleArgWords' | 'fpu'>,
+): ReadonlySet<number> {
+  return declaredArgumentLayout(p, target).words;
 }
 
 /** Whether a proto states a parameter list at all — readably or not. The tier question, asked

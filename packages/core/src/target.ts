@@ -301,7 +301,8 @@ export interface TargetDescription {
    *
    *  o32 MIPS has an FPU and a double after an integer argument still takes two general words,
    *  high first, at an even word as its `long long` does (`evenWordAlignedArgs`). The MIPS targets
-   *  do not state it because their frontend lays out no 64-bit argument (`CallLowering.pairs`).
+   *  do not state it: their frontend lays out a `long long` argument (`pairWords`), but a double
+   *  in general words is a float the FPU lowering would have to move out of them, which it does not.
    *  PowerPC EABI passes a double in a float register that takes no general word
    *  (`fpu.slots: 'separate'`), so it has none to state. */
   doubleArgWords?: 'high-first';
@@ -315,6 +316,21 @@ export interface TargetDescription {
    *  passed by address). ABSENT ⇒ every argument takes the next free word: agbcc (the note at
    *  `wordsOf`). */
   evenWordAlignedArgs?: true;
+  /** A 64-BIT INTEGER IN A REGISTER PAIR: which word the first register of a pair holds, and the
+   *  pair a 64-bit result comes back in, first register first. The first register of an argument
+   *  pair is the lower-numbered one (`argRegs[k]` before `argRegs[k + 1]`), at an even word where
+   *  `evenWordAlignedArgs` holds.
+   *
+   *  THE ORDER IS THE ABI'S, AND PAIRING THE HALVES THE OTHER WAY ROUND PRINTS A DIFFERENT VALUE.
+   *  agbcc (little-endian AAPCS): the LOW word first, `r0:r1` for a result. O32 MIPS and the PowerPC
+   *  EABI (big-endian): the HIGH word first — `v0` holds the high word of a result and `v1` the low
+   *  one, `r3` the high and `r4` the low, and an argument pair `a0:a1` / `r3:r4` likewise. The
+   *  synthetic `lladd` row (`return a + b;` over two `long long`s) compiles to `addu v1,a1,a3;
+   *  sltu t0,v1,a3; addu v0,a0,a2; addu v0,v0,t0` on gcc2.7.2kmc (ido7.1 adds the carry first), and
+   *  to `addc r4,r4,r6; adde r3,r3,r5` on mwcc 2.4.2: the carry leaves the second register of each
+   *  pair. ABSENT ⇒ no frontend of this target builds a pair (`frontend/call-plan.ts`
+   *  `CallLowering.pairs`). */
+  pairWords?: { order: 'low-first' | 'high-first'; returnRegs: readonly [string, string] };
   /** Registers this ABI does NOT pass arguments in — half of what makes a def-less live-in read an
    *  uninitialised local rather than an argument. The other half is a measurement the FRONTEND
    *  owes (did this function save the register), and the rule that combines them is in
@@ -1949,6 +1965,7 @@ export const ARMV4T_AGBCC: TargetDescription = {
   compiler: 'agbcc',
   argRegs: ['r0', 'r1', 'r2', 'r3'],
   returnReg: 'r0',
+  pairWords: { order: 'low-first', returnRegs: ['r0', 'r1'] },
   doubleArgWords: 'high-first',
   // AAPCS passes four in r0-r3, so nothing above them can be an argument. The ATPCS aliases are
   // the spellings this ISA's asm actually uses: censused over the vendored ARM asm, `sb`/`sl`/`ip`/
@@ -2237,6 +2254,7 @@ export const MIPS_IDO: TargetDescription = {
   returnReg: 'v0',
   // MEASURED on ido7.1, gcc2.7.2kmc and gcc2.7.2: the probes at the field.
   evenWordAlignedArgs: true,
+  pairWords: { order: 'high-first', returnRegs: ['v0', 'v1'] },
   // O32: at, v0-v1, a0-a3, t0-t9 and ra are all caller-saved. `frontend/mips.ts` reads the rest, and
   // `ra`, as the registers a frame store SAVES.
   callerSaved: [
@@ -2366,6 +2384,7 @@ export const MIPS_GCC: TargetDescription = {
   returnReg: 'v0',
   // MEASURED on ido7.1, gcc2.7.2kmc and gcc2.7.2: the probes at the field.
   evenWordAlignedArgs: true,
+  pairWords: { order: 'high-first', returnRegs: ['v0', 'v1'] },
   // The same O32 convention MIPS_IDO carries, read the same way.
   callerSaved: [
     'at',
@@ -2557,6 +2576,7 @@ export const PPC_MWCC: TargetDescription = {
   // MEASURED on 2.4.2 at the synthetic tier's flags and on 2.3.3 and 2.4.7 at -O4,p:
   // `takeLL(1, gL)` sets r3 and r5:r6 with r4 unset.
   evenWordAlignedArgs: true,
+  pairWords: { order: 'high-first', returnRegs: ['r3', 'r4'] },
   // PPC EABI: r0 and r3-r12 are volatile, and lr carries the return address `bl` overwrites. r11
   // and r12 are the linker's stub scratch, r13 is the small-data base and r14 upward are
   // callee-saved.

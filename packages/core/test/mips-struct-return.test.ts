@@ -556,13 +556,14 @@ describe('a hidden pointer that names one local on every path is that local', ()
   });
 });
 
-// `void sretil(s32 k, long long v){ struct S8 s = mkil(k, v); gW = s.a; }` passes v in a2:a3 and
+// `void sretil(s32 k, long long v){ struct S8 s = mkil(k, v); gW = s.a; }` passes v in a2:a3, which
+// lifts (the pair the plan builds, frontend/register-pair.ts), and
 // `void sretf(float x){ struct SF s = mkf(x); gF = s.f; }` passes x in a1 (`mfc1 a1,$f12`)
-describe('what the lowering does not build still declines', () => {
-  test('a 64-bit argument after the hidden pointer', () => {
-    expect(() => lift('sretil', KMC_SRETIL, MIPS_GCC)).toThrow(
-      /one half of a 64-bit value would be handed to 'mkil' — its parameter 2 is declared wider/,
-    );
+describe('a 64-bit argument after the hidden pointer lifts; a float one still declines', () => {
+  test('a 64-bit argument after the hidden pointer travels in the even pair a2:a3', () => {
+    const out = lift('sretil', KMC_SRETIL, MIPS_GCC);
+    expect(out).toContain('s64 a2)');
+    expect(out).toContain('sp16 = mkil(a0, a2);');
   });
 
   test('a float argument', () => {

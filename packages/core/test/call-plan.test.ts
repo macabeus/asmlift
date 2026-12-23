@@ -149,11 +149,23 @@ describe('callDeclarations.plan', () => {
     );
   });
 
-  test('refuses a lowering that builds pairs on a target whose return register is not argument 0', () => {
-    expect(() => callDeclarations('f', MIPS_IDO, {}, EVERY, fail)).toThrow(
-      /^target 'mips': a lowering that builds pairs needs the return register to be the first argument register, and v0 is not a0$/,
+  test('refuses a lowering that builds pairs on a target that states no pair ABI, or one not in its return register', () => {
+    expect(() => callDeclarations('f', { ...MIPS_IDO, pairWords: undefined }, {}, EVERY, fail)).toThrow(
+      /^target 'mips': a lowering that builds pairs needs the target's pair ABI \(pairWords\)$/,
     );
-    expect(() => callDeclarations('f', MIPS_IDO, {}, { ...EVERY, pairs: false }, fail)).not.toThrow();
+    expect(() =>
+      callDeclarations(
+        'f',
+        { ...MIPS_IDO, pairWords: { order: 'high-first', returnRegs: ['v1', 'v0'] } },
+        {},
+        EVERY,
+        fail,
+      ),
+    ).toThrow(/^target 'mips': a 64-bit result's first register must be the return register, and v1 is not v0$/);
+    expect(() => callDeclarations('f', MIPS_IDO, {}, EVERY, fail)).not.toThrow();
+    expect(() =>
+      callDeclarations('f', { ...MIPS_IDO, pairWords: undefined }, {}, { ...EVERY, pairs: false }, fail),
+    ).not.toThrow();
   });
 });
 

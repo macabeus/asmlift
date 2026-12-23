@@ -61,6 +61,7 @@ import {
   type FnProto,
   type Prototypes,
   declaredWidth,
+  declaredWordSlots,
   declaresVoidReturn,
   floatingSpelling,
   isFloatingSpelling,
@@ -149,6 +150,16 @@ import {
 } from './jump-table';
 import { makeLocalStatics, readObjectLocalObject } from './local-object';
 import { opaqueDest } from './opaque';
+import {
+  type ArgumentPairing,
+  type PairNaming,
+  argumentSlotOf,
+  liftReadingArgumentPairs,
+  lowHalfHeldAtReturn,
+  nameablePair,
+  ownReturnWords,
+  registerPairs,
+} from './register-pair';
 import { classifyRelocSymbol, unspellableReason } from './reloc-symbol';
 import { type ArgSlots, incomingStackArgKey, mintArgSlotHoles, stackArgSlots, stackSlotKey } from './ssa';
 import { makeSsaBuilder, refuseSavedRegisterLeaks, registerLiveIns } from './ssa';
@@ -1480,10 +1491,11 @@ function conversionPairs(
   );
 }
 
-/** What a call's lowering on this frontend carries out (`CallLowering`): no pair, no stack word, no
- *  struct returned through memory. */
+/** What a call's lowering on this frontend carries out (`CallLowering`): a 64-bit value in its
+ *  register pair, high word first (r3:r4, r5:r6, … at an odd register, `TargetDescription.pairWords`),
+ *  no stack word, no struct returned through memory. */
 const PPC_CALL_LOWERING = {
-  pairs: false,
+  pairs: true,
   memoryReturn: false,
   stackArgs: false,
   voidReturn: false,
@@ -1603,8 +1615,13 @@ export function lift(
   context?: ContextGlobals,
   options: LiftOptions = {},
 ): Fn {
-  return liftWithRelift(name, (oneObject) =>
-    liftOnce(name, asm, target, prototypes, asmData, { symbols, context }, oneObject, options),
+  return liftReadingArgumentPairs((argumentPairs, onArgumentPair) =>
+    liftWithRelift(name, (oneObject) =>
+      liftOnce(name, asm, target, prototypes, asmData, { symbols, context }, oneObject, options, {
+        argumentPairs,
+        onArgumentPair,
+      }),
+    ),
   );
 }
 
@@ -1622,6 +1639,7 @@ function liftOnce(
     calleeBody,
     entryReadCalls,
   }: Pick<LiftOptions, 'contextOwnWords' | 'contextOwnProto' | 'calleeBody' | 'entryReadCalls'>,
+  pairing: ArgumentPairing,
 ): Fn | FrameObjectRelift {
   assertInputFormat('ppc', 'objdump', asm);
   const instrs = parseDisasm(sliceSymbol(asm, name)); // ONE function only — an absent symbol declines loud
@@ -2312,6 +2330,9 @@ function liftOnce(
   // a word-returning callee. A path that brings a value and one that brings the leftover still
   // reads, and refuses.
   const returnsVoid = declaresVoidReturn(prototypes[name]);
+  // …and whether it, or the context's own entry, keeps a high word in r3 a word return
+  // (register-pair.ts `ownReturnWords`).
+  const ownReturnFitsAWord = ownReturnWords(name, prototypes, contextOwnProto).keepsWord;
   const returnOperands = (bi: number): Value[] =>
     floatReturn
       ? [readReg(fpu!.returnReg, bi)]
@@ -2354,6 +2375,9 @@ function liftOnce(
   // the truth value to it.
   const truthDifferences: TruthDifference[] = [];
   const carrySource = new Map<Value, Value>();
+  // Each carry `L <u B` an `addc` set, as its reader built it, to the low word `L` the `addc` wrote
+  // (`computedPairHalf`): that read makes the carry, and is no reader of `L` as a word.
+  const carriedLows = new Map<Value, Value>();
   const truthPending = new Map<Value, { diff: Value; via: 'neg' | 'and1' }>();
   // Every load into the register the compiler discards an unused read into at a level that keeps a
   // plain one (`compilerBehaviors.discardsUnusedReadsInto`, frontend/dead-reads.ts `discarded`).
@@ -2374,6 +2398,10 @@ function liftOnce(
     returns.push({ op, bi });
     if (floatReturn) {
       return;
+    }
+    const high = op.operands.length > 0 ? pairs.halfOf.get(op.operands[0]) : undefined;
+    if (high?.half === 'hi' && !ownReturnFitsAWord) {
+      wideReturns.push({ op, bi, whole: high.whole });
     }
     if (op.operands.length > 0) {
       wordReturn = true;
@@ -2454,6 +2482,30 @@ function liftOnce(
   /** The float loads the literal gate is asked of once every block is filled (frontend/fpu.ts
    *  `refuseFloatLiteralReads`): each load's site and the address it loads from. */
   const literalReads: { site: string; address: Value }[] = [];
+  // 64-BIT VALUES IN REGISTER PAIRS (frontend/register-pair.ts): the halves this lift projected, HIGH
+  // word first in each pair (r3:r4). Function-scoped, as the values are SSA-global.
+  const pairs = registerPairs<Instr>(() => irBlocks[0]);
+  const naming: PairNaming<Instr> = {
+    pairs,
+    defOf: (v) => {
+      for (const blk of irBlocks) {
+        const op = blk.ops.find((o) => o.results[0] === v);
+        if (op !== undefined) {
+          return op;
+        }
+      }
+      return undefined;
+    },
+    argumentSlot: (v) =>
+      pairing.argumentPairs && preds[0].length === 0 && irBlocks[0].params.includes(v)
+        ? argumentSlotOf(target, paramReg.get(v))
+        : undefined,
+    // the argument words the function's own declaration types as words, which no carry chain fuses
+    wordSlots: declaredWordSlots(ownDeclarationOf(name, prototypes, contextOwnProto)?.proto, target),
+    onArgumentPair: pairing.onArgumentPair,
+  };
+  /** The returns whose r3 holds the high half of a 64-bit value, judged once every block is filled. */
+  const wideReturns: { op: Op; bi: number; whole: Value }[] = [];
   const fillBlock = (b: PpcBlock, bi: number) => {
     const ops = irBlocks[bi].ops;
     const succ = (j: number): Successor => ({ block: irBlocks[j], args: [] });
@@ -2829,6 +2881,51 @@ function liftOnce(
     // Unwritten temporaries for the complemented-logic decodes: the value feeds a following op,
     // it is not itself a register destination.
     const binTmp = (opc: Opcode, x: Value, y: Value): Value => kit.tmp(opc, [x, y]);
+    // A 64-BIT OPERATION OVER TWO REGISTER PAIRS, `concat(lo1, hi1) op concat(lo2, hi2)`, whose halves
+    // go into the registers still holding what each word op left there. The carry chains below are
+    // exact for any four words: `addc`/`adde` is `B:Y + A:X` bit for bit, `subfc`/`subfe` is
+    // `B:Y - A:X`, so the fold holds wherever the scheduler put the two instructions in the block.
+    // Undefined where either pair is no value the lift can name (`nameablePair`): the chain then
+    // stays the exact word ops it is, as on MIPS.
+    const fold64 = (op: 'add' | 'sub', lo1: Value, hi1: Value, lo2: Value, hi2: Value): Value | undefined => {
+      if (!nameablePair(target, naming, lo1, hi1) || !nameablePair(target, naming, lo2, hi2)) {
+        return undefined;
+      }
+      const irb = irBlocks[bi];
+      const wide = mkValue(T.unk(64));
+      ops.push(
+        mkOp(op, { operands: [pairs.fuseHalves(irb, lo1, hi1), pairs.fuseHalves(irb, lo2, hi2)], results: [wide] }),
+      );
+      return wide;
+    };
+    const writeHalf = (reg: string, wide: Value, half: 'lo' | 'hi') =>
+      write(reg, pairs.projectHalf(irBlocks[bi], wide, half, decoding ?? undefined));
+    // …and the half written only where the register still holds the word op's value
+    const rewriteHeld = (reg: string, was: Value, wide: Value, half: 'lo' | 'hi') => {
+      if (readVar(reg, bi) === was) {
+        writeHalf(reg, wide, half);
+      }
+    };
+    // A WIDENING PRODUCT: `mullw` and `mulhw` (`mulhwu`) of the same two words in one block are the
+    // two words of their 64-bit product (mwcc's `(s64)a * b`: `mullw r0,r3,r4; mulhw r3,r3,r4`). A
+    // `mulhw` with no `mullw` beside it is the high word of a magic division (`mulh`).
+    const products: { opc: 'mul' | 'mulh' | 'mulhu'; x: Value; y: Value; v: Value; reg: string }[] = [];
+    const widenWord = (x: Value, signed: boolean) =>
+      pairs.fuseHalves(irBlocks[bi], x, signed ? kit.tmp('shr_s', [x], { imm: 31 }) : constVal(0));
+    const product = (opc: 'mul' | 'mulh' | 'mulhu', d: string, x: Value, y: Value) => {
+      const same = (p: (typeof products)[number]) => (p.x === x && p.y === y) || (p.x === y && p.y === x);
+      const other = products.find((p) => same(p) && (opc === 'mul' ? p.opc !== 'mul' : p.opc === 'mul'));
+      if (other === undefined) {
+        products.push({ opc, x, y, v: emitBin(opc, d, x, y), reg: d });
+        return;
+      }
+      const signed = (opc === 'mul' ? other.opc : opc) === 'mulh';
+      const wide = mkValue(T.unk(64));
+      ops.push(mkOp('mul', { operands: [widenWord(x, signed), widenWord(y, signed)], results: [wide] }));
+      products.splice(products.indexOf(other), 1);
+      writeHalf(d, wide, opc === 'mul' ? 'lo' : 'hi');
+      rewriteHeld(other.reg, other.v, wide, other.opc === 'mul' ? 'lo' : 'hi');
+    };
     const notOf = (r: string): Value => {
       const v = mkValue(T.unk(32));
       ops.push(mkOp('not', { operands: [read(r)], results: [v] }));
@@ -3406,22 +3503,32 @@ function liftOnce(
 
     // The carry bit, XER[CA], as a 0/1 value. mwcc computes a materialised compare branch-free
     // through it (`subfc` then `subfe`/`subfze`/`adde`/`addze`), so a reader needs the comparison
-    // the writer left there. Three writers are modelled, each as the compare its carry IS:
+    // the writer left there. Four writers are modelled, each as the compare its carry IS:
     //   subfc rD,rA,rB   rD = rB - rA          CA = rB >=u rA
     //   subfic rD,rA,K   rD = K - rA           CA = K >=u rA   (K == 0: rA == 0)
     //   addic rD,rA,K    rD = rA + K           CA = carry of the unsigned add (K == -1: rA != 0)
-    // The compare is built at its reader, so a carry nothing reads adds no op. A carry is
-    // UNKNOWN, and its reader refuses naming why, when no instruction of this block set it (a carry
-    // across a block edge is not modelled), a call clobbered it, or a writer this frontend does not
-    // model set it: `srawi`/`sraw` (the signed `/2^k` round-up), `addc` (the low half of a 64-bit
-    // add), and the extended forms, whose own carry-out is a high word's. An `addic` carry is
-    // read only as a compare (`subfe`, `subfze`): `adde`/`addze` over it is the high word of
-    // mwcc 2.4.x's 64-bit add of a constant, which is not built, so they refuse it as they refuse
-    // an `addc` carry.
+    //   addc rD,rA,rB    rD = rA + rB          CA = rD <u rB
+    // The compare is built at its reader, so a carry nothing reads adds no op. A `subfe`/`adde`
+    // over a `subfc`/`addc` carry is the high word of a 64-bit subtract or add (`carryOrigin`), and
+    // folds with it into one. A carry is UNKNOWN, and its reader refuses naming why, when no
+    // instruction of this block set it (a carry across a block edge is not modelled), a call
+    // clobbered it, or a writer this frontend does not model set it: `srawi`/`sraw` (the signed
+    // `/2^k` round-up), and the extended forms, whose own carry-out is a high word's — except a
+    // `subfe` folded with its `subfc`, whose carry out is the compare of the two pairs. An `addic`
+    // carry is read only as a compare (`subfe`, `subfze`): `adde`/`addze` over it is the high word
+    // of mwcc 2.4.x's 64-bit add of a constant, which is not built, so they refuse it.
     type Carry = { make: () => Value; addic: boolean } | { why: string };
     let carry: Carry = { why: 'nothing in its own block set it (a carry across a block edge is not modelled)' };
+    // THE LOW WORDS OF A 64-BIT ADD OR SUBTRACT whose carry is the current one: `addc rL,rA,rB`
+    // (`L = A + B`) or `subfc rL,rA,rB` (`L = B - A`), set after `setCarry` by the writer, and
+    // cleared by every other carry writer. The extended op over that carry (`adde`, `subfe`) is
+    // then the high word of the same 64-bit operation (`fold64`).
+    let carryOrigin: { op: 'add' | 'sub'; a: Value; b: Value; low: Value; reg: string } | undefined;
+    // the extended op whose carry out this frontend modelled (a 64-bit compare), kept past it
+    let carryKeptBy: Instr | undefined;
     const setCarry = (make: () => Value, addic = false) => {
       carry = { make, addic };
+      carryOrigin = undefined;
     };
     /** The carry, as the compare that set it. `wide` marks an extended add (`adde`/`addze`), which
      *  over an `addic` carry is the high word of a 64-bit add. */
@@ -3513,6 +3620,7 @@ function liftOnce(
       // Every carry writer and every call leaves the carry unknown unless its case below models it.
       const clobberCarry = (how: string) => {
         carry = { why: `the '${ins.mnemonic}' at 0x${ins.addr.toString(16)} ${how}` };
+        carryOrigin = undefined;
       };
       if (CARRY_WRITERS.test(mnem)) {
         clobberCarry('set it, a carry this frontend does not model');
@@ -3626,6 +3734,11 @@ function liftOnce(
             bi,
             read,
             write,
+            pairs: {
+              fuse: (lo, hi) => pairs.fuseHalves(irBlocks[bi], lo, hi),
+              project: (whole, half) => pairs.projectHalf(irBlocks[bi], whole, half, ins),
+              halfOf: pairs.halfOf,
+            },
             ...(fpu === undefined
               ? {}
               : {
@@ -4009,6 +4122,7 @@ function liftOnce(
               carrySource.set(c, diff);
               return c;
             });
+            carryOrigin = { op: 'sub', a, b, low: diff, reg: d };
           }
           break; // rD = rB - rA (reversed)
         }
@@ -4029,8 +4143,9 @@ function liftOnce(
         // Two `subfe` shapes are modelled, both of whose register halves cancel: `subfe rD,rY,rY`
         // (~y + y = -1, so CA - 1, reading no rY — mwcc writes it over a register holding anything,
         // the return address included) and `subfe rD,rA,rB` with rA = rB - 1 (~(x-1) + x = 0, so
-        // CA). Any other `subfe` is the high half of a 64-bit subtract, and `subfze` over a register
-        // that is no constant is a 64-bit negate: both stay unmodelled, as do `addme`/`subfme`.
+        // CA). Any other `subfe` is the high half of a 64-bit subtract, which folds with the `subfc`
+        // that set its carry (`carryOrigin`) and otherwise stays unmodelled; `subfze` over a register
+        // that is no constant is a 64-bit negate, unmodelled, as are `addme`/`subfme`.
         case 'subfe': {
           if (s === t) {
             const c = readCarry(ins);
@@ -4046,6 +4161,39 @@ function liftOnce(
           if (def?.opcode === 'add' && def.operands[0] === b && constIn(def.operands[1]) === -1) {
             readWithoutOp.add(def.results[0]);
             write(d, readCarry(ins));
+            break;
+          }
+          // `subfc rL,rA,rB; subfe rH,rX,rY` is `Y:B - X:A`, high word first, and its carry out is
+          // `Y:B >=u X:A`. mwcc compares two `long long`s signed by flipping both sign bits first
+          // (`xoris rX,rX,0x8000`), which turns the unsigned compare into the signed one of the
+          // unflipped pairs and leaves the difference as it was (the two flips cancel mod 2^32).
+          if (carryOrigin?.op === 'sub') {
+            const o = carryOrigin;
+            const unflip = (v: Value): Value | undefined => {
+              const def = ops.find((op) => op.results[0] === v);
+              return def?.opcode === 'xor' && constIn(def.operands[1]) === -0x80000000 ? def.operands[0] : undefined;
+            };
+            const [x, y] = [read(s), b];
+            const [ux, uy] = [unflip(x), unflip(y)];
+            const signed = ux !== undefined && uy !== undefined;
+            const [hx, hy] = signed ? [ux, uy] : [x, y];
+            const wide = fold64('sub', o.b, hy, o.a, hx);
+            if (wide === undefined) {
+              // `~X + Y + CA`, exactly; the carry it sets out is not modelled (`CARRY_READERS`)
+              emitBin('add', d, binTmp('add', kit.tmp('not', [x]), y), readCarry(ins));
+              break;
+            }
+            writeHalf(d, wide, 'hi');
+            rewriteHeld(o.reg, o.low, wide, 'lo');
+            if (signed || (ux === undefined && uy === undefined)) {
+              const irb = irBlocks[bi];
+              const [left, right] = [pairs.fuseHalves(irb, o.b, hy), pairs.fuseHalves(irb, o.a, hx)];
+              setCarry(() => kit.tmp(signed ? 'icmp_sge' : 'icmp_uge', [left, right]));
+              carryKeptBy = ins;
+            } else {
+              clobberCarry('set it as the carry out of a 64-bit subtract with one sign bit flipped');
+              carryKeptBy = ins;
+            }
             break;
           }
           emitOpaqueDest(ins);
@@ -4078,9 +4226,40 @@ function liftOnce(
           joinedCarryConsts.push({ ins, not, add: ops[ops.length - 1], ca });
           break;
         }
-        case 'adde':
+        case 'adde': {
+          // `addc rL,rA,rB; adde rH,rX,rY` is `X:A + Y:B`, high word first
+          if (carryOrigin?.op === 'add') {
+            const o = carryOrigin;
+            const wide = fold64('add', o.a, read(s), o.b, read(t));
+            if (wide !== undefined) {
+              writeHalf(d, wide, 'hi');
+              rewriteHeld(o.reg, o.low, wide, 'lo');
+              break;
+            }
+            // the exact word ops, whose carry `L <u B` reads the low word only to make this high one
+            emitBin('add', d, binTmp('add', read(s), read(t)), readCarry(ins, true));
+            break;
+          }
           emitBin('add', d, binTmp('add', read(s), read(t)), readCarry(ins, true));
           break;
+        }
+        // The low words of a 64-bit add: its carry is `L <u B`, exactly, which an `adde` folds with
+        // the high words (`fold64`); any other carry reader reads that compare. Whatever reads it
+        // (an `adde` over words, an `addze`, a `subfe rD,rY,rY`), the compare reads `L` only to make
+        // the carry, so it is no reader of `L` as a word (`carriedLows`): mwcc 2.4.x's `u64 + u32` is
+        // `addc r4,r4,r5; addze r3,r3`, whose r4 is the low word a word return would drop.
+        case 'addc':
+        case 'addco': {
+          const [a, b] = [read(s), read(t)];
+          const low = emitBin('add', d, a, b);
+          setCarry(() => {
+            const c = kit.tmp('icmp_ult', [low, b]);
+            carriedLows.set(c, low);
+            return c;
+          });
+          carryOrigin = { op: 'add', a, b, low, reg: d };
+          break;
+        }
         case 'addze': {
           const c = readCarry(ins, true);
           const r = emitBin('add', d, read(s), c);
@@ -4100,7 +4279,7 @@ function liftOnce(
         }
         case 'mullw':
         case 'mullwo':
-          emitBin('mul', d, read(s), read(t));
+          product('mul', d, read(s), read(t));
           break;
         case 'mulli':
           emitBin('mul', d, read(s), constVal(parseImm(t)));
@@ -4110,10 +4289,10 @@ function liftOnce(
         // DAG to `sdiv/udiv(x, const C)`. A `mulh`/`mulhu` that escapes recovery has no C spelling
         // → loud-fail. Record forms `mulhw.`/`mulhwu.` arrive as the `.`-stripped `mnem`.
         case 'mulhw':
-          emitBin('mulh', d, read(s), read(t));
+          product('mulh', d, read(s), read(t));
           break;
         case 'mulhwu':
-          emitBin('mulhu', d, read(s), read(t));
+          product('mulhu', d, read(s), read(t));
           break;
         // Hardware divide: `divw rD,rA,rB` = rA/rB (signed), `divwu` = unsigned. Unlike MIPS there
         // is NO hi/lo pair — the quotient lands directly in rD. The `o` (overflow-enable) suffix is
@@ -4553,7 +4732,7 @@ function liftOnce(
           emitOpaqueDest(ins);
           break; // unmodelled: an honest opaque, never a silent drop
       }
-      if (CARRY_READERS.test(mnem)) {
+      if (CARRY_READERS.test(mnem) && carryKeptBy !== ins) {
         clobberCarry('set it as the carry out of an extended add or subtract, which is not modelled');
       }
       // A record-form op sets cr0 from a signed compare of its result against 0. Wire that so the
@@ -4717,6 +4896,19 @@ function liftOnce(
     fillBlock(b, bi);
     ssa.markFilled(bi);
   });
+  // A 64-BIT RETURN IN r3:r4: r3 holds the high half of `whole`, and r4 must hold the same value's low
+  // half on EVERY path into the return, with no call destroying it since. Then the return is that
+  // value, and r4 is no word computed for nothing (`computedPairHalf` is not asked of it).
+  for (const { op, bi, whole } of wideReturns) {
+    if (lowHalfHeldAtReturn(target, pairs, ssa.everyReachingDef, bi, whole)) {
+      const word = op.operands[0];
+      op.operands[0] = whole;
+      const at = pairReturns.findIndex((r) => r.word === word);
+      if (at >= 0) {
+        pairReturns.splice(at, 1);
+      }
+    }
+  }
   proveBiases(name, irBlocks, biases);
   // a function-scope static reached a `gaddr` only through `spellableSym`, which read its definition
   refuseFloatLiteralReads(
@@ -4873,6 +5065,7 @@ function liftOnce(
         : undefined,
       truthDifferences,
       (v) => compared.has(v) || readWithoutOp.has(v) || ssa.frameWrites.has(v),
+      carriedLows,
     );
   ssa.finish();
   // A copy of the condition register is no integer: only a one-bit extract in its own block reads
@@ -5002,7 +5195,11 @@ function liftOnce(
  *  unmodelled instruction is not asked: the `opaque` may read r4 without naming it, and it declines
  *  under its own name. A value r4 holds that the function did not compute — its entry value, the
  *  caller's `a` that `long long z(unsigned a) { return a; }` moves there — is not seen, and that
- *  word return still drops the low word. */
+ *  word return still drops the low word. `carriedLows` maps every carry an `addc` set to the low word
+ *  it compares: that compare reads the low word to make the carry, so it is no reader of it, and
+ *  `long long f(long long *p, long long *q) { return *p + *q; }`, whose pairs are loads the lift
+ *  leaves as words (`adde`), and `u64 f(u64 x, u32 y) { return x + y; }` (`addze`) refuse rather
+ *  than return their high word. */
 type PairReturn = { word: Value; high: ReadonlySet<Value> };
 /** A `subfc`/`subfic` difference (`diff`) whose carry a reader made a 0/1 truth value: `carry` is
  *  the `subfe rX,rY,rY` (CA - 1) or `addze` result, `truth` the `neg` or `clrlwi 31` over it. */
@@ -5013,6 +5210,7 @@ function computedPairHalf(
   entryWord: ((v: Value) => boolean) | undefined,
   truthDifferences: readonly TruthDifference[],
   exemptValue: (v: Value) => boolean,
+  carriedLows: ReadonlyMap<Value, Value>,
 ): boolean {
   if (returns.every((r) => r.high.size === 0) || blocks.some((b) => b.ops.some((o) => o.opcode === 'opaque'))) {
     return false;
@@ -5088,7 +5286,7 @@ function computedPairHalf(
   }
   while (work.length > 0) {
     const v = work.pop()!;
-    defOf.get(v)?.operands.forEach(mark);
+    defOf.get(v)?.operands.forEach((o) => (carriedLows.get(v) === o ? undefined : mark(o)));
     incoming.get(v)?.forEach(mark);
   }
   const seen = new Set<Value>();

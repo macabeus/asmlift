@@ -159,19 +159,17 @@ describe('a carry this frontend cannot name refuses at its reader, saying why', 
     );
   });
 
-  test('a 64-bit add or subtract set it', () => {
-    expect(declines(['addc    r4,r4,r6', 'adde    r3,r3,r5'])).toThrow(/the 'addc' at 0x0 set it/);
+  test('a 64-bit add or subtract over an addic set it', () => {
     // 2.4.x's `(long long)x + K` sets its low word's carry with an addic, read only as a compare
     for (const hi of ['adde    r3,r5,r0', 'addze   r3,r5']) {
       expect(declines(['srawi   r0,r3,31', 'li      r5,0', 'addic   r4,r3,1', hi])).toThrow(
         /the '(adde|addze)' at 0xc reads the carry bit .*an addic set it: an extended add over that carry is the high word/,
       );
     }
-    // the high half of a 64-bit subtract stays an unmodelled instruction
-    expect(declines(['subfc   r4,r6,r4', 'subfe   r3,r5,r3'])).toThrow(/unmodelled instruction 'subfe'/);
-    // and its carry out is the high word's
-    expect(declines(['subfc   r0,r6,r4', 'subfe   r3,r3,r5', 'subfe   r3,r5,r5'])).toThrow(
-      /the 'subfe' at 0x4 set it as the carry out of an extended add or subtract/,
+    // a 64-bit add's carry out is the high word's (the add itself folds, and a subtract's carry out
+    // is a compare of the pairs: ppc-register-pairs)
+    expect(declines(['addc    r4,r4,r6', 'adde    r3,r3,r5', 'addze   r3,r5'])).toThrow(
+      /the 'adde' at 0x4 set it as the carry out of an extended add or subtract/,
     );
   });
 

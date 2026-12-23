@@ -13,7 +13,7 @@
 import { Block, Fn } from '../ir/core';
 import { simplifyTrivialPhis } from '../ir/simplify';
 import { NOT_FCMP_PATTERNS, applyPattern, dce } from '../pattern/engine';
-import { type FnProto, declaresVoidReturn } from '../proto';
+import { type FnProto, declaredArgumentLayout, declaresVoidReturn } from '../proto';
 import type { TargetDescription } from '../target';
 import { readDeclaredMembers } from './aggmembers';
 import { recognizeArrays } from './arrays';
@@ -34,7 +34,7 @@ import { recognizeMagicDivision } from './magicdiv';
 import { memberWalks, recognizeMemberArrays } from './memberarrays';
 import { rerootNarrowReads } from './narrow';
 import { type MergeShape, mergeShapes, narrowBlockLocals } from './narrowlocal';
-import { fuseParamPairs, refuseSplitWideParams } from './pairparams';
+import { fuseParamPairs, pairAbiOf, refuseSplitWideParams } from './pairparams';
 import { PARAM_READER_WIDTH_GATES, PARAM_WIDTH_GATES, narrowEntryParams, narrowExtendedParams } from './paramwidth';
 import { type BranchShortCircuitOptions, recognizeBranchShortCircuit, recognizeShortCircuit } from './shortcircuit';
 import { recognizeSoftDiv } from './softdiv';
@@ -200,11 +200,15 @@ export const PRE_RECOVERY_PASSES: PreRecoveryPass[] = [
   // above has just rewritten — and because a pair the rewrite refused is a pair this must not fuse
   // into a signature either.
   // It also refuses a declared 64-bit parameter the lift left in halves, which is the one place the
-  // fusion's answer is final (`refuseSplitWideParams`).
+  // fusion's answer is final (`refuseSplitWideParams`), and a pair of words the own declaration —
+  // stated, or the context's entry the candidate is compiled against — types as two words. That
+  // declaration's pad words go with the pair they sit below (`fuseParamPairs`).
   {
     id: 'pairparams',
-    run: (fn, self) => {
-      const fused = fuseParamPairs(fn);
+    run: (fn, self, opts, target) => {
+      const abi = pairAbiOf(target);
+      const layout = declaredArgumentLayout(self ?? opts.ownContext, target);
+      const fused = abi !== undefined && fuseParamPairs(fn, abi, layout.words, layout.pads);
       refuseSplitWideParams(fn, self);
       return fused;
     },
