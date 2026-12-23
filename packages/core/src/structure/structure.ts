@@ -1978,7 +1978,8 @@ function structureRanked(
     // (staleExit, the sink, the zero-trip reads), read off the GUARD's exit edge and the
     // preheader's init edge. Where the fused form is not proven or one of those hazards refuses
     // it, the fusion site hands the loop back to the do-while reading it had before (`handBack`),
-    // so a loop carrying a value out gains the fused shape or keeps its old one.
+    // so a loop carrying a value out gains the fused shape or keeps its old one (its old statements,
+    // not its old names: see `handBack`).
     const preheader = direct
       ? undefined
       : (preds.get(b) ?? []).find((P) => {
@@ -5057,13 +5058,13 @@ function structureRanked(
       // operands is still visible: their defs' order in the instruction stream. gcc 2.9 and IDO
       // both emit `w * h`'s loads w-first, so def order IS source order — verified byte-identical
       // on both (the bg_area rows). Scope, one gate per way the signal fails: BOTH root defs must
-      // be same-block memory reads (a const already has its side; arithmetic defs get combined
-      // out of source order — an ldmia-fed add reads def-reordered; cross-block positions do not
-      // order evaluation), neither stamped `listOrder` (an ldmia-expanded load's own position is
-      // LIST order), both operand VALUES un-named but for one case (see below), and no effect moves
-      // (call, marker). Which sides may move is the arithmetic's own decision
-      // (structure/pointer-spelling.ts `pointerSide`, load-bearing for the stride rules), so the
-      // pair is handed to it.
+      // be same-block memory reads (a const already has its side; an arithmetic def's own position
+      // is no evaluation order — an ldmia-fed add reads def-reordered — and its subtree's is
+      // `evalOrderReversed`'s, below; cross-block positions do not order evaluation), neither
+      // stamped `listOrder` (an ldmia-expanded load's own position is LIST order), both operand
+      // VALUES un-named but for one case (see below), and no effect moves (call, marker). Which
+      // sides may move is the arithmetic's own decision (structure/pointer-spelling.ts
+      // `pointerSide`, load-bearing for the stride rules), so the pair is handed to it.
       // The named case: a product of exactly one named load and an inline load, on a compiler that
       // emits the named load at its first use in operand order (`namedLoadOperandInDefOrder`;
       // agbcc folds a signed narrow local's load into its extension at the first use). Only if
@@ -5073,11 +5074,12 @@ function structureRanked(
       // narrow local) passes too, harmlessly: it is already first in def order, and both source
       // orders build one object there. Two named sides keep the machine order: agbcc copies the
       // LEFT operand (`mov r0, rX; mul r0, rY`).
-      // KNOWN GAP: agbcc expands op0's subtree first and the allocator picks a Thumb `mul`/`and`'s
-      // register order, so an arithmetic or narrow-load operand is in machine order only half the
-      // time (`(a - b) * p[1]` with u8 `p` lifts as `p[1] * (a - b)`, another object). The signal
-      // is the subtree evaluation order `constantOperandProduct` reads; this gate does not read it,
-      // and `evalOrderReversed` below does, for a pair with an arithmetic side.
+      // agbcc expands op0's subtree first and the allocator picks a Thumb `mul`/`and`'s register
+      // order, so an arithmetic operand is in machine order only half the time (`(a - b) * p[1]`
+      // with u8 `p` and `p[1] * (a - b)` are two objects). This gate does not read that order;
+      // `evalOrderReversed` below does, for a pair with an arithmetic side. KNOWN GAP: a side that
+      // proves no order there (a named value, a word or struct-member read, an address) keeps the
+      // machine order, whichever order the source wrote.
       const namedLoadMovedToUse = (prod: Op, named: Op | null | undefined, both: boolean): boolean => {
         if (!namedLoadOperandInDefOrder || both || prod.opcode !== 'mul' || named === null || named === undefined) {
           return false;
@@ -5117,16 +5119,16 @@ function structureRanked(
         opIndex.get(da)! > opIndex.get(db)!;
       // COMMUTATIVE OPERANDS WITH AN ARITHMETIC SIDE re-spell in EVALUATION order too, on a
       // compiler that expands a binary op's operands in source order (`evalOrderOperands`,
-      // target.ts) — the KNOWN GAP above. The machine order is again the allocator's (agbcc's
-      // `eor r2, r1` of a table-driven checksum puts the table read in the destination, whichever
-      // side the source spelled it on), while the order the compiler EVALUATED the two subtrees in
-      // survives as the positions of their inline ops in the block: every one of one side ahead of
-      // every one of the other. The positions are `constantOperandProduct`'s reading (`inlinePositions`),
-      // and so are its limits: a constant, a value named here or in another block evaluates
-      // nothing at this site, so a side with no inline op (a parameter, a loop variable, a named
-      // temp) proves no order, and interleaved positions prove none either; each keeps the machine
-      // order. Load pairs keep their own rule above, and a constant operand or one with an effect keeps
-      // the order.
+      // target.ts) — the order the gate above does not read. The machine order is again the
+      // allocator's (agbcc's `eor r2, r1` of a table-driven checksum puts the table read in the
+      // destination, whichever side the source spelled it on), while the order the compiler
+      // EVALUATED the two subtrees in survives as the positions of their inline ops in the block:
+      // every one of one side ahead of every one of the other. The positions are
+      // `constantOperandProduct`'s reading (`inlinePositions`), and so are its limits: a constant, a
+      // value named here or in another block evaluates nothing at this site, so a side with no
+      // inline op (a parameter, a loop variable, a named temp) proves no order, and interleaved
+      // positions prove none either; each keeps the machine order. Load pairs keep their own rule
+      // above, and a constant operand or one with an effect keeps the order.
       const evalOrderReversed =
         evalOrderOperands &&
         !loadPairReversed &&
@@ -7599,7 +7601,11 @@ function structureRanked(
         // is what the claim adds (agbcc's table-driven checksum, its table address parked between
         // the guard and the loop, its accumulator riding the exit to the return). Every other
         // outcome — an unproven guard, or a fused form one of the hazards below refuses — hands the
-        // loop back to the do-while reading it had before the claim reached it.
+        // loop back to the do-while reading it had before the claim reached it. Its statements, not
+        // its names: the claim put it in `loops`, so the self-loop seeding names its params ahead of
+        // the structured loops around it (the KNOWN GAP there), and an enclosing loop's variables can
+        // take the names the inner one had. Nested in a do-while, the same C up to that renaming,
+        // and on agbcc the same object.
         const preheaderCarries = li.preheader !== undefined && hexitArgs.length > 0;
         const handBack = (): boolean => (!fused || preheaderCarries) && keptGuardDoWhiles.has(li.header);
         if (preheaderCarries && !fused && handBack()) {
