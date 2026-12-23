@@ -2666,18 +2666,18 @@ function liftOnce(
   /** A widening product a branch's delay slot computed, read in the fall-through block `to`. */
   let carriedProduct: { to: number; state: { rs: Value; rt: Value; signed: boolean; wide?: Value } } | null = null;
   /** The returns whose v0 holds the high half of a 64-bit value, judged once every block is filled
-   *  (`v1HoldsLowHalf` below): `mayPair` says the asm rule `v1MayHoldLowWord` refuses the word
-   *  return where the pair is not proven. */
+   *  (register-pair.ts `lowHalfHeldAtReturn`): `mayPair` says the asm rule `v1MayHoldLowWord`
+   *  refuses the word return where the pair is not proven. */
   const pairReturns: { ret: Op; bi: number; whole: Value; addr: number; mayPair: boolean }[] = [];
   /** Every other word return the asm rule did not refuse, asked once every block is filled whether
    *  v1 holds a low word there all the same (`derivedFromLowHalf`). */
   const wordReturns: { ret: Op; bi: number; addr: number }[] = [];
   /** Each word `addu`/`subu` this lift emitted, by its value: operands, the register it was written
-   *  to, and its block — what a carry chain asks of a low word (`carryChain`). */
+   *  to, and its block — what a carry chain asks of a low word (`carryAdd`, `borrowSub`). */
   const wordSums = new Map<Value, { op: 'add' | 'sub'; x: Value; y: Value; reg: string; bi: number }>();
   /** Each `sltu` this lift emitted, by its value: what it compared, and its block. */
   const unsignedLess = new Map<Value, { x: Value; y: Value; bi: number }>();
-  /** The high words of a 64-bit subtract seen before their low word (`carryChain`). */
+  /** The high words of a 64-bit subtract seen before their low word (`borrowSub`). */
   const pendingBorrows: { h: Value; reg: string; a: Value; b: Value; x: Value; y: Value; bi: number }[] = [];
   // The frame offset each `laddr` this lift emitted names, and the deferred `sp + index` sums
   // (`emitLaddr`, `materialize`) — function-scoped, since a register holding one crosses blocks.
@@ -2904,6 +2904,7 @@ function liftOnce(
     // WHICH HIGH WORD GOES WITH WHICH LOW ONE does not change the sum, only its spelling: the pairs
     // are taken in operand order, swapped where that is what makes a half meet its own whole
     // (`RegisterPairs.sameWhole`).
+    //
     // WHETHER TWO WORDS ARE A 64-BIT VALUE THE LIFT CAN NAME (`nameablePair`): a chain over any
     // other two words stays the exact word ops it is (snowboardkids2's `isqrt64` lifts so, over loop
     // phis).

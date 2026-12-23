@@ -67,11 +67,11 @@ describe('a runtime helper is its operation, or a gap, never a call', () => {
   });
 });
 
-// ARITY IS NOT EVIDENCE OF A PAIR. Before `frontend/ppc.ts` built pairs, a helper the table states
-// takes two 64-bit parameters arrived as four guessed words — until the liveness trim dropped one. `__shr2u(v, n)` in
-// a loop with its count hoisted into the preheader is ordinary codegen, and it leaves exactly as
-// many operands as the table's `params` list is long. Folding those publishes the low half shifted
-// by the HIGH half, with the real shift count dropped, at exit 0 and with no gap.
+// ARITY IS NOT EVIDENCE OF A PAIR. `__shr2u(v, n)` in a loop with its count hoisted into the
+// preheader is ordinary codegen, and it leaves exactly as many operands as the table's `params`
+// list is long — but the count `li r5,4` is set once, so every call after the first reads an r5 the
+// previous call destroyed. Folding those operands would publish a shift by whatever r5 held, at
+// exit 0 and with no gap.
 describe('a trimmed argument list is not a register pair', () => {
   const loop =
     PRO +

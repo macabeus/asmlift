@@ -714,17 +714,16 @@ export const DECLINE_CLASSES: DeclineClass[] = [
     // The ABI destroyed the value, and nothing about the register file says so: the read has a
     // reaching definition, and it names bytes the callee overwrote. A capability rather than an
     // input error — what closes it is being TOLD what the callee left there, since the assembly
-    // cannot say, AND a frontend that can spend the answer. `FnProto.returns` is the telling; the
-    // Thumb frontend reads the pair back, and the PowerPC one refuses a declared wide return
-    // rather than reading one half of it, so the same fact closes this on one target and is a
-    // loud gap on the other.
+    // cannot say, AND a frontend that can spend the answer. `FnProto.returns` is the telling, and
+    // the Thumb, MIPS and PowerPC frontends read a declared 64-bit result back as its register pair
+    // (frontend/register-pair.ts).
     //
     // UNINHABITED, AND THE REFUSAL IS INTACT. Every case the corpus held was a callee returning a
     // 64-bit value in a register PAIR, which is the one thing a second-word read after a call can
-    // legitimately be: `synthetic:llfrom:agbcc` (r1) once a prototype stated that return width, and
-    // the O32 and mwcc rows (`lomul:ido7.1`, sbk2, ac-decomp) once those frontends built pairs. Every other caller-saved register is refused exactly as
-    // before, and the class stays because the capability it names is still here — deleting it
-    // would assert that nothing refuses, when what happened is that one population left.
+    // legitimately be (`synthetic:llfrom:agbcc`'s r1, `lomul:ido7.1`'s v1, sbk2's and ac-decomp's
+    // r4 and v1). Every other caller-saved register is refused exactly as before, and the class
+    // stays because the capability it names is still here — deleting it would assert that nothing
+    // refuses, when what happened is that one population left.
     key: 'clobbered-value',
     label: 'A value a call destroyed (caller-saved register read back)',
     pattern: /is read on a path where a call has destroyed it/,

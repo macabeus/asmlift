@@ -222,14 +222,10 @@ describe('PPC-WIDEN frontend (calls, frame transparency, rlwinm extract, CTR loo
       ),
     ).toContain('foo(1, 3)');
   });
-  // A DECLARATION THIS FRONTEND CANNOT HONOUR IS A REFUSAL, NOT AN ARITY. `void llsink(long long)`
-  // spends two argument registers on one parameter, and this frontend turns every argument
-  // register it reads into its own value — so obeying the declaration hands `llsink` r3 alone,
-  // which on big-endian PowerPC is the HIGH half, and drops the low one. That is a compiling,
-  // plausible, wrong program with no gap in it, which is the one output this frontend may not
-  // produce. Measured before it was fixed: the call below lifted to `return llsink(1);`.
-  // A 64-bit parameter travels in r3:r4, HIGH word first (frontend/register-pair.ts): `li r3,1;
-  // li r4,3` hands `llsink` the value `0x100000003`, one operand built from the pair.
+  // A 64-BIT PARAMETER TRAVELS IN r3:r4, HIGH WORD FIRST (frontend/register-pair.ts). `void
+  // llsink(long long)` spends two argument registers on one parameter, and handing it r3 alone
+  // would pass the HIGH half and drop the low one: a compiling, plausible, wrong program. So
+  // `li r3,1; li r4,3` hands `llsink` the value `0x100000003`, one operand built from the pair.
   test('a parameter declared wider than a register is built from its pair, high word in r3', () => {
     const asm = framed(
       '0 <c>:\n0:\tli      r3,1\n4:\tli      r4,3\n8:\tbl      c <c+0xc>\n\t\t\t8: R_PPC_REL24\tllsink\nc:\tblr\n',
@@ -244,28 +240,17 @@ describe('PPC-WIDEN frontend (calls, frame transparency, rlwinm extract, CTR loo
     );
   });
 
-  // THE SAME RULE ON THE WAY BACK, and it needs its own refusal because `FnProto.returns` is read
-  // by ONE frontend and PRINTED on every target. `l3/symbol-refs.ts` puts `long long g(void);`
-  // into the candidate's own translation unit wherever the prototype is spellable, and this
-  // frontend reads the return register as the whole value — so honouring the declaration silently
-  // lifted `return g();` off r3, the HIGH half on big-endian PowerPC, under a declaration that
-  // makes `return g();` mean the LOW one. Same source, opposite value, compiles, no gap: the
-  // outcome the parameter refusal above exists to prevent, arriving through the return.
-  //
-  // THE SIGNIFICANCE IS THE TWO TOGETHER: reading the OTHER half already declined (`r4 is read on
-  // a path where a call has destroyed it`), so the field was inert where it would have helped and
-  // harmful where it was emitted.
-  //
-  // THE PAIR IS NOW BUILT: r3 is the high half of what `g` returned and r4 the low half, so a return
-  // that leaves both in place returns the whole value.
+  // THE SAME RULE ON THE WAY BACK. `l3/symbol-refs.ts` puts `long long g(void);` into the
+  // candidate's own translation unit, where `return g();` is the whole value, so r3 alone (the HIGH
+  // half on big-endian PowerPC) would be the wrong one. r3 is the high half of what `g` returned and
+  // r4 the low half, so a return that leaves both in place returns the whole value.
   test('a RETURN declared wider than a register is read whole, off r3:r4', () => {
     const asm = framed('0 <c>:\n0:\tbl      c <c+0xc>\n\t\t\t0: R_PPC_REL24\tg\n4:\tblr\n');
     const wide = { g: { params: [], returns: 'long long' } };
     const out = decompile('c', asm, PPC_MWCC, { prototypes: wide }).source;
     expect(out).toContain('s64 c(void)');
     expect(out).toContain('return g();');
-    // A register-width return states nothing this frontend cannot carry, so it is not refused —
-    // the refusal is about the PAIR, not about the key.
+    // a register-width declaration keeps it a word return off r3
     expect(decompile('c', asm, PPC_MWCC, { prototypes: { g: { params: [], returns: 'int' } } }).source).toContain(
       'return g();',
     );

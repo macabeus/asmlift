@@ -326,9 +326,10 @@ export interface TargetDescription {
    *  EABI (big-endian): the HIGH word first — `v0` holds the high word of a result and `v1` the low
    *  one, `r3` the high and `r4` the low, and an argument pair `a0:a1` / `r3:r4` likewise. The
    *  synthetic `lladd` row (`return a + b;` over two `long long`s) compiles to `addu v1,a1,a3;
-   *  sltu t0,v1,a3; addu v0,a0,a2; addu v0,v0,t0` on gcc2.7.2kmc and ido7.1, and to `addc r4,r4,r6;
-   *  adde r3,r3,r5` on mwcc 2.4.2: the carry leaves the second register of each pair. ABSENT ⇒ no
-   *  frontend of this target builds a pair (`frontend/call-plan.ts` `CallLowering.pairs`). */
+   *  sltu t0,v1,a3; addu v0,a0,a2; addu v0,v0,t0` on gcc2.7.2kmc (ido7.1 adds the carry first), and
+   *  to `addc r4,r4,r6; adde r3,r3,r5` on mwcc 2.4.2: the carry leaves the second register of each
+   *  pair. ABSENT ⇒ no frontend of this target builds a pair (`frontend/call-plan.ts`
+   *  `CallLowering.pairs`). */
   pairWords?: { order: 'low-first' | 'high-first'; returnRegs: readonly [string, string] };
   /** Registers this ABI does NOT pass arguments in — half of what makes a def-less live-in read an
    *  uninitialised local rather than an argument. The other half is a measurement the FRONTEND

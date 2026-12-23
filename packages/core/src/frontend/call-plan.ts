@@ -813,7 +813,7 @@ export function callDeclarations(
     // NOR IS A HELPER NO RECOGNISER FOLDS, ON A TARGET WITH AN FPU. Its table entry is a signature
     // only, and a conversion's float side travels in the FPU's registers (`$f12` in, `$f0` out on
     // o32), which its widths do not say: read as pairs it would take general words for a double.
-    // Guessed, it is gapped by name as before.
+    // Guessed, it is gapped by name (`refuseUnmodelledHelpers`).
     const wide = lowering.pairs && !(helper?.op === undefined && target.fpu !== undefined) ? helper : null;
     const declared = helper ? null : declaredCall(callee);
     if (!lowering.pairs && declared !== null) {
