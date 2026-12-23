@@ -199,6 +199,16 @@ describe('a widening product returned in v0:v1', () => {
     expect(out).toContain('>> 32');
   });
 
+  // But a return that reads no high word over the callee's low word in v1 drops it: ido7.1's
+  // `(s64)(int)g(a + 1)` returns `sra v0,v1,31`, the sign word of the pair v0:v1.
+  test('a sign word of the low word a declared 64-bit callee left in v1 still refuses', () => {
+    const body = ['0:\taddiu\tsp,sp,-24', '4:\tsw\tra,20(sp)', '8:\tjal\t0 <f>', 'c:\taddiu\ta0,a0,1'];
+    const tail = ['10:\tlw\tra,20(sp)', '14:\taddiu\tsp,sp,24', '18:\tsra\tv0,v1,0x1f', '1c:\tjr\tra', '20:\tnop'];
+    expect(() =>
+      src([...body, ...tail], { g: { params: ['s32'], returns: 's64' } }, MIPS_IDO, [[8, 'R_MIPS_26', 'g']]),
+    ).toThrow(WIDE);
+  });
+
   // kmc's fixed point `(int)(((long long)a * b) >> 16)`: the 64-bit shift leaves its low word in v1,
   // and the word the function returns is built from v1 (`+ c`, a compare of it alone) or hands back
   // nothing of the product (`*p = ...; return 0;`). No 64-bit result's high word is returned, so

@@ -4629,7 +4629,8 @@ function liftOnce(
   if (wordReturns.length > 0 && pairs.halfOf.size > 0) {
     const drops = dropsLowHalf(pairs, irBlocks);
     // The low word a call left in v1 is the callee's write, not this function's: `return (int)(g(a
-    // + 1) >> 32) + 1;` reads v0 alone, and nothing of its own reaches v1.
+    // + 1) >> 32) + 1;` reads v0 alone, and nothing of its own reaches v1. It is dropped all the same
+    // where the return reads no high word (`dropsLowHalf`).
     const leftByCall = (v: Value) => {
       const at = pairs.halfOf.get(v)?.at;
       return at !== undefined && isCallInstr(at);
@@ -4638,7 +4639,7 @@ function liftOnce(
     // move v0,v1`, and v1 holds the very value the word return reads, so no word of it is dropped.
     for (const { ret, bi, addr } of wordReturns) {
       const r = ret.operands[0];
-      if (r !== undefined && ssa.holdsValue('v1', bi, (v) => v !== r && !leftByCall(v) && drops(r, v))) {
+      if (r !== undefined && ssa.holdsValue('v1', bi, (v) => v !== r && drops(r, v, leftByCall(v)))) {
         pairReturnAt ??= addr;
         if (homeRule.home !== 'undecided') {
           refusePairReturn(addr);

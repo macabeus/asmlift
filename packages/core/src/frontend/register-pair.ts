@@ -296,11 +296,17 @@ export function lowHalfHeldAtReturn<I>(
  *  low word of the result, whatever reads it on the way. A `ret` no high half reaches but through
  *  `low` is a word built from that low word alone or from nothing of the value: kmc's `(int)(((long
  *  long)a * b) >> 16) + c` leaves the 64-bit shift's low word in v1 and returns `v1 + c`;
- *  `*p = (int)(t >> 16); return 0;` and `(unsigned)(t >> 16) < 7u` hand back no high word. */
+ *  `*p = (int)(t >> 16); return 0;` and `(unsigned)(t >> 16) < 7u` hand back no high word.
+ *
+ *  A `low` a call left there (`leftByCall`: the callee's low word, nothing of this function's) is
+ *  dropped unless `ret` reads a high half: `return (int)(g(a + 1) >> 32) + 1;` reads the callee's
+ *  high word alone, but IDO's `(s64)(int)__ll_mul(..)` returns `sra v0,v1,31` over the helper's low
+ *  word in v1, and `(u64)(unsigned)` of it returns 0 over it, both a word return in the asm that
+ *  hands back the high word of v0:v1. */
 export function dropsLowHalf<I>(
   pairs: RegisterPairs<I>,
   blocks: readonly Block[],
-): (ret: Value, low: Value) => boolean {
+): (ret: Value, low: Value, leftByCall: boolean) => boolean {
   const defOf = new Map<Value, Op>();
   // a block argument's incoming value on each edge into its block
   const incoming = new Map<Value, Value[]>();
@@ -367,5 +373,6 @@ export function dropsLowHalf<I>(
     }
     return carriesOut(defOf.get(v), low) || operandsOf(v).some((o) => highWord(o, low, seen));
   };
-  return (ret, low) => reaches(low, 'lo') && highWord(ret, low, new Set([low]));
+  return (ret, low, leftByCall) =>
+    leftByCall ? !reaches(ret, 'hi') : reaches(low, 'lo') && highWord(ret, low, new Set([low]));
 }
