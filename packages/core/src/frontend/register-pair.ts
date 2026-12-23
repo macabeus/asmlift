@@ -299,10 +299,10 @@ export function lowHalfHeldAtReturn<I>(
  *  `*p = (int)(t >> 16); return 0;` and `(unsigned)(t >> 16) < 7u` hand back no high word.
  *
  *  A `low` a call left there (`leftByCall`: the callee's low word, nothing of this function's) is
- *  dropped unless `ret` reads a high half: `return (int)(g(a + 1) >> 32) + 1;` reads the callee's
- *  high word alone, but IDO's `(s64)(int)__ll_mul(..)` returns `sra v0,v1,31` over the helper's low
- *  word in v1, and `(u64)(unsigned)` of it returns 0 over it, both a word return in the asm that
- *  hands back the high word of v0:v1. */
+ *  dropped where `ret` is the high word that widens it: IDO's `(s64)(int)__ll_mul(..)` returns
+ *  `sra v0,v1,31` over the helper's low word in v1, and `(u64)(unsigned)` of it returns 0 over it.
+ *  Any other word beside it is the function's own: `return (int)(g(a + 1) >> 32) + 1;` reads the
+ *  callee's high word alone, and IDO's fixed point `(int)(__ll_rshift(..)) + c` returns `v1 + c`. */
 export function dropsLowHalf<I>(
   pairs: RegisterPairs<I>,
   blocks: readonly Block[],
@@ -373,6 +373,11 @@ export function dropsLowHalf<I>(
     }
     return carriesOut(defOf.get(v), low) || operandsOf(v).some((o) => highWord(o, low, seen));
   };
+  // the high word a widening of `low` alone puts beside it: its sign word, or 0
+  const widens = (ret: Value, low: Value): boolean => {
+    const op = defOf.get(ret);
+    return constantOf(ret) === 0 || (op?.opcode === 'shr_s' && op.operands[0] === low && op.attrs['imm'] === 31);
+  };
   return (ret, low, leftByCall) =>
-    leftByCall ? !reaches(ret, 'hi') : reaches(low, 'lo') && highWord(ret, low, new Set([low]));
+    leftByCall ? widens(ret, low) : reaches(low, 'lo') && highWord(ret, low, new Set([low]));
 }

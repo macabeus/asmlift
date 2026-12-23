@@ -4630,7 +4630,7 @@ function liftOnce(
     const drops = dropsLowHalf(pairs, irBlocks);
     // The low word a call left in v1 is the callee's write, not this function's: `return (int)(g(a
     // + 1) >> 32) + 1;` reads v0 alone, and nothing of its own reaches v1. It is dropped all the same
-    // where the return reads no high word (`dropsLowHalf`).
+    // where the return is the word that widens it, its sign word or 0 (`dropsLowHalf`).
     const leftByCall = (v: Value) => {
       const at = pairs.halfOf.get(v)?.at;
       return at !== undefined && isCallInstr(at);
