@@ -4009,6 +4009,32 @@ export const SYNTHETIC: SynthSpec[] = [
     features: ['int64', 'arithmetic'],
     toolchains: ALL,
   },
+  // A 64-BIT VALUE BUILT FROM WORDS THE MACHINE PROVES ARE ONE, handed whole to a declared callee:
+  // the fixed-point distance of snowboardkids2's collision code (`isqrt64((s64)x*x + (s64)y*y)`).
+  // Each square is a widening product — `mult` whose `mflo` AND `mfhi` are both read on MIPS,
+  // `__muldi3` over two widened pairs on agbcc — and the sum a carry chain (`addu`/`sltu`,
+  // `adds`/`adcs`); the argument travels in the pair the ABI names (a0:a1 high word first on o32,
+  // r0:r1 low word first on agbcc). mwcc 2.4.2 open-codes each square as a 64x64 product
+  // (`mulhwu` of the words plus `mullw` of each sign word), which is not modelled, so its cell
+  // declines. The declaration states a complete signature, so the candidate's translation unit
+  // declares it.
+  {
+    sym: 'llsqsum',
+    src: 'int llsqsum(int x,int y){ return llisqrt((long long)x*x + (long long)y*y); }',
+    ctx: 'int llisqrt(long long);',
+    proto: { llisqrt: { params: ['long long'], returns: 'int' } },
+    features: ['int64', 'arithmetic', 'sign-extend'],
+    toolchains: ALL,
+  },
+  // …and the scaled ratio beside it (`(s64)d * r / dist`): a widening product (mwcc's `mullw` beside
+  // `mulhw`) divided by a widened word through the runtime's 64-bit division (`__divdi3`, `__ll_div`,
+  // `__div2i`), whose quotient's LOW word is the result.
+  {
+    sym: 'llmuldiv',
+    src: 'int llmuldiv(int a,int b,int c){ return (long long)a*b/c; }',
+    features: ['int64', 'arithmetic', 'sign-extend'],
+    toolchains: ALL,
+  },
   // THE SAME BOUNDARY FROM THE OTHER SIDE. A pair ARRIVES from an ordinary callee the way it
   // arrives from a runtime helper — in the register pair the ABI names — and the read of the high
   // register is a read of what that callee returned. `FnProto.returns` is what says so: a declared

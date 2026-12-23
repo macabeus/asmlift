@@ -290,15 +290,10 @@ export const AGBCC_RUNTIME_HELPERS: Readonly<Record<string, RuntimeHelper>> = {
  *  runtime (`__cvt_sll_flt`, `__num2dec`) are left out for the reason the agbcc table leaves out
  *  its own.
  *
- *  ⚠ WHAT THIS TABLE DOES ON THIS TARGET TODAY IS REFUSE, and the `op` column is not reachable
- *  from a lift. `frontend/ppc.ts` reads guessed argument registers and fuses none of them into a
- *  pair, so no value on this target is ever 64 bits wide, so `arrivesAsDeclared` can never be
- *  satisfied here and `recognizeWideHelpers` cannot fold. THAT absent pairing is the gate bounding
- *  the path — not anything in this file, and not `refuseUnmodelledHelpers`, which is what these
- *  names reach instead. The ops below are measured off the vendored `runtime.c` and asserted
- *  directly by `runtime-helper-refusal.test.ts`, because a claim no lift can reach is a claim no
- *  lift can check either; naming which operation each helper computes is the half of the frontend
- *  work that is done. */
+ *  THEY FOLD: `frontend/ppc.ts` builds each 64-bit argument from its pair, high word first (r3:r4,
+ *  r5:r6), and splits the result out of r3:r4 (frontend/register-pair.ts), so `recognizeWideHelpers`
+ *  rewrites `__div2i(a, b)` to `a / b`. The ops are measured off the vendored `runtime.c`, and
+ *  `runtime-helper-refusal.test.ts` asserts both the fold from a lift and the op each name maps to. */
 export const PPC_MWCC_RUNTIME_HELPERS: Readonly<Record<string, RuntimeHelper>> = {
   __div2i: { op: 'sdiv', params: [64, 64], returns: 64 },
   __div2u: { op: 'udiv', params: [64, 64], returns: 64 },
@@ -367,9 +362,12 @@ export const PPC_MWCC_SAVE_ROUTINES: RegisterSaveRoutines = {
  *  of IDO 7.1 carries in its string table (`cfe` carries them all). Its libc defines more
  *  (`__ll_mod`, `__ull_divremi`, `__ull_divrem_*`), which no pass names, so no compiled code calls them.
  *
- *  ⚠ WHAT THIS TABLE DOES ON THIS TARGET IS REFUSE, as `PPC_MWCC_RUNTIME_HELPERS` does and for the
- *  same reason: `frontend/mips.ts` fuses no register pair, so a call to one of these arrives with
- *  word operands and `refuseUnmodelledHelpers` gaps it by name. */
+ *  THE INTEGER ROWS FOLD: `frontend/mips.ts` builds each 64-bit argument from its even O32 pair,
+ *  high word first (a0:a1, a2:a3), and splits the result out of v0:v1 (frontend/register-pair.ts),
+ *  so `recognizeWideHelpers` rewrites `__ll_mul(a, b)` to `a * b`. The rows with no op — the
+ *  conversions and the bitfield helpers — are no pair on this target (frontend/call-plan.ts, at
+ *  `wide`): their float side is in the FPU's registers, so they stay guessed calls and
+ *  `refuseUnmodelledHelpers` gaps them by name. */
 export const IDO_RUNTIME_HELPERS: Readonly<Record<string, RuntimeHelper>> = {
   __ll_mul: { op: 'mul', params: [64, 64], returns: 64 },
   __ll_div: { op: 'sdiv', params: [64, 64], returns: 64 },
@@ -397,8 +395,8 @@ export const IDO_RUNTIME_HELPERS: Readonly<Record<string, RuntimeHelper>> = {
  *  64-bit multiply is `mult`/`multu` and a shift is open-coded, so neither has an entry. The
  *  conversions between a 64-bit integer and a float are calls, with no `__floatundi*`: an unsigned
  *  one converts as signed and corrects the result when `__cmpdi2` finds the value negative. The
- *  conversions carry no op, for the reason `IDO_RUNTIME_HELPERS` gives. It refuses on this target
- *  for that table's reason too. */
+ *  conversions carry no op, for the reason `IDO_RUNTIME_HELPERS` gives, and only they are refused:
+ *  the divisions fold through the O32 pairs as that table's integer rows do. */
 export const MIPS_GCC_RUNTIME_HELPERS: Readonly<Record<string, RuntimeHelper>> = {
   __divdi3: { op: 'sdiv', params: [64, 64], returns: 64 },
   __udivdi3: { op: 'udiv', params: [64, 64], returns: 64 },

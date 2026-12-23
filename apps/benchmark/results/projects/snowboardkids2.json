@@ -77,7 +77,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.16,
+        "rankSeconds": 0.08,
         "symbolsUsed": [
           {
             "name": "gDefaultFontPalette"
@@ -230,7 +230,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.17,
+        "rankSeconds": 0.18,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 func_800154A8_160A8(s32 a0, s32 a1) {\n    u8 *v0;\n    s32 v1;\n    if ((a1 & 0xffff) != 0) {\n        v0 = (u8 *)a0;\n        do {\n            *v0 = 0;\n            v0++;\n        } while ((s32)v0 < (a1 & 0xffff) + a0);\n        v1 = (s32)v0 < (a1 & 0xffff) + a0;\n    }\n    return v1;\n}\n",
@@ -432,7 +432,7 @@
             "candidates": 26
           }
         },
-        "rankSeconds": 0.74,
+        "rankSeconds": 0.57,
         "symbolsUsed": [
           {
             "name": "func_8000FED0_10AD0",
@@ -619,7 +619,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.1,
+        "rankSeconds": 0.08,
         "symbolsUsed": [
           {
             "name": "allocateTaskMemory",
@@ -816,7 +816,7 @@
             "candidates": 18
           }
         },
-        "rankSeconds": 1,
+        "rankSeconds": 1.14,
         "symbolsUsed": [
           {
             "name": "D_800AFE8C_A71FC",
@@ -1179,7 +1179,7 @@
             "withheld": 4
           }
         },
-        "rankSeconds": 3.27,
+        "rankSeconds": 2.84,
         "withheldCandidates": [
           {
             "variations": [
@@ -1931,7 +1931,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.05,
+        "rankSeconds": 0.06,
         "symbolsUsed": [
           {
             "name": "func_80021C58_22858",
@@ -2509,7 +2509,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.05,
+        "rankSeconds": 0.04,
         "symbolsUsed": [
           {
             "name": "func_80028DF0_299F0",
@@ -2720,7 +2720,7 @@
             "candidates": 8
           }
         },
-        "rankSeconds": 0.19,
+        "rankSeconds": 0.15,
         "symbolsUsed": [
           {
             "name": "getCurrentAllocation",
@@ -2927,7 +2927,7 @@
             "candidates": 8
           }
         },
-        "rankSeconds": 5.77,
+        "rankSeconds": 5.04,
         "symbolsUsed": [
           {
             "name": "func_8002A4AC_2B0AC",
@@ -3146,7 +3146,7 @@
             "candidates": 8
           }
         },
-        "rankSeconds": 0.2,
+        "rankSeconds": 0.26,
         "symbolsUsed": [
           {
             "name": "distance_2d",
@@ -3350,7 +3350,7 @@
             "candidates": 40
           }
         },
-        "rankSeconds": 1.18,
+        "rankSeconds": 1.58,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 func_8002ADB4_2B9B4(u32 a0, u32 a1) {\n    s32 v0;\n    s32 v2;\n    s32 v1;\n    if ((s16)a0 != (s16)a1) {\n        v0 = (s16)a0 - (s16)a1;\n        if (v0 < 0) v0 = -v0;\n        if ((s16)v0 >= 4097) {\n            if ((s16)a1 < (s16)a0) {\n                a1 += 8192;\n            } else {\n                a0 += 8192;\n            }\n        }\n        v1 = a0 << 16;\n        v2 = (v1 >> 16) - (s16)a1;\n        if (v2 < 0) v2 = -v2;\n        if ((s16)v2 >= 2731) {\n            a1 += 4096;\n        } else {\n            if ((s16)v2 >= 128) {\n                a1 = a1 + ((-((s16)a1 >= v1 >> 16) | 1) << 7);\n            } else {\n                a1 = a1 + v2 * (-((s16)a1 >= v1 >> 16) | 1) & 0x1fff;\n            }\n        }\n    }\n    return (s16)a1;\n}\n",
@@ -3527,7 +3527,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.16,
+        "rankSeconds": 0.15,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 func_8002B4B8_2C0B8(s32 a0, s32 a1) {\n    s32 v0;\n    s32 w0;\n    v0 = (a1 & 0x1fff) - (a0 & 0x1fff) & 0x1fff;\n    w0 = v0;\n    if (w0 >= 4097) w0 = w0 | 0xe000;\n    v0 = (s16)w0;\n    return v0;\n}\n",
@@ -3714,7 +3714,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.18,
+        "rankSeconds": 0.19,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "void func_8002BE94_2CA94(u8 *a0) {\n    s32 *v1;\n    s32 v0;\n    v0 = 0;\n    if (a0[213] > v0) {\n        v1 = (s32 *)a0;\n        do {\n            *v1 = destroySceneModel(*v1);\n            v0++;\n            v1 += 25;\n        } while (v0 < a0[213]);\n    }\n}\n",
@@ -3876,7 +3876,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.14,
+        "rankSeconds": 0.12,
         "symbolsUsed": [
           {
             "name": "_3F6950_ROM_END"
@@ -4050,7 +4050,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.28,
+        "rankSeconds": 0.26,
         "symbolsUsed": [
           {
             "name": "EepromSaveData",
@@ -4215,7 +4215,7 @@
             "candidates": 12
           }
         },
-        "rankSeconds": 0.52,
+        "rankSeconds": 0.43,
         "symbolsUsed": [
           {
             "name": "EepromSaveData",
@@ -4391,7 +4391,7 @@
             "candidates": 2
           }
         },
-        "rankSeconds": 0.38,
+        "rankSeconds": 0.3,
         "symbolsUsed": [
           {
             "name": "D_800AFE8C_A71FC",
@@ -4558,17 +4558,53 @@
       "asmlift": {
         "decompiler": "asmlift",
         "symbolMap": true,
-        "outcome": "declined",
-        "source": "/* asmlift could not decompile 'func_80051C80_52880' — lift: cannot lift 'func_80051C80_52880': v1 is read on a path where a call has destroyed it, so what it holds is the callee's and not a value this function named — not modelled */\n/* original assembly: */\n/*   target.o:     file format elf32-tradbigmips */\n/*   Disassembly of section .text: */\n/*   00000000 <func_80051C80_52880>: */\n/*      0:\taddiu\tsp,sp,-64 */\n/*      4:\tsw\ts3,52(sp) */\n/*      8:\tmove\ts3,a0 */\n/*      c:\tsw\ts4,56(sp) */\n/*     10:\tmove\ts4,a1 */\n/*     14:\tsw\tra,60(sp) */\n/*     18:\tsw\ts2,48(sp) */\n/*     1c:\tsw\ts1,44(sp) */\n/*     20:\tsw\ts0,40(sp) */\n/*     24:\tlw\ta0,0(s3) */\n/*     28:\tjal\t0 <func_80051C80_52880> */\n/*     2c:\tlw\ta1,8(s3) */\n/*     30:\tmove\tv1,v0 */\n/*     34:\tlui\tv0,0x1 */\n/*     38:\tori\tv0,v0,0xffff */\n/*     3c:\tslt\tv0,v0,v1 */\n/*     40:\tbnez\tv0,b4 <func_80051C80_52880+0xb4> */\n/*     44:\tnop */\n/*     48:\tbeqz\tv1,ac <func_80051C80_52880+0xac> */\n/*     4c:\tlui\ts2,0x2 */\n/*     50:\tlw\tv0,0(s3) */\n/*     54:\tmult\tv0,s2 */\n/*     58:\tmove\ts1,v1 */\n/*     5c:\tsra\ts0,v1,0x1f */\n/*     60:\tmove\ta2,s0 */\n/*     64:\tmfhi\ta0 */\n/*     68:\tmflo\ta1 */\n/*   \t... */\n/*     74:\tjal\t0 <func_80051C80_52880> */\n/*     78:\tmove\ta3,s1 */\n/*     7c:\tlw\ta0,8(s3) */\n/*     80:\tmult\ta0,s2 */\n/*     84:\tmove\ta2,s0 */\n/*     88:\tmove\ta3,s1 */\n/*     8c:\tmfhi\ta0 */\n/*     90:\tmflo\ta1 */\n/*   \t... */\n/*     9c:\tjal\t0 <func_80051C80_52880> */\n/*     a0:\tsw\tv1,0(s3) */\n/*     a4:\tj\tb4 <func_80051C80_52880+0xb4> */\n/*     a8:\tsw\tv1,8(s3) */\n/*     ac:\tlui\tv0,0x2 */\n/*     b0:\tsw\tv0,8(s3) */\n/*     b4:\tlw\ta0,0(s3) */\n/*     b8:\tlw\ta1,4(s3) */\n/*     bc:\tjal\t0 <func_80051C80_52880> */\n/*     c0:\tlw\ta2,8(s3) */\n/*     c4:\tmove\tv1,v0 */\n/*     c8:\tbeqz\tv1,14c <func_80051C80_52880+0x14c> */\n/*     cc:\tmove\ts1,v1 */\n/*     d0:\tlw\tv0,0(s3) */\n/*     d4:\tmult\tv0,s4 */\n/*     d8:\tsra\ts0,v1,0x1f */\n/*     dc:\tmove\ta2,s0 */\n/*     e0:\tmfhi\ta0 */\n/*     e4:\tmflo\ta1 */\n/*   \t... */\n/*     f0:\tjal\t0 <func_80051C80_52880> */\n/*     f4:\tmove\ta3,s1 */\n/*     f8:\tlw\ta0,4(s3) */\n/*     fc:\tmult\ta0,s4 */\n/*    100:\tmove\ta2,s0 */\n/*    104:\tmove\ta3,s1 */\n/*    108:\tmfhi\ta0 */\n/*    10c:\tmflo\ta1 */\n/*   \t... */\n/*    118:\tjal\t0 <func_80051C80_52880> */\n/*    11c:\tsw\tv1,0(s3) */\n/*    120:\tlw\ta0,8(s3) */\n/*    124:\tmult\ta0,s4 */\n/*    128:\tmove\ta2,s0 */\n/*    12c:\tmove\ta3,s1 */\n/*    130:\tmfhi\ta0 */\n/*    134:\tmflo\ta1 */\n/*   \t... */\n/*    140:\tjal\t0 <func_80051C80_52880> */\n/*    144:\tsw\tv1,4(s3) */\n/*    148:\tsw\tv1,8(s3) */\n/*    14c:\tlw\tra,60(sp) */\n/*    150:\tlw\ts4,56(sp) */\n/*    154:\tlw\ts3,52(sp) */\n/*    158:\tlw\ts2,48(sp) */\n/*    15c:\tlw\ts1,44(sp) */\n/*    160:\tlw\ts0,40(sp) */\n/*    164:\tjr\tra */\n/*    168:\taddiu\tsp,sp,64 */\n/*    16c:\tnop */\nvoid func_80051C80_52880(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'func_80051C80_52880': v1 is read on a path where a call has destroyed it, so what it holds is the callee's and not a value this function named — not modelled\");\n}\n",
-        "score": null,
-        "maxScore": null,
+        "winnerVariations": [
+          "signed"
+        ],
+        "fanSize": 8,
+        "fanVariations": {
+          "signed": {
+            "candidates": 4
+          },
+          "unsigned": {
+            "candidates": 4
+          },
+          "flip-join": {
+            "candidates": 4
+          },
+          "argcopy": {
+            "candidates": 4
+          }
+        },
+        "rankSeconds": 0.2,
+        "symbolsUsed": [
+          {
+            "name": "distance_2d",
+            "shape": "code"
+          },
+          {
+            "name": "distance_3d",
+            "shape": "code"
+          }
+        ],
+        "outcome": "nonmatch",
+        "source": "s32 func_80051C80_52880(s32 *a0, s32 a1) {\n    s32 v0;\n    s32 v1;\n    s32 v2;\n    s32 v3;\n    s32 v4;\n    s64 v5;\n    v0 = distance_2d(a0[0], a0[2]);\n    if (131071 >= v0) {\n        if (v0 != 0) {\n            v1 = a0[2];\n            a0[0] = (s32)((s64)a0[0] * (s64)131072 / (s64)v0);\n            a0[2] = (s32)((s64)v1 * (s64)131072 / (s64)v0);\n        } else {\n            a0[2] = 131072;\n        }\n    }\n    v2 = distance_3d(a0[0], a0[1], a0[2]);\n    if (v2 != 0) {\n        v3 = a0[1];\n        a0[0] = (s32)((s64)a0[0] * (s64)a1 / (s64)v2);\n        v4 = a0[2];\n        a0[1] = (s32)((s64)v3 * (s64)a1 / (s64)v2);\n        v5 = (s64)v4 * (s64)a1 / (s64)v2;\n        a0[2] = (s32)v5;\n        v2 = (s32)(v5 >> 32);\n    }\n    return v2;\n}\n",
+        "score": 58,
+        "maxScore": 100,
         "compileErrors": null,
+        "breakdown": {
+          "insert": 9,
+          "delete": 2,
+          "replace": 6,
+          "opMismatch": 0,
+          "argMismatch": 41
+        },
         "quality": {
-          "score": 88,
-          "lines": 95,
+          "score": 92,
+          "lines": 29,
           "gotos": 0,
-          "casts": 1,
-          "unkGlue": 1,
+          "casts": 6,
+          "unkGlue": 0,
           "rawMem": 0,
           "addrDeref": 0,
           "habits": {
@@ -4584,13 +4620,10 @@
             "callNeZero": 0,
             "localGaps": 0,
             "unusedLocals": 0,
-            "placeholderParams": 0,
+            "placeholderParams": 2,
             "genericCounters": 0
           }
-        },
-        "errorMarkers": [
-          "lift: cannot lift 'func_80051C80_52880': v1 is read on a path where a call has destroyed it, so what it holds is the callee's and not a value this function named — not modelled"
-        ]
+        }
       },
       "m2c": {
         "decompiler": "m2c",
@@ -4632,7 +4665,19 @@
           "c.i:1846: request for member `unk8' in something not a structure or union"
         ]
       },
-      "gapSize": null,
+      "gapSize": {
+        "decompiler": "asmlift",
+        "score": 58,
+        "maxScore": 100,
+        "ratio": 0.58,
+        "kinds": {
+          "insert": 9,
+          "delete": 2,
+          "replace": 6,
+          "opMismatch": 0,
+          "argMismatch": 41
+        }
+      },
       "scripts": {
         "m2c": "#!/usr/bin/env bash\n# Reproduce m2c on `func_80051C80_52880` — benchmark function snowboardkids2:func_80051C80_52880:gcc2.7.2kmc.\nset -euo pipefail\n\n# m2c checkout (https://github.com/matt-kempster/m2c); the benchmark pins commit 708d2d2:\n#   git clone https://github.com/matt-kempster/m2c && git -C m2c checkout 708d2d2cb2698f091a92492b328f73b24209f72d\nM2C_PATH='/path/to/m2c'\n# asmlift checkout — this function's context is the project's own vendored preprocessor\n# output, stored in the repo (referenced rather than embedded — it can be hundreds of KB):\nASMLIFT_PATH='/path/to/asmlift'\n\n# The benchmark's objdump→GNU-as normalization of this function's disassembly (m2c cannot\n# read raw objdump), including the jump-table/const data sections recovered from the target\n# object — the exact text the benchmark fed m2c.\ncat > in.s <<'ASM_INPUT'\nglabel func_80051C80_52880\n    addiu\t$sp, $sp, -64\n    sw\t$s3, 52($sp)\n    move\t$s3, $a0\n    sw\t$s4, 56($sp)\n    move\t$s4, $a1\n    sw\t$ra, 60($sp)\n    sw\t$s2, 48($sp)\n    sw\t$s1, 44($sp)\n    sw\t$s0, 40($sp)\n    lw\t$a0, 0($s3)\n    jal\tdistance_2d\n    lw\t$a1, 8($s3)\n    move\t$v1, $v0\n    lui\t$v0, 0x1\n    ori\t$v0, $v0, 0xffff\n    slt\t$v0, $v0, $v1\n    bnez\t$v0, .Lb4\n    nop\n    beqz\t$v1, .Lac\n    lui\t$s2, 0x2\n    lw\t$v0, 0($s3)\n    mult\t$v0, $s2\n    move\t$s1, $v1\n    sra\t$s0, $v1, 0x1f\n    move\t$a2, $s0\n    mfhi\t$a0\n    mflo\t$a1\n    jal\t__divdi3\n    move\t$a3, $s1\n    lw\t$a0, 8($s3)\n    mult\t$a0, $s2\n    move\t$a2, $s0\n    move\t$a3, $s1\n    mfhi\t$a0\n    mflo\t$a1\n    jal\t__divdi3\n    sw\t$v1, 0($s3)\n    j\t.Lb4\n    sw\t$v1, 8($s3)\n.Lac:\n    lui\t$v0, 0x2\n    sw\t$v0, 8($s3)\n.Lb4:\n    lw\t$a0, 0($s3)\n    lw\t$a1, 4($s3)\n    jal\tdistance_3d\n    lw\t$a2, 8($s3)\n    move\t$v1, $v0\n    beqz\t$v1, .L14c\n    move\t$s1, $v1\n    lw\t$v0, 0($s3)\n    mult\t$v0, $s4\n    sra\t$s0, $v1, 0x1f\n    move\t$a2, $s0\n    mfhi\t$a0\n    mflo\t$a1\n    jal\t__divdi3\n    move\t$a3, $s1\n    lw\t$a0, 4($s3)\n    mult\t$a0, $s4\n    move\t$a2, $s0\n    move\t$a3, $s1\n    mfhi\t$a0\n    mflo\t$a1\n    jal\t__divdi3\n    sw\t$v1, 0($s3)\n    lw\t$a0, 8($s3)\n    mult\t$a0, $s4\n    move\t$a2, $s0\n    move\t$a3, $s1\n    mfhi\t$a0\n    mflo\t$a1\n    jal\t__divdi3\n    sw\t$v1, 4($s3)\n    sw\t$v1, 8($s3)\n.L14c:\n    lw\t$ra, 60($sp)\n    lw\t$s4, 56($sp)\n    lw\t$s3, 52($sp)\n    lw\t$s2, 48($sp)\n    lw\t$s1, 44($sp)\n    lw\t$s0, 40($sp)\n    jr\t$ra\n    addiu\t$sp, $sp, 64\n    nop\nASM_INPUT\n\n# The project context the benchmark passed via --context: the VERBATIM vendored blob — this\n# function's translation unit run through the project's own preprocessor without the function, and\n# nothing added (where that preprocessor is CodeWarrior's, every other function body is removed too,\n# because m2c reads only declarations and cannot parse CodeWarrior's inline asm). How much that is\n# varies by project (a full header tree for some, a handful of typedefs for others); the file below\n# is the exact bytes, so read it rather than this comment.\ngunzip -kc \"$ASMLIFT_PATH/apps/benchmark/dataset/real/tu/snowboardkids2/ctx-c58e0e781d72.i.gz\" > ctx.h\n\nargs=(\n  --target mips-gcc-c     # ISA + compiler dialect (selects m2c's code-shape assumptions)\n  --function func_80051C80_52880 # the symbol to decompile from in.s\n  --context ctx.h         # the project context header written above\n  --no-cache              # bypass m2c's on-disk cache — always a fresh run\n)\npython3 \"$M2C_PATH/m2c.py\" \"${args[@]}\" in.s\n",
         "asmlift": "#!/usr/bin/env bash\n# Reproduce asmlift on `func_80051C80_52880` — benchmark function snowboardkids2:func_80051C80_52880:gcc2.7.2kmc.\nset -euo pipefail\n\n# asmlift checkout — run `pnpm install` there once, with this function's toolchain available\n# (`pnpm bench setup` fetches bench-owned toolchains + pinned project checkouts;\n# apps/benchmark/README lists the env-var overrides; .github/workflows/benchmark.yml shows a\n# complete from-scratch setup):\nASMLIFT_PATH='/path/to/asmlift'\n\n# This function's decomp project — the PINNED benchmark branch (provenance base + one\n# integration commit). Not needed to run this script (inputs are embedded/vendored); to\n# rebuild the project itself:\n#   git clone --branch asmlift-benchmark https://github.com/macabeus/snowboardkids2-decomp.git snowboardkids2-decomp\n#   make -C snowboardkids2-decomp\n#   make -C snowboardkids2-decomp asmlift-elf   # derive the symbols ELF (DWARF types-sidecar)\n# SYMBOLS: this row ran WITH the project's symbol map (names + declaration shapes derived\n# from the ELF its decomp.yaml names), vendored at apps/benchmark/dataset/real/tu/snowboardkids2/symbols.json.gz\n#   sha256 of the decompressed map JSON: c953dc4cef0e0a52f758aa4178405d9531f7308b64cb5245736a93c7e3aaef3a\n# Set PROJECT_PATH to your BUILT checkout of the project above (clone recipe in the comments);\n# step 1 then points the scoring config at the checkout's decomp.yaml (tools.asmlift.elf) —\n# the CLI loads the same map, so this run reproduces the row's named spellings. A missing\n# checkout/ELF warns and runs map-less (output may then differ from the row).\nPROJECT_PATH='/path/to/snowboardkids2-decomp'\n\n# ── Step 1: scoring inputs ───────────────────────────────────────────────────\n# Builds this function's target object (content-cached) and writes a decomp.yaml whose compile\n# command is the benchmark's own toolchain invocation — what --score-against compiles with. That\n# command carries the flags the target and every candidate compile with, and step 1 prints them:\n# the flags of this function's unit, copied from the project's build.\n# --project-root grafts the checkout's tools.asmlift.elf (the symbol map) into that decomp.yaml.\n# (progress goes to stderr so the script's stdout stays purely the decompiled source)\npnpm --dir \"$ASMLIFT_PATH\" bench target snowboardkids2:func_80051C80_52880:gcc2.7.2kmc --out \"$PWD\" --project-root \"$PROJECT_PATH\" 1>&2\n\n# ── Step 2: the input the benchmark fed asmlift, verbatim ────────────────────\n# The exact `objdump -d --no-show-raw-insn` text.\ncat > in.asm <<'ASM_INPUT'\n\ntarget.o:     file format elf32-tradbigmips\n\n\nDisassembly of section .text:\n\n00000000 <func_80051C80_52880>:\n   0:\taddiu\tsp,sp,-64\n   4:\tsw\ts3,52(sp)\n   8:\tmove\ts3,a0\n   c:\tsw\ts4,56(sp)\n  10:\tmove\ts4,a1\n  14:\tsw\tra,60(sp)\n  18:\tsw\ts2,48(sp)\n  1c:\tsw\ts1,44(sp)\n  20:\tsw\ts0,40(sp)\n  24:\tlw\ta0,0(s3)\n  28:\tjal\t0 <func_80051C80_52880>\n  2c:\tlw\ta1,8(s3)\n  30:\tmove\tv1,v0\n  34:\tlui\tv0,0x1\n  38:\tori\tv0,v0,0xffff\n  3c:\tslt\tv0,v0,v1\n  40:\tbnez\tv0,b4 <func_80051C80_52880+0xb4>\n  44:\tnop\n  48:\tbeqz\tv1,ac <func_80051C80_52880+0xac>\n  4c:\tlui\ts2,0x2\n  50:\tlw\tv0,0(s3)\n  54:\tmult\tv0,s2\n  58:\tmove\ts1,v1\n  5c:\tsra\ts0,v1,0x1f\n  60:\tmove\ta2,s0\n  64:\tmfhi\ta0\n  68:\tmflo\ta1\n\t...\n  74:\tjal\t0 <func_80051C80_52880>\n  78:\tmove\ta3,s1\n  7c:\tlw\ta0,8(s3)\n  80:\tmult\ta0,s2\n  84:\tmove\ta2,s0\n  88:\tmove\ta3,s1\n  8c:\tmfhi\ta0\n  90:\tmflo\ta1\n\t...\n  9c:\tjal\t0 <func_80051C80_52880>\n  a0:\tsw\tv1,0(s3)\n  a4:\tj\tb4 <func_80051C80_52880+0xb4>\n  a8:\tsw\tv1,8(s3)\n  ac:\tlui\tv0,0x2\n  b0:\tsw\tv0,8(s3)\n  b4:\tlw\ta0,0(s3)\n  b8:\tlw\ta1,4(s3)\n  bc:\tjal\t0 <func_80051C80_52880>\n  c0:\tlw\ta2,8(s3)\n  c4:\tmove\tv1,v0\n  c8:\tbeqz\tv1,14c <func_80051C80_52880+0x14c>\n  cc:\tmove\ts1,v1\n  d0:\tlw\tv0,0(s3)\n  d4:\tmult\tv0,s4\n  d8:\tsra\ts0,v1,0x1f\n  dc:\tmove\ta2,s0\n  e0:\tmfhi\ta0\n  e4:\tmflo\ta1\n\t...\n  f0:\tjal\t0 <func_80051C80_52880>\n  f4:\tmove\ta3,s1\n  f8:\tlw\ta0,4(s3)\n  fc:\tmult\ta0,s4\n 100:\tmove\ta2,s0\n 104:\tmove\ta3,s1\n 108:\tmfhi\ta0\n 10c:\tmflo\ta1\n\t...\n 118:\tjal\t0 <func_80051C80_52880>\n 11c:\tsw\tv1,0(s3)\n 120:\tlw\ta0,8(s3)\n 124:\tmult\ta0,s4\n 128:\tmove\ta2,s0\n 12c:\tmove\ta3,s1\n 130:\tmfhi\ta0\n 134:\tmflo\ta1\n\t...\n 140:\tjal\t0 <func_80051C80_52880>\n 144:\tsw\tv1,4(s3)\n 148:\tsw\tv1,8(s3)\n 14c:\tlw\tra,60(sp)\n 150:\tlw\ts4,56(sp)\n 154:\tlw\ts3,52(sp)\n 158:\tlw\ts2,48(sp)\n 15c:\tlw\ts1,44(sp)\n 160:\tlw\ts0,40(sp)\n 164:\tjr\tra\n 168:\taddiu\tsp,sp,64\n 16c:\tnop\nASM_INPUT\n\n# The target object's objdump -s -r -t dump — the data sections (jump tables, anonymous\n# constants) the text-only disassembly lacks; the benchmark recovered them from the object.\ncat > dump.txt <<'DUMP_INPUT'\n\ntarget.o:     file format elf32-tradbigmips\n\nSYMBOL TABLE:\n00000000 l    df *ABS*\t00000000 /tmp/bench-real-gcc-1019070dddafa145/u.i\n00000000 l     O .text\t00000000 gcc2_compiled.\n00000000 l    d  .text\t00000000 .text\n00000000 l    d  .data\t00000000 .data\n00000000 l    d  .bss\t00000000 .bss\n00000000 l    d  .reginfo\t00000000 .reginfo\n00000000 l    d  .note\t00000000 .note\n00000000 l    d  .comment\t00000000 .comment\n00000000         *UND*\t00000000 __divdi3\n00000000 g     F .text\t0000016c func_80051C80_52880\n00000000         *UND*\t00000000 distance_2d\n00000000         *UND*\t00000000 distance_3d\n\n\nRELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n00000028 R_MIPS_26         distance_2d\n00000074 R_MIPS_26         __divdi3\n0000009c R_MIPS_26         __divdi3\n000000a4 R_MIPS_26         .text\n000000bc R_MIPS_26         distance_3d\n000000f0 R_MIPS_26         __divdi3\n00000118 R_MIPS_26         __divdi3\n00000140 R_MIPS_26         __divdi3\n\n\nContents of section .text:\n 0000 27bdffc0 afb30034 00809821 afb40038  '......4...!...8\n 0010 00a0a021 afbf003c afb20030 afb1002c  ...!...<...0...,\n 0020 afb00028 8e640000 0c000000 8e650008  ...(.d.......e..\n 0030 00401821 3c020001 3442ffff 0043102a  .@.!<...4B...C.*\n 0040 1440001c 00000000 10600018 3c120002  .@.......`..<...\n 0050 8e620000 00520018 00608821 000387c3  .b...R...`.!....\n 0060 02003021 00002010 00002812 00000000  ..0!.. ...(.....\n 0070 00000000 0c000000 02203821 8e640008  ......... 8!.d..\n 0080 00920018 02003021 02203821 00002010  ......0!. 8!.. .\n 0090 00002812 00000000 00000000 0c000000  ..(.............\n 00a0 ae630000 0800002d ae630008 3c020002  .c.....-.c..<...\n 00b0 ae620008 8e640000 8e650004 0c000000  .b...d...e......\n 00c0 8e660008 00401821 10600020 00608821  .f...@.!.`. .`.!\n 00d0 8e620000 00540018 000387c3 02003021  .b...T........0!\n 00e0 00002010 00002812 00000000 00000000  .. ...(.........\n 00f0 0c000000 02203821 8e640004 00940018  ..... 8!.d......\n 0100 02003021 02203821 00002010 00002812  ..0!. 8!.. ...(.\n 0110 00000000 00000000 0c000000 ae630000  .............c..\n 0120 8e640008 00940018 02003021 02203821  .d........0!. 8!\n 0130 00002010 00002812 00000000 00000000  .. ...(.........\n 0140 0c000000 ae630004 ae630008 8fbf003c  .....c...c.....<\n 0150 8fb40038 8fb30034 8fb20030 8fb1002c  ...8...4...0...,\n 0160 8fb00028 03e00008 27bd0040 00000000  ...(....'..@....\nContents of section .reginfo:\n 0000 a01f00fc 00000000 00000000 00000000  ................\n 0010 00000000 00000000                    ........        \nContents of section .note:\n 0000 00000008 00000000 00000001 30312e30  ............01.0\n 0010 31000000                             1...            \nContents of section .comment:\n 0000 00474343 3a202847 4e552920 322e372e  .GCC: (GNU) 2.7.\n 0010 3200                                 2.\nDUMP_INPUT\n\n# The prototypes the benchmark fed asmlift: its callees' arities, void-ness and declared types.\ncat > proto.json <<'PROTO_INPUT'\n{\n  \"distance_2d\": {\n    \"returns\": \"s32\",\n    \"params\": [\n      \"s32\",\n      \"s32\"\n    ]\n  },\n  \"distance_3d\": {\n    \"returns\": \"s32\",\n    \"params\": [\n      \"s32\",\n      \"s32\",\n      \"s32\"\n    ]\n  }\n}\nPROTO_INPUT\n\n# The project declarations the benchmark lifted this row against (asmlift's --context): the row's\n# vendored unit context, VERBATIM. What it declares decides spellings, e.g. a member of a struct\n# array the project declares is spelled through that array. It is not always the scoring rung\n# step 1 writes as ctx.i, which can be smaller.\ngunzip -kc \"$ASMLIFT_PATH/apps/benchmark/dataset/real/tu/snowboardkids2/ctx-c58e0e781d72.i.gz\" > declarations.i\n\n# ── Step 3: decompile + benchmark-grade scoring ──────────────────────────────\n# (real tier: candidates are scored INSIDE a project context — step 1 materializes ONE rung of\n# the benchmark's scoring ladder next to target.o as ctx.i, and the generated decomp.yaml\n# concatenates it ahead of every candidate. That rung is the first one THIS ROW'S PUBLISHED SOURCE\n# compiles in — usually the vendored context, and always the first, richest rung on a row\n# asmlift declined — while the harness walks the ladder PER CANDIDATE. So this reproduces the\n# row; it does not reproduce a CHANGED asmlift, whose new candidate the frozen context may refuse\n# where the harness scores it in a context-free rung (or, on a row frozen in a context-free rung,\n# may name a project type that rung does not declare). See docs/ranked-repro.md, \"What this\n# vehicle does NOT reproduce\".)\nargs=(\n  in.asm                  # input: the disassembly text above\n  --target gcc2.7.2kmc    # frontend + target description (ISA, calling convention, compiler idioms)\n  --name func_80051C80_52880 # the symbol to decompile (multi-function input selects by name)\n  --asm-data dump.txt     # the data sections above (jump-table/const recovery)\n  --proto proto.json      # the prototype hints above (callee arities / void-ness)\n  --config decomp.yaml    # the compile command from step 1\n  --context declarations.i # the project declarations above\n  --score-against target.o # rank the candidates, objdiff-score each; exit 0 only on byte-exact\n)\n# the checkout's own asmlift bin — the BUILT bundle, not the repo's TypeScript sources run\n# through a loader. That build output is gitignored, so a fresh clone's first `pnpm install`\n# cannot create this link (it warns `Failed to create bin … ENOENT` and skips it): run\n# `pnpm --filter @asmlift/cli build` in the checkout, then `pnpm install` again.\n\"$ASMLIFT_PATH/node_modules/.bin/asmlift\" \"${args[@]}\"\n"
@@ -4718,17 +4763,89 @@
       "asmlift": {
         "decompiler": "asmlift",
         "symbolMap": true,
-        "outcome": "declined",
-        "source": "/* asmlift could not decompile 'func_8005AB58_5B758' — lift: cannot lift 'func_8005AB58_5B758': one half of a 64-bit value would be handed to 'isqrt64' — its parameter 1 is declared wider than a register, and this frontend passes each argument register as its own value rather than building the pair the ABI passes it in */\n/* original assembly: */\n/*   target.o:     file format elf32-tradbigmips */\n/*   Disassembly of section .text: */\n/*   00000000 <func_8005AB58_5B758>: */\n/*      0:\taddiu\tsp,sp,-104 */\n/*      4:\tsw\ts6,88(sp) */\n/*      8:\tmove\ts6,a0 */\n/*      c:\tsw\tra,100(sp) */\n/*     10:\tsw\ts8,96(sp) */\n/*     14:\tsw\ts7,92(sp) */\n/*     18:\tsw\ts5,84(sp) */\n/*     1c:\tsw\ts4,80(sp) */\n/*     20:\tsw\ts3,76(sp) */\n/*     24:\tsw\ts2,72(sp) */\n/*     28:\tsw\ts1,68(sp) */\n/*     2c:\tjal\t0 <func_8005AB58_5B758> */\n/*     30:\tsw\ts0,64(sp) */\n/*     34:\tsw\tv0,36(sp) */\n/*     38:\tlbu\tv0,94(v0) */\n/*     3c:\tblez\tv0,304 <func_8005AB58_5B758+0x304> */\n/*     40:\tmove\ts8,zero */\n/*     44:\tsw\tzero,52(sp) */\n/*     48:\tlw\tt0,36(sp) */\n/*     4c:\tlw\tt1,52(sp) */\n/*     50:\tlw\tv0,16(t0) */\n/*     54:\tlbu\tv1,3000(s6) */\n/*     58:\taddu\ts7,v0,t1 */\n/*     5c:\tlbu\tv0,3000(s7) */\n/*     60:\tbeq\tv1,v0,2ec <func_8005AB58_5B758+0x2ec> */\n/*     64:\tnop */\n/*     68:\tlw\tv0,2952(s6) */\n/*     6c:\tandi\tv0,v0,0x10 */\n/*     70:\tbnez\tv0,2ec <func_8005AB58_5B758+0x2ec> */\n/*     74:\tnop */\n/*     78:\tlw\tv0,2952(s7) */\n/*     7c:\tandi\tv0,v0,0x10 */\n/*     80:\tbnez\tv0,2ec <func_8005AB58_5B758+0x2ec> */\n/*     84:\taddiu\ta0,sp,16 */\n/*     88:\taddiu\ta1,s7,2772 */\n/*     8c:\tjal\t0 <func_8005AB58_5B758> */\n/*     90:\tli\ta2,12 */\n/*     94:\tlw\ta0,16(sp) */\n/*     98:\tlw\tv0,1076(s7) */\n/*     9c:\tlw\ta1,20(sp) */\n/*     a0:\taddu\ta0,a0,v0 */\n/*     a4:\tsw\ta0,16(sp) */\n/*     a8:\tlw\tv0,1080(s7) */\n/*     ac:\tlw\ta2,24(sp) */\n/*     b0:\taddu\ta1,a1,v0 */\n/*     b4:\tsw\ta1,20(sp) */\n/*     b8:\tlw\tv0,1084(s7) */\n/*     bc:\taddu\ta2,a2,v0 */\n/*     c0:\tsw\ta2,24(sp) */\n/*     c4:\tlw\tv0,1076(s6) */\n/*     c8:\tlw\tv1,2772(s6) */\n/*     cc:\taddu\tv0,v0,v1 */\n/*     d0:\tsubu\ta0,a0,v0 */\n/*     d4:\tsw\ta0,16(sp) */\n/*     d8:\tlw\tv0,1080(s6) */\n/*     dc:\tlw\tv1,2776(s6) */\n/*     e0:\taddu\tv0,v0,v1 */\n/*     e4:\tsubu\ta3,a1,v0 */\n/*     e8:\tsw\ta3,20(sp) */\n/*     ec:\tlw\tv0,1084(s6) */\n/*     f0:\tlw\tv1,2780(s6) */\n/*     f4:\taddu\tv0,v0,v1 */\n/*     f8:\tsubu\ta2,a2,v0 */\n/*     fc:\tsw\ta2,24(sp) */\n/*    100:\tlw\tv1,2784(s7) */\n/*    104:\tlw\tv0,2784(s6) */\n/*    108:\taddu\ts5,v1,v0 */\n/*    10c:\tnegu\tv1,s5 */\n/*    110:\tslt\tv0,v1,a0 */\n/*    114:\tbeqz\tv0,2e4 <func_8005AB58_5B758+0x2e4> */\n/*    118:\tslt\tv0,a0,s5 */\n/*    11c:\tbeqz\tv0,2e4 <func_8005AB58_5B758+0x2e4> */\n/*    120:\tslt\tv0,v1,a3 */\n/*    124:\tbeqz\tv0,2e4 <func_8005AB58_5B758+0x2e4> */\n/*    128:\tslt\tv0,a3,s5 */\n/*    12c:\tbeqz\tv0,2e4 <func_8005AB58_5B758+0x2e4> */\n/*    130:\tslt\tv0,v1,a2 */\n/*    134:\tbeqz\tv0,2e4 <func_8005AB58_5B758+0x2e4> */\n/*    138:\tslt\tv0,a2,s5 */\n/*    13c:\tbeqz\tv0,2e4 <func_8005AB58_5B758+0x2e4> */\n/*    140:\tmult\ta0,a0 */\n/*    144:\tmfhi\ta0 */\n/*    148:\tmflo\ta1 */\n/*   \t... */\n/*    154:\tmult\ta3,a3 */\n/*    158:\tmfhi\tt0 */\n/*    15c:\tmflo\tt1 */\n/*   \t... */\n/*    168:\tmult\ta2,a2 */\n/*    16c:\tsw\tt0,56(sp) */\n/*    170:\tsw\tt1,60(sp) */\n/*    174:\taddu\ta1,a1,t1 */\n/*    178:\tsltu\ta2,a1,t1 */\n/*    17c:\taddu\ta0,a0,t0 */\n/*    180:\taddu\ta0,a0,a2 */\n/*    184:\tmfhi\tv0 */\n/*    188:\tmflo\tv1 */\n/*    18c:\taddu\ta1,a1,v1 */\n/*    190:\tsltu\ta2,a1,v1 */\n/*    194:\taddu\ta0,a0,v0 */\n/*    198:\tjal\t0 <func_8005AB58_5B758> */\n/*    19c:\taddu\ta0,a0,a2 */\n/*    1a0:\tmove\tv1,v0 */\n/*    1a4:\tslt\tv0,v1,s5 */\n/*    1a8:\tbeqz\tv0,2e4 <func_8005AB58_5B758+0x2e4> */\n/*    1ac:\tnop */\n/*    1b0:\tbeqzl\tv1,1b8 <func_8005AB58_5B758+0x1b8> */\n/*    1b4:\tli\tv1,1 */\n/*    1b8:\tlw\ts4,16(sp) */\n/*    1bc:\tmult\ts4,s5 */\n/*    1c0:\tmove\ts1,v1 */\n/*    1c4:\tsra\ts0,v1,0x1f */\n/*    1c8:\tlw\ts3,20(sp) */\n/*    1cc:\tmfhi\ta0 */\n/*    1d0:\tmflo\ta1 */\n/*    1d4:\tmove\ta2,s0 */\n/*    1d8:\tnop */\n/*    1dc:\tjal\t0 <func_8005AB58_5B758> */\n/*    1e0:\tmove\ta3,s1 */\n/*    1e4:\tnop */\n/*    1e8:\tmult\ts3,s5 */\n/*    1ec:\tmove\ta2,s0 */\n/*    1f0:\tmove\ta3,s1 */\n/*    1f4:\tlw\ts2,24(sp) */\n/*    1f8:\tmfhi\ta0 */\n/*    1fc:\tmflo\ta1 */\n/*   \t... */\n/*    208:\tjal\t0 <func_8005AB58_5B758> */\n/*    20c:\tsubu\ts4,v1,s4 */\n/*    210:\tnop */\n/*    214:\tmult\ts2,s5 */\n/*    218:\tmove\ta2,s0 */\n/*    21c:\tmove\ta3,s1 */\n/*    220:\tsubu\ts3,v1,s3 */\n/*    224:\tsw\ts4,16(sp) */\n/*    228:\tmfhi\ta0 */\n/*    22c:\tmflo\ta1 */\n/*   \t... */\n/*    238:\tjal\t0 <func_8005AB58_5B758> */\n/*    23c:\tsw\ts3,20(sp) */\n/*    240:\tsubu\ts2,v1,s2 */\n/*    244:\tsw\ts2,24(sp) */\n/*    248:\tlw\tv0,2948(s6) */\n/*    24c:\tandi\tv0,v0,0x80 */\n/*    250:\tbnez\tv0,2e4 <func_8005AB58_5B758+0x2e4> */\n/*    254:\tnop */\n/*    258:\tlw\tv0,2948(s7) */\n/*    25c:\tandi\tv0,v0,0x80 */\n/*    260:\tbeqz\tv0,298 <func_8005AB58_5B758+0x298> */\n/*    264:\tsrl\tv0,s4,0x1f */\n/*    268:\tlw\tv0,1076(s6) */\n/*    26c:\tsubu\tv0,v0,s4 */\n/*    270:\tsw\tv0,1076(s6) */\n/*    274:\tlw\tv0,1080(s6) */\n/*    278:\tlw\tv1,20(sp) */\n/*    27c:\tsubu\tv0,v0,v1 */\n/*    280:\tsw\tv0,1080(s6) */\n/*    284:\tlw\tv0,1084(s6) */\n/*    288:\tlw\tv1,24(sp) */\n/*    28c:\tsubu\tv0,v0,v1 */\n/*    290:\tj\t2e4 <func_8005AB58_5B758+0x2e4> */\n/*    294:\tsw\tv0,1084(s6) */\n/*    298:\tlw\tv1,1076(s6) */\n/*    29c:\taddu\tv0,s4,v0 */\n/*    2a0:\tsra\tv0,v0,0x1 */\n/*    2a4:\tsubu\tv1,v1,v0 */\n/*    2a8:\tsw\tv1,1076(s6) */\n/*    2ac:\tlw\tv0,20(sp) */\n/*    2b0:\tlw\tv1,1080(s6) */\n/*    2b4:\tsrl\ta0,v0,0x1f */\n/*    2b8:\taddu\tv0,v0,a0 */\n/*    2bc:\tsra\tv0,v0,0x1 */\n/*    2c0:\tsubu\tv1,v1,v0 */\n/*    2c4:\tsw\tv1,1080(s6) */\n/*    2c8:\tlw\tv0,24(sp) */\n/*    2cc:\tlw\tv1,1084(s6) */\n/*    2d0:\tsrl\ta0,v0,0x1f */\n/*    2d4:\taddu\tv0,v0,a0 */\n/*    2d8:\tsra\tv0,v0,0x1 */\n/*    2dc:\tsubu\tv1,v1,v0 */\n/*    2e0:\tsw\tv1,1084(s6) */\n/*    2e4:\tlw\tt0,36(sp) */\n/*    2e8:\tlw\tt1,52(sp) */\n/*    2ec:\tlbu\tv0,94(t0) */\n/*    2f0:\taddiu\ts8,s8,1 */\n/*    2f4:\taddiu\tt1,t1,3048 */\n/*    2f8:\tslt\tv0,s8,v0 */\n/*    2fc:\tbnez\tv0,48 <func_8005AB58_5B758+0x48> */\n/*    300:\tsw\tt1,52(sp) */\n/*    304:\tlw\tra,100(sp) */\n/*    308:\tlw\ts8,96(sp) */\n/*    30c:\tlw\ts7,92(sp) */\n/*    310:\tlw\ts6,88(sp) */\n/*    314:\tlw\ts5,84(sp) */\n/*    318:\tlw\ts4,80(sp) */\n/*    31c:\tlw\ts3,76(sp) */\n/*    320:\tlw\ts2,72(sp) */\n/*    324:\tlw\ts1,68(sp) */\n/*    328:\tlw\ts0,64(sp) */\n/*    32c:\tjr\tra */\n/*    330:\taddiu\tsp,sp,104 */\n/*   \t... */\nvoid func_8005AB58_5B758(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'func_8005AB58_5B758': one half of a 64-bit value would be handed to 'isqrt64' — its parameter 1 is declared wider than a register, and this frontend passes each argument register as its own value rather than building the pair the ABI passes it in\");\n}\n",
-        "score": null,
-        "maxScore": null,
+        "winnerVariations": [
+          "unsigned",
+          "defsite",
+          "loop-entry",
+          "inplace"
+        ],
+        "fanSize": 364,
+        "fanVariations": {
+          "unsigned": {
+            "candidates": 364
+          },
+          "defsite": {
+            "candidates": 182
+          },
+          "derived-home": {
+            "candidates": 182
+          },
+          "flip-join": {
+            "candidates": 224
+          },
+          "inplace": {
+            "candidates": 112
+          },
+          "loop-entry": {
+            "candidates": 182
+          },
+          "site-sense": {
+            "candidates": 84
+          },
+          "argcopy": {
+            "candidates": 52
+          },
+          "livebase": {
+            "candidates": 104
+          },
+          "mulfirst": {
+            "candidates": 52
+          },
+          "narrow-load": {
+            "candidates": 140
+          },
+          "ptr-field": {
+            "candidates": 52
+          },
+          "regionbase": {
+            "candidates": 52
+          },
+          "sinkinit": {
+            "candidates": 52
+          },
+          "unmerge": {
+            "candidates": 84
+          }
+        },
+        "rankSeconds": 7.67,
+        "symbolsUsed": [
+          {
+            "name": "getCurrentAllocation",
+            "shape": "code"
+          },
+          {
+            "name": "isqrt64",
+            "shape": "code"
+          }
+        ],
+        "outcome": "nonmatch",
+        "source": "struct Struct0 { u8 _pad0[1076]; s32 field_1076; s32 field_1080; s32 field_1084; u8 _pad1[1684]; s32 field_2772; s32 field_2776; s32 field_2780; s32 field_2784; u8 _pad2[160]; s32 field_2948; s32 field_2952; u8 _pad3[44]; u8 field_3000; };\nstruct Struct1 { u8 _pad0[1076]; s32 field_1076; s32 field_1080; s32 field_1084; u8 _pad1[1696]; s32 field_2784; u8 _pad2[160]; s32 field_2948; s32 field_2952; u8 _pad3[44]; u8 field_3000; };\nvoid func_8005AB58_5B758(struct Struct0 *a0) {\n    u8 *v0;\n    s32 *v2;\n    s32 v3;\n    s32 v4;\n    s32 v5;\n    s32 v6;\n    s32 v7;\n    s32 v8;\n    s32 v9;\n    s32 v10;\n    s32 v11;\n    s32 v12;\n    s32 v13;\n    s32 v14;\n    s32 v15;\n    s32 v16;\n    s32 v17;\n    s32 v18;\n    s32 v19;\n    s32 v20;\n    s32 v21;\n    s64 v22;\n    s32 v23;\n    s64 v24;\n    s32 v25;\n    s32 v1;\n    u8 sp16[48];\n    v0 = getCurrentAllocation();\n    ((s32 *)sp16)[5] = (s32)v0;\n    v1 = 0;\n    if (v0[94] > 0) {\n        ((s32 *)sp16)[9] = 0;\n        do {\n            v2 = (s32 *)((s32 *)sp16)[5];\n            v3 = ((s32 *)sp16)[9];\n            v4 = v2[4];\n            if (a0->field_3000 != ((struct Struct1 *)(v4 + v3))->field_3000 && (a0->field_2952 & 0x10) == 0 && (((struct Struct1 *)(v4 + v3))->field_2952 & 0x10) == 0) {\n                memcpy(sp16, v4 + v3 + 2772, 12);\n                v5 = *(s32 *)sp16;\n                v6 = ((struct Struct1 *)(v4 + v3))->field_1076;\n                v7 = ((s32 *)sp16)[1];\n                *(s32 *)sp16 = v5 + v6;\n                v8 = ((struct Struct1 *)(v4 + v3))->field_1080;\n                v9 = ((s32 *)sp16)[2];\n                ((s32 *)sp16)[1] = v7 + v8;\n                v10 = ((struct Struct1 *)(v4 + v3))->field_1084;\n                ((s32 *)sp16)[2] = v9 + v10;\n                v11 = a0->field_1076;\n                v12 = a0->field_2772;\n                *(s32 *)sp16 = v5 + v6 - (v11 + v12);\n                v13 = a0->field_1080;\n                v14 = a0->field_2776;\n                ((s32 *)sp16)[1] = v7 + v8 - (v13 + v14);\n                v15 = a0->field_1084;\n                v16 = a0->field_2780;\n                ((s32 *)sp16)[2] = v9 + v10 - (v15 + v16);\n                v17 = ((struct Struct1 *)(v4 + v3))->field_2784;\n                v18 = a0->field_2784;\n                if (-(v17 + v18) < v5 + v6 - (v11 + v12) && v5 + v6 - (v11 + v12) < v17 + v18 && -(v17 + v18) < v7 + v8 - (v13 + v14) && v7 + v8 - (v13 + v14) < v17 + v18 && -(v17 + v18) < v9 + v10 - (v15 + v16) && v9 + v10 - (v15 + v16) < v17 + v18) {\n                    ((s32 *)sp16)[10] = (s32)((s64)(v7 + v8 - (v13 + v14)) * (s64)(v7 + v8 - (v13 + v14)) >> 32);\n                    ((s32 *)sp16)[11] = (s32)((s64)(v7 + v8 - (v13 + v14)) * (s64)(v7 + v8 - (v13 + v14)));\n                    v19 = isqrt64((s64)(v5 + v6 - (v11 + v12)) * (s64)(v5 + v6 - (v11 + v12)) + (s64)(v7 + v8 - (v13 + v14)) * (s64)(v7 + v8 - (v13 + v14)) + (s64)(v9 + v10 - (v15 + v16)) * (s64)(v9 + v10 - (v15 + v16)));\n                    if (v19 < v17 + v18) {\n                        if (v19 == 0) v19 = 1;\n                        v20 = *(s32 *)sp16;\n                        v21 = ((s32 *)sp16)[1];\n                        v22 = (s64)v20 * (s64)(v17 + v18) / (s64)v19;\n                        v23 = ((s32 *)sp16)[2];\n                        v24 = (s64)v21 * (s64)(v17 + v18) / (s64)v19;\n                        *(s32 *)sp16 = (s32)v22 - v20;\n                        ((s32 *)sp16)[1] = (s32)v24 - v21;\n                        ((s32 *)sp16)[2] = (s32)((s64)v23 * (s64)(v17 + v18) / (s64)v19) - v23;\n                        if ((a0->field_2948 & 0x80) == 0) {\n                            if ((((struct Struct1 *)(v4 + v3))->field_2948 & 0x80) != 0) {\n                                a0->field_1076 = a0->field_1076 - ((s32)v22 - v20);\n                                a0->field_1080 = a0->field_1080 - ((s32 *)sp16)[1];\n                                a0->field_1084 = a0->field_1084 - ((s32 *)sp16)[2];\n                            } else {\n                                a0->field_1076 = a0->field_1076 - ((s32)v22 - v20) / 2;\n                                a0->field_1080 = a0->field_1080 - ((s32 *)sp16)[1] / 2;\n                                a0->field_1084 = a0->field_1084 - ((s32 *)sp16)[2] / 2;\n                            }\n                        }\n                    }\n                }\n                v2 = (s32 *)((s32 *)sp16)[5];\n                v3 = ((s32 *)sp16)[9];\n            }\n            v25 = ((u8 *)v2)[94];\n            ((s32 *)sp16)[9] = v3 + 3048;\n            v1++;\n        } while (v1 < v25);\n    }\n}\n",
+        "score": 144,
+        "maxScore": 228,
         "compileErrors": null,
+        "breakdown": {
+          "insert": 23,
+          "delete": 9,
+          "replace": 6,
+          "opMismatch": 0,
+          "argMismatch": 106
+        },
         "quality": {
           "score": 88,
-          "lines": 210,
+          "lines": 97,
           "gotos": 0,
-          "casts": 1,
-          "unkGlue": 1,
+          "casts": 39,
+          "unkGlue": 0,
           "rawMem": 0,
           "addrDeref": 0,
           "habits": {
@@ -4738,19 +4855,16 @@
             "ptrDeref0": 0,
             "decimalMasks": 0,
             "incrStmts": 0,
-            "compoundStmts": 0,
+            "compoundStmts": 6,
             "voidTail": 0,
             "elseAfterReturn": 0,
             "callNeZero": 0,
             "localGaps": 0,
             "unusedLocals": 0,
-            "placeholderParams": 0,
-            "genericCounters": 0
+            "placeholderParams": 1,
+            "genericCounters": 1
           }
-        },
-        "errorMarkers": [
-          "lift: cannot lift 'func_8005AB58_5B758': one half of a 64-bit value would be handed to 'isqrt64' — its parameter 1 is declared wider than a register, and this frontend passes each argument register as its o"
-        ]
+        }
       },
       "m2c": {
         "decompiler": "m2c",
@@ -4792,7 +4906,19 @@
           "c.i:2786: request for member `unk434' in something not a structure or union"
         ]
       },
-      "gapSize": null,
+      "gapSize": {
+        "decompiler": "asmlift",
+        "score": 144,
+        "maxScore": 228,
+        "ratio": 0.631578947368421,
+        "kinds": {
+          "insert": 23,
+          "delete": 9,
+          "replace": 6,
+          "opMismatch": 0,
+          "argMismatch": 106
+        }
+      },
       "scripts": {
         "m2c": "#!/usr/bin/env bash\n# Reproduce m2c on `func_8005AB58_5B758` — benchmark function snowboardkids2:func_8005AB58_5B758:gcc2.7.2kmc.\nset -euo pipefail\n\n# m2c checkout (https://github.com/matt-kempster/m2c); the benchmark pins commit 708d2d2:\n#   git clone https://github.com/matt-kempster/m2c && git -C m2c checkout 708d2d2cb2698f091a92492b328f73b24209f72d\nM2C_PATH='/path/to/m2c'\n# asmlift checkout — this function's context is the project's own vendored preprocessor\n# output, stored in the repo (referenced rather than embedded — it can be hundreds of KB):\nASMLIFT_PATH='/path/to/asmlift'\n\n# The benchmark's objdump→GNU-as normalization of this function's disassembly (m2c cannot\n# read raw objdump), including the jump-table/const data sections recovered from the target\n# object — the exact text the benchmark fed m2c.\ncat > in.s <<'ASM_INPUT'\nglabel func_8005AB58_5B758\n    addiu\t$sp, $sp, -104\n    sw\t$s6, 88($sp)\n    move\t$s6, $a0\n    sw\t$ra, 100($sp)\n    sw\t$s8, 96($sp)\n    sw\t$s7, 92($sp)\n    sw\t$s5, 84($sp)\n    sw\t$s4, 80($sp)\n    sw\t$s3, 76($sp)\n    sw\t$s2, 72($sp)\n    sw\t$s1, 68($sp)\n    jal\tgetCurrentAllocation\n    sw\t$s0, 64($sp)\n    sw\t$v0, 36($sp)\n    lbu\t$v0, 94($v0)\n    blez\t$v0, .L304\n    move\t$s8, $zero\n    sw\t$zero, 52($sp)\n.L48:\n    lw\t$t0, 36($sp)\n    lw\t$t1, 52($sp)\n    lw\t$v0, 16($t0)\n    lbu\t$v1, 3000($s6)\n    addu\t$s7, $v0, $t1\n    lbu\t$v0, 3000($s7)\n    beq\t$v1, $v0, .L2ec\n    nop\n    lw\t$v0, 2952($s6)\n    andi\t$v0, $v0, 0x10\n    bnez\t$v0, .L2ec\n    nop\n    lw\t$v0, 2952($s7)\n    andi\t$v0, $v0, 0x10\n    bnez\t$v0, .L2ec\n    addiu\t$a0, $sp, 16\n    addiu\t$a1, $s7, 2772\n    jal\tmemcpy\n    li\t$a2, 12\n    lw\t$a0, 16($sp)\n    lw\t$v0, 1076($s7)\n    lw\t$a1, 20($sp)\n    addu\t$a0, $a0, $v0\n    sw\t$a0, 16($sp)\n    lw\t$v0, 1080($s7)\n    lw\t$a2, 24($sp)\n    addu\t$a1, $a1, $v0\n    sw\t$a1, 20($sp)\n    lw\t$v0, 1084($s7)\n    addu\t$a2, $a2, $v0\n    sw\t$a2, 24($sp)\n    lw\t$v0, 1076($s6)\n    lw\t$v1, 2772($s6)\n    addu\t$v0, $v0, $v1\n    subu\t$a0, $a0, $v0\n    sw\t$a0, 16($sp)\n    lw\t$v0, 1080($s6)\n    lw\t$v1, 2776($s6)\n    addu\t$v0, $v0, $v1\n    subu\t$a3, $a1, $v0\n    sw\t$a3, 20($sp)\n    lw\t$v0, 1084($s6)\n    lw\t$v1, 2780($s6)\n    addu\t$v0, $v0, $v1\n    subu\t$a2, $a2, $v0\n    sw\t$a2, 24($sp)\n    lw\t$v1, 2784($s7)\n    lw\t$v0, 2784($s6)\n    addu\t$s5, $v1, $v0\n    negu\t$v1, $s5\n    slt\t$v0, $v1, $a0\n    beqz\t$v0, .L2e4\n    slt\t$v0, $a0, $s5\n    beqz\t$v0, .L2e4\n    slt\t$v0, $v1, $a3\n    beqz\t$v0, .L2e4\n    slt\t$v0, $a3, $s5\n    beqz\t$v0, .L2e4\n    slt\t$v0, $v1, $a2\n    beqz\t$v0, .L2e4\n    slt\t$v0, $a2, $s5\n    beqz\t$v0, .L2e4\n    mult\t$a0, $a0\n    mfhi\t$a0\n    mflo\t$a1\n    mult\t$a3, $a3\n    mfhi\t$t0\n    mflo\t$t1\n    mult\t$a2, $a2\n    sw\t$t0, 56($sp)\n    sw\t$t1, 60($sp)\n    addu\t$a1, $a1, $t1\n    sltu\t$a2, $a1, $t1\n    addu\t$a0, $a0, $t0\n    addu\t$a0, $a0, $a2\n    mfhi\t$v0\n    mflo\t$v1\n    addu\t$a1, $a1, $v1\n    sltu\t$a2, $a1, $v1\n    addu\t$a0, $a0, $v0\n    jal\tisqrt64\n    addu\t$a0, $a0, $a2\n    move\t$v1, $v0\n    slt\t$v0, $v1, $s5\n    beqz\t$v0, .L2e4\n    nop\n    beqzl\t$v1, .L1b8\n    li\t$v1, 1\n.L1b8:\n    lw\t$s4, 16($sp)\n    mult\t$s4, $s5\n    move\t$s1, $v1\n    sra\t$s0, $v1, 0x1f\n    lw\t$s3, 20($sp)\n    mfhi\t$a0\n    mflo\t$a1\n    move\t$a2, $s0\n    nop\n    jal\t__divdi3\n    move\t$a3, $s1\n    nop\n    mult\t$s3, $s5\n    move\t$a2, $s0\n    move\t$a3, $s1\n    lw\t$s2, 24($sp)\n    mfhi\t$a0\n    mflo\t$a1\n    jal\t__divdi3\n    subu\t$s4, $v1, $s4\n    nop\n    mult\t$s2, $s5\n    move\t$a2, $s0\n    move\t$a3, $s1\n    subu\t$s3, $v1, $s3\n    sw\t$s4, 16($sp)\n    mfhi\t$a0\n    mflo\t$a1\n    jal\t__divdi3\n    sw\t$s3, 20($sp)\n    subu\t$s2, $v1, $s2\n    sw\t$s2, 24($sp)\n    lw\t$v0, 2948($s6)\n    andi\t$v0, $v0, 0x80\n    bnez\t$v0, .L2e4\n    nop\n    lw\t$v0, 2948($s7)\n    andi\t$v0, $v0, 0x80\n    beqz\t$v0, .L298\n    srl\t$v0, $s4, 0x1f\n    lw\t$v0, 1076($s6)\n    subu\t$v0, $v0, $s4\n    sw\t$v0, 1076($s6)\n    lw\t$v0, 1080($s6)\n    lw\t$v1, 20($sp)\n    subu\t$v0, $v0, $v1\n    sw\t$v0, 1080($s6)\n    lw\t$v0, 1084($s6)\n    lw\t$v1, 24($sp)\n    subu\t$v0, $v0, $v1\n    j\t.L2e4\n    sw\t$v0, 1084($s6)\n.L298:\n    lw\t$v1, 1076($s6)\n    addu\t$v0, $s4, $v0\n    sra\t$v0, $v0, 0x1\n    subu\t$v1, $v1, $v0\n    sw\t$v1, 1076($s6)\n    lw\t$v0, 20($sp)\n    lw\t$v1, 1080($s6)\n    srl\t$a0, $v0, 0x1f\n    addu\t$v0, $v0, $a0\n    sra\t$v0, $v0, 0x1\n    subu\t$v1, $v1, $v0\n    sw\t$v1, 1080($s6)\n    lw\t$v0, 24($sp)\n    lw\t$v1, 1084($s6)\n    srl\t$a0, $v0, 0x1f\n    addu\t$v0, $v0, $a0\n    sra\t$v0, $v0, 0x1\n    subu\t$v1, $v1, $v0\n    sw\t$v1, 1084($s6)\n.L2e4:\n    lw\t$t0, 36($sp)\n    lw\t$t1, 52($sp)\n.L2ec:\n    lbu\t$v0, 94($t0)\n    addiu\t$s8, $s8, 1\n    addiu\t$t1, $t1, 3048\n    slt\t$v0, $s8, $v0\n    bnez\t$v0, .L48\n    sw\t$t1, 52($sp)\n.L304:\n    lw\t$ra, 100($sp)\n    lw\t$s8, 96($sp)\n    lw\t$s7, 92($sp)\n    lw\t$s6, 88($sp)\n    lw\t$s5, 84($sp)\n    lw\t$s4, 80($sp)\n    lw\t$s3, 76($sp)\n    lw\t$s2, 72($sp)\n    lw\t$s1, 68($sp)\n    lw\t$s0, 64($sp)\n    jr\t$ra\n    addiu\t$sp, $sp, 104\nASM_INPUT\n\n# The project context the benchmark passed via --context: the VERBATIM vendored blob — this\n# function's translation unit run through the project's own preprocessor without the function, and\n# nothing added (where that preprocessor is CodeWarrior's, every other function body is removed too,\n# because m2c reads only declarations and cannot parse CodeWarrior's inline asm). How much that is\n# varies by project (a full header tree for some, a handful of typedefs for others); the file below\n# is the exact bytes, so read it rather than this comment.\n# One line is appended: the function's own prototype, and ONLY because the project's headers do\n# not declare it and the row's asmlift `--proto` already carries the same void-ness. It is\n# derived from that field, never from the reference source.\ngunzip -kc \"$ASMLIFT_PATH/apps/benchmark/dataset/real/tu/snowboardkids2/ctx-3c0ef0b3e2c0.i.gz\" > ctx.h\ncat >> ctx.h <<'CTX_PROTO'\nvoid func_8005AB58_5B758();\nCTX_PROTO\n\nargs=(\n  --target mips-gcc-c     # ISA + compiler dialect (selects m2c's code-shape assumptions)\n  --function func_8005AB58_5B758 # the symbol to decompile from in.s\n  --context ctx.h         # the project context header written above\n  --no-cache              # bypass m2c's on-disk cache — always a fresh run\n)\npython3 \"$M2C_PATH/m2c.py\" \"${args[@]}\" in.s\n",
         "asmlift": "#!/usr/bin/env bash\n# Reproduce asmlift on `func_8005AB58_5B758` — benchmark function snowboardkids2:func_8005AB58_5B758:gcc2.7.2kmc.\nset -euo pipefail\n\n# asmlift checkout — run `pnpm install` there once, with this function's toolchain available\n# (`pnpm bench setup` fetches bench-owned toolchains + pinned project checkouts;\n# apps/benchmark/README lists the env-var overrides; .github/workflows/benchmark.yml shows a\n# complete from-scratch setup):\nASMLIFT_PATH='/path/to/asmlift'\n\n# This function's decomp project — the PINNED benchmark branch (provenance base + one\n# integration commit). Not needed to run this script (inputs are embedded/vendored); to\n# rebuild the project itself:\n#   git clone --branch asmlift-benchmark https://github.com/macabeus/snowboardkids2-decomp.git snowboardkids2-decomp\n#   make -C snowboardkids2-decomp\n#   make -C snowboardkids2-decomp asmlift-elf   # derive the symbols ELF (DWARF types-sidecar)\n# SYMBOLS: this row ran WITH the project's symbol map (names + declaration shapes derived\n# from the ELF its decomp.yaml names), vendored at apps/benchmark/dataset/real/tu/snowboardkids2/symbols.json.gz\n#   sha256 of the decompressed map JSON: c953dc4cef0e0a52f758aa4178405d9531f7308b64cb5245736a93c7e3aaef3a\n# Set PROJECT_PATH to your BUILT checkout of the project above (clone recipe in the comments);\n# step 1 then points the scoring config at the checkout's decomp.yaml (tools.asmlift.elf) —\n# the CLI loads the same map, so this run reproduces the row's named spellings. A missing\n# checkout/ELF warns and runs map-less (output may then differ from the row).\nPROJECT_PATH='/path/to/snowboardkids2-decomp'\n\n# ── Step 1: scoring inputs ───────────────────────────────────────────────────\n# Builds this function's target object (content-cached) and writes a decomp.yaml whose compile\n# command is the benchmark's own toolchain invocation — what --score-against compiles with. That\n# command carries the flags the target and every candidate compile with, and step 1 prints them:\n# the flags of this function's unit, copied from the project's build.\n# --project-root grafts the checkout's tools.asmlift.elf (the symbol map) into that decomp.yaml.\n# (progress goes to stderr so the script's stdout stays purely the decompiled source)\npnpm --dir \"$ASMLIFT_PATH\" bench target snowboardkids2:func_8005AB58_5B758:gcc2.7.2kmc --out \"$PWD\" --project-root \"$PROJECT_PATH\" 1>&2\n\n# ── Step 2: the input the benchmark fed asmlift, verbatim ────────────────────\n# The exact `objdump -d --no-show-raw-insn` text.\ncat > in.asm <<'ASM_INPUT'\n\ntarget.o:     file format elf32-tradbigmips\n\n\nDisassembly of section .text:\n\n00000000 <func_8005AB58_5B758>:\n   0:\taddiu\tsp,sp,-104\n   4:\tsw\ts6,88(sp)\n   8:\tmove\ts6,a0\n   c:\tsw\tra,100(sp)\n  10:\tsw\ts8,96(sp)\n  14:\tsw\ts7,92(sp)\n  18:\tsw\ts5,84(sp)\n  1c:\tsw\ts4,80(sp)\n  20:\tsw\ts3,76(sp)\n  24:\tsw\ts2,72(sp)\n  28:\tsw\ts1,68(sp)\n  2c:\tjal\t0 <func_8005AB58_5B758>\n  30:\tsw\ts0,64(sp)\n  34:\tsw\tv0,36(sp)\n  38:\tlbu\tv0,94(v0)\n  3c:\tblez\tv0,304 <func_8005AB58_5B758+0x304>\n  40:\tmove\ts8,zero\n  44:\tsw\tzero,52(sp)\n  48:\tlw\tt0,36(sp)\n  4c:\tlw\tt1,52(sp)\n  50:\tlw\tv0,16(t0)\n  54:\tlbu\tv1,3000(s6)\n  58:\taddu\ts7,v0,t1\n  5c:\tlbu\tv0,3000(s7)\n  60:\tbeq\tv1,v0,2ec <func_8005AB58_5B758+0x2ec>\n  64:\tnop\n  68:\tlw\tv0,2952(s6)\n  6c:\tandi\tv0,v0,0x10\n  70:\tbnez\tv0,2ec <func_8005AB58_5B758+0x2ec>\n  74:\tnop\n  78:\tlw\tv0,2952(s7)\n  7c:\tandi\tv0,v0,0x10\n  80:\tbnez\tv0,2ec <func_8005AB58_5B758+0x2ec>\n  84:\taddiu\ta0,sp,16\n  88:\taddiu\ta1,s7,2772\n  8c:\tjal\t0 <func_8005AB58_5B758>\n  90:\tli\ta2,12\n  94:\tlw\ta0,16(sp)\n  98:\tlw\tv0,1076(s7)\n  9c:\tlw\ta1,20(sp)\n  a0:\taddu\ta0,a0,v0\n  a4:\tsw\ta0,16(sp)\n  a8:\tlw\tv0,1080(s7)\n  ac:\tlw\ta2,24(sp)\n  b0:\taddu\ta1,a1,v0\n  b4:\tsw\ta1,20(sp)\n  b8:\tlw\tv0,1084(s7)\n  bc:\taddu\ta2,a2,v0\n  c0:\tsw\ta2,24(sp)\n  c4:\tlw\tv0,1076(s6)\n  c8:\tlw\tv1,2772(s6)\n  cc:\taddu\tv0,v0,v1\n  d0:\tsubu\ta0,a0,v0\n  d4:\tsw\ta0,16(sp)\n  d8:\tlw\tv0,1080(s6)\n  dc:\tlw\tv1,2776(s6)\n  e0:\taddu\tv0,v0,v1\n  e4:\tsubu\ta3,a1,v0\n  e8:\tsw\ta3,20(sp)\n  ec:\tlw\tv0,1084(s6)\n  f0:\tlw\tv1,2780(s6)\n  f4:\taddu\tv0,v0,v1\n  f8:\tsubu\ta2,a2,v0\n  fc:\tsw\ta2,24(sp)\n 100:\tlw\tv1,2784(s7)\n 104:\tlw\tv0,2784(s6)\n 108:\taddu\ts5,v1,v0\n 10c:\tnegu\tv1,s5\n 110:\tslt\tv0,v1,a0\n 114:\tbeqz\tv0,2e4 <func_8005AB58_5B758+0x2e4>\n 118:\tslt\tv0,a0,s5\n 11c:\tbeqz\tv0,2e4 <func_8005AB58_5B758+0x2e4>\n 120:\tslt\tv0,v1,a3\n 124:\tbeqz\tv0,2e4 <func_8005AB58_5B758+0x2e4>\n 128:\tslt\tv0,a3,s5\n 12c:\tbeqz\tv0,2e4 <func_8005AB58_5B758+0x2e4>\n 130:\tslt\tv0,v1,a2\n 134:\tbeqz\tv0,2e4 <func_8005AB58_5B758+0x2e4>\n 138:\tslt\tv0,a2,s5\n 13c:\tbeqz\tv0,2e4 <func_8005AB58_5B758+0x2e4>\n 140:\tmult\ta0,a0\n 144:\tmfhi\ta0\n 148:\tmflo\ta1\n\t...\n 154:\tmult\ta3,a3\n 158:\tmfhi\tt0\n 15c:\tmflo\tt1\n\t...\n 168:\tmult\ta2,a2\n 16c:\tsw\tt0,56(sp)\n 170:\tsw\tt1,60(sp)\n 174:\taddu\ta1,a1,t1\n 178:\tsltu\ta2,a1,t1\n 17c:\taddu\ta0,a0,t0\n 180:\taddu\ta0,a0,a2\n 184:\tmfhi\tv0\n 188:\tmflo\tv1\n 18c:\taddu\ta1,a1,v1\n 190:\tsltu\ta2,a1,v1\n 194:\taddu\ta0,a0,v0\n 198:\tjal\t0 <func_8005AB58_5B758>\n 19c:\taddu\ta0,a0,a2\n 1a0:\tmove\tv1,v0\n 1a4:\tslt\tv0,v1,s5\n 1a8:\tbeqz\tv0,2e4 <func_8005AB58_5B758+0x2e4>\n 1ac:\tnop\n 1b0:\tbeqzl\tv1,1b8 <func_8005AB58_5B758+0x1b8>\n 1b4:\tli\tv1,1\n 1b8:\tlw\ts4,16(sp)\n 1bc:\tmult\ts4,s5\n 1c0:\tmove\ts1,v1\n 1c4:\tsra\ts0,v1,0x1f\n 1c8:\tlw\ts3,20(sp)\n 1cc:\tmfhi\ta0\n 1d0:\tmflo\ta1\n 1d4:\tmove\ta2,s0\n 1d8:\tnop\n 1dc:\tjal\t0 <func_8005AB58_5B758>\n 1e0:\tmove\ta3,s1\n 1e4:\tnop\n 1e8:\tmult\ts3,s5\n 1ec:\tmove\ta2,s0\n 1f0:\tmove\ta3,s1\n 1f4:\tlw\ts2,24(sp)\n 1f8:\tmfhi\ta0\n 1fc:\tmflo\ta1\n\t...\n 208:\tjal\t0 <func_8005AB58_5B758>\n 20c:\tsubu\ts4,v1,s4\n 210:\tnop\n 214:\tmult\ts2,s5\n 218:\tmove\ta2,s0\n 21c:\tmove\ta3,s1\n 220:\tsubu\ts3,v1,s3\n 224:\tsw\ts4,16(sp)\n 228:\tmfhi\ta0\n 22c:\tmflo\ta1\n\t...\n 238:\tjal\t0 <func_8005AB58_5B758>\n 23c:\tsw\ts3,20(sp)\n 240:\tsubu\ts2,v1,s2\n 244:\tsw\ts2,24(sp)\n 248:\tlw\tv0,2948(s6)\n 24c:\tandi\tv0,v0,0x80\n 250:\tbnez\tv0,2e4 <func_8005AB58_5B758+0x2e4>\n 254:\tnop\n 258:\tlw\tv0,2948(s7)\n 25c:\tandi\tv0,v0,0x80\n 260:\tbeqz\tv0,298 <func_8005AB58_5B758+0x298>\n 264:\tsrl\tv0,s4,0x1f\n 268:\tlw\tv0,1076(s6)\n 26c:\tsubu\tv0,v0,s4\n 270:\tsw\tv0,1076(s6)\n 274:\tlw\tv0,1080(s6)\n 278:\tlw\tv1,20(sp)\n 27c:\tsubu\tv0,v0,v1\n 280:\tsw\tv0,1080(s6)\n 284:\tlw\tv0,1084(s6)\n 288:\tlw\tv1,24(sp)\n 28c:\tsubu\tv0,v0,v1\n 290:\tj\t2e4 <func_8005AB58_5B758+0x2e4>\n 294:\tsw\tv0,1084(s6)\n 298:\tlw\tv1,1076(s6)\n 29c:\taddu\tv0,s4,v0\n 2a0:\tsra\tv0,v0,0x1\n 2a4:\tsubu\tv1,v1,v0\n 2a8:\tsw\tv1,1076(s6)\n 2ac:\tlw\tv0,20(sp)\n 2b0:\tlw\tv1,1080(s6)\n 2b4:\tsrl\ta0,v0,0x1f\n 2b8:\taddu\tv0,v0,a0\n 2bc:\tsra\tv0,v0,0x1\n 2c0:\tsubu\tv1,v1,v0\n 2c4:\tsw\tv1,1080(s6)\n 2c8:\tlw\tv0,24(sp)\n 2cc:\tlw\tv1,1084(s6)\n 2d0:\tsrl\ta0,v0,0x1f\n 2d4:\taddu\tv0,v0,a0\n 2d8:\tsra\tv0,v0,0x1\n 2dc:\tsubu\tv1,v1,v0\n 2e0:\tsw\tv1,1084(s6)\n 2e4:\tlw\tt0,36(sp)\n 2e8:\tlw\tt1,52(sp)\n 2ec:\tlbu\tv0,94(t0)\n 2f0:\taddiu\ts8,s8,1\n 2f4:\taddiu\tt1,t1,3048\n 2f8:\tslt\tv0,s8,v0\n 2fc:\tbnez\tv0,48 <func_8005AB58_5B758+0x48>\n 300:\tsw\tt1,52(sp)\n 304:\tlw\tra,100(sp)\n 308:\tlw\ts8,96(sp)\n 30c:\tlw\ts7,92(sp)\n 310:\tlw\ts6,88(sp)\n 314:\tlw\ts5,84(sp)\n 318:\tlw\ts4,80(sp)\n 31c:\tlw\ts3,76(sp)\n 320:\tlw\ts2,72(sp)\n 324:\tlw\ts1,68(sp)\n 328:\tlw\ts0,64(sp)\n 32c:\tjr\tra\n 330:\taddiu\tsp,sp,104\n\t...\nASM_INPUT\n\n# The target object's objdump -s -r -t dump — the data sections (jump tables, anonymous\n# constants) the text-only disassembly lacks; the benchmark recovered them from the object.\ncat > dump.txt <<'DUMP_INPUT'\n\ntarget.o:     file format elf32-tradbigmips\n\nSYMBOL TABLE:\n00000000 l    df *ABS*\t00000000 /tmp/bench-real-gcc-a00f86465f9632e2/u.i\n00000000 l     O .text\t00000000 gcc2_compiled.\n00000000 l    d  .text\t00000000 .text\n00000000 l    d  .data\t00000000 .data\n00000000 l    d  .bss\t00000000 .bss\n00000000 l    d  .reginfo\t00000000 .reginfo\n00000000 l    d  .note\t00000000 .note\n00000000 l    d  .comment\t00000000 .comment\n00000000         *UND*\t00000000 __divdi3\n00000000 g     F .text\t00000334 func_8005AB58_5B758\n00000000         *UND*\t00000000 getCurrentAllocation\n00000000         *UND*\t00000000 memcpy\n00000000         *UND*\t00000000 isqrt64\n\n\nRELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n0000002c R_MIPS_26         getCurrentAllocation\n0000008c R_MIPS_26         memcpy\n00000198 R_MIPS_26         isqrt64\n000001dc R_MIPS_26         __divdi3\n00000208 R_MIPS_26         __divdi3\n00000238 R_MIPS_26         __divdi3\n00000290 R_MIPS_26         .text\n\n\nContents of section .text:\n 0000 27bdff98 afb60058 0080b021 afbf0064  '......X...!...d\n 0010 afbe0060 afb7005c afb50054 afb40050  ...`...\\...T...P\n 0020 afb3004c afb20048 afb10044 0c000000  ...L...H...D....\n 0030 afb00040 afa20024 9042005e 184000b1  ...@...$.B.^.@..\n 0040 0000f021 afa00034 8fa80024 8fa90034  ...!...4...$...4\n 0050 8d020010 92c30bb8 0049b821 92e20bb8  .........I.!....\n 0060 106200a2 00000000 8ec20b88 30420010  .b..........0B..\n 0070 1440009e 00000000 8ee20b88 30420010  .@..........0B..\n 0080 1440009a 27a40010 26e50ad4 0c000000  .@..'...&.......\n 0090 2406000c 8fa40010 8ee20434 8fa50014  $..........4....\n 00a0 00822021 afa40010 8ee20438 8fa60018  .. !.......8....\n 00b0 00a22821 afa50014 8ee2043c 00c23021  ..(!.......<..0!\n 00c0 afa60018 8ec20434 8ec30ad4 00431021  .......4.....C.!\n 00d0 00822023 afa40010 8ec20438 8ec30ad8  .. #.......8....\n 00e0 00431021 00a23823 afa70014 8ec2043c  .C.!..8#.......<\n 00f0 8ec30adc 00431021 00c23023 afa60018  .....C.!..0#....\n 0100 8ee30ae0 8ec20ae0 0062a821 00151823  .........b.!...#\n 0110 0064102a 10400073 0095102a 10400071  .d.*.@.s...*.@.q\n 0120 0067102a 1040006f 00f5102a 1040006d  .g.*.@.o...*.@.m\n 0130 0066102a 1040006b 00d5102a 10400069  .f.*.@.k...*.@.i\n 0140 00840018 00002010 00002812 00000000  ...... ...(.....\n 0150 00000000 00e70018 00004010 00004812  ..........@...H.\n 0160 00000000 00000000 00c60018 afa80038  ...............8\n 0170 afa9003c 00a92821 00a9302b 00882021  ...<..(!..0+.. !\n 0180 00862021 00001010 00001812 00a32821  .. !..........(!\n 0190 00a3302b 00822021 0c000000 00862021  ..0+.. !...... !\n 01a0 00401821 0075102a 1040004e 00000000  .@.!.u.*.@.N....\n 01b0 50600001 24030001 8fb40010 02950018  P`..$...........\n 01c0 00608821 000387c3 8fb30014 00002010  .`.!.......... .\n 01d0 00002812 02003021 00000000 0c000000  ..(...0!........\n 01e0 02203821 00000000 02750018 02003021  . 8!.....u....0!\n 01f0 02203821 8fb20018 00002010 00002812  . 8!...... ...(.\n 0200 00000000 00000000 0c000000 0074a023  .............t.#\n 0210 00000000 02550018 02003021 02203821  .....U....0!. 8!\n 0220 00739823 afb40010 00002010 00002812  .s.#...... ...(.\n 0230 00000000 00000000 0c000000 afb30014  ................\n 0240 00729023 afb20018 8ec20b84 30420080  .r.#........0B..\n 0250 14400024 00000000 8ee20b84 30420080  .@.$........0B..\n 0260 1040000d 001417c2 8ec20434 00541023  .@.........4.T.#\n 0270 aec20434 8ec20438 8fa30014 00431023  ...4...8.....C.#\n 0280 aec20438 8ec2043c 8fa30018 00431023  ...8...<.....C.#\n 0290 080000b9 aec2043c 8ec30434 02821021  .......<...4...!\n 02a0 00021043 00621823 aec30434 8fa20014  ...C.b.#...4....\n 02b0 8ec30438 000227c2 00441021 00021043  ...8..'..D.!...C\n 02c0 00621823 aec30438 8fa20018 8ec3043c  .b.#...8.......<\n 02d0 000227c2 00441021 00021043 00621823  ..'..D.!...C.b.#\n 02e0 aec3043c 8fa80024 8fa90034 9102005e  ...<...$...4...^\n 02f0 27de0001 25290be8 03c2102a 1440ff52  '...%).....*.@.R\n 0300 afa90034 8fbf0064 8fbe0060 8fb7005c  ...4...d...`...\\\n 0310 8fb60058 8fb50054 8fb40050 8fb3004c  ...X...T...P...L\n 0320 8fb20048 8fb10044 8fb00040 03e00008  ...H...D...@....\n 0330 27bd0068 00000000 00000000 00000000  '..h............\nContents of section .reginfo:\n 0000 e0ff03fc 00000000 00000000 00000000  ................\n 0010 00000000 00000000                    ........        \nContents of section .note:\n 0000 00000008 00000000 00000001 30312e30  ............01.0\n 0010 31000000                             1...            \nContents of section .comment:\n 0000 00474343 3a202847 4e552920 322e372e  .GCC: (GNU) 2.7.\n 0010 3200                                 2.\nDUMP_INPUT\n\n# The prototypes the benchmark fed asmlift: its callees' arities, void-ness and declared types.\ncat > proto.json <<'PROTO_INPUT'\n{\n  \"memcpy\": {\n    \"returns\": \"void *\",\n    \"params\": [\n      \"void *\",\n      \"const void *\",\n      \"size_t\"\n    ]\n  },\n  \"isqrt64\": {\n    \"returns\": \"s32\",\n    \"params\": [\n      \"s64\"\n    ]\n  },\n  \"getCurrentAllocation\": {\n    \"returns\": \"void *\",\n    \"params\": []\n  },\n  \"func_8005AB58_5B758\": {\n    \"returnsVoid\": true\n  }\n}\nPROTO_INPUT\n\n# The project declarations the benchmark lifted this row against (asmlift's --context): the row's\n# vendored unit context, VERBATIM. What it declares decides spellings, e.g. a member of a struct\n# array the project declares is spelled through that array. It is not always the scoring rung\n# step 1 writes as ctx.i, which can be smaller.\ngunzip -kc \"$ASMLIFT_PATH/apps/benchmark/dataset/real/tu/snowboardkids2/ctx-3c0ef0b3e2c0.i.gz\" > declarations.i\n\n# ── Step 3: decompile + benchmark-grade scoring ──────────────────────────────\n# (real tier: candidates are scored INSIDE a project context — step 1 materializes ONE rung of\n# the benchmark's scoring ladder next to target.o as ctx.i, and the generated decomp.yaml\n# concatenates it ahead of every candidate. That rung is the first one THIS ROW'S PUBLISHED SOURCE\n# compiles in — usually the vendored context, and always the first, richest rung on a row\n# asmlift declined — while the harness walks the ladder PER CANDIDATE. So this reproduces the\n# row; it does not reproduce a CHANGED asmlift, whose new candidate the frozen context may refuse\n# where the harness scores it in a context-free rung (or, on a row frozen in a context-free rung,\n# may name a project type that rung does not declare). See docs/ranked-repro.md, \"What this\n# vehicle does NOT reproduce\".)\nargs=(\n  in.asm                  # input: the disassembly text above\n  --target gcc2.7.2kmc    # frontend + target description (ISA, calling convention, compiler idioms)\n  --name func_8005AB58_5B758 # the symbol to decompile (multi-function input selects by name)\n  --asm-data dump.txt     # the data sections above (jump-table/const recovery)\n  --proto proto.json      # the prototype hints above (callee arities / void-ness)\n  --config decomp.yaml    # the compile command from step 1\n  --context declarations.i # the project declarations above\n  --score-against target.o # rank the candidates, objdiff-score each; exit 0 only on byte-exact\n)\n# the checkout's own asmlift bin — the BUILT bundle, not the repo's TypeScript sources run\n# through a loader. That build output is gitignored, so a fresh clone's first `pnpm install`\n# cannot create this link (it warns `Failed to create bin … ENOENT` and skips it): run\n# `pnpm --filter @asmlift/cli build` in the checkout, then `pnpm install` again.\n\"$ASMLIFT_PATH/node_modules/.bin/asmlift\" \"${args[@]}\"\n"
@@ -4902,17 +5028,97 @@
       "asmlift": {
         "decompiler": "asmlift",
         "symbolMap": true,
-        "outcome": "declined",
-        "source": "/* asmlift could not decompile 'func_8005AE8C_5BA8C' — lift: cannot lift 'func_8005AE8C_5BA8C': one half of a 64-bit value would be handed to 'isqrt64' — its parameter 1 is declared wider than a register, and this frontend passes each argument register as its own value rather than building the pair the ABI passes it in */\n/* original assembly: */\n/*   target.o:     file format elf32-tradbigmips */\n/*   Disassembly of section .text: */\n/*   00000000 <func_8005AE8C_5BA8C>: */\n/*      0:\taddiu\tsp,sp,-96 */\n/*      4:\tsw\ts6,80(sp) */\n/*      8:\tmove\ts6,a0 */\n/*      c:\tsw\tra,92(sp) */\n/*     10:\tsw\ts8,88(sp) */\n/*     14:\tsw\ts7,84(sp) */\n/*     18:\tsw\ts5,76(sp) */\n/*     1c:\tsw\ts4,72(sp) */\n/*     20:\tsw\ts3,68(sp) */\n/*     24:\tsw\ts2,64(sp) */\n/*     28:\tsw\ts1,60(sp) */\n/*     2c:\tjal\t0 <func_8005AE8C_5BA8C> */\n/*     30:\tsw\ts0,56(sp) */\n/*     34:\tlw\ta0,16(v0) */\n/*     38:\tlbu\tv1,3000(s6) */\n/*     3c:\tlbu\tv0,6048(a0) */\n/*     40:\tbeq\tv1,v0,390 <func_8005AE8C_5BA8C+0x390> */\n/*     44:\taddiu\ts7,a0,3048 */\n/*     48:\tlw\tv0,2952(s6) */\n/*     4c:\tandi\tv0,v0,0x10 */\n/*     50:\tbnez\tv0,390 <func_8005AE8C_5BA8C+0x390> */\n/*     54:\tnop */\n/*     58:\tlw\tv0,6000(a0) */\n/*     5c:\tandi\tv0,v0,0x10 */\n/*     60:\tbnez\tv0,390 <func_8005AE8C_5BA8C+0x390> */\n/*     64:\tnop */\n/*     68:\tlb\tv0,6044(a0) */\n/*     6c:\tblez\tv0,390 <func_8005AE8C_5BA8C+0x390> */\n/*     70:\tmove\ts8,zero */\n/*     74:\tsw\ts7,44(sp) */\n/*     78:\tlw\tt0,44(sp) */\n/*     7c:\taddiu\ta0,sp,16 */\n/*     80:\tli\ta2,12 */\n/*     84:\tjal\t0 <func_8005AE8C_5BA8C> */\n/*     88:\taddiu\ta1,t0,2788 */\n/*     8c:\tlw\ta0,16(sp) */\n/*     90:\tlw\tv0,1076(s7) */\n/*     94:\tlw\ta1,20(sp) */\n/*     98:\taddu\ta0,a0,v0 */\n/*     9c:\tsw\ta0,16(sp) */\n/*     a0:\tlw\tv0,1080(s7) */\n/*     a4:\tlw\ta2,24(sp) */\n/*     a8:\taddu\ta1,a1,v0 */\n/*     ac:\tsw\ta1,20(sp) */\n/*     b0:\tlw\tv0,1084(s7) */\n/*     b4:\taddu\ta2,a2,v0 */\n/*     b8:\tsw\ta2,24(sp) */\n/*     bc:\tlw\tv0,1076(s6) */\n/*     c0:\tlw\tv1,2772(s6) */\n/*     c4:\taddu\tv0,v0,v1 */\n/*     c8:\tsubu\ta0,a0,v0 */\n/*     cc:\tsw\ta0,16(sp) */\n/*     d0:\tlw\tv0,1080(s6) */\n/*     d4:\tlw\tv1,2776(s6) */\n/*     d8:\taddu\tv0,v0,v1 */\n/*     dc:\tsubu\ta3,a1,v0 */\n/*     e0:\tsw\ta3,20(sp) */\n/*     e4:\tlw\tv0,1084(s6) */\n/*     e8:\tlw\tv1,2780(s6) */\n/*     ec:\taddu\tv0,v0,v1 */\n/*     f0:\tsubu\ta2,a2,v0 */\n/*     f4:\tsll\tv0,s8,0x2 */\n/*     f8:\taddu\tv0,v0,s7 */\n/*     fc:\tsw\ta2,24(sp) */\n/*    100:\tlw\tv1,2860(v0) */\n/*    104:\tlw\tv0,2784(s6) */\n/*    108:\taddu\ts5,v1,v0 */\n/*    10c:\tnegu\tv1,s5 */\n/*    110:\tslt\tv0,v1,a0 */\n/*    114:\tbeqz\tv0,374 <func_8005AE8C_5BA8C+0x374> */\n/*    118:\tslt\tv0,a0,s5 */\n/*    11c:\tbeqz\tv0,374 <func_8005AE8C_5BA8C+0x374> */\n/*    120:\tslt\tv0,v1,a3 */\n/*    124:\tbeqz\tv0,374 <func_8005AE8C_5BA8C+0x374> */\n/*    128:\tslt\tv0,a3,s5 */\n/*    12c:\tbeqz\tv0,374 <func_8005AE8C_5BA8C+0x374> */\n/*    130:\tslt\tv0,v1,a2 */\n/*    134:\tbeqz\tv0,374 <func_8005AE8C_5BA8C+0x374> */\n/*    138:\tslt\tv0,a2,s5 */\n/*    13c:\tbeqz\tv0,374 <func_8005AE8C_5BA8C+0x374> */\n/*    140:\tmult\ta0,a0 */\n/*    144:\tmfhi\ta0 */\n/*    148:\tmflo\ta1 */\n/*   \t... */\n/*    154:\tmult\ta3,a3 */\n/*    158:\tmfhi\tt0 */\n/*    15c:\tmflo\tt1 */\n/*   \t... */\n/*    168:\tmult\ta2,a2 */\n/*    16c:\tsw\tt0,48(sp) */\n/*    170:\tsw\tt1,52(sp) */\n/*    174:\taddu\ta1,a1,t1 */\n/*    178:\tsltu\ta2,a1,t1 */\n/*    17c:\taddu\ta0,a0,t0 */\n/*    180:\taddu\ta0,a0,a2 */\n/*    184:\tmfhi\tv0 */\n/*    188:\tmflo\tv1 */\n/*    18c:\taddu\ta1,a1,v1 */\n/*    190:\tsltu\ta2,a1,v1 */\n/*    194:\taddu\ta0,a0,v0 */\n/*    198:\tjal\t0 <func_8005AE8C_5BA8C> */\n/*    19c:\taddu\ta0,a0,a2 */\n/*    1a0:\tmove\ts2,v0 */\n/*    1a4:\tslt\tv0,s2,s5 */\n/*    1a8:\tbeqz\tv0,374 <func_8005AE8C_5BA8C+0x374> */\n/*    1ac:\tli\tv0,1 */\n/*    1b0:\tlbu\tv1,3033(s7) */\n/*    1b4:\tbne\tv1,v0,1e0 <func_8005AE8C_5BA8C+0x1e0> */\n/*    1b8:\tli\tv0,3 */\n/*    1bc:\tlw\tv0,2948(s7) */\n/*    1c0:\tlui\tt0,0x4 */\n/*    1c4:\tand\tv0,v0,t0 */\n/*    1c8:\tbeqz\tv0,1dc <func_8005AE8C_5BA8C+0x1dc> */\n/*    1cc:\taddiu\tv0,s8,-4 */\n/*    1d0:\tsltiu\tv0,v0,2 */\n/*    1d4:\tbnez\tv0,204 <func_8005AE8C_5BA8C+0x204> */\n/*    1d8:\tnop */\n/*    1dc:\tli\tv0,3 */\n/*    1e0:\tbne\tv1,v0,214 <func_8005AE8C_5BA8C+0x214> */\n/*    1e4:\tlui\tt1,0x4 */\n/*    1e8:\tlw\tv0,2948(s7) */\n/*    1ec:\tand\tv0,v0,t1 */\n/*    1f0:\tbeqz\tv0,214 <func_8005AE8C_5BA8C+0x214> */\n/*    1f4:\taddiu\tv0,s8,-1 */\n/*    1f8:\tsltiu\tv0,v0,2 */\n/*    1fc:\tbeqz\tv0,214 <func_8005AE8C_5BA8C+0x214> */\n/*    200:\tnop */\n/*    204:\tjal\t0 <func_8005AE8C_5BA8C> */\n/*    208:\tmove\ta0,s6 */\n/*    20c:\tj\t374 <func_8005AE8C_5BA8C+0x374> */\n/*    210:\tnop */\n/*    214:\tbeqzl\ts2,21c <func_8005AE8C_5BA8C+0x21c> */\n/*    218:\tli\ts2,1 */\n/*    21c:\tlw\ts4,16(sp) */\n/*    220:\tmult\ts4,s5 */\n/*    224:\tmove\ts1,s2 */\n/*    228:\tsra\ts0,s2,0x1f */\n/*    22c:\tlw\ts3,20(sp) */\n/*    230:\tmfhi\ta0 */\n/*    234:\tmflo\ta1 */\n/*    238:\tmove\ta2,s0 */\n/*    23c:\tnop */\n/*    240:\tjal\t0 <func_8005AE8C_5BA8C> */\n/*    244:\tmove\ta3,s1 */\n/*    248:\tnop */\n/*    24c:\tmult\ts3,s5 */\n/*    250:\tmove\ta2,s0 */\n/*    254:\tmove\ta3,s1 */\n/*    258:\tlw\ts2,24(sp) */\n/*    25c:\tmfhi\ta0 */\n/*    260:\tmflo\ta1 */\n/*   \t... */\n/*    26c:\tjal\t0 <func_8005AE8C_5BA8C> */\n/*    270:\tsubu\ts4,v1,s4 */\n/*    274:\tnop */\n/*    278:\tmult\ts2,s5 */\n/*    27c:\tmove\ta2,s0 */\n/*    280:\tmove\ta3,s1 */\n/*    284:\tsubu\ts3,v1,s3 */\n/*    288:\tsw\ts4,16(sp) */\n/*    28c:\tmfhi\ta0 */\n/*    290:\tmflo\ta1 */\n/*   \t... */\n/*    29c:\tjal\t0 <func_8005AE8C_5BA8C> */\n/*    2a0:\tsw\ts3,20(sp) */\n/*    2a4:\tsubu\ts2,v1,s2 */\n/*    2a8:\tsw\ts2,24(sp) */\n/*    2ac:\tlw\tv0,1076(s6) */\n/*    2b0:\tsubu\tv0,v0,s4 */\n/*    2b4:\tsw\tv0,1076(s6) */\n/*    2b8:\tlw\tv0,1080(s6) */\n/*    2bc:\tlw\tv1,20(sp) */\n/*    2c0:\tsubu\tv0,v0,v1 */\n/*    2c4:\tsw\tv0,1080(s6) */\n/*    2c8:\tlw\tv0,1084(s6) */\n/*    2cc:\tlw\tv1,24(sp) */\n/*    2d0:\tsubu\tv0,v0,v1 */\n/*    2d4:\tsw\tv0,1084(s6) */\n/*    2d8:\tlbu\tv0,3033(s7) */\n/*    2dc:\tsltiu\tv1,s8,1 */\n/*    2e0:\txori\tv0,v0,0x2 */\n/*    2e4:\tsltiu\tv0,v0,1 */\n/*    2e8:\tand\tv0,v0,v1 */\n/*    2ec:\tbeqz\tv0,374 <func_8005AE8C_5BA8C+0x374> */\n/*    2f0:\tnop */\n/*    2f4:\tlw\tv0,16(sp) */\n/*    2f8:\tmult\tv0,v0 */\n/*    2fc:\tlw\tv0,24(sp) */\n/*    300:\tmfhi\ta0 */\n/*    304:\tmflo\ta1 */\n/*   \t... */\n/*    310:\tmult\tv0,v0 */\n/*    314:\tmfhi\tt0 */\n/*    318:\tmflo\tt1 */\n/*    31c:\tsw\tt0,48(sp) */\n/*    320:\tsw\tt1,52(sp) */\n/*    324:\taddu\ta1,a1,t1 */\n/*    328:\tsltu\tv0,a1,t1 */\n/*    32c:\taddu\ta0,a0,t0 */\n/*    330:\tjal\t0 <func_8005AE8C_5BA8C> */\n/*    334:\taddu\ta0,a0,v0 */\n/*    338:\tmove\ts2,v0 */\n/*    33c:\tlui\tv0,0x3 */\n/*    340:\tslt\tv0,v0,s2 */\n/*    344:\tbeqz\tv0,374 <func_8005AE8C_5BA8C+0x374> */\n/*    348:\tnop */\n/*    34c:\tlw\ta0,1076(s7) */\n/*    350:\tlw\ta1,1084(s7) */\n/*    354:\tlw\ta2,1076(s6) */\n/*    358:\tjal\t0 <func_8005AE8C_5BA8C> */\n/*    35c:\tlw\ta3,1084(s6) */\n/*    360:\tmove\ta0,s6 */\n/*    364:\tsll\tv0,v0,0x10 */\n/*    368:\tsra\ta1,v0,0x10 */\n/*    36c:\tjal\t0 <func_8005AE8C_5BA8C> */\n/*    370:\tmove\ta2,s2 */\n/*    374:\tlw\tt0,44(sp) */\n/*    378:\tlb\tv0,2996(s7) */\n/*    37c:\taddiu\ts8,s8,1 */\n/*    380:\taddiu\tt0,t0,12 */\n/*    384:\tslt\tv0,s8,v0 */\n/*    388:\tbnez\tv0,78 <func_8005AE8C_5BA8C+0x78> */\n/*    38c:\tsw\tt0,44(sp) */\n/*    390:\tlw\tra,92(sp) */\n/*    394:\tlw\ts8,88(sp) */\n/*    398:\tlw\ts7,84(sp) */\n/*    39c:\tlw\ts6,80(sp) */\n/*    3a0:\tlw\ts5,76(sp) */\n/*    3a4:\tlw\ts4,72(sp) */\n/*    3a8:\tlw\ts3,68(sp) */\n/*    3ac:\tlw\ts2,64(sp) */\n/*    3b0:\tlw\ts1,60(sp) */\n/*    3b4:\tlw\ts0,56(sp) */\n/*    3b8:\tjr\tra */\n/*    3bc:\taddiu\tsp,sp,96 */\nvoid func_8005AE8C_5BA8C(void) {\n    ASMLIFT_ERROR(\"could not decompile (lift): cannot lift 'func_8005AE8C_5BA8C': one half of a 64-bit value would be handed to 'isqrt64' — its parameter 1 is declared wider than a register, and this frontend passes each argument register as its own value rather than building the pair the ABI passes it in\");\n}\n",
-        "score": null,
-        "maxScore": null,
+        "winnerVariations": [
+          "unsigned",
+          "signed-cmp",
+          "site-sense",
+          "callsplit",
+          "narrow-read"
+        ],
+        "fanSize": 640,
+        "fanVariations": {
+          "unsigned": {
+            "candidates": 640
+          },
+          "defsite": {
+            "candidates": 320
+          },
+          "expr-home": {
+            "candidates": 320
+          },
+          "flip-join": {
+            "candidates": 320
+          },
+          "loop-entry": {
+            "candidates": 320
+          },
+          "signed-cmp": {
+            "candidates": 320
+          },
+          "site-sense": {
+            "candidates": 320
+          },
+          "argcopy": {
+            "candidates": 128
+          },
+          "callsplit": {
+            "candidates": 128
+          },
+          "livebase": {
+            "candidates": 128
+          },
+          "mulfirst": {
+            "candidates": 64
+          },
+          "narrow-load": {
+            "candidates": 320
+          },
+          "narrow-read": {
+            "candidates": 64
+          },
+          "ptr-field": {
+            "candidates": 64
+          },
+          "regionbase": {
+            "candidates": 64
+          },
+          "sinkinit": {
+            "candidates": 64
+          }
+        },
+        "rankSeconds": 10.5,
+        "symbolsUsed": [
+          {
+            "name": "func_8006D21C_6DE1C",
+            "shape": "code"
+          },
+          {
+            "name": "getCurrentAllocation",
+            "shape": "code"
+          },
+          {
+            "name": "isqrt64",
+            "shape": "code"
+          }
+        ],
+        "outcome": "nonmatch",
+        "source": "struct Struct0 { u8 _pad0[1076]; s32 field_1076; s32 field_1080; s32 field_1084; u8 _pad1[1684]; s32 field_2772; s32 field_2776; s32 field_2780; s32 field_2784; u8 _pad2[164]; s32 field_2952; u8 _pad3[44]; u8 field_3000; };\nstruct Struct1 { u8 _pad0[6000]; s32 field_6000; u8 _pad1[40]; s8 field_6044; u8 _pad2[3]; u8 field_6048; };\nstruct Struct2 { u8 _pad0[1076]; s32 field_1076; s32 field_1080; s32 field_1084; u8 _pad1[1860]; s32 field_2948; u8 _pad2[44]; s8 field_2996; u8 _pad3[36]; u8 field_3033; };\nvoid func_8005AE8C_5BA8C(struct Struct0 *a0) {\n    s32 *v0;\n    struct Struct1 *v1;\n    s32 v2;\n    s32 v3;\n    s32 v4;\n    s32 v5;\n    s32 v6;\n    s32 v7;\n    s32 v8;\n    s32 v9;\n    s32 v10;\n    s32 v11;\n    s32 v12;\n    s32 v13;\n    s32 v14;\n    s32 v15;\n    s32 v16;\n    s32 v18;\n    s32 v19;\n    s64 v20;\n    s32 v21;\n    s64 v22;\n    s32 v23;\n    s32 v24;\n    s32 v25;\n    s32 v28;\n    u32 i;\n    s32 v17;\n    u8 sp16[40];\n    s16 v26;\n    s16 v27;\n    v0 = getCurrentAllocation();\n    v1 = (struct Struct1 *)v0[4];\n    if (a0->field_3000 != v1->field_6048 && (a0->field_2952 & 0x10) == 0 && (v1->field_6000 & 0x10) == 0) {\n        if (v1->field_6044 > 0) {\n            ((s32 *)sp16)[7] = (s32)((u8 *)v1 + 3048);\n            i = 0;\n            do {\n                memcpy(sp16, ((s32 *)sp16)[7] + 2788, 12);\n                v2 = *(s32 *)sp16;\n                v3 = ((struct Struct2 *)((u8 *)v1 + 3048))->field_1076;\n                v4 = ((s32 *)sp16)[1];\n                *(s32 *)sp16 = v2 + v3;\n                v5 = ((struct Struct2 *)((u8 *)v1 + 3048))->field_1080;\n                v6 = ((s32 *)sp16)[2];\n                ((s32 *)sp16)[1] = v4 + v5;\n                v7 = ((struct Struct2 *)((u8 *)v1 + 3048))->field_1084;\n                ((s32 *)sp16)[2] = v6 + v7;\n                v8 = a0->field_1076;\n                v9 = a0->field_2772;\n                *(s32 *)sp16 = v2 + v3 - (v8 + v9);\n                v10 = a0->field_1080;\n                v11 = a0->field_2776;\n                ((s32 *)sp16)[1] = v4 + v5 - (v10 + v11);\n                v12 = a0->field_1084;\n                v13 = a0->field_2780;\n                ((s32 *)sp16)[2] = v6 + v7 - (v12 + v13);\n                v14 = ((s32 *)((i << 2) + ((u8 *)v1 + 3048)))[715];\n                v15 = a0->field_2784;\n                if (-(v14 + v15) < v2 + v3 - (v8 + v9) && v2 + v3 - (v8 + v9) < v14 + v15 && -(v14 + v15) < v4 + v5 - (v10 + v11) && v4 + v5 - (v10 + v11) < v14 + v15 && -(v14 + v15) < v6 + v7 - (v12 + v13) && v6 + v7 - (v12 + v13) < v14 + v15) {\n                    ((s32 *)sp16)[8] = (s32)((s64)(v4 + v5 - (v10 + v11)) * (s64)(v4 + v5 - (v10 + v11)) >> 32);\n                    ((s32 *)sp16)[9] = (s32)((s64)(v4 + v5 - (v10 + v11)) * (s64)(v4 + v5 - (v10 + v11)));\n                    v16 = isqrt64((s64)(v2 + v3 - (v8 + v9)) * (s64)(v2 + v3 - (v8 + v9)) + (s64)(v4 + v5 - (v10 + v11)) * (s64)(v4 + v5 - (v10 + v11)) + (s64)(v6 + v7 - (v12 + v13)) * (s64)(v6 + v7 - (v12 + v13)));\n                    if (v16 < v14 + v15) {\n                        if (((struct Struct2 *)((u8 *)v1 + 3048))->field_3033 == 1) {\n                            if ((((struct Struct2 *)((u8 *)v1 + 3048))->field_2948 & 0x40000) == 0 || i + -4 >= 2) {\n                                v17 = 3;\n                                if (((struct Struct2 *)((u8 *)v1 + 3048))->field_3033 == v17 && (((struct Struct2 *)((u8 *)v1 + 3048))->field_2948 & 0x40000) != 0 && i + -1 < 2) {\n                                    func_80058B30_59730(a0);\n                                } else {\n                                    if (v16 == 0) v16 = 1;\n                                    v18 = *(s32 *)sp16;\n                                    v19 = ((s32 *)sp16)[1];\n                                    v20 = (s64)v18 * (s64)(v14 + v15) / (s64)v16;\n                                    v21 = ((s32 *)sp16)[2];\n                                    v22 = (s64)v19 * (s64)(v14 + v15) / (s64)v16;\n                                    *(s32 *)sp16 = (s32)v20 - v18;\n                                    ((s32 *)sp16)[1] = (s32)v22 - v19;\n                                    ((s32 *)sp16)[2] = (s32)((s64)v21 * (s64)(v14 + v15) / (s64)v16) - v21;\n                                    a0->field_1076 = a0->field_1076 - ((s32)v20 - v18);\n                                    a0->field_1080 = a0->field_1080 - ((s32 *)sp16)[1];\n                                    a0->field_1084 = a0->field_1084 - ((s32 *)sp16)[2];\n                                    if (((((struct Struct2 *)((u8 *)v1 + 3048))->field_3033 ^ 2) < 1 & i < 1) != 0) {\n                                        v23 = *(s32 *)sp16;\n                                        v24 = ((s32 *)sp16)[2];\n                                        ((s32 *)sp16)[8] = (s32)((s64)v24 * (s64)v24 >> 32);\n                                        ((s32 *)sp16)[9] = (s32)((s64)v24 * (s64)v24);\n                                        v25 = isqrt64((s64)v23 * (s64)v23 + (s64)v24 * (s64)v24);\n                                        if (196608 < v25) {\n                                            v26 = func_8006D21C_6DE1C(((struct Struct2 *)((u8 *)v1 + 3048))->field_1076, ((struct Struct2 *)((u8 *)v1 + 3048))->field_1084, a0->field_1076, a0->field_1084);\n                                            func_80058950_59550(a0, v26, v25);\n                                        }\n                                    }\n                                }\n                            } else {\n                                func_80058B30_59730(a0);\n                            }\n                        } else {\n                            v17 = 3;\n                            if (((struct Struct2 *)((u8 *)v1 + 3048))->field_3033 == v17 && (((struct Struct2 *)((u8 *)v1 + 3048))->field_2948 & 0x40000) != 0 && i + -1 < 2) {\n                                func_80058B30_59730(a0);\n                            } else {\n                                if (v16 == 0) v16 = 1;\n                                v18 = *(s32 *)sp16;\n                                v19 = ((s32 *)sp16)[1];\n                                v20 = (s64)v18 * (s64)(v14 + v15) / (s64)v16;\n                                v21 = ((s32 *)sp16)[2];\n                                v22 = (s64)v19 * (s64)(v14 + v15) / (s64)v16;\n                                *(s32 *)sp16 = (s32)v20 - v18;\n                                ((s32 *)sp16)[1] = (s32)v22 - v19;\n                                ((s32 *)sp16)[2] = (s32)((s64)v21 * (s64)(v14 + v15) / (s64)v16) - v21;\n                                a0->field_1076 = a0->field_1076 - ((s32)v20 - v18);\n                                a0->field_1080 = a0->field_1080 - ((s32 *)sp16)[1];\n                                a0->field_1084 = a0->field_1084 - ((s32 *)sp16)[2];\n                                if (((((struct Struct2 *)((u8 *)v1 + 3048))->field_3033 ^ 2) < 1 & i < 1) != 0) {\n                                    v23 = *(s32 *)sp16;\n                                    v24 = ((s32 *)sp16)[2];\n                                    ((s32 *)sp16)[8] = (s32)((s64)v24 * (s64)v24 >> 32);\n                                    ((s32 *)sp16)[9] = (s32)((s64)v24 * (s64)v24);\n                                    v25 = isqrt64((s64)v23 * (s64)v23 + (s64)v24 * (s64)v24);\n                                    if (196608 < v25) {\n                                        v27 = func_8006D21C_6DE1C(((struct Struct2 *)((u8 *)v1 + 3048))->field_1076, ((struct Struct2 *)((u8 *)v1 + 3048))->field_1084, a0->field_1076, a0->field_1084);\n                                        func_80058950_59550(a0, v27, v25);\n                                    }\n                                }\n                            }\n                        }\n                    }\n                }\n                v28 = ((struct Struct2 *)((u8 *)v1 + 3048))->field_2996;\n                ((s32 *)sp16)[7] = ((s32 *)sp16)[7] + 12;\n                i++;\n            } while ((s32)i < v28);\n        }\n    }\n}\n",
+        "score": 198,
+        "maxScore": 290,
         "compileErrors": null,
+        "breakdown": {
+          "insert": 50,
+          "delete": 13,
+          "replace": 8,
+          "opMismatch": 0,
+          "argMismatch": 127
+        },
         "quality": {
           "score": 88,
-          "lines": 243,
+          "lines": 140,
           "gotos": 0,
-          "casts": 1,
-          "unkGlue": 1,
+          "casts": 74,
+          "unkGlue": 0,
           "rawMem": 0,
           "addrDeref": 0,
           "habits": {
@@ -4922,19 +5128,16 @@
             "ptrDeref0": 0,
             "decimalMasks": 0,
             "incrStmts": 0,
-            "compoundStmts": 0,
+            "compoundStmts": 7,
             "voidTail": 0,
             "elseAfterReturn": 0,
             "callNeZero": 0,
             "localGaps": 0,
             "unusedLocals": 0,
-            "placeholderParams": 0,
-            "genericCounters": 0
+            "placeholderParams": 1,
+            "genericCounters": 1
           }
-        },
-        "errorMarkers": [
-          "lift: cannot lift 'func_8005AE8C_5BA8C': one half of a 64-bit value would be handed to 'isqrt64' — its parameter 1 is declared wider than a register, and this frontend passes each argument register as its o"
-        ]
+        }
       },
       "m2c": {
         "decompiler": "m2c",
@@ -4976,7 +5179,19 @@
           "c.i:2790: request for member `unk434' in something not a structure or union"
         ]
       },
-      "gapSize": null,
+      "gapSize": {
+        "decompiler": "asmlift",
+        "score": 198,
+        "maxScore": 290,
+        "ratio": 0.6827586206896552,
+        "kinds": {
+          "insert": 50,
+          "delete": 13,
+          "replace": 8,
+          "opMismatch": 0,
+          "argMismatch": 127
+        }
+      },
       "scripts": {
         "m2c": "#!/usr/bin/env bash\n# Reproduce m2c on `func_8005AE8C_5BA8C` — benchmark function snowboardkids2:func_8005AE8C_5BA8C:gcc2.7.2kmc.\nset -euo pipefail\n\n# m2c checkout (https://github.com/matt-kempster/m2c); the benchmark pins commit 708d2d2:\n#   git clone https://github.com/matt-kempster/m2c && git -C m2c checkout 708d2d2cb2698f091a92492b328f73b24209f72d\nM2C_PATH='/path/to/m2c'\n# asmlift checkout — this function's context is the project's own vendored preprocessor\n# output, stored in the repo (referenced rather than embedded — it can be hundreds of KB):\nASMLIFT_PATH='/path/to/asmlift'\n\n# The benchmark's objdump→GNU-as normalization of this function's disassembly (m2c cannot\n# read raw objdump), including the jump-table/const data sections recovered from the target\n# object — the exact text the benchmark fed m2c.\ncat > in.s <<'ASM_INPUT'\nglabel func_8005AE8C_5BA8C\n    addiu\t$sp, $sp, -96\n    sw\t$s6, 80($sp)\n    move\t$s6, $a0\n    sw\t$ra, 92($sp)\n    sw\t$s8, 88($sp)\n    sw\t$s7, 84($sp)\n    sw\t$s5, 76($sp)\n    sw\t$s4, 72($sp)\n    sw\t$s3, 68($sp)\n    sw\t$s2, 64($sp)\n    sw\t$s1, 60($sp)\n    jal\tgetCurrentAllocation\n    sw\t$s0, 56($sp)\n    lw\t$a0, 16($v0)\n    lbu\t$v1, 3000($s6)\n    lbu\t$v0, 6048($a0)\n    beq\t$v1, $v0, .L390\n    addiu\t$s7, $a0, 3048\n    lw\t$v0, 2952($s6)\n    andi\t$v0, $v0, 0x10\n    bnez\t$v0, .L390\n    nop\n    lw\t$v0, 6000($a0)\n    andi\t$v0, $v0, 0x10\n    bnez\t$v0, .L390\n    nop\n    lb\t$v0, 6044($a0)\n    blez\t$v0, .L390\n    move\t$s8, $zero\n    sw\t$s7, 44($sp)\n.L78:\n    lw\t$t0, 44($sp)\n    addiu\t$a0, $sp, 16\n    li\t$a2, 12\n    jal\tmemcpy\n    addiu\t$a1, $t0, 2788\n    lw\t$a0, 16($sp)\n    lw\t$v0, 1076($s7)\n    lw\t$a1, 20($sp)\n    addu\t$a0, $a0, $v0\n    sw\t$a0, 16($sp)\n    lw\t$v0, 1080($s7)\n    lw\t$a2, 24($sp)\n    addu\t$a1, $a1, $v0\n    sw\t$a1, 20($sp)\n    lw\t$v0, 1084($s7)\n    addu\t$a2, $a2, $v0\n    sw\t$a2, 24($sp)\n    lw\t$v0, 1076($s6)\n    lw\t$v1, 2772($s6)\n    addu\t$v0, $v0, $v1\n    subu\t$a0, $a0, $v0\n    sw\t$a0, 16($sp)\n    lw\t$v0, 1080($s6)\n    lw\t$v1, 2776($s6)\n    addu\t$v0, $v0, $v1\n    subu\t$a3, $a1, $v0\n    sw\t$a3, 20($sp)\n    lw\t$v0, 1084($s6)\n    lw\t$v1, 2780($s6)\n    addu\t$v0, $v0, $v1\n    subu\t$a2, $a2, $v0\n    sll\t$v0, $s8, 0x2\n    addu\t$v0, $v0, $s7\n    sw\t$a2, 24($sp)\n    lw\t$v1, 2860($v0)\n    lw\t$v0, 2784($s6)\n    addu\t$s5, $v1, $v0\n    negu\t$v1, $s5\n    slt\t$v0, $v1, $a0\n    beqz\t$v0, .L374\n    slt\t$v0, $a0, $s5\n    beqz\t$v0, .L374\n    slt\t$v0, $v1, $a3\n    beqz\t$v0, .L374\n    slt\t$v0, $a3, $s5\n    beqz\t$v0, .L374\n    slt\t$v0, $v1, $a2\n    beqz\t$v0, .L374\n    slt\t$v0, $a2, $s5\n    beqz\t$v0, .L374\n    mult\t$a0, $a0\n    mfhi\t$a0\n    mflo\t$a1\n    mult\t$a3, $a3\n    mfhi\t$t0\n    mflo\t$t1\n    mult\t$a2, $a2\n    sw\t$t0, 48($sp)\n    sw\t$t1, 52($sp)\n    addu\t$a1, $a1, $t1\n    sltu\t$a2, $a1, $t1\n    addu\t$a0, $a0, $t0\n    addu\t$a0, $a0, $a2\n    mfhi\t$v0\n    mflo\t$v1\n    addu\t$a1, $a1, $v1\n    sltu\t$a2, $a1, $v1\n    addu\t$a0, $a0, $v0\n    jal\tisqrt64\n    addu\t$a0, $a0, $a2\n    move\t$s2, $v0\n    slt\t$v0, $s2, $s5\n    beqz\t$v0, .L374\n    li\t$v0, 1\n    lbu\t$v1, 3033($s7)\n    bne\t$v1, $v0, .L1e0\n    li\t$v0, 3\n    lw\t$v0, 2948($s7)\n    lui\t$t0, 0x4\n    and\t$v0, $v0, $t0\n    beqz\t$v0, .L1dc\n    addiu\t$v0, $s8, -4\n    sltiu\t$v0, $v0, 2\n    bnez\t$v0, .L204\n    nop\n.L1dc:\n    li\t$v0, 3\n.L1e0:\n    bne\t$v1, $v0, .L214\n    lui\t$t1, 0x4\n    lw\t$v0, 2948($s7)\n    and\t$v0, $v0, $t1\n    beqz\t$v0, .L214\n    addiu\t$v0, $s8, -1\n    sltiu\t$v0, $v0, 2\n    beqz\t$v0, .L214\n    nop\n.L204:\n    jal\tfunc_80058B30_59730\n    move\t$a0, $s6\n    j\t.L374\n    nop\n.L214:\n    beqzl\t$s2, .L21c\n    li\t$s2, 1\n.L21c:\n    lw\t$s4, 16($sp)\n    mult\t$s4, $s5\n    move\t$s1, $s2\n    sra\t$s0, $s2, 0x1f\n    lw\t$s3, 20($sp)\n    mfhi\t$a0\n    mflo\t$a1\n    move\t$a2, $s0\n    nop\n    jal\t__divdi3\n    move\t$a3, $s1\n    nop\n    mult\t$s3, $s5\n    move\t$a2, $s0\n    move\t$a3, $s1\n    lw\t$s2, 24($sp)\n    mfhi\t$a0\n    mflo\t$a1\n    jal\t__divdi3\n    subu\t$s4, $v1, $s4\n    nop\n    mult\t$s2, $s5\n    move\t$a2, $s0\n    move\t$a3, $s1\n    subu\t$s3, $v1, $s3\n    sw\t$s4, 16($sp)\n    mfhi\t$a0\n    mflo\t$a1\n    jal\t__divdi3\n    sw\t$s3, 20($sp)\n    subu\t$s2, $v1, $s2\n    sw\t$s2, 24($sp)\n    lw\t$v0, 1076($s6)\n    subu\t$v0, $v0, $s4\n    sw\t$v0, 1076($s6)\n    lw\t$v0, 1080($s6)\n    lw\t$v1, 20($sp)\n    subu\t$v0, $v0, $v1\n    sw\t$v0, 1080($s6)\n    lw\t$v0, 1084($s6)\n    lw\t$v1, 24($sp)\n    subu\t$v0, $v0, $v1\n    sw\t$v0, 1084($s6)\n    lbu\t$v0, 3033($s7)\n    sltiu\t$v1, $s8, 1\n    xori\t$v0, $v0, 0x2\n    sltiu\t$v0, $v0, 1\n    and\t$v0, $v0, $v1\n    beqz\t$v0, .L374\n    nop\n    lw\t$v0, 16($sp)\n    mult\t$v0, $v0\n    lw\t$v0, 24($sp)\n    mfhi\t$a0\n    mflo\t$a1\n    mult\t$v0, $v0\n    mfhi\t$t0\n    mflo\t$t1\n    sw\t$t0, 48($sp)\n    sw\t$t1, 52($sp)\n    addu\t$a1, $a1, $t1\n    sltu\t$v0, $a1, $t1\n    addu\t$a0, $a0, $t0\n    jal\tisqrt64\n    addu\t$a0, $a0, $v0\n    move\t$s2, $v0\n    lui\t$v0, 0x3\n    slt\t$v0, $v0, $s2\n    beqz\t$v0, .L374\n    nop\n    lw\t$a0, 1076($s7)\n    lw\t$a1, 1084($s7)\n    lw\t$a2, 1076($s6)\n    jal\tfunc_8006D21C_6DE1C\n    lw\t$a3, 1084($s6)\n    move\t$a0, $s6\n    sll\t$v0, $v0, 0x10\n    sra\t$a1, $v0, 0x10\n    jal\tfunc_80058950_59550\n    move\t$a2, $s2\n.L374:\n    lw\t$t0, 44($sp)\n    lb\t$v0, 2996($s7)\n    addiu\t$s8, $s8, 1\n    addiu\t$t0, $t0, 12\n    slt\t$v0, $s8, $v0\n    bnez\t$v0, .L78\n    sw\t$t0, 44($sp)\n.L390:\n    lw\t$ra, 92($sp)\n    lw\t$s8, 88($sp)\n    lw\t$s7, 84($sp)\n    lw\t$s6, 80($sp)\n    lw\t$s5, 76($sp)\n    lw\t$s4, 72($sp)\n    lw\t$s3, 68($sp)\n    lw\t$s2, 64($sp)\n    lw\t$s1, 60($sp)\n    lw\t$s0, 56($sp)\n    jr\t$ra\n    addiu\t$sp, $sp, 96\nASM_INPUT\n\n# The project context the benchmark passed via --context: the VERBATIM vendored blob — this\n# function's translation unit run through the project's own preprocessor without the function, and\n# nothing added (where that preprocessor is CodeWarrior's, every other function body is removed too,\n# because m2c reads only declarations and cannot parse CodeWarrior's inline asm). How much that is\n# varies by project (a full header tree for some, a handful of typedefs for others); the file below\n# is the exact bytes, so read it rather than this comment.\n# One line is appended: the function's own prototype, and ONLY because the project's headers do\n# not declare it and the row's asmlift `--proto` already carries the same void-ness. It is\n# derived from that field, never from the reference source.\ngunzip -kc \"$ASMLIFT_PATH/apps/benchmark/dataset/real/tu/snowboardkids2/ctx-19d527f84b21.i.gz\" > ctx.h\ncat >> ctx.h <<'CTX_PROTO'\nvoid func_8005AE8C_5BA8C();\nCTX_PROTO\n\nargs=(\n  --target mips-gcc-c     # ISA + compiler dialect (selects m2c's code-shape assumptions)\n  --function func_8005AE8C_5BA8C # the symbol to decompile from in.s\n  --context ctx.h         # the project context header written above\n  --no-cache              # bypass m2c's on-disk cache — always a fresh run\n)\npython3 \"$M2C_PATH/m2c.py\" \"${args[@]}\" in.s\n",
         "asmlift": "#!/usr/bin/env bash\n# Reproduce asmlift on `func_8005AE8C_5BA8C` — benchmark function snowboardkids2:func_8005AE8C_5BA8C:gcc2.7.2kmc.\nset -euo pipefail\n\n# asmlift checkout — run `pnpm install` there once, with this function's toolchain available\n# (`pnpm bench setup` fetches bench-owned toolchains + pinned project checkouts;\n# apps/benchmark/README lists the env-var overrides; .github/workflows/benchmark.yml shows a\n# complete from-scratch setup):\nASMLIFT_PATH='/path/to/asmlift'\n\n# This function's decomp project — the PINNED benchmark branch (provenance base + one\n# integration commit). Not needed to run this script (inputs are embedded/vendored); to\n# rebuild the project itself:\n#   git clone --branch asmlift-benchmark https://github.com/macabeus/snowboardkids2-decomp.git snowboardkids2-decomp\n#   make -C snowboardkids2-decomp\n#   make -C snowboardkids2-decomp asmlift-elf   # derive the symbols ELF (DWARF types-sidecar)\n# SYMBOLS: this row ran WITH the project's symbol map (names + declaration shapes derived\n# from the ELF its decomp.yaml names), vendored at apps/benchmark/dataset/real/tu/snowboardkids2/symbols.json.gz\n#   sha256 of the decompressed map JSON: c953dc4cef0e0a52f758aa4178405d9531f7308b64cb5245736a93c7e3aaef3a\n# Set PROJECT_PATH to your BUILT checkout of the project above (clone recipe in the comments);\n# step 1 then points the scoring config at the checkout's decomp.yaml (tools.asmlift.elf) —\n# the CLI loads the same map, so this run reproduces the row's named spellings. A missing\n# checkout/ELF warns and runs map-less (output may then differ from the row).\nPROJECT_PATH='/path/to/snowboardkids2-decomp'\n\n# ── Step 1: scoring inputs ───────────────────────────────────────────────────\n# Builds this function's target object (content-cached) and writes a decomp.yaml whose compile\n# command is the benchmark's own toolchain invocation — what --score-against compiles with. That\n# command carries the flags the target and every candidate compile with, and step 1 prints them:\n# the flags of this function's unit, copied from the project's build.\n# --project-root grafts the checkout's tools.asmlift.elf (the symbol map) into that decomp.yaml.\n# (progress goes to stderr so the script's stdout stays purely the decompiled source)\npnpm --dir \"$ASMLIFT_PATH\" bench target snowboardkids2:func_8005AE8C_5BA8C:gcc2.7.2kmc --out \"$PWD\" --project-root \"$PROJECT_PATH\" 1>&2\n\n# ── Step 2: the input the benchmark fed asmlift, verbatim ────────────────────\n# The exact `objdump -d --no-show-raw-insn` text.\ncat > in.asm <<'ASM_INPUT'\n\ntarget.o:     file format elf32-tradbigmips\n\n\nDisassembly of section .text:\n\n00000000 <func_8005AE8C_5BA8C>:\n   0:\taddiu\tsp,sp,-96\n   4:\tsw\ts6,80(sp)\n   8:\tmove\ts6,a0\n   c:\tsw\tra,92(sp)\n  10:\tsw\ts8,88(sp)\n  14:\tsw\ts7,84(sp)\n  18:\tsw\ts5,76(sp)\n  1c:\tsw\ts4,72(sp)\n  20:\tsw\ts3,68(sp)\n  24:\tsw\ts2,64(sp)\n  28:\tsw\ts1,60(sp)\n  2c:\tjal\t0 <func_8005AE8C_5BA8C>\n  30:\tsw\ts0,56(sp)\n  34:\tlw\ta0,16(v0)\n  38:\tlbu\tv1,3000(s6)\n  3c:\tlbu\tv0,6048(a0)\n  40:\tbeq\tv1,v0,390 <func_8005AE8C_5BA8C+0x390>\n  44:\taddiu\ts7,a0,3048\n  48:\tlw\tv0,2952(s6)\n  4c:\tandi\tv0,v0,0x10\n  50:\tbnez\tv0,390 <func_8005AE8C_5BA8C+0x390>\n  54:\tnop\n  58:\tlw\tv0,6000(a0)\n  5c:\tandi\tv0,v0,0x10\n  60:\tbnez\tv0,390 <func_8005AE8C_5BA8C+0x390>\n  64:\tnop\n  68:\tlb\tv0,6044(a0)\n  6c:\tblez\tv0,390 <func_8005AE8C_5BA8C+0x390>\n  70:\tmove\ts8,zero\n  74:\tsw\ts7,44(sp)\n  78:\tlw\tt0,44(sp)\n  7c:\taddiu\ta0,sp,16\n  80:\tli\ta2,12\n  84:\tjal\t0 <func_8005AE8C_5BA8C>\n  88:\taddiu\ta1,t0,2788\n  8c:\tlw\ta0,16(sp)\n  90:\tlw\tv0,1076(s7)\n  94:\tlw\ta1,20(sp)\n  98:\taddu\ta0,a0,v0\n  9c:\tsw\ta0,16(sp)\n  a0:\tlw\tv0,1080(s7)\n  a4:\tlw\ta2,24(sp)\n  a8:\taddu\ta1,a1,v0\n  ac:\tsw\ta1,20(sp)\n  b0:\tlw\tv0,1084(s7)\n  b4:\taddu\ta2,a2,v0\n  b8:\tsw\ta2,24(sp)\n  bc:\tlw\tv0,1076(s6)\n  c0:\tlw\tv1,2772(s6)\n  c4:\taddu\tv0,v0,v1\n  c8:\tsubu\ta0,a0,v0\n  cc:\tsw\ta0,16(sp)\n  d0:\tlw\tv0,1080(s6)\n  d4:\tlw\tv1,2776(s6)\n  d8:\taddu\tv0,v0,v1\n  dc:\tsubu\ta3,a1,v0\n  e0:\tsw\ta3,20(sp)\n  e4:\tlw\tv0,1084(s6)\n  e8:\tlw\tv1,2780(s6)\n  ec:\taddu\tv0,v0,v1\n  f0:\tsubu\ta2,a2,v0\n  f4:\tsll\tv0,s8,0x2\n  f8:\taddu\tv0,v0,s7\n  fc:\tsw\ta2,24(sp)\n 100:\tlw\tv1,2860(v0)\n 104:\tlw\tv0,2784(s6)\n 108:\taddu\ts5,v1,v0\n 10c:\tnegu\tv1,s5\n 110:\tslt\tv0,v1,a0\n 114:\tbeqz\tv0,374 <func_8005AE8C_5BA8C+0x374>\n 118:\tslt\tv0,a0,s5\n 11c:\tbeqz\tv0,374 <func_8005AE8C_5BA8C+0x374>\n 120:\tslt\tv0,v1,a3\n 124:\tbeqz\tv0,374 <func_8005AE8C_5BA8C+0x374>\n 128:\tslt\tv0,a3,s5\n 12c:\tbeqz\tv0,374 <func_8005AE8C_5BA8C+0x374>\n 130:\tslt\tv0,v1,a2\n 134:\tbeqz\tv0,374 <func_8005AE8C_5BA8C+0x374>\n 138:\tslt\tv0,a2,s5\n 13c:\tbeqz\tv0,374 <func_8005AE8C_5BA8C+0x374>\n 140:\tmult\ta0,a0\n 144:\tmfhi\ta0\n 148:\tmflo\ta1\n\t...\n 154:\tmult\ta3,a3\n 158:\tmfhi\tt0\n 15c:\tmflo\tt1\n\t...\n 168:\tmult\ta2,a2\n 16c:\tsw\tt0,48(sp)\n 170:\tsw\tt1,52(sp)\n 174:\taddu\ta1,a1,t1\n 178:\tsltu\ta2,a1,t1\n 17c:\taddu\ta0,a0,t0\n 180:\taddu\ta0,a0,a2\n 184:\tmfhi\tv0\n 188:\tmflo\tv1\n 18c:\taddu\ta1,a1,v1\n 190:\tsltu\ta2,a1,v1\n 194:\taddu\ta0,a0,v0\n 198:\tjal\t0 <func_8005AE8C_5BA8C>\n 19c:\taddu\ta0,a0,a2\n 1a0:\tmove\ts2,v0\n 1a4:\tslt\tv0,s2,s5\n 1a8:\tbeqz\tv0,374 <func_8005AE8C_5BA8C+0x374>\n 1ac:\tli\tv0,1\n 1b0:\tlbu\tv1,3033(s7)\n 1b4:\tbne\tv1,v0,1e0 <func_8005AE8C_5BA8C+0x1e0>\n 1b8:\tli\tv0,3\n 1bc:\tlw\tv0,2948(s7)\n 1c0:\tlui\tt0,0x4\n 1c4:\tand\tv0,v0,t0\n 1c8:\tbeqz\tv0,1dc <func_8005AE8C_5BA8C+0x1dc>\n 1cc:\taddiu\tv0,s8,-4\n 1d0:\tsltiu\tv0,v0,2\n 1d4:\tbnez\tv0,204 <func_8005AE8C_5BA8C+0x204>\n 1d8:\tnop\n 1dc:\tli\tv0,3\n 1e0:\tbne\tv1,v0,214 <func_8005AE8C_5BA8C+0x214>\n 1e4:\tlui\tt1,0x4\n 1e8:\tlw\tv0,2948(s7)\n 1ec:\tand\tv0,v0,t1\n 1f0:\tbeqz\tv0,214 <func_8005AE8C_5BA8C+0x214>\n 1f4:\taddiu\tv0,s8,-1\n 1f8:\tsltiu\tv0,v0,2\n 1fc:\tbeqz\tv0,214 <func_8005AE8C_5BA8C+0x214>\n 200:\tnop\n 204:\tjal\t0 <func_8005AE8C_5BA8C>\n 208:\tmove\ta0,s6\n 20c:\tj\t374 <func_8005AE8C_5BA8C+0x374>\n 210:\tnop\n 214:\tbeqzl\ts2,21c <func_8005AE8C_5BA8C+0x21c>\n 218:\tli\ts2,1\n 21c:\tlw\ts4,16(sp)\n 220:\tmult\ts4,s5\n 224:\tmove\ts1,s2\n 228:\tsra\ts0,s2,0x1f\n 22c:\tlw\ts3,20(sp)\n 230:\tmfhi\ta0\n 234:\tmflo\ta1\n 238:\tmove\ta2,s0\n 23c:\tnop\n 240:\tjal\t0 <func_8005AE8C_5BA8C>\n 244:\tmove\ta3,s1\n 248:\tnop\n 24c:\tmult\ts3,s5\n 250:\tmove\ta2,s0\n 254:\tmove\ta3,s1\n 258:\tlw\ts2,24(sp)\n 25c:\tmfhi\ta0\n 260:\tmflo\ta1\n\t...\n 26c:\tjal\t0 <func_8005AE8C_5BA8C>\n 270:\tsubu\ts4,v1,s4\n 274:\tnop\n 278:\tmult\ts2,s5\n 27c:\tmove\ta2,s0\n 280:\tmove\ta3,s1\n 284:\tsubu\ts3,v1,s3\n 288:\tsw\ts4,16(sp)\n 28c:\tmfhi\ta0\n 290:\tmflo\ta1\n\t...\n 29c:\tjal\t0 <func_8005AE8C_5BA8C>\n 2a0:\tsw\ts3,20(sp)\n 2a4:\tsubu\ts2,v1,s2\n 2a8:\tsw\ts2,24(sp)\n 2ac:\tlw\tv0,1076(s6)\n 2b0:\tsubu\tv0,v0,s4\n 2b4:\tsw\tv0,1076(s6)\n 2b8:\tlw\tv0,1080(s6)\n 2bc:\tlw\tv1,20(sp)\n 2c0:\tsubu\tv0,v0,v1\n 2c4:\tsw\tv0,1080(s6)\n 2c8:\tlw\tv0,1084(s6)\n 2cc:\tlw\tv1,24(sp)\n 2d0:\tsubu\tv0,v0,v1\n 2d4:\tsw\tv0,1084(s6)\n 2d8:\tlbu\tv0,3033(s7)\n 2dc:\tsltiu\tv1,s8,1\n 2e0:\txori\tv0,v0,0x2\n 2e4:\tsltiu\tv0,v0,1\n 2e8:\tand\tv0,v0,v1\n 2ec:\tbeqz\tv0,374 <func_8005AE8C_5BA8C+0x374>\n 2f0:\tnop\n 2f4:\tlw\tv0,16(sp)\n 2f8:\tmult\tv0,v0\n 2fc:\tlw\tv0,24(sp)\n 300:\tmfhi\ta0\n 304:\tmflo\ta1\n\t...\n 310:\tmult\tv0,v0\n 314:\tmfhi\tt0\n 318:\tmflo\tt1\n 31c:\tsw\tt0,48(sp)\n 320:\tsw\tt1,52(sp)\n 324:\taddu\ta1,a1,t1\n 328:\tsltu\tv0,a1,t1\n 32c:\taddu\ta0,a0,t0\n 330:\tjal\t0 <func_8005AE8C_5BA8C>\n 334:\taddu\ta0,a0,v0\n 338:\tmove\ts2,v0\n 33c:\tlui\tv0,0x3\n 340:\tslt\tv0,v0,s2\n 344:\tbeqz\tv0,374 <func_8005AE8C_5BA8C+0x374>\n 348:\tnop\n 34c:\tlw\ta0,1076(s7)\n 350:\tlw\ta1,1084(s7)\n 354:\tlw\ta2,1076(s6)\n 358:\tjal\t0 <func_8005AE8C_5BA8C>\n 35c:\tlw\ta3,1084(s6)\n 360:\tmove\ta0,s6\n 364:\tsll\tv0,v0,0x10\n 368:\tsra\ta1,v0,0x10\n 36c:\tjal\t0 <func_8005AE8C_5BA8C>\n 370:\tmove\ta2,s2\n 374:\tlw\tt0,44(sp)\n 378:\tlb\tv0,2996(s7)\n 37c:\taddiu\ts8,s8,1\n 380:\taddiu\tt0,t0,12\n 384:\tslt\tv0,s8,v0\n 388:\tbnez\tv0,78 <func_8005AE8C_5BA8C+0x78>\n 38c:\tsw\tt0,44(sp)\n 390:\tlw\tra,92(sp)\n 394:\tlw\ts8,88(sp)\n 398:\tlw\ts7,84(sp)\n 39c:\tlw\ts6,80(sp)\n 3a0:\tlw\ts5,76(sp)\n 3a4:\tlw\ts4,72(sp)\n 3a8:\tlw\ts3,68(sp)\n 3ac:\tlw\ts2,64(sp)\n 3b0:\tlw\ts1,60(sp)\n 3b4:\tlw\ts0,56(sp)\n 3b8:\tjr\tra\n 3bc:\taddiu\tsp,sp,96\nASM_INPUT\n\n# The target object's objdump -s -r -t dump — the data sections (jump tables, anonymous\n# constants) the text-only disassembly lacks; the benchmark recovered them from the object.\ncat > dump.txt <<'DUMP_INPUT'\n\ntarget.o:     file format elf32-tradbigmips\n\nSYMBOL TABLE:\n00000000 l    df *ABS*\t00000000 /tmp/bench-real-gcc-2161f88acedeb3ac/u.i\n00000000 l     O .text\t00000000 gcc2_compiled.\n00000000 l    d  .text\t00000000 .text\n00000000 l    d  .data\t00000000 .data\n00000000 l    d  .bss\t00000000 .bss\n00000000 l    d  .reginfo\t00000000 .reginfo\n00000000 l    d  .note\t00000000 .note\n00000000 l    d  .comment\t00000000 .comment\n00000000         *UND*\t00000000 __divdi3\n00000000 g     F .text\t000003c0 func_8005AE8C_5BA8C\n00000000         *UND*\t00000000 getCurrentAllocation\n00000000         *UND*\t00000000 memcpy\n00000000         *UND*\t00000000 isqrt64\n00000000         *UND*\t00000000 func_80058B30_59730\n00000000         *UND*\t00000000 func_8006D21C_6DE1C\n00000000         *UND*\t00000000 func_80058950_59550\n\n\nRELOCATION RECORDS FOR [.text]:\nOFFSET   TYPE              VALUE\n0000002c R_MIPS_26         getCurrentAllocation\n00000084 R_MIPS_26         memcpy\n00000198 R_MIPS_26         isqrt64\n00000204 R_MIPS_26         func_80058B30_59730\n0000020c R_MIPS_26         .text\n00000240 R_MIPS_26         __divdi3\n0000026c R_MIPS_26         __divdi3\n0000029c R_MIPS_26         __divdi3\n00000330 R_MIPS_26         isqrt64\n00000358 R_MIPS_26         func_8006D21C_6DE1C\n0000036c R_MIPS_26         func_80058950_59550\n\n\nContents of section .text:\n 0000 27bdffa0 afb60050 0080b021 afbf005c  '......P...!...\\\n 0010 afbe0058 afb70054 afb5004c afb40048  ...X...T...L...H\n 0020 afb30044 afb20040 afb1003c 0c000000  ...D...@...<....\n 0030 afb00038 8c440010 92c30bb8 908217a0  ...8.D..........\n 0040 106200d3 24970be8 8ec20b88 30420010  .b..$.......0B..\n 0050 144000cf 00000000 8c821770 30420010  .@.........p0B..\n 0060 144000cb 00000000 8082179c 184000c8  .@...........@..\n 0070 0000f021 afb7002c 8fa8002c 27a40010  ...!...,...,'...\n 0080 2406000c 0c000000 25050ae4 8fa40010  $.......%.......\n 0090 8ee20434 8fa50014 00822021 afa40010  ...4...... !....\n 00a0 8ee20438 8fa60018 00a22821 afa50014  ...8......(!....\n 00b0 8ee2043c 00c23021 afa60018 8ec20434  ...<..0!.......4\n 00c0 8ec30ad4 00431021 00822023 afa40010  .....C.!.. #....\n 00d0 8ec20438 8ec30ad8 00431021 00a23823  ...8.....C.!..8#\n 00e0 afa70014 8ec2043c 8ec30adc 00431021  .......<.....C.!\n 00f0 00c23023 001e1080 00571021 afa60018  ..0#.....W.!....\n 0100 8c430b2c 8ec20ae0 0062a821 00151823  .C.,.....b.!...#\n 0110 0064102a 10400097 0095102a 10400095  .d.*.@.....*.@..\n 0120 0067102a 10400093 00f5102a 10400091  .g.*.@.....*.@..\n 0130 0066102a 1040008f 00d5102a 1040008d  .f.*.@.....*.@..\n 0140 00840018 00002010 00002812 00000000  ...... ...(.....\n 0150 00000000 00e70018 00004010 00004812  ..........@...H.\n 0160 00000000 00000000 00c60018 afa80030  ...............0\n 0170 afa90034 00a92821 00a9302b 00882021  ...4..(!..0+.. !\n 0180 00862021 00001010 00001812 00a32821  .. !..........(!\n 0190 00a3302b 00822021 0c000000 00862021  ..0+.. !...... !\n 01a0 00409021 0255102a 10400072 24020001  .@.!.U.*.@.r$...\n 01b0 92e30bd9 1462000a 24020003 8ee20b84  .....b..$.......\n 01c0 3c080004 00481024 10400004 27c2fffc  <....H.$.@..'...\n 01d0 2c420002 1440000b 00000000 24020003  ,B...@......$...\n 01e0 1462000c 3c090004 8ee20b84 00491024  .b..<........I.$\n 01f0 10400008 27c2ffff 2c420002 10400005  .@..'...,B...@..\n 0200 00000000 0c000000 02c02021 080000dd  .......... !....\n 0210 00000000 52400001 24120001 8fb40010  ....R@..$.......\n 0220 02950018 02408821 001287c3 8fb30014  .....@.!........\n 0230 00002010 00002812 02003021 00000000  .. ...(...0!....\n 0240 0c000000 02203821 00000000 02750018  ..... 8!.....u..\n 0250 02003021 02203821 8fb20018 00002010  ..0!. 8!...... .\n 0260 00002812 00000000 00000000 0c000000  ..(.............\n 0270 0074a023 00000000 02550018 02003021  .t.#.....U....0!\n 0280 02203821 00739823 afb40010 00002010  . 8!.s.#...... .\n 0290 00002812 00000000 00000000 0c000000  ..(.............\n 02a0 afb30014 00729023 afb20018 8ec20434  .....r.#.......4\n 02b0 00541023 aec20434 8ec20438 8fa30014  .T.#...4...8....\n 02c0 00431023 aec20438 8ec2043c 8fa30018  .C.#...8...<....\n 02d0 00431023 aec2043c 92e20bd9 2fc30001  .C.#...<..../...\n 02e0 38420002 2c420001 00431024 10400021  8B..,B...C.$.@.!\n 02f0 00000000 8fa20010 00420018 8fa20018  .........B......\n 0300 00002010 00002812 00000000 00000000  .. ...(.........\n 0310 00420018 00004010 00004812 afa80030  .B....@...H....0\n 0320 afa90034 00a92821 00a9102b 00882021  ...4..(!...+.. !\n 0330 0c000000 00822021 00409021 3c020003  ...... !.@.!<...\n 0340 0052102a 1040000b 00000000 8ee40434  .R.*.@.........4\n 0350 8ee5043c 8ec60434 0c000000 8ec7043c  ...<...4.......<\n 0360 02c02021 00021400 00022c03 0c000000  .. !......,.....\n 0370 02403021 8fa8002c 82e20bb4 27de0001  .@0!...,....'...\n 0380 2508000c 03c2102a 1440ff3b afa8002c  %......*.@.;...,\n 0390 8fbf005c 8fbe0058 8fb70054 8fb60050  ...\\...X...T...P\n 03a0 8fb5004c 8fb40048 8fb30044 8fb20040  ...L...H...D...@\n 03b0 8fb1003c 8fb00038 03e00008 27bd0060  ...<...8....'..`\nContents of section .reginfo:\n 0000 e0ff03fc 00000000 00000000 00000000  ................\n 0010 00000000 00000000                    ........        \nContents of section .note:\n 0000 00000008 00000000 00000001 30312e30  ............01.0\n 0010 31000000                             1...            \nContents of section .comment:\n 0000 00474343 3a202847 4e552920 322e372e  .GCC: (GNU) 2.7.\n 0010 3200                                 2.\nDUMP_INPUT\n\n# The prototypes the benchmark fed asmlift: its callees' arities, void-ness and declared types.\ncat > proto.json <<'PROTO_INPUT'\n{\n  \"memcpy\": {\n    \"returns\": \"void *\",\n    \"params\": [\n      \"void *\",\n      \"const void *\",\n      \"size_t\"\n    ]\n  },\n  \"func_8006D21C_6DE1C\": {\n    \"returns\": \"s16\",\n    \"params\": [\n      \"s32\",\n      \"s32\",\n      \"s32\",\n      \"s32\"\n    ]\n  },\n  \"isqrt64\": {\n    \"returns\": \"s32\",\n    \"params\": [\n      \"s64\"\n    ]\n  },\n  \"func_80058950_59550\": {\n    \"returnsVoid\": true,\n    \"params\": [\n      \"Player *\",\n      \"s16\",\n      \"s32\"\n    ]\n  },\n  \"getCurrentAllocation\": {\n    \"returns\": \"void *\",\n    \"params\": []\n  },\n  \"func_80058B30_59730\": {\n    \"returnsVoid\": true,\n    \"params\": [\n      \"Player *\"\n    ]\n  },\n  \"func_8005AE8C_5BA8C\": {\n    \"returnsVoid\": true\n  }\n}\nPROTO_INPUT\n\n# The project declarations the benchmark lifted this row against (asmlift's --context): the row's\n# vendored unit context, VERBATIM. What it declares decides spellings, e.g. a member of a struct\n# array the project declares is spelled through that array. It is not always the scoring rung\n# step 1 writes as ctx.i, which can be smaller.\ngunzip -kc \"$ASMLIFT_PATH/apps/benchmark/dataset/real/tu/snowboardkids2/ctx-19d527f84b21.i.gz\" > declarations.i\n\n# ── Step 3: decompile + benchmark-grade scoring ──────────────────────────────\n# (real tier: candidates are scored INSIDE a project context — step 1 materializes ONE rung of\n# the benchmark's scoring ladder next to target.o as ctx.i, and the generated decomp.yaml\n# concatenates it ahead of every candidate. That rung is the first one THIS ROW'S PUBLISHED SOURCE\n# compiles in — usually the vendored context, and always the first, richest rung on a row\n# asmlift declined — while the harness walks the ladder PER CANDIDATE. So this reproduces the\n# row; it does not reproduce a CHANGED asmlift, whose new candidate the frozen context may refuse\n# where the harness scores it in a context-free rung (or, on a row frozen in a context-free rung,\n# may name a project type that rung does not declare). See docs/ranked-repro.md, \"What this\n# vehicle does NOT reproduce\".)\nargs=(\n  in.asm                  # input: the disassembly text above\n  --target gcc2.7.2kmc    # frontend + target description (ISA, calling convention, compiler idioms)\n  --name func_8005AE8C_5BA8C # the symbol to decompile (multi-function input selects by name)\n  --asm-data dump.txt     # the data sections above (jump-table/const recovery)\n  --proto proto.json      # the prototype hints above (callee arities / void-ness)\n  --config decomp.yaml    # the compile command from step 1\n  --context declarations.i # the project declarations above\n  --score-against target.o # rank the candidates, objdiff-score each; exit 0 only on byte-exact\n)\n# the checkout's own asmlift bin — the BUILT bundle, not the repo's TypeScript sources run\n# through a loader. That build output is gitignored, so a fresh clone's first `pnpm install`\n# cannot create this link (it warns `Failed to create bin … ENOENT` and skips it): run\n# `pnpm --filter @asmlift/cli build` in the checkout, then `pnpm install` again.\n\"$ASMLIFT_PATH/node_modules/.bin/asmlift\" \"${args[@]}\"\n"
@@ -5063,7 +5278,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.23,
+        "rankSeconds": 0.22,
         "symbolsUsed": [
           {
             "name": "approximateCos",
@@ -5640,7 +5855,7 @@
             "withheld": 8
           }
         },
-        "rankSeconds": 1.07,
+        "rankSeconds": 1.01,
         "withheldCandidates": [
           {
             "variations": [
@@ -6592,7 +6807,7 @@
             "candidates": 440
           }
         },
-        "rankSeconds": 8.74,
+        "rankSeconds": 10.61,
         "symbolsUsed": [
           {
             "name": "func_8005D308_5DF08",
@@ -6802,7 +7017,7 @@
             "candidates": 40
           }
         },
-        "rankSeconds": 1,
+        "rankSeconds": 0.53,
         "symbolsUsed": [
           {
             "name": "func_8005D308_5DF08",
@@ -7020,7 +7235,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.11,
+        "rankSeconds": 0.19,
         "symbolsUsed": [
           {
             "name": "func_800B4AFC_1E1BAC",
@@ -7171,7 +7386,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.08,
+        "rankSeconds": 0.09,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "struct Struct0 { u8 _pad0[32]; u16 field_32; u16 field_34; u16 field_36; u16 field_38; u16 field_40; u16 field_42; u16 field_44; u16 field_46; u16 field_48; u16 field_50; s32 field_52; s32 field_56; s32 field_60; s32 field_64; s32 field_68; s32 field_72; s32 field_76; s32 field_80; s32 field_84; u16 field_88; u16 field_90; u16 field_92; u16 field_94; u16 field_96; u16 field_98; s32 field_100; s32 field_104; u16 field_108; u16 field_110; u8 field_112; u8 field_113; };\nvoid func_800B5B7C_1E2C2C(struct Struct0 *a0, u32 a1) {\n    a0->field_32 = 0;\n    a0->field_34 = 0;\n    a0->field_36 = 0;\n    a0->field_38 = 0;\n    a0->field_40 = 0;\n    a0->field_42 = 0;\n    a0->field_44 = 0;\n    a0->field_46 = 0;\n    a0->field_48 = 0;\n    a0->field_50 = 0;\n    a0->field_52 = 0;\n    a0->field_56 = 0;\n    a0->field_60 = 0;\n    a0->field_64 = 0;\n    a0->field_68 = 0;\n    a0->field_72 = 0;\n    a0->field_76 = 0;\n    a0->field_80 = 0;\n    a0->field_84 = 0;\n    a0->field_88 = 0;\n    a0->field_90 = 0;\n    a0->field_92 = 0;\n    a0->field_94 = 0;\n    a0->field_96 = 0;\n    a0->field_98 = 0;\n    a0->field_100 = 0;\n    a0->field_104 = 0;\n    a0->field_108 = 0;\n    a0->field_110 = a1;\n    a0->field_112 = 0;\n    a0->field_113 = 0;\n}\n",
@@ -7551,7 +7766,7 @@
             "candidates": 320
           }
         },
-        "rankSeconds": 7.7,
+        "rankSeconds": 6.96,
         "symbolsUsed": [
           {
             "name": "approximateCos",
@@ -7748,7 +7963,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.2,
+        "rankSeconds": 0.17,
         "symbolsUsed": [],
         "outcome": "match",
         "source": "s32 func_800B7760_1E4810(s32 *arg0, u32 arg1, u32 arg2) {\n    s32 v0;\n    s32 uninit_v0;\n    if ((s16)arg2 <= 0) {\n        arg0[21] = arg1;\n        arg0[24] = arg1;\n        arg0[27] = 0;\n        return uninit_v0;\n    } else {\n        v0 = arg1 - arg0[21];\n        arg0[24] = arg1;\n        arg0[27] = v0 / (s16)arg2;\n        return v0 / (s16)arg2;\n    }\n}\n",
@@ -7904,7 +8119,7 @@
             "candidates": 8
           }
         },
-        "rankSeconds": 0.46,
+        "rankSeconds": 0.31,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "s32 func_800B93F0_1E64A0(s32 a0) {\n    s32 result;\n    if (a0 == 0) a0 = 1;\n    if (67108864 / a0 < 16384) {\n        result = 67108864 / a0;\n    } else {\n        result = 16384;\n    }\n    return result;\n}\n",
@@ -8056,7 +8271,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.04,
+        "rankSeconds": 0.05,
         "symbolsUsed": [
           {
             "name": "freeNodeMemory",
@@ -8399,7 +8614,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.11,
+        "rankSeconds": 0.17,
         "symbolsUsed": [],
         "outcome": "nonmatch",
         "source": "struct Struct0 { s32 field_0; u16 field_4; u16 field_6; u16 field_8; };\nstruct Struct1 { s32 field_0; s32 field_4; u16 field_8; u16 field_10; };\nvoid getTableEntryByU16Index(s32 *a0, u32 a1, struct Struct1 *a2) {\n    s32 v0;\n    struct Struct0 *v1;\n    v0 = a0[1];\n    v1 = (struct Struct0 *)(s32 *)((u8 *)(a0 + 2) + ((a1 & 0xffff) << 4));\n    a2->field_0 = (s32)(s32 *)((u8 *)a0 + v1->field_0);\n    a2->field_4 = (s32)(s32 *)((u8 *)(s32 *)((u8 *)(a0 + 2) + (v0 << 4)) + (v1->field_4 << 5));\n    a2->field_8 = v1->field_6;\n    a2->field_10 = v1->field_8;\n}\n",
@@ -8594,7 +8809,7 @@
             "candidates": 1
           }
         },
-        "rankSeconds": 0.05,
+        "rankSeconds": 0.04,
         "symbolsUsed": [
           {
             "name": "cleanupSteppedMatrixController",
@@ -8810,7 +9025,7 @@
             "candidates": 4
           }
         },
-        "rankSeconds": 0.12,
+        "rankSeconds": 0.1,
         "symbolsUsed": [
           {
             "name": "allocateNodeMemory",
@@ -9011,7 +9226,7 @@
             "candidates": 3
           }
         },
-        "rankSeconds": 0.16,
+        "rankSeconds": 0.18,
         "symbolsUsed": [
           {
             "name": "EepromSaveData",

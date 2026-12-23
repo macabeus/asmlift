@@ -23,6 +23,27 @@ describe('a carry pair is one 64-bit operation', () => {
     expect(lift('lladd')).toBe('s64 lladd(s64 a0, s64 a1) {\n    return a0 + a1;\n}\n');
   });
 
+  // agbcc `long long f(long long a) { return a + a; }` and `(a + b) + a`: a parameter read by two
+  // operands, or two chains, is the one `concat` of its words the entry block holds
+  // (frontend/register-pair.ts), so its words are read once and fuse into one parameter
+  test('a parameter pair read twice is one parameter', () => {
+    expect(liftLeaf(['\tadd\tr0, r0, r0', '\tadc\tr1, r1, r1'])).toBe('s64 f(s64 a0) {\n    return a0 + a0;\n}\n');
+    const twice = liftLeaf(
+      [
+        '\tpush\t{r4, r5, lr}',
+        '\tadd\tr5, r1, #0',
+        '\tadd\tr4, r0, #0',
+        '\tadd\tr0, r0, r2',
+        '\tadc\tr1, r1, r3',
+        '\tadd\tr0, r0, r4',
+        '\tadc\tr1, r1, r5',
+      ],
+      ['\tpop\t{r4, r5}', '\tpop\t{r2}', '\tbx\tr2'],
+    );
+    expect(twice).toContain('s64 f(s64 a0, s64 a1)');
+    expect(twice).toContain('return a0 + a1 + a0;');
+  });
+
   test('sub + sbc over two parameter pairs', () => {
     expect(lift('llsub')).toBe('s64 llsub(s64 a0, s64 a1) {\n    return a0 - a1;\n}\n');
   });
@@ -67,6 +88,45 @@ describe('the return width', () => {
     expect(src).not.toMatch(/^s64 f\(/);
   });
 
+  // agbcc `int f(long long a, long long b) { long long s = a + b; return s > 0 ? (int)s : 0; }`: the
+  // sum's halves reach the return through a join, and only the own declaration says it is a word
+  // (frontend/register-pair.ts `ownReturnWords`, as MIPS and PowerPC read it)
+  const positiveLow = [
+    '\tadd\tr0, r0, r2',
+    '\tadc\tr1, r1, r3',
+    '\tcmp\tr1, #0',
+    '\tbgt\t.L4',
+    '\tcmp\tr1, #0',
+    '\tbne\t.L3',
+    '\tcmp\tr0, #0',
+    '\tbhi\t.L4',
+    '.L3:',
+    '\tmov\tr0, #0x0',
+    '.L4:',
+  ];
+  const wordOwn = { params: ['s64', 's64'], returns: 's32' };
+
+  test('a stated word return clears the join refusal', () => {
+    expect(decompile('f', leaf(positiveLow), ARMV4T_AGBCC, { prototypes: { f: wordOwn } }).source).toMatch(
+      /^s32 f\(s64 a0, s64 a1\) \{/,
+    );
+  });
+
+  test("…and the context's own word return keeps it a word, and still refuses", () => {
+    expect(() => decompile('f', leaf(positiveLow), ARMV4T_AGBCC, { ownContextProto: wordOwn })).toThrow(
+      /only the context's own entry declares a word return/,
+    );
+    expect(() => liftLeaf(positiveLow)).toThrow(/halves of a 64-bit pair another block built/);
+  });
+
+  test("a pair built in the return's block is not widened past the context's word return", () => {
+    const body = ['\tadd\tr0, r0, r2', '\tadc\tr1, r1, r3'];
+    expect(liftLeaf(body)).toBe('s64 f(s64 a0, s64 a1) {\n    return a0 + a1;\n}\n');
+    expect(() => decompile('f', leaf(body), ARMV4T_AGBCC, { ownContextProto: wordOwn })).toThrow(
+      /only the context's own entry declares a word return/,
+    );
+  });
+
   test('a pair returned from a join declines rather than returning a word', () => {
     expect(() => lift('lljoin')).toThrow(/halves of a 64-bit pair another block built/);
     const noInterwork = asm.replace('\tpop\t{r4, r5}\n\tpop\t{r2}\n\tbx\tr2\n.Lfe9:', '\tpop\t{r4, r5, pc}\n.Lfe9:');
@@ -77,6 +137,24 @@ describe('the return width', () => {
   // r1 IS ASKED ABOUT, NEVER READ: this pair lands in r0:r3 and nothing defines r1, so a read of it
   // would mint a live-in — a second parameter the function does not have.
   const widenInR3 = ['\tasr\tr3, r0, #0x1f', '\tmov\tr2, #0x0', '\tadd\tr0, r0, r0', '\tadc\tr3, r2'];
+  // the twin of a declared 64-bit parameter left in halves: two words the own declaration types
+  // apart are not fused into one
+  test('a carry pair over words the own declaration types as words declines', () => {
+    const body = ['\tadd\tr0, r0, r2', '\tadc\tr1, r1, r3', '\tadd\tr0, r1, #0'];
+    expect(() =>
+      decompile('f', leaf(body), ARMV4T_AGBCC, {
+        prototypes: { f: { params: ['s32', 's32', 's32', 's32'], returns: 's32' } },
+      }),
+    ).toThrow(/declaration takes argument words 1 and 2 as two word parameters/);
+    // the context's own entry, which the candidate is compiled against, alike
+    expect(() =>
+      decompile('f', leaf(body), ARMV4T_AGBCC, {
+        ownContextProto: { params: ['s32', 's32', 's32', 's32'], returns: 's32' },
+      }),
+    ).toThrow(/declaration takes argument words 1 and 2 as two word parameters/);
+    expect(liftLeaf(body)).toMatch(/^s32 f\(s64 a0, s64 a1\)/);
+  });
+
   test('a pair whose high half is not in r1 gains no parameter', () => {
     expect(liftLeaf(widenInR3)).toMatch(/^s32 f\(s32 a0\) \{/);
   });

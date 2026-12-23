@@ -26,17 +26,29 @@ const callTo = (sym: string) => PRO + 'c:\tbl      c <f+0xc>\n' + rel('c', sym) 
 
 const dis = (sym: string, lines: string) => decompile(sym, `0 <${sym}>:\n${lines}`, PPC_MWCC).source;
 
-describe('a runtime helper nothing folded is a gap, not a call', () => {
-  test("a helper the target's table names declines, and the reason names the helper", () => {
-    // The whole shape of `lldivs` on CodeWarrior: four argument registers hold two pairs, and the
-    // quotient comes back in r3:r4. Nothing on this target pairs registers yet, so the recognizer
-    // declines on arity — and what it declines must not reach the backend as `__div2i()`.
-    expect(() => dis('f', callTo('__div2i'))).toThrow(/no model for the runtime helper '__div2i'/);
+describe('a runtime helper is its operation, or a gap, never a call', () => {
+  // The whole shape of `lldivs` on CodeWarrior: four argument registers hold two pairs, high word
+  // first (r3:r4, r5:r6), and the quotient comes back in r3:r4. The frontend builds the pairs
+  // (frontend/register-pair.ts), so the helper folds to the operation it computes and never reaches
+  // the backend as `__div2i()`.
+  test("a helper the target's table names folds to its operation through the r3:r4 pairs", () => {
+    const out = dis('f', callTo('__div2i'));
+    expect(out).toContain('s64 f(s64 a0, s64 a1)');
+    expect(out).toContain('return a0 / a1;');
   });
 
-  test('every name in the table is refused, not just the divisions', () => {
-    for (const helper of ['__div2u', '__mod2i', '__mod2u', '__shl2i', '__shr2i', '__shr2u']) {
-      expect(() => dis('f', callTo(helper))).toThrow(new RegExp(`runtime helper '${helper}'`));
+  test('every name in the table folds, not just the divisions', () => {
+    for (const [helper, op] of [
+      ['__div2u', 'a0 / a1'],
+      ['__mod2i', 'a0 % a1'],
+      ['__mod2u', 'a0 % a1'],
+      ['__shl2i', 'a0 << a1'],
+      ['__shr2i', 'a0 >> a1'],
+      ['__shr2u', '(u64)a0 >> a1'],
+    ]) {
+      const out = dis('f', callTo(helper));
+      expect(out).toContain(`return ${op};`);
+      expect(out).not.toContain(helper);
     }
   });
 
@@ -55,12 +67,11 @@ describe('a runtime helper nothing folded is a gap, not a call', () => {
   });
 });
 
-// ARITY IS NOT EVIDENCE OF A PAIR, and on this target there is never a pair: `frontend/ppc.ts`
-// reads guessed argument registers and fuses none of them, so a helper the table states takes two
-// 64-bit parameters arrives as four words — until the liveness trim drops one. `__shr2u(v, n)` in
-// a loop with its count hoisted into the preheader is ordinary codegen, and it leaves exactly as
-// many operands as the table's `params` list is long. Folding those publishes the low half shifted
-// by the HIGH half, with the real shift count dropped, at exit 0 and with no gap.
+// ARITY IS NOT EVIDENCE OF A PAIR. `__shr2u(v, n)` in a loop with its count hoisted into the
+// preheader is ordinary codegen, and it leaves exactly as many operands as the table's `params`
+// list is long — but the count `li r5,4` is set once, so every call after the first reads an r5 the
+// previous call destroyed. Folding those operands would publish a shift by whatever r5 held, at
+// exit 0 and with no gap.
 describe('a trimmed argument list is not a register pair', () => {
   const loop =
     PRO +
@@ -70,20 +81,16 @@ describe('a trimmed argument list is not a register pair', () => {
     '24:\tmr      r30,r3\n28:\tmr      r31,r4\n2c:\tcmpwi   r3,0\n30:\tbne     18 <f+0x18>\n' +
     '34:\tlwz     r0,20(r1)\n38:\tmtlr    r0\n3c:\taddi    r1,r1,16\n40:\tblr\n';
 
-  // It declines before the recognizer sees it: this frontend reads `__shr2u`'s return as r3 alone,
-  // so the r4 the loop carries into the next call is one the call destroyed (frontend/ssa.ts
+  // It declines before the recognizer sees it: the count `li r5,4` was set once, ahead of the loop,
+  // so the r5 the next call reads is one the previous call destroyed (frontend/ssa.ts
   // `refuseStaleCallerSavedReads`). Word operands never folding is pinned on the IR below.
   test('a helper call whose surviving operands merely COUNT right declines', () => {
-    expect(() => dis('f', loop)).toThrow(/r4 is read on a path where a call has destroyed it/);
+    expect(() => dis('f', loop)).toThrow(/r5 is read on a path where a call has destroyed it/);
   });
 });
 
-// WHAT EACH HELPER COMPUTES, asserted rather than argued. `frontend/ppc.ts` fuses no register
-// pair, so no value on this target is ever 64 bits wide and `recognizeWideHelpers` can never fold
-// one of these from a lift — which makes the `op` column seven compiler claims that nothing
-// downstream reads, and prose is not a gate. Stripping every `op:` from the table left the whole
-// suite green. So the recognizer is driven directly, over the pair shape the frontend does not yet
-// build, which is the level the column is consumed at.
+// WHAT EACH HELPER COMPUTES, asserted rather than argued, on the IR the recognizer reads: the pair
+// shape `frontend/ppc.ts` builds at the call, which is the level the `op` column is consumed at.
 describe('the op each PPC runtime helper computes', () => {
   const foldedOpcode = (callee: string): string | undefined => {
     const [a, b, r] = [mkValue(T.unk(64)), mkValue(T.unk(64)), mkValue(T.unk(64))];

@@ -69,6 +69,7 @@ import {
   readGasLocalObject,
 } from './local-object';
 import { opaqueDest } from './opaque';
+import { type OwnReturnWords, type PairHalf, ownReturnWords, pairWordsOf, registerPairs } from './register-pair';
 import { classifyRelocSymbol, unspellableReason } from './reloc-symbol';
 import {
   type SsaBuilder,
@@ -6808,22 +6809,15 @@ function thumbOperands({
   return { localStatic, anonymousObject, constVal, spAsDataError, readData, writeData };
 }
 
-/** One half of a 64-bit value this lift projected into a register. */
-interface PairHalf {
-  whole: Value;
-  half: 'lo' | 'hi';
-  at: Instr;
-}
-
 /** The 64-bit pairs a lift builds and reads back: the halves it projected and the returns judged
  *  once every block is filled. */
 interface ThumbPairs {
-  readonly halfOf: ReadonlyMap<Value, PairHalf>;
+  readonly halfOf: ReadonlyMap<Value, PairHalf<Instr>>;
   readonly wordReturns: { bi: number; lo: Value; widerEpilogue: boolean }[];
   /** what r1 may hold at each word return, where no declaration pins the width (dead-reads.ts
    *  `unreadPairHalf`) */
   readonly unreadHigh: Set<Value>;
-  projectHalf(irb: Block, whole: Value, half: 'lo' | 'hi', at: Instr): Value;
+  projectHalf(irb: Block, whole: Value, half: 'lo' | 'hi', at?: Instr): Value;
   fuseHalves(irb: Block, lo: Value, hi: Value): Value;
   wideReturn(lo: Value, bi: number): Value | null;
   /** record a return of one word in block `bi`, for `refuseWordReturns` and the dead-read pin */
@@ -6835,6 +6829,7 @@ function thumbPairs({
   name,
   target,
   own,
+  ownReturn,
   ownMemoryReturn,
   ssa,
   asmBlocks,
@@ -6843,33 +6838,20 @@ function thumbPairs({
   name: string;
   target: TargetDescription;
   own: FnProto | undefined;
+  /** what the own declaration says of a pair return (register-pair.ts `ownReturnWords`) */
+  ownReturn: OwnReturnWords;
   ownMemoryReturn: LiftOptions['ownMemoryReturn'];
   ssa: SsaBuilder;
   asmBlocks: readonly AsmBlock[];
   callClobbers: readonly string[];
 }): ThumbPairs {
   // THE 64-BIT VALUE each `lo32`/`hi32` this lift emitted projects, and the INSTRUCTION that put
-  // the pair in registers. A pair that goes straight back out as one — a helper's result becoming
-  // the next helper's argument — re-fuses to the value itself instead of rebuilding a `concat`
-  // nothing above it would recognise; the instruction is what `wideReturn` walks forward from,
-  // since half of the question it asks is about the machine rather than about the value graph.
-  const halfOf = new Map<Value, PairHalf>();
-  const projectHalf = (irb: Block, whole: Value, half: 'lo' | 'hi', at: Instr): Value => {
-    const v = mkValue(T.unk(32));
-    irb.ops.push(mkOp(half === 'lo' ? 'lo32' : 'hi32', { operands: [whole], results: [v] }));
-    halfOf.set(v, { whole, half, at });
-    return v;
-  };
-  const fuseHalves = (irb: Block, lo: Value, hi: Value): Value => {
-    const a = halfOf.get(lo);
-    const b = halfOf.get(hi);
-    if (a?.half === 'lo' && b?.half === 'hi' && a.whole === b.whole) {
-      return a.whole; // `concat(lo32(v), hi32(v))` IS v
-    }
-    const v = mkValue(T.unk(64));
-    irb.ops.push(mkOp('concat', { operands: [lo, hi], results: [v] }));
-    return v;
-  };
+  // the pair in registers (frontend/register-pair.ts). The instruction is what `wideReturn` walks
+  // forward from, since half of the question it asks is about the machine rather than about the
+  // value graph.
+  const { halfOf, projectHalf, fuseHalves } = registerPairs<Instr>(() => ssa.irBlocks[0]);
+  // the pair's second return register, which holds the high half (`pairWords`: r0:r1, low first)
+  const highReg = pairWordsOf(target).returnRegs[1];
   /** The 64-bit value a `ret` is really returning, or null. The return register has to hold the LOW
    *  half of some `v`, and the pair's high register has to still hold that same `v`'s high half when
    *  the function returns.
@@ -6886,6 +6868,10 @@ function thumbPairs({
    *  BLOCK-LOCAL, like every other acceptance here: a pair built in another block is
    *  `refuseWordReturns`'s to judge.
    *
+   *  NEVER WHERE THE OWN DECLARATION KEEPS THE RETURN A WORD (`OwnReturnWords.keepsWord`): a stated
+   *  or context `int` return is not widened to the pair its registers hold. Only a stated one returns
+   *  the low word then; under the context's alone the pair refuses, as MIPS and PowerPC refuse it.
+   *
    *  WHERE THE EPILOGUE DOES NOT DISCRIMINATE, THE WIDTH IS NOT PINNED, and this widens. Without
    *  `-mthumb-interwork` both spellings compile to `push {lr}; bl __muldi3; pop {pc}`, byte for
    *  byte, and a LEAF returns through `bx lr` whatever its width: nothing in such a function
@@ -6897,11 +6883,24 @@ function thumbPairs({
       return null;
     }
     const sameHigh = (v: Value) => halfOf.get(v)?.half === 'hi' && halfOf.get(v)?.whole === a.whole;
-    if (!ssa.hasReachingDef(target.argRegs[1], bi, sameHigh)) {
+    if (!ssa.hasReachingDef(highReg, bi, sameHigh)) {
       return null;
     }
-    const from = asmBlocks[bi].instrs.indexOf(a.at);
-    return from >= 0 && highRegisterHeld(asmBlocks[bi], from + 1, target.argRegs[1], callClobbers) ? a.whole : null;
+    const from = a.at === undefined ? -1 : asmBlocks[bi].instrs.indexOf(a.at);
+    const pair = from >= 0 && highRegisterHeld(asmBlocks[bi], from + 1, highReg, callClobbers) ? a.whole : null;
+    if (pair !== null && ownReturn.keepsWord) {
+      if (!ownReturn.clearsDropRule) {
+        refuseContextWordReturn(bi);
+      }
+      return null;
+    }
+    return pair;
+  };
+  const refuseContextWordReturn = (bi: number): never => {
+    throw new FrontendUnsupportedError(
+      `cannot lift '${name}': the return in '${asmBlocks[bi].label}' holds halves of a 64-bit pair this lift ` +
+        "built, and only the context's own entry declares a word return, which would drop its other word",
+    );
   };
   // The returns `wideReturn` answered null for — the value in the return register, and whether the
   // epilogue says the return type is 5 to 8 bytes — judged by `refuseWordReturns` once every block
@@ -6918,7 +6917,9 @@ function thumbPairs({
    *  return block leaves the high register held, asmlift cannot decide the width. A 64-bit phi is the
    *  capability this stands in for. The classes are `mergeClasses`'s, whose undirected closure can
    *  only over-approximate a half reaching the return — which costs a decline — and, as in
-   *  `wideReturn`, r1 is asked about and never read.
+   *  `wideReturn`, r1 is asked about and never read. A STATED word return clears this, and one only
+   *  the context declares keeps the pair a word return (`wideReturn`) and refuses here whichever
+   *  block built it (register-pair.ts `ownReturnWords`, as MIPS and PowerPC read it).
    *
    *  AN EPILOGUE THAT SAYS THE RETURN TYPE IS 5 TO 8 BYTES (`compilerBehaviors.
    *  eightByteReturnScratch`), over r0:r1 that hold no pair this lift built — a high word computed
@@ -6934,10 +6935,14 @@ function thumbPairs({
     for (const { bi, lo, widerEpilogue } of wordReturns) {
       if (
         halfOf.size &&
+        !ownReturn.clearsDropRule &&
         carries(lo, 'lo') &&
-        highRegisterHeld(asmBlocks[bi], 0, target.argRegs[1], callClobbers) &&
-        ssa.hasReachingDef(target.argRegs[1], bi, (v) => carries(v, 'hi'))
+        highRegisterHeld(asmBlocks[bi], 0, highReg, callClobbers) &&
+        ssa.hasReachingDef(highReg, bi, (v) => carries(v, 'hi'))
       ) {
+        if (ownReturn.keepsWord) {
+          refuseContextWordReturn(bi);
+        }
         throw new FrontendUnsupportedError(
           `cannot lift '${name}': the return in '${asmBlocks[bi].label}' holds halves of a 64-bit pair ` +
             'another block built, and asmlift decides a 64-bit return only in the block that builds it',
@@ -6966,7 +6971,7 @@ function thumbPairs({
   };
   const noteWordReturn = (bi: number, lo: Value, widerEpilogue: boolean): void => {
     wordReturns.push({ bi, lo, widerEpilogue });
-    unreadPairHalf(ssa, own, target.argRegs[1], bi, unreadHigh);
+    unreadPairHalf(ssa, own, highReg, bi, unreadHigh);
   };
   return { halfOf, wordReturns, unreadHigh, noteWordReturn, projectHalf, fuseHalves, wideReturn, refuseWordReturns };
 }
@@ -7264,6 +7269,7 @@ function thumbFillOf(
     name,
     target,
     own: prototypes[name],
+    ownReturn: ownReturnWords(name, prototypes, contextOwnProto),
     ownMemoryReturn,
     ssa,
     asmBlocks: cfg.asmBlocks,

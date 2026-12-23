@@ -454,15 +454,19 @@ describe('a return the own declaration says is void', () => {
 });
 
 describe('what this lowering cannot carry out refuses', () => {
-  test('a callee declared to return 64 bits', () => {
-    expect(lift(DELAY_ARG, [[8, 'R_MIPS_26', 'g']], { g: { params: ['s32'], returns: 'long long' } })).toThrow(
-      /'g' would hand back one half of a 64-bit value/,
+  // A 64-BIT RESULT COMES BACK IN v0:v1, HIGH WORD IN v0 (frontend/register-pair.ts): `v0 + 1`
+  // reads the high word of what `g` returned.
+  test('a callee declared to return 64 bits hands its high word back in v0', () => {
+    expect(src(DELAY_ARG, [[8, 'R_MIPS_26', 'g']], { g: { params: ['s32'], returns: 'long long' } })).toContain(
+      'return (s32)((s64)g(a0 + 1) >> 32) + 1;',
     );
   });
 
-  test('a callee declared to take a 64-bit parameter', () => {
+  // …and a 64-bit argument travels in a0:a1, high word in a0: `a0 + 1` there and the caller's a1
+  // beside it are halves of no one value, which no C expression spells
+  test('a callee declared to take a 64-bit parameter, handed halves of no one value', () => {
     expect(lift(DELAY_ARG, [[8, 'R_MIPS_26', 'g']], { g: { params: ['long long'] } })).toThrow(
-      /one half of a 64-bit value would be handed to 'g'/,
+      /no lowering for op 'concat'/,
     );
   });
 
@@ -632,9 +636,10 @@ describe('what this lowering cannot carry out refuses', () => {
   });
 });
 
-describe("a compiler's own runtime helper is a gap, not a call", () => {
+describe("a compiler's own 64-bit runtime helper is the operation it computes", () => {
   // `long long f(long long a, long long b) { return a / b; }`: IDO homes the four words in the
-  // caller's area and calls `__ll_div`, GCC calls `__divdi3` with the pairs still in a0..a3.
+  // caller's area and calls `__ll_div`, GCC calls `__divdi3` with the pairs still in a0..a3, high
+  // word first, and the quotient comes back in v0:v1 (raise/widehelpers.ts).
   test.each([
     ['IDO', '__ll_div', MIPS_IDO],
     ['GCC', '__divdi3', MIPS_GCC],
@@ -652,9 +657,9 @@ describe("a compiler's own runtime helper is a gap, not a call", () => {
       '24:\tjr\tra',
       '28:\tnop',
     ];
-    expect(lift(body, [[0x14, 'R_MIPS_26', helper]], {}, target)).toThrow(
-      new RegExp(`no model for the runtime helper '${helper}'`),
-    );
+    const out = src(body, [[0x14, 'R_MIPS_26', helper]], {}, target);
+    expect(out).toContain('s64 f(s64 a0, s64 a1)');
+    expect(out).toContain('return a0 / a1;');
   });
 });
 
